@@ -35,6 +35,7 @@ export function useSidebarStatus() {
   const visibleAuthTargets = useMemo(() => {
     const { visibleSections } = resolveAuthSections({
       visibleApps: settings?.visibleApps,
+      managedApps: settings?.managedApps,
       appOrder: settings?.appOrder,
       authSectionOrder: settings?.authSectionOrder,
       hiddenAuthSections: settings?.hiddenAuthSections,
@@ -42,6 +43,7 @@ export function useSidebarStatus() {
     return new Set<string>(visibleSections.map((section) => section.target));
   }, [
     settings?.visibleApps,
+    settings?.managedApps,
     settings?.appOrder,
     settings?.authSectionOrder,
     settings?.hiddenAuthSections,

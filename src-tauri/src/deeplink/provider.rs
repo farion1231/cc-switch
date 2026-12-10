@@ -102,6 +102,8 @@ pub fn import_provider_from_deeplink(
     // Parse app type
     let app_type = AppType::from_str(&app_str)
         .map_err(|_| AppError::InvalidInput(format!("Invalid app type: {app_str}")))?;
+    // 停用的应用不收：存进去用户也看不到这张卡，更不能写它的客户端文件。
+    crate::scope::require_enabled(&app_type)?;
 
     // Build provider configuration based on app type
     let mut provider = build_provider_from_request(&app_type, &merged_request)?;

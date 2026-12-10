@@ -90,6 +90,7 @@ impl PromptService {
         id: &str,
         prompt: Prompt,
     ) -> Result<(), AppError> {
+        crate::scope::require_enabled(&app)?;
         if matches!(app, AppType::Pi) {
             return upsert_pi_prompt(state, id, prompt);
         }
@@ -123,6 +124,7 @@ impl PromptService {
     }
 
     pub fn delete_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
+        crate::scope::require_enabled(&app)?;
         if matches!(app, AppType::Pi) {
             return delete_pi_prompt(state, id);
         }
@@ -140,6 +142,7 @@ impl PromptService {
     }
 
     pub fn enable_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
+        crate::scope::require_enabled(&app)?;
         if matches!(app, AppType::Pi) {
             return enable_pi_prompt(state, id);
         }
@@ -273,7 +276,8 @@ impl PromptService {
     pub fn sync_to_live(state: &AppState, app: AppType) -> Result<(), AppError> {
         // Pi derives activation from its native AGENTS.md; its persisted prompt
         // rows are intentionally disabled and must not drive generic projection.
-        if matches!(app, AppType::ClaudeDesktop | AppType::Pi) {
+        // 停用的应用（`crate::scope`）不写提示词文件，重新启用时再投影。
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi) || !crate::scope::app_enabled(&app) {
             return Ok(());
         }
 
@@ -339,7 +343,7 @@ impl PromptService {
     /// Best-effort projection for every Prompt-capable application.
     pub fn sync_all_to_live(state: &AppState) -> Result<(), AppError> {
         let mut failures = Vec::new();
-        for app in AppType::all() {
+        for app in crate::scope::enabled_apps() {
             if matches!(app, AppType::ClaudeDesktop) {
                 continue;
             }

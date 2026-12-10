@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 use std::collections::HashSet;
 
-use crate::app_config::{AppType, McpServer, MultiAppConfig};
+use crate::app_config::{AppType, McpApps, McpServer, MultiAppConfig};
 use crate::database::UnreadableEntry;
 use crate::error::AppError;
 use crate::mcp;
@@ -80,6 +80,18 @@ fn commits_with_db(app: &AppType) -> bool {
     )
 }
 
+/// 写客户端文件时用的启用标志：停用应用（[`crate::scope`]）的标志一律当成没勾。
+/// 两边都是 false，就既不往它的文件里写、也不从里面删；库里的标志照原样保存，重新启用时再投影。
+fn live_flags(apps: &McpApps) -> McpApps {
+    let mut live = apps.clone();
+    for app in apps.enabled_apps() {
+        if !crate::scope::app_enabled(&app) {
+            live.set_enabled_for(&app, false);
+        }
+    }
+    live
+}
+
 impl McpService {
     /// 只读扫描导入会读的那些用户级配置，列出库里还没有的名字。不写数据库，不改任何应用的文件；
     /// 一个应用读失败只记进 `failed_apps`，不影响其他应用。
@@ -94,6 +106,10 @@ impl McpService {
         let mut found: IndexMap<String, Vec<String>> = IndexMap::new();
         let mut failed_apps = Vec::new();
         for app in MCP_IMPORT_APPS {
+            // 停用的应用导入也不收，扫出来只会是一条永远导不进去的提示
+            if !crate::scope::app_enabled(&app) {
+                continue;
+            }
             match Self::discover_from_app(&app, &rows.readable) {
                 Ok(ids) => {
                     for id in ids {
@@ -173,21 +189,23 @@ impl McpService {
         let previous = state.db.get_mcp_server_rows()?.get(&server.id)?.cloned();
         let prev_apps = previous
             .as_ref()
-            .map(|s| s.apps.clone())
+            .map(|s| live_flags(&s.apps))
             .unwrap_or_default();
+        let live_apps = live_flags(&server.apps);
 
         // Keep our disabled OMP tombstone in step with edits while the checkbox is off.
-        let managed_omp = server.apps.omp
-            || prev_apps.omp
-            || previous.as_ref().is_some_and(|saved| {
-                mcp::omp::is_disabled_managed(&saved.id, &saved.server).unwrap_or(false)
-            });
+        let managed_omp = crate::scope::app_enabled(&AppType::Omp)
+            && (live_apps.omp
+                || prev_apps.omp
+                || previous.as_ref().is_some_and(|saved| {
+                    mcp::omp::is_disabled_managed(&saved.id, &saved.server).unwrap_or(false)
+                }));
         // Native MCP writes and managed state commit together.
         let save_with_copilot = || {
-            if server.apps.copilot || prev_apps.copilot {
+            if live_apps.copilot || prev_apps.copilot {
                 mcp::copilot::sync_and_commit(
                     &server.id,
-                    server.apps.copilot.then_some(&server.server),
+                    live_apps.copilot.then_some(&server.server),
                     || state.db.save_mcp_server(&server),
                 )
             } else {
@@ -204,7 +222,7 @@ impl McpService {
                             .as_ref()
                             .map(|s| &s.server)
                             .unwrap_or(&server.server),
-                        server.apps.omp,
+                        live_apps.omp,
                     ),
                     save_with_copilot,
                 )
@@ -214,10 +232,10 @@ impl McpService {
         };
         // MCode / Pi 的文件和数据库一起提交：任一步失败都恢复原样
         let save_with_workbuddy = || {
-            if server.apps.workbuddy || prev_apps.workbuddy {
+            if live_apps.workbuddy || prev_apps.workbuddy {
                 mcp::workbuddy::sync_and_commit(
                     &server.id,
-                    server.apps.workbuddy.then_some(&server.server),
+                    live_apps.workbuddy.then_some(&server.server),
                     save_with_omp,
                 )
             } else {
@@ -225,10 +243,10 @@ impl McpService {
             }
         };
         let save_with_codebuddy = || {
-            if server.apps.codebuddy || prev_apps.codebuddy {
+            if live_apps.codebuddy || prev_apps.codebuddy {
                 mcp::codebuddy::sync_and_commit(
                     &server.id,
-                    server.apps.codebuddy.then_some(&server.server),
+                    live_apps.codebuddy.then_some(&server.server),
                     save_with_workbuddy,
                 )
             } else {
@@ -236,10 +254,10 @@ impl McpService {
             }
         };
         let save_with_dsh = || {
-            if server.apps.dsh || prev_apps.dsh {
+            if live_apps.dsh || prev_apps.dsh {
                 mcp::dsh::sync_and_commit(
                     &server.id,
-                    server.apps.dsh.then_some(&server.server),
+                    live_apps.dsh.then_some(&server.server),
                     save_with_codebuddy,
                 )
             } else {
@@ -247,10 +265,10 @@ impl McpService {
             }
         };
         let save_with_kimi = || {
-            if server.apps.kimi || prev_apps.kimi {
+            if live_apps.kimi || prev_apps.kimi {
                 mcp::kimi::sync_and_commit(
                     &server.id,
-                    server.apps.kimi.then_some(&server.server),
+                    live_apps.kimi.then_some(&server.server),
                     save_with_dsh,
                 )
             } else {
@@ -258,10 +276,10 @@ impl McpService {
             }
         };
         let save_with_agy = || {
-            if server.apps.agy || prev_apps.agy {
+            if live_apps.agy || prev_apps.agy {
                 mcp::agy::sync_and_commit(
                     &server.id,
-                    mcp::agy::AgyChange::from_enabled(server.apps.agy.then_some(&server.server)),
+                    mcp::agy::AgyChange::from_enabled(live_apps.agy.then_some(&server.server)),
                     save_with_kimi,
                 )
             } else {
@@ -269,11 +287,11 @@ impl McpService {
             }
         };
         let save_with_pi = || {
-            if server.apps.pi || prev_apps.pi {
+            if live_apps.pi || prev_apps.pi {
                 mcp::pi::sync_and_commit(
                     &state.db,
                     &server.id,
-                    mcp::pi::PiChange::from_enabled(server.apps.pi.then_some(&server.server)),
+                    mcp::pi::PiChange::from_enabled(live_apps.pi.then_some(&server.server)),
                     save_with_agy,
                 )
             } else {
@@ -281,10 +299,10 @@ impl McpService {
             }
         };
         let save_with_zcode = || {
-            if server.apps.zcode || prev_apps.zcode {
+            if live_apps.zcode || prev_apps.zcode {
                 mcp::zcode::sync_and_commit(
                     &server.id,
-                    server.apps.zcode.then_some(&server.server),
+                    live_apps.zcode.then_some(&server.server),
                     save_with_pi,
                 )
             } else {
@@ -292,10 +310,10 @@ impl McpService {
             }
         };
         let save_with_qoder = || {
-            if server.apps.qoder || prev_apps.qoder {
+            if live_apps.qoder || prev_apps.qoder {
                 mcp::qoder::sync_and_commit(
                     &server.id,
-                    server.apps.qoder.then_some(&server.server),
+                    live_apps.qoder.then_some(&server.server),
                     save_with_zcode,
                 )
             } else {
@@ -303,10 +321,10 @@ impl McpService {
             }
         };
         let save_with_stepcode = || {
-            if server.apps.stepcode || prev_apps.stepcode {
+            if live_apps.stepcode || prev_apps.stepcode {
                 mcp::stepcode::sync_and_commit(
                     &server.id,
-                    server.apps.stepcode.then_some(&server.server),
+                    live_apps.stepcode.then_some(&server.server),
                     previous.as_ref().map(|saved| &saved.server),
                     save_with_qoder,
                 )
@@ -314,10 +332,10 @@ impl McpService {
                 save_with_qoder()
             }
         };
-        if server.apps.mcode || prev_apps.mcode {
+        if live_apps.mcode || prev_apps.mcode {
             mcp::mcode::sync_and_commit(
                 &server.id,
-                server.apps.mcode.then_some(&server.server),
+                live_apps.mcode.then_some(&server.server),
                 save_with_stepcode,
             )?;
         } else {
@@ -325,8 +343,8 @@ impl McpService {
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
-        for app in AppType::all().filter(|app| !commits_with_db(app)) {
-            if prev_apps.is_enabled_for(&app) && !server.apps.is_enabled_for(&app) {
+        for app in crate::scope::enabled_apps().filter(|app| !commits_with_db(app)) {
+            if prev_apps.is_enabled_for(&app) && !live_apps.is_enabled_for(&app) {
                 Self::remove_server_from_app(&server.id, &app)?;
             }
         }
@@ -344,7 +362,16 @@ impl McpService {
             state.db.delete_mcp_server(id)?;
             return Ok(true);
         }
-        let server = state.db.get_mcp_server_rows()?.readable.shift_remove(id);
+        // 停用应用的文件不动：标志按没勾处理（见 `live_flags`），库里这一行照常删掉。
+        let server = state
+            .db
+            .get_mcp_server_rows()?
+            .readable
+            .shift_remove(id)
+            .map(|mut server| {
+                server.apps = live_flags(&server.apps);
+                server
+            });
 
         if let Some(server) = server {
             let delete_with_copilot = || {
@@ -440,14 +467,14 @@ impl McpService {
             }
             // A false agy flag carries no ownership history. Even an identical disabled
             // native entry may belong to the user; leave it intact without proof of ownership.
-            if !server.apps.pi {
+            if !server.apps.pi && crate::scope::app_enabled(&AppType::Pi) {
                 // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）
                 if let Err(err) = mcp::pi::remove_disabled_if_managed(id, &server.server) {
                     log::warn!("清理 Pi 中已禁用的 MCP 条目 '{id}' 失败: {err}");
                 }
             }
 
-            if !server.apps.omp {
+            if !server.apps.omp && crate::scope::app_enabled(&AppType::Omp) {
                 if let Err(err) = mcp::omp::remove_disabled_if_managed(id, &server.server) {
                     log::warn!("Cleaning disabled Oh My Pi MCP '{id}' failed: {err}");
                 }
@@ -482,6 +509,13 @@ impl McpService {
         app: AppType,
         enabled: bool,
     ) -> Result<(), AppError> {
+        if !crate::scope::app_enabled(&app) {
+            // 应用停用着：只记标志，不碰它的文件，重新启用时再投影。
+            state
+                .db
+                .update_mcp_server_app_enabled(server_id, &app, enabled)?;
+            return Ok(());
+        }
         if commits_with_db(&app) {
             if let Some(server) = state.db.get_mcp_server_rows()?.get(server_id)? {
                 let spec = enabled.then_some(&server.server);
@@ -560,6 +594,9 @@ impl McpService {
 
     /// 将 MCP 服务器同步到指定应用
     fn sync_server_to_app(server: &McpServer, app: &AppType) -> Result<(), AppError> {
+        if !crate::scope::app_enabled(app) {
+            return Ok(());
+        }
         match app {
             AppType::Claude => {
                 mcp::sync_single_server_to_claude(&server.id, &server.server)?;
@@ -623,6 +660,9 @@ impl McpService {
     }
 
     fn remove_server_from_app(id: &str, app: &AppType) -> Result<(), AppError> {
+        if !crate::scope::app_enabled(app) {
+            return Ok(());
+        }
         match app {
             AppType::Claude => {
                 mcp::remove_server_from_claude(id)?;
@@ -672,7 +712,7 @@ impl McpService {
         let servers = Self::get_all_servers(state)?;
 
         let mut failures: Vec<String> = Vec::new();
-        for app in AppType::all() {
+        for app in crate::scope::enabled_apps() {
             if let Err(err) = Self::project_servers_to_app(&servers, &app) {
                 log::warn!("同步 MCP 到 {app:?} 失败: {err}");
                 failures.push(format!("{}: {err}", app.as_str()));
@@ -697,9 +737,9 @@ impl McpService {
         Self::project_servers_to_app(&servers, app)
     }
 
-    /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持）
+    /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持；停用的应用不在内）
     pub fn live_sync_apps() -> Vec<AppType> {
-        AppType::all()
+        crate::scope::enabled_apps()
             .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
             .collect()
     }
@@ -751,7 +791,9 @@ impl McpService {
         servers: &IndexMap<String, McpServer>,
         app: &AppType,
     ) -> Result<(), AppError> {
-        if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop) {
+        if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop)
+            || !crate::scope::app_enabled(app)
+        {
             return Ok(());
         }
 
@@ -806,6 +848,9 @@ impl McpService {
         app: &AppType,
         selection: Option<&HashSet<String>>,
     ) -> Result<usize, AppError> {
+        if !crate::scope::app_enabled(app) {
+            return Ok(0);
+        }
         let read_live: fn(&mut MultiAppConfig) -> Result<usize, AppError> = match app {
             AppType::Claude => mcp::import_from_claude,
             AppType::Codex => mcp::import_from_codex,
@@ -978,6 +1023,72 @@ mod tests {
         assert_eq!(stored(&state, "broken"), None);
         assert!(McpService::list_unreadable(&state).unwrap().is_empty());
         assert!(stored(&state, "good").is_some());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_disabled_app_keeps_its_flags_in_the_db_but_its_files_are_left_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", home.path())
+            .set("HOME", home.path());
+        crate::settings::reload_settings().unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        // Codex 走「先存库再逐条写」的路径（目录不在就跳过），Antigravity 走「文件和库一起提交」的路径。
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        let codex =
+            || std::fs::read_to_string(home.path().join(".codex/config.toml")).unwrap_or_default();
+        let agy = || {
+            std::fs::read_to_string(home.path().join(".gemini/config/mcp_config.json"))
+                .unwrap_or_default()
+        };
+
+        let mut filesrv = server("filesrv");
+        filesrv.apps.codex = true;
+        filesrv.apps.agy = true;
+        McpService::upsert_server(&state, filesrv.clone()).expect("add while enabled");
+        assert!(codex().contains("filesrv"), "{}", codex());
+        assert!(agy().contains("\"filesrv\""), "{}", agy());
+        let (codex_before, agy_before) = (codex(), agy());
+
+        {
+            // 两个应用都停用，只留 Claude。
+            let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+
+            let mut other = server("othersrv");
+            other.apps.codex = true;
+            other.apps.agy = true;
+            McpService::upsert_server(&state, other).expect("add");
+            let mut unchecked = filesrv.clone();
+            unchecked.apps.codex = false;
+            unchecked.apps.agy = false;
+            McpService::upsert_server(&state, unchecked).expect("edit");
+            McpService::toggle_app(&state, "filesrv", AppType::Codex, true).expect("toggle");
+            McpService::toggle_app(&state, "filesrv", AppType::Agy, true).expect("toggle");
+            McpService::sync_all_enabled(&state).expect("project");
+            assert_eq!(
+                McpService::import_from_app(&state, &AppType::Codex).expect("import"),
+                0
+            );
+            assert!(!McpService::live_sync_apps().contains(&AppType::Codex));
+
+            // 文件一个字节都没动，库里的标志照常记着。
+            assert_eq!(codex(), codex_before);
+            assert_eq!(agy(), agy_before);
+            let listed = McpService::get_all_servers(&state).unwrap();
+            assert!(listed["filesrv"].apps.codex && listed["filesrv"].apps.agy);
+            assert!(listed["othersrv"].apps.codex && listed["othersrv"].apps.agy);
+
+            assert!(McpService::delete_server(&state, "othersrv").expect("delete"));
+            assert_eq!(codex(), codex_before);
+            assert_eq!(agy(), agy_before);
+        }
+
+        // 重新启用后照常同步。
+        McpService::toggle_app(&state, "filesrv", AppType::Codex, false).expect("toggle off");
+        McpService::toggle_app(&state, "filesrv", AppType::Agy, false).expect("toggle off");
+        assert!(!codex().contains("filesrv"), "{}", codex());
+        assert_ne!(agy(), agy_before);
     }
 
     #[test]

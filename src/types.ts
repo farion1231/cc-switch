@@ -539,6 +539,9 @@ export interface Settings {
 
   // 主页面显示的应用（默认全部显示）
   visibleApps?: VisibleApps;
+  // CC Switch 管理哪些应用（应用 ID）。没有这个字段＝全部管理；不在名单里的应用界面不显示，
+  // 后端也不读写它的客户端文件。只读：改它要调 settingsApi.setAppManaged，整份保存带回去的值会被后端忽略
+  managedApps?: string[];
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
   // Auth Center section IDs explicitly hidden by the user

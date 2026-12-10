@@ -998,6 +998,9 @@ pub(crate) fn sync_current_provider_for_app_respecting_mode(
     state: &AppState,
     app_type: &AppType,
 ) -> Result<Option<LiveSyncOutcome>, AppError> {
+    if !crate::scope::app_enabled(app_type) {
+        return Ok(None);
+    }
     let _switch_guard = crate::mode::controller::lock_settled_blocking(state, app_type)?;
     let current_id = match crate::mode::current::provider_for(
         &state.db,
@@ -1025,6 +1028,9 @@ pub(crate) fn sync_current_provider_for_app_respecting_mode(
 /// id would hide a managed node the profile may already carry. It only fails while some profile
 /// is actually waiting, so it can't break every later sync.
 pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> {
+    if !crate::scope::app_enabled(&AppType::Dsh) {
+        return Ok(());
+    }
     let provider_rows = state.db.get_provider_rows(&AppType::Dsh)?;
     let server_rows = state.db.get_mcp_server_rows()?;
     let dsh_server_ids = state.db.mcp_server_ids_enabled_for(&AppType::Dsh)?;
@@ -1076,7 +1082,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     }
 
     // Sync providers based on mode
-    for app_type in AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if matches!(
             app_type,
             AppType::Pi
@@ -1114,7 +1120,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     }
 
     // Skill sync
-    for app_type in AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if let Err(e) = crate::services::skill::SkillService::sync_to_app(&state.db, &app_type) {
             log::warn!("同步 Skill 到 {app_type:?} 失败: {e}");
             failures.push(format!("skill/{}: {e}", app_type.as_str()));

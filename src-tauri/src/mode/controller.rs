@@ -53,8 +53,11 @@ use super::state::{
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前（含 Antigravity），Claude Desktop 在后（它经同一个路由服务转发，只是没有故障转移）。
+///
+/// 只列启用的应用：停用的应用一定在直连（停用前先退出路由，`set_app_managed`；进入路由前
+/// 检查启用），启动接上、退出分离、重写契约都不该碰它的文件。
 fn route_mode_apps() -> impl Iterator<Item = AppType> {
-    let apps = || AppType::all().filter(|app| app.spec().route_mode);
+    let apps = || crate::scope::enabled_apps().filter(|app| app.spec().route_mode);
     apps()
         .filter(|app| app.spec().local_proxy)
         .chain(apps().filter(|app| !app.spec().local_proxy))
@@ -893,6 +896,7 @@ async fn try_enter_with_route(
     route: Option<&str>,
 ) -> Result<(), String> {
     require_proxy_app(app)?;
+    crate::scope::require_enabled(app).map_err(err)?;
     if stack_mode && !app.spec().stack {
         return Err(format!(
             "{} 不支持聚合模式 ({} does not support the Aggregation mode)",
@@ -1948,9 +1952,10 @@ async fn refresh_codex_official_models(state: &AppState) {
 }
 
 /// 缓存里的官方列表比客户端文件新：代理模式按当前路由重写（契约没变就什么都不做），直连
-/// 只重写模型目录。失败时标记放回去，下一个检查点再试。
+/// 只重写模型目录。失败时标记放回去，下一个检查点再试。Codex 停用着时不写，标记留着，
+/// 重新启用后补上。
 pub async fn resync_codex_if_behind(state: &AppState) {
-    if !codex_official_models::take_client_behind() {
+    if !crate::scope::app_enabled(&AppType::Codex) || !codex_official_models::take_client_behind() {
         return;
     }
     if let Err(error) = resync_codex_models(state).await {

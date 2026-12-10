@@ -46,7 +46,8 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
     let Some(accounts) = collect_saved_official_accounts(app, app_type, edition).await else {
         return Ok((Vec::new(), 0));
     };
-    let agy_current_account_id = (*app_type == AppType::Agy)
+    // Antigravity 停用着就不对齐直连指针：对齐要读它的客户端文件
+    let agy_current_account_id = (*app_type == AppType::Agy && crate::scope::app_enabled(app_type))
         .then(|| {
             crate::services::agy_account::last_known_status()
                 .and_then(|status| status.current_account_id)
@@ -226,7 +227,9 @@ pub(crate) async fn sync_all_official_account_cards_on_startup(app_handle: &taur
     };
     let mut changed = false;
     for (app_type, _) in OFFICIAL_CARD_APPS {
+        // 停用着就不读它的登录（钥匙串 / 凭据文件）
         if *app_type == AppType::Agy
+            && crate::scope::app_enabled(app_type)
             && crate::services::agy_account::last_known_status()
                 .and_then(|status| status.current_account_id)
                 .is_none()

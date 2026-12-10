@@ -3672,6 +3672,23 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
 }
 
 #[test]
+fn shown_tray_apps_skip_apps_that_are_not_managed() {
+    let settings = crate::settings::AppSettings {
+        managed_apps: Some(["gemini", "codex", "claude"].map(String::from).to_vec()),
+        visible_apps: Some(crate::settings::VisibleApps {
+            gemini: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // 只列启用着、也没从侧栏隐藏的；名单的书写顺序不影响排序
+    assert_eq!(
+        shown_tray_apps(&settings),
+        vec![AppType::Claude, AppType::Codex]
+    );
+}
+
+#[test]
 fn indicator_update_skips_initial_default_tooltip_and_tracks_problem_transitions() {
     let mut applied: Option<(bool, String)> = None;
 

@@ -7477,6 +7477,85 @@ async fn codex_direct_catalog_follows_an_upgraded_codex() {
     assert_eq!(codex_text(), config, "config.toml is left alone");
 }
 
+/// 停用 Codex 后，后台检查不再起 Codex 子进程、也不改它的模型目录；重新启用后补上。
+#[tokio::test]
+#[serial]
+async fn codex_catalog_is_left_alone_while_codex_is_disabled() {
+    let _home = Home::new();
+    seed_codex("", None);
+    let state = state_with(
+        AppType::Codex,
+        &[codex_gpt_relay("relay"), codex_gpt_relay("other")],
+        "other",
+    )
+    .await;
+    let fake = install_codex(Some(OLD_CODEX));
+    crate::codex_config::replace_codex_bundled_models(native_models(OLD_CODEX));
+    ProviderService::switch(&state, AppType::Codex, "relay").expect("direct relay");
+    assert!(!mirrors_official());
+    drop(fake);
+
+    let _fake = install_codex(Some(NEW_CODEX));
+    {
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+        recheck_codex(&state).await;
+        assert!(!mirrors_official());
+        // 停用前就记下的「落后」也不写，标记留着
+        official_models::mark_client_behind();
+        recheck_codex(&state).await;
+        assert!(!mirrors_official());
+        assert!(official_models::take_client_behind());
+    }
+
+    recheck_codex(&state).await;
+    assert!(mirrors_official());
+}
+
+/// 停用着的 Codex：在设置里改会话历史、官方登录的开关，不重写它的配置。
+#[tokio::test]
+#[serial]
+async fn codex_setting_changes_leave_a_disabled_codex_alone() {
+    use crate::services::provider::{
+        reapply_current_codex_official_live, reapply_current_codex_third_party_live,
+    };
+
+    let _home = Home::new();
+    seed_codex("", None);
+    let state = state_with(
+        AppType::Codex,
+        &[codex_official(), codex_gpt_relay("relay")],
+        "relay",
+    )
+    .await;
+    let config = || fs::read_to_string(crate::codex_config::get_codex_config_path()).unwrap();
+    let official = codex_official().id;
+
+    for (id, reapply) in [
+        (
+            official.as_str(),
+            reapply_current_codex_official_live as fn(&AppState) -> Result<bool, AppError>,
+        ),
+        ("relay", reapply_current_codex_third_party_live),
+    ] {
+        ProviderService::switch(&state, AppType::Codex, id).expect("switch");
+        // 用户停用之后自己改了文件
+        let rest: Vec<_> = config()
+            .lines()
+            .filter(|line| !line.starts_with("model_provider ="))
+            .map(str::to_owned)
+            .collect();
+        let edited = format!("model_provider = \"mine\"\n{}\n", rest.join("\n"));
+        fs::write(crate::codex_config::get_codex_config_path(), &edited).unwrap();
+        {
+            let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+            assert!(!reapply(&state).expect("skipped"), "{id}");
+            assert_eq!(config(), edited, "{id}");
+        }
+        assert!(reapply(&state).expect("reapply"), "{id}");
+        assert!(!config().contains("\"mine\""), "{id}: {}", config());
+    }
+}
+
 /// CC Switch 没开的时候 Codex 升级了：直连启动不写客户端文件，第一次检查补上。
 #[tokio::test]
 #[serial]

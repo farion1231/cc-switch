@@ -63,6 +63,17 @@ export const settingsApi = {
     return await invoke("save_settings", { settings });
   },
 
+  /**
+   * 启用或停用一个应用（应用页的开关）。停用后它从界面和托盘消失，CC Switch 不再读写它的
+   * 客户端文件；在路由模式的会先切回直连（`exitedRouteMode`）。名单没变时 `changed` 为 false。
+   */
+  async setAppManaged(
+    app: string,
+    managed: boolean,
+  ): Promise<{ changed: boolean; exitedRouteMode: boolean }> {
+    return await invoke("set_app_managed", { app, managed });
+  },
+
   /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
   async hasCodexUnifyHistoryBackup(): Promise<boolean> {
     return await invoke("has_codex_unify_history_backup");

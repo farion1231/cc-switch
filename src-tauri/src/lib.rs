@@ -65,6 +65,7 @@ mod proxy;
 mod qoder_accounts;
 pub mod qoder_config;
 pub mod qoder_models;
+mod scope;
 mod services;
 mod session_manager;
 mod settings;
@@ -904,9 +905,9 @@ pub fn run() {
             let fresh_install_at_startup =
                 app_state.db.is_providers_empty().unwrap_or(false);
 
-            for app_type in
-                crate::app_config::AppType::all()
-                    .filter(crate::services::provider::imports_default_config)
+            // 停用的应用不导入：不读它的客户端文件，重新启用时再导（`set_app_managed`）。
+            for app_type in crate::scope::enabled_apps()
+                .filter(crate::services::provider::imports_default_config)
             {
                 if !crate::services::provider::should_import_default_config_on_startup(
                     &app_state,
@@ -952,7 +953,7 @@ pub fn run() {
                 Err(e) => log::warn!("✗ Failed to seed official providers: {e}"),
             }
 
-            {
+            if crate::scope::app_enabled(&AppType::Codex) {
                 let db_for_codex_history_migration = app_state.db.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     match crate::codex_history_migration::maybe_migrate_codex_third_party_history_provider_bucket(
@@ -1059,54 +1060,24 @@ pub fn run() {
             //
             // 底层 read_*_config 在文件不存在时返回默认空配置，因此新装且无
             // live 文件的用户走 Ok(0) 路径，不会产生错误日志噪音。
-            match crate::services::provider::import_opencode_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} OpenCode provider(s) from live config");
+            for app_type in crate::scope::enabled_apps() {
+                match crate::services::provider::import_additive_providers_from_live(
+                    &app_state, &app_type,
+                ) {
+                    None => {}
+                    Some(Ok(count)) if count > 0 => log::info!(
+                        "✓ Synced {count} {} provider(s) from live config",
+                        app_type.display_name()
+                    ),
+                    Some(Ok(_)) => log::debug!(
+                        "○ No {} provider changes from live config",
+                        app_type.display_name()
+                    ),
+                    Some(Err(e)) => log::warn!(
+                        "✗ Failed to import {} providers: {e}",
+                        app_type.display_name()
+                    ),
                 }
-                Ok(_) => log::debug!("○ No OpenCode provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import OpenCode providers: {e}"),
-            }
-            match crate::services::provider::import_openclaw_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} OpenClaw provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No OpenClaw provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import OpenClaw providers: {e}"),
-            }
-            match crate::services::provider::import_hermes_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Hermes provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No Hermes provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import Hermes providers: {e}"),
-            }
-            match crate::services::provider::import_pi_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Pi provider(s) from native config");
-                }
-                Ok(_) => log::debug!("○ No Pi provider changes from native config"),
-                Err(e) => log::warn!("✗ Failed to import Pi providers: {e}"),
-            }
-            match crate::services::provider::import_omp_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Oh My Pi provider(s) from native config");
-                }
-                Ok(_) => log::debug!("○ No Oh My Pi provider changes from native config"),
-                Err(e) => log::warn!("✗ Failed to import Oh My Pi providers: {e}"),
-            }
-            match crate::services::provider::import_stepcode_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Step Code provider(s) from native config");
-                }
-                Ok(_) => log::debug!("○ No Step Code provider changes from native config"),
-                Err(e) => log::warn!("✗ Failed to import Step Code providers: {e}"),
-            }
-            match crate::services::provider::import_zcode_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} ZCode provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No ZCode provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import ZCode providers: {e}"),
             }
 
             // 2. OMO 配置导入（当数据库中无 OMO provider 时，从本地文件导入）
@@ -1117,7 +1088,7 @@ pub fn run() {
                     .map(|providers| providers.values().any(|p| p.category.as_deref() == Some("omo")))
                     // 读不出 OpenCode 的供应商时不导入：没法确认已有，导入会每次启动都多加一份。
                     .unwrap_or(true);
-                if !has_omo {
+                if !has_omo && crate::scope::app_enabled(&AppType::OpenCode) {
                     match crate::services::OmoService::import_from_local(&app_state, &crate::services::omo::STANDARD) {
                         Ok(provider) => {
                             log::info!("✓ Imported OMO config from local as provider '{}'", provider.name);
@@ -1144,7 +1115,7 @@ pub fn run() {
                     })
                     // 读不出 OpenCode 的供应商时不导入：没法确认已有，导入会每次启动都多加一份。
                     .unwrap_or(true);
-                if !has_omo_slim {
+                if !has_omo_slim && crate::scope::app_enabled(&AppType::OpenCode) {
                     match crate::services::OmoService::import_from_local(&app_state, &crate::services::omo::SLIM) {
                         Ok(provider) => {
                             log::info!(
@@ -1174,6 +1145,9 @@ pub fn run() {
                     (crate::app_config::AppType::OpenCode, "OpenCode"),
                     (crate::app_config::AppType::Hermes, "Hermes"),
                 ] {
+                    if !crate::scope::app_enabled(&app) {
+                        continue;
+                    }
                     match crate::services::mcp::McpService::import_from_app(&app_state, &app) {
                         Ok(count) if count > 0 => {
                             log::info!("✓ Imported {count} MCP server(s) from {label}");
@@ -1202,6 +1176,9 @@ pub fn run() {
                     crate::app_config::AppType::Codebuddy,
                     crate::app_config::AppType::StepCode,
                 ] {
+                    if !crate::scope::app_enabled(&app) {
+                        continue;
+                    }
                     match crate::services::prompt::PromptService::import_from_file_on_first_launch(
                         &app_state,
                         app.clone(),
@@ -1436,7 +1413,9 @@ pub fn run() {
                     // 上次切换登录时崩溃、断电：先补完（配置操作在前面已补完，指针已落定）
                     crate::services::provider::claude_official::recover_login_switch(&db);
                     // 默认目录的设置、MCP 可能在 CC Switch 没运行时改过
-                    crate::services::claude_account::sync_all_shared(&data_dir)
+                    if crate::scope::app_enabled(&AppType::Claude) {
+                        crate::services::claude_account::sync_all_shared(&data_dir);
+                    }
                 });
             }
 
@@ -1707,6 +1686,7 @@ pub fn run() {
             commands::read_live_provider_settings,
             commands::get_settings,
             commands::save_settings,
+            commands::set_app_managed,
             commands::has_codex_unify_history_backup,
             commands::codex_forces_multi_agent_v2,
             commands::get_codex_session_compression,
@@ -2317,7 +2297,7 @@ fn initialize_common_config_snippets(state: &store::AppState) {
     // This must run before proxy mode is re-attached on startup, otherwise we'd read
     // proxy-placeholder configs instead of the user's actual live settings. A client
     // still attached from an update restart (no detach on the way out) is skipped too.
-    for app_type in crate::app_config::AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if !state
             .db
             .should_auto_extract_config_snippet(&app_type)
