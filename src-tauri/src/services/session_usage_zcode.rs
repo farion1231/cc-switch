@@ -84,14 +84,7 @@ fn sync_zcode_usage_from_path_with_cursors(
     cursors: &SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
     if !db_path.exists() {
-        return Ok(SessionSyncResult {
-            imported: 0,
-            skipped: 0,
-            files_scanned: 0,
-            suspected_duplicates: 0,
-            deferred_files: 0,
-            errors: vec![],
-        });
+        return Ok(SessionSyncResult::default());
     }
 
     let db_path_str = db_path.to_string_lossy().to_string();
@@ -111,12 +104,8 @@ fn sync_zcode_usage_from_path_with_cursors(
     // 文件未变化则跳过
     if file_modified <= last_modified {
         return Ok(SessionSyncResult {
-            imported: 0,
-            skipped: 0,
             files_scanned: 1,
-            suspected_duplicates: 0,
-            deferred_files: 0,
-            errors: vec![],
+            ..Default::default()
         });
     }
 
@@ -129,12 +118,8 @@ fn sync_zcode_usage_from_path_with_cursors(
         .map_err(|e| AppError::Database(format!("设置 ZCode SQLite busy_timeout 失败: {e}")))?;
 
     let mut result = SessionSyncResult {
-        imported: 0,
-        skipped: 0,
         files_scanned: 1,
-        suspected_duplicates: 0,
-        deferred_files: 0,
-        errors: vec![],
+        ..Default::default()
     };
 
     if !model_usage_table_exists(&zcode_conn)? {

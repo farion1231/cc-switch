@@ -584,7 +584,8 @@ fn import_event(
                 } else {
                     &old_provider
                 };
-            if model != old_model || provider != old_provider {
+            let attribution_changed = model != old_model || provider != old_provider;
+            if attribution_changed {
                 let costs = calculate_vibe_costs(
                     tx,
                     model,
@@ -606,7 +607,9 @@ fn import_event(
                     "UPDATE proxy_request_logs SET latency_ms=?2,created_at=?3 WHERE request_id=?1",
                     rusqlite::params![req.request_id, req.latency_ms, created],
                 )?;
+                result.revised_usage = true;
             }
+            result.revised_usage |= attribution_changed;
         }
         result.skipped += 1;
         return Ok(());

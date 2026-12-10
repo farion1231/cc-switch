@@ -200,6 +200,7 @@ impl SessionLedger {
             remaining = remaining.difference(kept);
             if kept != b.tokens {
                 b.withdraw(conn)?;
+                result.revised_usage = true;
                 if kept != SummaryTokens::default() {
                     b.tokens = kept;
                     b.insert(conn, &descriptor.logical_session_id, pricing)?;

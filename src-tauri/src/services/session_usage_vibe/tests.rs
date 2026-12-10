@@ -1024,7 +1024,16 @@ fn vibe_final_failure_is_counted_at_rest_and_completed_across_segments() -> Resu
         &dir.join("journal/02.jsonl"),
         &[core_input_ts(t + 1500, json!({"type":"interrupt"}))],
     );
-    assert_eq!(sync_vibe_root(&db, tmp.path(), &cfg)?.imported, 0);
+    let corrected = sync_vibe_root(&db, tmp.path(), &cfg)?;
+    assert_eq!(corrected.imported, 0);
+    let mut scan = SessionSyncResult::default();
+    scan.merge(corrected);
+    crate::usage_events::take_test_notify_count();
+    super::super::session_usage::notify_sync_result(&scan);
+    assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+    let unchanged = sync_vibe_root(&db, tmp.path(), &cfg)?;
+    super::super::session_usage::notify_sync_result(&unchanged);
+    assert_eq!(crate::usage_events::take_test_notify_count(), 0);
     let rows = db.get_request_logs(&vibe_log_filters(), 0, 10)?;
     assert_eq!(
         (

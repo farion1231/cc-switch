@@ -19,6 +19,8 @@ Choose **Mistral Vibe** on the Usage page (also included in the **All** view). C
 - **Subagents, models and providers**: Subagent sessions (`child-*`) roll up under the root session and inherit unresolved model/provider identity from their parent. Costs are automatically computed via the pricing table (`input_tokens` normalized to fresh input after subtracting cached tokens), and providers resolve from runtime completion metadata or `config.toml` endpoints with `Mistral Vibe (Session)` fallback.
 - **Session manager & directory notes**: Absolute `session_logging.save_dir` paths are supported; relative directories depend on the launching project. Disabling session logging stops new usage records. The Sessions page lists summaries, reads saved messages from generation chunks, and resumes in the original project directory; archive and delete in Vibe to preserve subagents and plugin snapshots.
 
+With automatic session scanning enabled in Usage settings, opening the dashboard starts a scan. The visible dashboard then scans at the selected interval, and CC Switch scans every ten minutes in the background. **Sync now** runs a scan on demand. All scans read the session directory of the configured Vibe profile.
+
 ## Prompts, Skills and MCP
 
 - **Prompts** manage the global `$VIBE_HOME/AGENTS.md`. Project instruction files remain untouched.

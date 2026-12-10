@@ -36,6 +36,9 @@ pub struct SessionSyncResult {
     pub suspected_duplicates: u32,
     pub deferred_files: u32,
     pub errors: Vec<String>,
+    /// An existing log or rollup changed without inserting a new request.
+    #[serde(skip)]
+    pub(crate) revised_usage: bool,
 }
 
 impl SessionSyncResult {
@@ -47,6 +50,7 @@ impl SessionSyncResult {
             .suspected_duplicates
             .saturating_add(other.suspected_duplicates);
         self.deferred_files = self.deferred_files.saturating_add(other.deferred_files);
+        self.revised_usage |= other.revised_usage;
         self.errors.extend(other.errors);
     }
 }
@@ -263,7 +267,7 @@ fn run_sync_steps(db: &Database, steps: &[SyncStep]) -> SessionSyncResult {
 }
 
 pub(crate) fn notify_sync_result(result: &SessionSyncResult) {
-    if result.imported > 0 {
+    if result.imported > 0 || result.revised_usage {
         crate::usage_events::notify_log_recorded();
     }
 }
@@ -529,24 +533,10 @@ pub(crate) fn sync_claude_session_logs(
 ) -> Result<SessionSyncResult, AppError> {
     let projects_dir = get_claude_config_dir().join("projects");
     if !projects_dir.exists() {
-        return Ok(SessionSyncResult {
-            imported: 0,
-            skipped: 0,
-            files_scanned: 0,
-            suspected_duplicates: 0,
-            deferred_files: 0,
-            errors: vec![],
-        });
+        return Ok(SessionSyncResult::default());
     }
 
-    let mut result = SessionSyncResult {
-        imported: 0,
-        skipped: 0,
-        files_scanned: 0,
-        suspected_duplicates: 0,
-        deferred_files: 0,
-        errors: vec![],
-    };
+    let mut result = SessionSyncResult::default();
 
     // 收集所有 .jsonl 文件
     let jsonl_files = collect_jsonl_files(&projects_dir);
