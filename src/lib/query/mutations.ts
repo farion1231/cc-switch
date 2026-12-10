@@ -1,21 +1,34 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
-import type { SwitchResult } from "@/lib/api/providers";
+import type { ProviderEditorSave, SwitchResult } from "@/lib/api/providers";
+import { parseLiveEditConflict } from "@/lib/errors/liveEditConflict";
 import type { Provider, SessionMeta, Settings } from "@/types";
 import {
   extractErrorMessage,
+  translateKimiProviderMutationError,
   translatePiProviderMutationError,
 } from "@/utils/errorUtils";
 import { generateUUID } from "@/utils/uuid";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { invalidateHermesProviderCaches } from "@/hooks/useHermes";
+import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import { proxyKeys } from "@/lib/query/proxy";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { usageKeys } from "@/lib/query/usage";
+import { sessionKeys } from "@/lib/query/sessions";
 import { invalidatePiProviderCaches } from "@/lib/query/pi";
+import {
+  invalidateAgyLoginCaches,
+  invalidateClaudeOfficialLoginCaches,
+  invalidateGrokCliLoginCaches,
+} from "@/lib/query/subscription";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
+import { appHas } from "@/config/appSpecs";
+import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
@@ -28,6 +41,7 @@ export const useAddProviderMutation = (appId: AppId) => {
         addToLive?: boolean;
         ensureClaudeDesktopOfficialSeed?: boolean;
         ensureGrokBuildOfficialSeed?: boolean;
+        editorSave?: ProviderEditorSave;
       },
     ) => {
       const {
@@ -35,37 +49,42 @@ export const useAddProviderMutation = (appId: AppId) => {
         addToLive,
         ensureClaudeDesktopOfficialSeed,
         ensureGrokBuildOfficialSeed,
+        editorSave,
         ...rest
       } = providerInput;
 
       if (appId === "claude-desktop" && ensureClaudeDesktopOfficialSeed) {
-        await providersApi.ensureClaudeDesktopOfficialProvider();
+        // ensure* returns true only when a new seed row was inserted;
+        // false means the official provider already existed (a no-op).
+        const inserted =
+          await providersApi.ensureClaudeDesktopOfficialProvider();
         const providers = await providersApi.getAll(appId);
         const officialProvider = providers["claude-desktop-official"];
         if (!officialProvider) {
           throw new Error("Claude Desktop official provider was not created");
         }
-        return officialProvider;
+        return { provider: officialProvider, alreadyExisted: !inserted };
       }
 
       if (appId === "grokbuild" && ensureGrokBuildOfficialSeed) {
-        await providersApi.ensureGrokBuildOfficialProvider();
+        const inserted = await providersApi.ensureGrokBuildOfficialProvider();
         const providers = await providersApi.getAll(appId);
         const officialProvider = providers[GROKBUILD_OFFICIAL_PROVIDER_ID];
         if (!officialProvider) {
           throw new Error("Grok Build official provider was not created");
         }
-        return officialProvider;
+        return { provider: officialProvider, alreadyExisted: !inserted };
       }
 
       let id: string;
+      let liveTarget = addToLive;
 
-      if (
-        appId === "opencode" ||
-        appId === "openclaw" ||
-        appId === "hermes" ||
-        appId === "pi"
-      ) {
+      if (appId === "copilot") {
+        // Copilot CLI：自带模型卡的 id 就是 providers.json 里的供应商名（表单填的）；官方卡
+        // 没有 provider 节点，用随机 id，也从不写进 providers.json
+        id = providerInput.providerKey || generateUUID();
+        if (!providerInput.providerKey) liveTarget = false;
+      } else if (appHas(appId, "additive")) {
         if (
           providerInput.category === "omo" ||
           providerInput.category === "omo-slim"
@@ -89,10 +108,10 @@ export const useAddProviderMutation = (appId: AppId) => {
       };
       delete (newProvider as any).providerKey;
 
-      await providersApi.add(newProvider, appId, addToLive);
-      return newProvider;
+      await providersApi.add(newProvider, appId, liveTarget, editorSave);
+      return { provider: newProvider, alreadyExisted: false };
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
 
       if (appId === "opencode") {
@@ -119,6 +138,9 @@ export const useAddProviderMutation = (appId: AppId) => {
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
       }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
+      }
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -128,21 +150,40 @@ export const useAddProviderMutation = (appId: AppId) => {
         );
       }
 
-      toast.success(
-        t("notifications.providerAdded", {
-          defaultValue: "供应商已添加",
-        }),
-        {
-          closeButton: true,
-        },
-      );
+      // Official presets are seeded once per database, so "adding" an official
+      // provider (Claude Desktop / Grok Build) that already exists is a no-op.
+      // Don't claim it was added — otherwise the toast lies (same class of bug
+      // as #6280 for Codex).
+      if (result.alreadyExisted) {
+        toast.info(
+          t("notifications.officialProviderExists", {
+            defaultValue: "该官方供应商已存在，无需重复添加",
+          }),
+          {
+            closeButton: true,
+          },
+        );
+      } else {
+        toast.success(
+          t("notifications.providerAdded", {
+            defaultValue: "供应商已添加",
+          }),
+          {
+            closeButton: true,
+          },
+        );
+      }
     },
     onError: (error: Error) => {
+      // 编辑冲突由对话框让用户选保留哪一边，不弹失败提示。
+      if (parseLiveEditConflict(error)) return;
       const rawDetail = extractErrorMessage(error);
       const detail =
-        (appId === "pi"
+        (appHas(appId, "piFamily")
           ? translatePiProviderMutationError(rawDetail, t)
-          : "") ||
+          : appId === "kimi"
+            ? translateKimiProviderMutationError(rawDetail, t)
+            : "") ||
         rawDetail ||
         t("common.unknown");
       toast.error(
@@ -152,9 +193,23 @@ export const useAddProviderMutation = (appId: AppId) => {
         }),
       );
     },
-    onSettled: async () => {
-      if (appId === "pi") {
-        await invalidatePiProviderCaches(queryClient);
+    onSettled: async (_data, _error, variables) => {
+      if (appHas(appId, "piFamily")) {
+        await invalidatePiProviderCaches(queryClient, appId);
+      } else if (appId === "agy") {
+        await invalidateAgyLoginCaches(queryClient);
+      } else if (
+        appId === "claude" &&
+        (variables.category === "official" ||
+          variables.meta?.authBinding?.authProvider === "claude_official")
+      ) {
+        await invalidateClaudeOfficialLoginCaches(queryClient);
+      } else if (
+        appId === "grokbuild" &&
+        (variables.category === "official" ||
+          variables.ensureGrokBuildOfficialSeed)
+      ) {
+        await invalidateGrokCliLoginCaches(queryClient);
       }
     },
   });
@@ -168,11 +223,13 @@ export const useUpdateProviderMutation = (appId: AppId) => {
     mutationFn: async ({
       provider,
       originalId,
+      editorSave,
     }: {
       provider: Provider;
       originalId?: string;
+      editorSave?: ProviderEditorSave;
     }) => {
-      await providersApi.update(provider, appId, originalId);
+      await providersApi.update(provider, appId, originalId, editorSave);
       return provider;
     },
     onSuccess: async (provider, variables) => {
@@ -193,6 +250,9 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
       }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
+      }
       toast.success(
         t("notifications.updateSuccess", {
           defaultValue: "供应商更新成功",
@@ -203,11 +263,14 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       );
     },
     onError: (error: Error) => {
+      if (parseLiveEditConflict(error)) return;
       const rawDetail = extractErrorMessage(error);
       const detail =
-        (appId === "pi"
+        (appHas(appId, "piFamily")
           ? translatePiProviderMutationError(rawDetail, t)
-          : "") ||
+          : appId === "kimi"
+            ? translateKimiProviderMutationError(rawDetail, t)
+            : "") ||
         rawDetail ||
         t("common.unknown");
       toast.error(
@@ -217,9 +280,27 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         }),
       );
     },
-    onSettled: async () => {
-      if (appId === "pi") {
-        await invalidatePiProviderCaches(queryClient);
+    onSettled: async (_data, _error, variables) => {
+      if (appHas(appId, "piFamily")) {
+        await invalidatePiProviderCaches(queryClient, appId);
+      } else if (appId === "agy") {
+        await invalidateAgyLoginCaches(queryClient);
+      } else if (appId === "kimi" || appId === "qoder") {
+        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", appId],
+        });
+      } else if (appId === "grokbuild") {
+        // 保存当前绑号的 Grok 官方卡会把原 CLI 登录收进授权中心再写入绑定的号；
+        // 写入失败前也可能已经收过：成功失败都重读
+        await invalidateGrokCliLoginCaches(queryClient);
+      } else if (
+        appId === "claude" &&
+        (variables.provider.category === "official" ||
+          variables.provider.meta?.authBinding?.authProvider ===
+            "claude_official")
+      ) {
+        await invalidateClaudeOfficialLoginCaches(queryClient);
       }
     },
   });
@@ -260,6 +341,9 @@ export const useDeleteProviderMutation = (appId: AppId) => {
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
       }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
+      }
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -281,9 +365,11 @@ export const useDeleteProviderMutation = (appId: AppId) => {
     onError: (error: Error) => {
       const rawDetail = extractErrorMessage(error);
       const detail =
-        (appId === "pi"
+        (appHas(appId, "piFamily")
           ? translatePiProviderMutationError(rawDetail, t)
-          : "") ||
+          : appId === "kimi"
+            ? translateKimiProviderMutationError(rawDetail, t)
+            : "") ||
         rawDetail ||
         t("common.unknown");
       toast.error(
@@ -294,8 +380,13 @@ export const useDeleteProviderMutation = (appId: AppId) => {
       );
     },
     onSettled: async () => {
-      if (appId === "pi") {
-        await invalidatePiProviderCaches(queryClient);
+      if (appHas(appId, "piFamily")) {
+        await invalidatePiProviderCaches(queryClient, appId);
+      } else if (appId === "kimi" || appId === "qoder") {
+        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", appId],
+        });
       }
     },
   });
@@ -311,10 +402,14 @@ export const useSwitchProviderMutation = (appId: AppId) => {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+      if (appId === "claude") {
+        // 切到绑了账号的官方卡时，后端可能把原来的默认登录收成了新账号：授权中心和套餐缓存要重读
+        await invalidateClaudeOfficialLoginCaches(queryClient);
+      }
       if (appId === "claude-desktop") {
         await queryClient.invalidateQueries({ queryKey: proxyKeys.status });
         await queryClient.invalidateQueries({
-          queryKey: ["claudeDesktopStatus"],
+          queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
         });
       }
 
@@ -347,6 +442,9 @@ export const useSwitchProviderMutation = (appId: AppId) => {
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient);
       }
+      if (appId === "zcode") {
+        await invalidateZcodeProviderCaches(queryClient);
+      }
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -377,8 +475,17 @@ export const useSwitchProviderMutation = (appId: AppId) => {
       );
     },
     onSettled: async () => {
-      if (appId === "pi") {
-        await invalidatePiProviderCaches(queryClient);
+      if (appHas(appId, "piFamily")) {
+        await invalidatePiProviderCaches(queryClient, appId);
+      }
+      if (appId === "agy") {
+        // 切卡可能切换 Antigravity 网关或绑定账号；只等快速的登录状态，额度后台异步刷新，不阻塞切卡
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
+      }
+      if (appId === "grokbuild") {
+        // 切到绑号的 Grok 官方卡时，后端可能把原 CLI 登录收成了新账号；
+        // 切换失败前也可能已经收过，所以成功失败都重读授权中心和 CLI 额度
+        await invalidateGrokCliLoginCaches(queryClient);
       }
     },
   });
@@ -394,6 +501,15 @@ export const useDeleteSessionMutation = () => {
       return input;
     },
     onSuccess: async (input) => {
+      const deleted = queryClient
+        .getQueryData<SessionMeta[]>(["sessions"])
+        ?.find(
+          (session) =>
+            session.providerId === input.providerId &&
+            session.sessionId === input.sessionId &&
+            session.sourcePath === input.sourcePath,
+        );
+      const deletedTitle = deleted?.title?.trim() || deleted?.summary?.trim();
       queryClient.setQueryData<SessionMeta[]>(["sessions"], (current) =>
         (current ?? []).filter(
           (session) =>
@@ -405,15 +521,20 @@ export const useDeleteSessionMutation = () => {
         ),
       );
       queryClient.removeQueries({
-        queryKey: ["sessionMessages", input.providerId, input.sourcePath],
+        queryKey: sessionKeys.messages(input.providerId, input.sourcePath),
+      });
+      queryClient.removeQueries({
+        queryKey: sessionKeys.transcript(input.providerId, input.sourcePath),
       });
 
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
 
       toast.success(
-        t("sessionManager.sessionDeleted", {
-          defaultValue: "会话已删除",
-        }),
+        deletedTitle
+          ? t("sessionManager.sessionDeletedNamed", { title: deletedTitle })
+          : t("sessionManager.sessionDeleted", {
+              defaultValue: "会话已删除",
+            }),
       );
     },
     onError: (error: Error) => {
@@ -430,16 +551,38 @@ export const useDeleteSessionMutation = () => {
 
 export const useSaveSettingsMutation = () => {
   const queryClient = useQueryClient();
+  const { i18n } = useTranslation();
 
   return useMutation({
     mutationFn: async (settings: Settings) => {
+      // 保存前的版本要在保存前从缓存里取：没选版本时改界面语言也会换版本
+      const previous = queryClient.getQueryData<Settings>(["settings"]);
       await settingsApi.save(settings);
+      return {
+        qoderEditionChanged:
+          qoderEdition(previous, i18n.language) !==
+          qoderEdition(settings, i18n.language),
+        workbuddyEditionChanged:
+          workbuddyEdition(previous, i18n.language) !==
+          workbuddyEdition(settings, i18n.language),
+      };
     },
-    onSuccess: async () => {
+    onSuccess: async ({ qoderEditionChanged, workbuddyEditionChanged }) => {
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       await queryClient.invalidateQueries({
         queryKey: ["opencode", "runtime-models"],
       });
+      // 供应商列表的键不带版本：换了版本不重读，就还显示上一个版本的「已添加 / 默认」
+      if (qoderEditionChanged) {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "qoder"],
+        });
+      }
+      if (workbuddyEditionChanged) {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "workbuddy"],
+        });
+      }
     },
   });
 };

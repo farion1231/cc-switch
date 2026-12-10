@@ -4,7 +4,7 @@ import {
   extractCodexBaseUrl,
   extractCodexModelName,
   extractCodexWireApi,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 
 const expectedChatPresets = new Map<
   string,
@@ -24,7 +24,6 @@ const expectedChatPresets = new Map<
     {
       baseUrl: "https://qianfan.baidubce.com/v2/tokenplan/personal",
       contextWindows: {
-        "deepseek-v4-pro": 1048576,
         "deepseek-v4-flash": 1048576,
         "deepseek-v4-flash-0731": 1048576,
         "glm-5.2": 1048576,
@@ -65,7 +64,7 @@ const expectedChatPresets = new Map<
   [
     "BaiLing",
     {
-      baseUrl: "https://api.tbox.cn/api/llm/v1",
+      baseUrl: "https://api.ant-ling.com/v1",
       contextWindows: { "Ling-2.6-1T": 262144 },
     },
   ],
@@ -87,7 +86,7 @@ const expectedChatPresets = new Map<
     "AtlasCloud",
     {
       baseUrl: "https://api.atlascloud.ai/v1",
-      contextWindows: { "zai-org/glm-5.2": 1048576 },
+      contextWindows: { "zai-org/glm-5.3": 1048576 },
     },
   ],
   [
@@ -101,7 +100,7 @@ const expectedChatPresets = new Map<
     "Nvidia",
     {
       baseUrl: "https://integrate.api.nvidia.com/v1",
-      contextWindows: { "moonshotai/kimi-k3": 1048576 },
+      contextWindows: { "moonshotai/kimi-k2.6": 262144 },
     },
   ],
   [
@@ -111,16 +110,52 @@ const expectedChatPresets = new Map<
       contextWindows: {
         "glm-5.3": 1000000,
         "glm-5.3-flash": 1000000,
-        "kimi-k3": 1048576,
-        "deepseek-v4-pro": 1048576,
-        "deepseek-v4-flash": 1048576,
-        "mimo-v2.5-pro": 1048576,
+        "kimi-k3.1-pro": 1048576,
+        "deepseek-v4.1-flash": 1048576,
+        "mimo-v2.6-pro": 1048576,
+      },
+    },
+  ],
+  [
+    "Gemini",
+    {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/v1/",
+      contextWindows: {
+        "gemini-4-carbon": 1048576,
+        "gemini-4-hydrogen": 1048576,
+        "gemini-4-neon": 1048576,
       },
     },
   ],
 ]);
 
 describe("Codex Chat provider presets", () => {
+  it.each([
+    ["StepFun API", "https://api.stepfun.com/v1", "step-3.7-flash"],
+    ["StepFun API en", "https://api.stepfun.ai/v1", "step-3.7-flash"],
+    ["Baidu Qianfan", "https://qianfan.baidubce.com/v2", "deepseek-v4-flash"],
+    [
+      "Astron Coding Plan",
+      "https://maas-coding-api.cn-huabei-1.xf-yun.com/v1",
+      "astron-code-latest",
+    ],
+  ])(
+    "connects %s to its native Responses endpoint",
+    (name, baseUrl, modelId) => {
+      const preset = codexProviderPresets.find((item) => item.name === name);
+
+      expect(preset, `${name} preset`).toBeDefined();
+      expect(preset?.apiFormat).toBe("openai_responses");
+      expect(extractCodexBaseUrl(preset?.config)).toBe(baseUrl);
+      expect(extractCodexWireApi(preset?.config)).toBe("responses");
+      expect(extractCodexModelName(preset?.config)).toBe(modelId);
+      expect(preset?.endpointCandidates).toContain(baseUrl);
+      expect(preset?.modelCatalog?.[0]?.model).toBe(modelId);
+      expect(preset?.codexChatReasoning).toBeUndefined();
+      expect(preset?.promptCacheRouting).toBeUndefined();
+    },
+  );
+
   it("drops prompt cache routing once Kimi Coding is direct-connect", () => {
     // promptCacheRouting 只被 Responses→Chat 转换层消费（forwarder 在转换后
     // 重注入 prompt_cache_key）。原生直连由 Codex 自己发 prompt_cache_key，
@@ -131,6 +166,32 @@ describe("Codex Chat provider presets", () => {
 
     expect(preset?.apiFormat).toBe("openai_responses");
     expect(preset?.promptCacheRouting).toBeUndefined();
+  });
+
+  it("keeps open-weight Qwen models scoped to pay-as-you-go catalogs", () => {
+    for (const name of ["千问AI平台", "QwenCloud"]) {
+      const preset = codexProviderPresets.find((item) => item.name === name);
+      expect(preset, name).toBeDefined();
+      expect(preset?.modelCatalog).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            model: "qwen3.8-2.4t-a95b",
+            inputModalities: ["text"],
+          }),
+          expect.objectContaining({
+            model: "qwen3.8-27b",
+            inputModalities: ["text", "image"],
+          }),
+        ]),
+      );
+    }
+    for (const name of ["千问AI平台 Token Plan", "QwenCloud Token Plan"]) {
+      const preset = codexProviderPresets.find((item) => item.name === name);
+      expect(preset, name).toBeDefined();
+      const models = preset?.modelCatalog?.map((row) => row.model) ?? [];
+      expect(models).not.toContain("qwen3.8-2.4t-a95b");
+      expect(models).not.toContain("qwen3.8-27b");
+    }
   });
 
   it("marks migrated Chat Completions presets for local routing", () => {
@@ -170,34 +231,66 @@ describe("Codex Chat provider presets", () => {
       ["BytePlus", { contextWindows: { "ark-code-latest": 256000 } }],
       [
         "Volcengine Doubao",
-        { contextWindows: { "doubao-seed-2-1-pro-260628": 262144 } },
+        { contextWindows: { "doubao-seed-2-1-pro-260915": 262144 } },
       ],
-      ["千问AI平台", { contextWindows: { "qwen3.8-max": 983616 } }],
+      [
+        "千问AI平台",
+        {
+          contextWindows: {
+            "qwen3.8-max": 983616,
+            "qwen3.8-2.4t-a95b": 983616,
+            "qwen3.8-27b": 983616,
+          },
+        },
+      ],
       // 腾讯 TokenHub 官方 Codex 文档确认 hy3 原生 Responses（2026-07-14）
       [
         "Tencent Hunyuan",
-        { contextWindows: { hy3: 256000, "hy3-preview": 256000 } },
+        {
+          contextWindows: {
+            hy3: 256000,
+            "hy3-preview": 256000,
+            "hy4-preview": 960000,
+          },
+        },
       ],
-      // DeepSeek 官方 Codex 文档确认 deepseek-v4-flash 原生 Responses；
+      // DeepSeek 官方 Codex 文档的 V4.1 Flash 使用 deepseek-flash；
       // catalog 由后端按 deepseek.com host 镜像官方 models.json 生成
       [
         "DeepSeek",
         {
           contextWindows: {
-            "deepseek-v4-flash": 1048576,
-            "deepseek-v4-pro": 1048576,
+            "deepseek-flash": 1048576,
           },
         },
       ],
       ["Longcat", { contextWindows: { "LongCat-2.0": 1048576 } }],
-      ["MiniMax", { contextWindows: { "MiniMax-M3": 1000000 } }],
-      ["MiniMax en", { contextWindows: { "MiniMax-M3": 1000000 } }],
+      [
+        "MiniMax",
+        {
+          baseUrl: "https://api.minimax.cn/v1",
+          contextWindows: {
+            "MiniMax-M3.1-Flash": 1000000,
+            "MiniMax-M4": 1000000,
+          },
+        },
+      ],
+      [
+        "MiniMax en",
+        {
+          contextWindows: {
+            "MiniMax-M3.1-Flash": 1000000,
+            "MiniMax-M4": 1000000,
+          },
+        },
+      ],
       [
         "Xiaomi MiMo",
         {
           contextWindows: {
-            "mimo-v2.5-pro": 1048576,
-            "mimo-v2.5": 1048576,
+            "mimo-v2.6-pro": 1048576,
+            "mimo-v2.6-flash": 1048576,
+            "mimo-v2.6-pro-ultraspeed": 1048576,
           },
         },
       ],
@@ -205,8 +298,8 @@ describe("Codex Chat provider presets", () => {
         "Xiaomi MiMo Token Plan (China)",
         {
           contextWindows: {
-            "mimo-v2.5-pro": 1048576,
-            "mimo-v2.5": 1048576,
+            "mimo-v2.6-pro": 1048576,
+            "mimo-v2.6-flash": 1048576,
           },
         },
       ],
@@ -219,14 +312,18 @@ describe("Codex Chat provider presets", () => {
         "Zhipu GLM",
         {
           baseUrl: "https://open.bigmodel.cn/api/v1",
-          contextWindows: { "glm-5.3": 1048576, "glm-5-turbo": 204800 },
+          contextWindows: {
+            "glm-5.3": 1048576,
+            "glm-5.3-flash": 1048576,
+            "glm-5-turbo": 204800,
+          },
         },
       ],
       [
         "Zhipu GLM en",
         {
           baseUrl: "https://api.z.ai/api/v1",
-          contextWindows: { "glm-5.3": 1048576 },
+          contextWindows: { "glm-5.3": 1048576, "glm-5.3-flash": 1048576 },
         },
       ],
       // Kimi 两份官方 Codex 接入文档均要求 wire_api = "responses"，并明写服务
@@ -245,7 +342,7 @@ describe("Codex Chat provider presets", () => {
         {
           baseUrl: "https://api.kimi.com/coding/v1",
           contextWindows: {
-            "kimi-for-coding": 262144,
+            "kimi-for-coding": 1048576,
             "kimi-for-coding-highspeed": 262144,
             k3: 1048576,
             "k3-256k": 262144,
@@ -288,7 +385,7 @@ describe("Codex Chat provider presets", () => {
 
   it("ships per-model reasoningLevels for OpenCode Go mirroring models.dev", () => {
     // Zen 网关的合法 effort 档位是逐模型的（models.dev reasoning_options，
-    // 2026-09-10）：统一并集映射会把 high 发给仅声明 max 的 kimi-k3，
+    // 2026-09-10）：统一并集映射会把 high 发给仅声明 max 的 kimi-k3.1-pro（原 kimi-k3），
     // 此测试锁住逐模型表，防回退。
     const preset = codexProviderPresets.find(
       (item) => item.name === "OpenCode Go",
@@ -306,10 +403,9 @@ describe("Codex Chat provider presets", () => {
     ).toEqual({
       "glm-5.3": ["low", "high", "max"],
       "glm-5.3-flash": ["low", "high", "max"],
-      "kimi-k3": ["max"],
-      "deepseek-v4-pro": ["high", "max"],
-      "deepseek-v4-flash": ["low", "high", "max"],
-      "mimo-v2.5-pro": null,
+      "kimi-k3.1-pro": ["max"],
+      "deepseek-v4.1-flash": ["low", "high", "max"],
+      "mimo-v2.6-pro": null,
     });
   });
 });

@@ -2,14 +2,28 @@
 
 use super::calculator::{CostBreakdown, CostCalculator, ModelPricing};
 use super::parser::TokenUsage;
+use crate::app_config::AppType;
 use crate::database::{Database, PRICING_SOURCE_REQUEST, PRICING_SOURCE_RESPONSE};
 use crate::error::AppError;
 use crate::services::sql_helpers::{INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL};
-use crate::services::usage_stats::{find_model_pricing_row, is_placeholder_pricing_model};
+use crate::services::usage_stats::is_placeholder_pricing_model;
 use rusqlite::OptionalExtension;
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
-use std::str::FromStr;
+
+/// `proxy_request_logs.error_message` 的字符数上限。上游错误体（中转站整页
+/// HTML、长 JSON）原样入库时，高频报错能把库撑到数 GB（#6706）。按字符而非
+/// 字节截断，不会切坏 UTF-8；取值与 Pi 会话导入的 errorMessage 上限一致。
+pub(crate) const MAX_ERROR_MESSAGE_CHARS: usize = 4096;
+
+/// 保留错误信息的前 `MAX_ERROR_MESSAGE_CHARS` 个字符：状态行、错误码和
+/// 错误描述都在开头，定位问题足够。
+fn bound_error_message(message: &str) -> &str {
+    match message.char_indices().nth(MAX_ERROR_MESSAGE_CHARS) {
+        Some((byte_index, _)) => &message[..byte_index],
+        None => message,
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct UsageSemantic {
@@ -132,8 +146,10 @@ impl<'a> UsageLogger<'a> {
 
         let (request_id, replace_session_log, collision) = match existing {
             None => (log.request_id.clone(), false, false),
+            // 会话日志先导入了同一个请求（Antigravity 的 genai 请求和会话导入共用
+            // `agy:<会话>:<步骤>`）：以代理这份为准，带着真实的供应商替换掉。
             Some((data_source, _existing_semantic))
-                if data_source.as_deref() == Some("session_log") =>
+                if matches!(data_source.as_deref(), Some("session_log" | "agy_session")) =>
             {
                 (log.request_id.clone(), true, false)
             }
@@ -166,6 +182,7 @@ impl<'a> UsageLogger<'a> {
         } else {
             "INSERT OR IGNORE"
         };
+        let error_message = log.error_message.as_deref().map(bound_error_message);
         let sql = format!(
             "{insert_verb} INTO proxy_request_logs (
                 request_id, provider_id, app_type, model, request_model, pricing_model,
@@ -199,7 +216,7 @@ impl<'a> UsageLogger<'a> {
                     log.latency_ms as i64,
                     log.first_token_ms.map(|v| v as i64),
                     log.status_code as i64,
-                    log.error_message,
+                    error_message,
                     log.session_id,
                     log.provider_type,
                     log.is_streaming as i64,
@@ -253,47 +270,9 @@ impl<'a> UsageLogger<'a> {
         .map_err(|error| AppError::Database(format!("查询 usage request_id 失败: {error}")))
     }
 
-    /// 记录失败的请求
+    /// 记录失败的请求（带请求上下文）
     ///
-    /// 用于记录无法从上游获取 usage 信息的失败请求
-    #[allow(dead_code, clippy::too_many_arguments)]
-    pub fn log_error(
-        &self,
-        request_id: String,
-        provider_id: String,
-        app_type: String,
-        model: String,
-        status_code: u16,
-        error_message: String,
-        latency_ms: u64,
-    ) -> Result<(), AppError> {
-        let request_model = model.clone();
-        let log = RequestLog {
-            request_id,
-            provider_id,
-            app_type,
-            model,
-            request_model,
-            // 错误行未经过计价，留空（回填的 has_usage 闸门也不会碰全 0 行）
-            pricing_model: String::new(),
-            usage: TokenUsage::default(),
-            cost: None,
-            latency_ms,
-            first_token_ms: None,
-            status_code,
-            error_message: Some(error_message),
-            session_id: None,
-            provider_type: None,
-            is_streaming: false,
-            cost_multiplier: "1.0".to_string(),
-        };
-
-        self.log_request(&log)
-    }
-
-    /// 记录失败的请求（带更多上下文信息）
-    ///
-    /// 相比 log_error，这个方法接受更多参数以提供完整的请求上下文
+    /// `model` 是发往上游的模型名，`request_model` 是客户端请求里的原名（没映射时两者相同）。
     #[allow(clippy::too_many_arguments)]
     pub fn log_error_with_context(
         &self,
@@ -301,6 +280,7 @@ impl<'a> UsageLogger<'a> {
         provider_id: String,
         app_type: String,
         model: String,
+        request_model: String,
         status_code: u16,
         error_message: String,
         latency_ms: u64,
@@ -308,7 +288,6 @@ impl<'a> UsageLogger<'a> {
         session_id: Option<String>,
         provider_type: Option<String>,
     ) -> Result<(), AppError> {
-        let request_model = model.clone();
         let log = RequestLog {
             request_id,
             provider_id,
@@ -334,111 +313,32 @@ impl<'a> UsageLogger<'a> {
 
     /// 获取模型定价
     pub fn get_model_pricing(&self, model_id: &str) -> Result<Option<ModelPricing>, AppError> {
-        let conn = crate::database::lock_conn!(self.db.conn);
-        let row = find_model_pricing_row(&conn, model_id)?;
-        match row {
-            Some((input, output, cache_read, cache_creation)) => {
-                ModelPricing::from_strings(&input, &output, &cache_read, &cache_creation)
-                    .map(Some)
-                    .map_err(|e| AppError::Database(format!("解析定价数据失败: {e}")))
-            }
-            None => Ok(None),
-        }
+        self.db.cached_model_pricing(model_id)
     }
 
-    /// 获取有效的倍率与计费模式来源（供应商优先，未配置则回退全局默认）
-    pub async fn resolve_pricing_config(
-        &self,
-        provider_id: &str,
-        app_type: &str,
-    ) -> (Decimal, String) {
-        // Claude Desktop 网关没有独立的全局计费配置（proxy_config 的 CHECK 仅
-        // 允许 claude/codex/gemini，前端也只暴露三项），全局默认继承 claude；
-        // 供应商级 meta 覆盖仍按 claude-desktop 查找（providers 表按该 app_type 存）。
-        let default_app_type = if app_type == "claude-desktop" {
-            "claude"
-        } else {
-            app_type
+    /// 获取计费模式来源（按请求模型 / 按返回模型），只读应用级全局配置
+    pub fn resolve_pricing_model_source(&self, app_type: &str) -> String {
+        // Claude Desktop 网关没有独立的全局计费配置（proxy_config 的 CHECK 不含
+        // claude-desktop），继承 claude 的设置。
+        let default_app_type = match app_type.parse::<AppType>() {
+            Ok(AppType::ClaudeDesktop) => AppType::Claude,
+            Ok(app) => app,
+            // 不认识的应用没有 proxy_config 行，和查不到行一样按返回模型计费。
+            Err(_) => return PRICING_SOURCE_RESPONSE.to_string(),
         };
-        let default_multiplier_raw =
-            match self.db.get_default_cost_multiplier(default_app_type).await {
-                Ok(value) => value,
-                Err(e) => {
-                    log::warn!("[USG-003] 获取默认倍率失败 (app_type={app_type}): {e}");
-                    "1".to_string()
-                }
-            };
-        let default_multiplier = match Decimal::from_str(&default_multiplier_raw) {
-            Ok(value) => value,
+        match self.db.get_pricing_model_source_sync(&default_app_type) {
+            Ok(value) if value == PRICING_SOURCE_RESPONSE || value == PRICING_SOURCE_REQUEST => {
+                value
+            }
+            Ok(value) => {
+                log::warn!("[USG-003] 计费模式无效 (app_type={app_type}): {value}");
+                PRICING_SOURCE_RESPONSE.to_string()
+            }
             Err(e) => {
-                log::warn!(
-                    "[USG-003] 默认倍率解析失败 (app_type={app_type}): {default_multiplier_raw} - {e}"
-                );
-                Decimal::from(1)
+                log::warn!("[USG-003] 获取计费模式失败 (app_type={app_type}): {e}");
+                PRICING_SOURCE_RESPONSE.to_string()
             }
-        };
-
-        let default_pricing_source_raw =
-            match self.db.get_pricing_model_source(default_app_type).await {
-                Ok(value) => value,
-                Err(e) => {
-                    log::warn!("[USG-003] 获取默认计费模式失败 (app_type={app_type}): {e}");
-                    PRICING_SOURCE_RESPONSE.to_string()
-                }
-            };
-        let default_pricing_source = if default_pricing_source_raw == PRICING_SOURCE_RESPONSE
-            || default_pricing_source_raw == PRICING_SOURCE_REQUEST
-        {
-            default_pricing_source_raw
-        } else {
-            log::warn!(
-                "[USG-003] 默认计费模式无效 (app_type={app_type}): {default_pricing_source_raw}"
-            );
-            PRICING_SOURCE_RESPONSE.to_string()
-        };
-
-        let provider = self
-            .db
-            .get_provider_by_id(provider_id, app_type)
-            .ok()
-            .flatten();
-
-        let (provider_multiplier, provider_pricing_source) = provider
-            .as_ref()
-            .and_then(|p| p.meta.as_ref())
-            .map(|meta| {
-                (
-                    meta.cost_multiplier.as_deref(),
-                    meta.pricing_model_source.as_deref(),
-                )
-            })
-            .unwrap_or((None, None));
-
-        let cost_multiplier = match provider_multiplier {
-            Some(value) => match Decimal::from_str(value) {
-                Ok(parsed) => parsed,
-                Err(e) => {
-                    log::warn!(
-                        "[USG-003] 供应商倍率解析失败 (provider_id={provider_id}): {value} - {e}"
-                    );
-                    default_multiplier
-                }
-            },
-            None => default_multiplier,
-        };
-
-        let pricing_model_source = match provider_pricing_source {
-            Some(value) if value == PRICING_SOURCE_RESPONSE || value == PRICING_SOURCE_REQUEST => {
-                value.to_string()
-            }
-            Some(value) => {
-                log::warn!("[USG-003] 供应商计费模式无效 (provider_id={provider_id}): {value}");
-                default_pricing_source.clone()
-            }
-            None => default_pricing_source.clone(),
-        };
-
-        (cost_multiplier, pricing_model_source)
+        }
     }
 
     /// 计算并记录请求
@@ -447,12 +347,12 @@ impl<'a> UsageLogger<'a> {
         &self,
         request_id: String,
         provider_id: String,
+        multiplier: Decimal,
         app_type: String,
         model: String,
         request_model: String,
         pricing_model: String,
         usage: TokenUsage,
-        cost_multiplier: Decimal,
         latency_ms: u64,
         first_token_ms: Option<u64>,
         status_code: u16,
@@ -471,12 +371,8 @@ impl<'a> UsageLogger<'a> {
             log::warn!("[USG-002] 模型定价未找到，成本将记录为 0: {pricing_model}");
         }
 
-        let cost = CostCalculator::try_calculate_for_app(
-            &app_type,
-            &usage,
-            pricing.as_ref(),
-            cost_multiplier,
-        );
+        let cost =
+            CostCalculator::try_calculate_for_app(&app_type, &usage, pricing.as_ref(), multiplier);
 
         let log = RequestLog {
             request_id,
@@ -494,7 +390,7 @@ impl<'a> UsageLogger<'a> {
             session_id,
             provider_type,
             is_streaming,
-            cost_multiplier: cost_multiplier.to_string(),
+            cost_multiplier: multiplier.normalize().to_string(),
         };
 
         self.log_request(&log)
@@ -504,6 +400,126 @@ impl<'a> UsageLogger<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn billing_multiplier_applies_to_all_models_and_preserves_history() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute_batch(r#"INSERT INTO providers (id, app_type, name, settings_config, meta)
+              VALUES ('discount', 'claude', 'Discount', '{}', '{"billingMultiplier":"0.5","costMultiplier":"9"}'),
+                     ('discount', 'codex', 'Other app', '{}', '{}');
+              INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+              VALUES ('billing-a', 'A', '2', '10'), ('billing-b', 'B', '4', '20');"#)?;
+        }
+        let logger = UsageLogger::new(&db);
+        for (id, app, model) in [
+            ("first", "claude", "billing-a"),
+            ("second", "claude", "billing-b"),
+            ("other", "codex", "billing-a"),
+            ("missing", "claude", "billing-missing"),
+        ] {
+            logger.log_with_calculation(
+                id.into(),
+                "discount".into(),
+                crate::provider::billing_multiplier(
+                    &db.get_provider_by_id("discount", &app.parse::<AppType>().unwrap())?
+                        .unwrap(),
+                ),
+                app.into(),
+                model.into(),
+                model.into(),
+                model.into(),
+                TokenUsage {
+                    input_tokens: 1000000,
+                    ..Default::default()
+                },
+                1,
+                None,
+                200,
+                None,
+                None,
+                false,
+            )?;
+        }
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            for (id, expected) in [
+                ("first", "1.000000"),
+                ("second", "2.000000"),
+                ("other", "2.000000"),
+            ] {
+                let total: String = conn.query_row(
+                    "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id=?1",
+                    [id],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(
+                    total.parse::<Decimal>().unwrap(),
+                    expected.parse::<Decimal>().unwrap()
+                );
+            }
+            let stored: String = conn.query_row(
+                "SELECT cost_multiplier FROM proxy_request_logs WHERE request_id='missing'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(stored, "0.5");
+            conn.execute(
+                "UPDATE providers SET meta='{}' WHERE id='discount' AND app_type='claude'",
+                [],
+            )?;
+            let old: String = conn.query_row(
+                "SELECT cost_multiplier FROM proxy_request_logs WHERE request_id='first'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(old, "0.5");
+        }
+        logger.log_with_calculation(
+            "reset".into(),
+            "discount".into(),
+            Decimal::ONE,
+            "claude".into(),
+            "billing-a".into(),
+            "billing-a".into(),
+            "billing-a".into(),
+            TokenUsage {
+                input_tokens: 1000000,
+                ..Default::default()
+            },
+            1,
+            None,
+            200,
+            None,
+            None,
+            true,
+        )?;
+        let conn = crate::database::lock_conn!(db.conn);
+        let stored: String = conn.query_row(
+            "SELECT cost_multiplier FROM proxy_request_logs WHERE request_id='reset'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(stored, "1");
+        Ok(())
+    }
+
+    #[test]
+    fn billing_multiplier_validates_decimal_bounds() {
+        for raw in ["-1", "NaN", "inf", "1001", "abc", "", "1e2"] {
+            assert!(
+                crate::provider::parse_billing_multiplier(raw).is_err(),
+                "{raw}"
+            );
+        }
+        for raw in ["0", "0.5", "1", "1.5", "1000"] {
+            assert!(
+                crate::provider::parse_billing_multiplier(raw).is_ok(),
+                "{raw}"
+            );
+        }
+    }
 
     fn request_log(request_id: &str, input_tokens: u32) -> RequestLog {
         RequestLog {
@@ -518,6 +534,7 @@ mod tests {
                 output_tokens: 5,
                 cache_read_tokens: 2,
                 cache_creation_tokens: 0,
+                cache_creation_1h_tokens: 0,
                 model: None,
                 message_id: Some("resp-1".to_string()),
             },
@@ -555,6 +572,7 @@ mod tests {
             output_tokens: 500,
             cache_read_tokens: 0,
             cache_creation_tokens: 0,
+            cache_creation_1h_tokens: 0,
             model: None,
             message_id: None,
         };
@@ -562,12 +580,12 @@ mod tests {
         logger.log_with_calculation(
             "req-123".to_string(),
             "provider-1".to_string(),
+            Decimal::ONE,
             "claude".to_string(),
             "test-model".to_string(),
             "req-model".to_string(),
             "test-model".to_string(),
             usage,
-            Decimal::from(1),
             100,
             None,
             200,
@@ -708,6 +726,7 @@ mod tests {
             output_tokens: 5,
             cache_read_tokens: 2,
             cache_creation_tokens: 1,
+            cache_creation_1h_tokens: 0,
             model: Some("claude-sonnet-4-5".to_string()),
             message_id: Some("msg_desktop".to_string()),
         };
@@ -743,14 +762,18 @@ mod tests {
         let db = Database::memory()?;
         let logger = UsageLogger::new(&db);
 
-        logger.log_error(
+        logger.log_error_with_context(
             "req-error".to_string(),
             "provider-1".to_string(),
             "claude".to_string(),
             "unknown-model".to_string(),
+            "unknown-model".to_string(),
             500,
             "Internal Server Error".to_string(),
             50,
+            false,
+            None,
+            None,
         )?;
 
         // 验证错误记录已插入
@@ -764,6 +787,56 @@ mod tests {
             .unwrap();
         assert_eq!(status, 500);
         assert_eq!(error, Some("Internal Server Error".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn bound_error_message_keeps_char_boundaries() {
+        assert_eq!(bound_error_message(""), "");
+        assert_eq!(bound_error_message("short"), "short");
+
+        let exact = "e".repeat(MAX_ERROR_MESSAGE_CHARS);
+        assert_eq!(bound_error_message(&exact), exact);
+
+        // 3 字节（汉）与 4 字节（emoji）字符：按字符计数，截断点落在字符边界
+        for unit in ["汉", "🦀"] {
+            let long = unit.repeat(MAX_ERROR_MESSAGE_CHARS + 1);
+            let bounded = bound_error_message(&long);
+            assert_eq!(bounded.chars().count(), MAX_ERROR_MESSAGE_CHARS);
+            assert_eq!(bounded, unit.repeat(MAX_ERROR_MESSAGE_CHARS));
+        }
+    }
+
+    #[test]
+    fn log_error_bounds_oversized_error_message() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+
+        // #6706：中转站返回数 MB 的整页 HTML 报错，不能原样入库
+        let prefix = "HTTP 502 Bad Gateway: <html><title>上游错误</title>";
+        let body = format!("{prefix}{}", "🦀".repeat(MAX_ERROR_MESSAGE_CHARS * 100));
+        logger.log_error_with_context(
+            "req-huge-error".to_string(),
+            "provider-1".to_string(),
+            "claude".to_string(),
+            "claude-sonnet-4-5".to_string(),
+            "claude-sonnet-4-5".to_string(),
+            502,
+            body,
+            50,
+            false,
+            None,
+            None,
+        )?;
+
+        let conn = crate::database::lock_conn!(db.conn);
+        let stored: String = conn.query_row(
+            "SELECT error_message FROM proxy_request_logs WHERE request_id = 'req-huge-error'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(stored.chars().count(), MAX_ERROR_MESSAGE_CHARS);
+        assert!(stored.starts_with(prefix));
         Ok(())
     }
 

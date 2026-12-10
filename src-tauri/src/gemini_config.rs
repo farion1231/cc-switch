@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 /// 获取 Gemini 配置目录路径（支持设置覆盖）
 pub fn get_gemini_dir() -> PathBuf {
-    if let Some(custom) = crate::settings::get_gemini_override_dir() {
+    if let Some(custom) = crate::settings::get_override_dir(&crate::app_config::AppType::Gemini) {
         return custom;
     }
 
@@ -22,7 +22,6 @@ pub fn get_gemini_env_path() -> PathBuf {
 /// 解析 .env 文件内容为键值对
 ///
 /// 此函数宽松地解析 .env 文件，跳过无效行。
-/// 对于需要严格验证的场景，请使用 `parse_env_file_strict`。
 pub fn parse_env_file(content: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
 
@@ -34,10 +33,13 @@ pub fn parse_env_file(content: &str) -> HashMap<String, String> {
             continue;
         }
 
+        // Gemini CLI loads .env with dotenv, which reads `export KEY=VALUE` as `KEY=VALUE`
+        let line = line.strip_prefix("export ").unwrap_or(line);
+
         // 解析 KEY=VALUE
         if let Some((key, value)) = line.split_once('=') {
             let key = key.trim().to_string();
-            let value = value.trim().to_string();
+            let value = env_value(value).to_string();
 
             // 验证 key 是否有效（不为空，只包含字母、数字和下划线）
             if !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_') {
@@ -49,94 +51,32 @@ pub fn parse_env_file(content: &str) -> HashMap<String, String> {
     map
 }
 
-/// 严格解析 .env 文件内容，返回详细的错误信息
+/// The value dotenv reads from the text after `=`: an unquoted value ends at `#`, and a value in
+/// `"`, `'` or `` ` `` loses the quotes (a comment may follow it).
 ///
-/// 与 `parse_env_file` 不同，此函数在遇到无效行时会返回错误，
-/// 包含行号和详细的错误信息。
-///
-/// # 错误
-///
-/// 返回 `AppError` 如果遇到以下情况：
-/// - 行不包含 `=` 分隔符
-/// - Key 为空或包含无效字符
-/// - Key 不符合环境变量命名规范
-///
-/// # 使用场景
-///
-/// 此函数为未来的严格验证场景预留，当前运行时使用宽松的 `parse_env_file`。
-/// 可用于：
-/// - 配置导入验证
-/// - CLI 工具的严格模式
-/// - 配置文件错误诊断
-///
-/// 已有完整的测试覆盖，可直接使用。
-#[allow(dead_code)]
-pub fn parse_env_file_strict(content: &str) -> Result<HashMap<String, String>, AppError> {
-    let mut map = HashMap::new();
-
-    for (line_num, line) in content.lines().enumerate() {
-        let line = line.trim();
-        let line_number = line_num + 1; // 行号从 1 开始
-
-        // 跳过空行和注释
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-
-        // 检查是否包含 =
-        if !line.contains('=') {
-            return Err(AppError::localized(
-                "gemini.env.parse_error.no_equals",
-                format!("Gemini .env 文件格式错误（第 {line_number} 行）：缺少 '=' 分隔符\n行内容: {line}"),
-                format!("Invalid Gemini .env format (line {line_number}): missing '=' separator\nLine: {line}"),
-            ));
-        }
-
-        // 解析 KEY=VALUE
-        if let Some((key, value)) = line.split_once('=') {
-            let key = key.trim();
-            let value = value.trim();
-
-            // 验证 key 不为空
-            if key.is_empty() {
-                return Err(AppError::localized(
-                    "gemini.env.parse_error.empty_key",
-                    format!("Gemini .env 文件格式错误（第 {line_number} 行）：环境变量名不能为空\n行内容: {line}"),
-                    format!("Invalid Gemini .env format (line {line_number}): variable name cannot be empty\nLine: {line}"),
-                ));
-            }
-
-            // 验证 key 只包含字母、数字和下划线
-            if !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                return Err(AppError::localized(
-                    "gemini.env.parse_error.invalid_key",
-                    format!("Gemini .env 文件格式错误（第 {line_number} 行）：环境变量名只能包含字母、数字和下划线\n变量名: {key}"),
-                    format!("Invalid Gemini .env format (line {line_number}): variable name can only contain letters, numbers, and underscores\nVariable: {key}"),
-                ));
-            }
-
-            map.insert(key.to_string(), value.to_string());
-        }
+/// CC Switch writes values back as `KEY=value`, so a quoted value that dotenv would read
+/// differently without its quotes stays as written.
+fn env_value(raw: &str) -> &str {
+    let raw = raw.trim();
+    let Some(quote) = raw.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) else {
+        return raw.split('#').next().unwrap_or_default().trim_end();
+    };
+    let Some((inner, rest)) = raw[1..].split_once(quote) else {
+        return raw;
+    };
+    let rest = rest.trim_start();
+    let closed = rest.is_empty() || rest.starts_with('#');
+    let needs_quotes = inner.contains('#')
+        || inner != inner.trim()
+        || inner.starts_with(['"', '\'', '`'])
+        // `\"` may be an escaped quote, and dotenv expands `\n` and `\r` in double quotes
+        || inner.ends_with('\\')
+        || (quote == '"' && (inner.contains("\\n") || inner.contains("\\r")));
+    if closed && !needs_quotes {
+        inner
+    } else {
+        raw
     }
-
-    Ok(map)
-}
-
-/// 将键值对序列化为 .env 格式
-pub fn serialize_env_file(map: &HashMap<String, String>) -> String {
-    let mut lines = Vec::new();
-
-    // 按键排序以保证输出稳定
-    let mut keys: Vec<_> = map.keys().collect();
-    keys.sort();
-
-    for key in keys {
-        if let Some(value) = map.get(key) {
-            lines.push(format!("{key}={value}"));
-        }
-    }
-
-    lines.join("\n")
 }
 
 /// 读取 Gemini .env 文件
@@ -172,9 +112,12 @@ pub fn remove_env_entries_preserving_layout(
 
     for line in content.split('\n') {
         let trimmed = line.trim();
+        // 与 parse_env_file 同一口径：dotenv 把 `export KEY=VALUE` 读作 `KEY=VALUE`，
+        // 漏掉前缀会让带 export 的泄漏行永远匹配不上、清不掉
+        let entry = trimmed.strip_prefix("export ").unwrap_or(trimmed);
         let hit = !trimmed.is_empty()
             && !trimmed.starts_with('#')
-            && trimmed.split_once('=').is_some_and(|(key, value)| {
+            && entry.split_once('=').is_some_and(|(key, value)| {
                 doomed
                     .get(key.trim())
                     .is_some_and(|doomed_value| doomed_value == value.trim())
@@ -205,11 +148,6 @@ pub fn remove_gemini_env_entries(doomed: &HashMap<String, String>) -> Result<boo
         }
         None => Ok(false),
     }
-}
-
-/// 写入 Gemini .env 文件（原子操作）
-pub fn write_gemini_env_atomic(map: &HashMap<String, String>) -> Result<(), AppError> {
-    write_gemini_env_text_atomic(&serialize_env_file(map))
 }
 
 /// 写入 Gemini .env 文件（原子操作，内容逐字落盘）
@@ -325,8 +263,16 @@ pub fn validate_gemini_settings_strict(settings: &Value) -> Result<(), AppError>
         return Ok(());
     }
 
-    // 如果 env 不为空，检查必需字段 GEMINI_API_KEY
-    if !env_map.contains_key("GEMINI_API_KEY") {
+    // 如果 env 不为空，要有凭据：GEMINI_API_KEY，或者 Vertex 的 GOOGLE_API_KEY /
+    // GOOGLE_GENAI_USE_VERTEXAI（服务账号凭据走 GOOGLE_APPLICATION_CREDENTIALS 或 ADC）。
+    if ![
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+    ]
+    .iter()
+    .any(|key| env_map.contains_key(*key))
+    {
         return Err(AppError::localized(
             "gemini.validation.missing_api_key",
             "Gemini 配置缺少必需字段: GEMINI_API_KEY",
@@ -342,94 +288,6 @@ pub fn validate_gemini_settings_strict(settings: &Value) -> Result<(), AppError>
 /// 返回路径：`~/.gemini/settings.json`（与 `.env` 文件同级）
 pub fn get_gemini_settings_path() -> PathBuf {
     get_gemini_dir().join("settings.json")
-}
-
-/// 更新 Gemini 目录 settings.json 中的 security.auth.selectedType 字段
-///
-/// 此函数会：
-/// 1. 读取现有的 settings.json（如果存在）
-/// 2. 只更新 `security.auth.selectedType` 字段，保留其他所有字段
-/// 3. 原子性写入文件
-///
-/// # 参数
-/// - `selected_type`: 要设置的 selectedType 值（如 "gemini-api-key" 或 "oauth-personal"）
-fn update_selected_type(selected_type: &str) -> Result<(), AppError> {
-    let settings_path = get_gemini_settings_path();
-
-    // 确保目录存在
-    if let Some(parent) = settings_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-    }
-
-    // 读取现有的 settings.json（如果存在）
-    let mut settings_content = if settings_path.exists() {
-        let content =
-            fs::read_to_string(&settings_path).map_err(|e| AppError::io(&settings_path, e))?;
-        serde_json::from_str::<Value>(&content).unwrap_or_else(|_| serde_json::json!({}))
-    } else {
-        serde_json::json!({})
-    };
-
-    // 只更新 security.auth.selectedType 字段
-    if let Some(obj) = settings_content.as_object_mut() {
-        let security = obj
-            .entry("security")
-            .or_insert_with(|| serde_json::json!({}));
-
-        if let Some(security_obj) = security.as_object_mut() {
-            let auth = security_obj
-                .entry("auth")
-                .or_insert_with(|| serde_json::json!({}));
-
-            if let Some(auth_obj) = auth.as_object_mut() {
-                auth_obj.insert(
-                    "selectedType".to_string(),
-                    Value::String(selected_type.to_string()),
-                );
-            }
-        }
-    }
-
-    // 写入文件
-    crate::config::write_json_file(&settings_path, &settings_content)?;
-
-    Ok(())
-}
-
-/// 为 Packycode Gemini 供应商写入 settings.json
-///
-/// 设置 `~/.gemini/settings.json` 中的：
-/// ```json
-/// {
-///   "security": {
-///     "auth": {
-///       "selectedType": "gemini-api-key"
-///     }
-///   }
-/// }
-/// ```
-///
-/// 保留文件中的其他所有字段。
-pub fn write_packycode_settings() -> Result<(), AppError> {
-    update_selected_type("gemini-api-key")
-}
-
-/// 为 Google 官方 Gemini 供应商写入 settings.json（OAuth 模式）
-///
-/// 设置 `~/.gemini/settings.json` 中的：
-/// ```json
-/// {
-///   "security": {
-///     "auth": {
-///       "selectedType": "oauth-personal"
-///     }
-///   }
-/// }
-/// ```
-///
-/// 保留文件中的其他所有字段。
-pub fn write_google_oauth_settings() -> Result<(), AppError> {
-    update_selected_type("oauth-personal")
 }
 
 #[cfg(test)]
@@ -462,15 +320,65 @@ GEMINI_MODEL=gemini-3.5-flash
     }
 
     #[test]
-    fn test_serialize_env_file() {
-        let mut map = HashMap::new();
-        map.insert("GEMINI_API_KEY".to_string(), "sk-test".to_string());
-        map.insert("GEMINI_MODEL".to_string(), "gemini-3.5-flash".to_string());
+    fn test_parse_env_file_reads_export_lines() {
+        let content = r#"# Gemini CLI
+export GEMINI_API_KEY=AIza-user-key
+export GEMINI_MODEL=gemini-2.5-pro
+"#;
 
-        let content = serialize_env_file(&map);
+        let map = parse_env_file(content);
 
-        assert!(content.contains("GEMINI_API_KEY=sk-test"));
-        assert!(content.contains("GEMINI_MODEL=gemini-3.5-flash"));
+        assert_eq!(
+            map.get("GEMINI_API_KEY"),
+            Some(&"AIza-user-key".to_string())
+        );
+        assert_eq!(map.get("GEMINI_MODEL"), Some(&"gemini-2.5-pro".to_string()));
+    }
+
+    #[test]
+    fn test_parse_env_file_strips_quotes_and_inline_comments() {
+        let content = r#"GOOGLE_CLOUD_PROJECT="your-project-id"
+export GEMINI_API_KEY='AIza-user-key'
+GOOGLE_GEMINI_BASE_URL=`https://relay.example`
+GEMINI_MODEL=gemini-2.5-pro # default model
+GOOGLE_CLOUD_LOCATION="us-central1" # region
+GEMINI_SANDBOX=""
+"#;
+
+        let map = parse_env_file(content);
+
+        for (key, value) in [
+            ("GOOGLE_CLOUD_PROJECT", "your-project-id"),
+            ("GEMINI_API_KEY", "AIza-user-key"),
+            ("GOOGLE_GEMINI_BASE_URL", "https://relay.example"),
+            ("GEMINI_MODEL", "gemini-2.5-pro"),
+            ("GOOGLE_CLOUD_LOCATION", "us-central1"),
+            ("GEMINI_SANDBOX", ""),
+        ] {
+            assert_eq!(map.get(key).map(String::as_str), Some(value), "{key}");
+        }
+    }
+
+    #[test]
+    fn test_parse_env_file_keeps_values_that_need_their_quotes() {
+        // Values are written back as `KEY=value`, so one that dotenv would read
+        // differently without its quotes stays as written.
+        for value in [
+            r#""a#b""#,
+            r#"" padded ""#,
+            r#""line\nbreak""#,
+            r#""'x'""#,
+            r#""a\" # x""#,
+            r#""a" b"#,
+            r#""unterminated"#,
+            "'it''s'",
+        ] {
+            let map = parse_env_file(&format!("GEMINI_CLI_CUSTOM_HEADERS={value}\n"));
+            assert_eq!(
+                map.get("GEMINI_CLI_CUSTOM_HEADERS").map(String::as_str),
+                Some(value)
+            );
+        }
     }
 
     #[test]
@@ -488,84 +396,7 @@ GEMINI_MODEL=gemini-3.5-flash
     }
 
     #[test]
-    fn test_parse_env_file_strict_success() {
-        // 测试严格模式下正常解析
-        let content = r#"
-# Comment line
-GOOGLE_GEMINI_BASE_URL=https://example.com
-GEMINI_API_KEY=sk-test123
-GEMINI_MODEL=gemini-3.5-flash
-
-# Another comment
-"#;
-
-        let result = parse_env_file_strict(content);
-        assert!(result.is_ok());
-
-        let map = result.unwrap();
-        assert_eq!(map.len(), 3);
-        assert_eq!(
-            map.get("GOOGLE_GEMINI_BASE_URL"),
-            Some(&"https://example.com".to_string())
-        );
-        assert_eq!(map.get("GEMINI_API_KEY"), Some(&"sk-test123".to_string()));
-        assert_eq!(
-            map.get("GEMINI_MODEL"),
-            Some(&"gemini-3.5-flash".to_string())
-        );
-    }
-
-    #[test]
-    fn test_parse_env_file_strict_missing_equals() {
-        // 测试严格模式下检测缺少 = 的行
-        let content = "GOOGLE_GEMINI_BASE_URL=https://example.com
-INVALID_LINE_WITHOUT_EQUALS
-GEMINI_API_KEY=sk-test123";
-
-        let result = parse_env_file_strict(content);
-        assert!(result.is_err());
-
-        let err = result.unwrap_err();
-        let err_msg = format!("{err:?}");
-        assert!(err_msg.contains("第 2 行") || err_msg.contains("line 2"));
-        assert!(err_msg.contains("INVALID_LINE_WITHOUT_EQUALS"));
-    }
-
-    #[test]
-    fn test_parse_env_file_strict_empty_key() {
-        // 测试严格模式下检测空 key
-        let content = "GOOGLE_GEMINI_BASE_URL=https://example.com
-=value_without_key
-GEMINI_API_KEY=sk-test123";
-
-        let result = parse_env_file_strict(content);
-        assert!(result.is_err());
-
-        let err = result.unwrap_err();
-        let err_msg = format!("{err:?}");
-        assert!(err_msg.contains("第 2 行") || err_msg.contains("line 2"));
-        assert!(err_msg.contains("empty") || err_msg.contains("空"));
-    }
-
-    #[test]
-    fn test_parse_env_file_strict_invalid_key_characters() {
-        // 测试严格模式下检测无效字符（如空格、特殊符号）
-        let content = "GOOGLE_GEMINI_BASE_URL=https://example.com
-INVALID KEY WITH SPACES=value
-GEMINI_API_KEY=sk-test123";
-
-        let result = parse_env_file_strict(content);
-        assert!(result.is_err());
-
-        let err = result.unwrap_err();
-        let err_msg = format!("{err:?}");
-        assert!(err_msg.contains("第 2 行") || err_msg.contains("line 2"));
-        assert!(err_msg.contains("INVALID KEY WITH SPACES"));
-    }
-
-    #[test]
-    fn test_parse_env_file_lax_vs_strict() {
-        // 测试宽松模式和严格模式的差异
+    fn test_parse_env_file_skips_invalid_lines() {
         let content = "VALID_KEY=value
 INVALID LINE
 KEY_WITH-DASH=value";
@@ -574,10 +405,6 @@ KEY_WITH-DASH=value";
         let lax_result = parse_env_file(content);
         assert_eq!(lax_result.len(), 1); // 只有 VALID_KEY
         assert_eq!(lax_result.get("VALID_KEY"), Some(&"value".to_string()));
-
-        // 严格模式：遇到无效行立即返回错误
-        let strict_result = parse_env_file_strict(content);
-        assert!(strict_result.is_err());
     }
 
     #[test]
@@ -709,5 +536,30 @@ KEY_WITH-DASH=value";
         });
 
         assert!(validate_gemini_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn test_remove_env_entries_matches_export_prefixed_lines() {
+        // dotenv（与 parse_env_file 一致）把 `export KEY=VALUE` 读作 KEY=VALUE；
+        // 定向清理必须同样剥掉前缀，否则 export 形式的泄漏行永远清不掉
+        let content = "# comment\nexport GEMINI_API_KEY=leaked\nGEMINI_API_KEY=keep_me\n";
+        let mut doomed = HashMap::new();
+        doomed.insert("GEMINI_API_KEY".to_string(), "leaked".to_string());
+
+        let result = remove_env_entries_preserving_layout(content, &doomed).unwrap();
+
+        assert_eq!(
+            result, "# comment\nGEMINI_API_KEY=keep_me\n",
+            "export 行应命中并删除，无前缀的同名不同值行保留"
+        );
+    }
+
+    #[test]
+    fn test_remove_env_entries_export_without_hit_is_none() {
+        let content = "export GEMINI_API_KEY=other\n";
+        let mut doomed = HashMap::new();
+        doomed.insert("GEMINI_API_KEY".to_string(), "leaked".to_string());
+
+        assert!(remove_env_entries_preserving_layout(content, &doomed).is_none());
     }
 }

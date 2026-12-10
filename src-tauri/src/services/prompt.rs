@@ -5,7 +5,7 @@ use crate::app_config::AppType;
 use crate::config::write_text_file;
 use crate::error::AppError;
 use crate::prompt::Prompt;
-use crate::prompt_files::prompt_file_path;
+use crate::prompt_files::{prompt_file_path, validate_prompt_content};
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
 use crate::store::AppState;
 
@@ -59,7 +59,29 @@ impl PromptService {
         if matches!(app, AppType::Pi) {
             return get_pi_prompts(state);
         }
-        state.db.get_prompts(app.as_str())
+        // A restore replaces the DB before projecting it to live files. Keep
+        // backfill outside that window, including calls outside the UI command.
+        let Ok(_sync_guard) = super::sync_protocol::sync_mutex().try_lock() else {
+            return state.db.get_prompts(&app);
+        };
+        let mut prompts = state.db.get_prompts(&app)?;
+        // External editors change the live file without updating the saved
+        // selection. Refresh only that selection; inactive templates are separate.
+        if let Some(prompt) = prompts.values_mut().find(|prompt| prompt.enabled) {
+            match Self::get_current_file_content(app.clone()) {
+                Ok(Some(content)) if !content.trim().is_empty() && prompt.content != content => {
+                    prompt.content = content;
+                    prompt.updated_at = Some(get_unix_timestamp()?);
+                    state.db.save_prompt(&app, prompt)?;
+                }
+                Ok(_) => {}
+                Err(error) => log::warn!(
+                    "Failed to refresh {} prompt from live file; keeping saved prompts: {error}",
+                    app.as_str()
+                ),
+            }
+        }
+        Ok(prompts)
     }
 
     pub fn upsert_prompt(
@@ -72,26 +94,28 @@ impl PromptService {
             return upsert_pi_prompt(state, id, prompt);
         }
 
-        // 检查是否为已启用的提示词
-        let is_enabled = prompt.enabled;
+        if app == AppType::Mcode {
+            return upsert_mcode_prompt(state, id, prompt, &prompt_file_path(&app)?);
+        }
 
-        state.db.save_prompt(app.as_str(), &prompt)?;
+        validate_prompt_content(&app, &prompt.content)?;
+        let prompts = state.db.get_prompts(&app)?;
+        // 只有停用最后一条启用中的提示词时才清空文件；新建、导入或重存
+        // 停用条目时，文件可能是用户自己写的，必须原样保留
+        let clear_live = !prompt.enabled
+            && prompts.get(id).is_some_and(|previous| previous.enabled)
+            && !prompts
+                .iter()
+                .any(|(key, prompt)| key != id && prompt.enabled);
+        state.db.save_prompt(&app, &prompt)?;
 
-        if is_enabled {
-            // 启用提示词：写入内容到文件
+        if prompt.enabled {
             let target_path = prompt_file_path(&app)?;
             write_text_file(&target_path, &prompt.content)?;
-        } else {
-            // 禁用提示词：检查是否还有其他已启用的提示词
-            let prompts = state.db.get_prompts(app.as_str())?;
-            let any_enabled = prompts.values().any(|p| p.enabled);
-
-            if !any_enabled {
-                // 所有提示词都已禁用，清空文件
-                let target_path = prompt_file_path(&app)?;
-                if target_path.exists() {
-                    write_text_file(&target_path, "")?;
-                }
+        } else if clear_live {
+            let target_path = prompt_file_path(&app)?;
+            if target_path.exists() {
+                write_text_file(&target_path, "")?;
             }
         }
 
@@ -102,6 +126,11 @@ impl PromptService {
         if matches!(app, AppType::Pi) {
             return delete_pi_prompt(state, id);
         }
+        let _guard = if app == AppType::Mcode {
+            Some(crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK))
+        } else {
+            None
+        };
         let prompts = Self::get_prompts(state, app.clone())?;
 
         if let Some(prompt) = prompts.get(id) {
@@ -110,7 +139,7 @@ impl PromptService {
             }
         }
 
-        state.db.delete_prompt(app.as_str(), id)?;
+        state.db.delete_prompt(&app, id)?;
         Ok(())
     }
 
@@ -118,13 +147,16 @@ impl PromptService {
         if matches!(app, AppType::Pi) {
             return enable_pi_prompt(state, id);
         }
+        if app == AppType::Mcode {
+            return enable_mcode_prompt(state, id, &prompt_file_path(&app)?);
+        }
 
         // 回填当前 live 文件内容到已启用的提示词，或创建备份
         let target_path = prompt_file_path(&app)?;
         if target_path.exists() {
             if let Ok(live_content) = std::fs::read_to_string(&target_path) {
                 if !live_content.trim().is_empty() {
-                    let mut prompts = state.db.get_prompts(app.as_str())?;
+                    let mut prompts = state.db.get_prompts(&app)?;
 
                     // 尝试回填到当前已启用的提示词
                     if let Some((enabled_id, enabled_prompt)) = prompts
@@ -136,7 +168,7 @@ impl PromptService {
                         enabled_prompt.content = live_content.clone();
                         enabled_prompt.updated_at = Some(timestamp);
                         log::info!("回填 live 提示词内容到已启用项: {enabled_id}");
-                        state.db.save_prompt(app.as_str(), enabled_prompt)?;
+                        state.db.save_prompt(&app, enabled_prompt)?;
                     } else {
                         // 没有已启用的提示词，则创建一次备份（避免重复备份）
                         let content_exists = prompts
@@ -161,7 +193,7 @@ impl PromptService {
                                 updated_at: Some(timestamp),
                             };
                             log::info!("回填 live 提示词内容，创建备份: {backup_id}");
-                            state.db.save_prompt(app.as_str(), &backup_prompt)?;
+                            state.db.save_prompt(&app, &backup_prompt)?;
                         }
                     }
                 }
@@ -169,23 +201,24 @@ impl PromptService {
         }
 
         // 启用目标提示词并写入文件
-        let mut prompts = state.db.get_prompts(app.as_str())?;
+        let mut prompts = state.db.get_prompts(&app)?;
 
         for prompt in prompts.values_mut() {
             prompt.enabled = false;
         }
 
         if let Some(prompt) = prompts.get_mut(id) {
+            validate_prompt_content(&app, &prompt.content)?;
             prompt.enabled = true;
             write_text_file(&target_path, &prompt.content)?; // 原子写入
-            state.db.save_prompt(app.as_str(), prompt)?;
+            state.db.save_prompt(&app, prompt)?;
         } else {
             return Err(AppError::InvalidInput(format!("提示词 {id} 不存在")));
         }
 
         // Save all prompts to disable others
         for (_, prompt) in prompts.iter() {
-            state.db.save_prompt(app.as_str(), prompt)?;
+            state.db.save_prompt(&app, prompt)?;
         }
 
         Ok(())
@@ -248,12 +281,66 @@ impl PromptService {
             return Ok(());
         }
 
-        let prompts = state.db.get_prompts(app.as_str())?;
+        let _guard = if app == AppType::Mcode {
+            Some(crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK))
+        } else {
+            None
+        };
+        let prompts = state.db.get_prompts(&app)?;
         let target_path = prompt_file_path(&app)?;
+        if let Some(prompt) = prompts.values().find(|prompt| prompt.enabled) {
+            validate_prompt_content(&app, &prompt.content)?;
+        }
         if let Some(warning) = project_prompt_set_to_path(&prompts, &target_path)? {
             return Err(AppError::Message(warning));
         }
         Ok(())
+    }
+
+    /// 切换客户端版本前调用：若目标版本目录已有未被库记录的非空提示词文件，且库里当前有
+    /// 启用项将会覆盖它，则先存成一条未启用的备份（不修改已启用项本身），再执行投影。
+    pub fn sync_to_live_preserving_existing(
+        state: &AppState,
+        app: AppType,
+    ) -> Result<(), AppError> {
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi) {
+            return Ok(());
+        }
+
+        let prompts = state.db.get_prompts(&app)?;
+        if prompts.values().any(|prompt| prompt.enabled) {
+            let target_path = prompt_file_path(&app)?;
+            if target_path.exists() {
+                let live_content = std::fs::read_to_string(&target_path)
+                    .map_err(|e| AppError::io(&target_path, e))?;
+                let content_exists = prompts
+                    .values()
+                    .any(|prompt| prompt.content.trim() == live_content.trim());
+                if !live_content.trim().is_empty() && !content_exists {
+                    let timestamp = get_unix_timestamp()?;
+                    let backup_id = unique_pi_backup_id(&prompts, timestamp);
+                    let backup_prompt = Prompt {
+                        id: backup_id.clone(),
+                        name: format!(
+                            "原始提示词 {}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M")
+                        ),
+                        content: live_content,
+                        description: Some("自动备份的原始提示词".to_string()),
+                        enabled: false,
+                        created_at: Some(timestamp),
+                        updated_at: Some(timestamp),
+                    };
+                    log::info!(
+                        "切换 {} 版本前备份目标提示词文件: {backup_id}",
+                        app.as_str()
+                    );
+                    state.db.save_prompt(&app, &backup_prompt)?;
+                }
+            }
+        }
+
+        Self::sync_to_live(state, app)
     }
 
     /// Best-effort projection for every Prompt-capable application.
@@ -286,7 +373,7 @@ impl PromptService {
         app: AppType,
     ) -> Result<usize, AppError> {
         // 幂等性保护：该应用已有提示词则跳过
-        let existing = state.db.get_prompts(app.as_str())?;
+        let existing = state.db.get_prompts(&app)?;
         if !existing.is_empty() {
             return Ok(0);
         }
@@ -318,6 +405,7 @@ impl PromptService {
             }
         };
 
+        validate_prompt_content(&app, &content)?;
         // 检查内容是否为空
         if content.trim().is_empty() {
             return Ok(0);
@@ -344,11 +432,90 @@ impl PromptService {
         };
 
         // 保存到数据库
-        state.db.save_prompt(app.as_str(), &prompt)?;
+        state.db.save_prompt(&app, &prompt)?;
 
         log::info!("自动导入完成: {}", app.as_str());
         Ok(1)
     }
+}
+
+static MCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn upsert_mcode_prompt(
+    state: &AppState,
+    id: &str,
+    prompt: Prompt,
+    target_path: &Path,
+) -> Result<(), AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK);
+    validate_prompt_content(&AppType::Mcode, &prompt.content)?;
+    let prompts = state.db.get_prompts(&AppType::Mcode)?;
+    let clear_live = !prompt.enabled
+        && prompts.get(id).is_some_and(|previous| previous.enabled)
+        && !prompts
+            .iter()
+            .any(|(key, prompt)| key != id && prompt.enabled)
+        && target_path.exists();
+    if !prompt.enabled && !clear_live {
+        return state.db.save_prompt(&AppType::Mcode, &prompt);
+    }
+    crate::mcode_config::write_and_commit(
+        target_path,
+        || write_text_file(target_path, if clear_live { "" } else { &prompt.content }),
+        || state.db.save_prompt(&AppType::Mcode, &prompt),
+    )
+}
+
+fn enable_mcode_prompt(state: &AppState, id: &str, target_path: &Path) -> Result<(), AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK);
+    let mut prompts = state.db.get_prompts(&AppType::Mcode)?;
+    let target = prompts
+        .get(id)
+        .ok_or_else(|| AppError::InvalidInput(format!("提示词 {id} 不存在")))?;
+    validate_prompt_content(&AppType::Mcode, &target.content)?;
+
+    let live_content = match std::fs::read_to_string(target_path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(AppError::io(target_path, error)),
+    };
+    if !live_content.trim().is_empty() {
+        let timestamp = get_unix_timestamp()?;
+        if let Some(current) = prompts.values_mut().find(|prompt| prompt.enabled) {
+            current.content = live_content;
+            current.updated_at = Some(timestamp);
+        } else if !prompts
+            .values()
+            .any(|prompt| prompt.content.trim() == live_content.trim())
+        {
+            let backup_id = format!("backup-{}", uuid::Uuid::new_v4());
+            prompts.insert(
+                backup_id.clone(),
+                Prompt {
+                    id: backup_id,
+                    name: format!(
+                        "原始提示词 {}",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M")
+                    ),
+                    content: live_content,
+                    description: Some("自动备份的原始提示词".to_string()),
+                    enabled: false,
+                    created_at: Some(timestamp),
+                    updated_at: Some(timestamp),
+                },
+            );
+        }
+    }
+    for (key, prompt) in &mut prompts {
+        prompt.enabled = key == id;
+    }
+    let content = &prompts[id].content;
+    validate_prompt_content(&AppType::Mcode, content)?;
+    crate::mcode_config::write_and_commit(
+        target_path,
+        || write_text_file(target_path, content),
+        || state.db.save_mcode_prompts(&prompts),
+    )
 }
 
 fn pi_active_prompt_id(
@@ -378,7 +545,7 @@ fn unique_pi_backup_id(prompts: &IndexMap<String, Prompt>, timestamp: i64) -> St
 
 fn get_pi_prompts(state: &AppState) -> Result<IndexMap<String, Prompt>, AppError> {
     let guard = PiAgentsFileGuard::acquire()?;
-    let mut prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let mut prompts = state.db.get_prompts(&AppType::Pi)?;
     let snapshot = guard.read()?;
     let active_id = pi_active_prompt_id(&prompts, snapshot.content.as_deref());
 
@@ -396,7 +563,7 @@ fn upsert_pi_prompt(state: &AppState, id: &str, prompt: Prompt) -> Result<(), Ap
     }
 
     let guard = PiAgentsFileGuard::acquire()?;
-    let prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let prompts = state.db.get_prompts(&AppType::Pi)?;
     let snapshot = guard.read()?;
     let was_active =
         pi_active_prompt_id(&prompts, snapshot.content.as_deref()).as_deref() == Some(id);
@@ -429,13 +596,14 @@ fn persist_pi_prompt_with_native_update(
     previous: Option<&Prompt>,
     update_native: impl FnOnce() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    state.db.save_prompt(AppType::Pi.as_str(), stored)?;
-    if let Err(native_error) = update_native() {
-        let rollback = match previous {
-            Some(previous) => state.db.save_prompt(AppType::Pi.as_str(), previous),
-            None => state.db.delete_prompt(AppType::Pi.as_str(), id),
-        };
-        if let Err(rollback_error) = rollback {
+    state.db.save_prompt(&AppType::Pi, stored)?;
+    let rollback = || match previous {
+        Some(previous) => state.db.save_prompt(&AppType::Pi, previous),
+        None => state.db.delete_prompt(&AppType::Pi, id),
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(update_native));
+    if let Err(native_error) = crate::sync_utils::resume_after_rollback(outcome, rollback) {
+        if let Err(rollback_error) = rollback() {
             return Err(AppError::Message(format!(
                 "Pi prompt update failed ({native_error}); database rollback also failed: {rollback_error}"
             )));
@@ -447,7 +615,7 @@ fn persist_pi_prompt_with_native_update(
 
 fn enable_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
     let guard = PiAgentsFileGuard::acquire()?;
-    let prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let prompts = state.db.get_prompts(&AppType::Pi)?;
     let target = prompts
         .get(id)
         .cloned()
@@ -470,7 +638,7 @@ fn enable_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
                 created_at: Some(timestamp),
                 updated_at: Some(timestamp),
             };
-            state.db.save_prompt(AppType::Pi.as_str(), &backup)?;
+            state.db.save_prompt(&AppType::Pi, &backup)?;
         }
     }
 
@@ -479,18 +647,19 @@ fn enable_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
 
 fn delete_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
     let guard = PiAgentsFileGuard::acquire()?;
-    let prompts = state.db.get_prompts(AppType::Pi.as_str())?;
+    let prompts = state.db.get_prompts(&AppType::Pi)?;
     let snapshot = guard.read()?;
     if pi_active_prompt_id(&prompts, snapshot.content.as_deref()).as_deref() == Some(id) {
         return Err(AppError::InvalidInput("无法删除已启用的提示词".to_string()));
     }
-    state.db.delete_prompt(AppType::Pi.as_str(), id)?;
+    state.db.delete_prompt(&AppType::Pi, id)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::project_prompt_set_to_path;
+    use crate::app_config::AppType;
     use crate::prompt::Prompt;
     use indexmap::IndexMap;
     use tempfile::tempdir;
@@ -505,6 +674,152 @@ mod tests {
             created_at: None,
             updated_at: None,
         }
+    }
+
+    #[test]
+    fn mcode_prompt_database_failure_restores_edits_disables_and_new_files() {
+        use super::upsert_mcode_prompt;
+        use crate::{database::Database, store::AppState};
+        use std::sync::Arc;
+
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("AGENTS.md");
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        state
+            .db
+            .save_prompt(&AppType::Mcode, &prompt("active", "original", true))
+            .unwrap();
+        std::fs::write(&path, "native original").unwrap();
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = ON")
+            .unwrap();
+        for changed in [
+            prompt("active", "edited", true),
+            prompt("active", "original", false),
+        ] {
+            assert!(upsert_mcode_prompt(&state, "active", changed, &path).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "native original");
+            let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
+            assert!(saved["active"].enabled);
+            assert_eq!(saved["active"].content, "original");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            upsert_mcode_prompt(&state, "new", prompt("new", "new content", true), &path).is_err()
+        );
+        assert!(!path.exists());
+        assert!(!state
+            .db
+            .get_prompts(&AppType::Mcode)
+            .unwrap()
+            .contains_key("new"));
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = OFF")
+            .unwrap();
+        upsert_mcode_prompt(&state, "active", prompt("active", "edited", true), &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited");
+        upsert_mcode_prompt(&state, "active", prompt("active", "edited", false), &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+        assert!(!state.db.get_prompts(&AppType::Mcode).unwrap()["active"].enabled);
+    }
+
+    #[test]
+    fn mcode_prompt_activation_rolls_back_partial_database_writes_and_retries() {
+        use super::enable_mcode_prompt;
+        use crate::{database::Database, store::AppState};
+        use std::sync::Arc;
+
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("AGENTS.md");
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        state
+            .db
+            .save_prompt(&AppType::Mcode, &prompt("a-current", "stored", true))
+            .unwrap();
+        state
+            .db
+            .save_prompt(&AppType::Mcode, &prompt("z-target", "target", false))
+            .unwrap();
+        std::fs::write(&path, "native edit").unwrap();
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_target BEFORE INSERT ON prompts
+             WHEN NEW.app_type = 'mcode' AND NEW.id = 'z-target'
+             BEGIN SELECT RAISE(ABORT, 'test write failure'); END;",
+            )
+            .unwrap();
+        assert!(enable_mcode_prompt(&state, "z-target", &path).is_err());
+        let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
+        assert_eq!(saved["a-current"].content, "stored");
+        assert!(saved["a-current"].enabled);
+        assert!(!saved["z-target"].enabled);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "native edit");
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER reject_target;")
+            .unwrap();
+        enable_mcode_prompt(&state, "z-target", &path).unwrap();
+        let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
+        assert_eq!(saved["a-current"].content, "native edit");
+        assert!(!saved["a-current"].enabled);
+        assert!(saved["z-target"].enabled);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "target");
+    }
+
+    #[test]
+    fn mcode_prompt_activation_preserves_unmanaged_file_when_database_is_read_only() {
+        use super::enable_mcode_prompt;
+        use crate::{database::Database, store::AppState};
+        use std::sync::Arc;
+
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("AGENTS.md");
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        state
+            .db
+            .save_prompt(&AppType::Mcode, &prompt("target", "managed", false))
+            .unwrap();
+        std::fs::write(&path, "unmanaged").unwrap();
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = ON")
+            .unwrap();
+        assert!(enable_mcode_prompt(&state, "target", &path).is_err());
+        assert_eq!(state.db.get_prompts(&AppType::Mcode).unwrap().len(), 1);
+        assert!(!state.db.get_prompts(&AppType::Mcode).unwrap()["target"].enabled);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "unmanaged");
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = OFF")
+            .unwrap();
+        enable_mcode_prompt(&state, "target", &path).unwrap();
+        let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
+        assert_eq!(saved.len(), 2);
+        assert!(saved
+            .values()
+            .any(|prompt| !prompt.enabled && prompt.content == "unmanaged"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "managed");
     }
 
     #[test]
@@ -589,7 +904,7 @@ mod pi_prompt_tests {
         ));
         state
             .db
-            .save_prompt(AppType::Pi.as_str(), &prompt(true))
+            .save_prompt(&AppType::Pi, &prompt(true))
             .expect("save prompt");
 
         let saved = PromptService::get_prompts(&state, AppType::Pi).expect("load prompts");
@@ -627,7 +942,7 @@ mod pi_prompt_tests {
         ));
         state
             .db
-            .save_prompt(AppType::Pi.as_str(), &prompt(false))
+            .save_prompt(&AppType::Pi, &prompt(false))
             .expect("save Pi prompt");
 
         let path = prompt_file_path(&AppType::Pi).expect("prompt path");
@@ -655,11 +970,11 @@ mod pi_prompt_tests {
         duplicate.created_at = Some(2);
         state
             .db
-            .save_prompt(AppType::Pi.as_str(), &first)
+            .save_prompt(&AppType::Pi, &first)
             .expect("save first prompt");
         state
             .db
-            .save_prompt(AppType::Pi.as_str(), &duplicate)
+            .save_prompt(&AppType::Pi, &duplicate)
             .expect("save duplicate prompt");
         let path = prompt_file_path(&AppType::Pi).expect("prompt path");
         write_text_file(&path, "managed content").expect("write AGENTS.md");
@@ -691,7 +1006,7 @@ mod pi_prompt_tests {
         let previous = prompt(false);
         state
             .db
-            .save_prompt(AppType::Pi.as_str(), &previous)
+            .save_prompt(&AppType::Pi, &previous)
             .expect("save previous prompt");
         let mut edited = previous.clone();
         edited.content = "edited content".to_string();
@@ -705,11 +1020,33 @@ mod pi_prompt_tests {
         );
 
         assert!(result.is_err());
-        let saved = state
-            .db
-            .get_prompts(AppType::Pi.as_str())
-            .expect("reload prompts");
+        let saved = state.db.get_prompts(&AppType::Pi).expect("reload prompts");
         assert_eq!(saved["test-prompt"].content, "managed content");
+    }
+
+    #[test]
+    #[serial]
+    fn panicking_pi_native_update_restores_the_database_prompt() {
+        let _agent = TestAgentDir::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let previous = prompt(false);
+        state.db.save_prompt(&AppType::Pi, &previous).unwrap();
+        let mut edited = previous.clone();
+        edited.content = "interrupted edit".to_string();
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = persist_pi_prompt_with_native_update(
+                &state,
+                &edited.id,
+                &edited,
+                Some(&previous),
+                || panic!("native write interrupted"),
+            );
+        }))
+        .is_err());
+        assert_eq!(
+            state.db.get_prompts(&AppType::Pi).unwrap()[&previous.id].content,
+            previous.content
+        );
     }
 
     #[test]
@@ -723,5 +1060,126 @@ mod pi_prompt_tests {
         prompts.insert(second.id.clone(), second);
 
         assert_eq!(unique_pi_backup_id(&prompts, 42), "backup-42-3");
+    }
+
+    #[test]
+    #[serial]
+    fn workbuddy_sync_preserving_existing_backs_up_target_before_overwrite() {
+        let home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+
+        let settings = crate::settings::AppSettings {
+            workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Global),
+            ..Default::default()
+        };
+        crate::settings::update_settings(settings).unwrap();
+
+        let state = AppState::new(Arc::new(
+            Database::memory().expect("create in-memory database"),
+        ));
+        let enabled = Prompt {
+            id: "enabled".to_string(),
+            name: "Enabled".to_string(),
+            content: "cn active prompt".to_string(),
+            description: None,
+            enabled: true,
+            created_at: Some(1),
+            updated_at: Some(1),
+        };
+        state
+            .db
+            .save_prompt(&AppType::WorkBuddy, &enabled)
+            .expect("save enabled prompt");
+
+        let ai_memory = home.path().join(".workbuddy-ai/MEMORY.md");
+        write_text_file(&ai_memory, "handwritten global memory").expect("write target MEMORY.md");
+
+        PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy)
+            .expect("sync with backup");
+
+        // 目标文件被启用的提示词覆盖，原内容进了未启用备份，且启用项内容未被回填改写
+        assert_eq!(
+            std::fs::read_to_string(&ai_memory).expect("read target MEMORY.md"),
+            "cn active prompt"
+        );
+        let saved = state
+            .db
+            .get_prompts(&AppType::WorkBuddy)
+            .expect("load prompts");
+        assert_eq!(saved["enabled"].content, "cn active prompt");
+        assert!(saved["enabled"].enabled);
+        let backups: Vec<_> = saved
+            .values()
+            .filter(|p| p.id.starts_with("backup-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(!backups[0].enabled);
+        assert_eq!(backups[0].content, "handwritten global memory");
+
+        // 再次同步若内容已匹配库内提示词，不重复备份
+        write_text_file(&ai_memory, "handwritten global memory").expect("rewrite same content");
+        PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy)
+            .expect("second sync without duplicate backup");
+        let saved_again = state
+            .db
+            .get_prompts(&AppType::WorkBuddy)
+            .expect("reload prompts");
+        assert_eq!(
+            saved_again
+                .values()
+                .filter(|p| p.id.starts_with("backup-"))
+                .count(),
+            1
+        );
+
+        crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn workbuddy_sync_preserving_existing_leaves_target_untouched_when_none_enabled() {
+        let home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+
+        let settings = crate::settings::AppSettings {
+            workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Global),
+            ..Default::default()
+        };
+        crate::settings::update_settings(settings).unwrap();
+
+        let state = AppState::new(Arc::new(
+            Database::memory().expect("create in-memory database"),
+        ));
+        let disabled = Prompt {
+            id: "disabled".to_string(),
+            name: "Disabled".to_string(),
+            content: "unused".to_string(),
+            description: None,
+            enabled: false,
+            created_at: Some(1),
+            updated_at: Some(1),
+        };
+        state
+            .db
+            .save_prompt(&AppType::WorkBuddy, &disabled)
+            .expect("save disabled prompt");
+
+        let ai_memory = home.path().join(".workbuddy-ai/MEMORY.md");
+        write_text_file(&ai_memory, "keep me untouched").expect("write target MEMORY.md");
+
+        PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy)
+            .expect("sync without enabled prompt");
+
+        assert_eq!(
+            std::fs::read_to_string(&ai_memory).expect("read target MEMORY.md"),
+            "keep me untouched"
+        );
+        let saved = state
+            .db
+            .get_prompts(&AppType::WorkBuddy)
+            .expect("load prompts");
+        assert_eq!(saved.len(), 1);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }
