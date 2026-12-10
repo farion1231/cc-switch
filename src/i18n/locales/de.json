@@ -890,6 +890,8 @@
     "s3Sync": {
       "presets": {
         "label": "Anbieter",
+        "gcs": "Google Cloud Storage",
+        "gcsHint": "HMAC-Schlüssel für Interoperabilität, Endpunkt storage.googleapis.com und Region auto verwenden.",
         "awsS3": "AWS S3",
         "awsS3Hint": "Verwenden Sie einen IAM-Zugriffsschlüssel mit den Berechtigungen s3:PutObject/GetObject/HeadObject. Region: us-east-1, ap-northeast-1 usw.",
         "minio": "MinIO",
@@ -5846,5 +5848,25 @@
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
     }
+  },
+  "sessionCloud": {
+    "title": "Sitzungen synchronisieren",
+    "description": "Codex- und Claude-Code-Sitzungen auf einem anderen Computer ansehen und fortsetzen.",
+    "setup": "Verwendet die gespeicherten WebDAV- oder S3-Einstellungen und den Cloud-Verschlüsselungsschlüssel. Sitzungen können Code und Geheimnisse enthalten. Projektdateien und Anmeldedaten werden nicht übertragen.",
+    "enable": "Sitzungssynchronisierung aktivieren",
+    "storage": "Speicher",
+    "autoUpload": "Neue Sitzungsversionen automatisch hochladen",
+    "autoHelp": "Prüft abgeschlossene Sitzungen jede Minute. Ausschalten beendet Hintergrundsuche und Uploads.",
+    "localSession": "Lokale Sitzung wählen",
+    "upload": "Hochladen",
+    "refresh": "Cloud-Sitzungen aktualisieren",
+    "empty": "Aktualisieren, um gespeicherte Sitzungen zu sehen.",
+    "view": "Ansehen",
+    "restore": "Wiederherstellen",
+    "chooseProject": "Lokalen Projektordner wählen",
+    "uploaded": "Hochgeladen. Auf dem anderen Gerät aktualisieren.",
+    "restored": "Als neue Sitzung wiederhergestellt. Zum Fortsetzen aus der Sitzungsliste öffnen.",
+    "working": "Wird bearbeitet…",
+    "conflict": "Mehrere Versionen; alle bleiben erhalten."
   }
 }

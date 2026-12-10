@@ -890,6 +890,8 @@
     "s3Sync": {
       "presets": {
         "label": "Provider",
+        "gcs": "Google Cloud Storage",
+        "gcsHint": "Use interoperability HMAC keys, endpoint storage.googleapis.com and region auto.",
         "awsS3": "AWS S3",
         "awsS3Hint": "Use IAM Access Key with s3:PutObject/GetObject/HeadObject permissions. Region: us-east-1, ap-northeast-1, etc.",
         "minio": "MinIO",
@@ -5846,5 +5848,25 @@
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
     }
+  },
+  "sessionCloud": {
+    "title": "Session cloud sync",
+    "description": "View and continue Codex and Claude Code sessions on another computer.",
+    "setup": "Uses your saved WebDAV or S3 settings and cloud encryption key. Session text may contain code and secrets. Project files and credentials are not transferred.",
+    "enable": "Enable session sync",
+    "storage": "Storage",
+    "autoUpload": "Upload new session versions automatically",
+    "autoHelp": "Checks finished sessions once a minute. Turn off to stop background scanning and uploads.",
+    "localSession": "Choose a local session",
+    "upload": "Upload",
+    "refresh": "Refresh cloud sessions",
+    "empty": "Refresh to see saved sessions.",
+    "view": "View",
+    "restore": "Restore",
+    "chooseProject": "Choose the local project folder",
+    "uploaded": "Uploaded. Refresh on your other device to see this session.",
+    "restored": "Restored as a new session. Open it from the session list to continue.",
+    "working": "Working…",
+    "conflict": "Multiple versions; both are kept."
   }
 }

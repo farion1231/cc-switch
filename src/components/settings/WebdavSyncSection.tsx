@@ -98,6 +98,7 @@ function detectS3Preset(endpoint?: string | null): string {
   const value = endpoint?.trim().toLowerCase() ?? "";
   // No endpoint means the AWS default endpoint is in use.
   if (!value) return "aws-s3";
+  if (value.includes("storage.googleapis.com")) return "s3-gcs";
   if (value.includes(".r2.cloudflarestorage.com")) return "s3-r2";
   if (value.includes(".aliyuncs.com")) return "s3-oss";
   if (value.includes(".myqcloud.com")) return "s3-cos";
@@ -152,6 +153,13 @@ const S3_PRESETS: S3Preset[] = [
     label: "settings.s3Sync.presets.obs",
     hint: "settings.s3Sync.presets.obsHint",
     regionPlaceholder: "cn-north-4",
+  },
+  {
+    id: "s3-gcs",
+    label: "settings.s3Sync.presets.gcs",
+    hint: "settings.s3Sync.presets.gcsHint",
+    defaultEndpoint: "https://storage.googleapis.com",
+    regionPlaceholder: "auto",
   },
   {
     id: "s3-custom",
@@ -798,6 +806,10 @@ export function WebdavSyncSection({
   const handleS3PresetChange = useCallback(
     (id: string) => {
       setS3Preset(id);
+      if (id === "s3-gcs") {
+        setS3Endpoint("https://storage.googleapis.com");
+        setS3Region("auto");
+      }
       markS3Dirty();
     },
     [markS3Dirty],

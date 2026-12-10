@@ -1312,6 +1312,7 @@ pub fn run() {
                 app_state.db.clone(),
                 app.handle().clone(),
             );
+            crate::services::session_sync::start_worker();
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
@@ -1890,6 +1891,12 @@ pub fn run() {
             // Stream health check
             commands::stream_check_provider,
             // Session manager
+            commands::get_session_cloud_options,
+            commands::set_session_cloud_options,
+            commands::list_cloud_sessions,
+            commands::upload_cloud_session,
+            commands::restore_cloud_session,
+            commands::preview_cloud_session,
             commands::list_sessions,
             commands::sync_session_index,
             commands::search_session_content,
