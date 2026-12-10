@@ -4641,7 +4641,7 @@
       "unavailableOption": "{{model}} (nicht mehr aggregiert)",
       "unavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation (der Anbieter wurde entfernt oder veröffentlicht es nicht mehr), daher folgen Sub-Agenten vorerst dem Hauptmodell. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
       "noModels": "Es sind noch keine aggregierten Modelle veröffentlicht. Fügen Sie zuerst Anbieter zur Aggregation hinzu.",
-      "classicOff": "Der Sub-Agent läuft auf einem anderen Anbieter als der Hauptagent, daher verschlüsseln die neuen Sub-Agent-Tools von Codex seine Aufgabe so, dass nur der Anbieter des Hauptagenten sie lesen kann, und der Sub-Agent erhält nichts. Sie müssen unten „Klassische Sub-Agent-Tools in der Aggregation“ aktivieren.",
+      "classicOff": "Wenn der Sub-Agent auf einem anderen Anbieter als der Hauptagent läuft, verschlüsseln die neuen Sub-Agent-Tools von Codex seine Aufgabe so, dass nur der Anbieter des Hauptagenten sie lesen kann, und der Sub-Agent erhält nichts. Sie müssen unten „Klassische Sub-Agent-Tools in der Aggregation“ aktivieren.",
       "autoReviewModel": "Auto-Review-Modell",
       "autoReviewDescription": "Das Modell, mit dem Codex entscheidet, ob eine Aktion fortgesetzt werden darf, wenn die automatische Genehmigung (Approve for me) aktiv ist. Es kann ein aggregiertes Modell eines anderen Anbieters sein. Nach Änderungen Codex neu starten.",
       "autoReviewDefaultOfficial": "Offizielles Auto Review (Standard)",
