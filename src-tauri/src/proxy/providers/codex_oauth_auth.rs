@@ -398,12 +398,16 @@ pub struct CodexOAuthManager {
     storage_lock: Arc<Mutex<()>>,
 }
 
-/// [`CodexOAuthManager::lock_account_tokens`] 的返回值：bundle + 一直持有的账号锁。
+/// [`CodexOAuthManager::lock_account`] 的返回值：一直持有的账号锁。
 ///
-/// 只要它还活着，这个账号的令牌就不会被轮换——调用方可以安心地把 `bundle` 写进
+/// 只要它还活着，这个账号的令牌就不会被轮换——调用方可以安心地取 bundle 写进
 /// `auth.json`，不必担心「写入时用的是更旧的一代」。
-pub(crate) struct AccountTokenGuard {
-    pub(crate) bundle: ManagedTokenBundle,
+///
+/// **顺序要求**：任何「还是不是预览时那一代」的校验都必须放在取 bundle **之前**
+/// （[`CodexOAuthManager::bundle_for_locked_account`]）。取 bundle 会解析缓存，必要时联网
+/// 刷新并推进 `token_updated_at_ms`（见 `resolve_valid_cached_token_under_lock`）；刷新之后
+/// 再比对指纹就永远对不上，恢复会被自己触发的刷新拒掉（#10342 review 第 1 条）。
+pub(crate) struct AccountLockGuard {
     _lifecycle: tokio::sync::OwnedRwLockReadGuard<()>,
     _refresh: tokio::sync::OwnedMutexGuard<()>,
 }
@@ -1089,39 +1093,40 @@ impl CodexOAuthManager {
         self.bundle_under_lock(account_id).await
     }
 
-    /// [`CodexOAuthManager::lock_account_tokens`] 的返回值：bundle + 一直持有的账号锁。
+    /// 只拿账号锁，**先不取凭据**（#10342 review 第 1 条）。
     ///
-    /// 只要它还活着，这个账号的令牌就不会被轮换——调用方可以安心地把 `bundle` 写进
-    /// `auth.json`，不必担心「写入时用的是更旧的一代」。
+    /// 取 bundle 会解析缓存，必要时联网刷新并推进 `token_updated_at_ms`。调用方如果要拿
+    /// 「还是不是预览时那一代」做判断，必须在这把锁拿到之后、[`Self::bundle_for_locked_account`]
+    /// 之前核对：刷新是本次调用自己引起的，之后才对指纹就永远对不上，恢复会被自己拒掉。
     /// 托管账号错误 → 应用错误（恢复入口只需要一条给用户看的消息）。
-    /// 取 bundle 并**把账号刷新锁交给调用方**（恢复写 `auth.json` 用，#8390）。
-    ///
-    /// [`Self::get_valid_token_bundle_for_account`] 返回时刷新锁就释放了，之后的文件写入
-    /// 与另一次刷新之间没有任何保护：另一个请求可能在这段时间里轮换 refresh_token，恢复
-    /// 却把更旧的一代写进 `auth.json`。返回的 [`AccountTokenGuard`] 一直持有 lifecycle
-    /// 读锁与账号刷新锁，直到它被 drop——把 bundle 和写盘放在同一个作用域里，轮换就只能
-    /// 排在提交之后。
     ///
     /// 锁顺序固定为「账号刷新锁 → 应用写锁」（调用方在 guard 存活期间才拿应用写锁）。
-    pub(crate) async fn lock_account_tokens(
+    pub(crate) async fn lock_account(
         &self,
         account_id: &str,
-    ) -> Result<AccountTokenGuard, crate::error::AppError> {
+    ) -> Result<AccountLockGuard, crate::error::AppError> {
         let lifecycle = Arc::clone(&self.lifecycle_lock).read_owned().await;
         self.ensure_account_ready_for_use(account_id)
             .await
             .map_err(managed_error)?;
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let refresh = refresh_lock.lock_owned().await;
-        let bundle = self
-            .bundle_under_lock(account_id)
-            .await
-            .map_err(managed_error)?;
-        Ok(AccountTokenGuard {
-            bundle,
+        Ok(AccountLockGuard {
             _lifecycle: lifecycle,
             _refresh: refresh,
         })
+    }
+
+    /// 在 [`Self::lock_account`] 交出的锁内取 bundle（必要时刷新）。返回时刷新锁仍由
+    /// `lock` 持有，所以这份 bundle 与随后的写盘不会被另一次刷新插进来（#8390）。
+    pub(crate) async fn bundle_for_locked_account(
+        &self,
+        _lock: &AccountLockGuard,
+        account_id: &str,
+    ) -> Result<ManagedTokenBundle, crate::error::AppError> {
+        self.bundle_under_lock(account_id)
+            .await
+            .map_err(managed_error)
     }
 
     /// 账号令牌的「代次」：`token_updated_at_ms`。刷到新令牌时它一定前进，所以恢复可以在

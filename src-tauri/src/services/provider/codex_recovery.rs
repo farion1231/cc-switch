@@ -547,8 +547,8 @@ pub async fn restore_managed(
             "Codex 当前的 auth.json 不是占位 Key，不需要恢复".into(),
         ));
     }
-    // 账号身份、路由上下文、托管账号备份都要先对得上，而且都在取凭据**之前**核对：
-    // 取凭据这一步自己可能刷新 token 并改写托管备份，放到之后核对就永远对不上。
+    // 账号身份、路由上下文、托管账号备份先跟预览时对一遍（#10342 review 第 1 条）。
+    // 这三样都在**取凭据之前**核对：取凭据这一步自己可能刷新 token 并改写托管备份。
     let before = current_account_fingerprint(manager, account_id).await;
     ensure_account_identity(identity_snapshot, before.as_deref())?;
     ensure_unchanged(
@@ -561,28 +561,25 @@ pub async fn restore_managed(
         managed_snapshot,
         &crate::config::get_app_config_dir().join("codex_oauth_auth.json"),
     )?;
-    // 取凭据并**持有账号刷新锁**直到提交完成：另一次刷新（会轮换 refresh_token）只能排在
-    // 这次提交之后，不存在「拿到旧一代令牌、写盘前被轮换」的窗口。
-    let guard = manager.lock_account_tokens(account_id).await?;
-    if guard.bundle.refresh_token.trim().is_empty() {
+    // 拿锁但**不取凭据**：此刻代次还没被本次调用推进，可以再比一次（缩小
+    // 「核对 → 拿锁」之间被别人刷新的窗口）。锁一拿到，另一次刷新就只能排在提交之后。
+    let lock = manager.lock_account(account_id).await?;
+    let after_lock = current_account_fingerprint(manager, account_id).await;
+    if after_lock.as_deref() != before.as_deref() {
+        return Err(AppError::Message(
+            "这个托管账号在取凭据之前变了（令牌被刷新或账号重新登录过），本次没有写入任何文件。请重试"
+                .into(),
+        ));
+    }
+    // 取凭据：这一步自己引发的刷新（推进代次、轮换 refresh_token）属于本次调用，不再拿
+    // 代次和预览比——那种比对只该用来拒绝**别人**在预览之后做的改动。
+    let bundle = manager.bundle_for_locked_account(&lock, account_id).await?;
+    if bundle.refresh_token.trim().is_empty() {
         return Err(AppError::Message(
             "这个托管账号没有可用的 refresh token，请在 CC Switch 里重新登录".into(),
         ));
     }
-    // 拿到锁之后再核对一次账号指纹：这次核对之后到提交结束，账号令牌不可能再变。
-    let after = current_account_fingerprint(manager, account_id).await;
-    if after.as_deref() != before.as_deref() {
-        return Err(AppError::Message(
-            "这个托管账号在取凭据期间变了（令牌被刷新或账号重新登录过），本次没有写入任何文件。请重试"
-                .into(),
-        ));
-    }
-    ensure_unchanged(
-        "Codex 路由状态",
-        context_snapshot,
-        &DeviceStore::for_device().state_path(),
-    )?;
-    let bundle = &guard.bundle;
+    let bundle = &bundle;
     let login = serde_json::json!({
         "auth_mode": "chatgpt",
         "OPENAI_API_KEY": null,
@@ -616,8 +613,8 @@ pub async fn restore_managed(
         takeover_snapshot,
         Some(&verify),
     )?;
-    // guard 在这里才 drop：提交已经在账号锁内完成。
-    drop(guard);
+    // 账号锁在这里才 drop：提交已经在账号锁内完成。
+    drop(lock);
     Ok(())
 }
 
@@ -720,8 +717,11 @@ mod tests {
         assert_eq!(access_token_expiry(&login("plain")), None);
     }
 
-    /// review #8390 第 1 条（并发）：`lock_account_tokens` 交出的 guard 没 drop 之前，
-    /// 同一个账号的锁不能被别人拿到——这就是「取凭据到写盘之间不会被轮换」的保证。
+    /// review #8390 第 1 条（并发）：`lock_account` 交出的 guard 没 drop 之前，同一个账号
+    /// 的锁不能被别人拿到——这就是「取凭据到写盘之间不会被轮换」的保证。
+    ///
+    /// 顺带钉住 #10342 review 第 1 条要求的**顺序**：取凭据（[`bundle_for_locked_account`]，
+    /// 可能刷新并推进令牌代次）在锁内完成，而且它不会释放锁。
     #[tokio::test]
     async fn the_account_lock_is_held_until_the_guard_drops() {
         let dir = std::env::temp_dir().join(format!("cc8390-lock-{}", std::process::id()));
@@ -734,27 +734,66 @@ mod tests {
             .await
             .expect("seed account");
 
-        let guard = manager
-            .lock_account_tokens("acct")
+        let lock = manager.lock_account("acct").await.expect("first lock");
+        let bundle = manager
+            .bundle_for_locked_account(&lock, "acct")
             .await
-            .expect("first lock");
-        assert!(!guard.bundle.refresh_token.is_empty());
+            .expect("bundle under lock");
+        assert!(!bundle.refresh_token.is_empty());
         // 有人在等同一把锁时，它必须等——这里用超时证明「没拿到」。
         let blocked = tokio::time::timeout(
             std::time::Duration::from_millis(150),
-            manager.lock_account_tokens("acct"),
+            manager.lock_account("acct"),
         )
         .await;
         assert!(blocked.is_err(), "the account lock must be exclusive");
 
-        drop(guard);
+        drop(lock);
         let after = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            manager.lock_account_tokens("acct"),
+            manager.lock_account("acct"),
         )
         .await
         .expect("the lock is released");
         assert!(after.is_ok(), "the next holder gets the lock");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10342 review 第 1 条：取凭据这一步自己推进会推进令牌代次（刷新轮换），这**不是**
+    /// 「账号在取凭据期间被别人改了」。校验必须在锁内、取凭据之前做完；取凭据之后代次变了
+    /// 也必须能拿到 bundle，否则恢复会被自己触发的刷新拒掉。
+    #[tokio::test]
+    async fn a_generation_advance_inside_the_lock_still_yields_the_bundle() {
+        let dir = std::env::temp_dir().join(format!("cc8390-gen-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let manager =
+            crate::proxy::providers::codex_oauth_auth::CodexOAuthManager::new(dir.clone());
+        manager
+            .add_test_account_with_user_identity("acct", "access", "user")
+            .await
+            .expect("seed account");
+        let generation = manager
+            .account_token_generation("acct")
+            .await
+            .expect("the account has a generation");
+
+        let lock = manager.lock_account("acct").await.expect("lock");
+        // 锁内、取凭据之前做身份核对（恢复了 restore_managed 里的那一步）。
+        let before = current_account_fingerprint(&manager, "acct").await;
+        // 模拟「取凭据时的刷新」推进代次：这正是旧实现误判为「期间被别人改了」的那种变化。
+        manager
+            .test_set_token_updated_at_ms("acct", generation + 1)
+            .await;
+        let after = current_account_fingerprint(&manager, "acct").await;
+        assert_ne!(before, after, "a refresh advances the fingerprint");
+
+        let bundle = manager
+            .bundle_for_locked_account(&lock, "acct")
+            .await
+            .expect("the bundle is still available after the self-inflicted advance");
+        assert!(!bundle.access_token.is_empty());
+        drop(lock);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
