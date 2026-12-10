@@ -192,7 +192,7 @@ interface ManagedBoundAccountLineProps {
   accountNoun: string;
   /** 默认看 `requires_reauth`；Claude 另看登录过期 */
   needsReauth?: (account: ManagedAuthAccount) => boolean;
-  /** 跟在账号后面的套餐，如「Max 20x」 */
+  /** 跟在账号后面的套餐，如「Ultra」 */
   plan?: (account: ManagedAuthAccount) => string | null;
   /** 不需要重新登录时跟在后面的提示 */
   hint?: React.ReactNode;
@@ -245,7 +245,7 @@ export function ManagedBoundAccountLine({
       <span className="min-w-0 truncate" title={note ?? account.login}>
         {label}
       </span>
-      {/* 跟在账号后面：「me@example.com · Max 20x」（抵掉一半间距，和「 · 」一样宽） */}
+      {/* 跟在账号后面：「me@example.com · Ultra」（抵掉一半间距，和「 · 」一样宽） */}
       {planLabel && <span className="-ms-1 shrink-0">· {planLabel}</span>}
       {needsReauth(account) ? (
         <span className="inline-flex shrink-0 items-center gap-1 text-warning-text">

@@ -899,7 +899,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://www.aicodemirror.ai",
     apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
     settingsConfig: {
-      baseUrl: "https://api.aicodemirror.ai/api/claudecode",
+      baseUrl: "https://api.aicodemirror.ai",
       apiKey: "",
       api: "anthropic-messages",
       models: aiCodeMirrorModels(),

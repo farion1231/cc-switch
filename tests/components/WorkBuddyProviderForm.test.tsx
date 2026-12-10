@@ -7,8 +7,16 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { http } from "msw";
+import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
 import { WorkBuddyProviderForm } from "@/components/providers/forms/WorkBuddyProviderForm";
-import { setProviders, setWorkBuddyModelOwners } from "../msw/state";
+import type { Provider } from "@/types";
+import { server } from "../msw/server";
+import {
+  setProviders,
+  setSettings,
+  setWorkBuddyModelOwners,
+} from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const modelFetchApiMock = vi.hoisted(() => ({
@@ -24,6 +32,7 @@ vi.mock("@/lib/api/model-fetch", () => ({
 const authMocks = vi.hoisted(() => ({
   getStatus: vi.fn(),
   liveState: vi.fn(),
+  importCurrent: vi.fn(),
   prepareNewLogin: vi.fn(),
   openApp: vi.fn(),
 }));
@@ -36,6 +45,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ...actual.authApi,
       authGetStatus: authMocks.getStatus,
       workbuddyAccountLiveState: authMocks.liveState,
+      workbuddyAccountImportCurrent: authMocks.importCurrent,
       workbuddyAccountPrepareNewLogin: authMocks.prepareNewLogin,
       workbuddyAccountOpenApp: authMocks.openApp,
     },
@@ -166,6 +176,64 @@ describe("WorkBuddyProviderForm", () => {
     expect(JSON.parse(call.settingsConfig)).toEqual({});
   });
 
+  it("collects the selected edition login and warns when editing a card from the other edition", async () => {
+    setSettings({ workbuddyEdition: "global" });
+    authMocks.getStatus.mockResolvedValue({
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "ai:u-1",
+      accounts: [
+        {
+          ...wbAccount("ai:u-1", "Alice AI", "pro"),
+          github_domain: "workbuddy-ai",
+        },
+      ],
+    });
+    authMocks.liveState.mockResolvedValue({
+      edition: "global",
+      installed: true,
+      running: false,
+      signedIn: true,
+      recognized: true,
+      imported: false,
+      uncollectedLogin: "AI user",
+    });
+    authMocks.importCurrent.mockResolvedValue({
+      account: {
+        ...wbAccount("ai:new", "AI user"),
+        github_domain: "workbuddy-ai",
+      },
+      created: true,
+    });
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="workbuddy-official"
+        initialData={officialCard("u-1")}
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        "WorkBuddy AI 当前登着 AI user，还没收录到这里。",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("workbuddy.official.otherEditionHint"))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "authCenter.workbuddy.importNow" }),
+    );
+    await waitFor(() =>
+      expect(authMocks.importCurrent).toHaveBeenCalledWith("global"),
+    );
+    expect(authMocks.importCurrent).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the binding when editing an official card", async () => {
     const submit = vi.fn();
     render(
@@ -220,11 +288,11 @@ describe("WorkBuddyProviderForm", () => {
         onCancel={() => {}}
       />,
     );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "authCenter.workbuddy.prepareNewLogin",
-      }),
-    );
+    const prepareButton = await screen.findByRole("button", {
+      name: "authCenter.workbuddy.prepareNewLogin",
+    });
+    await waitFor(() => expect(prepareButton).toBeEnabled());
+    fireEvent.click(prepareButton);
     await waitFor(() => expect(authMocks.prepareNewLogin).toHaveBeenCalled());
     await waitFor(() => expect(authMocks.openApp).toHaveBeenCalled());
   });
@@ -548,7 +616,9 @@ describe("WorkBuddyProviderForm", () => {
     );
     // 等占用列表到了再选预设
     await waitFor(() =>
-      expect(client.getQueryData(["workbuddy", "modelOwners"])).toBeDefined(),
+      expect(
+        client.getQueryData(["workbuddy", "modelOwners", "cn"]),
+      ).toBeDefined(),
     );
     // OpenCode 的 Go 和 Zen 合成一行，默认选 Go；图标的 <title> 也叫 OpenCode，排除掉
     fireEvent.click(screen.getByText("OpenCode", { ignore: "title" }));
@@ -607,5 +677,84 @@ describe("WorkBuddyProviderForm", () => {
       "true",
     );
     expect(save).toBeDisabled();
+  });
+
+  it("ignores pre-populated disabled query caches while edition is unresolved or mismatched", async () => {
+    const client = createTestQueryClient();
+    client.setQueryData(["managed-auth-status", "workbuddy_account"], {
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "u-1",
+      accounts: [wbAccount("u-1", "LeakedAlice", "pro")],
+    });
+    client.setQueryData(["workbuddy-account-live"], {
+      running: true,
+      signedIn: true,
+      recognized: true,
+      imported: true,
+    });
+
+    server.use(
+      http.post("http://tauri.local/get_settings", () => new Promise(() => {})),
+    );
+    try {
+      rtlRender(
+        <QueryClientProvider client={client}>
+          <WorkBuddyProviderForm
+            appId="workbuddy"
+            providerId="workbuddy-official"
+            initialData={officialCard("u-1")}
+            submitLabel="Save"
+            onSubmit={vi.fn()}
+            onCancel={() => {}}
+          />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.queryByText("LeakedAlice")).toBeNull();
+      expect(
+        screen.queryByText("authCenter.workbuddy.runningTitle"),
+      ).toBeNull();
+      expect(authMocks.getStatus).not.toHaveBeenCalled();
+      expect(authMocks.liveState).not.toHaveBeenCalled();
+    } finally {
+      server.resetHandlers();
+    }
+
+    const lineClient = createTestQueryClient();
+    lineClient.setQueryData(["settings"], { workbuddyEdition: "cn" });
+    lineClient.setQueryData(
+      ["managed-auth-status", "workbuddy_account", "cn"],
+      {
+        provider: "workbuddy_account",
+        authenticated: true,
+        default_account_id: "u-1",
+        accounts: [wbAccount("ai:u-1", "StaleCrossEdition", "pro")],
+      },
+    );
+    const crossCard: Provider = {
+      id: "wb-ai",
+      name: "AI Card",
+      category: "official",
+      settingsConfig: {},
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "workbuddy_account",
+          accountId: "ai:u-1",
+        },
+      },
+    };
+    rtlRender(
+      <QueryClientProvider client={lineClient}>
+        <WorkBuddyOfficialAccountLine provider={crossCard} onEdit={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText("workbuddy.official.otherEditionHint"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/StaleCrossEdition/)).toBeNull();
+    expect(authMocks.getStatus).not.toHaveBeenCalled();
   });
 });

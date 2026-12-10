@@ -10,12 +10,19 @@ import {
   it,
   vi,
 } from "vitest";
-import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
+import {
+  quotaFailureReason,
+  SubscriptionQuotaView,
+} from "@/components/SubscriptionQuotaFooter";
 import UsageFooter from "@/components/UsageFooter";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { usageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
-import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
+import {
+  GEMINI_CLI_DISCONTINUED,
+  type QuotaTier,
+  type SubscriptionQuota,
+} from "@/types/subscription";
 import type { QuotaDisplay } from "@/components/quota/quotaRules";
 import zh from "@/i18n/locales/zh.json";
 import zhTW from "@/i18n/locales/zh-TW.json";
@@ -354,10 +361,14 @@ describe("Antigravity quota groups", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Gemini 5 小时剩余 90%",
-      "Gemini 每周2d12h后重置剩余 60%",
+      "Gemini 每周2d12h后重置剩余 60%宽裕 · 36%",
       "Claude 5 小时剩余 5%",
       "Claude 每周剩余 80%",
     ]);
+    expect(within(dialog).getByText("宽裕 · 36%")).toHaveAttribute(
+      "data-pace-badge",
+      "behind",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "点击重新查询" }));
     expect(refetch).toHaveBeenCalledTimes(1);
@@ -581,5 +592,90 @@ describe("ChatGPT Credits balance", () => {
   it("stays out of sight without a balance", () => {
     renderQuota(usedUp, false, { tool: "codex" });
     expect(screen.queryByText("Credits")).not.toBeInTheDocument();
+  });
+});
+
+describe("quota pace edge cases", () => {
+  it("suppresses pace badges and markers for Grok inferred windows while keeping them for other tools", () => {
+    const tiers: QuotaTier[] = [
+      {
+        name: "weekly_limit",
+        utilization: 20,
+        resetsAt: new Date(now + 5 * 24 * 3600_000).toISOString(),
+      },
+      {
+        name: "monthly",
+        utilization: 30,
+        resetsAt: new Date(now + 15 * 24 * 3600_000).toISOString(),
+      },
+    ];
+
+    for (const tool of ["grokbuild", "xai_oauth"]) {
+      const inlineView = renderQuota(tiers, true, { tool });
+      expect(
+        inlineView.container.querySelector("[data-pace-badge]"),
+      ).toBeNull();
+      inlineView.unmount();
+
+      const expandedView = renderQuota(tiers, false, { tool });
+      expect(
+        expandedView.container.querySelector("[data-pace-marker]"),
+      ).toBeNull();
+      expandedView.unmount();
+    }
+
+    const otherInline = renderQuota(tiers, true, { tool: "coding_plan" });
+    expect(
+      otherInline.container.querySelectorAll("[data-pace-badge]").length,
+    ).toBeGreaterThan(0);
+    otherInline.unmount();
+
+    const otherExpanded = renderQuota(tiers, false, { tool: "coding_plan" });
+    expect(
+      otherExpanded.container.querySelectorAll("[data-pace-marker]"),
+    ).toHaveLength(2);
+    otherExpanded.unmount();
+  });
+
+  it("anchors stale snapshot pace to queriedAt instead of drifting with wall-clock time", () => {
+    // 2 小时前（5 小时已过 20%）查到已用 35% → 超出进度；现在虽已过 60%，未刷新前仍保持 ahead
+    const queriedAt = now - 2 * 3600_000;
+    const resetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
+    const { container } = renderQuota(
+      [{ name: "five_hour", utilization: 35, resetsAt }],
+      true,
+      { tool: "claude", queriedAt },
+      vi.fn(),
+      "used",
+    );
+    expect(container.querySelector("[data-pace-badge]")).toHaveAttribute(
+      "data-pace-badge",
+      "ahead",
+    );
+  });
+});
+
+describe("Gemini CLI shutdown for personal accounts", () => {
+  const failed = (patch: Partial<SubscriptionQuota>): SubscriptionQuota => ({
+    tool: "gemini",
+    credentialStatus: "valid",
+    credentialMessage: null,
+    success: false,
+    tiers: [],
+    extraUsage: null,
+    error: "raw backend error",
+    queriedAt: now,
+    ...patch,
+  });
+
+  it("explains the shutdown instead of the raw error or a sign-in hint", () => {
+    const t = i18n.getFixedT("zh");
+    expect(
+      quotaFailureReason(
+        t,
+        failed({ credentialMessage: GEMINI_CLI_DISCONTINUED }),
+      ),
+    ).toBe(zh.quota.reason.geminiCliDiscontinued);
+    expect(quotaFailureReason(t, failed({}))).toBe("raw backend error");
   });
 });

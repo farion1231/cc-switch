@@ -5,9 +5,12 @@ import { authApi } from "@/lib/api";
 import type { Provider } from "@/types";
 import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
 import { workbuddyPlanLabel } from "@/components/settings/auth/workbuddyPlan";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import {
-  WORKBUDDY_STATUS_KEY,
   boundWorkBuddyAccountId,
+  workbuddyAccountIdEdition,
+  workbuddyAppName,
+  workbuddyStatusKey,
 } from "./workbuddyOfficial";
 import { useWorkBuddyAccountQuota } from "./workbuddyQuota";
 
@@ -18,27 +21,62 @@ interface WorkBuddyOfficialAccountLineProps {
 
 /**
  * WorkBuddy 官方登录卡的第二行：绑定账号的昵称和套餐（查到过额度时用后端给的套餐名，否则用
- * 明文画像里的版型）；账号删了就提示重新选择。
+ * 明文画像里的版型）；账号删了或属于另一个版本时给相应提示。
  */
 export function WorkBuddyOfficialAccountLine({
   provider,
   onEdit,
 }: WorkBuddyOfficialAccountLineProps) {
   const { t } = useTranslation();
+  const edition = useWorkBuddyEdition();
   const bound = boundWorkBuddyAccountId(provider);
-  const { data, isSuccess, isError } = useQuery({
-    queryKey: WORKBUDDY_STATUS_KEY,
+  const boundEdition = bound ? workbuddyAccountIdEdition(bound) : null;
+  const otherEdition = Boolean(
+    boundEdition && edition && boundEdition !== edition,
+  );
+  const queryEnabled = Boolean(edition) && !otherEdition;
+  const {
+    data: statusData,
+    isSuccess,
+    isError,
+  } = useQuery({
+    queryKey: workbuddyStatusKey(edition),
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
+    enabled: queryEnabled,
     staleTime: 30_000,
   });
+  const activeData = queryEnabled ? statusData : undefined;
   const account = bound
-    ? data?.accounts.find((item) => item.id === bound)
+    ? activeData?.accounts.find((item) => item.id === bound)
     : undefined;
   const note = provider.notes?.trim();
   // 和右侧额度列共用一份查询，不会多查
-  const { data: quota } = useWorkBuddyAccountQuota(account ? bound : null);
+  const { data: quota } = useWorkBuddyAccountQuota(
+    account && !otherEdition ? bound : null,
+  );
   const planName = quota?.snapshot?.planName?.trim();
 
+  if (otherEdition && boundEdition) {
+    return (
+      <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption">
+        <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {t("workbuddy.official.otherEditionHint", {
+              app: workbuddyAppName(boundEdition),
+            })}
+          </span>
+        </span>
+        <button
+          type="button"
+          className="shrink-0 text-body font-medium text-action-text hover:underline"
+          onClick={() => onEdit(provider)}
+        >
+          {t("codex.chooseAccount")}
+        </button>
+      </div>
+    );
+  }
   if (account) {
     const plan =
       planName ||
@@ -60,7 +98,7 @@ export function WorkBuddyOfficialAccountLine({
       </div>
     );
   }
-  if (isError) {
+  if (queryEnabled && isError) {
     return (
       <div className="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-warning-text">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -68,7 +106,7 @@ export function WorkBuddyOfficialAccountLine({
       </div>
     );
   }
-  if (!isSuccess && bound) {
+  if ((!queryEnabled || !isSuccess) && bound) {
     return (
       <div className="mt-0.5 min-w-0 truncate text-caption text-fg-2">
         {t("codex.accountLoading")}

@@ -105,7 +105,7 @@ pub use services::{
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
     ConfigService, McpService, PromptService, ProviderService, SkillService,
 };
-pub use settings::{update_settings, AppSettings};
+pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -602,9 +602,15 @@ pub fn run() {
         .setup(|app| {
             let _ = rustls::crypto::ring::default_provider().install_default();
 
+            #[cfg(unix)]
+            crate::config::ensure_private_default_app_config_dir(
+                &crate::config::get_default_app_config_dir(),
+            )?;
+
             // 预先刷新 Store 覆盖配置，确保后续路径读取正确（日志/数据库等）
             app_store::refresh_app_config_dir_override(app.handle());
-            panic_hook::init_app_config_dir(crate::config::get_app_config_dir());
+            let app_config_dir = crate::config::get_app_config_dir();
+            panic_hook::init_app_config_dir(app_config_dir);
 
             // 初始化日志（输出到 <app_config_dir>/logs/cc-switch.log）
             {
@@ -1023,6 +1029,15 @@ pub fn run() {
             // 字段只由前端在用户点击"我知道了"时 save_settings 回写，语义是"用户显式确认过"。
             if !first_run_already_confirmed && fresh_install_at_startup {
                 log::info!("✓ First-run welcome notice pending");
+            }
+
+            // 尚未手动选过 WorkBuddy 版本且本机只安装了其中一版时，自动固定为该版本，
+            // 避免非中文界面的老用户升级后按默认语言规则被切到另一版。
+            if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
+                log::info!(
+                    "✓ Detected installed WorkBuddy edition: {}",
+                    edition.display_name()
+                );
             }
 
             // 1.6. 自动同步累加模式应用的原生 providers 到数据库

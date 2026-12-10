@@ -322,6 +322,7 @@
         "model": "モデル",
         "oauthTitle": "OAuth 認証モード",
         "oauthHint": "Google 公式は OAuth 個人認証を使用するため API Key は不要です。初回利用時にブラウザが開きます。",
+        "oauthHintGeminiCli": "2026 年 6 月 18 日から、Google は個人アカウント（無料、Google AI Pro、Google AI Ultra）向けの Gemini CLI の提供を終了しました。このカードは Gemini Code Assist Standard / Enterprise の OAuth ログインでのみ使えます。個人アカウントでは Antigravity を使うか、別のプリセットを選んで API キーを入力してください。",
         "apiKeyPlaceholder": "Gemini API Key を入力"
       },
       "managedAccount": {
@@ -342,8 +343,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team プレミアム",
           "enterprise": "Enterprise"
@@ -1390,7 +1390,17 @@
       "quitFirst": "アカウントを切り替える前に WorkBuddy を終了してください",
       "quitFirstBody": "WorkBuddy を完全に終了（メニューバー／トレイを含む）してからもう一度切り替えてください。終了しないと現在のログインが書き戻されます。",
       "switched": "「{{name}}」に切り替えました。次に WorkBuddy を開くとこのアカウントが使われます。",
-      "switchFailed": "WorkBuddy アカウントを切り替えられませんでした"
+      "switchFailed": "WorkBuddy アカウントを切り替えられませんでした",
+      "emptyBodyEdition": "「別のアカウントでログイン」をクリックして {{app}} でログインすると、アカウントが自動でここに取り込まれます。",
+      "notInstalledTitle": "{{app}} クライアントが検出されません",
+      "notInstalledBody": "{{app}}（{{dir}}）のインストールまたはログイン記録が見つかりません。インストールしてログインした後、ここに戻って「アカウントを追加」をクリックするか、「アプリ」ページでエディションを切り替えてください。",
+      "addAnotherRunningEdition": "{{app}} が実行中です。完全に終了（メニューバー/トレイを含む）してから「別のアカウントでサインイン」をクリックしてください。",
+      "preparedNewLoginEdition": "現在のアカウントを取り込みました。{{app}} はログイン画面で開きます。別のアカウントでログインすると、自動でアカウント一覧に表示されます。",
+      "quitFirstEdition": "アカウントを切り替える前に {{app}} を終了してください",
+      "quitFirstEditionBody": "{{app}} を完全に終了（メニューバー/トレイを含む）してから切り替えてください。起動したままだと現在のサインインで上書きされます。",
+      "switchedEdition": "「{{name}}」に切り替えました。次回 {{app}} を開くとこのアカウントが使われます。",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "このアカウントは {{app}} 用です。先に「アプリ」ページでエディションを切り替えてください。"
     },
     "quota": {
       "title": "クォータ",
@@ -1415,7 +1425,11 @@
       "expiryTitle": "クレジットの有効期限",
       "expiryShowAll": "各クレジットの有効期限を表示",
       "inTime": "{{time}}後"
-    }
+    },
+    "edition": "WorkBuddy エディション",
+    "globalEdition": "国際版",
+    "chinaEdition": "中国版",
+    "editionHint": "{{app}} を管理しています。エディションは「アプリ」ページで切り替えます。"
   },
   "pi": {
     "empty": {
@@ -3887,6 +3901,7 @@
     "haikuModel": "Haiku モデル",
     "sonnetModel": "Sonnet モデル",
     "opusModel": "Opus モデル",
+    "fableModel": "Fable モデル",
     "multiModel": "マルチモーダルモデル",
     "notes": "メモ",
     "import": "インポート",
@@ -4575,7 +4590,7 @@
     "columnVisible": "表示",
     "visibleHelp": "オフにすると、このアプリはサイドバー、トレイメニュー、MCP / Skills のアプリ列、プロンプトとセッションのアプリ選択に表示されなくなります。表示しないだけで、プロバイダーや MCP などの設定はそのまま残り、アプリ自身の設定ファイルも変更されません。",
     "desktopHelp": "Claude Desktop はデスクトップアプリのため、ここではインストールやアップグレードはできません。CC Switch は設定ファイル経由で接続します。",
-    "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここではインストールやアップグレードはできません（自動で更新されます）。CC Switch は設定ファイル（~/.workbuddy/models.json）を通じて連携します。",
+    "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここからインストールや更新はできません（アプリ自身が更新します）。CC Switch は選択したエディションの設定ファイル（~/.workbuddy/models.json または ~/.workbuddy-ai/models.json）経由で連携します。",
     "agyDesktopHelp": "Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
     "desktopUnsupported": "このシステムには対応していません",
@@ -4644,7 +4659,7 @@
       "unavailableOption": "{{model}}（集約から外れています）",
       "unavailable": "選択したモデルは集約に含まれなくなったため（プロバイダーの削除またはモデルの公開停止）、サブエージェントは一時的にメインモデルに従います。再び追加すると自動で戻ります。",
       "noModels": "集約で公開されているモデルがまだありません。先にプロバイダーを集約に追加してください。",
-      "classicOff": "サブエージェントがメインと別のプロバイダーで動くため、Codex の新しいサブエージェントツールはタスクを暗号化し、メイン側のプロバイダーしか読めず、サブエージェントにタスクが届きません。下の「集約モードでサブエージェントにクラシックツールを使う」を必ずオンにしてください。",
+      "classicOff": "サブエージェントがメインと別のプロバイダーで動く場合、Codex の新しいサブエージェントツールはタスクを暗号化し、メイン側のプロバイダーしか読めず、サブエージェントにタスクが届きません。下の「集約モードでサブエージェントにクラシックツールを使う」を必ずオンにしてください。",
       "autoReviewModel": "自動承認モデル",
       "autoReviewDescription": "Codex の自動承認（Approve for me）が有効なとき、操作を許可するかどうかの判断に使うモデルです。集約内の他のプロバイダーのモデルも選べます。変更後は Codex を再起動してください。",
       "autoReviewDefaultOfficial": "公式 Auto Review（既定）",
@@ -4864,7 +4879,8 @@
     "failed": "残量を取得できません",
     "reason": {
       "loginExpired": "ログインの期限切れ",
-      "tokenRefreshPending": "トークンの更新待ち"
+      "tokenRefreshPending": "トークンの更新待ち",
+      "geminiCliDiscontinued": "Google は個人アカウント向けの Gemini CLI の提供を終了しました。Antigravity か API キーをご利用ください"
     },
     "updatedAt": "{{time}}に更新",
     "clickToRefresh": "クリックで再取得",
@@ -4892,6 +4908,20 @@
     "windows": {
       "title": "各枠の残量",
       "showAll": "各枠の残量を表示"
+    },
+    "pace": {
+      "behind": "時間経過 {{elapsed}}%（ペースより {{diff}}% 余裕）",
+      "ahead": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過）",
+      "fast": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過・急消費）",
+      "onPace": "時間経過 {{elapsed}}%（ペース通り）",
+      "badgeRoomy": "余裕",
+      "badgeNormal": "適正",
+      "badgeAhead": "速め",
+      "badgeFast": "速すぎ",
+      "targetRoomy": "余裕 · {{target}}%",
+      "targetNormal": "適正 · {{target}}%",
+      "targetAhead": "速め · {{target}}%",
+      "targetFast": "速すぎ · {{target}}%"
     }
   },
   "appMatrix": {
@@ -4999,7 +5029,8 @@
       "codebuddyNote": "（.mcp.json → mcp.json → ~/.codebuddy.json の順で最初に見つかったファイル）",
       "dshNote": "（初期化済みのすべての profile に書き込みます：web、desktop、headless、acp。ホームレベルの ~/.dsh/cordis.patch.yml は読み書きしません。そこにある MCP はそのファイルで管理してください）",
       "ok": "OK",
-      "qoderNote": "（settings.json のトップレベルの mcpServers。中国版は ~/.qoder-cn/settings.json）"
+      "qoderNote": "（settings.json のトップレベルの mcpServers。中国版は ~/.qoder-cn/settings.json）",
+      "workbuddyNote": "（国際版は ~/.workbuddy-ai/mcp.json）"
     },
     "templateLabels": {
       "sequential-thinking": "逐次思考"
@@ -5388,7 +5419,7 @@
       "xaiHelp": "Claude Code、Claude Desktop、Codex の xAI プリセットと、Grok Build の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
       "agyHelp": "Antigravity デスクトップと CLI（agy）で共有される公式ログインです。同時にログインできるアカウントは 1 つだけです。「切り替え」を選ぶと選択したアカウントが書き込まれ、デスクトップアプリ側の状態がクリアされ、Antigravity を開き直すと反映されます。「アカウントを追加」は agy 経由でログインリンクを取得し、ブラウザで認証を完了します（古いバージョンの agy はターミナルを開きます。agy が未インストールでもデスクトップアプリがあれば、デスクトップアプリが開くのでそこでログインしてください）。残量は agy 自身の /usage で取得するため、確認できるのは現在ログイン中のアカウントだけです。他のアカウントには切り替え前に最後に取得した残量を表示します。",
       "codebuddyHelp": "CodeBuddy の公式ログイン（中国版・国際版の両方）。アカウントを切り替えるには、アカウントの「…」から「CodeBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「CodeBuddy 公式ログイン」カードを追加します。「アカウントを追加」はターミナルで codebuddy を起動し、ログイン後ここに自動で追加します。ログイン中の場合はいったんログアウトさせ、やめれば元に戻せます。トークンは CodeBuddy 自身が更新します。",
-      "workbuddyHelp": "WorkBuddy デスクトップ版の公式ログインです。CC Switch は WorkBuddy に代わってログインできず、WorkBuddy が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「WorkBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
+      "workbuddyHelp": "{{app}} デスクトップ版の公式ログインです。CC Switch は {{app}} に代わってログインできず、{{app}} が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
       "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。"
@@ -5495,14 +5526,14 @@
     },
     "workbuddy": {
       "addedOn": "{{date}}に取り込み",
-      "expiredNote": "ログインの有効期限が切れています。「再ログイン」をクリックし、WorkBuddy でこのアカウントにログインしてください",
+      "expiredNote": "ログインの有効期限が切れています。「再ログイン」をクリックし、{{app}} でこのアカウントにログインしてください",
       "reauthPrepared": "WorkBuddy はログイン画面で開きます。{{login}} でログインすると、CC Switch が新しいログインでスナップショットを置き換えます。",
       "reauthRunningTitle": "WorkBuddy が実行中のため、ログイン画面で開けません",
       "reauthRunningBody": "WorkBuddy を完全に終了（メニューバー / トレイを含む）してから「再ログイン」をクリックするか、WorkBuddy で現在のアカウントからログアウトして {{login}} で再ログインしてください。CC Switch がスナップショットを自動で置き換えます。",
       "reauthOtherAdded": "{{target}} ではないアカウントにログインしました。{{login}} を新しいアカウントとして取り込みました。",
       "reauthOtherUpdated": "{{target}} ではないアカウントにログインしました。{{login}} はすでに一覧にあり、コピーを更新しました。",
-      "statusLoadFailed": "WorkBuddy のアカウントを読み込めませんでした。もう一度お試しください。",
-      "empty": "WorkBuddy のアカウントはまだありません。WorkBuddy でログインしてから、現在のアカウントを取り込んでください。",
+      "statusLoadFailed": "{{app}} のアカウントを読み込めませんでした。もう一度お試しください。",
+      "empty": "{{app}} のアカウントはまだありません。{{app}} でログインしてから、現在のアカウントを取り込んでください。",
       "plan": {
         "free": "無料版",
         "pro": "Pro",
@@ -5512,20 +5543,30 @@
         "_raw": "{{plan}}"
       },
       "importNow": "取り込む",
-      "removeNote": "CC Switch のスナップショットだけを削除します。WorkBuddy からはログアウトしません。",
+      "removeNote": "CC Switch のスナップショットだけを削除します。{{app}} からはログアウトしません。",
       "localOnly": "スナップショットはこのコンピューターでのみ有効で（ログイン情報が端末に紐づくため）、クラウド同期されません。別のコンピューターでは取り込み直してください。",
       "runningTitle": "WorkBuddy が起動しています",
       "runningBody": "アカウントを切り替える前や別のアカウントでログインする前に、WorkBuddy を完全に終了してください（メニューバー／トレイを含む）。終了しないと現在のログインが書き戻されます。",
-      "unrecognizedTitle": "WorkBuddy の現在のアカウントを認識できません",
+      "unrecognizedTitle": "{{app}} の現在のアカウントを認識できません",
       "unrecognizedBody": "ログインファイルの形式が変わった可能性があり、まだ取り込めません。プロバイダー一覧で別のアカウントに切り替える前に、そのまま退避します。",
-      "notImportedTitle": "WorkBuddy は現在 {{login}} でログインしています。まだここに取り込まれていません。",
+      "notImportedTitle": "{{app}} は現在 {{login}} でログインしています。まだここに取り込まれていません。",
       "alreadyTitle": "現在のアカウントはすでに一覧にあります（スナップショットを更新しました）",
-      "alreadyBody": "別のアカウントを追加するには：WorkBuddy を完全に終了し、「別のアカウントでログイン」をクリックします（CC Switch はこのコンピューター上で WorkBuddy をログイン画面で開くようにするだけで、サーバー側で現在のアカウントをログアウトしません）。WorkBuddy で別のアカウントにログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
-      "signedOutTitle": "WorkBuddy はログインしていません",
-      "signedOutBody": "WorkBuddy でログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "alreadyBody": "別のアカウントを追加するには：{{app}} を完全に終了し、「別のアカウントでログイン」をクリックします（CC Switch はこのコンピューター上で {{app}} をログイン画面で開くようにするだけで、サーバー側で現在のアカウントをログアウトしません）。{{app}} で別のアカウントにログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "signedOutTitle": "{{app}} はログインしていません",
+      "signedOutBody": "{{app}} でログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
       "prepareNewLogin": "別のアカウントでログイン",
       "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントでログインすると、自動でアカウント一覧に表示されます。",
-      "openApp": "WorkBuddy を開く"
+      "openApp": "WorkBuddy を開く",
+      "reauthPreparedEdition": "{{app}} はサインイン画面で開きます。{{login}} でサインインすると、CC Switch がスナップショットを自動で更新します。",
+      "reauthRunningEditionTitle": "{{app}} が実行中のためサインイン画面にできません",
+      "reauthRunningEditionBody": "{{app}} を完全に終了（メニューバー/トレイを含む）してから「再サインイン」をクリックするか、{{app}} 内でサインアウトして {{login}} でサインインしてください。",
+      "runningEditionTitle": "{{app}} が実行中です",
+      "runningEditionBody": "アカウントを切り替える前、または別のアカウントでサインインする前に、{{app}} を完全に終了（メニューバー/トレイを含む）してください。",
+      "notInstalledTitle": "{{app}} クライアントが検出されません",
+      "notInstalledBody": "{{app}}（{{dir}}）のインストールまたはログイン記録が見つかりません。インストールしてログインした後、ここに戻って「アカウントを追加」をクリックするか、「アプリ」ページでエディションを切り替えてください。",
+      "preparedNewLoginEdition": "現在のアカウントを取り込みました。{{app}} はログイン画面で開きます。別のアカウントでログインすると、自動でアカウント一覧に表示されます。",
+      "openEdition": "{{app}} を開く",
+      "editionHint": "{{edition}}のアカウントを管理しています。エディションは「アプリ」ページで切り替えます。"
     },
     "claude": {
       "pasteSubmitted": "送信しました。ログインを完了しています…",

@@ -256,11 +256,14 @@ export const providerPresets: ProviderPreset[] = [
     apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://api.aicodemirror.ai/api/claudecode",
+        ANTHROPIC_BASE_URL: "https://api.aicodemirror.ai",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://api.aicodemirror.ai/api/claudecode"],
+    endpointCandidates: [
+      "https://api.aicodemirror.ai",
+      "https://api.claudecode.net.cn",
+    ],
     category: "third_party",
     isPartner: true, // 合作伙伴
     partnerPromotionKey: "aicodemirror", // 促销信息 i18n key

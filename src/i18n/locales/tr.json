@@ -322,6 +322,7 @@
         "model": "Model",
         "oauthTitle": "OAuth Kimlik Doğrulama Modu",
         "oauthHint": "Google’ın resmî hizmeti kişisel OAuth kimlik doğrulaması kullanır; API anahtarı girmeniz gerekmez. İlk kullanımda oturum açmanız için tarayıcı otomatik açılır.",
+        "oauthHintGeminiCli": "18 Haziran 2026 itibarıyla Google, kişisel hesaplara (ücretsiz, Google AI Pro, Google AI Ultra) Gemini CLI hizmeti vermiyor. Bu kart yalnızca Gemini Code Assist Standard veya Enterprise için OAuth girişiyle çalışır. Kişisel hesapla Antigravity kullanın ya da başka bir ön ayar seçip API anahtarı girin.",
         "apiKeyPlaceholder": "Gemini API Anahtarını girin"
       },
       "managedAccount": {
@@ -342,8 +343,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team Premium",
           "enterprise": "Enterprise"
@@ -3816,6 +3816,7 @@
     "haikuModel": "Haiku Modeli",
     "sonnetModel": "Sonnet Modeli",
     "opusModel": "Opus Modeli",
+    "fableModel": "Fable Modeli",
     "multiModel": "Çok Modlu Model",
     "notes": "Notlar",
     "import": "İçe aktar",
@@ -4531,7 +4532,7 @@
       "vibe": "uv ve Python 3.14 ile yüklenir",
       "copilot": "npm ile kurulur"
     },
-    "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
+    "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
   },
@@ -4573,7 +4574,7 @@
       "unavailableOption": "{{model}} (artık birleştirmede değil)",
       "unavailable": "Seçilen model artık birleştirmede bulunmuyor (sağlayıcı kaldırıldı veya modeli yayımlamayı durdurdu); bu nedenle alt aracılar şimdilik ana modeli izliyor. Modeli yeniden eklediğinizde tekrar kullanılabilir.",
       "noModels": "Henüz birleştirilmiş model yayımlanmamış. Önce birleştirmeye sağlayıcı ekleyin.",
-      "classicOff": "Alt ajan ana ajandan farklı bir sağlayıcıda çalıştığı için Codex'in yeni alt ajan araçları görevi, yalnızca ana ajanın sağlayıcısının okuyabileceği şekilde şifreler; alt ajan görevin içeriğini alamaz. Bu araçları kullanmak için aşağıdaki \"Birleştirme modunda klasik alt ajan araçları\" seçeneğini açın.",
+      "classicOff": "Alt ajan ana ajandan farklı bir sağlayıcıda çalışırsa Codex'in yeni alt ajan araçları görevi, yalnızca ana ajanın sağlayıcısının okuyabileceği şekilde şifreler; alt ajan görevin içeriğini alamaz. Bu araçları kullanmak için aşağıdaki \"Birleştirme modunda klasik alt ajan araçları\" seçeneğini açın.",
       "autoReviewModel": "Otomatik inceleme modeli",
       "autoReviewDescription": "Otomatik onay (Benim yerime onayla) açıkken bir işlemin devam edip edemeyeceğine karar veren Codex modeli. Başka bir sağlayıcının birleştirilmiş modeli olabilir. Değişikliklerden sonra Codex'i yeniden başlatın.",
       "autoReviewDefaultOfficial": "Resmî Otomatik İnceleme (varsayılan)",
@@ -4793,7 +4794,8 @@
     "failed": "Kota bilgisi alınamıyor",
     "reason": {
       "loginExpired": "Oturum açma süresi doldu",
-      "tokenRefreshPending": "Token yenilenmesi bekleniyor"
+      "tokenRefreshPending": "Token yenilenmesi bekleniyor",
+      "geminiCliDiscontinued": "Google artık kişisel hesaplara Gemini CLI hizmeti vermiyor. Bunun yerine Antigravity veya bir API anahtarı kullanın"
     },
     "updatedAt": "{{time}} tarihinde güncellendi",
     "clickToRefresh": "Tekrar kontrol etmek için tıklayın",
@@ -4821,6 +4823,20 @@
     "windows": {
       "title": "Tüm sınırlar",
       "showAll": "Tüm sınırları göster"
+    },
+    "pace": {
+      "behind": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} altında)",
+      "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
+      "fast": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde, çok hızlı)",
+      "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)",
+      "badgeRoomy": "Rahat",
+      "badgeNormal": "Normal",
+      "badgeAhead": "Hızlı",
+      "badgeFast": "Aşırı",
+      "targetRoomy": "Rahat · %{{target}}",
+      "targetNormal": "Normal · %{{target}}",
+      "targetAhead": "Hızlı · %{{target}}",
+      "targetFast": "Aşırı · %{{target}}"
     }
   },
   "appMatrix": {
@@ -4928,7 +4944,8 @@
       "codebuddyNote": " (.mcp.json, mcp.json, ~/.codebuddy.json içinden ilk mevcut olan)",
       "dshNote": " (başlatılmış her profile yazılır: web, desktop, headless, acp. Ana düzeydeki ~/.dsh/cordis.patch.yml okunmaz ve yazılmaz; içindeki MCP sunucularını o dosyada yönetin)",
       "ok": "Anladım",
-      "qoderNote": " (settings.json içindeki üst düzey mcpServers; Çin sürümü: ~/.qoder-cn/settings.json)"
+      "qoderNote": " (settings.json içindeki üst düzey mcpServers; Çin sürümü: ~/.qoder-cn/settings.json)",
+      "workbuddyNote": " (Global sürüm: ~/.workbuddy-ai/mcp.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sıralı düşünme"
@@ -5320,7 +5337,7 @@
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
-      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
+      "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -5439,26 +5456,26 @@
     },
     "workbuddy": {
       "addedOn": "{{date}} eklendi",
-      "expiredNote": "Oturumun süresi doldu. Tekrar oturum açın'a tıklayın, ardından WorkBuddy'de bu hesapla oturum açın",
+      "expiredNote": "Oturumun süresi doldu. Tekrar oturum açın'a tıklayın, ardından {{app}}'de bu hesapla oturum açın",
       "reauthPrepared": "WorkBuddy oturum açma sayfasında açılacak. {{login}} olarak oturum açın; CC Switch anlık görüntüsünü yeni oturumla değiştirir.",
       "reauthRunningTitle": "WorkBuddy çalışıyor, oturum açma sayfasında açılamıyor",
       "reauthRunningBody": "WorkBuddy'den tamamen çıkıp (menü çubuğu / tepsi dahil) Tekrar oturum açın'a tıklayın ya da WorkBuddy'de oturumu kapatıp orada {{login}} olarak oturum açın. CC Switch anlık görüntüsünü otomatik olarak değiştirir.",
       "reauthOtherAdded": "{{target}} yerine başka bir hesapla oturum açtınız. {{login}} yeni hesap olarak eklendi.",
       "reauthOtherUpdated": "{{target}} yerine başka bir hesapla oturum açtınız. {{login}} zaten listede; kopyası güncellendi.",
-      "statusLoadFailed": "WorkBuddy hesapları yüklenemedi. Tekrar deneyin.",
-      "empty": "Henüz WorkBuddy hesabı yok. WorkBuddy'de oturum açın, ardından açık olan hesabı ekleyin.",
+      "statusLoadFailed": "{{app}} hesapları yüklenemedi. Tekrar deneyin.",
+      "empty": "Henüz {{app}} hesabı yok. {{app}}'de oturum açın, ardından açık olan hesabı ekleyin.",
       "importNow": "Ekle",
-      "removeNote": "Yalnızca CC Switch'teki anlık görüntüyü siler; WorkBuddy oturumu açık kalır.",
+      "removeNote": "Yalnızca CC Switch'teki anlık görüntüyü siler; {{app}} oturumu açık kalır.",
       "localOnly": "Anlık görüntüler yalnızca bu bilgisayarda çalışır (oturum bu cihaza bağlıdır) ve eşitlenmez. Başka bir bilgisayarda hesapları yeniden ekleyin.",
       "runningTitle": "WorkBuddy çalışıyor",
       "runningBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil); aksi halde mevcut oturumu geri yazar.",
-      "unrecognizedTitle": "WorkBuddy'nin geçerli hesabı tanınamadı",
+      "unrecognizedTitle": "{{app}}'nin geçerli hesabı tanınamadı",
       "unrecognizedBody": "Oturum dosyası biçimi değişmiş olabilir, bu yüzden henüz eklenemiyor. Sağlayıcı listesinden başka bir hesaba geçmeden önce olduğu gibi saklanır.",
-      "notImportedTitle": "WorkBuddy şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
+      "notImportedTitle": "{{app}} şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
       "alreadyTitle": "Geçerli hesap zaten listede (anlık görüntü güncellendi)",
-      "alreadyBody": "Başka bir hesap eklemek için: WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda WorkBuddy'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), WorkBuddy'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
-      "signedOutTitle": "WorkBuddy'de oturum açık değil",
-      "signedOutBody": "WorkBuddy'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
+      "alreadyBody": "Başka bir hesap eklemek için: {{app}}'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda {{app}}'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), {{app}}'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
+      "signedOutTitle": "{{app}}'de oturum açık değil",
+      "signedOutBody": "{{app}}'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "prepareNewLogin": "Başka bir hesapla oturum aç",
       "preparedNewLogin": "Mevcut hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "openApp": "WorkBuddy'yi aç",
@@ -5469,7 +5486,17 @@
         "enterprise": "Kurumsal",
         "personal": "Kişisel",
         "_raw": "{{plan}}"
-      }
+      },
+      "reauthPreparedEdition": "{{app}} oturum açma sayfasında açılacak. {{login}} ile oturum açın; CC Switch anlık görüntüyü otomatik günceller.",
+      "reauthRunningEditionTitle": "{{app}} çalışıyor, oturum açma sayfasına yönlendirilemedi",
+      "reauthRunningEditionBody": "{{app}} uygulamasını tamamen kapatıp (menü çubuğu/tepsi dahil) yeniden oturum açın veya doğrudan {{app}} içinde çıkış yapıp {{login}} ile oturum açın.",
+      "runningEditionTitle": "{{app}} çalışıyor",
+      "runningEditionBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce {{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
+      "notInstalledTitle": "{{app}} istemcisi algılanmadı",
+      "notInstalledBody": "{{app}} ({{dir}}) için kurulum veya oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin ya da Uygulamalar sayfasından sürümü değiştirin.",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
+      "openEdition": "{{app}} uygulamasını aç",
+      "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin."
     },
     "openBrowser": {
       "title": "Oturum açarken tarayıcıyı aç",
@@ -5693,7 +5720,17 @@
       "quitFirst": "Hesap değiştirmeden önce WorkBuddy'den çıkın",
       "quitFirstBody": "WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil), sonra yeniden deneyin; aksi halde mevcut oturumu geri yazar.",
       "switched": "\"{{name}}\" hesabına geçildi. WorkBuddy bir sonraki açılışta bu hesabı kullanacak.",
-      "switchFailed": "WorkBuddy hesabı değiştirilemedi"
+      "switchFailed": "WorkBuddy hesabı değiştirilemedi",
+      "emptyBodyEdition": "Başka bir hesapla oturum aç düğmesine tıklayıp {{app}}'de oturum açın; hesap buraya otomatik eklenir.",
+      "notInstalledTitle": "{{app}} istemcisi algılanmadı",
+      "notInstalledBody": "{{app}} ({{dir}}) için kurulum veya oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin ya da Uygulamalar sayfasından sürümü değiştirin.",
+      "addAnotherRunningEdition": "{{app}} çalışıyor. Başka bir hesapla oturum açmadan önce uygulamayı tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
+      "quitFirstEdition": "Hesap değiştirmeden önce {{app}} uygulamasını kapatın",
+      "quitFirstEditionBody": "{{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil) ve tekrar deneyin, aksi halde mevcut oturum geri yazılır.",
+      "switchedEdition": "\"{{name}}\" hesabına geçildi. {{app}} bir sonraki açılışta bu hesabı kullanacak.",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "Bu hesap {{app}} içindir. Önce Uygulamalar sayfasından WorkBuddy sürümünü değiştirin."
     },
     "quota": {
       "title": "Kota",
@@ -5718,7 +5755,11 @@
       "expiryTitle": "Kredi son kullanma tarihleri",
       "expiryShowAll": "Her kredi grubunun son kullanma tarihini göster",
       "inTime": "{{time}}'de"
-    }
+    },
+    "edition": "WorkBuddy sürümü",
+    "globalEdition": "Global",
+    "chinaEdition": "Çin",
+    "editionHint": "{{app}} yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin."
   },
   "autoUpdate": {
     "toggle": "Güncellemeleri otomatik indir",

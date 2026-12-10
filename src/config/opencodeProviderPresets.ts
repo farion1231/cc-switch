@@ -894,7 +894,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "AICodeMirror",
       options: {
-        baseURL: "https://api.aicodemirror.ai/api/claudecode",
+        baseURL: "https://api.aicodemirror.ai/v1",
         apiKey: "",
         setCacheKey: true,
       },

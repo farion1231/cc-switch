@@ -2108,32 +2108,48 @@ fn copilot_transport_selects_protocol_by_vendor_and_endpoints() {
     let messages = vec!["/v1/messages".to_string(), "/chat/completions".to_string()];
     let chat_only = vec!["/chat/completions".to_string()];
     assert_eq!(
-        copilot_api_format_for_model(Some("OpenAI"), &chat_only),
+        copilot_api_format_for_model(None, Some("OpenAI"), &chat_only),
         "openai_responses"
     );
     assert_eq!(
-        copilot_api_format_for_model(Some("Anthropic"), &messages),
+        copilot_api_format_for_model(None, Some("Anthropic"), &messages),
         "anthropic"
     );
     assert_eq!(
-        copilot_api_format_for_model(Some("Anthropic"), &chat_only),
+        copilot_api_format_for_model(None, Some("Anthropic"), &chat_only),
         "openai_chat"
     );
     assert_eq!(
-        copilot_api_format_for_model(Some("Anthropic"), &[]),
+        copilot_api_format_for_model(None, Some("Anthropic"), &[]),
         "openai_chat"
     );
-    assert_eq!(copilot_api_format_for_model(None, &messages), "openai_chat");
+    assert_eq!(
+        copilot_api_format_for_model(None, None, &messages),
+        "openai_chat"
+    );
     for responses_only in [["/responses"], ["/v1/responses"]] {
         let endpoints = responses_only.map(String::from);
         assert_eq!(
-            copilot_api_format_for_model(Some("xAI"), &endpoints),
+            copilot_api_format_for_model(None, Some("xAI"), &endpoints),
             "openai_responses"
         );
     }
     let both = ["/v1/chat/completions", "/responses"].map(String::from);
     assert_eq!(
-        copilot_api_format_for_model(Some("xAI"), &both),
+        copilot_api_format_for_model(Some("grok-code-fast-1"), Some("xAI"), &both),
+        "openai_chat"
+    );
+    // MAI Code lists chat completions too, but Copilot only serves it on /responses.
+    let both = ["/chat/completions", "/responses"].map(String::from);
+    for model in ["mai-code-2", "MAI-Code-2-Flash"] {
+        assert_eq!(
+            copilot_api_format_for_model(Some(model), Some("Microsoft"), &both),
+            "openai_responses"
+        );
+    }
+    let chat_only = ["/chat/completions"].map(String::from);
+    assert_eq!(
+        copilot_api_format_for_model(Some("mai-code-2"), Some("Microsoft"), &chat_only),
         "openai_chat"
     );
 }
@@ -2495,6 +2511,41 @@ fn native_grok_compat_leaves_other_copilot_models_and_providers_unchanged() {
             assert_eq!(body, original, "{provider_type:?}: {model}");
         }
     }
+}
+
+#[test]
+fn native_opencode_muse_flattens_namespaces_without_xai_sanitization() {
+    let mut zen = test_provider_with_type(None);
+    zen.settings_config = json!({
+        "auth": { "OPENAI_API_KEY": "sk-x" },
+        "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://opencode.ai/zen/go/v1\"\nwire_api = \"responses\"\n"
+    });
+
+    let mut muse = grok_desktop_request("muse-ember-1.1-free");
+    muse["presence_penalty"] = json!(1);
+    apply_native_responses_request_compat(&zen, &mut muse, false).unwrap();
+
+    // The Muse route needs namespace flattening...
+    assert_eq!(muse["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(muse["tools"][0]["type"], "function");
+    assert_eq!(muse["tools"][0]["name"], "diagnostic__ping");
+    assert_eq!(muse["tools"][1]["type"], "tool_search");
+    assert_eq!(muse["input"][0]["name"], "diagnostic__ping");
+    assert!(muse["input"][0].get("namespace").is_none());
+    // ...but must not inherit any xAI-only request rewriting.
+    assert_eq!(muse["model"], "muse-ember-1.1-free");
+    assert_eq!(muse["reasoning"], json!({"effort": "high"}));
+    assert_eq!(muse["presence_penalty"], 1);
+    assert_eq!(muse["safety_identifier"], "diagnostic");
+    assert_eq!(muse["prompt_cache_retention"], "24h");
+    assert_eq!(muse["tools"][0]["external_web_access"], false);
+    assert!(muse["tools"][0]["parameters"].get("anyOf").is_some());
+
+    // DeepSeek on the same route already preserves namespace calls natively.
+    let deepseek = grok_desktop_request("deepseek-v4.1-flash");
+    let mut deepseek_after = deepseek.clone();
+    apply_native_responses_request_compat(&zen, &mut deepseek_after, false).unwrap();
+    assert_eq!(deepseek_after, deepseek);
 }
 
 #[test]
@@ -4043,6 +4094,36 @@ mod codex_stack {
             error.error,
             ProxyError::UpstreamError { status: 400, .. }
         ));
+        assert_eq!(upstream.seen.lock().await.len(), 2);
+    }
+
+    /// 经 LiteLLM 转发的 Bedrock 验不了别家的推理密文（#10421）：同样去掉推理条目，只重试一次。
+    #[tokio::test]
+    async fn litellm_bedrock_invalid_encrypted_reasoning_is_retried_once() {
+        let rejection = (
+            400,
+            json!({ "error": {
+                "message": "litellm.BadRequestError: BedrockException - {\"error\":{\"message\":\"invalid encrypted reasoning\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"validation_error\"}}",
+                "type": null, "param": null, "code": "400"
+            } }),
+        );
+        let upstream = scripted_upstream(vec![rejection.clone(), response_ok()]).await;
+        forward_codex(&forwarder(true), provider(&upstream, "openai_responses"))
+            .await
+            .map_err(|error| error.error)
+            .expect("retried");
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 2);
+        assert!(carries_reasoning(&seen[0]));
+        assert!(!carries_reasoning(&seen[1]));
+        drop(seen);
+
+        let upstream = scripted_upstream(vec![rejection.clone(), rejection]).await;
+        assert!(
+            forward_codex(&forwarder(true), provider(&upstream, "openai_responses"))
+                .await
+                .is_err()
+        );
         assert_eq!(upstream.seen.lock().await.len(), 2);
     }
 

@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { QuotaTier, ResetCredits } from "@/types/subscription";
+import type { QuotaPace } from "./quotaPace";
 
 /**
  * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
@@ -15,6 +16,9 @@ export type QuotaTone = "normal" | "warning" | "danger" | "muted" | "plain";
 
 export interface QuotaLine {
   key: string;
+  /** 原始档位标识（调用方覆写 React `key` 时仍保留给时间进度计算使用） */
+  tierName?: string;
+  paceWindow?: QuotaTier["paceWindow"];
   text: string;
   /** 不带档名的值（「剩余 62%」），额度条里档名单独一列 */
   value?: string;
@@ -25,6 +29,10 @@ export interface QuotaLine {
   left: number;
   /** 额度条画多长（0–100）；不给时按剩余画（见 barPercent） */
   bar?: number;
+  /** 额度条和数值的展示口径（剩余或已用），供时间进度闸刀对齐方向 */
+  display?: QuotaDisplay;
+  /** 档位窗口仅靠剩余天数推断（如 Grok）时禁用时间进度估算，避免误判 */
+  paceDisabled?: boolean;
   /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
   detail?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
@@ -59,6 +67,10 @@ export interface QuotaBreakdownItem {
   /** 「2 次」 */
   value: string;
   tone: QuotaTone;
+  /** 相对周期时间进度的节奏状态（各档额度明细展示高低标签用） */
+  pace?: QuotaPace | null;
+  /** 重置时间（弹窗保持打开跨过重置点时用于实时隐藏过期徽标） */
+  resetsAt?: string | null;
 }
 
 export const WARN_BELOW_PERCENT = 20;
@@ -122,13 +134,19 @@ const UNKNOWN_WINDOW = 9;
  */
 export function tierLine(
   t: TFunction,
-  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
+  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt" | "paceWindow">,
   label: string,
   {
     short,
     display = "left",
     compact = false,
-  }: { short?: string; display?: QuotaDisplay; compact?: boolean } = {},
+    paceDisabled = false,
+  }: {
+    short?: string;
+    display?: QuotaDisplay;
+    compact?: boolean;
+    paceDisabled?: boolean;
+  } = {},
 ): QuotaLine {
   const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
   const used = display === "used";
@@ -136,8 +154,12 @@ export function tierLine(
   const params = labelParams(label);
   return {
     key: tier.name,
+    tierName: tier.name,
+    paceWindow: tier.paceWindow,
     left,
     bar: shown,
+    display,
+    ...(paceDisabled ? { paceDisabled: true } : {}),
     tone: toneForLeft(left),
     emphasis: left <= 0 ? undefined : `${shown}%`,
     text:
