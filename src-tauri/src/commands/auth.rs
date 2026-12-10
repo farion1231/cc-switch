@@ -17,6 +17,7 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError};
 use crate::services::agy_account::AgyAccount;
 use crate::services::claude_account::ClaudeAccount;
 use crate::services::codebuddy_account::CodebuddyAccount;
+use crate::services::provider::agy_direct;
 use crate::services::workbuddy_account::WorkBuddyAccount;
 use crate::store::AppState;
 
@@ -148,7 +149,7 @@ pub(crate) fn map_agy_account(
     ManagedAuthAccount {
         is_default: current_account_id == Some(account.id.as_str()),
         login: account.label(),
-        avatar_url: account.picture,
+        avatar_url: None,
         authenticated_at: account.authenticated_at,
         github_domain: "google.com".to_string(),
         reauth_required: false,
@@ -162,17 +163,19 @@ pub(crate) fn map_agy_account(
     }
 }
 
-/// WorkBuddy 的「默认」是桌面端现在登着的那个号；明文刷新期限已过的标成需要重新登录。
+/// WorkBuddy 的「默认」是对应版本桌面端现在登着的那个号；
+/// 明文刷新期限已过的标成需要重新登录。`github_domain` 存放版本标识（`workbuddy` / `workbuddy-ai`）。
 pub(crate) fn map_workbuddy_account(
     account: WorkBuddyAccount,
     current_account_id: Option<&str>,
 ) -> ManagedAuthAccount {
+    let is_default = current_account_id == Some(account.id.as_str());
     ManagedAuthAccount {
-        is_default: current_account_id == Some(account.id.as_str()),
+        is_default,
         login: account.label(),
         avatar_url: None,
         authenticated_at: account.added_at,
-        github_domain: "workbuddy".to_string(),
+        github_domain: account.edition.auth_domain().to_string(),
         reauth_required: false,
         requires_reauth: account.expired,
         provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
@@ -663,9 +666,13 @@ pub async fn auth_get_status(
                     .collect(),
             })
         }
-        // 「默认账号」是 WorkBuddy 桌面端当前登录的那个号
+        // 「默认账号」是当前选中版本桌面端当前登录的号
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
-            let status = run_workbuddy(&workbuddy_state.0, |manager| manager.status()).await?;
+            let edition = crate::workbuddy_config::current_edition();
+            let status = run_workbuddy(&workbuddy_state.0, move |manager| {
+                manager.status_for(edition)
+            })
+            .await?;
             let current = status.current_account_id;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
@@ -817,6 +824,7 @@ pub async fn auth_set_default_account(
     app: tauri::AppHandle,
     auth_provider: String,
     account_id: String,
+    app_state: State<'_, AppState>,
     copilot_state: State<'_, CopilotAuthState>,
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
@@ -848,16 +856,26 @@ pub async fn auth_set_default_account(
                 .await
                 .map_err(|e| e.to_string())
         }
-        // 切 agy 的全局登录（写钥匙串）
-        AUTH_PROVIDER_AGY_OAUTH => agy_state
-            .0
-            .switch_to(&account_id)
+        AUTH_PROVIDER_AGY_OAUTH => {
+            let state = app_state.inner().clone();
+            let accounts = agy_state.0.clone();
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let provider_changed = agy_direct::switch_account(&state, &accounts, &account_id)
+                    .map_err(|e| e.to_string())?;
+                if provider_changed {
+                    crate::tray::refresh_tray_menu(&handle);
+                }
+                Ok(())
+            })
             .await
-            .map_err(|e| e.to_string()),
-        // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
+            .map_err(|e| e.to_string())?
+        }
+        // 还原这个账号的那组凭据文件（要求对应版本已退出，且属于当前选中的版本）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+            let edition = crate::workbuddy_config::current_edition();
             run_workbuddy(&workbuddy_state.0, move |manager| {
-                manager.switch_to(&account_id)
+                manager.switch_to_in_edition(&account_id, edition)
             })
             .await
         }

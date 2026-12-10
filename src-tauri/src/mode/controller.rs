@@ -1429,6 +1429,19 @@ pub async fn set_stack_member(
     provider_id: &str,
     enabled: bool,
 ) -> Result<Option<&'static str>, StackWriteError> {
+    let _guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+    set_stack_member_holding_lock(state, app, provider_id, enabled).await
+}
+
+/// [`set_stack_member`] 的持锁版：调用方已经持有这个应用的切换锁。Antigravity 删供应商时
+/// 拿着原生锁（`services::provider::lock_native_provider_operations`），它就是这把切换锁，
+/// 锁不可重入，再走 [`set_stack_member`] 会永远等下去（#10426）。
+pub(crate) async fn set_stack_member_holding_lock(
+    state: &AppState,
+    app: &AppType,
+    provider_id: &str,
+    enabled: bool,
+) -> Result<Option<&'static str>, StackWriteError> {
     if !app.spec().stack {
         return Err(StackWriteError::unchanged(format!(
             "{} 不支持聚合的模型 ({} does not support aggregated models)",
@@ -1436,9 +1449,7 @@ pub async fn set_stack_member(
             app.as_str()
         )));
     }
-    let _guard = lock_settled(state, app)
-        .await
-        .map_err(|error| StackWriteError::unchanged(error.to_string()))?;
+    settle_locked(state, app).map_err(|error| StackWriteError::unchanged(error.to_string()))?;
     if let Err(message) = set_stack_member_locked(state, app, provider_id, enabled).await {
         let partial = operation::pending_published(&DeviceStore::for_device(), app.as_str())
             .unwrap_or_else(|error| {
@@ -1570,9 +1581,20 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
         _ => (None, Vec::new()),
     };
     // 名单里每一家都列上（含路由那家）：切换到聚合的确认框里还能换默认那家，由前端按默认
-    // 那家去掉它的模型（默认那家不发布 `ccs-*` 模型，选了也写不进去）。
+    // 那家去掉它的 `ccs-*` 模型；官方默认供应商的原生模型保留。
     let subagent_models = match app {
-        AppType::Codex => codex_direct::stack_subagent_choices(&members),
+        AppType::Codex => {
+            let mut choices = codex_direct::stack_subagent_choices(&members);
+            if stack.enabled {
+                if let Some(route) = route {
+                    if let Some(provider) = state.db.get_provider_by_id(route, app).map_err(err)? {
+                        choices
+                            .extend(codex_direct::published_official_subagent_choices(&provider));
+                    }
+                }
+            }
+            choices
+        }
         _ => Vec::new(),
     };
     Ok(StackView {

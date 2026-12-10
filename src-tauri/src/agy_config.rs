@@ -18,6 +18,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -28,20 +30,47 @@ use crate::config::{
 use crate::error::AppError;
 use crate::live::patch::json::JsonPatch;
 use crate::live::patch::{KeyPath, LivePatch};
+use crate::sync_utils::MutexExt;
+
+/// 设置里为 Antigravity 指定的覆盖根目录（规范化掉 `antigravity-cli` / `antigravity` /
+/// `config` 子目录）；未设置时返回 `None`（使用原生默认 `~/.gemini`）。
+pub(crate) fn override_root_dir() -> Option<PathBuf> {
+    crate::settings::get_override_dir(&crate::app_config::AppType::Agy)
+        .map(|dir| agy_root_from_override(&dir))
+}
+
+/// Antigravity 根目录：优先使用设置里的 `agy_config_dir`（指向 `antigravity-cli` /
+/// `antigravity` / `config` 子目录时自动回退到其上级目录），未设置时为 `~/.gemini`。
+pub(crate) fn agy_root_dir() -> PathBuf {
+    override_root_dir().unwrap_or_else(|| get_home_dir().join(".gemini"))
+}
+
+fn agy_root_from_override(dir: &Path) -> PathBuf {
+    let is_subdir = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| matches!(name, "antigravity-cli" | "antigravity" | "config"));
+    if is_subdir {
+        if let Some(parent) = dir.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            return parent.to_path_buf();
+        }
+    }
+    dir.to_path_buf()
+}
 
 /// `~/.gemini/antigravity-cli`
 pub fn agy_dir() -> PathBuf {
-    get_home_dir().join(".gemini").join("antigravity-cli")
+    agy_root_dir().join("antigravity-cli")
 }
 
 /// `~/.gemini/antigravity`：Antigravity 桌面应用的数据目录（会话、状态、内置插件）。
 pub fn desktop_dir() -> PathBuf {
-    get_home_dir().join(".gemini").join("antigravity")
+    agy_root_dir().join("antigravity")
 }
 
 /// `~/.gemini/config`：CLI、桌面版和 IDE 共用的 MCP / Skills / 提示词 / 插件配置目录。
 pub fn customizations_dir() -> PathBuf {
-    get_home_dir().join(".gemini").join("config")
+    agy_root_dir().join("config")
 }
 
 /// `~/.gemini/config/config.json`：CLI 和桌面版都从这里读 Enterprise Gateway 的
@@ -611,8 +640,10 @@ pub fn read_live_settings() -> Result<Value, AppError> {
 }
 
 /// `config.json` 里开着的网关读回成行；没有文件、没开网关或没有 Key 时为 `None`。
-/// 投影时自动补的 `x-goog-api-key`（值就是 Key）不读回，下次投影会再补上。
+/// 投影时自动补的 `x-goog-api-key`（值就是 Key）不读回，下次投影会再补上。直连 Google 的 Key 只在
+/// 这个头里（`apiKey` 为空），从头里取。
 fn read_gateway_settings() -> Result<Option<Value>, AppError> {
+    use crate::live::project::agy as project;
     let path = gateway_config_path();
     let raw = match fs::read(&path) {
         Ok(raw) => raw,
@@ -631,7 +662,20 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
             .filter(|text| !text.is_empty())
             .map(str::to_string)
     };
-    let Some(key) = text(gateway.get("apiKey")) else {
+    let url = text(gateway.get("url"));
+    let protocol = text(gateway.get("wireProtocol"));
+    let custom_headers = gateway.get("customHeaders").and_then(Value::as_object);
+    let key = text(gateway.get("apiKey")).or_else(|| {
+        let protocol = protocol.as_deref().unwrap_or(project::WIRE_GENAI);
+        if !project::key_only_in_goog_header(protocol, url.as_deref()?) {
+            return None;
+        }
+        custom_headers?
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(project::GOOG_API_KEY_HEADER))
+            .and_then(|(_, value)| text(Some(value)))
+    });
+    let Some(key) = key else {
         return Ok(None);
     };
     if gateway.get("enabled").and_then(Value::as_bool) != Some(true) {
@@ -639,26 +683,23 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
     }
     let mut env = serde_json::Map::new();
     env.insert("GEMINI_API_KEY".into(), json!(key));
-    if let Some(url) = text(gateway.get("url")) {
+    if let Some(url) = url {
         env.insert("GOOGLE_GEMINI_BASE_URL".into(), json!(url));
     }
     let mut options = serde_json::Map::new();
-    let protocol = text(gateway.get("wireProtocol"));
     // 投影只在 genai 协议下自动补 x-goog-api-key，所以也只在 genai 下不读回它。
     let auto_goog_header = protocol
         .as_deref()
-        .is_none_or(|protocol| protocol == crate::live::project::agy::WIRE_GENAI);
+        .is_none_or(|protocol| protocol == project::WIRE_GENAI);
     if let Some(protocol) = protocol {
         options.insert("wireProtocol".into(), json!(protocol));
     }
-    let headers: serde_json::Map<String, Value> = gateway
-        .get("customHeaders")
-        .and_then(Value::as_object)
+    let headers: serde_json::Map<String, Value> = custom_headers
         .into_iter()
         .flatten()
         .filter(|(name, value)| {
             !(auto_goog_header
-                && name.eq_ignore_ascii_case("x-goog-api-key")
+                && name.eq_ignore_ascii_case(project::GOOG_API_KEY_HEADER)
                 && value.as_str() == Some(&key))
         })
         .map(|(name, value)| (name.clone(), value.clone()))
@@ -724,11 +765,41 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
 
 /// `config.json` 现在开着网关（启用的是第三方卡）：这时直接跑 `agy` 走的是网关，不是官方登录。
 pub(crate) fn live_gateway_enabled() -> bool {
-    fs::read(gateway_config_path())
+    gateway_enabled_in(&gateway_config_path())
+}
+
+/// 文件里开着网关；没有文件、读不了或解析不了都算没开。
+fn gateway_enabled_in(path: &Path) -> bool {
+    fs::read(path)
         .ok()
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
         .and_then(|doc| doc.pointer("/gateway/enabled").and_then(Value::as_bool))
         .unwrap_or(false)
+}
+
+/// 管理员下发的系统级配置，普通用户改不了。Antigravity 逐字段合并几处设置，这个文件优先级最高：
+/// <https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/deploy-enterprise-gateway>
+fn admin_settings_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/Antigravity/admin_settings.json")
+    } else if cfg!(windows) {
+        std::env::var_os("ProgramData")
+            .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
+            .join("Antigravity")
+            .join("admin_settings.json")
+    } else {
+        PathBuf::from("/etc/antigravity/admin_settings.json")
+    }
+}
+
+/// 系统级配置开着网关时返回它的路径：这时切换供应商、换回 Google 登录都会被它压过。只读，
+/// 只给界面提示用。配置目录在 WSL 里时 agy 读的是 WSL 那边的系统级文件，本机这份不相干。
+pub fn admin_gateway_path() -> Option<PathBuf> {
+    if crate::config::is_wsl_path(&agy_root_dir()) {
+        return None;
+    }
+    let path = admin_settings_path();
+    gateway_enabled_in(&path).then_some(path)
 }
 
 /// 行里有 Key：第三方网关卡（从 live 导入时据此定分类）。
@@ -822,10 +893,13 @@ pub(crate) fn release_model_provider(
 /// 在终端里启动这张卡要用的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgyLaunch {
-    /// Key 模式的私有 `--gemini_dir`；官方登录卡为 `None`，直接跑原生 `agy`。
+    /// 启动时传给 `agy` 的 `--gemini_dir`：Key 卡始终用它的私有目录，官方登录卡仅在设置
+    /// 覆盖了根目录时使用该覆盖根目录；未覆盖且为官方卡时为 `None`，直接跑原生 `agy`。
     pub gemini_dir: Option<PathBuf>,
     /// 官方登录卡的 `--model`（显示名，只对这次会话生效）；Key 卡的模型写在私有目录里，为 `None`。
     pub model: Option<String>,
+    /// 是否为第三方 Key 卡（用于区分私有 profile 展示与官方卡网关互斥保护）。
+    pub key_mode: bool,
     /// 只给这一个 agy 进程的环境变量；`None` 表示要清掉（用户 rc 里可能 export 过）。
     pub env: Vec<(&'static str, Option<String>)>,
 }
@@ -849,8 +923,9 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     let projection = AgyProjection::of(settings);
     if !projection.is_key_mode() {
         return Ok(AgyLaunch {
-            gemini_dir: None,
+            gemini_dir: override_root_dir(),
             model: projection.model,
+            key_mode: false,
             env: Vec::new(),
         });
     }
@@ -860,6 +935,7 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     Ok(AgyLaunch {
         gemini_dir: Some(dir),
         model: None,
+        key_mode: true,
         env: LAUNCH_CLEARED_ENV
             .iter()
             .map(|name| (*name, None))
@@ -1126,18 +1202,35 @@ pub(crate) fn apply_neutral_current_dir(command: &mut tokio::process::Command) {
 /// 从 Dock / Finder 启动时 PATH 只有系统目录，所以后两步不可省。
 /// 旧版测试装的包装脚本永远不会被返回。
 pub(crate) fn real_agy_bin() -> Option<PathBuf> {
+    real_agy_bin_with_miss_bypass(false)
+}
+
+/// 定位真实的 `agy`：命中真实可执行文件时继续复用登录 shell 缓存；
+/// 若缓存里记录的是未命中（`None`），绕过 miss TTL 现场重探一次（供「添加账号」显式触发）。
+pub(crate) fn real_agy_bin_reprobe_miss() -> Option<PathBuf> {
+    real_agy_bin_with_miss_bypass(true)
+}
+
+fn real_agy_bin_with_miss_bypass(bypass_miss: bool) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let system_dirs: Vec<PathBuf> = if cfg!(windows) {
         windows_agy_dirs(dirs::data_local_dir(), &get_home_dir())
     } else {
         unix_agy_dirs(&get_home_dir())
     };
-    resolve_real_agy(
+    resolve_real_agy_with_miss_bypass(
         &path_var,
         &get_home_dir(),
         &system_dirs,
         !cfg!(test) && cfg!(unix),
+        bypass_miss,
     )
+}
+
+/// 清空登录 shell 回退缓存后重新定位 `agy`（用户等待期间刚装好 CLI 时用，如「重新打开终端」）。
+pub(crate) fn real_agy_bin_fresh() -> Option<PathBuf> {
+    *LOGIN_SHELL_CACHE.lock_recover() = None;
+    real_agy_bin()
 }
 
 /// Windows 上不在 PATH 里的安装位置（GUI 进程的 PATH 常缺用户级条目）：
@@ -1162,11 +1255,22 @@ fn unix_agy_dirs(home: &Path) -> Vec<PathBuf> {
     ]
 }
 
+#[cfg(test)]
 fn resolve_real_agy(
     path_var: &std::ffi::OsStr,
     home: &Path,
     system_dirs: &[PathBuf],
     probe_login_shell: bool,
+) -> Option<PathBuf> {
+    resolve_real_agy_with_miss_bypass(path_var, home, system_dirs, probe_login_shell, false)
+}
+
+fn resolve_real_agy_with_miss_bypass(
+    path_var: &std::ffi::OsStr,
+    home: &Path,
+    system_dirs: &[PathBuf],
+    probe_login_shell: bool,
+    bypass_miss: bool,
 ) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::split_paths(path_var)
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -1189,7 +1293,7 @@ fn resolve_real_agy(
         }
     }
     if probe_login_shell {
-        return login_shell_agy().filter(|found| is_real_binary(found));
+        return login_shell_agy(bypass_miss);
     }
     None
 }
@@ -1211,11 +1315,66 @@ fn is_real_binary(path: &Path) -> bool {
     }
 }
 
+const LOGIN_SHELL_MISS_TTL: Duration = Duration::from_secs(60);
+
+pub(crate) struct LoginShellCacheEntry {
+    shell: String,
+    found: Option<PathBuf>,
+    probed_at: Instant,
+}
+
+static LOGIN_SHELL_CACHE: LazyLock<Mutex<Option<LoginShellCacheEntry>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+/// 缓存登录/交互 shell 的探测结果：命中真实可执行文件时长期复用（文件消失或失去可执行权限即失效），
+/// 未找到时按短 TTL（60s）缓存，避免没装 agy 或只在 rc 里配 PATH 的用户每次查额度/拉模型列表都起一次交互 shell。
+/// `bypass_miss = true` 时仅跳过已缓存的 `None` 现场重探一次，已缓存的真实路径仍直接复用。
+/// 持锁执行探测，并发冷启动时只跑一次 shell。
+pub(crate) fn cached_login_shell_agy_with<F>(
+    cache: &Mutex<Option<LoginShellCacheEntry>>,
+    shell: &str,
+    now: Instant,
+    bypass_miss: bool,
+    probe: F,
+) -> Option<PathBuf>
+where
+    F: FnOnce(&str) -> Option<PathBuf>,
+{
+    let mut guard = cache.lock_recover();
+    if let Some(entry) = guard.as_ref() {
+        if entry.shell == shell {
+            match entry.found.as_ref() {
+                Some(path) if is_real_binary(path) => return Some(path.clone()),
+                Some(_) => {}
+                None if !bypass_miss
+                    && now.saturating_duration_since(entry.probed_at) < LOGIN_SHELL_MISS_TTL =>
+                {
+                    return None;
+                }
+                None => {}
+            }
+        }
+    }
+    let found = probe(shell).filter(|path| is_real_binary(path));
+    *guard = Some(LoginShellCacheEntry {
+        shell: shell.to_string(),
+        found: found.clone(),
+        probed_at: now,
+    });
+    found
+}
+
 /// 在登录 shell 里 `command -v agy`，限时 2 秒，避免用户的 rc 文件卡住界面。
 /// 只在 `.zshrc` / `.bashrc` 里加了 PATH 时，非交互登录 shell 看不到，仅对 zsh / bash 再试一次交互登录 shell。
-fn login_shell_agy() -> Option<PathBuf> {
+fn login_shell_agy(bypass_miss: bool) -> Option<PathBuf> {
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
-    login_shell_agy_in(&shell)
+    cached_login_shell_agy_with(
+        &LOGIN_SHELL_CACHE,
+        &shell,
+        Instant::now(),
+        bypass_miss,
+        login_shell_agy_in,
+    )
 }
 
 fn login_shell_agy_in(shell: &str) -> Option<PathBuf> {
@@ -1403,6 +1562,34 @@ mod tests {
                 PathBuf::from("/home/me/.gemini/bin")
             ]
         );
+    }
+
+    #[test]
+    fn only_a_readable_enabled_gateway_counts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("admin_settings.json");
+        assert!(!gateway_enabled_in(&path));
+        for (content, enabled) in [
+            (
+                r#"{"gateway":{"enabled":true,"url":"https://a.example"}}"#,
+                true,
+            ),
+            (r#"{"gateway":{"enabled":true}}"#, true),
+            (
+                r#"{"gateway":{"enabled":false,"url":"https://a.example"}}"#,
+                false,
+            ),
+            (r#"{"gateway":{"url":"https://a.example"}}"#, false),
+            (r#"{"gateway":{"enabled":"true"}}"#, false),
+            (r#"{"models":{"list":[]}}"#, false),
+            (r#"{"gateway":{"enabled":true}"#, false),
+            ("", false),
+        ] {
+            fs::write(&path, content).unwrap();
+            assert_eq!(gateway_enabled_in(&path), enabled, "{content}");
+        }
+        // 读不了（这里是目录）也不报错。
+        assert!(!gateway_enabled_in(tmp.path()));
     }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {
@@ -1836,6 +2023,66 @@ mod integration_tests {
         }
     }
 
+    /// #10426: deleting a card that is in the aggregation list used to wait forever on the
+    /// switch lock its own delete was already holding, and the stuck lock then blocked
+    /// every later delete and the exit-time detach.
+    #[test]
+    #[serial]
+    fn deleting_an_aggregated_card_does_not_wait_on_its_own_lock() {
+        use crate::services::ProviderService;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let _home = HomeGuard::new();
+        fs::create_dir_all(customizations_dir()).unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let login = provider(
+            "login",
+            json!({"env":{},"config":{"model":{"name":"Gemini 3.1 Pro (High)"}}}),
+            true,
+        );
+        for card in [login, relay("relay"), relay("spare")] {
+            assert!(ProviderService::add(&state, AppType::Agy, card, true).unwrap());
+        }
+        futures::executor::block_on(crate::mode::controller::set_stack_member(
+            &state,
+            &AppType::Agy,
+            "relay",
+            true,
+        ))
+        .unwrap();
+        assert!(crate::mode::stack::is_member(&AppType::Agy, "relay").unwrap());
+
+        let run = |id: &'static str| {
+            let state = state.clone();
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(ProviderService::delete(&state, AppType::Agy, id));
+            });
+            rx.recv_timeout(Duration::from_secs(20))
+                .unwrap_or_else(|_| panic!("deleting {id} never returned"))
+        };
+        run("relay").unwrap();
+        assert!(!crate::mode::stack::is_member(&AppType::Agy, "relay").unwrap());
+        assert!(state
+            .db
+            .get_provider_by_id("relay", &AppType::Agy)
+            .unwrap()
+            .is_none());
+        // The lock was released: the next delete and the exit-time detach go through.
+        run("spare").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let detach_state = state.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(crate::mode::controller::detach_all(&detach_state));
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(20))
+            .expect("detach_all never returned");
+    }
+
     #[test]
     #[serial]
     fn key_launch_prepares_a_private_profile_with_its_own_gateway() {
@@ -2022,6 +2269,34 @@ mod integration_tests {
             read_json(&gateway_config_path()),
             serde_json::from_slice::<Value>(&before).unwrap()
         );
+    }
+
+    /// 直连 Google 的网关 Key 只在 `x-goog-api-key` 头里（#10365），照样读得回来。
+    #[test]
+    #[serial]
+    fn google_gateway_key_is_read_back_from_the_goog_header() {
+        let _home = HomeGuard::new();
+        fs::create_dir_all(customizations_dir()).unwrap();
+        let settings = json!({
+            "env": {
+                "GEMINI_API_KEY": "fixture",
+                "GOOGLE_GEMINI_BASE_URL": "https://generativelanguage.googleapis.com",
+            },
+            "config": {},
+            "gateway": {"wireProtocol": "genai", "customHeaders": {"X-Team": "dev"}},
+        });
+        let top = crate::live::project::agy::AgyProjection::of(&settings, false).top;
+        assert_eq!(top["gateway"]["apiKey"], "");
+        fs::write(gateway_config_path(), Value::Object(top).to_string()).unwrap();
+        assert_eq!(read_live_settings().unwrap(), settings);
+
+        // 别家地址没有 Key 时不从请求头里猜。
+        fs::write(
+            gateway_config_path(),
+            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"","customHeaders":{"x-goog-api-key":"fixture"}}}"#,
+        )
+        .unwrap();
+        assert!(read_gateway_settings().unwrap().is_none());
     }
 
     #[test]
@@ -2315,5 +2590,298 @@ mod integration_tests {
                 Some(&Some(OsString::from("http://127.0.0.1:7890")))
             );
         }
+    }
+
+    #[test]
+    fn login_shell_cache_reuses_hits_and_expires_misses_and_deleted_binaries() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let agy = fake_agy(&tmp.path().join("bin"));
+        let agy2 = fake_agy(&tmp.path().join("bin2"));
+        let cache: Mutex<Option<LoginShellCacheEntry>> = Mutex::new(None);
+        let probes = AtomicUsize::new(0);
+        let t0 = Instant::now();
+
+        // 1. 首次命中被缓存，即使超过 MISS_TTL 且二进制仍存在也不会重跑探测
+        let hit1 = cached_login_shell_agy_with(&cache, "/bin/zsh", t0, false, |_| {
+            probes.fetch_add(1, Ordering::SeqCst);
+            Some(agy.clone())
+        });
+        assert_eq!(hit1, Some(agy.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        let hit2 = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + LOGIN_SHELL_MISS_TTL + Duration::from_secs(300),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+        );
+        assert_eq!(hit2, Some(agy.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        // 2. 二进制失去可执行权限或被删除时立刻失效，重新探测新路径
+        fs::set_permissions(&agy, fs::Permissions::from_mode(0o644)).unwrap();
+        let after_chmod = cached_login_shell_agy_with(&cache, "/bin/zsh", t0, false, |_| {
+            probes.fetch_add(1, Ordering::SeqCst);
+            Some(agy2.clone())
+        });
+        assert_eq!(after_chmod, Some(agy2.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+
+        fs::remove_file(&agy2).unwrap();
+        let miss1 = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+        );
+        assert_eq!(miss1, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 3);
+
+        // 3. 未命中在 MISS_TTL 内直接复用，过期后重新探测
+        let miss2 = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10) + LOGIN_SHELL_MISS_TTL - Duration::from_secs(1),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(fake_agy(&tmp.path().join("should-not-run-yet")))
+            },
+        );
+        assert_eq!(miss2, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 3);
+
+        let newly_installed = fake_agy(&tmp.path().join("bin3"));
+        let after_ttl = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10) + LOGIN_SHELL_MISS_TTL,
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(newly_installed.clone())
+            },
+        );
+        assert_eq!(after_ttl, Some(newly_installed.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 4);
+
+        // 4. 切换 SHELL 会重新探测；probe 返回旧版包装脚本时规范化为 None 并缓存 miss
+        let wrapper_dir = tmp.path().join("wrapper");
+        fs::create_dir_all(&wrapper_dir).unwrap();
+        let wrapper = wrapper_dir.join("agy");
+        fs::write(&wrapper, format!("#!/bin/sh\n# {}\n", legacy::WRAPPER_MARK)).unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let wrapper_miss = cached_login_shell_agy_with(
+            &cache,
+            "/bin/bash",
+            t0 + Duration::from_secs(100),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(wrapper.clone())
+            },
+        );
+        assert_eq!(wrapper_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 5);
+
+        let cached_wrapper_miss = cached_login_shell_agy_with(
+            &cache,
+            "/bin/bash",
+            t0 + Duration::from_secs(105),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(newly_installed.clone())
+            },
+        );
+        assert_eq!(cached_wrapper_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn login_shell_cache_runs_interactive_probe_script_only_once_for_hit_and_miss() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hit_zsh = tmp.path().join("hit-dir").join("zsh");
+        let miss_zsh = tmp.path().join("miss-dir").join("zsh");
+        fs::create_dir_all(hit_zsh.parent().unwrap()).unwrap();
+        fs::create_dir_all(miss_zsh.parent().unwrap()).unwrap();
+
+        let hit_count = tmp.path().join("hit.count");
+        let miss_count = tmp.path().join("miss.count");
+        let agy = fake_agy(&tmp.path().join("custom"));
+
+        fs::write(
+            &hit_zsh,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"-l\" ] && [ \"$2\" = \"-i\" ]; then\n  printf 'x' >> '{}'\n  printf '%s\\n' '{}'\n  exit 0\nfi\nexit 1\n",
+                hit_count.display(),
+                agy.display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            &miss_zsh,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"-l\" ] && [ \"$2\" = \"-i\" ]; then\n  printf 'x' >> '{}'\nfi\nexit 1\n",
+                miss_count.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&hit_zsh, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&miss_zsh, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cache: Mutex<Option<LoginShellCacheEntry>> = Mutex::new(None);
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(
+                cached_login_shell_agy_with(
+                    &cache,
+                    &hit_zsh.to_string_lossy(),
+                    t0,
+                    false,
+                    login_shell_agy_in,
+                ),
+                Some(agy.clone())
+            );
+        }
+        assert_eq!(fs::read_to_string(&hit_count).unwrap().len(), 1);
+
+        for i in 0..3 {
+            assert_eq!(
+                cached_login_shell_agy_with(
+                    &cache,
+                    &miss_zsh.to_string_lossy(),
+                    t0 + Duration::from_secs(i),
+                    false,
+                    login_shell_agy_in,
+                ),
+                None
+            );
+        }
+        assert_eq!(fs::read_to_string(&miss_count).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn login_shell_cache_miss_bypass_reprobes_only_misses_and_reuses_valid_hits() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let agy = fake_agy(&tmp.path().join("bin"));
+        let cache: Mutex<Option<LoginShellCacheEntry>> = Mutex::new(None);
+        let probes = AtomicUsize::new(0);
+        let t0 = Instant::now();
+
+        // 1. 冷启动时 bypass_miss = true 只探测一次（不会重复拉起两次 shell）
+        let cold_miss = cached_login_shell_agy_with(&cache, "/bin/zsh", t0, true, |_| {
+            probes.fetch_add(1, Ordering::SeqCst);
+            None
+        });
+        assert_eq!(cold_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        // 2. 普通路径在 60s TTL 内复用 miss；bypass_miss = true 跳过 miss 缓存重新探测
+        let cached_miss = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(5),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(agy.clone())
+            },
+        );
+        assert_eq!(cached_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        let reprobed = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10),
+            true,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(agy.clone())
+            },
+        );
+        assert_eq!(reprobed, Some(agy.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+
+        // 3. 命中真实可执行文件后，即使 bypass_miss = true 也直接复用缓存、不重复探测
+        let hit_reused = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(15),
+            true,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+        );
+        assert_eq!(hit_reused, Some(agy));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    #[serial]
+    fn real_agy_bin_fresh_clears_login_shell_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let agy = fake_agy(&tmp.path().join("fresh-bin"));
+        *LOGIN_SHELL_CACHE.lock_recover() = Some(LoginShellCacheEntry {
+            shell: "/bin/zsh".to_string(),
+            found: Some(agy),
+            probed_at: Instant::now(),
+        });
+        assert!(LOGIN_SHELL_CACHE.lock_recover().is_some());
+
+        let _home = HomeGuard::new();
+        let _ = real_agy_bin_fresh();
+        assert!(LOGIN_SHELL_CACHE.lock_recover().is_none());
+    }
+
+    #[test]
+    fn agy_root_from_override_normalizes_subdirectories_and_root_paths() {
+        let base = PathBuf::from("/custom/gemini");
+        assert_eq!(agy_root_from_override(&base), base);
+        assert_eq!(agy_root_from_override(&base.join("antigravity-cli")), base);
+        assert_eq!(agy_root_from_override(&base.join("antigravity")), base);
+        assert_eq!(agy_root_from_override(&base.join("config")), base);
+    }
+
+    #[test]
+    #[serial]
+    fn agy_override_dir_redirects_cli_desktop_and_customizations_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let custom_root = dir.path().join("wsl-gemini");
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.agy_config_dir = Some(
+            custom_root
+                .join("antigravity-cli")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(agy_dir(), custom_root.join("antigravity-cli"));
+        assert_eq!(desktop_dir(), custom_root.join("antigravity"));
+        assert_eq!(customizations_dir(), custom_root.join("config"));
+        assert_eq!(
+            gateway_config_path(),
+            custom_root.join("config").join("config.json")
+        );
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

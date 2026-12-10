@@ -93,7 +93,7 @@ mod switching {
     use crate::app_config::AppType;
     use crate::database::Database;
     use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
-    use crate::services::provider::agy_direct::save_from_editor;
+    use crate::services::provider::agy_direct::{save_from_editor, switch_account};
     use crate::store::AppState;
     use crate::test_support::TestHome;
     use serial_test::serial;
@@ -142,6 +142,42 @@ mod switching {
         card.meta = None;
         save_from_editor(&state, &manager, card, None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[test]
+    #[serial]
+    fn switching_accounts_enables_the_matching_direct_provider() {
+        let _home = TestHome::new();
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(manager.import_current()).unwrap();
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        tauri::async_runtime::block_on(add(&manager, "carol"));
+
+        let alice = official_card("alice");
+        save_from_editor(&state, &manager, alice.clone(), None).unwrap();
+        let mut bob = official_card("bob");
+        bob.id = "official-bob".into();
+        state.db.save_provider(&AppType::Agy, &bob).unwrap();
+
+        assert!(switch_account(&state, &manager, "bob").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        let current_provider = || {
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .unwrap()
+                .id
+        };
+        assert_eq!(current_provider(), bob.id);
+
+        assert!(!switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert_eq!(current_provider(), bob.id);
+
+        assert!(switch_account(&state, &manager, "alice").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_provider(), alice.id);
     }
 
     #[test]
@@ -1028,6 +1064,7 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
             utilization: 35.0,
             resets_at: Some("2026-10-21T04:16:37Z".into()),
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         }],
         extra_usage: None,
@@ -1051,6 +1088,48 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
         "读取本地快照不应触发钥匙串读取"
     );
     assert_eq!(*login.writes.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn legacy_account_file_ignores_removed_picture_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let store_path = dir.path().join(STORE_FILENAME);
+    let legacy = json!({
+        "version": 1,
+        "accounts": {
+            "alice": {
+                "sub": "alice",
+                "email": "alice@example.com",
+                "picture": "https://lh3.googleusercontent.com/a/legacy",
+                "credential": credential("alice", "a1"),
+                "authenticated_at": 100
+            },
+            "bob": {
+                "sub": "bob",
+                "email": "bob@example.com",
+                "picture": null,
+                "credential": credential("bob", "b1"),
+                "authenticated_at": 200
+            }
+        }
+    });
+    std::fs::write(&store_path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+    let login = Arc::new(MemoryLogin::default());
+    let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+    let accounts = manager.list().await;
+    assert_eq!(accounts.len(), 2);
+    assert_eq!(accounts[0].id, "alice");
+    assert_eq!(accounts[0].email.as_deref(), Some("alice@example.com"));
+    assert_eq!(accounts[1].id, "bob");
+
+    // 再次写盘后旧的 picture 键不再保留
+    manager
+        .record_quota("alice", &SubscriptionQuota::not_found("agy"))
+        .await;
+    let saved: Value = serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+    assert!(saved["accounts"]["alice"].get("picture").is_none());
+    assert!(saved["accounts"]["bob"].get("picture").is_none());
 }
 
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -1378,7 +1457,6 @@ mod running_guard_and_scope {
             sub: Some(identity::email_account_id("bob-sub@example.com")),
             email: Some("bob-sub@example.com".into()),
             name: None,
-            picture: None,
         };
         upsert(&mut store, dup_email_cred, &dup_claims);
         drop(store);
@@ -1908,17 +1986,25 @@ exit 2
         }
 
         async fn wait_pid(pid_file: &Path) -> i32 {
-            for _ in 0..40 {
-                if pid_file.exists() {
-                    break;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                // shell 重定向先建空文件再写内容，以 echo 的行尾换行判断进程号已写完
+                let content = std::fs::read_to_string(pid_file);
+                if let Some(pid) = content
+                    .as_ref()
+                    .ok()
+                    .and_then(|text| text.strip_suffix('\n'))
+                    .and_then(|line| line.parse().ok())
+                {
+                    return pid;
                 }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "timed out waiting for a pid in {}, last read: {content:?}",
+                    pid_file.display()
+                );
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            std::fs::read_to_string(pid_file)
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap()
         }
 
         async fn assert_process_exited(pid: i32, context: &str) {

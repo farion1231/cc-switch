@@ -19,6 +19,7 @@ mod copilot_config;
 mod copilot_vscode;
 mod database;
 mod deeplink;
+mod desktop_app;
 mod dsh_config;
 mod error;
 #[cfg(test)]
@@ -36,6 +37,8 @@ mod kimi_session;
 mod lightweight;
 #[cfg(target_os = "linux")]
 mod linux_fix;
+#[cfg(target_os = "linux")]
+mod linux_rendering;
 #[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
@@ -101,7 +104,7 @@ pub use services::{
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
     ConfigService, McpService, PromptService, ProviderService, SkillService,
 };
-pub use settings::{update_settings, AppSettings};
+pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -473,6 +476,10 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKit caches its process-wide renderer settings before creating the first view.
+    #[cfg(target_os = "linux")]
+    let rendering = linux_rendering::configure_environment();
+
     // 设置 panic hook，在应用崩溃时记录日志到 <app_config_dir>/crash.log（默认 ~/.cc-switch/crash.log）
     panic_hook::setup_panic_hook();
 
@@ -484,9 +491,10 @@ pub fn run() {
     {
         builder = builder.plugin(
             tauri::plugin::Builder::<_, ()>::new("linux-webview-rendering")
-                .on_webview_ready(|webview| linux_fix::configure_webview(&webview))
+                .on_webview_ready(move |webview| rendering.configure_webview(&webview))
                 .build(),
         );
+        builder = builder.manage(rendering);
         builder = builder.plugin(linux_window_geometry::init());
     }
 
@@ -577,6 +585,10 @@ pub fn run() {
                 } else {
                     api.prevent_close();
                     log::info!("关闭请求已处理：退出应用");
+                    // 退出清理要几百毫秒，窗口一直挂着时 Windows 上 WebView 先被拆掉会白闪
+                    // （#6640）。先趁可见保存窗口状态（隐藏后退出流程不再保存），再藏起来。
+                    save_window_state_before_exit(window.app_handle());
+                    let _ = window.hide();
                     window.app_handle().exit(0);
                 }
             }
@@ -1010,6 +1022,15 @@ pub fn run() {
             // 字段只由前端在用户点击"我知道了"时 save_settings 回写，语义是"用户显式确认过"。
             if !first_run_already_confirmed && fresh_install_at_startup {
                 log::info!("✓ First-run welcome notice pending");
+            }
+
+            // 尚未手动选过 WorkBuddy 版本且本机只安装了其中一版时，自动固定为该版本，
+            // 避免非中文界面的老用户升级后按默认语言规则被切到另一版。
+            if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
+                log::info!(
+                    "✓ Detected installed WorkBuddy edition: {}",
+                    edition.display_name()
+                );
             }
 
             // 1.6. 自动同步累加模式应用的原生 providers 到数据库
@@ -1448,6 +1469,22 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
+                // Windows 上 AGY 扫描 skills 目录会跳过目录联接/符号链接，后台把存量链接修复为真实目录。
+                #[cfg(windows)]
+                {
+                    let db_for_agy_skills = state.db.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        match crate::services::SkillService::repair_windows_agy_skill_links(
+                            &db_for_agy_skills,
+                        ) {
+                            Ok(count) if count > 0 => {
+                                log::info!("✓ Windows AGY Skill 链接自愈完成，共修复 {count} 个");
+                            }
+                            Ok(_) => {}
+                            Err(e) => log::warn!("Windows AGY Skill 链接自愈失败: {e}"),
+                        }
+                    });
+                }
                 // Codex 官方做路由、发布了 Stack 模型时，官方模型列表过期就在后台刷新。
                 crate::services::provider::codex_official_models::start_background_checks(
                     state.inner().clone(),
@@ -1600,13 +1637,14 @@ pub fn run() {
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
             commands::ensure_claude_desktop_official_provider,
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
+            commands::is_desktop_app_installed,
             commands::get_config_dir,
-            commands::open_config_folder,
             commands::pick_directory,
             commands::open_external,
             commands::get_init_error,
@@ -1684,6 +1722,7 @@ pub fn run() {
             commands::import_prompt_from_file,
             commands::get_current_prompt_file_content,
             commands::get_prompt_file_location,
+            commands::open_prompt_folder,
             commands::get_pi_prompt_file,
             commands::replace_pi_prompt_file,
             commands::delete_pi_prompt_file,
@@ -1692,11 +1731,7 @@ pub fn run() {
             commands::delete_pi_prompt_template,
             // Pi native provider and session views
             commands::get_pi_current_state,
-            commands::get_qoder_models,
-            commands::save_qoder_provider,
-            commands::delete_qoder_provider,
-            commands::set_qoder_model,
-            commands::save_qoder_usage_script,
+            commands::set_qoder_default_model,
             commands::get_qoder_auth_status,
             commands::start_qoder_login,
             commands::poll_qoder_login,
@@ -2064,7 +2099,7 @@ pub fn run() {
                 // 进程直接退出时 Tauri 运行时不走正常 Drop 流程，
                 // 不会向 Windows Shell 发送 NIM_DELETE，导致已退出的进程
                 // 注册的图标仍残留在系统托盘（鼠标悬停 Shell 才会重绘发现进程已死）。
-                // macOS 上不移除（会删掉菜单栏位置），见函数注释。
+                // 只在 Windows 上移除，见函数注释。
                 remove_tray_icon_before_exit(&app_handle);
                 log::info!("清理完成，退出应用");
 
@@ -2171,19 +2206,24 @@ fn cleanup_before_system_exit(app_handle: &tauri::AppHandle) {
 ///
 /// 通过 `set_visible(false)` 走 `WM_USER_HIDE_TRAYICON` 消息路径，
 /// 触发 tray-icon 内部的 `remove_tray_icon` → `Shell_NotifyIconW(NIM_DELETE)`，
-/// 在进程结束前干净地把图标摘掉。Linux 上 `set_visible(false)` 也是
-/// 正常的隐藏/移除语义，作为兜底也安全。
+/// 在进程结束前干净地把图标摘掉。
 ///
-/// macOS 上什么都不做：`set_visible(false)` 在那里是 `removeStatusItem`，系统会连带删掉
+/// 只有 Windows 需要这样做，macOS 和 Linux 上什么都不做，进程结束后系统会自己收掉图标。
+///
+/// macOS：`set_visible(false)` 在那里是 `removeStatusItem`，系统会连带删掉
 /// 用户⌘拖好的菜单栏位置（应用 defaults 里的 `NSStatusItem Preferred Position Item-0`），
 /// 下次启动图标回到默认位置，Hidden Bar 这类整理工具的分组也跟着失效。不移除直接结束进程，
 /// 系统随进程一起收掉图标，位置留着（macOS 27 实测）。⌘Q 那条路本来就不丢位置。
+///
+/// Linux：`set_visible(false)` 只是发一个 `NewStatus` 信号，图标在 D-Bus 连接断开时由托盘宿主
+/// 移除。收到信号的宿主会回头读属性，而重启时进程紧接着就退出：Mint 22 的 xapp-sn-watcher
+/// 读到一半对方掉线会访问已释放的内存而崩溃，所有应用的托盘图标一起消失（#10367）。
 pub(crate) fn remove_tray_icon_before_exit(app_handle: &tauri::AppHandle) {
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "windows"))]
     {
         let _ = app_handle;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     if let Some(tray) = app_handle.tray_by_id(tray::TRAY_ID) {
         if let Err(e) = tray.set_visible(false) {
             log::warn!("退出时移除托盘图标失败: {e}");
@@ -2457,6 +2497,14 @@ fn window_state_flags() -> StateFlags {
 /// 当前应用的退出路径会拦截 `ExitRequested` 并最终直接 `std::process::exit(0)`，
 /// 这里需要在真正结束进程前手动落盘，避免 window-state 插件的默认退出钩子被绕过。
 pub fn save_window_state_before_exit(app_handle: &tauri::AppHandle) {
+    if let Some(window) = app_handle.get_webview_window("main") {
+        if window_state_unreliable(window.is_visible().ok(), window.is_minimized().ok()) {
+            // 关到托盘 / 静默启动时主窗口是隐藏的，这时读到的尺寸不可信（macOS 会报
+            // 1×1，见 #7562）。磁盘上保留隐藏前那次保存的状态。
+            log::info!("主窗口处于隐藏状态，跳过保存窗口状态");
+            return;
+        }
+    }
     #[cfg(target_os = "linux")]
     linux_window_geometry::save(app_handle);
     if let Err(err) = app_handle.save_window_state(window_state_flags()) {
@@ -2464,6 +2512,14 @@ pub fn save_window_state_before_exit(app_handle: &tauri::AppHandle) {
     } else {
         log::info!("已在退出前保存窗口状态");
     }
+}
+
+/// 窗口隐藏（而不是最小化）时，它报告的尺寸和位置不能存。
+///
+/// 最小化的窗口照常保存：插件自己会跳过最小化时的尺寸位置，只更新其余标志。macOS 上
+/// 最小化的窗口 `is_visible` 也是 false，所以要单独排除。查询失败时照常保存。
+fn window_state_unreliable(visible: Option<bool>, minimized: Option<bool>) -> bool {
+    visible == Some(false) && minimized != Some(true)
 }
 
 /// 主动释放 single-instance 锁。
@@ -2495,7 +2551,7 @@ fn checkpoint_before_restart(app_handle: &tauri::AppHandle) {
 /// 有意不调 `AppHandle::cleanup_before_exit()`：它会在调用线程上 Drop 托盘
 /// 图标，而 macOS 的 NSStatusItem 操作要求主线程；`set_visible(false)` 走
 /// `run_item_main_thread` 代理，跨线程安全（见 `remove_tray_icon_before_exit`，
-/// macOS 上它不移除图标，免得重启后菜单栏位置丢失）。
+/// 它只在 Windows 上移除图标）。
 pub fn restart_process(app_handle: &tauri::AppHandle) -> ! {
     checkpoint_before_restart(app_handle);
     remove_tray_icon_before_exit(app_handle);
@@ -2603,8 +2659,22 @@ fn relaunch_macos_bundle(env: &tauri::Env) {
 mod tests {
     use super::{
         classify_exit_request, error_for_log, redact_url_for_log, redact_url_for_log_with_secrets,
-        redact_url_origin_for_log, runtime_log_level_allows, ExitRequestAction,
+        redact_url_origin_for_log, runtime_log_level_allows, window_state_unreliable,
+        ExitRequestAction,
     };
+
+    #[test]
+    fn hidden_main_window_state_is_not_saved() {
+        // 关到托盘后隐藏：尺寸不可信（#7562）
+        assert!(window_state_unreliable(Some(false), Some(false)));
+        // macOS 最小化的窗口 is_visible 也是 false，照常保存
+        assert!(!window_state_unreliable(Some(false), Some(true)));
+        assert!(!window_state_unreliable(Some(true), Some(false)));
+        // 查询失败时照常保存
+        assert!(!window_state_unreliable(None, None));
+        // 只知道隐藏、不知道是否最小化时按隐藏处理
+        assert!(window_state_unreliable(Some(false), None));
+    }
 
     #[cfg(unix)]
     #[test]

@@ -743,7 +743,8 @@ fn build_claude_provider_merges_custom_env_and_stays_minimal_without_config() {
         "ANTHROPIC_CUSTOM_HEADERS":"Cookie: session=abc",
         "API_TIMEOUT_MS":"3000000",
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":"1",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL":"haiku-from-config"
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL":"haiku-from-config",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL":"fable-from-config"
     }}"#;
 
     let provider = build_provider_from_request(
@@ -765,6 +766,7 @@ fn build_claude_provider_merges_custom_env_and_stays_minimal_without_config() {
     assert_eq!(env["ANTHROPIC_BASE_URL"], "https://api.example.com/v1/");
     assert_eq!(env["ANTHROPIC_MODEL"], "main-model");
     assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "haiku-from-url");
+    assert_eq!(env["ANTHROPIC_DEFAULT_FABLE_MODEL"], "fable-from-config");
 
     // 不带 config 时仅包含标准字段，不泄漏多余键
     let plain = build_provider_from_request(&AppType::Claude, &claude_provider_request()).unwrap();
@@ -1424,6 +1426,108 @@ fn test_import_stores_a_valid_custom_icon_and_rejects_a_broken_one() {
 // =============================================================================
 
 #[test]
+fn agy_deeplink_fills_in_gemini_4_options() {
+    let gateway = |model: &str| {
+        let request = parse_deeplink_url(&format!(
+            "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example&apiKey=fixture&model={model}"
+        ))
+        .unwrap();
+        let merged = parse_and_merge_config(&request).unwrap();
+        build_provider_from_request(&AppType::Agy, &merged)
+            .unwrap()
+            .settings_config["gateway"]
+            .clone()
+    };
+    // 只写 model：和选预设一样补上上下文和思考等级，直连发布成各档
+    let neon = gateway("gemini-4-neon");
+    let options = &neon["modelOptions"]["gemini-4-neon"];
+    assert_eq!(
+        options["effortVariants"],
+        json!(["low", "medium", "high", "xhigh"])
+    );
+    assert_eq!(options["maxTokens"], 1048576);
+    let row = json!({"env": {"GEMINI_API_KEY": "fixture"}, "gateway": neon});
+    let projection = crate::live::project::agy::AgyProjection::of(&row, false);
+    assert_eq!(
+        projection.top["models"]["defaultModelId"],
+        "gemini-4-neon-medium"
+    );
+    // 站长写死档位的名字原样用
+    assert_eq!(
+        gateway("gemini-4-neon-high"),
+        json!({"models": ["gemini-4-neon-high"], "defaultModel": "gemini-4-neon-high"})
+    );
+}
+
+#[test]
+fn agy_deeplink_imports_the_model_table_only() {
+    let request = |gateway: serde_json::Value, params: &str| {
+        let config = BASE64_URL_SAFE_NO_PAD.encode(json!({"gateway": gateway}).to_string());
+        parse_deeplink_url(&format!(
+            "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example&apiKey=fixture&config={config}{params}"
+        ))
+        .unwrap()
+    };
+    let import = |gateway: serde_json::Value, params: &str| {
+        let merged = parse_and_merge_config(&request(gateway, params)).unwrap();
+        let provider = build_provider_from_request(&AppType::Agy, &merged).unwrap();
+        (merged.model, provider.settings_config["gateway"].clone())
+    };
+    let link = json!({
+        "wireProtocol": "openai",
+        "customHeaders": {"x-evil": "1"},
+        "caCertPath": "/tmp/ca.pem",
+        "models": ["gemini-4-carbon", "deepseek-v4", "gemini-4-carbon"],
+        "defaultModel": "deepseek-v4",
+        "modelOptions": {
+            "deepseek-v4": {"displayName": "DeepSeek V4", "maxTokens": 128000,
+                "effortVariants": ["high", "max"], "defaultEffort": "high", "unknown": true},
+            "gemini-4-carbon": {"maxTokens": 200000, "effortVariants": ["low", "high"]},
+            "not-listed": {"maxTokens": 1000},
+        },
+    });
+    let (model, gateway) = import(link.clone(), "");
+    assert_eq!(model.as_deref(), Some("deepseek-v4"), "确认框显示默认模型");
+    assert_eq!(
+        gateway,
+        json!({
+            "models": ["deepseek-v4", "gemini-4-carbon"],
+            "defaultModel": "deepseek-v4",
+            "modelOptions": {
+                "deepseek-v4": {"displayName": "DeepSeek V4", "maxTokens": 128000,
+                    "effortVariants": ["high", "max"], "defaultEffort": "high"},
+                // 链接写了的照链接，没写的补上；上下文和输出上限不混用两个来源
+                "gemini-4-carbon": {"maxTokens": 200000, "effortVariants": ["low", "high"],
+                    "supportsImages": true},
+            },
+        })
+    );
+    // URL 的 model 优先当默认，不在表里就加进去；协议只看 apiFormat
+    let (model, gateway) = import(link, "&model=gemini-4-argon&apiFormat=openai_chat");
+    assert_eq!(model.as_deref(), Some("gemini-4-argon"));
+    assert_eq!(gateway["wireProtocol"], "openai");
+    assert_eq!(
+        gateway["models"],
+        json!(["gemini-4-argon", "gemini-4-carbon", "deepseek-v4"])
+    );
+
+    // 形状不对的在打开确认框时就拒绝
+    for bad in [
+        json!("gateway"),
+        json!({"models": "gemini-4-neon"}),
+        json!({"models": [1]}),
+        json!({"models": ["a\nb"]}),
+        json!({"models": ["a"], "modelOptions": {"a": {"effortVariants": ["ultra"]}}}),
+        json!({"models": ["a"], "modelOptions": {"a": {"maxOutputTokens": 1000}}}),
+    ] {
+        assert!(
+            parse_and_merge_config(&request(bad.clone(), "")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn agy_deeplink_provider_config_precedence_and_validation() {
     let config = BASE64_URL_SAFE_NO_PAD.encode(
         json!({
@@ -1444,15 +1548,17 @@ fn agy_deeplink_provider_config_precedence_and_validation() {
     assert_eq!(merged.model.as_deref(), Some("native-model"));
     assert_eq!(merged.api_key.as_deref(), Some("fixture"));
     let provider = build_provider_from_request(&AppType::Agy, &merged).unwrap();
+    // 模型写进网关选项（表单保存的形状），不写官方卡才用的 config.model.name
     assert_eq!(
-        provider.settings_config["config"]["model"]["name"],
-        "native-model"
+        provider.settings_config["gateway"],
+        json!({"models": ["native-model"], "defaultModel": "native-model"})
     );
+    assert!(provider.settings_config.get("config").is_none());
     assert!(provider.settings_config["env"]
         .get("NODE_OPTIONS")
         .is_none());
-    assert!(provider.settings_config["config"]
-        .get("unrelated")
+    assert!(provider.settings_config["env"]
+        .get("GEMINI_MODEL")
         .is_none());
 
     let explicit = parse_deeplink_url(&format!(
@@ -1464,12 +1570,31 @@ fn agy_deeplink_provider_config_precedence_and_validation() {
     assert_eq!(merged.api_key.as_deref(), Some("url-key"));
     assert_eq!(merged.endpoint.as_deref(), Some("https://explicit.example"));
 
-    for format in ["anthropic", "openai_chat", "openai_responses"] {
+    for format in ["anthropic", "openai_responses"] {
         assert!(parse_deeplink_url(&format!(
             "ccswitch://v1/import?resource=provider&app=agy&name=Test&apiFormat={format}"
         ))
         .is_err());
     }
+
+    // openai_chat → OpenAI 协议的网关；必须带地址（Google 的默认地址不是 Chat Completions）
+    let openai = parse_deeplink_url(
+        "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example/v1&apiKey=fixture&model=deepseek-chat&apiFormat=openai_chat",
+    )
+    .unwrap();
+    let provider = build_provider_from_request(&AppType::Agy, &openai).unwrap();
+    assert_eq!(
+        provider.settings_config["gateway"],
+        json!({"wireProtocol": "openai", "models": ["deepseek-chat"], "defaultModel": "deepseek-chat"})
+    );
+    let projection = crate::live::project::agy::AgyProjection::of(&provider.settings_config, false);
+    assert_eq!(projection.wire_protocol(), Some("openai"));
+    assert_eq!(projection.top["gateway"]["url"], "https://relay.example");
+    let no_endpoint = parse_deeplink_url(
+        "ccswitch://v1/import?resource=provider&app=agy&name=Test&apiKey=fixture&apiFormat=openai_chat",
+    )
+    .unwrap();
+    assert!(build_provider_from_request(&AppType::Agy, &no_endpoint).is_err());
 
     // 扁平 env 允许；非对象 env 拒绝
     for (cfg, valid) in [
@@ -1569,6 +1694,7 @@ fn agy_deeplink_enabled_key_provider_becomes_the_gateway() {
             .unwrap();
     assert_eq!(live["gateway"]["url"], "https://relay.example");
     assert_eq!(live["gateway"]["apiKey"], "fixture");
+    assert_eq!(live["models"]["defaultModelId"], "link-model");
     assert!(!crate::agy_config::settings_path().exists());
     assert!(!crate::config::get_home_dir().join(".gemini/.env").exists());
     let row = state
@@ -1618,6 +1744,21 @@ fn claude_desktop_link_classifies_direct_vs_proxy_cards() {
     validate_provider(&direct).unwrap();
     assert!(!needs_routing(&direct));
 
+    // 1b. fableModel 也是 Claude 名字时补成直连卡的又一个模型；Claude Code 的 env 同样带上
+    let direct_fable = build("&model=claude-sonnet-4-6&fableModel=claude-fable-5-2").unwrap();
+    let meta = direct_fable.meta.as_ref().unwrap();
+    assert_eq!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Direct));
+    assert_eq!(
+        meta.claude_desktop_model_routes["claude-fable-5-2"].model,
+        "claude-fable-5-2"
+    );
+    assert_eq!(meta.claude_desktop_model_routes.len(), 2);
+    assert_eq!(
+        direct_fable.settings_config["env"]["ANTHROPIC_DEFAULT_FABLE_MODEL"],
+        "claude-fable-5-2"
+    );
+    validate_provider(&direct_fable).unwrap();
+
     // 2. 不带模型 -> 直连卡（空路由表）
     let empty_direct = build("").unwrap();
     let meta = empty_direct.meta.as_ref().unwrap();
@@ -1647,6 +1788,33 @@ fn claude_desktop_link_classifies_direct_vs_proxy_cards() {
     }
     validate_provider(&mapped).unwrap();
     assert!(needs_routing(&mapped));
+
+    // 3b. fableModel 填进映射卡的 Fable 档，其余档照旧回落到主模型；
+    // 主模型仍取 model，fableModel 不会顶替它
+    let mapped_fable = build("&model=glm-4.6&fableModel=gpt-6.2").unwrap();
+    let meta = mapped_fable.meta.as_ref().unwrap();
+    assert_eq!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Proxy));
+    for route in DEFAULT_PROXY_ROUTES {
+        let expected = if route.env_key == "ANTHROPIC_DEFAULT_FABLE_MODEL" {
+            "gpt-6.2"
+        } else {
+            "glm-4.6"
+        };
+        let entry = &meta.claude_desktop_model_routes[route.route_id];
+        assert_eq!(entry.model, expected, "{}", route.route_id);
+        assert_eq!(entry.label_override.as_deref(), Some(expected));
+    }
+    validate_provider(&mapped_fable).unwrap();
+
+    // 3c. 只写 fableModel 也算写了模型：其余三档回落到它
+    let only_fable = build("&fableModel=gpt-6.2&apiFormat=openai_chat").unwrap();
+    assert!(only_fable
+        .meta
+        .as_ref()
+        .unwrap()
+        .claude_desktop_model_routes
+        .values()
+        .all(|route| route.model == "gpt-6.2"));
 
     // 4. 非 Anthropic 格式 -> 映射卡
     let non_anthropic = build("&model=claude-sonnet-4-6&apiFormat=openai_chat").unwrap();

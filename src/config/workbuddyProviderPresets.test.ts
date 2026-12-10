@@ -7,13 +7,22 @@ import {
   workbuddyThinkingFields,
 } from "./workbuddyProviderPresets";
 import { piProviderPresets } from "./piProviderPresets";
+import { workbuddyChatPresets } from "./workbuddyChatPresets";
+
+const byName = (name: string) =>
+  workbuddyProviderPresets.find((preset) => preset.name === name)!;
 
 describe("workbuddyProviderPresets", () => {
   it("derives only Chat Completions Pi presets", () => {
     expect(workbuddyProviderPresets.length).toBeGreaterThan(0);
+    const chatOnly = new Set(workbuddyChatPresets.map((p) => p.name));
     for (const preset of workbuddyProviderPresets) {
-      const pi = piProviderPresets.find((p) => p.name === preset.name)!;
-      expect(pi.settingsConfig.api).toBe("openai-completions");
+      const pi = (
+        chatOnly.has(preset.name) ? workbuddyChatPresets : piProviderPresets
+      ).find((p) => p.name === preset.name)!;
+      // FastAIToken 在 Pi 里走 Responses，同一地址也支持 Chat Completions
+      if (preset.name !== "FastAIToken")
+        expect(pi.settingsConfig.api).toBe("openai-completions");
       expect(preset.settingsConfig).not.toHaveProperty("api");
       expect(preset.settingsConfig.apiKey).toBe("");
       expect(preset.settingsConfig.models.map((model) => model.id)).toEqual(
@@ -32,6 +41,63 @@ describe("workbuddyProviderPresets", () => {
         /^https?:\/\/.+\/chat\/completions$/,
       );
     }
+  });
+
+  it("offers FastAIToken over Chat Completions", () => {
+    const preset = workbuddyProviderPresets.find(
+      (p) => p.name === "FastAIToken",
+    )!;
+    expect(preset.settingsConfig.url).toBe(
+      "https://www.fastaitoken.com/v1/chat/completions",
+    );
+    expect(preset.settingsConfig.models.map((model) => model.id)).toEqual([
+      "gpt-6.2-sol",
+    ]);
+    expect(preset.partnerPromotionKey).toBe("fastaitoken");
+  });
+
+  it("adds WorkBuddy-only Chat presets without repeating a Pi one", () => {
+    for (const field of ["name", "providerKey"] as const) {
+      const values = workbuddyProviderPresets.map((preset) => preset[field]);
+      expect(values.filter((v, i) => values.indexOf(v) !== i)).toEqual([]);
+    }
+    for (const { name } of workbuddyChatPresets) {
+      const preset = byName(name);
+      expect(preset.providerKey).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+      expect(preset.websiteUrl).toMatch(/^https:\/\//);
+      // official 专指 WorkBuddy 登录卡，选中后表单会换成选账号
+      expect(preset.category).toBeTruthy();
+      expect(preset.category).not.toBe("official");
+      expect(preset.settingsConfig.models.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("takes links and sponsor marks from the existing presets", () => {
+    const packy = byName("PackyCode");
+    const pi = piProviderPresets.find((p) => p.name === "PackyCode")!;
+    expect(packy.settingsConfig.url).toBe(
+      "https://www.packyapi.ai/v1/chat/completions",
+    );
+    expect(packy.apiKeyUrl).toBe(pi.apiKeyUrl);
+    expect(packy.partnerPromotionKey).toBe(pi.partnerPromotionKey);
+    // Pi 里没有的从 Codex 预设取
+    expect(byName("PatewayAI").partnerPromotionKey).toBe("patewayai");
+  });
+
+  it("labels every version of a vendor that has several", () => {
+    const labels = new Map<string, string[]>();
+    for (const { family, planKey, regionKey } of workbuddyProviderPresets) {
+      if (!family) continue;
+      const label = `${planKey ?? ""}/${regionKey ?? ""}`;
+      labels.set(family, [...(labels.get(family) ?? []), label]);
+    }
+    for (const [family, list] of labels) {
+      // SudoCode 两个站点用域名区分
+      if (family === "sudocode") continue;
+      expect(new Set(list).size, family).toBe(list.length);
+    }
+    expect(labels.get("opencode")).toHaveLength(2);
+    expect(labels.get("stepfun")).toHaveLength(4);
   });
 
   it("turns Pi thinking maps into WorkBuddy effort choices", () => {

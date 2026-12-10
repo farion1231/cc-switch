@@ -39,12 +39,23 @@ describe("session utils", () => {
     const t3AcpWin = agy(
       `C:\\Users\\u\\.t3\\userdata\\providers\\antigravity\\abc123\\antigravity-acp\\brain\\aaa-1\\${log}`,
     );
+    const orcaWin = agy(
+      `C:\\Users\\u\\AppData\\Roaming\\orca\\agy-sessions\\0123456789abcdef0123456789abcdef\\brain\\aaa-1\\${log}`,
+    );
     const indexOnly = agy();
 
     expect(canDeleteSession(cli)).toBe(true);
     expect(canDeleteSession(keyCard)).toBe(true);
     expect(nativeDeleteHintKey(cli)).toBeUndefined();
-    for (const session of [desktop, ide, acp, t3Acp, t3AcpWin, indexOnly]) {
+    for (const session of [
+      desktop,
+      ide,
+      acp,
+      t3Acp,
+      t3AcpWin,
+      orcaWin,
+      indexOnly,
+    ]) {
       expect(canDeleteSession(session)).toBe(false);
       expect(nativeDeleteHintKey(session)).toBe("sessionManager.agyDeleteHint");
     }

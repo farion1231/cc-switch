@@ -89,6 +89,8 @@ interface ManagedAccountsGroupProps {
   /** 「?」里的说明：这个服务的账号用在哪些预设上、没指定账号时用哪个 */
   help: string;
   helpSide?: "top" | "bottom";
+  /** 标题行下方的说明（如版本提示） */
+  subtitle?: React.ReactNode;
   accounts: GroupAccountRow[];
   status: "loading" | "error" | "ready";
   statusErrorText: string;
@@ -136,6 +138,7 @@ export function ManagedAccountsGroup({
   iconName,
   help,
   helpSide,
+  subtitle,
   accounts,
   status,
   statusErrorText,
@@ -345,6 +348,9 @@ export function ManagedAccountsGroup({
         )}
       </div>
 
+      {subtitle && (
+        <p className="m-0 px-4 pb-2.5 text-caption text-fg-2">{subtitle}</p>
+      )}
       {notice && <div className="px-3 pb-3">{notice}</div>}
       {loginDisabledReason && (
         <div id={blockedId} className="px-3 pb-3">
@@ -605,6 +611,64 @@ export function ManagedAccountsGroup({
   );
 }
 
+const AVATAR_RETRY_DELAYS_MS = [1000, 3000] as const;
+
+type AvatarLoadState = {
+  url: string;
+  attempt: number;
+  status: "loading" | "waiting" | "failed";
+};
+
+/**
+ * 头像加载状态：URL 变化时重置失败标记；加载失败后先回退到占位内容，
+ * 静默退避重试最多 2 次，耗尽后停留在占位内容。
+ */
+export function useAvatarImage(avatarUrl?: string | null) {
+  const url = avatarUrl?.trim() || null;
+  const [state, setState] = useState<AvatarLoadState | null>(null);
+
+  // URL 变化时立刻丢弃旧地址状态，避免 A -> B -> A 残留旧的失败/重试记录
+  if (state && state.url !== url) {
+    setState(null);
+  }
+  const active = url && state?.url === url ? state : null;
+  const attempt = active?.attempt ?? 0;
+  const status = active?.status ?? "loading";
+
+  useEffect(() => {
+    if (!url || status !== "waiting") return;
+    const delay = AVATAR_RETRY_DELAYS_MS[attempt];
+    if (delay === undefined) return;
+    const timer = window.setTimeout(() => {
+      setState((prev) =>
+        prev?.url === url &&
+        prev.status === "waiting" &&
+        prev.attempt === attempt
+          ? { url, attempt: attempt + 1, status: "loading" }
+          : prev,
+      );
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [attempt, status, url]);
+
+  const onError = () => {
+    if (!url) return;
+    setState((prev) => {
+      const currentAttempt = prev?.url === url ? prev.attempt : 0;
+      if (currentAttempt < AVATAR_RETRY_DELAYS_MS.length) {
+        return { url, attempt: currentAttempt, status: "waiting" };
+      }
+      return { url, attempt: currentAttempt, status: "failed" };
+    });
+  };
+
+  return {
+    src: status === "loading" ? url : null,
+    imageKey: `${url ?? ""}#${attempt}`,
+    onError,
+  };
+}
+
 function AccountAvatar({
   login,
   avatarUrl,
@@ -612,20 +676,21 @@ function AccountAvatar({
   login: string;
   avatarUrl?: string | null;
 }) {
-  const [failed, setFailed] = useState(false);
+  const { src, imageKey, onError } = useAvatarImage(avatarUrl);
   return (
     <span
       aria-hidden="true"
       className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-subtle text-caption font-semibold text-fg-2"
     >
-      {avatarUrl && !failed ? (
+      {src ? (
         <img
-          src={avatarUrl}
+          key={imageKey}
+          src={src}
           alt=""
           className="h-full w-full object-cover"
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={onError}
         />
       ) : (
         login.charAt(0).toUpperCase()

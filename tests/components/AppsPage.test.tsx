@@ -25,10 +25,11 @@ import {
 
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
-  getConfigStatus: vi.fn(async () => ({
+  getConfigStatus: vi.fn(async (_app?: string) => ({
     exists: true,
     path: "/home/me/.workbuddy",
   })),
+  isDesktopAppInstalled: vi.fn(async () => true),
   getAgyDesktopStatus: vi.fn(async () => ({
     supported: true,
     installed: false,
@@ -109,6 +110,92 @@ beforeEach(() => {
 });
 
 describe("AppsPage layout, grouping and diagnostics", () => {
+  it.each([true, false])(
+    "uses the shared cold-start order while probes are pending (cached: %s)",
+    async (cached) => {
+      mocks.settings = { appOrder: ["qoder", "claude", "codex"] };
+      mocks.desktopStatus = {
+        supported: true,
+        installed: false,
+        configured: false,
+      };
+      mocks.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+      mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      const gate = deferred<void>();
+      const [{ TOOL_NAMES }, { writeInstalledAppsCache }, { AppsPage }] =
+        await Promise.all([
+          import("@/components/apps/useToolManagement"),
+          import("@/hooks/useAppDisplayOrder"),
+          import("@/components/apps/AppsPage"),
+        ]);
+      for (const name of TOOL_NAMES) if (name !== "codex") missing.add(name);
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+        await gate.promise;
+        return getVersions(tools);
+      });
+      mocks.listToolInstallations.mockImplementation(
+        async (tools: string[]) => {
+          await gate.promise;
+          return tools.map((tool) => ({
+            tool,
+            is_wsl: false,
+            installs:
+              tool === "codex"
+                ? [
+                    {
+                      path: "/bin/codex",
+                      source: "system",
+                      is_path_default: true,
+                    },
+                  ]
+                : [],
+          }));
+        },
+      );
+      if (cached)
+        writeInstalledAppsCache(
+          Object.fromEntries(APP_IDS.map((app) => [app, app === "codex"])),
+        );
+      const view = mountApps(AppsPage);
+      await act(async () => {});
+      const pendingIds = Array.from(
+        view.container.querySelectorAll<HTMLElement>("[data-tool-row]"),
+        (row) => row.dataset.toolRow,
+      );
+      const pendingInstalled = screen.queryByRole("region", {
+        name: "appsPage.sectionInstalled",
+      });
+      const pendingInstalledIds = pendingInstalled
+        ? Array.from(
+            pendingInstalled.querySelectorAll<HTMLElement>("[data-tool-row]"),
+            (row) => row.dataset.toolRow,
+          )
+        : null;
+      await act(async () => gate.resolve());
+      await waitFor(() =>
+        expect(screen.getByText("appsPage.checkUpdates")).toHaveAttribute(
+          "aria-hidden",
+          "false",
+        ),
+      );
+
+      if (cached) {
+        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingInstalledIds).toEqual(["codex"]);
+      } else {
+        expect(pendingIds.slice(0, 4)).toEqual([
+          "qoder",
+          "claude",
+          "claude-desktop",
+          "codex",
+        ]);
+        expect(pendingInstalledIds).toBeNull();
+      }
+      expect(rowApps("appsPage.sectionInstalled")).toEqual(["codex"]);
+    },
+  );
+
   it("waits for Codex loading even while the check-updates label is hidden in the DOM", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     const codexReady = deferred<void>();
@@ -195,7 +282,45 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     };
     await renderApps();
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["claude-desktop"]);
+    expect(
+      card("Claude Desktop").getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
   });
+
+  it.each([
+    ["zcode", "ZCode"],
+    ["workbuddy", "WorkBuddy"],
+  ])(
+    "groups %s as installed when the app is there but was never opened",
+    async (app, name) => {
+      mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
+        exists: id !== app,
+        path: "",
+      }));
+      await renderApps();
+      expect(rowApps("appsPage.sectionInstalled")).toContain(app);
+      expect(
+        card(name).getByText("appsPage.desktopNotConnected"),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["zcode", "ZCode"],
+    ["workbuddy", "WorkBuddy"],
+  ])(
+    "puts %s under not installed only when neither the app nor its config is found",
+    async (app, name) => {
+      mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
+        exists: id !== app,
+        path: "",
+      }));
+      await renderApps();
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
+      expect(card(name).getByText("appsPage.notDetected")).toBeInTheDocument();
+    },
+  );
 
   it("orders rows by the saved app order within each section", async () => {
     missing.add("codex").add("hermes");
@@ -568,7 +693,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
       expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
     });
-    expect(card("Codex").queryByText("common.notInstalled")).toBeNull();
+    expect(card("Codex").queryByText("appsPage.notDetected")).toBeNull();
     await act(async () => {
       pending.resolve();
     });
@@ -649,7 +774,7 @@ describe("AppsPage visibility column", () => {
       await within(row).findByText("appsPage.desktopConnected"),
     ).toBeInTheDocument();
     expect(mocks.getConfigStatus).toHaveBeenCalledWith("workbuddy");
-    // 除了「已安装」组的拖动把手，唯一的按钮是说明的问号
+    // 除了「已安装」组的拖动把手，行内按钮是说明问号和版本切换两个选项
     expect(
       within(row)
         .getAllByRole("button")
@@ -657,7 +782,11 @@ describe("AppsPage visibility column", () => {
           (button) =>
             button.getAttribute("aria-label") !== "appsPage.dragHandle",
         ),
-    ).toEqual([within(row).getByRole("button", { name: "WorkBuddy" })]);
+    ).toEqual([
+      within(row).getByRole("button", { name: "WorkBuddy" }),
+      within(row).getByRole("button", { name: "workbuddy.globalEdition" }),
+      within(row).getByRole("button", { name: "workbuddy.chinaEdition" }),
+    ]);
   });
 
   it("hides CodeBuddy from the sidebar with its own switch", async () => {
@@ -815,7 +944,9 @@ describe("AppsPage visibility column", () => {
       '[data-tool-row="agy"] [data-agy-desktop-subrow]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("common.notInstalled")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
 
     const callsBefore = mocks.getAgyDesktopStatus.mock.calls.length;
     await userEvent.click(
@@ -863,5 +994,39 @@ describe("AppsPage Qoder edition", () => {
   it("defaults to the China edition for a Chinese interface", async () => {
     await renderApps();
     expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
+  });
+});
+
+describe("AppsPage WorkBuddy edition", () => {
+  it("shows the edition chosen in settings and saves a switch", async () => {
+    mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
+    try {
+      await renderApps();
+      const row = card("WorkBuddy AI");
+      const edition = row.getByRole("group", { name: "workbuddy.edition" });
+      expect(
+        within(edition).getByRole("button", {
+          name: "workbuddy.globalEdition",
+        }),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(
+        within(edition).getByRole("button", { name: "workbuddy.chinaEdition" }),
+      );
+      await waitFor(() =>
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          workbuddyEdition: "cn",
+        }),
+      );
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        workbuddyEdition: "cn",
+      });
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("defaults to the China edition for a Chinese interface", async () => {
+    await renderApps();
+    expect(card("WorkBuddy").getByRole("group")).toBeInTheDocument();
   });
 });

@@ -720,6 +720,7 @@ async fn query_provider_usage_inner(
         return Ok(crate::provider::UsageResult {
             success: true,
             data: Some(vec![crate::provider::UsageData {
+                pace_window: Default::default(),
                 plan_name: Some(usage.copilot_plan),
                 remaining: Some(premium.remaining as f64),
                 total: Some(premium.entitlement as f64),
@@ -821,6 +822,7 @@ async fn query_provider_usage_inner(
                     tier.resets_at.clone()
                 };
                 crate::provider::UsageData {
+                    pace_window: tier.pace_window,
                     plan_name: Some(tier.name.clone()),
                     remaining: Some(remaining),
                     total: Some(total),
@@ -903,6 +905,7 @@ async fn query_provider_usage_inner(
             .tiers
             .iter()
             .map(|tier| crate::provider::UsageData {
+                pace_window: tier.pace_window,
                 plan_name: Some(tier.name.clone()),
                 remaining: Some(100.0 - tier.utilization),
                 total: Some(100.0),

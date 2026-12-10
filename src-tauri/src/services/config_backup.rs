@@ -2087,19 +2087,23 @@ mod tests {
         let qoder_settings = qoder_dir.join("settings.json");
         let original_qoder = "{ // keep comment\n  \"model\": { \"name\": \"auto\" }\n}\n";
         fs::write(&qoder_settings, original_qoder).unwrap();
-        crate::qoder_models::save_provider(
+        crate::qoder_models::change_and_commit(
             crate::qoder_config::current_edition(),
-            "q-1",
-            json!({
-                "type": "openai-compatible",
-                "protocol": "openai",
-                "authType": "bearer",
-                "baseUrl": "https://q1.example.com/v1",
-                "apiKey": "sk-q1",
-                "models": [{ "model": "qwen-max" }]
-            }),
-            None,
-            true,
+            |document| {
+                crate::qoder_models::put_provider_in(
+                    document,
+                    "q-1",
+                    json!({
+                        "type": "openai-compatible",
+                        "protocol": "openai",
+                        "authType": "bearer",
+                        "baseUrl": "https://q1.example.com/v1",
+                        "apiKey": "sk-q1",
+                        "models": [{ "model": "qwen-max" }]
+                    }),
+                )
+            },
+            || Ok(()),
         )
         .unwrap();
         let qoder_backups = list_backups(Some(&AppType::Qoder)).unwrap();
