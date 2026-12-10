@@ -50,7 +50,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
-import { isMac } from "@/lib/platform";
+import { isMac, isWindows } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
 import {
   Select,
@@ -439,11 +439,23 @@ export function SessionManagerPage({
   }, [archiveScopedSessions]);
 
   const terminalName = useMemo(() => {
-    if (!isMac()) return null;
-    const value = settings?.preferredTerminal || "terminal";
-    const key = `settings.terminal.options.macos.${value}`;
-    const label = t(key);
-    return label === key ? value : label;
+    if (isMac()) {
+      const value = settings?.preferredTerminal || "terminal";
+      const key = `settings.terminal.options.macos.${value}`;
+      const label = t(key);
+      return label === key ? value : label;
+    }
+    if (isWindows()) {
+      const preferred = settings?.preferredTerminal;
+      const value =
+        preferred && ["cmd", "powershell", "wt"].includes(preferred)
+          ? preferred
+          : "cmd";
+      const key = `settings.terminal.options.windows.${value}`;
+      const label = t(key);
+      return label === key ? value : label;
+    }
+    return null;
   }, [settings?.preferredTerminal, t]);
 
   const copyText = useCallback(
