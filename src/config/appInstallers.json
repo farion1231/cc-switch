@@ -11,7 +11,7 @@
       "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://claude.ai/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
     },
     "homebrew": {
-      "platforms": ["macos"],
+      "platforms": ["macos", "linux"],
       "command": "brew install --cask claude-code"
     },
     "npm": {
@@ -63,7 +63,7 @@
       "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://chatgpt.com/codex/install.sh\" -o \"$tmp\" && sh \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
     },
     "homebrew": {
-      "platforms": ["macos"],
+      "platforms": ["macos", "linux"],
       "command": "brew install --cask codex"
     },
     "npm": {

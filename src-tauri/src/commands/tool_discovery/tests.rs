@@ -1000,6 +1000,11 @@ mod anchored_upgrade {
 
     #[test]
     fn brew_token_extraction() {
+        for token in ["claude-code", "codex"] {
+            let path = format!("/home/linuxbrew/.linuxbrew/Caskroom/{token}/1.2.3/bin/tool");
+            assert_eq!(brew_cask_from_path(&path).as_deref(), Some(token));
+            assert!(brew_formula_from_path(&path).is_none());
+        }
         assert_eq!(
             brew_formula_from_path("/opt/homebrew/Cellar/gemini-cli/0.13.0/bin/gemini").as_deref(),
             Some("gemini-cli")
@@ -1020,6 +1025,23 @@ mod anchored_upgrade {
             brew_cask_from_path("/opt/homebrew/Cellar/codex/1.2.3/bin/codex"),
             None
         );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn linuxbrew_cask_owner_is_bound_to_its_own_manager() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path().join("home/linuxbrew/.linuxbrew");
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        let brew = prefix.join("bin/brew");
+        std::fs::write(&brew, "fixture").unwrap();
+        for token in ["claude-code", "codex"] {
+            let real = prefix.join(format!("Caskroom/{token}/1.2.3/bin/tool"));
+            let owner = homebrew_installation(&real).expect("Linux cask ownership");
+            assert_eq!(owner.brew, brew);
+            assert_eq!(owner.kind, "cask");
+            assert_eq!(owner.token, token);
+        }
     }
 
     #[test]

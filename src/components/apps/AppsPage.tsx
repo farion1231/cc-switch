@@ -953,6 +953,7 @@ export function AppsPage() {
         <InstallCommandsDialog
           initialTool={installCommandsFor.tool}
           qoderTool={qoderTool}
+          workbuddyEdition={wbEdition}
           manualUpdateRequested={installCommandsFor.manualUpdate}
           preferredTerminal={
             settings ? settings.preferredTerminal?.trim() || "cmd" : null

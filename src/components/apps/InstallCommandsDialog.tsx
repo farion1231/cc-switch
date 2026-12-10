@@ -2,6 +2,12 @@ import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download, ExternalLink, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  workbuddyAppName,
+  workbuddyEdition as defaultWorkbuddyEdition,
+  type WorkBuddyEdition,
+} from "@/config/workbuddy";
 import {
   Dialog,
   DialogContent,
@@ -67,6 +73,7 @@ INSTALL_APPS.sort((left, right) =>
 export function InstallCommandsDialog({
   initialTool,
   qoderTool = "qoder",
+  workbuddyEdition,
   manualUpdateRequested = false,
   preferredTerminal = "cmd",
   onClose,
@@ -82,6 +89,7 @@ export function InstallCommandsDialog({
 }: {
   initialTool: InstallApp;
   qoderTool?: "qoder" | "qodercn";
+  workbuddyEdition?: WorkBuddyEdition;
   manualUpdateRequested?: boolean;
   preferredTerminal?: string | null;
   onClose: () => void;
@@ -97,7 +105,16 @@ export function InstallCommandsDialog({
   isInstallBusy: (app: InstallApp) => boolean;
   isInstallQueued: (app: InstallApp) => boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeWorkbuddyEdition =
+    workbuddyEdition ?? defaultWorkbuddyEdition(null, i18n?.language);
+  const [downloadEdition, setDownloadEdition] = useState(
+    activeWorkbuddyEdition,
+  );
+  const displayAppName = (app: InstallApp) =>
+    app === "workbuddy"
+      ? workbuddyAppName(downloadEdition)
+      : installAppName(app);
   const [availability, setAvailability] = useState<Record<string, boolean>>();
   const [tool, setTool] = useState(initialTool);
   const toolButtonRefs = useRef<
@@ -129,6 +146,9 @@ export function InstallCommandsDialog({
           : null),
     );
   }, [initialTool]);
+  useEffect(() => {
+    setDownloadEdition(activeWorkbuddyEdition);
+  }, [initialTool, activeWorkbuddyEdition]);
   const [installation, setInstallation] = useState<{
     app: InstallApp;
     method: InstallMethod;
@@ -149,7 +169,7 @@ export function InstallCommandsDialog({
   const visibleTools = INSTALL_APPS.filter(
     (name) =>
       (!(name === "qoder" || name === "qodercn") || name === qoderTool) &&
-      installAppName(name).toLowerCase().includes(query),
+      displayAppName(name).toLowerCase().includes(query),
   );
   const environment = toolVersionByName.get(tool);
   const canSelectEnvironment = isWindows() && !isDesktopInstallApp(tool);
@@ -187,6 +207,7 @@ export function InstallCommandsDialog({
     : !isWsl;
   const installed =
     detectedInSelectedEnvironment &&
+    (tool !== "workbuddy" || downloadEdition === activeWorkbuddyEdition) &&
     (isAppInstalled?.(tool) ??
       Boolean(
         environment?.version ||
@@ -281,10 +302,17 @@ export function InstallCommandsDialog({
   const downloadLinks =
     typeof pages === "string"
       ? [{ url: pages, label: t("appsPage.installOfficialSite") }]
-      : [
-          { url: pages.china, label: t("appsPage.installDownloadChina") },
-          { url: pages.global, label: t("appsPage.installDownloadGlobal") },
-        ];
+      : tool === "workbuddy"
+        ? [
+            {
+              url: pages[downloadEdition === "cn" ? "china" : "global"],
+              label: t("appsPage.installOfficialSite"),
+            },
+          ]
+        : [
+            { url: pages.china, label: t("appsPage.installDownloadChina") },
+            { url: pages.global, label: t("appsPage.installDownloadGlobal") },
+          ];
 
   const openInstallPage = (url: string) =>
     void settingsApi
@@ -361,7 +389,7 @@ export function InstallCommandsDialog({
                         badgeClassName={selected ? "bg-selected" : "bg-sidebar"}
                       />
                       <span className="min-w-0 flex-1 truncate">
-                        {installAppName(name)}
+                        {displayAppName(name)}
                       </span>
                     </button>
                   </li>
@@ -384,7 +412,7 @@ export function InstallCommandsDialog({
                   id="install-selected-app"
                   className="text-body font-semibold"
                 >
-                  {installAppName(tool)}
+                  {displayAppName(tool)}
                 </h3>
                 {!waitingForEnvironment && (
                   <p className="text-caption text-fg-2">{platformLabel}</p>
@@ -404,7 +432,9 @@ export function InstallCommandsDialog({
                 ))}
               </div>
             </div>
-            {(canSelectEnvironment || isQoderApp(tool)) && (
+            {(canSelectEnvironment ||
+              isQoderApp(tool) ||
+              tool === "workbuddy") && (
               <div className="mb-3 flex shrink-0 flex-wrap items-center gap-3">
                 {canSelectEnvironment && (
                   <div className="flex flex-wrap gap-2">
@@ -427,42 +457,45 @@ export function InstallCommandsDialog({
                   </div>
                 )}
                 {isQoderApp(tool) && (
-                  <div
-                    className={cn(
-                      "flex flex-wrap gap-2",
-                      canSelectEnvironment && "border-s border-border ps-3",
-                    )}
-                  >
-                    {(
+                  <SegmentedControl
+                    size="sm"
+                    aria-label={t("qoder.edition")}
+                    className={cn("max-w-full", canSelectEnvironment && "ms-1")}
+                    value={tool}
+                    items={(
                       [
                         ["qoder", t("qoder.globalEdition")],
                         ["qodercn", t("qoder.chinaEdition")],
                       ] as const
-                    ).map(([editionTool, label]) => {
-                      const selected = tool === editionTool;
-                      return (
-                        <Button
-                          key={editionTool}
-                          variant={selected ? "solid" : "neutral"}
-                          size="compact"
-                          aria-pressed={selected}
-                          onClick={() => {
-                            if (tool === editionTool) return;
-                            if (
-                              canSelectEnvironment &&
-                              !manualEnvironment &&
-                              !toolVersionByName.get(editionTool)
-                            ) {
-                              setManualEnvironment(isWsl ? "wsl" : "windows");
-                            }
-                            setTool(editionTool);
-                          }}
-                        >
-                          {label}
-                        </Button>
-                      );
-                    })}
-                  </div>
+                    ).map(([value, label]) => ({ value, label }))}
+                    onValueChange={(editionTool) => {
+                      if (tool === editionTool) return;
+                      if (
+                        canSelectEnvironment &&
+                        !manualEnvironment &&
+                        !toolVersionByName.get(editionTool)
+                      ) {
+                        setManualEnvironment(isWsl ? "wsl" : "windows");
+                      }
+                      setTool(editionTool);
+                    }}
+                  />
+                )}
+                {tool === "workbuddy" && (
+                  <SegmentedControl
+                    size="sm"
+                    aria-label={t("workbuddy.edition")}
+                    value={downloadEdition}
+                    onValueChange={setDownloadEdition}
+                    items={(["global", "cn"] as const).map((value) => ({
+                      value,
+                      label: t(
+                        value === "cn"
+                          ? "workbuddy.chinaEdition"
+                          : "workbuddy.globalEdition",
+                      ),
+                    }))}
+                  />
                 )}
               </div>
             )}

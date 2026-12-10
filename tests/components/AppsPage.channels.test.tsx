@@ -1347,8 +1347,8 @@ describe("AppsPage installation channels", () => {
       windows: ["Windows NT 10.0", "Win32"],
     } as const;
     const expected = {
-      claude: [3, 3, 4],
-      codex: [4, 3, 3],
+      claude: [3, 4, 4],
+      codex: [4, 4, 3],
       gemini: [4, 3, 2],
       grok: [2, 2, 3],
       opencode: [12, 14, 4],
@@ -1496,7 +1496,10 @@ describe("AppsPage installation channels", () => {
               });
               expect(onInstall).toHaveBeenLastCalledWith(app, channel.method);
             }
-            if (typeof OFFICIAL_INSTALL_PAGES[app] === "string") {
+            if (
+              typeof OFFICIAL_INSTALL_PAGES[app] === "string" ||
+              app === "workbuddy"
+            ) {
               expect(
                 dialog.getByRole("button", {
                   name: "appsPage.installOfficialSite",

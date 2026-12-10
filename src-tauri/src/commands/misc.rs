@@ -2703,7 +2703,16 @@ mod tests {
         assert!(app_install_command("codex", InstallMethod::Curl, "linux")
             .unwrap()
             .contains("https://chatgpt.com/codex/install.sh"));
-        assert!(app_install_command("codex", InstallMethod::Homebrew, "linux").is_err());
+        for (app, command) in [
+            ("codex", "brew install --cask codex"),
+            ("claude", "brew install --cask claude-code"),
+        ] {
+            assert_eq!(
+                app_install_command(app, InstallMethod::Homebrew, "linux"),
+                Ok(command)
+            );
+            assert!(app_install_command(app, InstallMethod::Homebrew, "windows").is_err());
+        }
         assert!(app_install_command("codex", InstallMethod::Curl, "windows").is_err());
         assert_eq!(
             app_install_command("codebuddy", InstallMethod::Npm, "windows"),

@@ -397,7 +397,7 @@ describe("AppsPage install commands", () => {
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
-  it("links to both official WorkBuddy downloads without running a CLI install", async () => {
+  it("switches WorkBuddy download edition locally and keeps MiniMax's two official sites", async () => {
     const user = userEvent.setup();
     mocks.isDesktopAppInstalled.mockImplementation(
       async (app?: string) => app !== "workbuddy",
@@ -407,25 +407,45 @@ describe("AppsPage install commands", () => {
       path: "/home/me/.workbuddy",
     }));
     await renderApps();
+    const workbuddy = card("WorkBuddy");
+    const managedChina = workbuddy.getByRole("button", {
+      name: "workbuddy.chinaEdition",
+    });
     await user.click(
-      card("WorkBuddy").getByRole("button", { name: "settings.toolInstall" }),
+      workbuddy.getByRole("button", { name: "settings.toolInstall" }),
     );
     const dialog = within(screen.getByRole("dialog"));
+    const edition = within(
+      dialog.getByRole("group", { name: "workbuddy.edition" }),
+    );
+    expect(
+      edition.getByRole("button", { name: "workbuddy.chinaEdition" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    mocks.autoSaveSettings.mockClear();
     expect(dialog.getByRole("heading", { name: "WorkBuddy" })).toBeVisible();
     expect(dialog.getByText("appsPage.installDownloadRequired")).toBeVisible();
     expect(dialog.queryByRole("button", { name: /^common.copy/ })).toBeNull();
     await user.click(
-      dialog.getByRole("button", { name: "appsPage.installDownloadChina" }),
+      dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
     );
     expect(mocks.openExternal).toHaveBeenLastCalledWith(
       "https://www.workbuddy.cn/",
     );
     await user.click(
-      dialog.getByRole("button", { name: "appsPage.installDownloadGlobal" }),
+      edition.getByRole("button", { name: "workbuddy.globalEdition" }),
+    );
+    expect(dialog.getByRole("heading", { name: "WorkBuddy AI" })).toBeVisible();
+    expect(
+      edition.getByRole("button", { name: "workbuddy.globalEdition" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.click(
+      dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
     );
     expect(mocks.openExternal).toHaveBeenLastCalledWith(
       "https://www.workbuddy.ai/",
     );
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    expect(managedChina).toHaveAttribute("aria-pressed", "true");
     await user.click(dialog.getByRole("button", { name: "MiniMax Code" }));
     await user.click(
       dialog.getByRole("button", { name: "appsPage.installDownloadChina" }),
@@ -439,6 +459,44 @@ describe("AppsPage install commands", () => {
     expect(mocks.openExternal).toHaveBeenLastCalledWith(
       "https://code.minimax.io/about",
     );
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+  });
+
+  it("starts with the managed WorkBuddy edition and does not carry its installed badge to another download edition", async () => {
+    mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
+    mocks.getOfficialWorkbuddyInstallation.mockResolvedValue({
+      path: "/Applications/WorkBuddy.app",
+      version: "1.2.3",
+    });
+    const user = userEvent.setup();
+    await renderApps();
+    mocks.autoSaveSettings.mockClear();
+    mocks.updateSettings.mockClear();
+    await openInstallCommands(user);
+    let dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "WorkBuddy AI" }));
+    expect(dialog.getByRole("heading", { name: "WorkBuddy AI" })).toBeVisible();
+    expect(dialog.getByText("appsPage.installAlreadyInstalled")).toBeVisible();
+    await user.click(
+      dialog.getByRole("button", { name: "workbuddy.chinaEdition" }),
+    );
+    expect(dialog.getByRole("heading", { name: "WorkBuddy" })).toBeVisible();
+    expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
+    await user.click(
+      dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+    );
+    expect(mocks.openExternal).toHaveBeenLastCalledWith(
+      "https://www.workbuddy.cn/",
+    );
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: "common.close" }));
+    await waitForOverlayTransition();
+    await openInstallCommands(user);
+    dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "WorkBuddy AI" }));
+    expect(dialog.getByRole("heading", { name: "WorkBuddy AI" })).toBeVisible();
+    expect(dialog.getByText("appsPage.installAlreadyInstalled")).toBeVisible();
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 

@@ -210,7 +210,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
     windows: [
       guide(
         "Desktop (MSIX)",
-        "https://hermes-agent.nousresearch.com/docs/getting-started/installation#desktop-packages-on-macos-or-windows",
+        "https://hermesagent.com/docs/getting-started/installation#desktop-packages-on-macos-windows-and-linux",
       ),
       packageChannel("hermes", "powershell", "PowerShell"),
     ],
