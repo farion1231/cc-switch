@@ -247,6 +247,7 @@ fn backend_constants_match_shared_fixture() {
             crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
             crate::services::subscription::TIER_KIMI_MONTHLY_CODE,
         ],
+        "skillDiscoveryScanVersion": crate::services::skill::DISCOVERY_SCAN_VERSION,
         "quotaWarnBelowPercent": crate::tray::WARN_BELOW_PERCENT,
         "exchangeRateCurrencies": crate::services::exchange_rates::TARGET_CURRENCIES,
         "customIcon": {

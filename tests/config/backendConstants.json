@@ -114,6 +114,7 @@
     "kimi_monthly_total",
     "kimi_monthly_code"
   ],
+  "skillDiscoveryScanVersion": 2,
   "quotaWarnBelowPercent": 20.0,
   "exchangeRateCurrencies": [
     "CNY",

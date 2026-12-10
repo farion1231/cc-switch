@@ -362,7 +362,8 @@ impl SkillService {
             let mut resolved = repo.clone();
             resolved.branch = branch.clone();
             self.unpack_with_submodules(&resolved, platform, token, archive, revision.as_deref())
-                .await?
+                .await
+                .map_err(Self::submodule_load_error)?
         } else {
             let snapshot = tokio::task::spawn_blocking(move || {
                 let budget = SubmoduleBudget::default();
