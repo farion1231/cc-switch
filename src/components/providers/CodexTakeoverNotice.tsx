@@ -43,14 +43,15 @@ export function CodexTakeoverNotice() {
 
   const title = status.proven
     ? t("codexTakeover.title", {
-        defaultValue: "Codex 的登录态被占位 API Key 覆盖了",
+        defaultValue: "Codex is signed in with a placeholder API key",
       })
     : status.declaredByCard
       ? t("codexTakeover.titleDeclared", {
-          defaultValue: "Codex 当前用的是卡片里声明的 API Key",
+          defaultValue:
+            "Codex is using the API key declared by the current card",
         })
       : t("codexTakeover.titleCandidate", {
-          defaultValue: "Codex 当前是 API Key 登录",
+          defaultValue: "Codex is signed in with an API key",
         });
 
   return (
@@ -64,13 +65,13 @@ export function CodexTakeoverNotice() {
         {status.stashCandidates > 0 || status.managedCandidates > 0
           ? t("codexTakeover.recoverable", {
               defaultValue:
-                "本机存有可还原的 ChatGPT 登录（登录暂存 {{stash}} 个 / 托管账号 {{managed}} 个）。恢复会把登录写回 Codex；不恢复的话，Codex 用当前的 API Key 请求很可能继续失败。",
+                "This device holds a ChatGPT login that can be restored ({{stash}} in the login stash, {{managed}} managed accounts). Restoring writes it back to Codex; without it, Codex will likely keep failing while signed in with the current API key.",
               stash: status.stashCandidates,
               managed: status.managedCandidates,
             })
           : t("codexTakeover.signInAgain", {
               defaultValue:
-                "本机没有可自动还原的登录。请在 Codex 里重新登录，或先用官方账号登录一次再切回来。",
+                "This device has no login that can be restored automatically. Sign in again in Codex, or sign in with an official account and switch back.",
             })}
       </p>
       {status.stashCandidates > 0 || status.managedCandidates > 0 ? (

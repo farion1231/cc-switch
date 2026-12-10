@@ -75,9 +75,9 @@ describe("CodexTakeoverNotice", () => {
     renderNotice();
 
     const alert = await screen.findByTestId("codex-takeover-notice");
-    expect(alert).toHaveTextContent("登录态被占位 API Key 覆盖");
-    expect(alert).toHaveTextContent("登录暂存 2 个");
-    expect(alert).toHaveTextContent("托管账号 1 个");
+    expect(alert).toHaveTextContent("with a placeholder API key");
+    expect(alert).toHaveTextContent("2 in the login stash");
+    expect(alert).toHaveTextContent("1 managed accounts");
     expect(screen.getByText("restore-login")).toBeInTheDocument();
   });
 
@@ -88,8 +88,8 @@ describe("CodexTakeoverNotice", () => {
     renderNotice();
 
     const alert = await screen.findByTestId("codex-takeover-notice");
-    expect(alert).toHaveTextContent("卡片里声明的 API Key");
-    expect(alert).not.toHaveTextContent("覆盖了");
+    expect(alert).toHaveTextContent("declared by the current card");
+    expect(alert).not.toHaveTextContent("placeholder API key");
   });
 
   it("offers the restore entry without a proof when a login can be recovered", async () => {
@@ -99,7 +99,7 @@ describe("CodexTakeoverNotice", () => {
     renderNotice();
 
     const alert = await screen.findByTestId("codex-takeover-notice");
-    expect(alert).toHaveTextContent("Codex 当前是 API Key 登录");
+    expect(alert).toHaveTextContent("Codex is signed in with an API key");
     expect(screen.getByText("restore-login")).toBeInTheDocument();
   });
 
@@ -108,7 +108,7 @@ describe("CodexTakeoverNotice", () => {
     renderNotice();
 
     const alert = await screen.findByTestId("codex-takeover-notice");
-    expect(alert).toHaveTextContent("重新登录");
+    expect(alert).toHaveTextContent("Sign in again");
     expect(screen.queryByText("restore-login")).toBeNull();
   });
 
