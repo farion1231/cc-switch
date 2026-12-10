@@ -1293,6 +1293,30 @@ fn extract_repo_archive_skips_a_symlink_that_contains_itself() {
 }
 
 #[test]
+fn reverse_order_link_chain_resolves_through_a_directory_alias() {
+    let root = tempdir().unwrap();
+    let base = root.path();
+    fs::create_dir(base.join("docs")).unwrap();
+    fs::write(base.join("docs/template"), "shared content").unwrap();
+    let mut links: Vec<_> = (0..50)
+        .map(|i| {
+            (
+                base.join(format!("link{i:02}")),
+                format!("link{:02}", i + 1),
+            )
+        })
+        .collect();
+    links.push((base.join("link50"), "via/template".into()));
+    links.push((base.join("via"), "docs".into()));
+
+    SkillService::resolve_symlinks_in_dir(base, &links, &mut 0).unwrap();
+    assert_eq!(
+        fs::read_to_string(base.join("link00")).unwrap(),
+        "shared content"
+    );
+}
+
+#[test]
 fn symlink_materialization_is_charged_to_the_archive_budget() {
     // symlink 的物化走第二遍、与解压循环不同的代码路径。若它不计入同一个
     // 预算，「一个大文件 + N 个指向它的 symlink」就能写下 N 倍字节而上限

@@ -727,6 +727,9 @@ mod tests {
             ],
             &["catalog/skills/child/"],
             &[
+                ("catalog/skills/alias", "base"),
+                ("catalog/skills/base/SKILL.md", "../../docs/template.md"),
+                ("catalog/skills/base/missing", "absent"),
                 ("catalog/a/SKILL.md", "../b/SKILL.md"),
                 ("catalog/b/SKILL.md", "../docs/template.md"),
                 ("catalog/cycle-a/SKILL.md", "../cycle-b/SKILL.md"),
@@ -819,7 +822,10 @@ mod tests {
             .iter()
             .map(|skill| skill.name.as_str())
             .collect();
-        assert_eq!(names, HashSet::from(["a", "b", "child", "local"]));
+        assert_eq!(
+            names,
+            HashSet::from(["a", "skills/alias", "b", "skills/base", "child", "local"])
+        );
         let child_skill = result
             .skills
             .iter()
