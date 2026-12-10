@@ -340,8 +340,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team 프리미엄 시트",
           "enterprise": "Enterprise"
