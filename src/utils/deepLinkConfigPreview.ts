@@ -1,10 +1,11 @@
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { agyDefaultEffortLevels } from "@/config/agyPresetModels";
 import type { DeepLinkImportRequest } from "@/lib/api/deeplink";
 import { decodeBase64Utf8 } from "@/lib/utils/base64";
 import { isSensitiveConfigKey, maskSensitiveValue } from "@/utils/deeplinkRisk";
 
 export interface ParsedDeepLinkConfig {
-  type: "claude" | "codex" | "gemini" | "grokbuild" | "agy";
+  type: "claude" | "codex" | "gemini" | "grokbuild" | "agy" | "copilot";
   env?: Record<string, string>;
   model?: string;
   auth?: Record<string, string>;
@@ -42,7 +43,10 @@ const sanitizeTomlForPreview = (configToml: string): string => {
 };
 
 export function parseDeepLinkConfigPreview(
-  request: Pick<DeepLinkImportRequest, "app" | "config" | "configFormat">,
+  request: Pick<
+    DeepLinkImportRequest,
+    "app" | "config" | "configFormat" | "apiKey" | "endpoint" | "model"
+  >,
 ): ParsedDeepLinkConfig | null {
   if (!request.config) return null;
 
@@ -90,6 +94,37 @@ export function parseDeepLinkConfigPreview(
         model: typeof model === "string" ? model : undefined,
       };
     }
+    if (request.app === "copilot") {
+      const native = parsed.provider !== undefined;
+      const node = native ? parsed.provider : (parsed.env ?? parsed);
+      if (!node || typeof node !== "object" || Array.isArray(node)) return null;
+      const values = node as Record<string, unknown>;
+      const field = (key: string) =>
+        typeof values[key] === "string" ? values[key].trim() : undefined;
+      const endpoint = native ? "baseUrl" : "COPILOT_PROVIDER_BASE_URL";
+      const apiKey = native ? "apiKey" : "COPILOT_PROVIDER_API_KEY";
+      const bearer = native ? "bearerToken" : "COPILOT_PROVIDER_BEARER_TOKEN";
+      const env: Record<string, string> = {};
+      const url = request.endpoint ?? field(endpoint);
+      if (url) env[endpoint] = url;
+      const credentialKey =
+        request.apiKey === undefined && field(bearer) ? bearer : apiKey;
+      const credential = request.apiKey ?? field(credentialKey);
+      if (credential) env[credentialKey] = credential;
+
+      const ids = new Set<string>();
+      if (request.model?.trim()) ids.add(request.model.trim());
+      if (native && Array.isArray(parsed.models)) {
+        for (const model of parsed.models) {
+          if (typeof model?.id === "string" && model.id.trim())
+            ids.add(model.id.trim());
+        }
+      } else if (!native && !ids.size) {
+        const legacy = field("COPILOT_MODEL");
+        if (legacy) ids.add(legacy);
+      }
+      return { type: "copilot", env, model: [...ids].join(", ") || undefined };
+    }
     if (request.app === "gemini") {
       return {
         type: "gemini",
@@ -111,4 +146,55 @@ export function parseDeepLinkConfigPreview(
     console.error("Failed to parse deep link config preview:", error);
     return null;
   }
+}
+
+export interface AgyLinkModel {
+  id: string;
+  displayName?: string;
+  /** 思考等级；没有就是不能切 */
+  levels: string[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Antigravity 链接会导入的模型，默认模型在最前。规则同后端 `deeplink/provider.rs` 的
+ * `agy_model_table`；`request` 要先经 `merge_deeplink_config`，`model` 就是默认模型。
+ */
+export function agyLinkModels(
+  request: Pick<DeepLinkImportRequest, "config" | "model">,
+): AgyLinkModel[] {
+  let gateway: Record<string, unknown> = {};
+  if (request.config) {
+    try {
+      const parsed: unknown = JSON.parse(decodeBase64Utf8(request.config));
+      if (isRecord(parsed) && isRecord(parsed.gateway)) {
+        gateway = parsed.gateway;
+      }
+    } catch {
+      // 配置解不开时后端已经报错，这里只显示链接里的模型
+    }
+  }
+  const listed = Array.isArray(gateway.models) ? gateway.models : [];
+  const ids = [request.model, ...listed]
+    .filter((id): id is string => typeof id === "string")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const all = isRecord(gateway.modelOptions) ? gateway.modelOptions : {};
+  return [...new Set(ids)].map((id) => {
+    const own = all[id];
+    const options = isRecord(own) ? own : {};
+    const { displayName, effortVariants } = options;
+    return {
+      id,
+      displayName:
+        typeof displayName === "string" && displayName.trim()
+          ? displayName.trim()
+          : undefined,
+      levels: Array.isArray(effortVariants)
+        ? effortVariants.filter((level) => typeof level === "string")
+        : [...agyDefaultEffortLevels(id)],
+    };
+  });
 }

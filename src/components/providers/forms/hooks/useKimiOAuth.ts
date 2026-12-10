@@ -6,20 +6,47 @@ import {
   type KimiLoginStart,
   type KimiRegion,
 } from "@/lib/api/kimiOAuth";
-import { settingsApi } from "@/lib/api";
+import { deliverLoginLink } from "@/lib/authLoginLink";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { toast } from "@/lib/toast";
+import { useQuotaPolicy } from "@/lib/query/quotaPolicy";
 
-const STATUS_KEY = ["kimi-oauth-status"];
+export const KIMI_OAUTH_STATUS_KEY = ["kimi-oauth-status"];
+const STATUS_KEY = KIMI_OAUTH_STATUS_KEY;
+
+/**
+ * 账号列表和昵称。只手动查询时不联网查昵称；把自动查询重新打开时补一次，
+ * 否则 5 分钟 staleTime（卡片）或下一次 30 秒轮询（授权中心）到来前都还是旧结果。
+ */
+export function useKimiOAuthStatus(options?: {
+  staleTime?: number;
+  refetchInterval?: number;
+}) {
+  const { autoAllowed, manualOnly } = useQuotaPolicy();
+  const identified = useRef(false);
+  const query = useQuery({
+    queryKey: STATUS_KEY,
+    queryFn: () => {
+      identified.current = autoAllowed;
+      return kimiOAuthApi.status(autoAllowed);
+    },
+    staleTime: options?.staleTime,
+    refetchInterval: options?.refetchInterval,
+    enabled: autoAllowed || manualOnly,
+  });
+  useEffect(() => {
+    if (autoAllowed && query.isSuccess && !identified.current) {
+      void query.refetch();
+    }
+  }, [autoAllowed, query.isSuccess, query.refetch]);
+  return query;
+}
 
 export function useKimiOAuth() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const status = useQuery({
-    queryKey: STATUS_KEY,
-    queryFn: kimiOAuthApi.status,
-    refetchInterval: 30_000,
-  });
+  // 账号昵称要联网问 Kimi；只手动查询时只列本机保存的账号
+  const status = useKimiOAuthStatus({ refetchInterval: 30_000 });
   const [flow, setFlow] = useState<KimiLoginStart | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +128,10 @@ export function useKimiOAuth() {
           setError(null);
           setRetryable(false);
           await invalidate();
+          // 重新登录可能落回已有账号，它的额度要换新凭据重查
+          void queryClient.invalidateQueries({
+            queryKey: ["kimi_oauth", "quota"],
+          });
           toast.success(t("kimi.oauth.success"));
         } else {
           timer.current = setTimeout(
@@ -116,7 +147,7 @@ export function useKimiOAuth() {
         setRetryable(true);
       }
     },
-    [cancelBackend, invalidate, t],
+    [cancelBackend, invalidate, queryClient, t],
   );
 
   const start = useCallback(
@@ -142,9 +173,7 @@ export function useKimiOAuth() {
         setFlow(next);
         setStarting(false);
         // Keep the manual link and code visible even when the browser cannot open.
-        void settingsApi.openExternal(next.verificationUri).catch((e) => {
-          console.debug("[KimiOAuth] Could not open browser:", e);
-        });
+        void deliverLoginLink(next.verificationUri, t);
         timer.current = setTimeout(
           () => void poll(next.flowId, current),
           Math.max(1, next.interval) * 1000,
@@ -155,7 +184,7 @@ export function useKimiOAuth() {
         setError(extractErrorMessage(e));
       }
     },
-    [cancelBackend, clearTimer, poll],
+    [cancelBackend, clearTimer, poll, t],
   );
 
   const retry = () => {
@@ -166,16 +195,23 @@ export function useKimiOAuth() {
     void poll(id, generation.current);
   };
 
-  const logout = useMutation({
-    mutationFn: (accountId: string) => kimiOAuthApi.logout(accountId),
-    onSuccess: invalidate,
-    onError: (e) => setError(extractErrorMessage(e)),
+  // 分开存的账号连同卡片、模型和本机凭据一起删；Kimi 自己的登录只移出列表，不替它登出
+  const remove = useMutation({
+    mutationFn: (accountId: string) => kimiOAuthApi.remove(accountId),
+    onSuccess: async (_, accountId) => {
+      queryClient.removeQueries({
+        queryKey: ["kimi_oauth", "quota", accountId],
+      });
+      await invalidate();
+    },
+    // 登录流程的错误才进 error（授权中心按「登录没有完成」显示），账号操作的失败弹 toast
+    onError: (e) => toast.error(extractErrorMessage(e)),
   });
 
   const useAccount = useMutation({
     mutationFn: (accountId: string) => kimiOAuthApi.useAccount(accountId),
     onSuccess: invalidate,
-    onError: (e) => setError(extractErrorMessage(e)),
+    onError: (e) => toast.error(extractErrorMessage(e)),
   });
 
   return {
@@ -187,7 +223,7 @@ export function useKimiOAuth() {
     start,
     cancel,
     retry,
-    logout,
+    remove,
     useAccount,
   };
 }

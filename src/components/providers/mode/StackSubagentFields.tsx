@@ -55,7 +55,7 @@ export function sameStackSubagent(
 }
 
 interface StackSubagentFieldsProps {
-  /** 能选的模型：已去掉默认那家（它不发布 `ccs-*` 模型） */
+  /** 已发布的子代理模型，含官方默认供应商的原生模型。 */
   models: ProxyStackSubagentModel[];
   value: StackSubagentValue;
   onChange: (next: StackSubagentValue) => void;
@@ -206,7 +206,8 @@ export function StackSubagentFields({
           body: t("settings.codexStackClassicSubagentsDescription"),
         }}
         description={
-          forcesMultiAgentV2 ? (
+          // 开关刚关掉的那一帧，effect 还没把检测结果清掉；按当前开关判断，不闪旧提示
+          classic && forcesMultiAgentV2 ? (
             <span className="text-warning-text">
               {t("settings.codexStackClassicSubagentsForcedV2")}
             </span>

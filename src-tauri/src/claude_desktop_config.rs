@@ -17,6 +17,7 @@ use crate::mode::operation::{self, FileChange};
 use crate::mode::stack::DesktopStackModel;
 use crate::mode::state::{self, PendingTarget};
 use crate::provider::{ClaudeDesktopMode, Provider};
+use crate::provider_kind::ProviderKind;
 
 pub const PROFILE_ID: &str = "00000000-0000-4000-8000-000000157210";
 pub const PROFILE_NAME: &str = "CC Switch";
@@ -43,6 +44,10 @@ pub const ONE_M_CONTEXT_MARKER: &str = "[1m]";
 
 const CURRENT_OPUS_ROUTE_ID: &str = "claude-opus-5";
 const LEGACY_OPUS_ROUTE_ID: &str = "claude-opus-4-8";
+/// 映射表 Haiku 档的键（前端 `CLAUDE_DESKTOP_ROLE_ROUTE_IDS.haiku`），目标不是旧 Haiku 时
+/// 发布成 [`CURRENT_HAIKU_ROUTE_ID`]。
+const LEGACY_HAIKU_ROUTE_ID: &str = "claude-haiku-4-5";
+const CURRENT_HAIKU_ROUTE_ID: &str = "claude-haiku-5-5";
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,7 +70,7 @@ pub const DEFAULT_PROXY_ROUTES: &[ClaudeDesktopDefaultRoute] = &[
         supports_1m: true,
     },
     ClaudeDesktopDefaultRoute {
-        route_id: "claude-haiku-4-5",
+        route_id: LEGACY_HAIKU_ROUTE_ID,
         env_key: "ANTHROPIC_DEFAULT_HAIKU_MODEL",
         supports_1m: true,
     },
@@ -102,6 +107,8 @@ pub struct DirectGatewayCredentials {
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeDesktopStatus {
     pub supported: bool,
+    /// 本机装了 Claude Desktop（推断，见 `detect_installed`）；接入了也算
+    pub installed: bool,
     pub configured: bool,
     pub applied_id: Option<String>,
     pub profile_path: Option<String>,
@@ -214,6 +221,7 @@ pub fn get_status(db: &Database, proxy_running: bool) -> Result<ClaudeDesktopSta
     if !is_supported_platform() {
         return Ok(ClaudeDesktopStatus {
             supported: false,
+            installed: false,
             configured: false,
             applied_id: None,
             profile_path: None,
@@ -280,6 +288,7 @@ pub fn get_status(db: &Database, proxy_running: bool) -> Result<ClaudeDesktopSta
 
     Ok(ClaudeDesktopStatus {
         supported: true,
+        installed: configured || detect_installed(&paths, macos_app_bundle_candidates().as_deref()),
         configured,
         applied_id,
         profile_path: Some(paths.profile_path.display().to_string()),
@@ -317,7 +326,7 @@ pub fn is_official_provider(provider: &Provider) -> bool {
 pub fn needs_routing(provider: &Provider) -> bool {
     !is_official_provider(provider)
         && (matches!(provider_mode(provider), ClaudeDesktopMode::Proxy)
-            || is_managed_oauth_proxy_provider(provider))
+            || ProviderKind::declared(provider).is_some())
 }
 
 /// 升级前旧版的状态：直连指针是模型映射卡（旧版按卡片决定模式，这张卡生效时 Desktop 指着
@@ -482,10 +491,7 @@ pub fn validate_direct_provider(provider: &Provider) -> Result<(), AppError> {
             ));
         }
 
-        if matches!(
-            meta.provider_type.as_deref(),
-            Some("github_copilot") | Some("codex_oauth") | Some("xai_oauth")
-        ) {
+        if ProviderKind::declared(provider).is_some() {
             return Err(AppError::localized(
                 "claude_desktop.provider.type_unsupported",
                 "Claude Desktop 直连模式不支持需要本地代理转换的供应商",
@@ -559,7 +565,7 @@ fn has_proxy_base_url_and_key(provider: &Provider) -> bool {
         .map(str::trim)
         .is_some_and(|value| !value.is_empty());
 
-    if is_managed_oauth_proxy_provider(provider) {
+    if ProviderKind::declared(provider).is_some() {
         return has_base_url;
     }
 
@@ -582,19 +588,6 @@ fn has_proxy_base_url_and_key(provider: &Provider) -> bool {
         .is_some_and(|value| !value.is_empty());
 
     has_base_url && has_key
-}
-
-fn is_managed_oauth_proxy_provider(provider: &Provider) -> bool {
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.provider_type.as_deref())
-        .is_some_and(|provider_type| {
-            matches!(
-                provider_type,
-                "github_copilot" | "codex_oauth" | "xai_oauth"
-            )
-        })
 }
 
 pub fn validate_provider(provider: &Provider) -> Result<(), AppError> {
@@ -659,11 +652,12 @@ fn direct_inference_model_specs(provider: &Provider) -> Result<Vec<InferenceMode
         });
     }
 
-    // Sort supports_1m=true first within each name so the subsequent dedup_by
-    // (which keeps the first occurrence) preserves the 1M-capable variant.
+    // 档位序（sonnet → opus → fable → haiku）优先，档位内保持字典序；
+    // supports_1m=true 排前，保证后续 dedup_by（保留首个）留住 1M 档变体。
     result.sort_by(|a, b| {
-        a.name
-            .cmp(&b.name)
+        claude_role_rank(&a.name)
+            .cmp(&claude_role_rank(&b.name))
+            .then_with(|| a.name.cmp(&b.name))
             .then_with(|| b.supports_1m.cmp(&a.supports_1m))
     });
     result.dedup_by(|a, b| a.name == b.name);
@@ -693,7 +687,7 @@ pub fn proxy_model_routes(provider: &Provider) -> Result<Vec<ResolvedModelRoute>
                 supports_1m: false,
             })
             .collect::<Vec<_>>();
-        routes.sort_by(|a, b| a.route_id.cmp(&b.route_id));
+        routes.sort_by_key(|route| (claude_role_rank(&route.route_id), route.route_id.clone()));
         return Ok(routes);
     }
 
@@ -753,7 +747,11 @@ pub(crate) fn configured_proxy_model_routes(
         });
     }
 
-    result.sort_by(|a, b| a.route_id.cmp(&b.route_id));
+    result.sort_by(|a, b| {
+        claude_role_rank(&a.route_id)
+            .cmp(&claude_role_rank(&b.route_id))
+            .then_with(|| a.route_id.cmp(&b.route_id))
+    });
     result.dedup_by(|a, b| a.route_id == b.route_id);
 
     if result.is_empty() {
@@ -772,14 +770,34 @@ pub(crate) fn configured_proxy_model_routes(
 /// 和 Claude Code 的路由契约一样换成目录里的 5.5 名字；映射表里的键不变，旧 profile 发来的
 /// 原键仍按键查到目标（见 [`legacy_raw_route_upstream_model`]）。用户自己配了这个名字的路由
 /// 时不换，免得两条撞名。
+///
+/// Haiku 档的键是 `claude-haiku-4-5`，Desktop 把它当旧模型：只有 extended 思考、没有 effort
+/// 档位，和 Claude Code 路由契约早已改用的 `claude-haiku-5-5` 不一致（#8118、#9096）。目标
+/// 不是旧 Haiku（4.x / 3.x）时同样发布 `claude-haiku-5-5`；目标就是旧 Haiku 时照旧，免得
+/// Desktop 按新模型组请求。只换用户自己的键：修复非法 route 时借来的 `claude-haiku-4-5`
+/// 不在 `reserved` 里，换名后下一条还能再借到它，两条会撞名。
 fn published_route_id(
     route_id: String,
     upstream_model: &str,
     reserved: &std::collections::HashSet<String>,
 ) -> String {
     crate::live::project::claude::point_release_client_id(&route_id, upstream_model)
+        .or_else(|| {
+            (route_id == LEGACY_HAIKU_ROUTE_ID
+                && reserved.contains(LEGACY_HAIKU_ROUTE_ID)
+                && !is_pre_5_claude_haiku(upstream_model))
+            .then_some(CURRENT_HAIKU_ROUTE_ID)
+        })
         .filter(|catalog_id| !reserved.contains(*catalog_id))
         .map_or(route_id, str::to_string)
+}
+
+/// 上游是 Haiku 5 之前的 Claude Haiku（`claude-haiku-4-5-20251001`、`claude-3-5-haiku` 等）。
+fn is_pre_5_claude_haiku(upstream_model: &str) -> bool {
+    let id = upstream_model.to_ascii_lowercase();
+    ["haiku-4", "haiku-3", "-3-haiku", "-3-5-haiku", "-3.5-haiku"]
+        .iter()
+        .any(|old| id.contains(old))
 }
 
 fn next_catalog_safe_route_id(
@@ -790,8 +808,16 @@ fn next_catalog_safe_route_id(
         .iter()
         .map(|route| route.route_id)
         .find(|route_id| {
+            // 借来的键会被 published_route_id 换成小版本目录名（claude-fable-5 →
+            // claude-fable-5-2），换了名也算占用，否则下一条会再借到它、两条撞名被去重。
             !reserved.contains(*route_id)
-                && !existing.iter().any(|route| route.route_id == *route_id)
+                && !existing.iter().any(|route| {
+                    route.route_id == *route_id
+                        || crate::live::project::claude::point_release_client_id(
+                            route_id,
+                            &route.upstream_model,
+                        ) == Some(route.route_id.as_str())
+                })
         })
     {
         return default_route.to_string();
@@ -808,6 +834,24 @@ fn next_catalog_safe_route_id(
     }
 }
 
+/// Desktop 从模型发现接口最多收这么长的说明。
+const MAX_MODEL_DESCRIPTION_CHARS: usize = 100;
+
+/// 本地 `/v1/models` 给 Desktop 的模型说明。没有说明时 Desktop 按 id 里的档位词显示
+/// Anthropic 写死的那句（`claude-fable-*` 一律是 Fable 的），映射到别家模型就名不副实；
+/// 上游就是 Claude 模型也看不出走的是哪家。所以一律写 `<供应商名> · <上游模型名> · <窗口>`。
+pub fn discovered_model_description(
+    provider_name: &str,
+    upstream: &str,
+    supports_1m: bool,
+) -> String {
+    let window = if supports_1m { 1_000_000 } else { 0 };
+    crate::mode::stack::provider_model_description(provider_name, upstream, window)
+        .chars()
+        .take(MAX_MODEL_DESCRIPTION_CHARS)
+        .collect()
+}
+
 pub fn model_list_response(provider: &Provider) -> Result<Value, AppError> {
     let routes = proxy_model_routes(provider)?;
     let data: Vec<Value> = routes
@@ -822,6 +866,11 @@ pub fn model_list_response(provider: &Provider) -> Result<Value, AppError> {
             if route.supports_1m {
                 item["supports1m"] = json!(true);
             }
+            item["description"] = json!(discovered_model_description(
+                &provider.name,
+                &route.upstream_model,
+                route.supports_1m,
+            ));
             item
         })
         .collect();
@@ -981,6 +1030,20 @@ fn claude_role_keyword(model: &str) -> Option<&'static str> {
     }
 }
 
+/// 档位输出顺序：与前端表单固定档位顺序一致（sonnet → opus → fable → haiku，
+/// 见前端 ROLE_ORDER），未命中角色词的条目排在最后。
+/// inferenceModels 与本地 /v1/models 都按此序输出，Claude Desktop 模型菜单
+/// 才能跟随界面档位顺序且多次启用保持稳定。
+fn claude_role_rank(model: &str) -> usize {
+    match claude_role_keyword(model) {
+        Some("sonnet") => 0,
+        Some("opus") => 1,
+        Some("fable") => 2,
+        Some("haiku") => 3,
+        _ => 4,
+    }
+}
+
 fn should_normalize_mimo_anthropic_thinking_history(
     provider: &Provider,
     upstream_model: &str,
@@ -1134,7 +1197,11 @@ pub fn gateway_base_url(proxy_url: &str) -> String {
 /// 重启 Desktop。
 ///
 /// 聚合模式下 `stack` 是其他几家发布的模型，排在路由那家后面（第一项是默认模型，仍是路由
-/// 那家的），并关掉模型发现：列表完全由这里决定。Desktop 最多收 200 条，多出的不写。
+/// 那家的）。Desktop 最多收 200 条，多出的不写。
+///
+/// 模型发现显式打开：只要有 `inferenceModels`，Desktop 就只用这份列表，发现到的条目只补
+/// 名字和说明，不会多出模型；不写这个开关时有列表就跳过发现，本地 `/v1/models` 给的说明
+/// 就用不上（见 [`discovered_model_description`]）。
 pub fn route_profile(
     db: &Database,
     route: &Provider,
@@ -1174,9 +1241,7 @@ pub fn route_profile(
         &get_or_create_gateway_token(db)?,
         Some(model_specs.as_slice()),
     );
-    if !stack.is_empty() {
-        profile["modelDiscoveryEnabled"] = json!(false);
-    }
+    profile["modelDiscoveryEnabled"] = json!(true);
     Ok(profile)
 }
 
@@ -1461,12 +1526,38 @@ fn meta_has_profile_entry(path: &Path) -> bool {
         })
 }
 
+/// Claude Desktop 没有可调的命令，只能推断装没装。
+///
+/// - macOS（`app_bundles` 为 `Some`）只认应用包：卸载就是把 Claude.app 拖进废纸篓，
+///   `~/Library/Application Support/Claude` 会留下，数据目录说明不了还装着（#9383）。
+/// - Windows / Linux 没有固定的安装位置可查，认它第一次启动就建的数据目录
+///   （`claude_desktop_config.json` 所在的 `Claude`，不看 CC Switch 也会写的 `Claude-3p`）。
+fn detect_installed(paths: &ClaudeDesktopPaths, app_bundles: Option<&[PathBuf]>) -> bool {
+    match app_bundles {
+        Some(bundles) => bundles.iter().any(|bundle| bundle.is_dir()),
+        None => paths.normal_config_path.parent().is_some_and(Path::is_dir),
+    }
+}
+
+fn macos_app_bundle_candidates() -> Option<Vec<PathBuf>> {
+    cfg!(target_os = "macos").then(|| {
+        vec![
+            PathBuf::from("/Applications/Claude.app"),
+            get_home_dir().join("Applications").join("Claude.app"),
+        ]
+    })
+}
+
 fn is_supported_platform() -> bool {
     cfg!(any(target_os = "macos", windows, target_os = "linux"))
 }
 
 #[allow(clippy::needless_return)]
 fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
+    if let Some(override_dir) = crate::settings::get_override_dir(&AppType::ClaudeDesktop) {
+        return Ok(paths_from_override(&override_dir));
+    }
+
     #[cfg(target_os = "macos")]
     {
         return Ok(macos_paths_from_home(&get_home_dir()));
@@ -1493,11 +1584,11 @@ fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
 /// installed natively uses the host's ~/.config by default, which must be
 /// exposed through the Flatpak filesystem permissions.
 ///
-/// This is intentionally the host *default* configuration directory. We do
-/// not expose a directory override or attempt to recover a host-custom
+/// For the default path, we do not attempt to recover a host-custom
 /// XDG_CONFIG_HOME: Flatpak replaces that variable with its private path, so
 /// its original host value is not available reliably from the sandbox. Users
-/// with a custom host XDG_CONFIG_HOME should run the native CC Switch package.
+/// with a custom host XDG_CONFIG_HOME can set `claudeDesktopConfigDir` in
+/// Settings → App Config or run the native CC Switch package.
 #[cfg(target_os = "linux")]
 fn linux_config_dir() -> PathBuf {
     let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
@@ -1578,6 +1669,79 @@ fn pick_windows_claude_dir(local_app_data: &Path, threep: bool) -> Option<PathBu
     candidates.into_iter().next()
 }
 
+/// 桌面版「Code」用的 Claude Code，由桌面版自己下载、更新、删旧版，没有时为 `None`。
+/// 每次现找、不缓存：桌面版更新后旧的版本目录会被删掉。
+#[cfg(windows)]
+pub(crate) fn bundled_claude_code_cli() -> Option<PathBuf> {
+    let local_app_data = windows_local_app_data_dir();
+    let mut data_dirs = Vec::new();
+    // 设置里覆盖的是配置目录，CLI 仍可能在默认位置，两处都找
+    for paths in [
+        current_platform_paths().ok(),
+        Some(windows_paths_from_local_app_data(&local_app_data)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for config in [&paths.threep_config_path, &paths.normal_config_path] {
+            data_dirs.extend(config.parent().map(Path::to_path_buf));
+        }
+    }
+    // 标准模式的数据目录在 Roaming；MSIX 安装包可能把它们重定向到包目录里
+    if let Some(app_data) = std::env::var_os("APPDATA") {
+        data_dirs.push(PathBuf::from(app_data).join("Claude"));
+    }
+    let package_cache = local_app_data.join(r"Packages\Claude_pzs8sxrjxfjjc\LocalCache");
+    for dir in [r"Local\Claude-3p", r"Roaming\Claude-3p", r"Roaming\Claude"] {
+        data_dirs.push(package_cache.join(dir));
+    }
+    newest_claude_code_in(&data_dirs)
+}
+
+/// 各数据目录的 `claude-code\<版本>\<哈希>\claude.exe`（较早的桌面版没有哈希这层）里版本号
+/// 最大的一个，同版本取最近修改的。名字不是纯版本号的目录（如 `2.1.260.bak`）不算。
+#[cfg(any(windows, test))]
+fn newest_claude_code_in(data_dirs: &[PathBuf]) -> Option<PathBuf> {
+    fn subdirs(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    let mut found = Vec::new();
+    for version_dir in data_dirs
+        .iter()
+        .flat_map(|dir| subdirs(&dir.join("claude-code")))
+    {
+        let Some(version) = version_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| {
+                name.split('.')
+                    .map(|part| part.parse::<u64>().ok())
+                    .collect::<Option<Vec<_>>>()
+            })
+        else {
+            continue;
+        };
+        let nested = subdirs(&version_dir);
+        for dir in std::iter::once(version_dir).chain(nested) {
+            let exe = dir.join("claude.exe");
+            if let Some(modified) = std::fs::metadata(&exe)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .and_then(|metadata| metadata.modified().ok())
+            {
+                found.push((version.clone(), modified, exe));
+            }
+        }
+    }
+    found.into_iter().max().map(|(_, _, exe)| exe)
+}
+
 #[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
 fn paths_from_dirs(normal_dir: PathBuf, threep_dir: PathBuf) -> ClaudeDesktopPaths {
     let config_library_path = threep_dir.join(CONFIG_LIBRARY_DIR);
@@ -1592,6 +1756,57 @@ fn paths_from_dirs(normal_dir: PathBuf, threep_dir: PathBuf) -> ClaudeDesktopPat
         meta_path,
         device: DeviceStore::for_device(),
     }
+}
+
+/// 根据用户在设置里指定的目录推导 Claude Desktop 的 normal / 3p 目录：
+/// - 指向 `.../Claude-3p/configLibrary`（或任意 `.../configLibrary`）：`threep_dir` 为其父目录
+/// - 指向 `.../Claude-3p`（末尾含 `-3p`）：`threep_dir` 为该目录本身
+/// - 指向 `.../Claude...`（末级目录名以 `Claude` 开头）：`normal_dir` 为该目录，`threep_dir` 为同级 `<name>-3p`
+/// - 其他路径（如 `~/.config` 或自定义根目录）：视为上级目录，拼接 `Claude` 与 `Claude-3p`
+fn paths_from_override(override_dir: &Path) -> ClaudeDesktopPaths {
+    let file_name = override_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+
+    let normal_from_threep = |threep_dir: &Path| -> PathBuf {
+        let threep_name = threep_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let normal_name = threep_name
+            .strip_suffix("-3p")
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Claude");
+        match threep_dir.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(normal_name),
+            _ => PathBuf::from(normal_name),
+        }
+    };
+
+    let (normal_dir, threep_dir) = if file_name == CONFIG_LIBRARY_DIR {
+        if let Some(threep_dir) = override_dir
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            (normal_from_threep(threep_dir), threep_dir.to_path_buf())
+        } else {
+            (override_dir.join("Claude"), override_dir.join("Claude-3p"))
+        }
+    } else if file_name.ends_with("-3p") {
+        (normal_from_threep(override_dir), override_dir.to_path_buf())
+    } else if file_name.starts_with("Claude") {
+        let threep_name = format!("{file_name}-3p");
+        let threep_dir = match override_dir.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(&threep_name),
+            _ => PathBuf::from(&threep_name),
+        };
+        (override_dir.to_path_buf(), threep_dir)
+    } else {
+        (override_dir.join("Claude"), override_dir.join("Claude-3p"))
+    };
+
+    paths_from_dirs(normal_dir, threep_dir)
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -1709,11 +1924,12 @@ mod tests {
     }
 
     fn set_proxy_port(db: &Database, port: u16) {
-        let config = crate::proxy::types::ProxyConfig {
-            listen_port: port,
-            ..Default::default()
-        };
-        futures::executor::block_on(db.update_proxy_config(config)).expect("update proxy config");
+        futures::executor::block_on(async {
+            let mut proxy = db.get_global_proxy_config().await?;
+            proxy.listen_port = port;
+            db.update_global_proxy_config(proxy).await
+        })
+        .expect("update proxy config");
     }
 
     fn direct_provider(id: &str) -> Provider {
@@ -1754,7 +1970,7 @@ mod tests {
             CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID.to_string(),
             "Claude Desktop Official".to_string(),
             json!({"env": {}}),
-            Some("https://claude.ai/download".to_string()),
+            Some("https://claude.com/download".to_string()),
         );
         provider.category = Some("official".to_string());
         provider
@@ -1851,6 +2067,69 @@ mod tests {
     }
 
     #[test]
+    fn detect_installed_reads_data_dir_without_app_bundles() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        assert!(!detect_installed(&paths, None));
+
+        // 只有 CC Switch 写的 Claude-3p 不算
+        fs::create_dir_all(paths.threep_config_path.parent().unwrap()).unwrap();
+        assert!(!detect_installed(&paths, None));
+
+        fs::create_dir_all(paths.normal_config_path.parent().unwrap()).unwrap();
+        assert!(detect_installed(&paths, None));
+    }
+
+    #[test]
+    fn detect_installed_with_app_bundles_ignores_leftover_data_dir() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let bundles = [
+            temp.path().join("Applications").join("Claude.app"),
+            temp.path()
+                .join("home")
+                .join("Applications")
+                .join("Claude.app"),
+        ];
+
+        // 卸载后数据目录还在、应用包没了：不算装着（#9383）
+        fs::create_dir_all(paths.normal_config_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(paths.threep_config_path.parent().unwrap()).unwrap();
+        assert!(!detect_installed(&paths, Some(&bundles)));
+
+        fs::create_dir_all(&bundles[1]).unwrap();
+        assert!(detect_installed(&paths, Some(&bundles)));
+    }
+
+    #[test]
+    fn newest_claude_code_picks_the_highest_version_across_layouts() {
+        let temp = TempDir::new().expect("tempdir");
+        let threep = temp.path().join("Claude-3p");
+        let normal = temp.path().join("Claude");
+        let data_dirs = [threep.clone(), normal.clone()];
+        assert_eq!(newest_claude_code_in(&data_dirs), None);
+
+        let add = |data_dir: &Path, dir: &str| {
+            let dir = data_dir.join("claude-code").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("claude.exe");
+            fs::write(&exe, "").unwrap();
+            exe
+        };
+        let newest = add(&threep, "2.1.330/9424831ad51c");
+        // 后写入但更旧的版本（按字符串比 2.1.99 更大）、没有哈希层的旧布局、改名留下的备份
+        add(&threep, "2.1.99/0a1b2c3d4e5f");
+        add(&normal, "2.1.284");
+        add(&normal, "2.1.400.bak");
+        // 下载失败留下的空版本目录
+        fs::create_dir_all(threep.join("claude-code").join("2.1.331")).unwrap();
+        assert_eq!(newest_claude_code_in(&data_dirs), Some(newest));
+
+        let newer = add(&normal, "2.1.332");
+        assert_eq!(newest_claude_code_in(&data_dirs), Some(newer));
+    }
+
+    #[test]
     fn claude_desktop_apply_writes_3p_profile_and_meta() {
         let temp = TempDir::new().expect("tempdir");
         let paths = test_paths(temp.path());
@@ -1905,6 +2184,100 @@ mod tests {
     }
 
     #[test]
+    fn claude_desktop_direct_writes_inference_models_in_tier_order() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let mut provider = direct_provider("direct-tier-order");
+        provider.meta = Some(ProviderMeta {
+            claude_desktop_mode: Some(ClaudeDesktopMode::Direct),
+            api_format: Some("anthropic".to_string()),
+            claude_desktop_model_routes: [
+                "claude-haiku-4-5",
+                "claude-sonnet-4-6",
+                "claude-fable-1-0",
+                "claude-opus-4-3",
+            ]
+            .into_iter()
+            .map(|route_id| {
+                (
+                    route_id.to_string(),
+                    ClaudeDesktopModelRoute {
+                        model: route_id.to_string(),
+                        label_override: None,
+                        supports_1m: Some(false),
+                    },
+                )
+            })
+            .collect(),
+            ..Default::default()
+        });
+        let db = test_db();
+
+        apply_provider_to_paths(&db, &provider, &paths).expect("apply provider");
+
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        let names: Vec<&str> = profile["inferenceModels"]
+            .as_array()
+            .expect("inferenceModels")
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .or_else(|| item.get("name").and_then(Value::as_str))
+                    .expect("model name")
+            })
+            .collect();
+        // 界面固定档位顺序：Sonnet → Opus → Fable → Haiku（前端 ROLE_ORDER）。
+        assert_eq!(
+            names,
+            vec![
+                "claude-sonnet-4-6",
+                "claude-opus-4-3",
+                "claude-fable-1-0",
+                "claude-haiku-4-5",
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_desktop_proxy_writes_inference_models_in_tier_order() {
+        let mut provider = proxy_provider("proxy-tier-order");
+        provider
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_model_routes = [
+            "claude-haiku-4-5",
+            "claude-sonnet-4-6",
+            "claude-fable-1-0",
+            "claude-opus-4-3",
+        ]
+        .into_iter()
+        .map(|route_id| {
+            (
+                route_id.to_string(),
+                ClaudeDesktopModelRoute {
+                    model: format!("upstream-{route_id}"),
+                    label_override: None,
+                    supports_1m: Some(false),
+                },
+            )
+        })
+        .collect();
+
+        let routes = proxy_model_routes(&provider).expect("resolve proxy routes");
+        let route_ids: Vec<&str> = routes.iter().map(|route| route.route_id.as_str()).collect();
+        assert_eq!(
+            route_ids,
+            vec![
+                "claude-sonnet-4-6",
+                "claude-opus-4-3",
+                "claude-fable-1-0",
+                "claude-haiku-4-5",
+            ]
+        );
+    }
+
+    #[test]
     fn claude_desktop_direct_rejects_model_mapping_to_non_claude_upstream() {
         let mut provider = direct_provider_with_models("direct-non-claude");
         provider
@@ -1942,10 +2315,10 @@ mod tests {
             assert_eq!(
                 profile["inferenceModels"],
                 json!([
-                    "claude-fable-5",
-                    "claude-haiku-4-5",
+                    "claude-sonnet-5",
                     "claude-opus-5",
-                    "claude-sonnet-5"
+                    "claude-fable-5",
+                    "claude-haiku-4-5"
                 ])
             );
             let models = model_list_response(&provider).expect("local model discovery");
@@ -1957,6 +2330,11 @@ mod tests {
                 .unwrap()
                 .iter()
                 .all(|model| model.get("supports1m").is_none()));
+            assert_eq!(
+                models["data"][0]["description"],
+                json!(format!("{} · claude-sonnet-5", provider.name))
+            );
+            assert_eq!(profile["modelDiscoveryEnabled"], json!(true));
             assert_eq!(serde_json::to_value(&provider).unwrap(), before);
             assert!(direct_profile(&provider)
                 .expect("direct profile remains valid")
@@ -1982,6 +2360,25 @@ mod tests {
         }
         map_proxy_request_model(json!({"model": "unconfigured-model"}), &provider)
             .expect_err("default native routes must not accept arbitrary model names");
+    }
+
+    #[test]
+    fn claude_desktop_native_default_routes_follow_tier_order() {
+        let provider = direct_provider("native");
+        let route_ids: Vec<String> = proxy_model_routes(&provider)
+            .expect("native default routes")
+            .into_iter()
+            .map(|route| route.route_id)
+            .collect();
+        assert_eq!(
+            route_ids,
+            [
+                "claude-sonnet-5",
+                CURRENT_OPUS_ROUTE_ID,
+                "claude-fable-5",
+                "claude-haiku-4-5",
+            ]
+        );
     }
 
     #[test]
@@ -2080,10 +2477,42 @@ mod tests {
         let models = model_list_response(&provider).expect("model list");
         assert_eq!(models["data"][0]["id"], json!("claude-sonnet-4-6"));
         assert_eq!(models["data"][0]["supports1m"], json!(true));
+        // 不带说明 Desktop 会按 id 里的 sonnet 显示 Anthropic 的那句。
+        assert_eq!(
+            models["data"][0]["description"],
+            json!("Proxy · kimi-k2 · 1M")
+        );
 
         let err = map_proxy_request_model(json!({"model": "claude-opus-4-8"}), &provider)
             .expect_err("unknown route should fail");
         assert!(err.to_string().contains("claude-opus-4-8"));
+    }
+
+    #[test]
+    fn claude_desktop_discovered_description_names_provider_and_upstream() {
+        assert_eq!(
+            discovered_model_description("DeepSeek", "deepseek-v4", false),
+            "DeepSeek · deepseek-v4"
+        );
+        assert_eq!(
+            discovered_model_description("Zhipu", "glm-5.2", true),
+            "Zhipu · glm-5.2 · 1M"
+        );
+        assert_eq!(
+            discovered_model_description(" ", "glm-5.2", false),
+            "glm-5.2"
+        );
+        assert_eq!(
+            discovered_model_description("Relay", "Claude-Opus-5", true),
+            "Relay · Claude-Opus-5 · 1M"
+        );
+        let long = "x".repeat(150);
+        assert_eq!(
+            discovered_model_description("Relay", &long, false)
+                .chars()
+                .count(),
+            MAX_MODEL_DESCRIPTION_CHARS
+        );
     }
 
     #[test]
@@ -2104,6 +2533,7 @@ mod tests {
                 "claude-sonnet-5".to_string(),
                 route("anthropic/claude-sonnet-5-5-20261001"),
             ),
+            ("claude-fable-5".to_string(), route("claude-fable-5.2")),
             ("claude-haiku-4-5".to_string(), route("glm-5")),
         ]);
 
@@ -2116,10 +2546,21 @@ mod tests {
         };
         assert_eq!(
             names(&provider),
-            ["claude-haiku-4-5", "claude-opus-5-5", "claude-sonnet-5-5"]
+            [
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+                "claude-fable-5-2",
+                "claude-haiku-5-5"
+            ]
         );
         let models = model_list_response(&provider).expect("model list");
         assert_eq!(models["data"][1]["id"], json!("claude-opus-5-5"));
+        // 上游就是 Claude 模型的留给 Desktop 自己说明，别家模型换成真正的模型名。
+        assert_eq!(
+            models["data"][1]["description"],
+            json!("Proxy · claude-opus-5.5")
+        );
+        assert_eq!(models["data"][3]["description"], json!("Proxy · glm-5"));
 
         // 新名字、旧 profile 里的原键、带日期的全名都落到同一个目标。
         for (requested, upstream) in [
@@ -2128,6 +2569,9 @@ mod tests {
             ("claude-opus-5-5-20261001[1m]", "claude-opus-5.5"),
             ("claude-sonnet-5-5", "anthropic/claude-sonnet-5-5-20261001"),
             ("claude-sonnet-5", "anthropic/claude-sonnet-5-5-20261001"),
+            ("claude-fable-5-2", "claude-fable-5.2"),
+            ("claude-fable-5", "claude-fable-5.2"),
+            ("claude-haiku-5-5", "glm-5"),
             ("claude-haiku-4-5", "glm-5"),
         ] {
             let mapped =
@@ -2148,15 +2592,116 @@ mod tests {
         assert_eq!(
             names(&provider),
             [
-                "claude-haiku-4-5",
+                "claude-sonnet-5-5",
                 "claude-opus-5",
                 "claude-opus-5-5",
-                "claude-sonnet-5-5"
+                "claude-fable-5-2",
+                "claude-haiku-5-5"
             ]
         );
         let mapped = map_proxy_request_model(json!({ "model": "claude-opus-5" }), &provider)
             .expect("original key");
         assert_eq!(mapped["model"], json!("claude-opus-5.5"));
+    }
+
+    #[test]
+    fn claude_desktop_proxy_borrowed_point_release_routes_do_not_collide() {
+        let route = |model: &str| ClaudeDesktopModelRoute {
+            model: model.to_string(),
+            label_override: None,
+            supports_1m: None,
+        };
+        let mut provider = proxy_provider("proxy");
+        provider
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_model_routes = std::collections::HashMap::from([
+            ("claude-sonnet-5".to_string(), route("glm-5")),
+            ("claude-opus-5".to_string(), route("glm-5.1")),
+            ("claude-haiku-4-5".to_string(), route("glm-4.7-air")),
+            ("legacy-a".to_string(), route("claude-fable-5.2")),
+            ("legacy-b".to_string(), route("anthropic/claude-fable-5.2")),
+        ]);
+
+        let routes = proxy_model_routes(&provider).expect("routes");
+        assert_eq!(routes.len(), 5, "{routes:?}");
+        assert!(routes.iter().any(|r| r.route_id == "claude-fable-5-2"));
+    }
+
+    #[test]
+    fn claude_desktop_proxy_publishes_current_haiku_unless_target_is_old_haiku() {
+        let route = |model: &str| ClaudeDesktopModelRoute {
+            model: model.to_string(),
+            label_override: None,
+            supports_1m: None,
+        };
+        let mut provider = proxy_provider("proxy-haiku");
+        let set_haiku = |provider: &mut Provider, upstream: &str| {
+            provider
+                .meta
+                .as_mut()
+                .expect("meta")
+                .claude_desktop_model_routes = std::collections::HashMap::from([
+                ("claude-sonnet-5".to_string(), route("glm-5")),
+                ("claude-haiku-4-5".to_string(), route(upstream)),
+            ]);
+        };
+        let haiku_id = |provider: &Provider| -> String {
+            proxy_model_routes(provider)
+                .expect("routes")
+                .into_iter()
+                .find(|route| route.route_id.contains("haiku"))
+                .expect("haiku route")
+                .route_id
+        };
+
+        for upstream in ["glm-5", "claude-haiku-5-5", "anthropic/claude-haiku-5.5"] {
+            set_haiku(&mut provider, upstream);
+            assert_eq!(haiku_id(&provider), "claude-haiku-5-5", "{upstream}");
+            for requested in [
+                "claude-haiku-5-5",
+                "claude-haiku-4-5",
+                "claude-haiku-4-5-20251001",
+            ] {
+                let mapped = map_proxy_request_model(json!({ "model": requested }), &provider)
+                    .expect(requested);
+                assert_eq!(
+                    mapped["model"],
+                    json!(upstream),
+                    "{upstream} <- {requested}"
+                );
+            }
+        }
+
+        // 目标本身是旧 Haiku：Desktop 按旧模型组请求才对得上。
+        for upstream in [
+            "claude-haiku-4-5",
+            "claude-haiku-4-5-20251001",
+            "anthropic/claude-haiku-4.5",
+            "claude-3-5-haiku-20241022",
+        ] {
+            set_haiku(&mut provider, upstream);
+            assert_eq!(haiku_id(&provider), "claude-haiku-4-5", "{upstream}");
+        }
+
+        // 用户自己配了 claude-haiku-5-5 这条路由时，原键不换名。
+        set_haiku(&mut provider, "glm-5");
+        provider
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_model_routes
+            .insert("claude-haiku-5-5".to_string(), route("minimax-m3"));
+        let names: Vec<String> = proxy_model_routes(&provider)
+            .expect("routes")
+            .into_iter()
+            .map(|route| route.route_id)
+            .collect();
+        assert_eq!(
+            names,
+            ["claude-sonnet-5", "claude-haiku-4-5", "claude-haiku-5-5"]
+        );
     }
 
     #[test]
@@ -2840,5 +3385,89 @@ mod tests {
             None,
         );
         assert!(!is_compatible_direct_provider(&missing_bearer));
+    }
+
+    #[test]
+    fn paths_from_override_handles_config_library_threep_claude_and_parent_dirs() {
+        let base = PathBuf::from("/custom/base");
+
+        let from_library = paths_from_override(&base.join("Claude-3p").join("configLibrary"));
+        assert_eq!(
+            from_library.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library.config_library_path,
+            base.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+
+        let from_library_non_3p =
+            paths_from_override(&base.join("CustomApp").join("configLibrary"));
+        assert_eq!(
+            from_library_non_3p.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library_non_3p.threep_config_path,
+            base.join("CustomApp").join(CONFIG_FILE)
+        );
+
+        let from_threep = paths_from_override(&base.join("Claude-3p"));
+        assert_eq!(
+            from_threep.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_threep.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+
+        let from_claude = paths_from_override(&base.join("Claude-dev"));
+        assert_eq!(
+            from_claude.normal_config_path,
+            base.join("Claude-dev").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_claude.threep_config_path,
+            base.join("Claude-dev-3p").join(CONFIG_FILE)
+        );
+
+        let from_parent = paths_from_override(&base);
+        assert_eq!(
+            from_parent.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_parent.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_parent.config_library_path,
+            base.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn get_config_library_path_honors_override_dir() {
+        let dir = TempDir::new().expect("tempdir");
+        let _home = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let custom_root = dir.path().join("custom-desktop");
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.claude_desktop_config_dir = Some(custom_root.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).expect("save override");
+
+        let resolved = get_config_library_path().expect("resolved path");
+        assert_eq!(
+            resolved,
+            custom_root.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+
+        crate::settings::update_settings(prev).expect("restore settings");
     }
 }

@@ -14,9 +14,8 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import {
-  CACHE_INCLUSIVE_APP_TYPES,
-  getFreshInputTokens,
   isUnpricedUsage,
+  omitsCacheWrites,
   type LogFilters,
   type RequestLog,
   type UsageRangeSelection,
@@ -122,7 +121,14 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   pi: "Pi",
   mcode: "MiniMax",
   kimi: "Kimi",
+  dsh: "DSH",
+  qoder: "Qoder CLI",
   agy: "Antigravity",
+  omp: "omp",
+  copilot: "Copilot",
+  workbuddy: "WorkBuddy",
+  codebuddy: "CodeBuddy",
+  zcode: "ZCode",
 };
 
 export function appShortName(appType: string): string {
@@ -141,7 +147,7 @@ export function getRequestCacheHitRate(
   log: RequestLog,
 ): { rate: number; cacheable: number } | null {
   const cacheable =
-    getFreshInputTokens(log) + log.cacheCreationTokens + log.cacheReadTokens;
+    log.freshInputTokens + log.cacheCreationTokens + log.cacheReadTokens;
   if (cacheable <= 0) return null;
   return { rate: log.cacheReadTokens / cacheable, cacheable };
 }
@@ -223,6 +229,13 @@ export function RequestLogTable({
   const logs = result?.data ?? [];
   const total = result?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  // 停在后面的页时总数变少了（「今天」跨日、重建 Codex 用量）：收回到最后一页。
+  // 只剩一页时翻页条不画，不收回就只剩一张空表、也翻不回去
+  const pageOutOfRange = !!result && !isPlaceholderData && page >= totalPages;
+  useEffect(() => {
+    if (pageOutOfRange) setPage(totalPages - 1);
+  }, [pageOutOfRange, totalPages]);
 
   // 刷新带来新请求时：旧行从原位置滑到新位置，新行淡入并留一段渐隐的底色，
   // 看着的那行往哪走了一眼就能跟上。只在第一页、筛选没变时做；减少动态效果时只留底色
@@ -359,7 +372,7 @@ export function RequestLogTable({
 
   const renderRow = (log: RequestLog) => {
     const unpriced = isUnpricedUsage(log);
-    const freshInput = getFreshInputTokens(log);
+    const freshInput = log.freshInputTokens;
     const isCacheInclusive = log.inputTokens !== freshInput;
     const time = formatLogTime(log.createdAt, now);
     const fullTime = formatLogFullTime(log.createdAt);
@@ -400,8 +413,8 @@ export function RequestLogTable({
         ? `${log.requestModel} → ${log.model}`
         : log.model;
     const hasCache = log.cacheReadTokens > 0;
-    // OpenAI 协议不单报缓存写入，这几个应用的 0 是「不知道」，不是「没写」
-    const cacheWriteUnknown = CACHE_INCLUSIVE_APP_TYPES.has(log.appType);
+    // Gemini 和 Grok Build 不单报缓存写入，它们的 0 是「不知道」，不是「没写」
+    const cacheWriteUnknown = omitsCacheWrites(log.appType);
     const hitRate = getRequestCacheHitRate(log);
     const success = isSuccessStatus(log.statusCode);
 
@@ -612,7 +625,8 @@ export function RequestLogTable({
             key: id,
             className: cn(
               cells[id].props.className,
-              groupBreaks.has(id) && usageTable.groupGap,
+              usageTable.denseCell,
+              groupBreaks.has(id) && usageTable.denseGroupGap,
               pin.className,
             ),
             style: pin.style,
@@ -664,7 +678,8 @@ export function RequestLogTable({
                     ref={index === 0 ? firstHeadRef : undefined}
                     className={cn(
                       usageTable.th,
-                      groupBreaks.has(id) && usageTable.groupGap,
+                      usageTable.denseCell,
+                      groupBreaks.has(id) && usageTable.denseGroupGap,
                       pin.className,
                     )}
                     style={pin.style}

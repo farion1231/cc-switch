@@ -23,9 +23,17 @@ pub(crate) fn is_official_provider(config: &Value) -> bool {
             .is_some_and(|key| !key.trim().is_empty())
 }
 
-pub(crate) fn official_provider_name(id: &str) -> String {
-    if id == OFFICIAL_PROVIDER_ID {
+pub(crate) fn official_provider_name(id: &str, nickname: Option<&str>) -> String {
+    if let Some(nickname) = nickname.map(str::trim).filter(|name| !name.is_empty()) {
+        format!("{OFFICIAL_PROVIDER_NAME} · {nickname}")
+    } else if id == OFFICIAL_PROVIDER_ID {
         OFFICIAL_PROVIDER_NAME.into()
+    } else if let Some(name) = ["Kimi 订阅 ", "Kimi Subscription ", "Kimi "]
+        .iter()
+        .find_map(|prefix| id.strip_prefix(prefix))
+    {
+        // Separate accounts are keyed `Kimi 订阅 <nickname>` (see kimi_oauth::new_account).
+        format!("{OFFICIAL_PROVIDER_NAME} · {name}")
     } else {
         let account = id.strip_prefix("kimi-code-ccs-").unwrap_or(id);
         format!(
@@ -36,16 +44,20 @@ pub(crate) fn official_provider_name(id: &str) -> String {
 }
 
 /// Fill in native account identities without replacing custom display fields.
-pub(crate) fn normalize_provider_identity(provider: &mut Provider) {
+/// Names CC Switch generated earlier follow the account's current nickname.
+pub(crate) fn normalize_provider_identity(provider: &mut Provider, nickname: Option<&str>) {
     if !is_official_provider(&provider.settings_config) {
-        if provider.category.as_deref() == Some("official") {
+        if provider.has_official_category() {
             provider.category = None;
         }
         return;
     }
     provider.category = Some("official".into());
-    if provider.name.trim().is_empty() || provider.name == provider.id {
-        provider.name = official_provider_name(&provider.id);
+    if provider.name.trim().is_empty()
+        || provider.name == provider.id
+        || provider.name.starts_with(OFFICIAL_PROVIDER_NAME)
+    {
+        provider.name = official_provider_name(&provider.id, nickname);
     }
     if provider
         .icon
@@ -75,6 +87,9 @@ pub(crate) fn normalize_provider_identity(provider: &mut Provider) {
 }
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Kimi) {
+        return dir;
+    }
     std::env::var_os("KIMI_CODE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -300,15 +315,37 @@ fn apply_provider(
     config: Option<Value>,
     create: bool,
 ) -> Result<Value, AppError> {
-    if before
+    // An official node is created by signing in. Edits may change its models,
+    // but the connection (endpoint and login reference) stays as signed in.
+    // Removing it keeps the credential, so the card can be added back.
+    let official = before
         .get("providers")
         .and_then(|providers| providers.get(id))
-        .is_some_and(|provider| is_official_provider(&json!({"provider": provider})))
-    {
-        return Err(AppError::InvalidInput(
-            "Manage Kimi official accounts in the Authorization Center".into(),
-        ));
+        .filter(|provider| is_official_provider(&json!({"provider": provider})))
+        .cloned();
+    let config = match (&official, config) {
+        (Some(node), Some(mut config)) => {
+            config["provider"] = node.clone();
+            Some(config)
+        }
+        (_, config) => config,
+    };
+    let removing = config.is_none();
+    let mut after = apply_provider_unchecked(before, id, config, create)?;
+    if official.is_some() && removing {
+        repoint_services(before, &mut after, id);
     }
+    Ok(after)
+}
+
+/// [`apply_provider`] without pinning an official node's connection; only the
+/// account manager writes official nodes this way.
+fn apply_provider_unchecked(
+    before: &Value,
+    id: &str,
+    config: Option<Value>,
+    create: bool,
+) -> Result<Value, AppError> {
     if let Some(config) = &config {
         validate_provider(id, config)?;
     }
@@ -416,19 +453,13 @@ pub(crate) fn save_and_commit<T>(
     create: bool,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|e| AppError::Message(e.to_string()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = config_path();
     crate::mcode_config::write_and_commit(&path, || update(&path, id, config, create), commit)
 }
 
 pub(crate) fn set_provider(id: &str, config: Value) -> Result<(), AppError> {
     save_and_commit(id, Some(config), false, || Ok(()))
-}
-
-pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
-    save_and_commit(id, None, false, || Ok(()))
 }
 
 /// Resolve the selected native alias through models, not by splitting its name:
@@ -482,9 +513,7 @@ pub(crate) fn switch_and_commit<T>(
     archived_config: Value,
     commit: impl FnOnce(Value) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|e| AppError::Message(e.to_string()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = config_path();
     switch_at(&path, id, archived_config, commit)
 }
@@ -519,12 +548,52 @@ fn switch_at<T>(
     crate::mcode_config::write_and_commit(path, || write(path, &before, &after), || commit(config))
 }
 
+/// "Add" writes a saved provider into config.toml without selecting it, so its
+/// models show up in Kimi's /model list. A node already there belongs to Kimi
+/// and is kept as is (same rule as switching).
+pub(crate) fn add_and_commit<T>(
+    id: &str,
+    archived_config: Value,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
+    let path = config_path();
+    add_at(&path, id, archived_config, commit)
+}
+
+fn add_at<T>(
+    path: &Path,
+    id: &str,
+    archived_config: Value,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let before = read(path)?;
+    let after = if before
+        .get("providers")
+        .and_then(|providers| providers.get(id))
+        .is_some()
+    {
+        before.clone()
+    } else {
+        apply_provider(&before, id, Some(archived_config), false)?
+    };
+    crate::mcode_config::write_and_commit(
+        path,
+        || {
+            if before == after {
+                Ok(())
+            } else {
+                write(path, &before, &after)
+            }
+        },
+        commit,
+    )
+}
+
 /// Selecting the account is explicit: signing in alone preserves the current
 /// model, while "Use this account" selects one of its official model aliases.
 pub(crate) fn use_oauth_account(home: &Path, id: &str) -> Result<(), AppError> {
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|e| AppError::Message(e.to_string()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = home.join("config.toml");
     let before = read(&path)?;
     if before["providers"][id]
@@ -541,6 +610,52 @@ pub(crate) fn use_oauth_account(home: &Path, id: &str) -> Result<(), AppError> {
     write(&path, &before, &after)
 }
 
+/// Delete an official account's provider node and model aliases. The current
+/// account cannot be removed. `commit` runs after the config is written (it
+/// deletes the credential and the saved profile); on failure the config is
+/// restored byte for byte.
+pub(crate) fn remove_oauth_account<T>(
+    home: &Path,
+    id: &str,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
+    let path = home.join("config.toml");
+    let before = read(&path)?;
+    if current_provider_in(&before) == Some(id) {
+        return Err(AppError::localized(
+            "kimi.account.remove_current",
+            "这个账号正在使用，请先切换到其他账号再删除",
+            "This account is in use; switch to another account before removing it",
+        ));
+    }
+    let mut after = apply_provider_unchecked(&before, id, None, false)?;
+    repoint_services(&before, &mut after, id);
+    crate::mcode_config::write_and_commit(&path, || write(&path, &before, &after), commit)
+}
+
+/// Services (web search / fetch) left pointing at a removed account's login
+/// would reference a deleted credential; hand them to Kimi's own default login.
+fn repoint_services(before: &Value, after: &mut Value, id: &str) {
+    let Some(removed) = before["providers"][id]["oauth"]["key"].as_str() else {
+        return;
+    };
+    let fallback = &before["providers"][OFFICIAL_PROVIDER_ID]["oauth"];
+    if id == OFFICIAL_PROVIDER_ID || !fallback.is_object() {
+        return;
+    }
+    for service in after
+        .get_mut("services")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|services| services.values_mut())
+    {
+        if service["oauth"]["key"].as_str() == Some(removed) {
+            service["oauth"] = fallback.clone();
+        }
+    }
+}
+
 /// Provision an official login under the same lock as provider edits. Keep user
 /// aliases, overrides, unrelated services, comments and the current model choice.
 /// If credentials cannot be saved, restore the exact original configuration.
@@ -553,9 +668,7 @@ pub(crate) fn save_oauth_login(
     oauth: Value,
     models: serde_json::Map<String, Value>,
 ) -> Result<(), AppError> {
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|e| AppError::Message(e.to_string()))?;
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = home.join("config.toml");
     let before = read(&path)?;
     let mut after = before.clone();
@@ -595,7 +708,21 @@ pub(crate) fn save_oauth_login(
         fields.extend(model.as_object().unwrap().clone());
         merged_models.insert(key.clone(), merged);
     }
-    let provider = json!({"type": "kimi", "base_url": base_url, "api_key": "", "oauth": oauth});
+    // Signing in again owns only the connection fields; custom headers, env and
+    // any other keys the user added to this node survive.
+    let mut provider = after["providers"]
+        .get(provider_id)
+        .filter(|node| node.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    for (key, value) in [
+        ("type", json!("kimi")),
+        ("base_url", json!(base_url)),
+        ("api_key", json!("")),
+        ("oauth", oauth.clone()),
+    ] {
+        provider[key] = value;
+    }
     validate_provider(
         provider_id,
         &json!({"provider": provider, "models": merged_models}),
@@ -642,6 +769,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn official_card_names_follow_nickname_then_provider_key() {
+        assert_eq!(
+            official_provider_name("Kimi 订阅 登月者9287", Some("新昵称")),
+            "Kimi Official · 新昵称"
+        );
+        // Without a cached nickname the readable key still names the card.
+        for id in [
+            "Kimi 订阅 登月者9287",
+            "Kimi Subscription 登月者9287",
+            "Kimi 登月者9287",
+        ] {
+            assert_eq!(
+                official_provider_name(id, None),
+                "Kimi Official · 登月者9287"
+            );
+        }
+        assert_eq!(
+            official_provider_name("kimi-code-ccs-fd019f9e", None),
+            "Kimi Official (fd019f9e)"
+        );
+        assert_eq!(
+            official_provider_name(OFFICIAL_PROVIDER_ID, None),
+            "Kimi Official"
+        );
+    }
+
+    #[test]
     fn official_identity_repairs_imported_name_icon_and_category_without_renaming_native_keys() {
         let config = json!({"provider":{"type":"kimi","base_url":"https://api.kimi.com/coding/v1","oauth":{"storage":"file","key":"oauth/kimi-code"}},"models":{}});
         let mut provider = Provider::with_id(
@@ -650,7 +804,7 @@ mod tests {
             config.clone(),
             None,
         );
-        normalize_provider_identity(&mut provider);
+        normalize_provider_identity(&mut provider, None);
         assert_eq!(provider.id, OFFICIAL_PROVIDER_ID);
         assert_eq!(provider.name, "Kimi Official");
         assert_eq!(provider.icon.as_deref(), Some("kimi"));
@@ -673,13 +827,13 @@ mod tests {
         );
         provider.icon = Some("user-selected-icon".into());
         provider.notes = Some("Keep this note".into());
-        normalize_provider_identity(&mut provider);
+        normalize_provider_identity(&mut provider, None);
         assert_eq!(provider.name, "My Kimi account");
         assert_eq!(provider.icon.as_deref(), Some("user-selected-icon"));
         assert_eq!(provider.notes.as_deref(), Some("Keep this note"));
         assert_eq!(provider.website_url.as_deref(), Some("https://www.kimi.ai"));
         provider.website_url = Some("https://my-bookmark.example".into());
-        normalize_provider_identity(&mut provider);
+        normalize_provider_identity(&mut provider, None);
         assert_eq!(
             provider.website_url.as_deref(),
             Some("https://my-bookmark.example")
@@ -688,7 +842,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("oauth");
-        normalize_provider_identity(&mut provider);
+        normalize_provider_identity(&mut provider, None);
         assert!(provider.category.is_none());
     }
 
@@ -705,7 +859,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let credential = dir.path().join("credentials/kimi-code.json");
-        let initial = "# preserve this comment\ndefault_model = 'custom/model'\n[providers.custom]\ntype = 'openai'\napi_key = 'test'\n[models.'custom/model']\nprovider = 'custom'\nmodel = 'custom'\nmax_context_size = 32000\n[models.'kimi-code/k3']\nprovider = 'managed:kimi-code'\nmodel = 'k3'\nmax_context_size = 262144\n[models.'kimi-code/k3'.overrides]\ndefault_effort = 'max'\n[services.moonshot_search]\nbase_url = 'https://custom.example/search'\napi_key = 'custom-search'\n[thinking]\neffort = 'high'\n";
+        let initial = "# preserve this comment\ndefault_model = 'custom/model'\n[providers.custom]\ntype = 'openai'\napi_key = 'test'\n[models.'custom/model']\nprovider = 'custom'\nmodel = 'custom'\nmax_context_size = 32000\n[models.'kimi-code/k3']\nprovider = 'managed:kimi-code'\nmodel = 'k3'\nmax_context_size = 262144\n[models.'kimi-code/k3'.overrides]\ndefault_effort = 'max'\n[providers.'managed:kimi-code']\ntype = 'kimi'\nbase_url = 'https://stale.example/v1'\napi_key = ''\n[providers.'managed:kimi-code'.custom_headers]\nX-Team = 'blue'\n[providers.'managed:kimi-code'.oauth]\nstorage = 'file'\nkey = 'oauth/kimi-code'\n[services.moonshot_search]\nbase_url = 'https://custom.example/search'\napi_key = 'custom-search'\n[thinking]\neffort = 'high'\n";
         fs::write(&path, initial).unwrap();
         let oauth = json!({"storage": "file", "key": "oauth/kimi-code"});
         save_oauth_login(
@@ -730,6 +884,15 @@ mod tests {
             1048576
         );
         assert_eq!(config["providers"]["managed:kimi-code"]["oauth"], oauth);
+        // Signing in again replaces the connection, not the user's headers.
+        assert_eq!(
+            config["providers"]["managed:kimi-code"]["custom_headers"]["X-Team"],
+            "blue"
+        );
+        assert_eq!(
+            config["providers"]["managed:kimi-code"]["base_url"],
+            "https://api.kimi.com/coding/v1"
+        );
         assert_eq!(
             config["services"]["moonshot_search"]["api_key"],
             "custom-search"
@@ -854,6 +1017,32 @@ mod tests {
     }
 
     #[test]
+    fn kimi_add_keeps_the_selected_model_and_never_overwrites_a_live_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let native = "# original\ndefault_model = 'old-alias'\n[providers.original]\ntype = 'openai'\napi_key = 'test'\n[models.old-alias]\nprovider = 'original'\nmodel = 'old'\nmax_context_size = 1000\n";
+        fs::write(&path, native).unwrap();
+        let failed = add_at(&path, "new", node(), || {
+            Err::<(), _>(AppError::Message("database failed".into()))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), native);
+
+        add_at(&path, "new", node(), || Ok(())).unwrap();
+        let config = read(&path).unwrap();
+        assert_eq!(config["default_model"], "old-alias");
+        assert_eq!(config["models"]["test/model.v1"]["provider"], "new");
+        assert!(fs::read_to_string(&path).unwrap().contains("# original"));
+
+        // 已经在 Kimi 里的节点归 Kimi：再点「添加」不拿存档覆盖
+        let before = fs::read_to_string(&path).unwrap();
+        let mut stale = node();
+        stale["provider"]["base_url"] = json!("https://stale.example/v1");
+        add_at(&path, "new", stale, || Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
     fn kimi_native_roundtrip_preserves_login_other_models_and_comments() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -971,5 +1160,25 @@ mod tests {
         let bytes = fs::read(&path).unwrap();
         assert!(update(&path, "custom", None, false).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("KIMI_CODE_HOME", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.kimi_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

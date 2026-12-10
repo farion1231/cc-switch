@@ -10,5 +10,12 @@ export type AppId =
   | "hermes"
   | "pi"
   | "kimi"
+  | "dsh"
   | "mcode"
-  | "agy";
+  | "agy"
+  | "omp"
+  | "copilot"
+  | "workbuddy"
+  | "codebuddy"
+  | "zcode"
+  | "qoder";

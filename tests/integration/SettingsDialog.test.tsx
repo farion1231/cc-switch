@@ -48,13 +48,6 @@ vi.mock("@/components/settings/LogConfigPanel", () => ({
   LogConfigPanel: () => <div>log-config-panel</div>,
 }));
 
-vi.mock("@/components/settings/DirectorySettings", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/components/settings/DirectorySettings")
-  >("@/components/settings/DirectorySettings");
-  return actual;
-});
-
 vi.mock("@/components/settings/ImportExportSection", () => ({
   ImportExportSection: ({
     status,
@@ -333,6 +326,28 @@ describe("SettingsPage integration", () => {
   );
 
   it.each([
+    ["claude", "claudeConfigDir", "settings.browsePlaceholderClaude", "/env/c"],
+    [
+      "claude-desktop",
+      "claudeDesktopConfigDir",
+      "settings.browsePlaceholderClaudeDesktop",
+      "/env/claude-desktop",
+    ],
+    ["codex", "codexConfigDir", "settings.browsePlaceholderCodex", "/env/x"],
+    ["gemini", "geminiConfigDir", "settings.browsePlaceholderGemini", "/env/g"],
+    ["grokbuild", "grokConfigDir", "settings.browsePlaceholderGrok", "/env/k"],
+    [
+      "opencode",
+      "opencodeConfigDir",
+      "settings.browsePlaceholderOpencode",
+      "/env/o",
+    ],
+    [
+      "openclaw",
+      "openclawConfigDir",
+      "settings.browsePlaceholderOpenclaw",
+      "/env/w",
+    ],
     [
       "hermes",
       "hermesConfigDir",
@@ -340,6 +355,46 @@ describe("SettingsPage integration", () => {
       "/env/hermes-home",
     ],
     ["pi", "piConfigDir", "settings.browsePlaceholderPi", "/env/pi-agent"],
+    [
+      "mcode",
+      "mcodeConfigDir",
+      "settings.browsePlaceholderMcode",
+      "/env/mcode",
+    ],
+    ["kimi", "kimiConfigDir", "settings.browsePlaceholderKimi", "/env/kimi"],
+    ["dsh", "dshConfigDir", "settings.browsePlaceholderDsh", "/env/dsh-home"],
+    ["agy", "agyConfigDir", "settings.browsePlaceholderAgy", "/env/agy"],
+    ["omp", "ompConfigDir", "settings.browsePlaceholderOmp", "/env/omp-agent"],
+    [
+      "copilot",
+      "copilotConfigDir",
+      "settings.browsePlaceholderCopilot",
+      "/env/copilot",
+    ],
+    [
+      "workbuddy",
+      "workbuddyConfigDir",
+      "settings.browsePlaceholderWorkbuddy",
+      "/env/workbuddy",
+    ],
+    [
+      "codebuddy",
+      "codebuddyConfigDir",
+      "settings.browsePlaceholderCodebuddy",
+      "/env/codebuddy",
+    ],
+    [
+      "zcode",
+      "zcodeConfigDir",
+      "settings.browsePlaceholderZcode",
+      "/env/zcode",
+    ],
+    [
+      "qoder",
+      "qoderCnConfigDir",
+      "settings.browsePlaceholderQoder",
+      "/env/qoder",
+    ],
   ] as const)(
     "restores backend-resolved %s default after draft discard",
     async (targetApp, field, placeholder, backendDefault) => {
