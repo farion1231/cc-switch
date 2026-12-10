@@ -128,3 +128,6 @@ pub(crate) use misc::tool_process::{
     run_detected_tool_command_with_timeout, terminate_child_tree, AGY_CONFIG_DIR_ENV,
 };
 pub(crate) use misc::tool_version::local_tool_version;
+
+pub(crate) mod vibe_account;
+pub use vibe_account::*;

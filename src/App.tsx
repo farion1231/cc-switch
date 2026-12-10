@@ -1,4 +1,8 @@
 import {
+  copyVibeSettings,
+  vibeSettingsOf,
+} from "@/components/providers/forms/helpers/vibeFormUtils";
+import {
   lazy,
   Suspense,
   useCallback,
@@ -147,6 +151,7 @@ import {
   type AppIdWith,
   appHas,
 } from "@/config/appSpecs";
+import { VIBE_OFFICIAL_PROVIDER_ID } from "@/config/vibeProviderPresets";
 
 // Keep the provider page and event listeners ready at startup. Editors, charts
 // and secondary pages are loaded when the user first opens them.
@@ -471,10 +476,11 @@ function App() {
   };
 
   // Kimi「添加」只写进 config.toml、不改默认模型；「切换」走 switchProvider。
-  // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
+  // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选。
+  // Vibe 的「添加」也只写进配置（`add_provider_to_live_config`），设默认是另一件事
   const handleAddNativeProvider = async (
     provider: Provider,
-    app: "kimi" | "copilot" | "qoder",
+    app: "kimi" | "copilot" | "qoder" | "vibe",
   ) => {
     try {
       await providersApi.addToLiveConfig(provider.id, app);
@@ -488,6 +494,10 @@ function App() {
       return;
     } finally {
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
+      if (app === "vibe") {
+        // 「已添加 / 默认」现读 Vibe 的配置，写完要重读
+        await refreshAdditiveLiveState(queryClient, app);
+      }
     }
     await providersApi.updateTrayMenu().catch((error) => {
       console.error(
@@ -1210,6 +1220,14 @@ function App() {
     // the editor, so a "-copy" key would be an unusable model. Cards hide the
     // action; this guards any other caller.
     if (activeApp === "codebuddy") return;
+    // Vibe 的官方卡用 Vibe 自己的登录，复制没有意义（复制出来也还是那张官方卡）
+    if (
+      activeApp === "vibe" &&
+      (provider.category === "official" ||
+        provider.id === VIBE_OFFICIAL_PROVIDER_ID)
+    ) {
+      return;
+    }
     if (
       activeApp === "opencode" &&
       provider.category !== "omo" &&
@@ -1343,6 +1361,27 @@ function App() {
         );
         duplicatedProvider.addToLive = false;
       }
+    } else if (activeApp === "vibe") {
+      // Vibe 的 id 就是配置里的 provider.name：副本换一个名字，模型归属跟着改；先不写进
+      // Vibe 的配置，编辑好再点「添加」
+      const copyKey = generateUniqueProviderCopyKey(
+        provider.id || "vibe",
+        Object.keys(providers),
+      );
+      duplicatedProvider.providerKey = copyKey;
+      duplicatedProvider.addToLive = false;
+      const usedAliases = Object.values(providers).flatMap((item) =>
+        vibeSettingsOf(item.settingsConfig).models.map((model) => model.alias),
+      );
+      duplicatedProvider.settingsConfig = copyVibeSettings(
+        provider.settingsConfig,
+        copyKey,
+        (alias) => {
+          const next = generateUniqueProviderCopyKey(alias, usedAliases);
+          usedAliases.push(next);
+          return next;
+        },
+      );
     } else if (activeApp === "workbuddy") {
       // WorkBuddy model IDs are unique across models.json, so a copy that kept
       // the same models would collide; keep it out of the file until edited.
@@ -1650,7 +1689,8 @@ function App() {
       activeApp === "codex" ||
       activeApp === "agy" ||
       activeApp === "grokbuild" ||
-      activeApp === "copilot"
+      activeApp === "copilot" ||
+      activeApp === "vibe"
         ? setTerminalProvider
         : undefined,
     onCreate: () => openAddProvider(currentModeView),
@@ -1708,7 +1748,8 @@ function App() {
                 ? handleEnablePiProvider(provider, activeApp)
                 : activeApp === "kimi" ||
                     activeApp === "copilot" ||
-                    activeApp === "qoder"
+                    activeApp === "qoder" ||
+                    activeApp === "vibe"
                   ? handleAddNativeProvider(provider, activeApp)
                   : switchProvider(provider))
             }
@@ -1729,7 +1770,9 @@ function App() {
               activeApp === "qoder"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
-                : activeApp === "hermes" || activeApp === "kimi"
+                : activeApp === "hermes" ||
+                    activeApp === "kimi" ||
+                    activeApp === "vibe"
                   ? (provider) => void switchProvider(provider)
                   : undefined
             }

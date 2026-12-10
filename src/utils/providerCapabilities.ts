@@ -2,6 +2,7 @@ import type { AppId } from "@/lib/api";
 import type { Provider } from "@/types";
 import { isOAuthProviderType } from "@/config/constants";
 import { isCopilotOfficialCard } from "@/config/copilotConfig";
+import { VIBE_OFFICIAL_PROVIDER_ID } from "@/config/vibeProviderPresets";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import {
   extractCodexBaseUrl,
@@ -101,6 +102,13 @@ export function isOfficialAccount(
   }
   // Copilot CLI：没有自带模型（provider 节点）的卡用 Copilot 自己的 GitHub 登录
   if (appId === "copilot") return isCopilotOfficialCard(provider);
+  // Mistral Vibe：官方卡（后端给的稳定 id `mistral`）没有 provider 节点，请求走 Vibe 自己的登录
+  if (appId === "vibe") {
+    return (
+      provider.category === "official" ||
+      provider.id === VIBE_OFFICIAL_PROVIDER_ID
+    );
+  }
   return (
     provider.category === "official" ||
     resolveCodexOfficialIdentity(appId, provider) !== null
@@ -136,7 +144,9 @@ export function supportsConnectivityCheck(
     appId === "dsh" ||
     appId === "kimi" ||
     appId === "workbuddy" ||
-    appId === "codebuddy"
+    appId === "codebuddy" ||
+    // Vibe 的地址在 `provider.api_base`，后端还没有这个应用的连通检测
+    appId === "vibe"
   )
     return false;
   return (

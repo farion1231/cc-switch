@@ -432,6 +432,7 @@
     }
   },
   "notifications": {
+    "vibeDefaultSet": "Varsayılan olarak ayarlandı",
     "providerAdded": "Sağlayıcı eklendi",
     "officialProviderExists": "Bu resmi sağlayıcı zaten mevcut; yeniden eklemenize gerek yok",
     "switchSuccess": "Geçiş başarılı!",
@@ -1130,6 +1131,7 @@
     "browsePlaceholderCodebuddy": "örn. /home/<kullanıcı-adınız>/.codebuddy",
     "browsePlaceholderZcode": "örn. /home/<kullanıcı-adınız>/.zcode",
     "browsePlaceholderQoder": "örn. /home/<kullanıcı-adınız>/.qoder",
+    "browsePlaceholderVibe": "örn. /home/<kullanıcı-adınız>/.vibe",
     "browseDirectory": "Dizine Göz Atın",
     "resetDefault": "Varsayılan dizine sıfırla (kaydettikten sonra etkili olur)",
     "checkForUpdates": "Güncellemeleri Kontrol Et",
@@ -1320,6 +1322,7 @@
     }
   },
   "apps": {
+    "vibe": "Mistral Vibe",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -2442,6 +2445,7 @@
     "universalDetail": "Claude Code, Codex, Gemini CLI ile eşitle edildi",
     "manageUniversal": "Mevcut evrensel sağlayıcıları yönetin ›",
     "loginWith": {
+      "vibe": "Vibe oturumu",
       "deepseek": "DeepSeek hesabıyla giriş yap",
       "workbuddy": "WorkBuddy hesabıyla giriş yap",
       "codebuddy": "CodeBuddy hesabıyla giriş yap",
@@ -4525,6 +4529,7 @@
       "mcode": "Resmi komut dosyasıyla yüklenir, npm'ye geri döner",
       "agy": "Resmî kurulum betiğiyle yüklenir",
       "omp": "Resmi komut dosyasıyla yüklenir",
+      "vibe": "uv ve Python 3.14 ile yüklenir",
       "copilot": "npm ile kurulur"
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
@@ -4712,6 +4717,7 @@
       "needsRoute": "Yönlendirme gerekiyor: {{reason}}; doğrudan bağlanamıyorum.",
       "defaultCannotRemove": "Varsayılan kaldırılamaz. Önce başka bir sağlayıcıyı varsayılan yapın.",
       "inUseCannotDelete": "Kullanılan sağlayıcı silinemez. Önce diğerine geçin.",
+      "officialBuiltin": "Yerleşik resmi kart silinemez.",
       "directDefaultCannotDelete": "Yönlendirmeden çıkıldığında bu sağlayıcıya dönülür; bu nedenle silinemez. Önce doğrudan bağlantı sayfasında başka bir sağlayıcı için \"Doğrudan bağlantıya dön ve kullan\" seçeneğini seçin.",
       "noFailover": "Resmi hesaplar yedek sağlayıcıya geçiş kuyruğuna katılamaz: İstemcinin kendi oturum açma bilgilerini kullanırlar ve diğer sağlayıcılarla dönüşümlü olarak çalışamazlar.",
       "noFailoverProtocol": "Yönlendirilen sağlayıcıdan farklı bir protokol kullandığı için kuyruğa eklenemez: bir Antigravity ağ geçidi yalnızca tek bir protokol kullanır.",
@@ -5872,6 +5878,42 @@
       "collectFirst": "Qoder henüz kaydedilmemiş {{name}} ile oturum açmış. Geçiş bu oturumun üzerine yazar; önce Yetkilendirme Merkezi'nde kaydedin.",
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
+    }
+  },
+  "vibe": {
+    "support": {
+      "manageAuth": "Oturum açmayı yönet",
+      "archive": "Günlüğü ve alt aracı bağlantılarını korumak için oturumu Vibe içinde yönetin veya arşivleyin.",
+      "authUnchecked": "Vibe’ın hangi Mistral kimlik bilgisini kullandığını kontrol edin.",
+      "authHint": "Oturum açma ve kimlik bilgileri Vibe tarafından yönetilir. Özel model seçiliyken de resmî sağlayıcı denetlenebilir. Abonelik ve bakiye doğrulanmaz.",
+      "source": "Kimlik bilgisi kaynağı",
+      "browserAvailable": "Tarayıcıdan oturum açılabilir.",
+      "browserUnavailable": "Tarayıcıdan oturum açılamıyor.",
+      "noCredential": "Etkin kimlik bilgisi bildirilmedi",
+      "checkAuth": "Durumu denetle",
+      "setup": "Vibe oturum açma ekranını aç",
+      "process_env": "İşlem ortamı",
+      "vibe_home_env_file": "Vibe .env dosyası",
+      "os_keyring": "Sistem anahtarlığı",
+      "cli_oidc": "Vibe tarayıcı oturumu (OIDC)"
+    },
+    "officialPreset": "Mistral Vibe Resmi Oturum",
+    "form": {
+      "providerKeyHint": "Vibe yapılandırmasındaki sağlayıcı adı. Eklendikten sonra değiştirilemez.",
+      "officialKeyHint": "Yerleşik sağlayıcı kimliği mistral, değiştirilemez.",
+      "officialHint": "Bu kart Vibe'ın kendi oturumunu kullanır: burada uç nokta ve anahtar gerekmez. Vibe içinde oturum açın.",
+      "apiKeyEnvVar": "Anahtar ortam değişkeni",
+      "apiKeyEnvVarHint": "Vibe'ın anahtarı okuduğu ortam değişkeni.",
+      "apiKeyEnvVarReserved": "MISTRAL_API_KEY Vibe'ın kendi oturumuna aittir. Başka bir ad kullanın.",
+      "apiKeyHint": "Anahtar Vibe’ın .env dosyasına kaydedilir. Yukarıdaki ortam değişkenini kullanmak için boş bırakın.",
+      "defaultModel": "Varsayılan model",
+      "defaultModelEmpty": "Varsayılan model yok",
+      "defaultModelHint": "Yukarıdaki modellerden birinin takma adı olmalı.",
+      "modelAlias": "Takma ad",
+      "modelsHint": "Model adı sağlayıcıya gönderilen ad, takma ad ise Vibe içinde kullanılan kısa addır.",
+      "officialDefaultModelHint": "Vibe içinde yerleşik bir model takma adı. İstekler yine Vibe'ın kendi oturumundan geçer.",
+      "removeModel": "{{model}} modelini kaldır",
+      "configJsonHint": "Diğer Vibe alanlarını kartın JSON içeriğinde düzenleyebilirsiniz."
     }
   }
 }

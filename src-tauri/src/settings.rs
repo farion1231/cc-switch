@@ -97,6 +97,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub vibe: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +123,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            vibe: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::Vibe => self.vibe,
         }
     }
 }
@@ -739,6 +743,9 @@ pub struct AppSettings {
     /// 覆盖 Qoder CLI（国内版）配置目录（可选）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_cn_config_dir: Option<String>,
+    /// 覆盖 Mistral Vibe 配置目录（相当于 `~/.vibe`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vibe_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -911,6 +918,7 @@ impl Default for AppSettings {
             zcode_config_dir: None,
             qoder_config_dir: None,
             qoder_cn_config_dir: None,
+            vibe_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -971,6 +979,7 @@ impl AppSettings {
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
             &mut self.qoder_cn_config_dir,
+            &mut self.vibe_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1454,6 +1463,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::Vibe => &settings.vibe_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1555,7 +1565,8 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => None,
+        | AppType::Qoder
+        | AppType::Vibe => None,
     }
 }
 
@@ -1584,7 +1595,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => {}
+        | AppType::Qoder
+        | AppType::Vibe => {}
     })
 }
 
@@ -1756,6 +1768,7 @@ mod tests {
             zcode_config_dir: Some("/custom/zcode".into()),
             qoder_config_dir: Some("/custom/qoder".into()),
             qoder_cn_config_dir: Some("/custom/qoder-cn".into()),
+            vibe_config_dir: Some("/custom/vibe".into()),
             current_provider_claude: Some("local-provider".into()),
             webdav_sync: Some(WebDavSyncSettings::default()),
             s3_sync: Some(S3SyncSettings::default()),
@@ -1792,6 +1805,7 @@ mod tests {
             (AppType::Codebuddy, "codebuddy"),
             (AppType::ZCode, "zcode"),
             (AppType::Qoder, "qoder"),
+            (AppType::Vibe, "vibe"),
         ] {
             poison();
             assert_eq!(

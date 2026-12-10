@@ -762,7 +762,9 @@ export function ProviderCard({
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
-              appId !== "codebuddy"
+              appId !== "codebuddy" &&
+              // Vibe 的官方卡用 Vibe 自己的登录，复制出来还是同一张卡
+              !(appId === "vibe" && isOfficial)
                 ? () => onDuplicate(provider)
                 : undefined
             }

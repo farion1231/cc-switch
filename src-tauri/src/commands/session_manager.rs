@@ -222,6 +222,11 @@ pub async fn launch_session_terminal(
     cwd: Option<String>,
     custom_config: Option<String>,
 ) -> Result<bool, String> {
+    if let Some(id) = command.strip_prefix("vibe --resume ") {
+        let id = uuid::Uuid::parse_str(id).map_err(|_| "Invalid Vibe session id")?;
+        crate::commands::terminal_launch::open_vibe_resume(id, cwd).await?;
+        return Ok(true);
+    }
     // Antigravity 第三方 Key 的会话：命令里只有私有目录、没有 Key，按「打开终端」的方式补上
     // 那张卡的 Key 再恢复。
     if let Some((provider, conversation)) =

@@ -1,3 +1,4 @@
+import { VibeAccountSection } from "./auth/VibeAccountSection";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
@@ -128,6 +129,11 @@ const AUTH_CARDS: readonly AuthCard[] = [
     target: "codebuddy_oauth",
     apps: ["codebuddy"],
     render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
+  },
+  {
+    target: "vibe_account",
+    apps: ["vibe"],
+    render: (helpSide) => <VibeAccountSection helpSide={helpSide} />,
   },
   {
     target: "qoder_oauth",

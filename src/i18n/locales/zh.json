@@ -432,6 +432,7 @@
     }
   },
   "notifications": {
+    "vibeDefaultSet": "已设为默认",
     "providerAdded": "供应商已添加",
     "officialProviderExists": "该官方供应商已存在，无需重复添加",
     "switchSuccess": "切换成功！",
@@ -1130,6 +1131,7 @@
     "browsePlaceholderCodebuddy": "例如：/home/<你的用户名>/.codebuddy",
     "browsePlaceholderZcode": "例如：/home/<你的用户名>/.zcode",
     "browsePlaceholderQoder": "例如：/home/<你的用户名>/.qoder",
+    "browsePlaceholderVibe": "例如：/home/<你的用户名>/.vibe",
     "browseDirectory": "浏览目录",
     "resetDefault": "恢复默认目录（需保存后生效）",
     "checkForUpdates": "检查更新",
@@ -1320,6 +1322,7 @@
     }
   },
   "apps": {
+    "vibe": "Mistral Vibe",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -2527,6 +2530,7 @@
     "universalDetail": "同步到 Claude Code、Codex、Gemini CLI",
     "manageUniversal": "管理已有的统一供应商 ›",
     "loginWith": {
+      "vibe": "Vibe 登录",
       "deepseek": "用 DeepSeek 账号登录",
       "workbuddy": "用 WorkBuddy 账号登录",
       "codebuddy": "用 CodeBuddy 账号登录",
@@ -4613,6 +4617,7 @@
       "mcode": "安装时运行官方安装脚本，失败时改用 npm",
       "agy": "安装时运行官方安装脚本",
       "copilot": "通过 npm 安装",
+      "vibe": "通过 uv 安装（Python 3.14）",
       "omp": "安装时运行官方安装脚本"
     }
   },
@@ -4797,6 +4802,7 @@
       "needsRoute": "需要路由：{{reason}}，不能直连。",
       "defaultCannotRemove": "默认那家不能移除，先把别家设为默认。",
       "inUseCannotDelete": "正在用的这家不能删除，先切到别家。",
+      "officialBuiltin": "内置的官方卡不能删除。",
       "directDefaultCannotDelete": "退出路由后会回到这家，所以不能删除。先在直连页对别家点「回到直连并使用」，再删除。",
       "noFailover": "官方账号不进故障转移队列：它用客户端自己的登录，不能和别家轮换。",
       "noFailoverProtocol": "和正在路由的那家协议不同，不能加入队列：Antigravity 一个网关只能用一种协议。",
@@ -5872,6 +5878,42 @@
       "collectFirst": "Qoder 现在登着还没收录的 {{name}}，切换会覆盖它的登录。请先在授权中心收录。",
       "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
       "statusLoading": "正在读取账号…"
+    }
+  },
+  "vibe": {
+    "support": {
+      "manageAuth": "管理官方登录",
+      "archive": "请在 Vibe 中管理或归档会话，以保留关联日志和子代理。",
+      "authUnchecked": "检查当前 Vibe 使用的 Mistral 官方凭据。",
+      "authHint": "Vibe 负责登录并保存凭据。即使选用了自定义模型，也可单独检查 Mistral 官方凭据。此检查不验证订阅有效性或余额。",
+      "source": "凭据来源",
+      "browserAvailable": "支持浏览器登录。",
+      "browserUnavailable": "当前不支持浏览器登录。",
+      "noCredential": "Vibe 未报告已启用的凭据",
+      "checkAuth": "检查状态",
+      "setup": "打开 Vibe 登录",
+      "process_env": "进程环境变量",
+      "vibe_home_env_file": "Vibe .env 文件",
+      "os_keyring": "系统钥匙串",
+      "cli_oidc": "Vibe 浏览器登录（OIDC）"
+    },
+    "officialPreset": "Mistral Vibe 官方登录",
+    "form": {
+      "providerKeyHint": "Vibe 配置里的供应商名字，添加后不能再改",
+      "officialKeyHint": "内置的供应商标识 mistral，不可修改",
+      "officialHint": "这张卡走 Vibe 自己的登录：这里不用填请求地址和 Key，在 Vibe 里登录即可",
+      "apiKeyEnvVar": "Key 环境变量",
+      "apiKeyEnvVarHint": "Vibe 从这个环境变量读取 Key",
+      "apiKeyEnvVarReserved": "MISTRAL_API_KEY 是 Vibe 自己登录用的变量，请换一个名字",
+      "apiKeyHint": "Key 写入 Vibe 的 .env 文件。留空时使用上方指定的环境变量。",
+      "defaultModel": "默认模型",
+      "defaultModelEmpty": "没有默认模型",
+      "defaultModelHint": "必须是上面某个模型的别名",
+      "modelAlias": "别名",
+      "modelsHint": "模型名是发给上游的名字，别名是 Vibe 里用的短名",
+      "officialDefaultModelHint": "Vibe 内置的模型别名；请求仍走 Vibe 自己的登录",
+      "removeModel": "删除模型 {{model}}",
+      "configJsonHint": "可在卡片的 JSON 中编辑 Vibe 的其他配置字段。"
     }
   }
 }

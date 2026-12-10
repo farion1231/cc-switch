@@ -432,6 +432,7 @@
     }
   },
   "notifications": {
+    "vibeDefaultSet": "기본값으로 설정했습니다",
     "providerAdded": "공급자가 추가됨",
     "officialProviderExists": "이 공식 공급자는 이미 존재합니다. 다시 추가할 필요가 없습니다",
     "switchSuccess": "전환 성공!",
@@ -1130,6 +1131,7 @@
     "browsePlaceholderCodebuddy": "예: /home/<사용자 이름>/.codebuddy",
     "browsePlaceholderZcode": "예: /home/<사용자 이름>/.zcode",
     "browsePlaceholderQoder": "예: /home/<사용자 이름>/.qoder",
+    "browsePlaceholderVibe": "예: /home/<사용자 이름>/.vibe",
     "browseDirectory": "디렉터리 찾아보기",
     "resetDefault": "기본 디렉터리로 재설정(저장 후 적용)",
     "checkForUpdates": "업데이트 확인",
@@ -1320,6 +1322,7 @@
     }
   },
   "apps": {
+    "vibe": "Mistral Vibe",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -2527,6 +2530,7 @@
     "universalDetail": "Claude Code, Codex, Gemini CLI에 동기화됨",
     "manageUniversal": "기존 범용 공급자 관리 ›",
     "loginWith": {
+      "vibe": "Vibe 로그인",
       "deepseek": "DeepSeek 계정으로 로그인",
       "workbuddy": "WorkBuddy 계정으로 로그인",
       "codebuddy": "CodeBuddy 계정으로 로그인",
@@ -4613,6 +4617,7 @@
       "mcode": "공식 스크립트로 설치하며, 실패하면 npm을 사용합니다",
       "agy": "공식 스크립트로 설치",
       "copilot": "npm으로 설치",
+      "vibe": "uv와 Python 3.14로 설치",
       "omp": "공식 스크립트로 설치"
     }
   },
@@ -4797,6 +4802,7 @@
       "needsRoute": "라우팅이 필요하여 직접 연결할 수 없습니다. 사유: {{reason}}",
       "defaultCannotRemove": "기본값은 제거할 수 없습니다. 먼저 다른 공급자를 기본값으로 설정하세요.",
       "inUseCannotDelete": "사용 중인 공급자는 삭제할 수 없습니다. 먼저 다른 것으로 전환하세요.",
+      "officialBuiltin": "내장된 공식 카드는 삭제할 수 없습니다.",
       "directDefaultCannotDelete": "라우팅을 종료하면 이 공급자로 돌아오므로 삭제할 수 없습니다. 먼저 직접 연결 페이지에서 다른 공급자의 ‘직접 연결로 돌아가서 사용’을 선택하세요.",
       "noFailover": "공식 계정은 장애 조치 대기열에 참여할 수 없습니다. 클라이언트 자체 로그인을 사용하고 다른 공급자와 순환할 수 없습니다.",
       "noFailoverProtocol": "라우팅 중인 공급자와 프로토콜이 달라 대기열에 추가할 수 없습니다. Antigravity 게이트웨이는 한 가지 프로토콜만 사용합니다.",
@@ -5872,6 +5878,42 @@
       "collectFirst": "현재 Qoder에 로그인한 {{name}} 계정의 로그인 정보가 아직 CC Switch에 저장되지 않았습니다. 계정을 전환하면 이 정보가 덮어써지므로 먼저 인증 센터에 저장하세요.",
       "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
       "statusLoading": "계정을 불러오는 중…"
+    }
+  },
+  "vibe": {
+    "support": {
+      "manageAuth": "로그인 관리",
+      "archive": "저널과 하위 에이전트 연결을 유지하려면 Vibe에서 세션을 관리하거나 보관하세요.",
+      "authUnchecked": "Vibe가 사용하는 Mistral 인증 정보를 확인하세요.",
+      "authHint": "로그인과 자격 증명 보관은 Vibe가 담당합니다. 사용자 지정 모델을 사용 중이어도 공식 공급자를 확인합니다. 구독이나 잔액은 검증하지 않습니다.",
+      "source": "자격 증명 출처",
+      "browserAvailable": "브라우저 로그인을 사용할 수 있습니다.",
+      "browserUnavailable": "브라우저 로그인을 사용할 수 없습니다.",
+      "noCredential": "활성 자격 증명이 보고되지 않음",
+      "checkAuth": "상태 확인",
+      "setup": "Vibe 로그인 열기",
+      "process_env": "프로세스 환경 변수",
+      "vibe_home_env_file": "Vibe .env 파일",
+      "os_keyring": "시스템 키링",
+      "cli_oidc": "Vibe 브라우저 로그인(OIDC)"
+    },
+    "officialPreset": "Mistral Vibe 공식 로그인",
+    "form": {
+      "providerKeyHint": "Vibe 설정의 공급자 이름입니다. 추가 후에는 변경할 수 없습니다.",
+      "officialKeyHint": "내장된 공급자 ID mistral이며 변경할 수 없습니다.",
+      "officialHint": "이 카드는 Vibe 자체 로그인을 사용합니다. 여기서는 엔드포인트와 키를 입력할 필요가 없으며 Vibe 안에서 로그인하세요.",
+      "apiKeyEnvVar": "키 환경 변수",
+      "apiKeyEnvVarHint": "Vibe가 키를 읽어 오는 환경 변수입니다.",
+      "apiKeyEnvVarReserved": "MISTRAL_API_KEY는 Vibe 자체 로그인에 쓰이는 변수입니다. 다른 이름을 사용하세요.",
+      "apiKeyHint": "키는 Vibe의 .env 파일에 저장됩니다. 비워 두면 위의 환경 변수를 사용합니다.",
+      "defaultModel": "기본 모델",
+      "defaultModelEmpty": "기본 모델 없음",
+      "defaultModelHint": "위 모델 중 하나의 별칭이어야 합니다.",
+      "modelAlias": "별칭",
+      "modelsHint": "모델 이름은 업스트림으로 보내는 이름이고, 별칭은 Vibe에서 쓰는 짧은 이름입니다.",
+      "officialDefaultModelHint": "Vibe에 내장된 모델 별칭입니다. 요청은 계속 Vibe 자체 로그인을 거칩니다.",
+      "removeModel": "{{model}} 모델 삭제",
+      "configJsonHint": "카드의 JSON에서 다른 Vibe 설정을 편집할 수 있습니다."
     }
   }
 }

@@ -5414,3 +5414,24 @@ fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
         SkillService::remove_path(&pyc_junction).unwrap();
     }
 }
+
+#[test]
+#[serial_test::serial]
+fn vibe_uninstall_and_resync_preserve_user_owned_namesake() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let source = SkillService::get_ssot_dir().unwrap();
+    let native = SkillService::get_app_skills_dir(&AppType::Vibe)
+        .unwrap()
+        .join("my-skill");
+    write_skill(&source.join("my-skill"), "managed elsewhere");
+    write_skill(&native, "local content");
+    let original = fs::read(native.join("SKILL.md")).unwrap();
+    let db = Arc::new(Database::memory().unwrap());
+    let mut skill = poisoned_skill("owner/repo:my-skill", "my-skill");
+    skill.apps = SkillApps::only(&AppType::Claude);
+    db.save_skill(&skill).unwrap();
+    SkillService::sync_to_app(&db, &AppType::Vibe).unwrap();
+    SkillService::uninstall(&db, &skill.id).unwrap();
+    assert_eq!(fs::read(native.join("SKILL.md")).unwrap(), original);
+}

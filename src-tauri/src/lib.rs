@@ -75,6 +75,7 @@ mod tray_compat;
 mod tray_panel;
 mod usage_events;
 mod usage_script;
+mod vibe_config;
 mod window_fit;
 mod workbuddy_config;
 mod zcode_config;
@@ -1942,6 +1943,10 @@ pub fn run() {
             // OpenCode specific
             commands::import_opencode_providers_from_live,
             commands::get_opencode_live_provider_ids,
+            // Mistral Vibe specific
+            commands::get_vibe_live_state,
+            commands::get_vibe_account_status,
+            commands::open_vibe_setup,
             commands::get_opencode_default_model,
             commands::set_opencode_default_model,
             // OpenClaw specific

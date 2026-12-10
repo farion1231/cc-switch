@@ -469,6 +469,7 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_pi_session' THEN 'Pi (Session)' \
          WHEN '_zcode_session' THEN 'ZCode (Session)' \
          WHEN '_omp_session' THEN 'Oh My Pi (Session)' \
+         WHEN '_vibe_session' THEN 'Mistral Vibe (Session)' \
          ELSE {log_alias}.provider_id END)"
     )
 }
@@ -2661,6 +2662,18 @@ fn find_direct_model_pricing_row(
         if let Some(stripped) = strip_model_date_suffix(&candidate) {
             queue.push_back(stripped);
         }
+        if let Some(stripped) = strip_zai_glm_prefix(&candidate) {
+            queue.push_back(stripped);
+        }
+        for normalized in normalize_hyphen_versions(&candidate) {
+            queue.push_back(normalized);
+        }
+        if let Some(stripped) = strip_model_mmdd_suffix(&candidate) {
+            queue.push_back(stripped);
+        }
+        if let Some(alias) = mistral_latest_alias(&candidate) {
+            queue.push_back(alias.to_string());
+        }
     }
 
     for candidate in &candidates {
@@ -3031,6 +3044,30 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         if let Some(stripped) = strip_claude_thinking_suffix(&candidate) {
             push_derived(&mut queue, stripped);
         }
+        if let Some(stripped) = strip_zai_glm_prefix(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id: stripped,
+                allow_prefix_match: false,
+            });
+        }
+        for normalized in normalize_hyphen_versions(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id: normalized,
+                allow_prefix_match: false,
+            });
+        }
+        if let Some(stripped) = strip_model_mmdd_suffix(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id: stripped,
+                allow_prefix_match: false,
+            });
+        }
+        if let Some(alias) = mistral_latest_alias(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id: alias.to_string(),
+                allow_prefix_match: false,
+            });
+        }
     }
 
     candidates
@@ -3257,6 +3294,100 @@ fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {
     }
     let base = model_id.strip_suffix("-thinking")?;
     (base.len() > "claude-".len()).then(|| base.to_string())
+}
+
+fn strip_zai_glm_prefix(model_id: &str) -> Option<String> {
+    model_id
+        .starts_with("zai-glm-")
+        .then(|| model_id["zai-".len()..].to_string())
+}
+
+/// Convert hyphen-separated version pairs used by Mistral/third-party catalogs
+/// (e.g. `deepseek-v4-1-flash-1017` -> `deepseek-v4.1-flash-1017`,
+/// `glm-5-3` -> `glm-5.3`, `mistral-medium-3-5` -> `mistral-medium-3.5`).
+fn normalize_hyphen_versions(model_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let replace_pair_at = |s: &str, prefix_len: usize| -> Option<(String, bool, bool)> {
+        let rest = s.get(prefix_len..)?;
+        let bytes = rest.as_bytes();
+        if bytes.len() < 3
+            || !bytes[0].is_ascii_digit()
+            || bytes[1] != b'-'
+            || !bytes[2].is_ascii_digit()
+        {
+            return None;
+        }
+        let has_tail = bytes.len() > 3;
+        if has_tail && bytes[3] != b'-' {
+            return None;
+        }
+        let mut dotted = String::with_capacity(s.len());
+        dotted.push_str(&s[..prefix_len]);
+        dotted.push(bytes[0] as char);
+        dotted.push('.');
+        dotted.push(bytes[2] as char);
+        dotted.push_str(&rest[3..]);
+        Some((dotted, bytes[2] == b'0', has_tail))
+    };
+
+    if model_id.starts_with("deepseek-v") {
+        if let Some((dotted, _, has_tail)) = replace_pair_at(model_id, "deepseek-v".len()) {
+            if has_tail {
+                out.push(dotted);
+            }
+        }
+    } else if model_id.starts_with("glm-") {
+        if let Some((dotted, _, _)) = replace_pair_at(model_id, "glm-".len()) {
+            out.push(dotted);
+        }
+    } else if let Some(after_mistral) = model_id.strip_prefix("mistral-") {
+        if let Some((tier, _)) = after_mistral.split_once('-') {
+            let prefix_len = "mistral-".len() + tier.len() + 1;
+            if let Some((dotted, is_zero_minor, has_tail)) = replace_pair_at(model_id, prefix_len) {
+                out.push(dotted);
+                if is_zero_minor && !has_tail {
+                    out.push(model_id[..model_id.len() - 2].to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Strip a 4-digit `-MMDD` release suffix (e.g. `deepseek-v4.1-flash-1017`)
+/// for known families. Leaves YYMM suffixes like `devstral-2-2512` untouched
+/// because the first two digits (> 12) fail the month check.
+fn strip_model_mmdd_suffix(model_id: &str) -> Option<String> {
+    const FAMILIES: &[&str] = &["deepseek-", "glm-", "qwen-", "mistral-"];
+    if !FAMILIES.iter().any(|prefix| model_id.starts_with(prefix)) {
+        return None;
+    }
+    let (base, suffix) = model_id.rsplit_once('-')?;
+    if !base.contains('-') || suffix.len() != 4 || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let month: u32 = suffix[..2].parse().ok()?;
+    let day: u32 = suffix[2..].parse().ok()?;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 29,
+        _ => return None,
+    };
+    (1..=max_day).contains(&day).then(|| base.to_string())
+}
+
+fn mistral_latest_alias(model_id: &str) -> Option<&'static str> {
+    match model_id {
+        "mistral-medium-latest" | "mistral-vibe-cli-latest" | "mistral-medium" => {
+            Some("mistral-medium-3.5")
+        }
+        "mistral-small-latest" => Some("mistral-small-4"),
+        "mistral-large-latest" => Some("mistral-large-3-2512"),
+        "devstral-latest" => Some("devstral-2-2512"),
+        "codestral-latest" => Some("codestral-2508"),
+        _ => None,
+    }
 }
 
 fn should_try_pricing_prefix_match(model_id: &str) -> bool {

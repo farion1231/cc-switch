@@ -32,6 +32,8 @@ macro_rules! app_flags {
             #[serde(default)]
             pub qoder: bool,
             #[serde(default)]
+            pub vibe: bool,
+            #[serde(default)]
             pub claude: bool,
             #[serde(default)]
             pub codex: bool,
@@ -51,7 +53,7 @@ macro_rules! app_flags {
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 17] = [
+            const ORDER: [AppType; 18] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -69,6 +71,7 @@ macro_rules! app_flags {
                 AppType::Omp,
                 AppType::ZCode,
                 AppType::Qoder,
+                AppType::Vibe,
             ];
 
             fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
@@ -90,6 +93,7 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
+                    AppType::Vibe => Some(&mut self.vibe),
                     AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
@@ -341,6 +345,8 @@ pub enum AppType {
     Codebuddy,
     ZCode,
     Qoder,
+    /// Mistral Vibe：累加式，供应商写在 `~/.vibe/config.toml`，登录走 Vibe 自己的。
+    Vibe,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -504,6 +510,15 @@ impl AppType {
                 route_mode: false,
                 stack: false,
             },
+            // Mistral Vibe：自定义供应商写在 config.toml 的 provider 表里，可以多家共存；
+            // 官方卡（id `mistral`）只改 defaultModel，登录仍在 Vibe 自己那边。
+            AppType::Vibe => AppSpec {
+                id: "vibe",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
         }
     }
 
@@ -534,11 +549,12 @@ impl AppType {
             AppType::Codebuddy => "CodeBuddy",
             AppType::ZCode => "ZCode",
             AppType::Qoder => "Qoder CLI",
+            AppType::Vibe => "Mistral Vibe",
         }
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -558,6 +574,7 @@ impl AppType {
         AppType::Codebuddy,
         AppType::ZCode,
         AppType::Qoder,
+        AppType::Vibe,
     ];
 
     pub fn all() -> impl Iterator<Item = AppType> {
@@ -624,10 +641,11 @@ impl FromStr for AppType {
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
+            "vibe" | "mistral-vibe" | "mistral_vibe" | "mistralvibe" => Ok(AppType::Vibe),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, vibe。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, vibe."),
             )),
         }
     }
@@ -988,7 +1006,8 @@ impl MultiAppConfig {
             | AppType::Omp
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => return Ok(false),
+            | AppType::Codebuddy
+            | AppType::Vibe => return Ok(false),
         };
 
         prompts.insert(id, prompt);
@@ -1042,7 +1061,8 @@ impl MultiAppConfig {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::WorkBuddy
-                | AppType::Codebuddy => continue, // Pi didn't exist in v3.6.x, skip
+                | AppType::Codebuddy
+                | AppType::Vibe => continue, // Pi didn't exist in v3.6.x, skip
             };
 
             for (id, entry) in old_servers {
@@ -1205,6 +1225,25 @@ mod tests {
         assert_eq!("ohmypi".parse::<AppType>().unwrap(), AppType::Omp);
         assert_eq!("OMP".parse::<AppType>().unwrap(), AppType::Omp);
         assert_eq!(AppType::Omp.as_str(), "omp");
+    }
+
+    #[test]
+    fn app_type_parses_vibe_aliases() {
+        assert_eq!("vibe".parse::<AppType>().unwrap(), AppType::Vibe);
+        assert_eq!("mistral-vibe".parse::<AppType>().unwrap(), AppType::Vibe);
+        assert_eq!("mistral_vibe".parse::<AppType>().unwrap(), AppType::Vibe);
+        assert_eq!("VIBE".parse::<AppType>().unwrap(), AppType::Vibe);
+        assert_eq!(AppType::Vibe.as_str(), "vibe");
+        // 累加式，没有代理 / 路由 / 聚合
+        let spec = AppType::Vibe.spec();
+        assert!(spec.additive);
+        assert!(!spec.local_proxy && !spec.route_mode && !spec.stack);
+        // 没有 MCP / Skill 列：不参与这两个功能的同步
+        assert!(!McpApps::default().is_enabled_for(&AppType::Vibe));
+        let mut apps = McpApps::default();
+        apps.set_enabled_for(&AppType::Vibe, true);
+        assert!(apps.is_enabled_for(&AppType::Vibe));
+        assert!(apps.enabled_apps().contains(&AppType::Vibe));
     }
 
     fn write_prompt_file(app: AppType, content: &str) {

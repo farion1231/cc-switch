@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { hermesKeys } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
+import { invalidateVibeProviderCaches } from "@/hooks/useVibe";
 import { appHas } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api/types";
 import { invalidatePiProviderCaches } from "./pi";
@@ -44,6 +45,8 @@ export async function refreshAdditiveLiveState(
     ]);
   } else if (app === "zcode") {
     await invalidateZcodeProviderCaches(queryClient);
+  } else if (app === "vibe") {
+    await invalidateVibeProviderCaches(queryClient);
   } else if (appHas(app, "additive")) {
     await queryClient.invalidateQueries({ queryKey: ["providers", app] });
   }

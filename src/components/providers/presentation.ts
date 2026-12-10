@@ -17,6 +17,10 @@ import {
   supportsOfficialProxyTakeover,
 } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
+import {
+  VIBE_OFFICIAL_DEFAULT_MODEL,
+  VIBE_OFFICIAL_PROVIDER_ID,
+} from "@/config/vibeProviderPresets";
 
 /**
  * 供应商卡片怎么画（v7）：当前那张的模式色、状态文字或按钮、徽标。由列表按应用和正在查看的
@@ -780,6 +784,8 @@ export interface AdditiveInput {
   piStateUnavailable?: boolean;
   /** Kimi：原生 default_model 别名所属的供应商。 */
   kimiCurrentId?: string | null;
+  /** Vibe：配置里的默认模型和它属于哪家（`get_vibe_live_state` 现读） */
+  vibeDefault?: { providerId: string | null; model: string } | null;
   /** WorkBuddy 官方登录卡：已收录账号、当前登录、是否在运行 */
   workbuddyOfficial?: WorkBuddyOfficialState;
   /** CodeBuddy：官方登录卡绑定账号的状态（授权中心收录的账号 + CodeBuddy 现在登着的号） */
@@ -1353,6 +1359,97 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           deleteDisabledReason:
             deleteProtectedReason ??
             (current ? t("providerCard.reason.inUseCannotDelete") : undefined),
+        },
+      });
+      continue;
+    }
+    if (app === "vibe") {
+      // Vibe：官方卡（后端给的 `mistral`）是 Vibe 自带的，永远在配置里，所以没有添加 / 移除；
+      // 自定义卡的身份就是配置里的 `provider.name`，「添加」把它写进 Vibe 的配置
+      // （`add_provider_to_live_config`），「移除」只拿掉这一段。默认那家现读
+      // `get_vibe_live_state`，「设为默认」走 `switch_provider`。
+      const isVibeOfficial =
+        p.category === "official" || p.id === VIBE_OFFICIAL_PROVIDER_ID;
+      const live = input.isInConfig(p);
+      // 配置里没有默认模型时，Vibe 用的是自己内置的默认：那还是官方卡
+      const current =
+        p.id ===
+        (input.vibeDefault?.providerId ??
+          (isVibeOfficial ? VIBE_OFFICIAL_PROVIDER_ID : null));
+      const selectedModel =
+        input.vibeDefault?.model ||
+        (isVibeOfficial ? VIBE_OFFICIAL_DEFAULT_MODEL : undefined);
+      const desiredModel = (
+        p.settingsConfig as { defaultModel?: string } | undefined
+      )?.defaultModel;
+      const canSetDefault =
+        !current || (Boolean(desiredModel) && desiredModel !== selectedModel);
+      if (isVibeOfficial) {
+        chips.push({
+          key: "official",
+          label: t("providerCard.chip.official"),
+          tone: "outline",
+        });
+      }
+      if (current && input.vibeDefault?.model) {
+        chips.push({
+          key: "defaultModel",
+          label: t("providerCard.chip.defaultModel", {
+            model: input.vibeDefault.model,
+          }),
+          tone: "outline",
+        });
+      }
+      const buttons: CardButton[] = [];
+      const menuItems: CardMenuItem[] = [];
+      if (isVibeOfficial) {
+        // 官方卡没有添加 / 移除，主操作位留给「设为默认」
+        if (canSetDefault) {
+          buttons.push({
+            key: "setDefault",
+            label: t("providerCard.action.setDefault"),
+            onClick: () => actions.setDefault(p),
+          });
+        }
+      } else if (!live) {
+        buttons.push({
+          key: "add",
+          label: t("providerCard.action.add"),
+          onClick: () => actions.add(p),
+        });
+      } else {
+        if (canSetDefault) {
+          menuItems.push({
+            key: "setDefault",
+            label: t("providerCard.action.setDefault"),
+            onSelect: () => actions.setDefault(p),
+          });
+        }
+        buttons.push({
+          key: "remove",
+          label: t("providerCard.action.remove"),
+          // 默认模型指着这家时拿掉会让 Vibe 没有默认模型，先在「更多」里换一家
+          disabledReason: current
+            ? t("providerCard.reason.defaultCannotRemove")
+            : undefined,
+          onClick: () => actions.remove(p),
+        });
+      }
+      (live ? added : available).push({
+        provider: p,
+        presentation: {
+          tone: current ? "direct" : undefined,
+          status: current
+            ? { label: t("providerCard.status.default"), dot: "direct" }
+            : undefined,
+          chips,
+          buttons,
+          menuItems: menuItems.length ? menuItems : undefined,
+          deleteDisabledReason: isVibeOfficial
+            ? t("providerCard.reason.officialBuiltin")
+            : current
+              ? t("providerCard.reason.inUseCannotDelete")
+              : undefined,
         },
       });
       continue;

@@ -1963,6 +1963,12 @@ fn added_provider_ids(
             }
             Ok(ids)
         }),
+        AppType::Vibe => crate::vibe_config::read_live_state().map(|state| {
+            rows.keys()
+                .filter(|id| state.contains(id))
+                .cloned()
+                .collect()
+        }),
         AppType::OpenClaw => crate::openclaw_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         AppType::Hermes => crate::hermes_config::get_providers()
@@ -4038,7 +4044,7 @@ fn add_provider_from_tray(
     if !addable {
         return Ok(ClickOutcome::Unchanged);
     }
-    if matches!(app_type, AppType::Kimi | AppType::Copilot) {
+    if matches!(app_type, AppType::Kimi | AppType::Copilot | AppType::Vibe) {
         crate::services::ProviderService::add_to_live_config(state, app_type.clone(), provider_id)?;
     } else {
         crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;

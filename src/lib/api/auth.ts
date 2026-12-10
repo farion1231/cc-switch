@@ -23,7 +23,8 @@ export type AuthCenterTarget =
   | ManagedAuthProvider
   | "kimi_oauth"
   | "dsh_account"
-  | "qoder_oauth";
+  | "qoder_oauth"
+  | "vibe_account";
 
 export const CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR =
   "codex_oauth_duplicate_account";

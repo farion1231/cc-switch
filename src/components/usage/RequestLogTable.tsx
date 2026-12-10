@@ -118,6 +118,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   opencode: "OpenCode",
   openclaw: "OpenClaw",
   hermes: "Hermes",
+  vibe: "Mistral Vibe",
   pi: "Pi",
   mcode: "MiniMax",
   kimi: "Kimi",

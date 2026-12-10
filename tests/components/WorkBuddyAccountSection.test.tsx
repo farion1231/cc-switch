@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import i18n from "i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 
@@ -189,6 +190,9 @@ describe("WorkBuddyAccountSection", () => {
       undefined,
       undefined,
       { queryKeyScope: "cn" },
+    );
+    expect(screen.getByText(/可在「应用」页切换版本/)).toHaveTextContent(
+      i18n.t("workbuddy.chinaEdition"),
     );
     const current = screen.getByText("u-1").parentElement!;
     expect(within(current).getByText("WorkBuddy 在用")).toBeInTheDocument();
@@ -494,6 +498,9 @@ describe("WorkBuddyAccountSection", () => {
     expect(
       screen.getByRole("region", { name: "WorkBuddy AI" }),
     ).toBeInTheDocument();
+    expect(screen.getByText(/可在「应用」页切换版本/)).toHaveTextContent(
+      i18n.t("workbuddy.globalEdition"),
+    );
     expect(
       await screen.findByText(
         "WorkBuddy AI 当前登着 Carol AI，还没收录到这里。",

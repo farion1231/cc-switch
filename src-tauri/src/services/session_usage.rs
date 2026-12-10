@@ -36,6 +36,9 @@ pub struct SessionSyncResult {
     pub suspected_duplicates: u32,
     pub deferred_files: u32,
     pub errors: Vec<String>,
+    /// An existing log or rollup changed without inserting a new request.
+    #[serde(skip)]
+    pub(crate) revised_usage: bool,
 }
 
 impl SessionSyncResult {
@@ -47,6 +50,7 @@ impl SessionSyncResult {
             .suspected_duplicates
             .saturating_add(other.suspected_duplicates);
         self.deferred_files = self.deferred_files.saturating_add(other.deferred_files);
+        self.revised_usage |= other.revised_usage;
         self.errors.extend(other.errors);
     }
 }
@@ -211,6 +215,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 "DeepSeek Harness",
                 crate::services::session_usage_dsh::sync_dsh_usage,
             ),
+            (
+                "Mistral Vibe",
+                crate::services::session_usage_vibe::sync_vibe_usage,
+            ),
         ],
     );
     notify_sync_result(&result);
@@ -259,7 +267,7 @@ fn run_sync_steps(db: &Database, steps: &[SyncStep]) -> SessionSyncResult {
 }
 
 pub(crate) fn notify_sync_result(result: &SessionSyncResult) {
-    if result.imported > 0 {
+    if result.imported > 0 || result.revised_usage {
         crate::usage_events::notify_log_recorded();
     }
 }
@@ -525,24 +533,10 @@ pub(crate) fn sync_claude_session_logs(
 ) -> Result<SessionSyncResult, AppError> {
     let projects_dir = get_claude_config_dir().join("projects");
     if !projects_dir.exists() {
-        return Ok(SessionSyncResult {
-            imported: 0,
-            skipped: 0,
-            files_scanned: 0,
-            suspected_duplicates: 0,
-            deferred_files: 0,
-            errors: vec![],
-        });
+        return Ok(SessionSyncResult::default());
     }
 
-    let mut result = SessionSyncResult {
-        imported: 0,
-        skipped: 0,
-        files_scanned: 0,
-        suspected_duplicates: 0,
-        deferred_files: 0,
-        errors: vec![],
-    };
+    let mut result = SessionSyncResult::default();
 
     // 收集所有 .jsonl 文件
     let jsonl_files = collect_jsonl_files(&projects_dir);
@@ -701,7 +695,7 @@ fn claude_tail_fingerprint(tail: &[u8]) -> i64 {
 
 /// 读取 `end` 之前最多 [`TAIL_FINGERPRINT_BYTES`] 字节；返回后文件位置
 /// 恰好停在 `end`，增量路径可直接从这里继续读。
-fn read_tail_before(file: &mut fs::File, end: i64) -> Result<Vec<u8>, AppError> {
+pub(super) fn read_tail_before(file: &mut fs::File, end: i64) -> Result<Vec<u8>, AppError> {
     let len = end.clamp(0, TAIL_FINGERPRINT_BYTES);
     let mut tail = vec![0u8; len as usize];
     file.seek(SeekFrom::Start((end - len) as u64))

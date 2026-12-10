@@ -109,7 +109,8 @@ impl Database {
             enabled_pi BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
-            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_vibe BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -147,6 +148,7 @@ impl Database {
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_vibe BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
@@ -795,6 +797,17 @@ impl Database {
                     }
                 }
                 version = Self::get_user_version(conn)?;
+            }
+            // Existing current-version backups predate Vibe. Keep their flags disabled on import.
+            for table in ["mcp_servers", "skills"] {
+                if Self::table_exists(conn, table)? {
+                    Self::add_column_if_missing(
+                        conn,
+                        table,
+                        "enabled_vibe",
+                        "BOOLEAN NOT NULL DEFAULT 0",
+                    )?;
+                }
             }
             Ok(())
         })();
@@ -4662,6 +4675,29 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn vibe_flags_upgrade_an_existing_current_version_snapshot_idempotently() -> Result<(), AppError>
+    {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            conn.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN enabled_vibe"))?;
+        }
+        conn.execute_batch("INSERT INTO mcp_servers (id,name,server_config,enabled_qoder) VALUES ('m','m','{}',1); INSERT INTO skills (id,name,directory,enabled_qoder) VALUES ('s','s','s',1)")?;
+        Database::set_user_version(&conn, SCHEMA_VERSION)?;
+        for _ in 0..2 {
+            Database::apply_schema_migrations_on_conn(&conn)?;
+        }
+        for table in ["mcp_servers", "skills"] {
+            let flags: (bool, bool) = conn.query_row(
+                &format!("SELECT enabled_qoder,enabled_vibe FROM {table}"),
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(flags, (true, false));
+        }
+        Ok(())
+    }
     /// v30 库（还没有 Qoder）升级后两张表都有 `enabled_qoder`，已有行默认 0；全新库同样有这一列。
     #[test]
     fn qoder_migration_adds_enabled_qoder_to_v30_and_fresh_databases() -> Result<(), AppError> {

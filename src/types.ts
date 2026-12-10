@@ -542,6 +542,7 @@ export interface Settings {
   openclawConfigDir?: string;
   // 覆盖 Hermes 配置目录（可选）
   hermesConfigDir?: string;
+  vibeConfigDir?: string;
   // 覆盖 Pi agent 配置目录（可选）
   piConfigDir?: string;
   // 覆盖 MiniMax Code 数据目录（可选）
@@ -911,6 +912,7 @@ export interface McpApps {
   omp?: boolean;
   zcode?: boolean;
   qoder?: boolean;
+  vibe?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）

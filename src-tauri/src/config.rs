@@ -556,6 +556,37 @@ pub(crate) fn load_json_or_set_aside<T: serde::de::DeserializeOwned + Default>(
     T::default()
 }
 
+/// Retry only a single filesystem operation, never its database callback.
+pub(crate) fn retry_windows_file_lock<T>(
+    mut op: impl FnMut() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    #[cfg(windows)]
+    for delay in [10, 20, 40, 80] {
+        match op() {
+            Err(AppError::Io { source, .. } | AppError::IoContext { source, .. })
+                if matches!(source.raw_os_error(), Some(32 | 33)) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    op()
+}
+
+pub(crate) fn read_optional_bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    retry_windows_file_lock(|| read_optional_bytes_once(path))
+}
+
+/// Use inside a read/compare/write operation that already retries sharing violations.
+pub(crate) fn read_optional_bytes_once(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(AppError::io(path, error)),
+    }
+}
+
 /// 原子写入：写入临时文件后 rename 替换，避免半写状态
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
     atomic_write_with_unix_mode(path, data, None)

@@ -49,6 +49,7 @@ export const TOOL_NAMES = [
   "opencode",
   "openclaw",
   "hermes",
+  "vibe",
   "pi",
   "mcode",
   "kimi",
@@ -186,6 +187,8 @@ ${posixScriptInstallCommand("https://opencode.ai/install")} || ${OPENCODE_NPM_IN
 npm i -g openclaw@latest
 # Hermes
 ${posixScriptInstallCommand("https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh")}
+# Mistral Vibe
+uv tool install --python 3.14 mistral-vibe
 # Pi
 npm i -g @earendil-works/pi-coding-agent@latest
 # MiniMax Code
@@ -217,6 +220,8 @@ ${OPENCODE_NPM_INSTALL_COMMAND}
 npm i -g openclaw@latest
 # Hermes
 ${HERMES_WINDOWS_INSTALL_COMMAND}
+# Mistral Vibe
+uv tool install --python 3.14 mistral-vibe
 # Pi
 npm i -g @earendil-works/pi-coding-agent@latest
 # MiniMax Code
@@ -266,6 +271,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   opencode: "OpenCode",
   openclaw: "OpenClaw",
   hermes: "Hermes",
+  vibe: "Mistral Vibe",
   pi: "Pi",
   mcode: "MiniMax Code",
   kimi: "Kimi Code",
@@ -292,6 +298,7 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   opencode: "opencode",
   openclaw: "openclaw",
   hermes: "hermes",
+  vibe: "vibe",
   pi: "pi",
   mcode: "mcode",
   kimi: "kimi",

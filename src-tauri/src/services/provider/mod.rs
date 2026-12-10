@@ -29,6 +29,7 @@ mod opencode_tests;
 mod pi;
 pub(crate) mod qoder;
 mod usage;
+mod vibe;
 
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -6046,6 +6047,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::list(state);
         }
+        if app_type == AppType::Vibe {
+            return vibe::list(state);
+        }
         if app_type == AppType::Copilot {
             return Self::list_copilot(state);
         }
@@ -6204,6 +6208,10 @@ impl ProviderService {
         if app_type == AppType::Kimi {
             return crate::kimi_config::current_provider();
         }
+        // Accumulative apps keep their default provider in the client config.
+        if app_type == AppType::Vibe {
+            return vibe::current();
+        }
         if app_type == AppType::Copilot {
             // 读不了 Copilot 的设置或供应商文件时不影响列表显示，只是没有「默认」。
             return Ok(
@@ -6360,6 +6368,9 @@ impl ProviderService {
         }
         if app_type == AppType::Qoder {
             return qoder::add(state, provider, add_to_live);
+        }
+        if app_type == AppType::Vibe {
+            return vibe::add(state, provider, add_to_live);
         }
         // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
         let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
@@ -7000,6 +7011,10 @@ impl ProviderService {
             return qoder::update(state, original_id, provider);
         }
 
+        if app_type == AppType::Vibe {
+            return vibe::update(state, original_id, provider);
+        }
+
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
         // 读旧行、判断谁是当前供应商、存行、写 live 都在切换锁里：进入代理和切换都等这次
@@ -7448,6 +7463,9 @@ impl ProviderService {
         if app_type == AppType::Qoder {
             return qoder::delete(state, id);
         }
+        if app_type == AppType::Vibe {
+            return vibe::delete(state, id);
+        }
 
         // Additive mode apps - no current provider concept
         if app_type.spec().additive {
@@ -7576,6 +7594,9 @@ impl ProviderService {
         if app_type == AppType::Qoder {
             return qoder::add_to_live(state, id);
         }
+        if app_type == AppType::Vibe {
+            return vibe::add_to_live(state, id);
+        }
         if app_type != AppType::Kimi {
             return Err(AppError::InvalidInput(format!(
                 "{} adds providers through switch",
@@ -7674,6 +7695,9 @@ impl ProviderService {
         }
         if app_type == AppType::Qoder {
             return qoder::remove(state, id);
+        }
+        if app_type == AppType::Vibe {
+            return vibe::remove(state, id);
         }
 
         if app_type == AppType::WorkBuddy {
@@ -7826,6 +7850,10 @@ impl ProviderService {
         }
         if app_type == AppType::Qoder {
             return qoder::switch(state, id);
+        }
+        // Vibe "switch" sets the default model; the other providers keep their nodes.
+        if app_type == AppType::Vibe {
+            return vibe::enable(state, id);
         }
 
         // Check if provider exists. 别的行读不出来不拦这次切换（它们在下面只用来找上一家；
@@ -8330,6 +8358,7 @@ impl ProviderService {
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
             AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::Vibe => Ok(String::new()),
         }
     }
 
@@ -8357,6 +8386,7 @@ impl ProviderService {
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
             AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::Vibe => Ok(String::new()),
         }
     }
 
@@ -8892,6 +8922,11 @@ impl ProviderService {
         read_live_settings(app_type)
     }
 
+    /// Mistral Vibe 的 live 状态（`{providerIds, activeModel, activeProviderId}`，现读配置）。
+    pub fn vibe_live_state() -> Result<Value, AppError> {
+        vibe::live_state()
+    }
+
     /// Get custom endpoints list (re-export)
     pub fn get_custom_endpoints(
         state: &AppState,
@@ -9171,6 +9206,11 @@ impl ProviderService {
             AppType::Qoder if qoder::is_official(provider) => {}
             AppType::Qoder => {
                 crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
+            }
+            // Vibe: the official card has no provider block (the login lives in Vibe);
+            // custom providers need a provider block plus at least one model.
+            AppType::Vibe => {
+                crate::vibe_config::validate(&provider.id, &provider.settings_config)?;
             }
         }
 

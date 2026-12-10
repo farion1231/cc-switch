@@ -50,12 +50,8 @@ pub(crate) fn sync_gemini_usage(
     let files = collect_gemini_session_files(&gemini_dir);
 
     let mut result = SessionSyncResult {
-        imported: 0,
-        skipped: 0,
         files_scanned: files.len() as u32,
-        suspected_duplicates: 0,
-        deferred_files: 0,
-        errors: vec![],
+        ..Default::default()
     };
 
     if files.is_empty() {

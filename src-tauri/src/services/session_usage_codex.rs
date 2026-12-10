@@ -1069,12 +1069,8 @@ pub(crate) fn sync_codex_usage_with_cursors(
     let mut pass = CodexSyncPass::from_cursors(std::borrow::Cow::Borrowed(cursors));
 
     let mut result = SessionSyncResult {
-        imported: 0,
-        skipped: 0,
         files_scanned: files.len() as u32,
-        suspected_duplicates: 0,
-        deferred_files: 0,
-        errors: vec![],
+        ..Default::default()
     };
 
     for file_path in &files {

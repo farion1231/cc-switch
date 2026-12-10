@@ -45,6 +45,10 @@ function tags(value: string): string {
 const reference = flattenStrings(en);
 
 describe("locale parity", () => {
+  it("resolves the Vibe app name used in provider section hints", () => {
+    expect(reference.get("apps.vibe")).toBe("Mistral Vibe");
+  });
+
   it.each(locales)("defines every English key in %s", (_name, tree) => {
     const translations = flattenStrings(tree);
     expect(

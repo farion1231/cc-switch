@@ -407,6 +407,15 @@ fn tool_action_shell_command_for_shell(
     action: ToolLifecycleAction,
     shell: LifecycleCommandShell,
 ) -> Option<String> {
+    if tool == "vibe" {
+        return Some(
+            match action {
+                ToolLifecycleAction::Install => "uv tool install --python 3.14 mistral-vibe",
+                ToolLifecycleAction::Update => "uv tool upgrade mistral-vibe",
+            }
+            .to_owned(),
+        );
+    }
     if matches!(tool, "kimi" | "omp") {
         let install = match shell {
             LifecycleCommandShell::Posix if tool == "kimi" => KIMI_INSTALL_UNIX.to_string(),
@@ -1573,7 +1582,67 @@ pub(super) enum UpdateCommand {
     Unmanaged,
 }
 
+// uv's receipt identifies the launcher it owns, including a Windows copy outside
+// the tool environment. A bare "vibe.exe" may also be the unrelated Electron app.
+fn vibe_uv_tool_root() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("UV_TOOL_DIR").filter(|v| !v.is_empty()) {
+        return Some(path.into());
+    }
+    #[cfg(windows)]
+    let data = dirs::data_dir()?;
+    #[cfg(not(windows))]
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".local/share")))?;
+    Some(data.join("uv").join("tools"))
+}
+
+fn vibe_uv_owns(root: &std::path::Path, selected: &std::path::Path) -> bool {
+    let Ok(selected) = selected.canonicalize() else {
+        return false;
+    };
+    let receipt = root.join("mistral-vibe/uv-receipt.toml");
+    if !std::fs::metadata(&receipt).is_ok_and(|m| m.len() <= 1024 * 1024) {
+        return false;
+    }
+    let Some(doc) = std::fs::read_to_string(receipt)
+        .ok()
+        .and_then(|s| s.parse::<toml::Table>().ok())
+    else {
+        return false;
+    };
+    doc.get("tool")
+        .and_then(|t| t.get("entrypoints"))
+        .and_then(|v| v.as_array())
+        .is_some_and(|entries| {
+            entries.iter().any(|e| {
+                e.get("name").and_then(|v| v.as_str()) == Some("vibe")
+                    && e.get("from")
+                        .and_then(|v| v.as_str())
+                        .is_none_or(|v| v == "mistral-vibe")
+                    && e.get("install-path")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|p| {
+                            let path = std::path::Path::new(p);
+                            path.is_absolute() && path.canonicalize().is_ok_and(|v| v == selected)
+                        })
+            })
+        })
+}
+
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
+    if tool == "vibe" {
+        return match default_install(installs) {
+            Some(inst)
+                if vibe_uv_tool_root()
+                    .is_some_and(|root| vibe_uv_owns(&root, std::path::Path::new(&inst.path))) =>
+            {
+                UpdateCommand::Anchored(static_fallback_command(tool))
+            }
+            _ => UpdateCommand::Unmanaged,
+        };
+    }
     // OpenCode Desktop 自己更新它带的命令行；npm 升级只会另装一份。
     if tool == "opencode" && default_install(installs).is_some_and(|inst| inst.source == "desktop")
     {
@@ -2401,5 +2470,31 @@ mod tests {
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
         }
+    }
+}
+
+#[cfg(test)]
+mod vibe_update_tests {
+    use super::*;
+    #[test]
+    fn vibe_uv_receipt_must_identify_selected_launcher() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let bin = root.join("vibe.exe");
+        let other = root.join("desktop.exe");
+        std::fs::write(&bin, []).unwrap();
+        std::fs::write(&other, []).unwrap();
+        std::fs::create_dir(root.join("mistral-vibe")).unwrap();
+        let receipt = root.join("mistral-vibe/uv-receipt.toml");
+        std::fs::write(
+            &receipt,
+            format!(
+                "[tool]\nentrypoints=[{{name='vibe',from='mistral-vibe',install-path='{}'}}]",
+                bin.display()
+            ),
+        )
+        .unwrap();
+        assert!(vibe_uv_owns(root, &bin));
+        assert!(!vibe_uv_owns(root, &other));
     }
 }
