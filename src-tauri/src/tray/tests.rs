@@ -874,6 +874,13 @@ fn expired_plan_and_failed_queries() {
         quota_note(&zh(), &view, now()).as_deref(),
         Some("额度查询失败：令牌待刷新")
     );
+    // Gemini CLI 对个人账号停服：写停服原因，不当成登录过期。
+    let view =
+        format_subscription_quota(&zh(), &SubscriptionQuota::gemini_cli_discontinued()).unwrap();
+    assert_eq!(
+        quota_note(&zh(), &view, now()).as_deref(),
+        Some("额度查询失败：Gemini CLI 已停止支持个人账号")
+    );
     // 没有凭据时不说话。
     let missing =
         SubscriptionQuota::error("claude", CredentialStatus::NotFound, "missing".to_string());

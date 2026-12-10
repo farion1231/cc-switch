@@ -322,6 +322,7 @@
         "model": "Model",
         "oauthTitle": "OAuth Kimlik Doğrulama Modu",
         "oauthHint": "Google’ın resmî hizmeti kişisel OAuth kimlik doğrulaması kullanır; API anahtarı girmeniz gerekmez. İlk kullanımda oturum açmanız için tarayıcı otomatik açılır.",
+        "oauthHintGeminiCli": "18 Haziran 2026 itibarıyla Google, kişisel hesaplara (ücretsiz, Google AI Pro, Google AI Ultra) Gemini CLI hizmeti vermiyor. Bu kart yalnızca Gemini Code Assist Standard veya Enterprise için OAuth girişiyle çalışır. Kişisel hesapla Antigravity kullanın ya da başka bir ön ayar seçip API anahtarı girin.",
         "apiKeyPlaceholder": "Gemini API Anahtarını girin"
       },
       "managedAccount": {
@@ -4787,7 +4788,8 @@
     "failed": "Kota bilgisi alınamıyor",
     "reason": {
       "loginExpired": "Oturum açma süresi doldu",
-      "tokenRefreshPending": "Token yenilenmesi bekleniyor"
+      "tokenRefreshPending": "Token yenilenmesi bekleniyor",
+      "geminiCliDiscontinued": "Google artık kişisel hesaplara Gemini CLI hizmeti vermiyor. Bunun yerine Antigravity veya bir API anahtarı kullanın"
     },
     "updatedAt": "{{time}} tarihinde güncellendi",
     "clickToRefresh": "Tekrar kontrol etmek için tıklayın",

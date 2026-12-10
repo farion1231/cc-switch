@@ -322,6 +322,7 @@
         "model": "Modell",
         "oauthTitle": "OAuth-Authentifizierungsmodus",
         "oauthHint": "Google Official verwendet die persönliche OAuth-Authentifizierung; ein API-Schlüssel ist nicht nötig. Beim ersten Gebrauch öffnet sich automatisch der Browser zur Anmeldung.",
+        "oauthHintGeminiCli": "Seit dem 18. Juni 2026 bietet Google Gemini CLI für private Konten (kostenlos, Google AI Pro, Google AI Ultra) nicht mehr an. Diese Karte funktioniert nur mit der OAuth-Anmeldung für Gemini Code Assist Standard oder Enterprise. Mit einem privaten Konto nutze Antigravity oder wähle eine andere Vorlage und gib einen API-Schlüssel ein.",
         "apiKeyPlaceholder": "Gemini-API-Schlüssel eingeben"
       },
       "managedAccount": {
@@ -4858,7 +4859,8 @@
     "failed": "Kontingent unbekannt",
     "reason": {
       "loginExpired": "Anmeldung abgelaufen",
-      "tokenRefreshPending": "Token-Aktualisierung steht aus"
+      "tokenRefreshPending": "Token-Aktualisierung steht aus",
+      "geminiCliDiscontinued": "Google bietet Gemini CLI für private Konten nicht mehr an. Nutze stattdessen Antigravity oder einen API-Schlüssel"
     },
     "updatedAt": "Aktualisiert {{time}}",
     "clickToRefresh": "Klicken, um erneut abzufragen",

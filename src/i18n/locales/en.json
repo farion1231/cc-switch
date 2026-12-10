@@ -322,6 +322,7 @@
         "model": "Model",
         "oauthTitle": "OAuth Authentication Mode",
         "oauthHint": "Google official uses OAuth personal authentication, no need to fill in API Key. The browser will automatically open for login on first use.",
+        "oauthHintGeminiCli": "Since June 18, 2026, Google no longer serves Gemini CLI to personal accounts (free, Google AI Pro, Google AI Ultra). This card only works with OAuth sign-in for Gemini Code Assist Standard or Enterprise. With a personal account, use Antigravity, or pick another preset and enter an API key.",
         "apiKeyPlaceholder": "Enter Gemini API Key"
       },
       "managedAccount": {
@@ -4858,7 +4859,8 @@
     "failed": "Quota unavailable",
     "reason": {
       "loginExpired": "Sign-in expired",
-      "tokenRefreshPending": "Token refresh pending"
+      "tokenRefreshPending": "Token refresh pending",
+      "geminiCliDiscontinued": "Google no longer serves Gemini CLI to personal accounts. Use Antigravity or an API key instead"
     },
     "updatedAt": "Updated {{time}}",
     "clickToRefresh": "Click to check again",

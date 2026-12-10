@@ -3,7 +3,11 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
 import { useSubscriptionQuota } from "@/lib/query/subscription";
-import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
+import {
+  GEMINI_CLI_DISCONTINUED,
+  type QuotaTier,
+  type SubscriptionQuota,
+} from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { quotaLinePace } from "@/components/quota/quotaPace";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
@@ -289,11 +293,14 @@ export function quotaRows(
   ];
 }
 
-/** 额度查询失败的原因：登录过期 / 令牌待刷新写固定文案，其余写后端给的错误 */
+/** 额度查询失败的原因：Gemini CLI 停服 / 登录过期 / 令牌待刷新写固定文案，其余写后端给的错误 */
 export function quotaFailureReason(
   t: TFunction,
   quota: SubscriptionQuota,
 ): string {
+  if (quota.credentialMessage === GEMINI_CLI_DISCONTINUED) {
+    return t("quota.reason.geminiCliDiscontinued");
+  }
   if (quota.credentialStatus === "expired") {
     return t("quota.reason.loginExpired");
   }

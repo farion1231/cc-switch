@@ -322,6 +322,7 @@
         "model": "モデル",
         "oauthTitle": "OAuth 認証モード",
         "oauthHint": "Google 公式は OAuth 個人認証を使用するため API Key は不要です。初回利用時にブラウザが開きます。",
+        "oauthHintGeminiCli": "2026 年 6 月 18 日から、Google は個人アカウント（無料、Google AI Pro、Google AI Ultra）向けの Gemini CLI の提供を終了しました。このカードは Gemini Code Assist Standard / Enterprise の OAuth ログインでのみ使えます。個人アカウントでは Antigravity を使うか、別のプリセットを選んで API キーを入力してください。",
         "apiKeyPlaceholder": "Gemini API Key を入力"
       },
       "managedAccount": {
@@ -4858,7 +4859,8 @@
     "failed": "残量を取得できません",
     "reason": {
       "loginExpired": "ログインの期限切れ",
-      "tokenRefreshPending": "トークンの更新待ち"
+      "tokenRefreshPending": "トークンの更新待ち",
+      "geminiCliDiscontinued": "Google は個人アカウント向けの Gemini CLI の提供を終了しました。Antigravity か API キーをご利用ください"
     },
     "updatedAt": "{{time}}に更新",
     "clickToRefresh": "クリックで再取得",

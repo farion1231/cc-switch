@@ -149,6 +149,8 @@ pub struct TrayTexts {
     pub quota_failed: &'static str,
     pub quota_failed_login_expired: &'static str,
     pub quota_failed_token_refresh_pending: &'static str,
+    /// Gemini CLI 对个人账号停服（重新登录也没用），见 `GEMINI_CLI_DISCONTINUED`
+    pub quota_failed_gemini_cli_discontinued: &'static str,
     pub reset_on_date: &'static str,
     pub reset_at_time: &'static str,
     /// chrono 格式串：重置日期
@@ -273,6 +275,7 @@ impl TrayTexts {
                 quota_failed: "Quota unavailable",
                 quota_failed_login_expired: "Quota unavailable: sign-in expired",
                 quota_failed_token_refresh_pending: "Quota unavailable: token refresh pending",
+                quota_failed_gemini_cli_discontinued: "Quota unavailable: Gemini CLI no longer serves personal accounts",
                 reset_on_date: "{label} quota resets {when}",
                 reset_at_time: "{label} quota resets at {when}",
                 date_format: "%b %-d",
@@ -341,6 +344,7 @@ impl TrayTexts {
                 quota_failed: "할당량 조회 실패",
                 quota_failed_login_expired: "할당량 조회 실패: 로그인 만료",
                 quota_failed_token_refresh_pending: "할당량 조회 실패: 토큰 갱신 대기 중",
+                quota_failed_gemini_cli_discontinued: "할당량 조회 실패: Gemini CLI는 더 이상 개인 계정을 지원하지 않음",
                 reset_on_date: "{when}에 {label} 할당량 초기화",
                 reset_at_time: "{when}에 {label} 할당량 초기화",
                 date_format: "%-m월 %-d일",
@@ -411,6 +415,7 @@ impl TrayTexts {
                 quota_failed: "Kontingent unbekannt",
                 quota_failed_login_expired: "Kontingent unbekannt: Anmeldung abgelaufen",
                 quota_failed_token_refresh_pending: "Kontingent unbekannt: Token-Aktualisierung ausstehend",
+                quota_failed_gemini_cli_discontinued: "Kontingent unbekannt: Gemini CLI unterstützt keine privaten Konten mehr",
                 reset_on_date: "Kontingent {label} wird am {when} zurückgesetzt",
                 reset_at_time: "Kontingent {label} wird um {when} zurückgesetzt",
                 date_format: "%-d.%-m.",
@@ -479,6 +484,7 @@ impl TrayTexts {
                 quota_failed: "Квота недоступна",
                 quota_failed_login_expired: "Квота недоступна: срок входа истёк",
                 quota_failed_token_refresh_pending: "Квота недоступна: ожидается обновление токена",
+                quota_failed_gemini_cli_discontinued: "Квота недоступна: Gemini CLI больше не обслуживает личные аккаунты",
                 reset_on_date: "Квота {label} сбросится {when}",
                 reset_at_time: "Квота {label} сбросится в {when}",
                 date_format: "%d.%m",
@@ -547,6 +553,7 @@ impl TrayTexts {
                 quota_failed: "Kota bilgisi alınamıyor",
                 quota_failed_login_expired: "Kota bilgisi alınamıyor: oturumun süresi doldu",
                 quota_failed_token_refresh_pending: "Kota bilgisi alınamıyor: token yenilenmesi bekleniyor",
+                quota_failed_gemini_cli_discontinued: "Kota bilgisi alınamıyor: Gemini CLI artık kişisel hesapları desteklemiyor",
                 reset_on_date: "{label} kotası {when} tarihinde sıfırlanır",
                 reset_at_time: "{label} kotası {when} saatinde sıfırlanır",
                 date_format: "%d.%m",
@@ -617,6 +624,7 @@ impl TrayTexts {
                 quota_failed: "残量を取得できません",
                 quota_failed_login_expired: "残量を取得できません：ログインの期限切れ",
                 quota_failed_token_refresh_pending: "残量を取得できません：トークンの更新待ち",
+                quota_failed_gemini_cli_discontinued: "残量を取得できません：Gemini CLI は個人アカウントのサポートを終了しました",
                 reset_on_date: "{label}の枠は {when} にリセット",
                 reset_at_time: "{label}の枠は {when} にリセット",
                 date_format: "%-m月%-d日",
@@ -685,6 +693,7 @@ impl TrayTexts {
                 quota_failed: "額度查詢失敗",
                 quota_failed_login_expired: "額度查詢失敗：登入已過期",
                 quota_failed_token_refresh_pending: "額度查詢失敗：權杖待重新整理",
+                quota_failed_gemini_cli_discontinued: "額度查詢失敗：Gemini CLI 已停止支援個人帳號",
                 reset_on_date: "{labelSp}額度 {when}重置",
                 reset_at_time: "{labelSp}額度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
@@ -753,6 +762,7 @@ impl TrayTexts {
                 quota_failed: "额度查询失败",
                 quota_failed_login_expired: "额度查询失败：登录已过期",
                 quota_failed_token_refresh_pending: "额度查询失败：令牌待刷新",
+                quota_failed_gemini_cli_discontinued: "额度查询失败：Gemini CLI 已停止支持个人账号",
                 reset_on_date: "{labelSp}额度 {when}重置",
                 reset_at_time: "{labelSp}额度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
@@ -998,6 +1008,8 @@ enum QuotaFailure {
     LoginExpired,
     /// 访问令牌过期、刷新令牌还在：客户端下次运行时自己会换新的。
     TokenRefreshPending,
+    /// Gemini CLI 对个人账号停服，重新登录也没用。
+    GeminiCliDiscontinued,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1095,6 +1107,9 @@ fn format_subscription_quota(
 ) -> Option<QuotaView> {
     use crate::services::subscription::CredentialStatus;
     if !quota.success {
+        if quota.is_gemini_cli_discontinued() {
+            return Some(QuotaView::Failed(QuotaFailure::GeminiCliDiscontinued));
+        }
         // 没有凭据 / 凭据读不懂时不说话（和卡片一致）。
         return match quota.credential_status {
             CredentialStatus::NotFound | CredentialStatus::ParseError => None,
@@ -1310,6 +1325,9 @@ fn quota_note(
                 match reason {
                     QuotaFailure::LoginExpired => texts.quota_failed_login_expired,
                     QuotaFailure::TokenRefreshPending => texts.quota_failed_token_refresh_pending,
+                    QuotaFailure::GeminiCliDiscontinued => {
+                        texts.quota_failed_gemini_cli_discontinued
+                    }
                     QuotaFailure::Other => texts.quota_failed,
                 }
                 .to_string(),

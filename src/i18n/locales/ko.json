@@ -320,6 +320,7 @@
         "model": "모델",
         "oauthTitle": "OAuth 인증 모드",
         "oauthHint": "Google 공식은 OAuth 개인 인증을 사용하므로 API 키를 입력할 필요가 없습니다. 처음 사용할 때 로그인을 위해 브라우저가 자동으로 열립니다.",
+        "oauthHintGeminiCli": "2026년 6월 18일부터 Google은 개인 계정(무료, Google AI Pro, Google AI Ultra)에 Gemini CLI를 제공하지 않습니다. 이 카드는 Gemini Code Assist Standard 또는 Enterprise의 OAuth 로그인에서만 작동합니다. 개인 계정이라면 Antigravity를 사용하거나 다른 프리셋을 골라 API 키를 입력하세요.",
         "apiKeyPlaceholder": "Gemini API 키를 입력하세요"
       },
       "managedAccount": {
@@ -4858,7 +4859,8 @@
     "failed": "할당량 조회 실패",
     "reason": {
       "loginExpired": "로그인이 만료되었습니다",
-      "tokenRefreshPending": "토큰 갱신 대기 중"
+      "tokenRefreshPending": "토큰 갱신 대기 중",
+      "geminiCliDiscontinued": "Google이 개인 계정용 Gemini CLI 제공을 종료했습니다. Antigravity 또는 API 키를 사용하세요"
     },
     "updatedAt": "{{time}} 업데이트됨",
     "clickToRefresh": "다시 확인하려면 클릭하세요",

@@ -322,6 +322,7 @@
         "model": "模型",
         "oauthTitle": "OAuth 驗證模式",
         "oauthHint": "Google 官方使用 OAuth 個人驗證，無需填寫 API Key。首次使用時會自動開啟瀏覽器進行登入。",
+        "oauthHintGeminiCli": "Google 已於 2026 年 6 月 18 日停止為個人帳號（免費、Google AI Pro、Google AI Ultra）提供 Gemini CLI 服務，這張卡只適用於 Gemini Code Assist 企業版（Standard / Enterprise）的 OAuth 登入。個人帳號請改用 Antigravity，或選擇其他預設填寫 API Key。",
         "apiKeyPlaceholder": "請輸入 Gemini API Key"
       },
       "managedAccount": {
@@ -4858,7 +4859,8 @@
     "failed": "額度查詢失敗",
     "reason": {
       "loginExpired": "登入已過期",
-      "tokenRefreshPending": "權杖待重新整理"
+      "tokenRefreshPending": "權杖待重新整理",
+      "geminiCliDiscontinued": "Google 已停止為個人帳號提供 Gemini CLI 服務，請改用 Antigravity 或 API Key"
     },
     "updatedAt": "{{time}}更新",
     "clickToRefresh": "點擊重新查詢",

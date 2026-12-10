@@ -10,12 +10,19 @@ import {
   it,
   vi,
 } from "vitest";
-import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
+import {
+  quotaFailureReason,
+  SubscriptionQuotaView,
+} from "@/components/SubscriptionQuotaFooter";
 import UsageFooter from "@/components/UsageFooter";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { usageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
-import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
+import {
+  GEMINI_CLI_DISCONTINUED,
+  type QuotaTier,
+  type SubscriptionQuota,
+} from "@/types/subscription";
 import type { QuotaDisplay } from "@/components/quota/quotaRules";
 import zh from "@/i18n/locales/zh.json";
 import zhTW from "@/i18n/locales/zh-TW.json";
@@ -645,5 +652,30 @@ describe("quota pace edge cases", () => {
       "data-pace-badge",
       "ahead",
     );
+  });
+});
+
+describe("Gemini CLI shutdown for personal accounts", () => {
+  const failed = (patch: Partial<SubscriptionQuota>): SubscriptionQuota => ({
+    tool: "gemini",
+    credentialStatus: "valid",
+    credentialMessage: null,
+    success: false,
+    tiers: [],
+    extraUsage: null,
+    error: "raw backend error",
+    queriedAt: now,
+    ...patch,
+  });
+
+  it("explains the shutdown instead of the raw error or a sign-in hint", () => {
+    const t = i18n.getFixedT("zh");
+    expect(
+      quotaFailureReason(
+        t,
+        failed({ credentialMessage: GEMINI_CLI_DISCONTINUED }),
+      ),
+    ).toBe(zh.quota.reason.geminiCliDiscontinued);
+    expect(quotaFailureReason(t, failed({}))).toBe("raw backend error");
   });
 });

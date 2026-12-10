@@ -322,6 +322,7 @@
         "model": "Модель",
         "oauthTitle": "Режим OAuth-авторизации",
         "oauthHint": "Официальный Google использует персональную OAuth-авторизацию, API-ключ не требуется. При первом запуске браузер автоматически откроется для входа.",
+        "oauthHintGeminiCli": "С 18 июня 2026 года Google больше не предоставляет Gemini CLI для личных аккаунтов (бесплатных, Google AI Pro, Google AI Ultra). Эта карточка работает только со входом через OAuth для Gemini Code Assist Standard или Enterprise. С личным аккаунтом используйте Antigravity или выберите другой пресет и укажите API-ключ.",
         "apiKeyPlaceholder": "Введите API-ключ Gemini"
       },
       "managedAccount": {
@@ -4856,7 +4857,8 @@
     "failed": "Квота недоступна",
     "reason": {
       "loginExpired": "Вход истёк",
-      "tokenRefreshPending": "Ожидается обновление токена"
+      "tokenRefreshPending": "Ожидается обновление токена",
+      "geminiCliDiscontinued": "Google больше не предоставляет Gemini CLI для личных аккаунтов. Используйте Antigravity или API-ключ"
     },
     "updatedAt": "Обновлено {{time}}",
     "clickToRefresh": "Нажмите, чтобы проверить снова",
