@@ -454,6 +454,19 @@ pub struct WorkBuddyAccountManager {
     reauth_outcome: Mutex<Option<(Instant, WorkBuddyReauthOutcome)>>,
 }
 
+/// Saved IDs for the tray, without reading or updating the client's live login.
+pub(crate) fn account_ids_on_disk(data_dir: &Path) -> std::collections::HashSet<String> {
+    let store: StoreFile =
+        crate::config::read_json_file(&data_dir.join(STORE_FILENAME)).unwrap_or_default();
+    let edition = crate::workbuddy_config::current_edition();
+    store
+        .accounts
+        .into_values()
+        .filter(|a| a.edition == edition)
+        .map(|a| a.id)
+        .collect()
+}
+
 impl WorkBuddyAccountManager {
     pub fn new(data_dir: PathBuf) -> Self {
         Self::with_source(
@@ -511,6 +524,10 @@ impl WorkBuddyAccountManager {
     /// 账号表，绝不碰客户端的凭据文件。
     pub fn status(&self) -> Result<WorkBuddyAccountStatus, AppError> {
         self.status_for(crate::workbuddy_config::current_edition())
+    }
+
+    pub(crate) fn list_for(&self, edition: WorkBuddyEdition) -> Vec<WorkBuddyAccount> {
+        sorted_accounts(&self.lock(), edition)
     }
 
     pub fn status_for(

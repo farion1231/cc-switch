@@ -54,10 +54,12 @@ pub async fn workbuddy_account_live_state(
 #[tauri::command(rename_all = "camelCase")]
 pub async fn workbuddy_account_import_current(
     edition: Option<WorkBuddyEdition>,
+    app: tauri::AppHandle,
     state: tauri::State<'_, WorkBuddyAccountState>,
+    app_state: tauri::State<'_, crate::store::AppState>,
 ) -> Result<WorkBuddyImportResult, String> {
     let edition = edition.unwrap_or_else(crate::workbuddy_config::current_edition);
-    run_workbuddy(&state.0, move |manager| {
+    let imported = run_workbuddy(&state.0, move |manager| {
         let outcome = manager.import_current_edition(edition)?;
         let current = manager.status_for(edition)?.current_account_id;
         Ok(WorkBuddyImportResult {
@@ -65,7 +67,16 @@ pub async fn workbuddy_account_import_current(
             created: outcome.created,
         })
     })
-    .await
+    .await?;
+    crate::commands::official_cards_sync::sync_official_cards_and_emit(
+        &app,
+        app_state.inner(),
+        &crate::app_config::AppType::WorkBuddy,
+        Some(edition),
+        true,
+    )
+    .await;
+    Ok(imported)
 }
 
 /// 收录当前账号后在本机写登出标记，客户端下次打开停在登录页（不调用服务端登出）。
@@ -73,19 +84,31 @@ pub async fn workbuddy_account_import_current(
 /// 结果经 `workbuddy_account_live_state` 的 `reauth` 报一次。
 #[tauri::command(rename_all = "camelCase")]
 pub async fn workbuddy_account_prepare_new_login(
+    app: tauri::AppHandle,
     reauth_account_id: Option<String>,
     edition: Option<WorkBuddyEdition>,
     state: tauri::State<'_, WorkBuddyAccountState>,
+    app_state: tauri::State<'_, crate::store::AppState>,
 ) -> Result<Option<ManagedAuthAccount>, String> {
     let fallback_edition = crate::workbuddy_config::current_edition();
-    run_workbuddy(&state.0, move |manager| {
-        let captured = match reauth_account_id.as_deref() {
-            Some(account_id) => manager.prepare_reauth(account_id)?,
-            None => manager.prepare_new_login_edition(edition.unwrap_or(fallback_edition))?,
-        };
-        Ok(captured.map(|account| map_workbuddy_account(account, None)))
+    let captured = run_workbuddy(&state.0, move |manager| {
+        match reauth_account_id.as_deref() {
+            Some(account_id) => manager.prepare_reauth(account_id),
+            None => manager.prepare_new_login_edition(edition.unwrap_or(fallback_edition)),
+        }
     })
-    .await
+    .await?;
+    if let Some(account) = &captured {
+        crate::commands::official_cards_sync::sync_official_cards_and_emit(
+            &app,
+            app_state.inner(),
+            &crate::app_config::AppType::WorkBuddy,
+            Some(account.edition),
+            true,
+        )
+        .await;
+    }
+    Ok(captured.map(|account| map_workbuddy_account(account, None)))
 }
 
 /// 打开当前选中版本的 WorkBuddy / WorkBuddy AI 桌面端（让用户在里面登录）。

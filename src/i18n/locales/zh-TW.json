@@ -355,6 +355,18 @@
         "manage": "新增或管理 xAI 帳號",
         "help": "切到這張卡後，Grok CLI 的登入（~/.grok/auth.json）會換成選取的帳號；原本登入的帳號會先收進授權中心，切回「跟隨 Grok CLI 登入」的卡時還原。",
         "xaiAccount": "xAI 帳號"
+      },
+      "officialManaged": {
+        "addDescription": "官方帳號在授權中心統一設定與管理。新增帳號後會自動在供應商頁面顯示為獨立卡片，方便隨時切換。",
+        "manageAccounts": "前往授權中心管理帳號",
+        "accountLabel": "官方帳號",
+        "unboundAccount": "未綁定官方帳號",
+        "openAuthCenter": "前往授權中心",
+        "editBoundHelp": "此卡片固定綁定該官方帳號，不支援在卡片內切換帳號。如需使用其他帳號，請直接切換對應帳號卡片或在授權中心管理。",
+        "editUnboundHelp": "每個官方帳號皆獨立顯示為一張卡片，不支援在卡片內切換帳號。請前往授權中心登入或管理官方帳號。",
+        "bindOnce": "綁定到授權中心帳號",
+        "bindOnceHelp": "這張卡來自升級前，尚未綁定帳號。可以綁定一次授權中心帳號，儲存後無法再更改。帳號的新增和刪除統一在授權中心處理。",
+        "deleteHint": "官方帳號卡請在授權中心新增和刪除"
       }
     },
     "duplicateLiveIdsLoadFailed": "讀取設定中的供應商識別碼失敗，請先修復設定後再試",
@@ -380,7 +392,6 @@
     "officialRouting": "官方帳號路由",
     "nativeLogin": "Codex 登入",
     "followCodexLogin": "跟隨 Codex 登入",
-    "followCodexLoginDescription": "帳號會隨 Codex CLI 目前登入而變更",
     "openAiAccount": "OpenAI 帳號",
     "accountNotSelected": "尚未選擇帳號",
     "chooseAccount": "選擇帳號",
@@ -1397,7 +1408,9 @@
       "quitFirstEditionBody": "完全結束 {{app}}（含選單列/系統匣）後再切換，否則它會把目前登入寫回去。",
       "switchedEdition": "已切換到「{{name}}」，下次開啟 {{app}} 會使用這個帳號。",
       "otherEditionChip": "{{app}}",
-      "otherEditionHint": "這個帳號屬於 {{app}}，請先在「應用」頁切換版本。"
+      "otherEditionHint": "這個帳號屬於 {{app}}，請先在「應用」頁切換版本。",
+      "accountRemoved": "此帳號已從授權中心移除",
+      "unboundManaged": "未綁定官方帳號，請前往授權中心登入"
     },
     "quota": {
       "title": "額度",
@@ -5753,7 +5766,9 @@
       "addFailed": "新增失敗：{{error}}",
       "switched": "CodeBuddy 已切換到 {{name}}。正在執行的 CodeBuddy 會自動換過去，新開的也會使用它。",
       "switchFailed": "切換失敗：{{error}}",
-      "removeHint": "CodeBuddy 同時只能登入一個帳號，新增另一張官方卡即可切換"
+      "removeHint": "CodeBuddy 同時只能登入一個帳號，新增另一張官方卡即可切換",
+      "accountRemoved": "此帳號已從授權中心移除",
+      "unboundManaged": "未綁定官方帳號，請前往授權中心登入"
     },
     "login": {
       "confirmTitle": "登入新的 CodeBuddy 帳號",
