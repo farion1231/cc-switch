@@ -4886,6 +4886,20 @@
     "windows": {
       "title": "各枠の残量",
       "showAll": "各枠の残量を表示"
+    },
+    "pace": {
+      "behind": "時間経過 {{elapsed}}%（ペースより {{diff}}% 余裕）",
+      "ahead": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過）",
+      "fast": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過・急消費）",
+      "onPace": "時間経過 {{elapsed}}%（ペース通り）",
+      "badgeRoomy": "余裕",
+      "badgeNormal": "適正",
+      "badgeAhead": "速め",
+      "badgeFast": "速すぎ",
+      "targetRoomy": "余裕 · {{target}}%",
+      "targetNormal": "適正 · {{target}}%",
+      "targetAhead": "速め · {{target}}%",
+      "targetFast": "速すぎ · {{target}}%"
     }
   },
   "appMatrix": {

@@ -4886,6 +4886,20 @@
     "windows": {
       "title": "各檔額度",
       "showAll": "查看各檔額度"
+    },
+    "pace": {
+      "behind": "時間進度 {{elapsed}}%（低於進度 {{diff}}%）",
+      "ahead": "時間進度 {{elapsed}}%（超出進度 {{diff}}%）",
+      "fast": "時間進度 {{elapsed}}%（超出進度 {{diff}}%，消耗極快）",
+      "onPace": "時間進度 {{elapsed}}%（與進度持平）",
+      "badgeRoomy": "寬裕",
+      "badgeNormal": "正常",
+      "badgeAhead": "偏快",
+      "badgeFast": "極快",
+      "targetRoomy": "寬裕 · {{target}}%",
+      "targetNormal": "正常 · {{target}}%",
+      "targetAhead": "偏快 · {{target}}%",
+      "targetFast": "極快 · {{target}}%"
     }
   },
   "appMatrix": {

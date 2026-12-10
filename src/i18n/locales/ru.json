@@ -4884,6 +4884,20 @@
     "windows": {
       "title": "Все лимиты",
       "showAll": "Показать все лимиты"
+    },
+    "pace": {
+      "behind": "Прошло {{elapsed}}% времени (ниже темпа на {{diff}}%)",
+      "ahead": "Прошло {{elapsed}}% времени (выше темпа на {{diff}}%)",
+      "fast": "Прошло {{elapsed}}% времени (выше темпа на {{diff}}%, очень быстро)",
+      "onPace": "Прошло {{elapsed}}% времени (в темпе)",
+      "badgeRoomy": "Запас",
+      "badgeNormal": "Норма",
+      "badgeAhead": "Быстро",
+      "badgeFast": "Резко",
+      "targetRoomy": "Запас · {{target}}%",
+      "targetNormal": "Норма · {{target}}%",
+      "targetAhead": "Быстро · {{target}}%",
+      "targetFast": "Резко · {{target}}%"
     }
   },
   "appMatrix": {

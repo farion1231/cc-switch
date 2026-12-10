@@ -4815,6 +4815,20 @@
     "windows": {
       "title": "Tüm sınırlar",
       "showAll": "Tüm sınırları göster"
+    },
+    "pace": {
+      "behind": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} altında)",
+      "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
+      "fast": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde, çok hızlı)",
+      "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)",
+      "badgeRoomy": "Rahat",
+      "badgeNormal": "Normal",
+      "badgeAhead": "Hızlı",
+      "badgeFast": "Aşırı",
+      "targetRoomy": "Rahat · %{{target}}",
+      "targetNormal": "Normal · %{{target}}",
+      "targetAhead": "Hızlı · %{{target}}",
+      "targetFast": "Aşırı · %{{target}}"
     }
   },
   "appMatrix": {

@@ -3,6 +3,7 @@
 //! 读取 CLI 工具的已有 OAuth 凭据，查询官方订阅额度。
 //! 第一层：仅读取凭据，不实现登录/刷新。
 
+use crate::provider::PaceWindow;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,6 +35,8 @@ pub struct QuotaTier {
     pub utilization: f64,
     /// ISO 8601 重置时间
     pub resets_at: Option<String>,
+    #[serde(default, skip_serializing_if = "PaceWindow::is_by_tier")]
+    pub pace_window: PaceWindow,
     /// ZenMux: 已用额度（USD）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub used_value_usd: Option<f64>,
@@ -521,6 +524,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         utilization: util,
                         resets_at: w.resets_at,
                         used_value_usd: None,
+                        pace_window: Default::default(),
                         max_value_usd: None,
                     });
                 }
@@ -541,6 +545,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         utilization: util,
                         resets_at: w.resets_at,
                         used_value_usd: None,
+                        pace_window: Default::default(),
                         max_value_usd: None,
                     });
                 }
@@ -587,6 +592,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                 utilization: window.percent,
                 resets_at: window.resets_at,
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             };
             if let Some(existing) = tiers.iter_mut().find(|t| t.name == tier_name) {
@@ -1155,6 +1161,7 @@ pub(crate) async fn query_codex_usage(
                         window.reset_at.and_then(unix_ts_to_iso)
                     },
                     used_value_usd: None,
+                    pace_window: Default::default(),
                     max_value_usd: None,
                 });
             }
@@ -1621,6 +1628,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
             utilization: (1.0 - remaining) * 100.0,
             resets_at: reset_time,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         })
         .collect();

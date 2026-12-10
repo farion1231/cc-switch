@@ -4886,6 +4886,20 @@
     "windows": {
       "title": "모든 한도",
       "showAll": "모든 한도 표시"
+    },
+    "pace": {
+      "behind": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 여유)",
+      "ahead": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과)",
+      "fast": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과, 과속)",
+      "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)",
+      "badgeRoomy": "여유",
+      "badgeNormal": "적정",
+      "badgeAhead": "빠름",
+      "badgeFast": "과속",
+      "targetRoomy": "여유 · {{target}}%",
+      "targetNormal": "적정 · {{target}}%",
+      "targetAhead": "빠름 · {{target}}%",
+      "targetFast": "과속 · {{target}}%"
     }
   },
   "appMatrix": {

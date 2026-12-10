@@ -4886,6 +4886,20 @@
     "windows": {
       "title": "Alle Limits",
       "showAll": "Alle Limits anzeigen"
+    },
+    "pace": {
+      "behind": "{{elapsed}}% der Zeit vergangen ({{diff}}% unter Tempo)",
+      "ahead": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo)",
+      "fast": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo, sehr schnell)",
+      "onPace": "{{elapsed}}% der Zeit vergangen (im Tempo)",
+      "badgeRoomy": "Locker",
+      "badgeNormal": "OK",
+      "badgeAhead": "Schnell",
+      "badgeFast": "Rapide",
+      "targetRoomy": "Locker · {{target}}%",
+      "targetNormal": "OK · {{target}}%",
+      "targetAhead": "Schnell · {{target}}%",
+      "targetFast": "Rapide · {{target}}%"
     }
   },
   "appMatrix": {

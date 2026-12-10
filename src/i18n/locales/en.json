@@ -4886,6 +4886,20 @@
     "windows": {
       "title": "All limits",
       "showAll": "Show all limits"
+    },
+    "pace": {
+      "behind": "{{elapsed}}% elapsed ({{diff}}% under pace)",
+      "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
+      "fast": "{{elapsed}}% elapsed ({{diff}}% over pace, rapid)",
+      "onPace": "{{elapsed}}% elapsed (on pace)",
+      "badgeRoomy": "Roomy",
+      "badgeNormal": "OK",
+      "badgeAhead": "Fast",
+      "badgeFast": "Rapid",
+      "targetRoomy": "Roomy · {{target}}%",
+      "targetNormal": "OK · {{target}}%",
+      "targetAhead": "Fast · {{target}}%",
+      "targetFast": "Rapid · {{target}}%"
     }
   },
   "appMatrix": {
