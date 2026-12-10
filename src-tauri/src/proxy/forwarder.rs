@@ -79,6 +79,27 @@ pub enum CodexUpstreamFormat {
     Anthropic,
 }
 
+pub(super) fn standalone_image_url(
+    provider: &Provider,
+    endpoint: &str,
+) -> Result<String, ProxyError> {
+    let adapter = super::providers::CodexAdapter;
+    let base = adapter.extract_base_url(provider)?;
+    let standalone = CodexStandaloneEndpoint::from_effective_endpoint(endpoint)
+        .ok_or_else(|| ProxyError::InvalidRequest("Invalid image endpoint".into()))?;
+    if provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.is_full_url)
+        .unwrap_or(false)
+        || standalone.base_url_is_source_endpoint(&base)
+    {
+        rewrite_codex_standalone_full_url(&base, split_endpoint_and_query(endpoint).1, standalone)
+    } else {
+        Ok(adapter.build_url(&base, endpoint))
+    }
+}
+
 pub struct ForwardResult {
     pub response: ProxyResponse,
     pub provider: Provider,

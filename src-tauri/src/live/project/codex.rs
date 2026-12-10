@@ -506,6 +506,13 @@ pub fn proxy_route_table(name: &str, base_url: &str, requires_openai_auth: bool)
     table.insert("name", toml_edit::value(name));
     table.insert("base_url", toml_edit::value(base_url));
     table.insert("wire_api", toml_edit::value("responses"));
+    // Registers Codex's image tool for the local proxy even in API mode.
+    let mut headers = InlineTable::new();
+    headers.insert(
+        "x-openai-actor-authorization",
+        "local-image-extension".into(),
+    );
+    table.insert("http_headers", toml_edit::value(headers));
     table.insert(
         "experimental_bearer_token",
         toml_edit::value(PROXY_TOKEN_PLACEHOLDER),
@@ -1032,6 +1039,16 @@ mod tests {
     }
 
     const RELAY: &str = "model_provider = \"relay\"\nmodel = \"gpt-5\"\n\n[model_providers.relay]\nname = \"Relay\"\nbase_url = \"https://relay.example/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = true\n";
+
+    #[test]
+    fn local_proxy_registers_images_with_a_local_capability_marker() {
+        let table = proxy_route_table("CC Switch", "http://127.0.0.1:15721/v1", false);
+        assert_eq!(
+            table["http_headers"]["x-openai-actor-authorization"].as_str(),
+            Some("local-image-extension")
+        );
+        assert!(table.get("requires_openai_auth").is_none());
+    }
 
     #[test]
     fn requires_openai_auth_follows_the_login_only_for_own_credentials() {
