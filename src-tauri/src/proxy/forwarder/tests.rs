@@ -2514,6 +2514,41 @@ fn native_grok_compat_leaves_other_copilot_models_and_providers_unchanged() {
 }
 
 #[test]
+fn native_opencode_muse_flattens_namespaces_without_xai_sanitization() {
+    let mut zen = test_provider_with_type(None);
+    zen.settings_config = json!({
+        "auth": { "OPENAI_API_KEY": "sk-x" },
+        "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://opencode.ai/zen/go/v1\"\nwire_api = \"responses\"\n"
+    });
+
+    let mut muse = grok_desktop_request("muse-ember-1.1-free");
+    muse["presence_penalty"] = json!(1);
+    apply_native_responses_request_compat(&zen, &mut muse, false).unwrap();
+
+    // The Muse route needs namespace flattening...
+    assert_eq!(muse["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(muse["tools"][0]["type"], "function");
+    assert_eq!(muse["tools"][0]["name"], "diagnostic__ping");
+    assert_eq!(muse["tools"][1]["type"], "tool_search");
+    assert_eq!(muse["input"][0]["name"], "diagnostic__ping");
+    assert!(muse["input"][0].get("namespace").is_none());
+    // ...but must not inherit any xAI-only request rewriting.
+    assert_eq!(muse["model"], "muse-ember-1.1-free");
+    assert_eq!(muse["reasoning"], json!({"effort": "high"}));
+    assert_eq!(muse["presence_penalty"], 1);
+    assert_eq!(muse["safety_identifier"], "diagnostic");
+    assert_eq!(muse["prompt_cache_retention"], "24h");
+    assert_eq!(muse["tools"][0]["external_web_access"], false);
+    assert!(muse["tools"][0]["parameters"].get("anyOf").is_some());
+
+    // DeepSeek on the same route already preserves namespace calls natively.
+    let deepseek = grok_desktop_request("deepseek-v4.1-flash");
+    let mut deepseek_after = deepseek.clone();
+    apply_native_responses_request_compat(&zen, &mut deepseek_after, false).unwrap();
+    assert_eq!(deepseek_after, deepseek);
+}
+
+#[test]
 fn direct_xai_model_fallback_and_stack_preservation_are_unchanged() {
     let mut xai = test_provider_with_type(Some("xai_oauth"));
     xai.settings_config = json!({"config": "model = \"grok-4.5\""});
