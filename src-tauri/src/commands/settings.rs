@@ -1,3 +1,4 @@
+use crate::app_config::AppType;
 use crate::error::AppError;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
@@ -63,7 +64,130 @@ fn merge_settings_for_save(
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     // 轻量模式状态只由进入 / 退出轻量模式时写，前端缓存里的值总是旧的。
     incoming.lightweight_mode = existing.lightweight_mode;
+    // 启用名单只经 set_app_managed 改（停用前要先退出路由）；全量保存带的是前端缓存里的旧值。
+    incoming.managed_apps = existing.managed_apps.clone();
     incoming
+}
+
+/// [`set_app_managed`] 做了什么，界面据此提示。
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppManagedChange {
+    /// 名单有没有变（本来就是这个状态时为 false）
+    pub changed: bool,
+    /// 停用前把这个应用从路由模式切回了直连
+    pub exited_route_mode: bool,
+}
+
+/// 启用或停用一个应用（应用页的开关）。
+///
+/// 停用：应用从界面和托盘消失，后端不再读写它的客户端文件（见 [`crate::scope`]）；库里的数据
+/// 和客户端文件原样留着。在路由模式的先切回直连，否则客户端会一直指着本地地址。
+///
+/// 启用：把客户端里已有的供应商导进来（和启动时一样），再把库里的 MCP、Skills、提示词投影
+/// 过去，补上停用期间错过的同步。都是尽力而为，失败只记日志。
+#[tauri::command]
+pub async fn set_app_managed(
+    handle: tauri::AppHandle,
+    state: tauri::State<'_, crate::store::AppState>,
+    app: String,
+    managed: bool,
+) -> Result<AppManagedChange, AppError> {
+    let app_type = <AppType as std::str::FromStr>::from_str(&app)?;
+    let mut change = AppManagedChange::default();
+
+    if !managed {
+        if !crate::scope::app_enabled(&app_type) {
+            return Ok(change);
+        }
+        // 先确认停得掉（至少留一个应用），再动客户端文件。
+        crate::settings::get_settings().managed_apps_after(&app_type, false)?;
+        if app_type.spec().route_mode && crate::mode::current::is_proxy(&app_type) {
+            crate::mode::controller::exit(&state, &app_type)
+                .await
+                .map_err(AppError::Message)?;
+            change.exited_route_mode = true;
+        }
+        change.changed = crate::settings::set_app_managed(&app_type, false)?;
+    } else {
+        change.changed = crate::settings::set_app_managed(&app_type, true)?;
+        if change.changed {
+            // 导入、写文件都可能等库锁或切换锁，放到阻塞线程池里跑（同 `run_db_task`）。
+            let task_state = state.inner().clone();
+            let task_app = app_type.clone();
+            let imported = tauri::async_runtime::spawn_blocking(move || {
+                import_existing_for_app(&task_state, &task_app)
+            })
+            .await;
+            if let Err(error) = imported {
+                log::warn!("启用 {app}：导入任务失败: {error}");
+            }
+            {
+                // 逐条写 MCP 是「读 → 改 → 写回」，和切换供应商、重新同步用同一把锁（`resync_mcp_to_apps`）。
+                let _guard = state
+                    .proxy_service
+                    .lock_switch_for_app(app_type.as_str())
+                    .await;
+                if let Err(err) =
+                    crate::services::McpService::sync_enabled_for_app(&state, &app_type)
+                {
+                    log::warn!("启用 {app}：写入 MCP 失败: {err}");
+                }
+            }
+            let task_state = state.inner().clone();
+            let task_app = app_type.clone();
+            let projected = tauri::async_runtime::spawn_blocking(move || {
+                project_skills_and_prompts(&task_state, &task_app)
+            })
+            .await;
+            if let Err(error) = projected {
+                log::warn!("启用 {app}：写入任务失败: {error}");
+            }
+            if app_type == AppType::Codex {
+                // 停用期间后台检查不重写模型目录，这时 Codex 可能升级过
+                crate::services::provider::codex_official_models::recheck_bundled();
+            }
+        }
+    }
+
+    if change.changed {
+        crate::tray::refresh_tray_menu(&handle);
+    }
+    Ok(change)
+}
+
+/// 应用刚启用：把客户端里已有的供应商导进数据库（和启动时一样，只读客户端文件）。
+fn import_existing_for_app(state: &crate::store::AppState, app: &AppType) {
+    use crate::services::provider;
+
+    let name = app.as_str();
+    if provider::should_import_default_config_on_startup(state, app).unwrap_or(false) {
+        if let Err(err) = provider::import_default_config(state, app.clone()) {
+            log::debug!("启用 {name}：没有可导入的现有配置: {err}");
+        }
+    }
+    if let Some(Err(err)) = provider::import_additive_providers_from_live(state, app) {
+        log::warn!("启用 {name}：导入已有供应商失败: {err}");
+    }
+    if *app == AppType::Dsh {
+        if let Err(err) = provider::initialize_dsh_profiles(state) {
+            log::warn!("启用 {name}：初始化 profile 失败: {err}");
+        }
+    }
+}
+
+/// 应用刚启用：把库里开着的 Skills、提示词写过去，补上停用期间错过的同步。客户端里已有、
+/// 库里没记录的提示词文件先存成一条备份。
+fn project_skills_and_prompts(state: &crate::store::AppState, app: &AppType) {
+    let name = app.as_str();
+    if let Err(err) = crate::services::SkillService::sync_to_app(&state.db, app) {
+        log::warn!("启用 {name}：写入 Skills 失败: {err:#}");
+    }
+    if let Err(err) =
+        crate::services::PromptService::sync_to_live_preserving_existing(state, app.clone())
+    {
+        log::warn!("启用 {name}：写入提示词失败: {err}");
+    }
 }
 
 /// 尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。
@@ -278,6 +402,10 @@ pub async fn save_settings(
             // 用户要等到这一刻再重启 Codex，旧会话才会解锁。
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
+                // Codex 停用着就不动它的会话；重新启用后，下次启动会补迁
+                if !crate::scope::app_enabled(&AppType::Codex) {
+                    return;
+                }
                 let finished = match crate::codex_history_migration::maybe_migrate_codex_official_history_to_unified_bucket() {
                     Ok(outcome) => {
                         if let Some(reason) = outcome.skipped_reason {
@@ -808,6 +936,43 @@ mod tests {
                 .local_migrations
                 .is_none()
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn frontend_save_keeps_a_managed_apps_change_made_after_the_merge() {
+        use crate::app_config::AppType;
+        use crate::settings;
+
+        let _home = crate::test_support::TestHome::new();
+        let merged = merge_settings_for_save(
+            settings::get_settings_for_frontend(),
+            &settings::get_settings(),
+        );
+        // 合并快照之后、落盘之前停用了 Codex
+        assert!(settings::set_app_managed(&AppType::Codex, false).unwrap());
+        settings::update_settings_from_frontend(merged).unwrap();
+        assert!(!settings::get_settings().manages(&AppType::Codex));
+        assert!(settings::get_settings().manages(&AppType::Claude));
+    }
+
+    #[test]
+    fn full_save_cannot_change_the_managed_apps_list() {
+        let existing = AppSettings {
+            managed_apps: Some(vec!["claude".into(), "codex".into()]),
+            ..AppSettings::default()
+        };
+        // 前端缓存里是旧名单（或没有名单）：整份保存不改它，只有 set_app_managed 能改。
+        for stale in [None, Some(vec!["claude".to_string()])] {
+            let incoming = AppSettings {
+                managed_apps: stale,
+                ..AppSettings::default()
+            };
+            assert_eq!(
+                merge_settings_for_save(incoming, &existing).managed_apps,
+                existing.managed_apps
+            );
+        }
     }
 }
 

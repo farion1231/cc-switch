@@ -1,6 +1,6 @@
 import React from "react";
 import type { AppId } from "@/lib/api/types";
-import type { VisibleApps } from "@/types";
+import type { Settings, VisibleApps } from "@/types";
 import { APP_IDS } from "./appSpecs";
 import {
   ClaudeIcon,
@@ -20,6 +20,53 @@ export interface AppConfig {
 export const DEFAULT_VISIBLE_APPS = Object.fromEntries(
   APP_IDS.map((app) => [app, true]),
 ) as VisibleApps;
+
+type AppScopeSettings = Pick<Settings, "visibleApps" | "managedApps">;
+
+/** 这个应用是否启用（归 CC Switch 管）。没有名单时全部启用，和后端 `scope::app_enabled` 一致。 */
+export function isAppManaged(
+  settings: AppScopeSettings | null | undefined,
+  app: AppId,
+): boolean {
+  return settings?.managedApps?.includes(app) ?? true;
+}
+
+/**
+ * 界面上显示哪些应用：启用着、也没从侧栏隐藏的。侧栏、MCP / Skills 的应用列、提示词和会话的
+ * 下拉、用量筛选、授权中心都用它，不要各自拿 `visibleApps` 合并默认值（会把停用的应用显示出来）。
+ * 要写回 `visibleApps` 时别用这里的结果：停用的应用在这里是 false，写回去就成了「隐藏」。
+ */
+export function resolveVisibleApps(
+  settings: AppScopeSettings | null | undefined,
+): VisibleApps {
+  const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
+  for (const app of APP_IDS) {
+    if (!isAppManaged(settings, app)) visible[app] = false;
+  }
+  return visible;
+}
+
+/**
+ * 提示词、会话这类页面打开时选哪个应用：`preferred` 里第一个在 `candidates` 中且启用着的
+ * （从侧栏隐藏的也算，Claude Desktop 借用 Claude Code 的内容靠这一条）；都不行就取侧栏里
+ * 第一个显示着的候选应用。一个可用的都没有时返回 null。
+ */
+export function resolveFeatureApp<T extends AppId>(
+  settings: (AppScopeSettings & Pick<Settings, "appOrder">) | null | undefined,
+  preferred: readonly AppId[],
+  candidates: readonly T[],
+): T | null {
+  const isCandidate = (app: AppId): app is T =>
+    (candidates as readonly AppId[]).includes(app);
+  for (const app of preferred) {
+    if (isCandidate(app) && isAppManaged(settings, app)) return app;
+  }
+  const visible = resolveVisibleApps(settings);
+  for (const app of orderAppIds(settings?.appOrder)) {
+    if (isCandidate(app) && visible[app]) return app;
+  }
+  return null;
+}
 
 /**
  * 应用页和侧栏的应用顺序：先按用户拖出来的顺序（`settings.appOrder`，不认识的 ID 忽略），

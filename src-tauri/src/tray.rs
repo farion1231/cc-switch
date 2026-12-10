@@ -39,14 +39,17 @@ pub const TRAY_ID: &str = "cc-switch";
 /// [`shown_tray_apps`]。累加式应用没有「当前供应商」，子菜单见 [`TrayMode::Additive`]；
 /// Antigravity 沿用供应商卡片切换。
 pub static TRAY_APPS: std::sync::LazyLock<Vec<AppType>> =
+    // 不看启用：这是候选清单，实际列哪些由 `shown_tray_apps` 按启用和显示过滤
     std::sync::LazyLock::new(|| AppType::ALL.into_iter().collect());
 
-/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
+/// 托盘实际显示的应用：应用页里启用着、也没从侧栏隐藏的，按应用页排的顺序（`appOrder`）。
 fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
     let visible_apps = settings.visible_apps.clone().unwrap_or_default();
     AppType::ordered(settings.app_order.as_deref())
         .into_iter()
-        .filter(|app| TRAY_APPS.contains(app) && visible_apps.is_visible(app))
+        .filter(|app| {
+            TRAY_APPS.contains(app) && settings.manages(app) && visible_apps.is_visible(app)
+        })
         .collect()
 }
 

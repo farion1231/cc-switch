@@ -286,6 +286,7 @@ pub(crate) fn switch_with_login(
     accounts: &AgyAccountManager,
     id: &str,
 ) -> Result<SwitchResult, AppError> {
+    crate::scope::require_enabled(&AppType::Agy)?;
     let _guard = lock_native_provider_operations(state, &AppType::Agy);
     switch(state, Some(accounts), id)
 }
@@ -298,6 +299,8 @@ pub(crate) fn switch_account(
     account_id: &str,
 ) -> Result<bool, AppError> {
     let app = AppType::Agy;
+    // 切号会换钥匙串里的登录，还可能改 config.json
+    crate::scope::require_enabled(&app)?;
     let _guard = lock_native_provider_operations(state, &app);
     crate::mode::controller::settle_locked(state, &app)?;
     if crate::mode::current::is_proxy(&app) {

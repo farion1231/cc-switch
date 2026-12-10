@@ -708,6 +708,13 @@ pub struct AppSettings {
     /// Custom display order for Auth Center service sections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_section_order: Option<Vec<String>>,
+    /// CC Switch 管理哪些应用（应用 ID 的名单）。没有这个字段＝全部管理，老用户升级后不变。
+    /// 写过名单后，不在名单里的应用界面不显示，后端也不读写它的客户端文件；以后新增的应用
+    /// 默认不在名单里，不会去碰用户没选过的客户端。判断一律经 [`crate::scope`]。
+    ///
+    /// 只经 [`set_app_managed`] 改：整份保存带来的是前端缓存里的旧值（`merge_settings_for_save`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_apps: Option<Vec<String>>,
 
     // ===== 设备级目录覆盖 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -915,6 +922,7 @@ impl Default for AppSettings {
             disabled_cli_paths: Default::default(),
             hidden_auth_sections: None,
             auth_section_order: None,
+            managed_apps: None,
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
@@ -964,6 +972,47 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// 这个应用归不归 CC Switch 管。没有名单时全部都管。
+    pub fn manages(&self, app: &AppType) -> bool {
+        self.managed_apps
+            .as_ref()
+            .is_none_or(|apps| apps.iter().any(|id| id == app.as_str()))
+    }
+
+    /// 启用或停用一个应用之后的名单，按默认顺序排好；没变化返回 `None`。
+    ///
+    /// 停用后必须还剩一个既启用、又没从侧栏隐藏的应用，否则侧栏是空的，界面无处可去。
+    pub(crate) fn managed_apps_after(
+        &self,
+        app: &AppType,
+        managed: bool,
+    ) -> Result<Option<Vec<String>>, AppError> {
+        if self.manages(app) == managed {
+            return Ok(None);
+        }
+        // 不看启用：这里在算新的启用名单
+        let next: Vec<AppType> = AppType::all()
+            .filter(|candidate| {
+                if candidate == app {
+                    managed
+                } else {
+                    self.manages(candidate)
+                }
+            })
+            .collect();
+        let visible = self.visible_apps.clone().unwrap_or_default();
+        if !managed && !next.iter().any(|candidate| visible.is_visible(candidate)) {
+            return Err(AppError::localized(
+                "apps.keep_one_enabled",
+                "至少要保留一个显示在侧栏的应用",
+                "Keep at least one app that is shown in the sidebar",
+            ));
+        }
+        Ok(Some(
+            next.iter().map(|app| app.as_str().to_string()).collect(),
+        ))
+    }
+
     /// 额度百分比按「已用」写（默认按剩余）
     pub fn quota_shows_used(&self) -> bool {
         self.quota_display.as_deref() == Some("used")
@@ -1332,6 +1381,8 @@ fn update_settings_inner(
     // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
     if from_frontend {
         keep_current_providers(&mut new_settings, &guard);
+        // 启用名单同理：只经 [`set_app_managed`] 改，这期间也可能变了。
+        new_settings.managed_apps = guard.managed_apps.clone();
     }
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
@@ -1544,6 +1595,30 @@ pub fn clear_codex_unify_migrate_existing() -> Result<(), AppError> {
     mutate_settings(|settings| {
         settings.unify_codex_migrate_existing = None;
     })
+}
+
+/// 这个应用归不归 CC Switch 管。门控点一律调 [`crate::scope::app_enabled`]，不要直接调这里。
+pub(crate) fn manages_app(app: &AppType) -> bool {
+    read_settings().manages(app)
+}
+
+/// 当前的启用名单；`None`＝全部启用。
+pub(crate) fn managed_apps() -> Option<Vec<String>> {
+    read_settings().managed_apps.clone()
+}
+
+/// 启用或停用一个应用。返回名单有没有变。读名单和写名单在同一把写锁里，并发的两次开关
+/// 不会互相冲掉。
+pub fn set_app_managed(app: &AppType, managed: bool) -> Result<bool, AppError> {
+    let mut guard = write_settings();
+    let Some(next_apps) = guard.managed_apps_after(app, managed)? else {
+        return Ok(false);
+    };
+    let mut next = guard.clone();
+    next.managed_apps = Some(next_apps);
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(true)
 }
 
 /// 记下当前是否处于轻量模式（见 [`AppSettings::lightweight_mode`]），值没变就不写盘。
@@ -2266,6 +2341,96 @@ mod tests {
         .expect("visible apps");
 
         assert!(visible.is_visible(&AppType::ClaudeDesktop));
+    }
+
+    #[test]
+    fn managed_apps_missing_means_every_app_is_managed() {
+        let settings: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(settings.managed_apps.is_none());
+        // 不看启用：逐个应用断言缺省值
+        assert!(AppType::all().all(|app| settings.manages(&app)));
+        // 没写过名单就不落盘：老用户的 settings.json 不多出字段
+        let saved = serde_json::to_value(&settings).expect("serialize");
+        assert!(saved.get("managedApps").is_none());
+    }
+
+    #[test]
+    fn managed_apps_list_only_manages_listed_apps() {
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"managedApps":["claude","codex","not-an-app"]}"#)
+                .expect("settings with list");
+        assert!(settings.manages(&AppType::Claude));
+        assert!(settings.manages(&AppType::Codex));
+        // 名单里没有的应用（包括以后新增的）不管
+        assert!(!settings.manages(&AppType::Gemini));
+        assert!(!settings.manages(&AppType::Qoder));
+    }
+
+    #[test]
+    fn disabling_an_app_materializes_the_list_in_default_order() {
+        let settings = AppSettings::default();
+        let next = settings
+            .managed_apps_after(&AppType::Codex, false)
+            .expect("can disable")
+            .expect("list changes");
+        // 不看启用：对照默认顺序
+        let expected: Vec<String> = AppType::all()
+            .filter(|app| *app != AppType::Codex)
+            .map(|app| app.as_str().to_string())
+            .collect();
+        assert_eq!(next, expected);
+
+        // 状态没变就不写
+        assert!(settings
+            .managed_apps_after(&AppType::Codex, true)
+            .expect("no-op")
+            .is_none());
+    }
+
+    #[test]
+    fn enabling_an_app_adds_it_back_in_default_order() {
+        let settings = AppSettings {
+            managed_apps: Some(vec!["gemini".into(), "claude".into()]),
+            ..AppSettings::default()
+        };
+        let next = settings
+            .managed_apps_after(&AppType::Codex, true)
+            .expect("can enable")
+            .expect("list changes");
+        assert_eq!(next, vec!["claude", "codex", "gemini"]);
+    }
+
+    #[test]
+    fn the_last_app_shown_in_the_sidebar_cannot_be_disabled() {
+        let only_claude = AppSettings {
+            managed_apps: Some(vec!["claude".into()]),
+            ..AppSettings::default()
+        };
+        let error = only_claude
+            .managed_apps_after(&AppType::Claude, false)
+            .expect_err("last app stays");
+        assert!(
+            matches!(error, AppError::Localized { key, .. } if key == "apps.keep_one_enabled"),
+            "{error}"
+        );
+
+        // 剩下的那个启用着、但从侧栏隐藏了，也不行：侧栏会是空的
+        let hidden_rest = AppSettings {
+            managed_apps: Some(vec!["claude".into(), "codex".into()]),
+            visible_apps: Some(VisibleApps {
+                codex: false,
+                ..VisibleApps::default()
+            }),
+            ..AppSettings::default()
+        };
+        assert!(hidden_rest
+            .managed_apps_after(&AppType::Claude, false)
+            .is_err());
+        // 停用那个隐藏着的没问题
+        assert!(hidden_rest
+            .managed_apps_after(&AppType::Codex, false)
+            .expect("can disable")
+            .is_some());
     }
 
     #[test]
