@@ -521,8 +521,8 @@
                         </div>
                         <div id="claudeFields">
                             <div class="subpanel">
-                                <p class="hint">Claude Code 三档模型。中转站提供的是原版 Claude 模型时全部留空，Claude Code 会用自带的模型列表；只有 DeepSeek、Kimi 这类非原生模型才需要写上。</p>
-                                <div class="fields three">
+                                <p class="hint">Claude Code 四档模型。中转站提供的是原版 Claude 模型时全部留空，Claude Code 会用自带的模型列表；只有 DeepSeek、Kimi 这类非原生模型才需要写上。</p>
+                                <div class="fields">
                                     <div class="field">
                                         <label for="haikuModel">Haiku</label>
                                         <input class="input" type="text" id="haikuModel" placeholder="example-fast">
@@ -537,6 +537,11 @@
                                         <label for="opusModel">Opus</label>
                                         <input class="input" type="text" id="opusModel" placeholder="example-pro">
                                         <span class="hint"><code>ANTHROPIC_DEFAULT_OPUS_MODEL</code></span>
+                                    </div>
+                                    <div class="field">
+                                        <label for="fableModel">Fable</label>
+                                        <input class="input" type="text" id="fableModel" placeholder="example-max">
+                                        <span class="hint"><code>ANTHROPIC_DEFAULT_FABLE_MODEL</code></span>
                                     </div>
                                 </div>
                             </div>
@@ -783,8 +788,8 @@
                     <p class="lede">按 UTF-8 编码，中文没问题。编码结果可以直接放进链接的 <code>config</code> 或 <code>content</code> 参数（生成器会自动做这一步）；解码用来检查链接里的配置对不对。</p>
                     <div class="grid2">
                         <div class="card">
-                            <h3>编码</h3>
-                            <textarea class="input mono" id="encodeInput" rows="6" placeholder="输入要编码的文本，JSON、TOML、Markdown 都可以"></textarea>
+                            <h3 id="encodeHeading">编码</h3>
+                            <textarea class="input mono" id="encodeInput" aria-labelledby="encodeHeading" rows="6" placeholder="输入要编码的文本，JSON、TOML、Markdown 都可以"></textarea>
                             <div class="actions"><button type="button" class="btn neutral" onclick="encodeToBase64()">编码为 Base64</button></div>
                             <div id="encodeResult" style="display: none;">
                                 <div class="linkbox" id="encodeOutput"></div>
@@ -794,8 +799,8 @@
                             </div>
                         </div>
                         <div class="card">
-                            <h3>解码</h3>
-                            <textarea class="input mono" id="decodeInput" rows="6" placeholder="粘贴 Base64，例如 eyJlbnYiOnsiaGVsbG8iOiJ3b3JsZCJ9fQ=="></textarea>
+                            <h3 id="decodeHeading">解码</h3>
+                            <textarea class="input mono" id="decodeInput" aria-labelledby="decodeHeading" rows="6" placeholder="粘贴 Base64，例如 eyJlbnYiOnsiaGVsbG8iOiJ3b3JsZCJ9fQ=="></textarea>
                             <div class="actions"><button type="button" class="btn neutral" onclick="decodeFromBase64()">解码为文本</button></div>
                             <div id="decodeResult" style="display: none;">
                                 <div class="linkbox" id="decodeOutput"></div>
@@ -1510,7 +1515,7 @@ api_backend = "responses"`;
 
             // 模型字段说明
             const modelHints = {
-                claude: '原版 Claude 模型留空；非原生模型写上，并填下面的三档',
+                claude: '原版 Claude 模型留空；非原生模型写上，并填下面的四档',
                 codex: '不写时用 gpt-5-codex',
                 gemini: '可选',
                 agy: '可选。写进网关的模型列表，作为 agy 的默认模型；写 Gemini 4 的型号会自动填好思考等级（v4.0.50 起）。不写时 agy 自己向网关取模型列表',
@@ -1573,6 +1578,7 @@ api_backend = "responses"`;
                 const haikuModel = document.getElementById('haikuModel').value.trim();
                 const sonnetModel = document.getElementById('sonnetModel').value.trim();
                 const opusModel = document.getElementById('opusModel').value.trim();
+                const fableModel = document.getElementById('fableModel').value.trim();
 
                 // URL 模式下，至少需要 endpoint 和 apiKey
                 if (!endpoint || !apiKey) {
@@ -1621,6 +1627,7 @@ api_backend = "responses"`;
                     if (haikuModel) params.append('haikuModel', haikuModel);
                     if (sonnetModel) params.append('sonnetModel', sonnetModel);
                     if (opusModel) params.append('opusModel', opusModel);
+                    if (fableModel) params.append('fableModel', fableModel);
                 }
             } else {
                 // 配置文件模式
@@ -1686,6 +1693,7 @@ api_backend = "responses"`;
                 const haikuModel = document.getElementById('haikuModel').value.trim();
                 const sonnetModel = document.getElementById('sonnetModel').value.trim();
                 const opusModel = document.getElementById('opusModel').value.trim();
+                const fableModel = document.getElementById('fableModel').value.trim();
 
                 // Base64 编码配置文件
                 const configB64 = utf8_to_b64(configJson);
@@ -1713,6 +1721,7 @@ api_backend = "responses"`;
                     if (haikuModel) params.append('haikuModel', haikuModel);
                     if (sonnetModel) params.append('sonnetModel', sonnetModel);
                     if (opusModel) params.append('opusModel', opusModel);
+                    if (fableModel) params.append('fableModel', fableModel);
                 }
             }
 
@@ -2162,7 +2171,7 @@ api_backend = "responses"`;
                     }
                 }
 
-                ['haikuModel', 'sonnetModel', 'opusModel'].forEach(key => {
+                ['haikuModel', 'sonnetModel', 'opusModel', 'fableModel'].forEach(key => {
                     if (paramsObj[key]) paramRows += row(key, esc(paramsObj[key]));
                 });
 

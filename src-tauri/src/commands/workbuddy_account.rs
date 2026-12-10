@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::commands::auth::{map_workbuddy_account, ManagedAuthAccount};
 use crate::error::AppError;
 use crate::services::workbuddy_account::{
-    WorkBuddyAccountManager, WorkBuddyLiveState, WorkBuddyQuota,
+    WorkBuddyAccountManager, WorkBuddyEdition, WorkBuddyLiveState, WorkBuddyQuota,
 };
 
 pub struct WorkBuddyAccountState(pub Arc<WorkBuddyAccountManager>);
@@ -46,52 +46,98 @@ pub async fn workbuddy_model_owners(
 pub async fn workbuddy_account_live_state(
     state: tauri::State<'_, WorkBuddyAccountState>,
 ) -> Result<WorkBuddyLiveState, String> {
-    run_workbuddy(&state.0, |manager| Ok(manager.live_state())).await
+    let edition = crate::workbuddy_config::current_edition();
+    run_workbuddy(&state.0, move |manager| Ok(manager.live_state_for(edition))).await
 }
 
-/// 收录 WorkBuddy 当前登录的账号（已收录的就更新副本）。
-#[tauri::command]
+/// 收录当前选中版本 WorkBuddy / WorkBuddy AI 当前登录的账号（已收录的就更新副本）。
+#[tauri::command(rename_all = "camelCase")]
 pub async fn workbuddy_account_import_current(
+    edition: Option<WorkBuddyEdition>,
+    app: tauri::AppHandle,
     state: tauri::State<'_, WorkBuddyAccountState>,
+    app_state: tauri::State<'_, crate::store::AppState>,
 ) -> Result<WorkBuddyImportResult, String> {
-    run_workbuddy(&state.0, |manager| {
-        let outcome = manager.import_current()?;
-        let current = manager.status()?.current_account_id;
+    let edition = edition.unwrap_or_else(crate::workbuddy_config::current_edition);
+    let imported = run_workbuddy(&state.0, move |manager| {
+        let outcome = manager.import_current_edition(edition)?;
+        let current = manager.status_for(edition)?.current_account_id;
         Ok(WorkBuddyImportResult {
             account: map_workbuddy_account(outcome.account, current.as_deref()),
             created: outcome.created,
         })
     })
-    .await
+    .await?;
+    crate::commands::official_cards_sync::sync_official_cards_and_emit(
+        &app,
+        app_state.inner(),
+        &crate::app_config::AppType::WorkBuddy,
+        Some(edition),
+        true,
+    )
+    .await;
+    Ok(imported)
 }
 
-/// 收录当前账号后在本机写登出标记，WorkBuddy 下次打开停在登录页（不调用服务端登出）。
+/// 收录当前账号后在本机写登出标记，客户端下次打开停在登录页（不调用服务端登出）。
 /// 传了 `reauth_account_id` 就是「重新登录」这个账号：之后登回它时替换它的旧快照，
 /// 结果经 `workbuddy_account_live_state` 的 `reauth` 报一次。
 #[tauri::command(rename_all = "camelCase")]
 pub async fn workbuddy_account_prepare_new_login(
+    app: tauri::AppHandle,
     reauth_account_id: Option<String>,
+    edition: Option<WorkBuddyEdition>,
     state: tauri::State<'_, WorkBuddyAccountState>,
+    app_state: tauri::State<'_, crate::store::AppState>,
 ) -> Result<Option<ManagedAuthAccount>, String> {
-    run_workbuddy(&state.0, move |manager| {
-        let captured = match reauth_account_id.as_deref() {
-            Some(account_id) => manager.prepare_reauth(account_id)?,
-            None => manager.prepare_new_login()?,
-        };
-        Ok(captured.map(|account| map_workbuddy_account(account, None)))
+    let fallback_edition = crate::workbuddy_config::current_edition();
+    let captured = run_workbuddy(&state.0, move |manager| {
+        match reauth_account_id.as_deref() {
+            Some(account_id) => manager.prepare_reauth(account_id),
+            None => manager.prepare_new_login_edition(edition.unwrap_or(fallback_edition)),
+        }
     })
-    .await
+    .await?;
+    if let Some(account) = &captured {
+        crate::commands::official_cards_sync::sync_official_cards_and_emit(
+            &app,
+            app_state.inner(),
+            &crate::app_config::AppType::WorkBuddy,
+            Some(account.edition),
+            true,
+        )
+        .await;
+    }
+    Ok(captured.map(|account| map_workbuddy_account(account, None)))
 }
 
-/// 打开 WorkBuddy 桌面端（让用户在里面登录）。
-#[tauri::command]
-pub async fn workbuddy_account_open_app() -> Result<(), String> {
-    tokio::task::spawn_blocking(open_workbuddy)
+/// 打开当前选中版本的 WorkBuddy / WorkBuddy AI 桌面端（让用户在里面登录）。
+#[tauri::command(rename_all = "camelCase")]
+pub async fn workbuddy_account_open_app(edition: Option<WorkBuddyEdition>) -> Result<(), String> {
+    let edition = edition.unwrap_or_else(crate::workbuddy_config::current_edition);
+    tokio::task::spawn_blocking(move || open_workbuddy_edition(edition))
         .await
         .map_err(|error| error.to_string())?
 }
 
-fn open_workbuddy() -> Result<(), String> {
+fn open_workbuddy_edition(edition: WorkBuddyEdition) -> Result<(), String> {
+    if try_open_workbuddy_edition(edition) {
+        return Ok(());
+    }
+    log::warn!(
+        "[WorkBuddyAccount] 没能自动打开桌面端（版本: {:?}）",
+        edition
+    );
+    let app_name = edition.display_name();
+    Err(AppError::localized(
+        "workbuddy.account.open_failed",
+        format!("没能打开 {app_name}，请手动打开。"),
+        format!("Couldn't open {app_name}. Open it manually."),
+    )
+    .to_string())
+}
+
+fn try_open_workbuddy_edition(edition: WorkBuddyEdition) -> bool {
     #[cfg(target_os = "macos")]
     {
         let opened = |args: &[&str]| {
@@ -101,39 +147,48 @@ fn open_workbuddy() -> Result<(), String> {
                 .status()
                 .is_ok_and(|status| status.success())
         };
-        if opened(&["-b", "com.tencent.workbuddy.mac"]) || opened(&["-a", "WorkBuddy"]) {
-            return Ok(());
+        if opened(&["-b", edition.mac_bundle_id()]) {
+            return true;
         }
-    }
-    // 推断的安装位置（未实测）：%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe
-    #[cfg(windows)]
-    {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let exe = std::path::PathBuf::from(local)
-                .join("Programs")
-                .join("WorkBuddy")
-                .join("WorkBuddy.exe");
-            if exe.exists() && std::process::Command::new(&exe).spawn().is_ok() {
-                return Ok(());
+        for app_name in edition.mac_app_names() {
+            if opened(&["-a", app_name]) {
+                return true;
             }
         }
+        false
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(windows)]
     {
-        if std::process::Command::new("workbuddy")
+        let Some(exe) = crate::workbuddy_config::find_windows_exe(edition) else {
+            return false;
+        };
+        std::process::Command::new(&exe)
             .stdin(std::process::Stdio::null())
             .spawn()
             .is_ok()
-        {
-            return Ok(());
-        }
     }
-    Err(AppError::localized(
-        "workbuddy.account.open_failed",
-        "没能打开 WorkBuddy，请手动打开。",
-        "Couldn't open WorkBuddy. Open it manually.",
-    )
-    .to_string())
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        if let Some(bin) = crate::workbuddy_config::find_linux_bin(edition) {
+            if std::process::Command::new(bin)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return true;
+            }
+        }
+        for bin in edition.linux_bin_names() {
+            if std::process::Command::new(bin)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// 这个 WorkBuddy 账号的套餐与积分。只有 WorkBuddy 正在运行、且它就是当前登着的号时才经

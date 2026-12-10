@@ -322,6 +322,7 @@
         "model": "模型",
         "oauthTitle": "OAuth 认证模式",
         "oauthHint": "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
+        "oauthHintGeminiCli": "Google 已于 2026 年 6 月 18 日停止为个人账号（免费、Google AI Pro、Google AI Ultra）提供 Gemini CLI 服务，这张卡只适用于 Gemini Code Assist 企业版（Standard / Enterprise）的 OAuth 登录。个人账号请改用 Antigravity，或选择其他预设填写 API Key。",
         "apiKeyPlaceholder": "请输入 Gemini API Key"
       },
       "managedAccount": {
@@ -342,8 +343,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team 高级席位",
           "enterprise": "Enterprise"
@@ -355,6 +355,18 @@
         "manage": "添加或管理 xAI 账号",
         "help": "切到这张卡后，Grok CLI 的登录（~/.grok/auth.json）会换成选中的账号；原来登录的号会先收进授权中心，切回「跟随 Grok CLI 登录」的卡时还原。",
         "xaiAccount": "xAI 账号"
+      },
+      "officialManaged": {
+        "addDescription": "官方账号在授权中心统一配置和管理。新增账号后会自动在供应商页面显示为独立卡片，方便随时切换。",
+        "manageAccounts": "前往授权中心管理账号",
+        "accountLabel": "官方账号",
+        "unboundAccount": "未绑定官方账号",
+        "openAuthCenter": "前往授权中心",
+        "editBoundHelp": "该卡片固定绑定此官方账号，不支持在卡片内切换账号。如需使用其他账号，请直接切换对应账号卡片或在授权中心管理。",
+        "editUnboundHelp": "每个官方账号均独立显示为一张卡片，不支持在卡片内切换账号。请前往授权中心登录或管理官方账号。",
+        "bindOnce": "绑定到授权中心账号",
+        "bindOnceHelp": "这张卡来自升级前，还没绑定账号。可以绑定一次授权中心账号，保存后不能再改。账号的添加和删除统一在授权中心处理。",
+        "deleteHint": "官方账号卡请在授权中心添加和删除"
       }
     },
     "duplicateLiveIdsLoadFailed": "读取配置中的供应商标识失败，请先修复配置后再试",
@@ -380,7 +392,6 @@
     "officialRouting": "官方账号路由",
     "nativeLogin": "Codex 登录",
     "followCodexLogin": "跟随 Codex 登录",
-    "followCodexLoginDescription": "账号会随 Codex CLI 当前登录变化",
     "openAiAccount": "OpenAI 账号",
     "accountNotSelected": "尚未选择账号",
     "chooseAccount": "选择账号",
@@ -1378,16 +1389,28 @@
       "accountUnsetChip": "未选账号",
       "emptyTitle": "还没有 WorkBuddy 账号",
       "emptyBody": "点「登录另一个账号」，在 WorkBuddy 里登录后，账号会自动收录到这里。",
+      "emptyBodyEdition": "点「登录另一个账号」，在 {{app}} 里登录后，账号会自动收录到这里。",
+      "notInstalledTitle": "未检测到 {{app}} 客户端",
+      "notInstalledBody": "未在本机找到 {{app}}（{{dir}}）的安装或登录记录。安装并登录后回到这里点「添加账号」，或在「应用」页切换版本。",
       "addAnotherTitle": "要用另一个账号？",
       "addAnotherBody": "先完全退出 WorkBuddy，点「登录另一个账号」（只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录后它会自动出现在列表里。",
       "addAnotherRunning": "WorkBuddy 正在运行：先完全退出它（含菜单栏/托盘），再点「登录另一个账号」。",
+      "addAnotherRunningEdition": "{{app}} 正在运行：先完全退出它（含菜单栏/托盘），再点「登录另一个账号」。",
       "preparedNewLogin": "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
+      "preparedNewLoginEdition": "已收录当前账号，{{app}} 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
       "switching": "正在切换…",
       "onlyOne": "WorkBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
       "quitFirst": "请先退出 WorkBuddy 再切换账号",
       "quitFirstBody": "完全退出 WorkBuddy（含菜单栏/托盘）后再切换，否则它会把当前登录写回去。",
+      "quitFirstEdition": "请先退出 {{app}} 再切换账号",
+      "quitFirstEditionBody": "完全退出 {{app}}（含菜单栏/托盘）后再切换，否则它会把当前登录写回去。",
       "switched": "已切换到「{{name}}」，下次打开 WorkBuddy 会使用这个账号。",
-      "switchFailed": "切换 WorkBuddy 账号失败"
+      "switchedEdition": "已切换到「{{name}}」，下次打开 {{app}} 会使用这个账号。",
+      "switchFailed": "切换 WorkBuddy 账号失败",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "这个账号属于 {{app}}，请先在「应用」页切换版本。",
+      "accountRemoved": "该账号已从授权中心移除",
+      "unboundManaged": "未绑定官方账号，请前往授权中心登录"
     },
     "quota": {
       "title": "额度",
@@ -1412,7 +1435,11 @@
       "expiryTitle": "积分到期时间",
       "expiryShowAll": "查看每笔积分的到期时间",
       "inTime": "{{time}}后"
-    }
+    },
+    "edition": "WorkBuddy 版本",
+    "globalEdition": "国际版",
+    "chinaEdition": "国内版",
+    "editionHint": "当前管理 {{app}}，可在「应用」页切换版本。"
   },
   "pi": {
     "empty": {
@@ -3902,6 +3929,7 @@
     "haikuModel": "Haiku 模型",
     "sonnetModel": "Sonnet 模型",
     "opusModel": "Opus 模型",
+    "fableModel": "Fable 模型",
     "multiModel": "多模态模型",
     "notes": "备注",
     "import": "导入",
@@ -4590,7 +4618,7 @@
     "columnVisible": "显示",
     "visibleHelp": "关掉后，这个应用不再出现在侧栏、托盘菜单、MCP / Skills 的应用列，以及提示词和会话的应用下拉里。只是不显示：它的供应商、MCP 等配置都还在，它自己的配置文件也不会被改动。",
     "desktopHelp": "Claude Desktop 是桌面应用，不能在这里安装或升级；CC Switch 通过它的配置文件接入。",
-    "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过它的配置文件（~/.workbuddy/models.json）接入。",
+    "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过所选版本的配置文件（~/.workbuddy/models.json 或国际版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity CLI 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
     "zcodeHelp": "ZCode 是桌面应用，不能在这里安装或升级，由它自己更新。CC Switch 通过配置文件（~/.zcode/v2/provider_config.json）与它对接。",
     "desktopUnsupported": "当前系统不支持",
@@ -4658,7 +4686,7 @@
       "unavailableOption": "{{model}}（已不在聚合里）",
       "unavailable": "所选模型已不在聚合名单里（成员被移除或模型不再发布），子代理暂时跟随主模型；加回来后自动恢复。",
       "noModels": "聚合名单里还没有发布的模型，先把供应商加入聚合。",
-      "classicOff": "子代理和主代理不在同一家，Codex 新版的子 agent 工具会把任务加密，只有主代理那家解得开，子代理会收不到任务。必须打开下面的「聚合模式下子 agent 用经典工具」。",
+      "classicOff": "当子代理和主代理不在同一家时，Codex 新版的子 agent 工具会把任务加密，只有主代理那家解得开，子代理会收不到任务。必须打开下面的「聚合模式下子 agent 用经典工具」。",
       "autoReviewModel": "自动审批模型",
       "autoReviewDescription": "Codex 开了自动审批（Approve for me）时，判断操作能不能放行用的模型，可以选聚合里别家的模型。改完需要重启 Codex。",
       "autoReviewDefaultOfficial": "官方 Auto Review（默认）",
@@ -4877,7 +4905,8 @@
     "failed": "额度查询失败",
     "reason": {
       "loginExpired": "登录已过期",
-      "tokenRefreshPending": "令牌待刷新"
+      "tokenRefreshPending": "令牌待刷新",
+      "geminiCliDiscontinued": "Google 已停止为个人账号提供 Gemini CLI 服务，请改用 Antigravity 或 API Key"
     },
     "updatedAt": "{{time}}更新",
     "clickToRefresh": "点击重新查询",
@@ -4905,6 +4934,20 @@
     "windows": {
       "title": "各档额度",
       "showAll": "查看各档额度"
+    },
+    "pace": {
+      "behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
+      "ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
+      "fast": "时间进度 {{elapsed}}%（超出进度 {{diff}}%，消耗极快）",
+      "onPace": "时间进度 {{elapsed}}%（与进度持平）",
+      "badgeRoomy": "宽裕",
+      "badgeNormal": "正常",
+      "badgeAhead": "偏快",
+      "badgeFast": "极快",
+      "targetRoomy": "宽裕 · {{target}}%",
+      "targetNormal": "正常 · {{target}}%",
+      "targetAhead": "偏快 · {{target}}%",
+      "targetFast": "极快 · {{target}}%"
     }
   },
   "appMatrix": {
@@ -5012,7 +5055,8 @@
       "codebuddyNote": "（按 .mcp.json → mcp.json → ~/.codebuddy.json 读取最先存在的一个）",
       "dshNote": "（写入所有已初始化的 profile：web、desktop、headless、acp。home 级的 ~/.dsh/cordis.patch.yml 不读取也不改写，其中的 MCP 请在该文件里管理）",
       "ok": "知道了",
-      "qoderNote": "（settings.json 顶层 mcpServers；国内版为 ~/.qoder-cn/settings.json）"
+      "qoderNote": "（settings.json 顶层 mcpServers；国内版为 ~/.qoder-cn/settings.json）",
+      "workbuddyNote": "（国际版为 ~/.workbuddy-ai/mcp.json）"
     },
     "templateLabels": {
       "sequential-thinking": "顺序思考"
@@ -5401,7 +5445,7 @@
       "xaiHelp": "用于 Claude Code、Claude Desktop、Codex 的 xAI 预设，以及 Grok Build 官方登录绑定。没指定账号的供应商用「默认」账号。",
       "agyHelp": "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       "codebuddyHelp": "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。",
-      "workbuddyHelp": "WorkBuddy 桌面端的官方登录。CC Switch 不能替 WorkBuddy 登录，只能收录它当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 WorkBuddy 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
+      "workbuddyHelp": "{{app}} 桌面端的官方登录。CC Switch 不能替 {{app}} 登录，只能收录 {{app}} 当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
       "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。"
@@ -5508,14 +5552,17 @@
     },
     "workbuddy": {
       "addedOn": "{{date}}收录",
-      "expiredNote": "登录已过期，点「重新登录」后在 WorkBuddy 里登录这个号",
+      "expiredNote": "登录已过期，点「重新登录」后在 {{app}} 里登录这个号",
       "reauthPrepared": "WorkBuddy 打开后会停在登录页。请登录 {{login}}，登录后 CC Switch 会用新的登录替换它的快照。",
+      "reauthPreparedEdition": "{{app}} 打开后会停在登录页。请登录 {{login}}，登录后 CC Switch 会用新的登录替换它的快照。",
       "reauthRunningTitle": "WorkBuddy 正在运行，没法让它停在登录页",
       "reauthRunningBody": "可以先完全退出 WorkBuddy（含菜单栏/托盘）再点「重新登录」；也可以直接在 WorkBuddy 里退出当前账号、重新登录 {{login}}，CC Switch 会自动替换它的快照。",
+      "reauthRunningEditionTitle": "{{app}} 正在运行，没法让它停在登录页",
+      "reauthRunningEditionBody": "可以先完全退出 {{app}}（含菜单栏/托盘）再点「重新登录」；也可以直接在 {{app}} 里退出当前账号、重新登录 {{login}}，CC Switch 会自动替换它的快照。",
       "reauthOtherAdded": "登录的不是 {{target}}，已把 {{login}} 作为新账号收录。",
       "reauthOtherUpdated": "登录的不是 {{target}}，{{login}} 已在列表里，副本已更新。",
-      "statusLoadFailed": "无法读取 WorkBuddy 账号，请重试。",
-      "empty": "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",
+      "statusLoadFailed": "无法读取 {{app}} 账号，请重试。",
+      "empty": "还没有 {{app}} 账号。先在 {{app}} 里登录，再收录当前登录的账号。",
       "plan": {
         "free": "免费版",
         "pro": "专业版",
@@ -5525,20 +5572,27 @@
         "_raw": "{{plan}}"
       },
       "importNow": "收录",
-      "removeNote": "只删除 CC Switch 里的快照，不会让 WorkBuddy 退出登录。",
+      "removeNote": "只删除 CC Switch 里的快照，不会让 {{app}} 退出登录。",
       "localOnly": "快照只在这台电脑上有效（登录凭据绑定本机），不会随云同步，换电脑后需要重新收录。",
       "runningTitle": "WorkBuddy 正在运行",
       "runningBody": "切换账号或登录另一个账号前，请先完全退出 WorkBuddy（含菜单栏/托盘），否则它会把当前登录写回去。",
-      "unrecognizedTitle": "认不出 WorkBuddy 当前登录的账号",
+      "runningEditionTitle": "{{app}} 正在运行",
+      "runningEditionBody": "切换账号或登录另一个账号前，请先完全退出 {{app}}（含菜单栏/托盘），否则它会把当前登录写回去。",
+      "notInstalledTitle": "未检测到 {{app}} 客户端",
+      "notInstalledBody": "未在本机找到 {{app}}（{{dir}}）的安装或登录记录。安装并登录后回到这里点「添加账号」，或在「应用」页切换版本。",
+      "unrecognizedTitle": "认不出 {{app}} 当前登录的账号",
       "unrecognizedBody": "登录文件的格式可能变了，暂时不能收录。在供应商列表切换到别的账号前会把它原样暂存。",
-      "notImportedTitle": "WorkBuddy 当前登着 {{login}}，还没收录到这里。",
+      "notImportedTitle": "{{app}} 当前登着 {{login}}，还没收录到这里。",
       "alreadyTitle": "当前登录的账号已在列表里（副本已更新）",
-      "alreadyBody": "要添加另一个账号：先完全退出 WorkBuddy，点「登录另一个账号」（CC Switch 只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录另一个账号，再回来点「添加账号」。",
-      "signedOutTitle": "WorkBuddy 当前没有登录",
-      "signedOutBody": "在 WorkBuddy 里登录后，回到这里点「添加账号」收录。",
+      "alreadyBody": "要添加另一个账号：先完全退出 {{app}}，点「登录另一个账号」（CC Switch 只在本机让 {{app}} 停在登录页，不会在服务端登出当前账号），在 {{app}} 里登录另一个账号，再回来点「添加账号」。",
+      "signedOutTitle": "{{app}} 当前没有登录",
+      "signedOutBody": "在 {{app}} 里登录后，回到这里点「添加账号」收录。",
       "prepareNewLogin": "登录另一个账号",
       "preparedNewLogin": "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
-      "openApp": "打开 WorkBuddy"
+      "preparedNewLoginEdition": "已收录当前账号，{{app}} 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
+      "openApp": "打开 WorkBuddy",
+      "openEdition": "打开 {{app}}",
+      "editionHint": "当前管理{{edition}}账号，可在「应用」页切换版本。"
     },
     "claude": {
       "pasteSubmitted": "已提交，正在完成登录…",
@@ -5688,7 +5742,9 @@
       "addFailed": "添加失败：{{error}}",
       "switched": "CodeBuddy 已切换到 {{name}}。正在运行的 CodeBuddy 会自动换过去，新开的也会用它。",
       "switchFailed": "切换失败：{{error}}",
-      "removeHint": "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换"
+      "removeHint": "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
+      "accountRemoved": "该账号已从授权中心移除",
+      "unboundManaged": "未绑定官方账号，请前往授权中心登录"
     },
     "login": {
       "confirmTitle": "登录新的 CodeBuddy 账号",

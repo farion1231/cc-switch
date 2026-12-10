@@ -138,6 +138,9 @@ pub struct DeepLinkImportRequest {
     /// Optional Opus model (Claude only, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opus_model: Option<String>,
+    /// Optional Fable model（Claude Code 的 `ANTHROPIC_DEFAULT_FABLE_MODEL`，Claude Desktop 的第四档）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fable_model: Option<String>,
     /// 供应商的接口格式：`anthropic` | `openai_chat` | `openai_responses` | `gemini_native`，
     /// 按应用换算成各自的字段（见 `provider::ApiFormat`）。没写时用各应用的默认格式。
     #[serde(skip_serializing_if = "Option::is_none")]

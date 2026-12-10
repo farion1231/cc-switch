@@ -129,12 +129,14 @@ pub async fn get_config_status(
                 path: dir.to_string_lossy().into_owned(),
             })
         }
-        AppType::WorkBuddy => Ok(ConfigStatus {
-            exists: crate::workbuddy_config::config_path().exists(),
-            path: crate::workbuddy_config::data_dir()
-                .to_string_lossy()
-                .into_owned(),
-        }),
+        AppType::WorkBuddy => {
+            let directory = crate::workbuddy_config::data_dir();
+            Ok(ConfigStatus {
+                exists: directory.join("models.json").exists()
+                    || crate::workbuddy_config::dir_has_workbuddy_data(&directory),
+                path: directory.to_string_lossy().into_owned(),
+            })
+        }
         AppType::Codebuddy => Ok(ConfigStatus {
             exists: crate::codebuddy_config::config_path().exists()
                 || crate::codebuddy_config::settings_path().exists(),
@@ -164,14 +166,18 @@ pub async fn get_config_status(
 /// 本机有没有装这个桌面应用（只查应用本体，不看配置文件）。
 #[tauri::command]
 pub async fn is_desktop_app_installed(app: String) -> Result<bool, String> {
-    let product_name = match AppType::from_str(&app)? {
-        AppType::WorkBuddy => "WorkBuddy",
-        AppType::ZCode => "ZCode",
-        other => return Err(format!("{} 不支持桌面应用检测", other.as_str())),
-    };
-    tokio::task::spawn_blocking(move || crate::desktop_app::is_installed(product_name))
-        .await
-        .map_err(|e| format!("检测 {product_name} 失败: {e}"))
+    match AppType::from_str(&app)? {
+        AppType::WorkBuddy => {
+            let edition = crate::workbuddy_config::current_edition();
+            tokio::task::spawn_blocking(move || crate::workbuddy_config::is_app_installed(edition))
+                .await
+                .map_err(|e| format!("检测 {} 失败: {e}", edition.display_name()))
+        }
+        AppType::ZCode => tokio::task::spawn_blocking(|| crate::desktop_app::is_installed("ZCode"))
+            .await
+            .map_err(|e| format!("检测 ZCode 失败: {e}")),
+        other => Err(format!("{} 不支持桌面应用检测", other.as_str())),
+    }
 }
 
 #[tauri::command]
@@ -196,10 +202,18 @@ pub async fn get_agy_admin_gateway_path() -> Result<Option<String>, String> {
 pub async fn get_config_dir(
     app: String,
     qoder_edition: Option<crate::qoder_config::QoderEdition>,
+    workbuddy_edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
 ) -> Result<String, String> {
     if app == "qoder" {
         if let Some(edition) = qoder_edition {
             return Ok(crate::qoder_config::data_dir(edition)
+                .to_string_lossy()
+                .into_owned());
+        }
+    }
+    if app == "workbuddy" {
+        if let Some(edition) = workbuddy_edition {
+            return Ok(crate::workbuddy_config::data_dir_for(edition)
                 .to_string_lossy()
                 .into_owned());
         }
@@ -327,7 +341,9 @@ mod tests {
             (None, &global),
         ] {
             assert_eq!(
-                get_config_dir("qoder".into(), requested).await.unwrap(),
+                get_config_dir("qoder".into(), requested, None)
+                    .await
+                    .unwrap(),
                 *expected
             );
         }
@@ -336,13 +352,81 @@ mod tests {
         let mut settings = crate::settings::get_settings();
         settings.qoder_edition = Some(QoderEdition::Cn);
         crate::settings::update_settings(settings).unwrap();
-        assert_eq!(get_config_dir("qoder".into(), None).await.unwrap(), cn);
         assert_eq!(
-            get_config_dir("qoder".into(), Some(QoderEdition::Global))
+            get_config_dir("qoder".into(), None, None).await.unwrap(),
+            cn
+        );
+        assert_eq!(
+            get_config_dir("qoder".into(), Some(QoderEdition::Global), None)
                 .await
                 .unwrap(),
             global
         );
         assert_eq!(crate::qoder_config::current_edition(), QoderEdition::Cn);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn workbuddy_directory_query_can_target_an_unsaved_edition() {
+        let home = TestHome::new();
+        let cn = home
+            .path()
+            .join("workbuddy-cn")
+            .to_string_lossy()
+            .into_owned();
+        let global = home
+            .path()
+            .join("workbuddy-ai")
+            .to_string_lossy()
+            .into_owned();
+        let mut settings = crate::settings::get_settings();
+        settings.workbuddy_edition = Some(crate::workbuddy_config::WorkBuddyEdition::Cn);
+        settings.workbuddy_config_dir = Some(cn.clone());
+        settings.workbuddy_ai_config_dir = Some(global.clone());
+        crate::settings::update_settings(settings).unwrap();
+
+        for (requested, expected) in [
+            (
+                Some(crate::workbuddy_config::WorkBuddyEdition::Global),
+                &global,
+            ),
+            (Some(crate::workbuddy_config::WorkBuddyEdition::Cn), &cn),
+            (None, &cn),
+        ] {
+            assert_eq!(
+                get_config_dir("workbuddy".into(), None, requested)
+                    .await
+                    .unwrap(),
+                *expected
+            );
+        }
+        assert_eq!(
+            crate::workbuddy_config::current_edition(),
+            crate::workbuddy_config::WorkBuddyEdition::Cn
+        );
+
+        let mut settings = crate::settings::get_settings();
+        settings.workbuddy_edition = Some(crate::workbuddy_config::WorkBuddyEdition::Global);
+        crate::settings::update_settings(settings).unwrap();
+        assert_eq!(
+            get_config_dir("workbuddy".into(), None, None)
+                .await
+                .unwrap(),
+            global
+        );
+        assert_eq!(
+            get_config_dir(
+                "workbuddy".into(),
+                None,
+                Some(crate::workbuddy_config::WorkBuddyEdition::Cn),
+            )
+            .await
+            .unwrap(),
+            cn
+        );
+        assert_eq!(
+            crate::workbuddy_config::current_edition(),
+            crate::workbuddy_config::WorkBuddyEdition::Global
+        );
     }
 }

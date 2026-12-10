@@ -731,6 +731,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           // 将结果转换为 UsageResult 格式更新缓存
           const usageData = quota.tiers.map((tier) => ({
             planName: tier.name,
+            extra: tier.resetsAt ?? undefined,
+            paceWindow: tier.paceWindow,
             remaining: 100 - tier.utilization,
             total: 100,
             used: tier.utilization,

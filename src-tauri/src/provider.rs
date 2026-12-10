@@ -421,9 +421,31 @@ pub struct UsageScript {
     pub team_project_id: Option<String>,
 }
 
+/// 档名能确定周期时沿用默认规则；来源可以提供真实周期，或标明档名是推断的。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PaceWindow {
+    #[default]
+    ByTier,
+    Unknown,
+    Seconds(u64),
+}
+
+impl PaceWindow {
+    pub fn is_by_tier(&self) -> bool {
+        *self == Self::ByTier
+    }
+}
+
 /// 用量数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageData {
+    #[serde(
+        rename = "paceWindow",
+        default,
+        skip_serializing_if = "PaceWindow::is_by_tier"
+    )]
+    pub pace_window: PaceWindow,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "planName")]
     pub plan_name: Option<String>,

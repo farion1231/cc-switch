@@ -23,6 +23,7 @@ pub(crate) mod grok_direct;
 mod grok_editor;
 pub(crate) mod icon;
 mod live;
+pub(crate) mod official_account_cards;
 mod omp;
 #[cfg(test)]
 mod opencode_tests;
@@ -1150,7 +1151,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn update_keeps_official_provider_id_when_binding_and_unbinding() {
+    fn update_keeps_official_provider_id_and_prevents_unbinding() {
         with_test_home(|state, _| {
             crate::settings::reload_settings().expect("reload settings");
             tauri::async_runtime::block_on(async {
@@ -1184,10 +1185,35 @@ mod tests {
             crate::settings::set_current_provider(&AppType::Codex, Some(provider_id))
                 .expect("set local current");
 
+            // 旧版「统一会话历史」注入进 live、又被回填进行里的形态，保存时剥掉。
+            unbound.settings_config["config"] = Value::String("model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\nsupports_websockets = true\nwire_api = \"responses\"\n".to_string());
+            ProviderService::update(state, AppType::Codex, Some(provider_id), unbound.clone())
+                .expect("update unbound card strips legacy custom config");
+
+            let saved_unbound = state
+                .db
+                .get_provider_by_id(provider_id, &AppType::Codex)
+                .expect("query unbound card")
+                .expect("unbound card should keep its ID");
+            assert!(ProviderService::managed_codex_oauth_account_id(&saved_unbound).is_none());
+            assert_eq!(saved_unbound.settings_config["config"], json!(""));
+            assert_eq!(
+                state
+                    .db
+                    .get_current_provider(&AppType::Codex)
+                    .expect("read database current")
+                    .as_deref(),
+                Some(provider_id)
+            );
+            assert_eq!(
+                crate::settings::get_current_provider(&AppType::Codex).as_deref(),
+                Some(provider_id)
+            );
+
             let mut bound = managed_codex_provider(provider_id, "acct-managed");
             bound.name = unbound.name.clone();
             ProviderService::update(state, AppType::Codex, Some(provider_id), bound)
-                .expect("bind managed account");
+                .expect("bind managed account once on unbound card");
 
             let saved_bound = state
                 .db
@@ -1211,29 +1237,18 @@ mod tests {
                 Some(provider_id)
             );
 
-            // 旧版「统一会话历史」注入进 live、又被回填进行里的形态，保存时剥掉。
-            unbound.settings_config["config"] = Value::String("model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\nsupports_websockets = true\nwire_api = \"responses\"\n".to_string());
-            ProviderService::update(state, AppType::Codex, Some(provider_id), unbound)
-                .expect("unbind managed account");
-
-            let saved_unbound = state
+            assert!(
+                ProviderService::update(state, AppType::Codex, Some(provider_id), unbound).is_err(),
+                "already-bound official card cannot be unbound"
+            );
+            let still_bound = state
                 .db
                 .get_provider_by_id(provider_id, &AppType::Codex)
-                .expect("query unbound card")
-                .expect("unbound card should keep its ID");
-            assert!(ProviderService::managed_codex_oauth_account_id(&saved_unbound).is_none());
-            assert_eq!(saved_unbound.settings_config["config"], json!(""));
+                .expect("query still bound card")
+                .expect("still bound card exists");
             assert_eq!(
-                state
-                    .db
-                    .get_current_provider(&AppType::Codex)
-                    .expect("read database current")
-                    .as_deref(),
-                Some(provider_id)
-            );
-            assert_eq!(
-                crate::settings::get_current_provider(&AppType::Codex).as_deref(),
-                Some(provider_id)
+                ProviderService::managed_codex_oauth_account_id(&still_bound).as_deref(),
+                Some("acct-managed")
             );
         });
     }
@@ -3405,8 +3420,18 @@ wire_api = "responses"
                 .expect("managed binding")
                 .account_id = Some("acct-b".to_string());
 
-            ProviderService::update(state, AppType::Codex, None, updated.clone())
-                .expect("directly update managed binding from A to B");
+            assert!(
+                ProviderService::update(state, AppType::Codex, None, updated).is_err(),
+                "already-bound official card cannot rebind directly to another account"
+            );
+
+            let target = managed_codex_provider("managed-official-b", "acct-b");
+            state
+                .db
+                .save_provider(&AppType::Codex, &target)
+                .expect("save managed official B");
+            ProviderService::switch(state, AppType::Codex, &target.id)
+                .expect("switch from account A card to account B card");
 
             assert_eq!(
                 tauri::async_runtime::block_on(
@@ -3416,16 +3441,28 @@ wire_api = "responses"
                 )
                 .as_deref(),
                 Some("cli-refresh-a1"),
-                "direct update must adopt A's CLI generation before overwriting live auth"
+                "switching away must adopt A's CLI generation before overwriting live auth"
             );
-            let saved = state
+            let saved_a = state
                 .db
                 .get_provider_by_id(&provider.id, &AppType::Codex)
-                .expect("read updated provider")
-                .expect("updated provider exists");
-            assert_eq!(saved.name, updated.name);
+                .expect("read provider A")
+                .expect("provider A exists");
             assert_eq!(
-                saved
+                saved_a
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.managed_account_id_for("codex_oauth"))
+                    .as_deref(),
+                Some("acct-a")
+            );
+            let saved_b = state
+                .db
+                .get_provider_by_id(&target.id, &AppType::Codex)
+                .expect("read provider B")
+                .expect("provider B exists");
+            assert_eq!(
+                saved_b
                     .meta
                     .as_ref()
                     .and_then(|meta| meta.managed_account_id_for("codex_oauth"))
@@ -3708,149 +3745,138 @@ wire_api = "responses"
 
     #[test]
     #[serial]
-    fn deleted_codex_account_can_rebind_or_switch_in_either_mode() {
+    fn deleted_codex_account_keeps_binding_and_allows_switch_in_either_mode() {
         for mode in ["direct", "proxy"] {
-            for rebind in [true, false] {
-                with_test_home(|state, _| {
-                    crate::settings::reload_settings().unwrap();
-                    let runtime = tauri::async_runtime::handle();
-                    let token = crate::codex_config::test_codex_id_token("same-user");
+            with_test_home(|state, _| {
+                crate::settings::reload_settings().unwrap();
+                let runtime = tauri::async_runtime::handle();
+                let token = crate::codex_config::test_codex_id_token("same-user");
+                runtime
+                    .block_on(
+                        state
+                            .codex_oauth_manager
+                            .add_test_account_with_workspace_and_access_token(
+                                "old-local-id",
+                                "workspace",
+                                "old-access",
+                                Some(&token),
+                            ),
+                    )
+                    .unwrap();
+                runtime.block_on(async {
+                    let mut config = state.db.get_global_proxy_config().await.unwrap();
+                    config.listen_port = 0;
+                    state.db.update_global_proxy_config(config).await.unwrap();
+                });
+                let current = managed_codex_provider("current", "old-local-id");
+                state.db.save_provider(&AppType::Codex, &current).unwrap();
+                ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
+                if mode == "proxy" {
                     runtime
-                        .block_on(
-                            state
-                                .codex_oauth_manager
-                                .add_test_account_with_workspace_and_access_token(
-                                    "old-local-id",
-                                    "workspace",
-                                    "old-access",
-                                    Some(&token),
-                                ),
-                        )
-                        .unwrap();
-                    runtime.block_on(async {
-                        let mut config = state.db.get_global_proxy_config().await.unwrap();
-                        config.listen_port = 0;
-                        state.db.update_global_proxy_config(config).await.unwrap();
-                    });
-                    let current = managed_codex_provider("current", "old-local-id");
-                    state.db.save_provider(&AppType::Codex, &current).unwrap();
-                    ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
-                    if mode == "proxy" {
-                        runtime
-                            .block_on(crate::mode::controller::enter(
-                                state,
-                                &AppType::Codex,
-                                false,
-                            ))
-                            .unwrap();
-                    }
-                    runtime
-                        .block_on(remove_codex_account_leaving_dangling_bindings(
+                        .block_on(crate::mode::controller::enter(
                             state,
-                            "old-local-id",
+                            &AppType::Codex,
+                            false,
                         ))
                         .unwrap();
-                    let restarted = (mode == "direct").then(|| AppState::new(state.db.clone()));
-                    let state = restarted.as_ref().unwrap_or(state);
-                    // Ordinary login creates a new local ID, even for the same user/workspace.
-                    runtime
-                        .block_on(
-                            state
-                                .codex_oauth_manager
-                                .add_test_account_with_workspace_and_access_token(
-                                    "new-local-id",
-                                    "workspace",
-                                    "new-access",
-                                    Some(&token),
-                                ),
-                        )
-                        .unwrap();
-                    assert_eq!(
-                        ProviderService::managed_codex_oauth_account_id(
-                            &state
-                                .db
-                                .get_provider_by_id("current", &AppType::Codex)
-                                .unwrap()
-                                .unwrap()
-                        )
-                        .as_deref(),
-                        Some("old-local-id")
-                    );
+                }
+                runtime
+                    .block_on(remove_codex_account_leaving_dangling_bindings(
+                        state,
+                        "old-local-id",
+                    ))
+                    .unwrap();
+                let restarted = (mode == "direct").then(|| AppState::new(state.db.clone()));
+                let state = restarted.as_ref().unwrap_or(state);
+                // Ordinary login creates a new local ID, even for the same user/workspace.
+                runtime
+                    .block_on(
+                        state
+                            .codex_oauth_manager
+                            .add_test_account_with_workspace_and_access_token(
+                                "new-local-id",
+                                "workspace",
+                                "new-access",
+                                Some(&token),
+                            ),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    ProviderService::managed_codex_oauth_account_id(
+                        &state
+                            .db
+                            .get_provider_by_id("current", &AppType::Codex)
+                            .unwrap()
+                            .unwrap()
+                    )
+                    .as_deref(),
+                    Some("old-local-id")
+                );
 
-                    // 绑定已失效：直连下进入路由要报错让用户重新绑定，客户端文件不动。
-                    if mode == "direct" {
-                        let error = runtime
-                            .block_on(crate::mode::controller::enter(
-                                state,
-                                &AppType::Codex,
-                                false,
-                            ))
-                            .unwrap_err();
-                        assert!(error.contains("选择账号"), "{error}");
-                        assert!(!crate::mode::current::is_proxy(&AppType::Codex));
-                        assert!(!state
-                            .proxy_service
-                            .live_has_proxy_placeholder(&AppType::Codex));
-                    }
-
-                    let target = managed_codex_provider(
-                        if rebind { "current" } else { "target" },
-                        "new-local-id",
-                    );
-                    if rebind {
-                        ProviderService::update(state, AppType::Codex, None, target.clone())
-                            .unwrap();
-                    } else {
-                        state.db.save_provider(&AppType::Codex, &target).unwrap();
-                        ProviderService::switch(state, AppType::Codex, &target.id).unwrap();
-                    }
-                    let auth: Value = read_json_file(&crate::codex_config::get_codex_auth_path())
-                        .unwrap_or_else(|error| panic!("{mode}, rebind={rebind}: {error}"));
-                    assert_eq!(
-                        auth["tokens"]["access_token"], "new-access",
-                        "{mode}, rebind={rebind}"
-                    );
-                    assert_eq!(
-                        crate::mode::current::provider_for(
-                            &state.db,
-                            &AppType::Codex,
-                            crate::mode::current::Purpose::InUse,
-                        )
-                        .unwrap()
-                        .as_deref(),
-                        Some(target.id.as_str())
-                    );
-
-                    if mode == "proxy" && !rebind {
-                        // 路由换了，直连指针仍是失效的那家：在路由模式下改它的绑定只存行，
-                        // 退出路由时再写回。
-                        ProviderService::update(
+                // 绑定已失效：直连下进入路由要报错让用户切换新卡片，客户端文件不动。
+                if mode == "direct" {
+                    let error = runtime
+                        .block_on(crate::mode::controller::enter(
                             state,
-                            AppType::Codex,
-                            None,
-                            managed_codex_provider("current", "new-local-id"),
-                        )
-                        .unwrap();
-                    }
-                    runtime.block_on(async {
-                        if mode == "direct" {
-                            crate::mode::controller::enter(state, &AppType::Codex, false)
-                                .await
-                                .unwrap();
-                        }
-                        crate::mode::controller::exit(state, &AppType::Codex)
+                            &AppType::Codex,
+                            false,
+                        ))
+                        .unwrap_err();
+                    assert!(error.contains("切换到其他账号卡片"), "{error}");
+                    assert!(!crate::mode::current::is_proxy(&AppType::Codex));
+                    assert!(!state
+                        .proxy_service
+                        .live_has_proxy_placeholder(&AppType::Codex));
+                }
+
+                assert!(
+                    ProviderService::update(
+                        state,
+                        AppType::Codex,
+                        None,
+                        managed_codex_provider("current", "new-local-id"),
+                    )
+                    .is_err(),
+                    "bound card with deleted account must reject rebinding"
+                );
+                let target = managed_codex_provider("target", "new-local-id");
+                state.db.save_provider(&AppType::Codex, &target).unwrap();
+                ProviderService::switch(state, AppType::Codex, &target.id).unwrap();
+                let auth: Value = read_json_file(&crate::codex_config::get_codex_auth_path())
+                    .unwrap_or_else(|error| panic!("{mode}: {error}"));
+                assert_eq!(auth["tokens"]["access_token"], "new-access", "{mode}");
+                assert_eq!(
+                    crate::mode::current::provider_for(
+                        &state.db,
+                        &AppType::Codex,
+                        crate::mode::current::Purpose::InUse,
+                    )
+                    .unwrap()
+                    .as_deref(),
+                    Some(target.id.as_str())
+                );
+
+                runtime.block_on(async {
+                    if mode == "direct" {
+                        crate::mode::controller::enter(state, &AppType::Codex, false)
                             .await
                             .unwrap();
-                        assert!(!state.proxy_service.is_running().await);
-                    });
-                    let restored: Value =
-                        read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
-                    assert_eq!(
-                        restored["tokens"]["access_token"], "new-access",
-                        "leaving routing mode must keep the replacement account ({mode}, rebind={rebind})"
-                    );
+                    }
+                    crate::mode::controller::exit(state, &AppType::Codex)
+                        .await
+                        .unwrap();
+                    assert!(!state.proxy_service.is_running().await);
                 });
-            }
+                if mode == "proxy" {
+                    ProviderService::switch(state, AppType::Codex, &target.id).unwrap();
+                }
+                let restored: Value =
+                    read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
+                assert_eq!(
+                    restored["tokens"]["access_token"], "new-access",
+                    "leaving routing mode must keep the replacement account ({mode})"
+                );
+            });
         }
     }
 
@@ -3871,6 +3897,16 @@ wire_api = "responses"
             .map_err(|error| error.to_string())
     }
 
+    async fn remove_codex_account(state: &AppState, id: &str) -> Result<(), String> {
+        let app = tauri::test::mock_builder()
+            .manage(crate::commands::CodexOAuthState(
+                state.codex_oauth_manager.clone(),
+            ))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        crate::commands::remove_account_and_cards(app.handle(), state, &AppType::Codex, id).await
+    }
+
     fn seed_codex_recovery_accounts(state: &AppState) {
         tauri::async_runtime::block_on(async {
             for (id, user) in [("acct-old", "old-user"), ("acct-new", "new-user")] {
@@ -3885,7 +3921,7 @@ wire_api = "responses"
 
     #[test]
     #[serial]
-    fn codex_account_removal_and_logout_unbind_current_and_inactive_cards() {
+    fn codex_account_removal_deletes_local_cards_while_logout_preserves_them() {
         for logout_all in [false, true] {
             with_test_home(|state, _| {
                 crate::settings::reload_settings().unwrap();
@@ -3931,31 +3967,33 @@ wire_api = "responses"
                     )
                     .unwrap();
                 } else {
-                    tauri::async_runtime::block_on(
-                        crate::commands::remove_codex_oauth_account_with_switch_lock(
-                            state, "acct-old",
-                        ),
-                    )
-                    .unwrap();
+                    tauri::async_runtime::block_on(remove_codex_account(state, "acct-old"))
+                        .unwrap();
                 }
-                for id in ["current", "legacy"] {
-                    let saved = state
+                if logout_all {
+                    for id in ["current", "legacy"] {
+                        let saved = state
+                            .db
+                            .get_provider_by_id(id, &AppType::Codex)
+                            .unwrap()
+                            .unwrap();
+                        assert_eq!(
+                            saved
+                                .meta
+                                .unwrap()
+                                .managed_account_id_for("codex_oauth")
+                                .as_deref(),
+                            Some("acct-old")
+                        );
+                    }
+                    let saved_legacy = state
                         .db
-                        .get_provider_by_id(id, &AppType::Codex)
+                        .get_provider_by_id("legacy", &AppType::Codex)
                         .unwrap()
                         .unwrap();
-                    assert!(saved.meta.unwrap().auth_binding.is_none());
-                    assert_eq!(saved.settings_config["auth"], json!({}));
-                    assert_eq!(saved.category.as_deref(), Some("official"));
-                }
-                let saved_legacy = state
-                    .db
-                    .get_provider_by_id("legacy", &AppType::Codex)
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(saved_legacy.notes, legacy.notes);
-                assert_eq!(saved_legacy.settings_config["model"], "keep-model");
-                let future: String = state
+                    assert_eq!(saved_legacy.notes, legacy.notes);
+                    assert_eq!(saved_legacy.settings_config["model"], "keep-model");
+                    let future: String = state
                     .db
                     .conn
                     .lock()
@@ -3966,7 +4004,12 @@ wire_api = "responses"
                         |row| row.get(0),
                     )
                     .unwrap();
-                assert_eq!(future, "keep");
+                    assert_eq!(future, "keep");
+                } else {
+                    for id in ["current", "legacy"] {
+                        assert!(!state.db.provider_exists(id, &AppType::Codex).unwrap());
+                    }
+                }
                 let bound_to = |id: &str, app: AppType| {
                     state
                         .db
@@ -3977,7 +4020,10 @@ wire_api = "responses"
                         .unwrap()
                         .managed_account_id_for("codex_oauth")
                 };
-                assert_eq!(bound_to("other", AppType::Codex).is_none(), logout_all);
+                assert_eq!(
+                    bound_to("other", AppType::Codex).as_deref(),
+                    Some("acct-new")
+                );
                 assert_eq!(
                     bound_to("foreign", AppType::Codex).as_deref(),
                     Some("acct-other-device")
@@ -4000,16 +4046,24 @@ wire_api = "responses"
                     .unwrap()
                     .auth_binding
                     .is_some());
-                assert_eq!(
-                    crate::settings::get_current_provider(&AppType::Codex).as_deref(),
-                    Some("current")
-                );
+                let active = crate::mode::current::direct_provider(&state.db, &AppType::Codex)
+                    .unwrap()
+                    .unwrap();
+                if logout_all {
+                    assert_eq!(active.id, "current");
+                } else {
+                    assert!(codex_direct::is_official(&active));
+                    assert_eq!(
+                        official_account_cards::bound_official_account_id(&AppType::Codex, &active),
+                        None
+                    );
+                }
                 assert!(!crate::codex_config::get_codex_auth_path().exists());
                 assert!(!crate::codex_config::codex_managed_oauth_live_auth_marker_exists());
-                ProviderService::switch(state, AppType::Codex, "legacy").unwrap();
+                assert!(ProviderService::switch(state, AppType::Codex, "legacy").is_err());
                 assert!(
                     !crate::codex_config::get_codex_auth_path().exists(),
-                    "unbound legacy card must not resurrect stored credentials"
+                    "hidden legacy card must not resurrect stored credentials"
                 );
                 assert!(state
                     .db
@@ -4022,64 +4076,46 @@ wire_api = "responses"
 
     #[test]
     #[serial]
-    fn codex_failed_batch_unbinding_rolls_back_and_leaves_a_recovery_path() {
-        for rebind in [false, true] {
-            with_test_home(|state, _| {
-                crate::settings::reload_settings().unwrap();
-                seed_codex_recovery_accounts(state);
-                let current = managed_codex_provider("a-current", "acct-old");
-                let second = managed_codex_provider("z-second", "acct-old");
-                let target = managed_codex_provider("target", "acct-new");
-                for provider in [&current, &second, &target] {
-                    state.db.save_provider(&AppType::Codex, provider).unwrap();
-                }
-                ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
-                state
-                    .db
-                    .conn
-                    .lock()
-                    .unwrap()
-                    .execute_batch(
-                        "CREATE TRIGGER reject_unbind BEFORE UPDATE OF meta ON providers
-                     WHEN OLD.id = 'z-second' AND json_extract(NEW.meta, '$.authBinding') IS NULL
-                     BEGIN SELECT RAISE(FAIL, 'injected unbind failure'); END;",
-                    )
-                    .unwrap();
-                let error = tauri::async_runtime::block_on(
-                    crate::commands::remove_codex_oauth_account_with_switch_lock(state, "acct-old"),
-                )
-                .unwrap_err();
-                assert!(error.contains("账号已删除") && error.contains("解绑失败"));
-                for id in [&current.id, &second.id] {
-                    assert_eq!(
-                        state
-                            .db
-                            .get_provider_by_id(id, &AppType::Codex)
-                            .unwrap()
-                            .unwrap()
-                            .meta
-                            .unwrap()
-                            .managed_account_id_for("codex_oauth")
-                            .as_deref(),
-                        Some("acct-old")
-                    );
-                }
-                assert!(
-                    !tauri::async_runtime::block_on(state.codex_oauth_manager.list_accounts())
-                        .iter()
-                        .any(|account| account.id == "acct-old")
-                );
-                if rebind {
-                    let replacement = managed_codex_provider(&current.id, "acct-new");
-                    ProviderService::update(state, AppType::Codex, None, replacement).unwrap();
-                } else {
-                    ProviderService::switch(state, AppType::Codex, &target.id).unwrap();
-                }
-                let auth: Value =
-                    read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
-                assert_eq!(auth["tokens"]["account_id"], "acct-new");
-            });
-        }
+    fn codex_account_removal_moves_direct_and_remembered_route_before_deleting_cards() {
+        with_test_home(|state, _| {
+            crate::settings::reload_settings().unwrap();
+            seed_codex_recovery_accounts(state);
+            let current = managed_codex_provider("a-current", "acct-old");
+            let second = managed_codex_provider("z-second", "acct-old");
+            let target = managed_codex_provider("target", "acct-new");
+            for provider in [&current, &second, &target] {
+                state.db.save_provider(&AppType::Codex, provider).unwrap();
+            }
+            ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
+            tauri::async_runtime::block_on(crate::mode::controller::set_route(
+                state,
+                &AppType::Codex,
+                &second.id,
+            ))
+            .unwrap();
+            tauri::async_runtime::block_on(remove_codex_account(state, "acct-old")).unwrap();
+            for id in [&current.id, &second.id] {
+                assert!(!state.db.provider_exists(id, &AppType::Codex).unwrap());
+            }
+            let fallback = crate::mode::current::direct_provider(&state.db, &AppType::Codex)
+                .unwrap()
+                .unwrap();
+            assert_eq!(fallback.id, crate::database::CODEX_OFFICIAL_PROVIDER_ID);
+            assert_eq!(
+                crate::mode::current::mode_state(&AppType::Codex)
+                    .proxy_route
+                    .as_deref(),
+                Some(fallback.id.as_str())
+            );
+            assert!(
+                !tauri::async_runtime::block_on(state.codex_oauth_manager.list_accounts())
+                    .iter()
+                    .any(|account| account.id == "acct-old")
+            );
+            ProviderService::switch(state, AppType::Codex, &target.id).unwrap();
+            let auth: Value = read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
+            assert_eq!(auth["tokens"]["account_id"], "acct-new");
+        });
     }
 
     #[test]
@@ -4212,12 +4248,31 @@ wire_api = "responses"
                     .test_cache_access_token("new-local-id", "new-access")
                     .await;
             });
-            let target = managed_codex_provider("current", "new-local-id");
-            ProviderService::update(&restarted, AppType::Codex, None, target).unwrap();
+            assert!(
+                ProviderService::update(
+                    &restarted,
+                    AppType::Codex,
+                    None,
+                    managed_codex_provider("current", "new-local-id"),
+                )
+                .is_err(),
+                "bound card with deleted account must reject direct rebinding after startup"
+            );
+            let target = managed_codex_provider("target", "new-local-id");
+            restarted
+                .db
+                .save_provider(&AppType::Codex, &target)
+                .unwrap();
+            ProviderService::switch(&restarted, AppType::Codex, &target.id).unwrap();
             runtime.block_on(async {
-                crate::mode::controller::enter(&restarted, &AppType::Codex, false)
-                    .await
-                    .unwrap();
+                crate::mode::controller::enter_with_route(
+                    &restarted,
+                    &AppType::Codex,
+                    false,
+                    Some(&target.id),
+                )
+                .await
+                .unwrap();
                 assert!(
                     restarted
                         .db
@@ -4266,12 +4321,8 @@ wire_api = "responses"
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     started_tx.send(()).expect("signal removal start");
-                    let result = tauri::async_runtime::block_on(
-                        crate::commands::remove_codex_oauth_account_with_switch_lock(
-                            state,
-                            "acct-managed",
-                        ),
-                    );
+                    let result =
+                        tauri::async_runtime::block_on(remove_codex_account(state, "acct-managed"));
                     done_tx.send(result).expect("send removal result");
                 });
                 started_rx.recv().expect("wait for removal task");
@@ -5780,15 +5831,6 @@ wire_api = "responses"
                     )
                     .await
                     .expect("seed managed account A");
-                state
-                    .codex_oauth_manager
-                    .add_test_account_with_user_identity(
-                        "acct-managed-b",
-                        "managed-token-b",
-                        "user-b",
-                    )
-                    .await
-                    .expect("seed managed account B");
             });
 
             let mut official = Provider::with_id(
@@ -5838,12 +5880,8 @@ wire_api = "responses"
                 .expect("save third party");
 
             let mut updated = official.clone();
-            updated
-                .meta
-                .as_mut()
-                .and_then(|meta| meta.auth_binding.as_mut())
-                .expect("managed binding")
-                .account_id = Some("acct-managed-b".to_string());
+            updated.name = "OpenAI Official Renamed".to_string();
+            updated.settings_config["config"] = json!("model = \"gpt-5.4-mini\"\n");
 
             let switch_guard = tauri::async_runtime::block_on(
                 state
@@ -5900,12 +5938,17 @@ wire_api = "responses"
                 .get_provider_by_id(&official.id, &AppType::Codex)
                 .expect("read saved official")
                 .expect("official exists");
+            assert_eq!(saved_official.name, "OpenAI Official Renamed");
+            assert_eq!(
+                saved_official.settings_config["config"],
+                json!("model = \"gpt-5.4-mini\"\n")
+            );
             assert_eq!(
                 saved_official
                     .meta
                     .as_ref()
                     .and_then(|meta| meta.managed_account_id_for("codex_oauth")),
-                Some("acct-managed-b".to_string())
+                Some("acct-managed-a".to_string())
             );
         });
     }
@@ -6096,6 +6139,25 @@ impl ProviderService {
                     );
                 }
                 state.db.save_provider(&app_type, provider)?;
+            }
+            return Ok(saved);
+        }
+        if app_type == AppType::WorkBuddy {
+            let mut saved = state.db.get_provider_rows(&AppType::WorkBuddy)?.readable;
+            match crate::workbuddy_config::get_providers() {
+                Ok(native) => {
+                    for (id, provider) in &mut saved {
+                        if !crate::workbuddy_config::is_official_provider(provider) {
+                            Self::set_provider_live_config_managed(
+                                provider,
+                                native.contains_key(id),
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    log::warn!("Could not read WorkBuddy models.json: {error}");
+                }
             }
             return Ok(saved);
         }
@@ -6706,6 +6768,13 @@ impl ProviderService {
         let app_type = AppType::Codex;
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
+        if kind == EditorSaveKind::Update {
+            official_account_cards::ensure_official_binding_unchanged(
+                &app_type,
+                existing.as_ref(),
+                &provider,
+            )?;
+        }
         let mut provider = provider;
         let plan = codex_editor::plan_save(
             existing.as_ref().map(|row| &row.settings_config),
@@ -6767,6 +6836,13 @@ impl ProviderService {
     ) -> Result<bool, AppError> {
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
+        if kind == EditorSaveKind::Update {
+            official_account_cards::ensure_official_binding_unchanged(
+                &app_type,
+                existing.as_ref(),
+                &provider,
+            )?;
+        }
         let stored = existing.as_ref().map(|row| &row.settings_config);
         let mut provider = provider;
         enum Edits {
@@ -6910,6 +6986,11 @@ impl ProviderService {
         let app_type = AppType::Claude;
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
+        official_account_cards::ensure_official_binding_unchanged(
+            &app_type,
+            existing.as_ref(),
+            &provider,
+        )?;
         let mut provider = provider;
         Self::normalize_provider_if_claude(&app_type, &mut provider);
         let plan = claude_editor::plan_save(
@@ -6988,6 +7069,11 @@ impl ProviderService {
         // 字段会盖掉刚写的代理契约）。Codex 还要在锁里读旧行，看它是不是托管账号的行。
         let _switch_guard = lock_settled_holding_native(state, &app_type)?;
         let existing_provider = state.db.get_provider_by_id(&original_id, &app_type)?;
+        official_account_cards::ensure_official_binding_unchanged(
+            &app_type,
+            existing_provider.as_ref(),
+            &provider,
+        )?;
         // Normalize Claude model keys
         Self::normalize_provider_if_claude(&app_type, &mut provider);
         Self::validate_provider_settings(&app_type, &provider)?;
@@ -7381,6 +7467,23 @@ impl ProviderService {
     /// 对于累加模式应用（OpenCode, OpenClaw），可以随时删除任意供应商，同时从 live 配置中移除。
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
+        // Guard the account-binding check and deletion with the same lock as card creation/edits.
+        let _official_guard = if official_account_cards::auth_provider_for_app(&app_type).is_some()
+            && !uses_native_lock(&app_type)
+        {
+            Some(crate::mode::controller::lock_settled_blocking(
+                state, &app_type,
+            )?)
+        } else {
+            None
+        };
+        if let Some(Ok(provider)) = state.db.read_provider(&app_type, id)? {
+            official_account_cards::ensure_card_deletable(&app_type, &provider)?;
+        }
+        Self::delete_inner(state, app_type, id)
+    }
+
+    fn delete_inner(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
         if state.db.get_unreadable_provider(&app_type, id)?.is_some() {
             return Self::delete_unreadable(state, &app_type, id);
         }
@@ -7482,6 +7585,13 @@ impl ProviderService {
                 && existing
                     .as_ref()
                     .is_some_and(crate::workbuddy_config::is_official_provider);
+            if app_type == AppType::WorkBuddy {
+                if !workbuddy_official {
+                    crate::workbuddy_config::remove_provider_from_all_editions(id)?;
+                }
+                state.db.delete_provider(&app_type, id)?;
+                return Ok(());
+            }
             let codebuddy_official = existing
                 .as_ref()
                 .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));
@@ -7504,11 +7614,20 @@ impl ProviderService {
 
         // Stack 名单里的先移出（和客户端文件同一个操作提交，key 留在登记簿里），成功了再删行。
         // 删行失败时它已经不在名单里，重新加入即可。
+        // Antigravity 这时已经拿着原生锁，也就是它的切换锁（不可重入），只能走持锁版（#10426）。
         if crate::mode::stack::is_member(&app_type, id)? {
-            futures::executor::block_on(crate::mode::controller::set_stack_member(
-                state, &app_type, id, false,
-            ))
-            .map_err(|error| AppError::Message(error.message))?;
+            let removed = if uses_native_lock(&app_type)
+                || official_account_cards::auth_provider_for_app(&app_type).is_some()
+            {
+                futures::executor::block_on(crate::mode::controller::set_stack_member_holding_lock(
+                    state, &app_type, id, false,
+                ))
+            } else {
+                futures::executor::block_on(crate::mode::controller::set_stack_member(
+                    state, &app_type, id, false,
+                ))
+            };
+            removed.map_err(|error| AppError::Message(error.message))?;
         }
 
         state.db.delete_provider(&app_type, id)?;

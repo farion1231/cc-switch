@@ -12,6 +12,7 @@ import {
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { pluginKeys } from "@/hooks/usePlugins";
 import { qoderKeys } from "@/lib/api/qoder";
+import { promptKeys } from "@/lib/query/prompts";
 import type { Settings } from "@/types";
 import {
   ALL_DIRECTORY_FIELDS,
@@ -22,6 +23,7 @@ import {
   sanitizeDir,
   sanitizeDirectoryFields,
 } from "@/config/directoryApps";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
 import {
   useDirectorySettings,
@@ -197,6 +199,36 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     [t],
   );
 
+  const invalidateWorkBuddyEditionCaches = useCallback(
+    async (previous: Settings | undefined, next: Settings) => {
+      if (
+        workbuddyEdition(next, i18n.language) ===
+        workbuddyEdition(previous, i18n.language)
+      ) {
+        return;
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["providers", "workbuddy"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["workbuddy", "modelOwners"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["config-status", "workbuddy"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "workbuddy_account"],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["workbuddy-account-live"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["workbuddy-account-quota"],
+        }),
+        queryClient.invalidateQueries({ queryKey: promptKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
+      ]);
+    },
+    [i18n.language, queryClient],
+  );
+
   // 即时保存设置（用于 General 标签页的实时更新）
   // 保存基础配置 + 独立的系统 API 调用（开机自启）
   const autoSaveSettings = useCallback(
@@ -222,14 +254,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           language: mergedSettings.language,
         };
 
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
+        // 在 mutate 之前从实时缓存捕获上一次持久化的设置，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
+        const prevSettings =
+          queryClient.getQueryData<Settings>(["settings"]) ?? data;
+        const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
 
         // 保存到配置文件
         await saveMutation.mutateAsync(payload);
+        await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
         // 如果开机自启状态改变，调用系统 API
         if (
@@ -314,7 +347,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         throw error;
       }
     },
-    [data, queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
+    [
+      data,
+      invalidateWorkBuddyEditionCaches,
+      queryClient,
+      saveMutation,
+      settings,
+      syncClaudePluginIfChanged,
+      t,
+    ],
   );
 
   // 完整保存设置（用于 Advanced 标签页的手动保存）
@@ -341,13 +382,14 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           language: mergedSettings.language,
         };
 
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
+        // 在 mutate 之前从实时缓存捕获上一次持久化的设置，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
+        const prevSettings =
+          queryClient.getQueryData<Settings>(["settings"]) ?? data;
+        const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
 
         await saveMutation.mutateAsync(payload);
+        await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
         await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);
         // 基准值换成刚存的：设置页不卸载，下次比较和「需要重启」都只跟真正没保存的改动走
@@ -486,9 +528,17 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["copilot", "cli-signed-in-account"]);
           invalidateSkillsAndSessions = true;
         }
-        if (dirChanged("workbuddyConfigDir")) {
+        if (
+          dirChanged("workbuddyConfigDir") ||
+          dirChanged("workbuddyAiConfigDir")
+        ) {
           invalidate(["providers", "workbuddy"]);
+          invalidate(["workbuddy", "modelOwners"]);
           invalidate(["config-status", "workbuddy"]);
+          invalidate(["managed-auth-status", "workbuddy_account"]);
+          invalidate(["workbuddy-account-live"]);
+          invalidate(["workbuddy-account-quota"]);
+          invalidate(promptKeys.all);
           invalidateSkillsAndSessions = true;
         }
         if (dirChanged("codebuddyConfigDir")) {
@@ -537,6 +587,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       commitAppConfigDir,
       data,
       initialAppConfigDir,
+      invalidateWorkBuddyEditionCaches,
       queryClient,
       saveMutation,
       settings,

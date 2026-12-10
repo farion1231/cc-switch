@@ -643,14 +643,14 @@ describe("buildAdditiveSections", () => {
       "codebuddy.official.expired",
     );
     expect(button(sections, "cb-gone", "add").disabledReason).toBe(
-      "codebuddy.official.accountDeleted",
+      "codebuddy.official.accountRemoved",
     );
     expect(item(sections, "cb-gone").chips.map((chip) => chip.key)).toEqual([
       "official",
       "accountDeleted",
     ]);
     expect(button(sections, "cb-unbound", "add").disabledReason).toBe(
-      "codebuddy.official.unbound",
+      "codebuddy.official.unboundManaged",
     );
     // 模型卡照旧
     button(sections, "qwen", "add").onClick();
@@ -1247,8 +1247,9 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     });
   const custom = provider("custom", { meta: { liveConfigManaged: true } });
   const base = (overrides: Record<string, unknown> = {}) => ({
+    edition: "cn" as const,
     accountIds: new Set(["u-1", "u-2"]) as ReadonlySet<string>,
-    currentAccountId: "u-1",
+    currentAccountId: "u-1" as string | null,
     running: false,
     switching: false,
     ...overrides,
@@ -1287,7 +1288,7 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     expect(button(sections, "custom", "remove").disabledReason).toBeUndefined();
   });
 
-  it("keeps at most one official card in Added", () => {
+  it("keeps at most one official card in Added per active account", () => {
     const { sections } = build(base({ currentAccountId: "u-2" }), [
       wbCard("a", "u-1"),
       wbCard("b", "u-2"),
@@ -1295,6 +1296,29 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     ]);
     const added = sections.find((s) => s.key === "added")!;
     expect(added.items.map((i) => i.provider.id)).toEqual(["custom", "b"]);
+  });
+
+  it("flags an official card bound to the other WorkBuddy edition", () => {
+    const { sections } = build(
+      base({
+        edition: "cn",
+        accountIds: new Set(["u-1"]),
+        currentAccountId: "u-1",
+      }),
+      [wbCard("cn", "u-1"), wbCard("ai-card", "ai:u-1")],
+    );
+    expect(
+      sections.map((s) => [s.key, s.items.map((i) => i.provider.id)]),
+    ).toEqual([
+      ["added", ["custom", "cn"]],
+      ["available", ["ai-card"]],
+    ]);
+    expect(item(sections, "ai-card").chips.map((c) => c.key)).toContain(
+      "otherEdition",
+    );
+    expect(button(sections, "ai-card", "add").disabledReason).toBe(
+      "workbuddy.official.otherEditionHint",
+    );
   });
 
   it("does not let the in-use official card be removed on its own", () => {
@@ -1328,7 +1352,7 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
   it("cannot add a card whose account was deleted", () => {
     const { sections } = build(base(), [wbCard("gone", "u-9")]);
     expect(button(sections, "gone", "add").disabledReason).toBe(
-      "workbuddy.official.accountDeleted",
+      "workbuddy.official.accountRemoved",
     );
     expect(item(sections, "gone").chips.map((c) => c.key)).toContain(
       "accountMissing",
@@ -1336,7 +1360,7 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     // 账号删了，即便 id 恰好对得上当前登录也不进「已添加」
     const unset = build(base(), [wbCard("none")]).sections;
     expect(button(unset, "none", "add").disabledReason).toBe(
-      "workbuddy.official.accountUnset",
+      "workbuddy.official.unboundManaged",
     );
   });
 });
@@ -1424,4 +1448,75 @@ describe("Antigravity switch cards", () => {
     button(sections, "official", "switch").onClick();
     expect(input.actions.switchDirect).toHaveBeenCalledWith(official);
   });
+});
+
+describe("official account card management", () => {
+  it.each(["claude", "codex", "grokbuild", "agy"] as const)(
+    "protects bound %s cards in every mode while retaining native-login cards",
+    (app) => {
+      const targets = {
+        claude: "claude_official",
+        codex: "codex_oauth",
+        grokbuild: "xai_oauth",
+        agy: "agy_oauth",
+      };
+      const card = provider("bound", {
+        category: "official",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: targets[app],
+            accountId: "account",
+          },
+        },
+      });
+      for (const view of ["direct", "route", "stack"] as AppMode[]) {
+        const { sections } = build({
+          app,
+          active: "direct",
+          view,
+          providers: [card, official, relay],
+        });
+        expect(item(sections, "bound").deleteDisabledReason).toBe(
+          "provider.form.officialManaged.deleteHint",
+        );
+        expect(item(sections, "official").deleteDisabledReason).toBeUndefined();
+      }
+    },
+  );
+  it.each(["copilot", "workbuddy", "codebuddy"] as const)(
+    "protects %s account cards in additive lists",
+    (app) => {
+      const targets = {
+        copilot: "github_copilot",
+        workbuddy: "workbuddy_account",
+        codebuddy: "codebuddy_oauth",
+      };
+      const card = provider("bound", {
+        category: "official",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: targets[app],
+            accountId: "account",
+          },
+        },
+      });
+      const sections = buildAdditiveSections({
+        app,
+        t,
+        providers: [card],
+        isInConfig: () => false,
+        actions: {
+          add: vi.fn(),
+          remove: vi.fn(),
+          disableOmo: vi.fn(),
+          setDefault: vi.fn(),
+        },
+      });
+      expect(item(sections, "bound").deleteDisabledReason).toBe(
+        "provider.form.officialManaged.deleteHint",
+      );
+    },
+  );
 });

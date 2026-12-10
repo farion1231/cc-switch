@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
+
+export type { WorkBuddyEdition };
 import type { CredentialStatus } from "@/types/subscription";
 
 export type ManagedAuthProvider =
@@ -43,7 +46,7 @@ export interface ManagedAuthAccount {
   login_expires_at?: number | null;
   /** Claude official only: plan (`pro` / `max` / `team` / `enterprise`) from the account's sign-in. */
   plan?: string | null;
-  /** Claude official only: `rateLimitTier` (e.g. `default_claude_max_20x`), tells Max 5x from 20x. */
+  /** Claude official only: `rateLimitTier` (e.g. `default_claude_max_20x`), tells Max from Ultra (formerly Max 5x / 20x). */
   rate_limit_tier?: string | null;
 }
 
@@ -165,8 +168,10 @@ export async function agyAccountImportCurrent(): Promise<ManagedAuthAccount> {
   return invoke<ManagedAuthAccount>("agy_account_import_current");
 }
 
-/** WorkBuddy 桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
+/** WorkBuddy / WorkBuddy AI 当前选中版本桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
 export interface WorkBuddyLiveState {
+  edition?: WorkBuddyEdition;
+  installed?: boolean;
   running: boolean;
   signedIn: boolean;
   recognized: boolean;
@@ -181,6 +186,7 @@ export interface WorkBuddyLiveState {
 export interface WorkBuddyReauthOutcome {
   /** 这次结果的标识（完成时刻，毫秒） */
   id: number;
+  edition?: WorkBuddyEdition;
   targetId: string;
   targetLogin: string;
   accountId: string;
@@ -201,29 +207,41 @@ export async function workbuddyAccountLiveState(): Promise<WorkBuddyLiveState> {
   return invoke<WorkBuddyLiveState>("workbuddy_account_live_state");
 }
 
-/** 收录 WorkBuddy 当前登录的账号（已收录的就更新副本）。 */
-export async function workbuddyAccountImportCurrent(): Promise<WorkBuddyImportResult> {
-  return invoke<WorkBuddyImportResult>("workbuddy_account_import_current");
+/** 收录 WorkBuddy / WorkBuddy AI 当前登录的账号（已收录的就更新副本）。 */
+export async function workbuddyAccountImportCurrent(
+  edition?: WorkBuddyEdition,
+): Promise<WorkBuddyImportResult> {
+  return invoke<WorkBuddyImportResult>("workbuddy_account_import_current", {
+    edition: edition ?? null,
+  });
 }
 
 /**
- * 先收录当前账号，再在本机写登出标记，让 WorkBuddy 下次打开停在登录页
- * （不调用服务端登出）。要求 WorkBuddy 已退出。
+ * 先收录当前账号，再在本机写登出标记，让客户端下次打开停在登录页
+ * （不调用服务端登出）。要求对应版本已退出。
  *
  * 传 `reauthAccountId` 是「重新登录」这个账号：之后登回它时替换它的旧快照，结果经
- * `workbuddyAccountLiveState` 的 `reauth` 告诉界面。WorkBuddy 运行中时照样报错，但目标已记下。
+ * `workbuddyAccountLiveState` 的 `reauth` 告诉界面。运行中时照样报错，但目标已记下。
  */
 export async function workbuddyAccountPrepareNewLogin(
   reauthAccountId?: string,
+  edition?: WorkBuddyEdition,
 ): Promise<ManagedAuthAccount | null> {
   return invoke<ManagedAuthAccount | null>(
     "workbuddy_account_prepare_new_login",
-    { reauthAccountId: reauthAccountId ?? null },
+    {
+      reauthAccountId: reauthAccountId ?? null,
+      edition: edition ?? null,
+    },
   );
 }
 
-export async function workbuddyAccountOpenApp(): Promise<void> {
-  return invoke("workbuddy_account_open_app");
+export async function workbuddyAccountOpenApp(
+  edition?: WorkBuddyEdition,
+): Promise<void> {
+  return invoke("workbuddy_account_open_app", {
+    edition: edition ?? null,
+  });
 }
 
 /** 一次经 WorkBuddy 查到的套餐与积分（缓存在 CC Switch 的账号表里）。 */

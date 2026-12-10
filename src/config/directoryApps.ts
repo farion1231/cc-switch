@@ -1,5 +1,6 @@
 import type { AppId } from "@/lib/api";
 import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import type { Settings } from "@/types";
 
 /**
@@ -118,7 +119,7 @@ export const DIRECTORY_APPS = [
     field: "workbuddyConfigDir",
     defaultFolder: ".workbuddy",
     placeholderKey: "settings.browsePlaceholderWorkbuddy",
-    syncsLive: true,
+    syncsLive: false,
   },
   {
     app: "codebuddy",
@@ -151,24 +152,39 @@ export const DIRECTORY_APPS = [
 
 type DirectoryApp = (typeof DIRECTORY_APPS)[number];
 export type DirectoryAppId = DirectoryApp["app"];
-export type DirectoryField = DirectoryApp["field"] | "qoderCnConfigDir";
+export type DirectoryField =
+  | DirectoryApp["field"]
+  | "qoderCnConfigDir"
+  | "workbuddyAiConfigDir";
 export type DirectoryFields = Pick<Settings, DirectoryField>;
 
-/** 含按版本拆分的全部目录覆盖字段（Qoder 额外带国内版 `qoderCnConfigDir`）。 */
+/** 含按版本拆分的全部目录覆盖字段（Qoder 额外带国内版 `qoderCnConfigDir`，WorkBuddy 额外带国际版 `workbuddyAiConfigDir`）。 */
 export const ALL_DIRECTORY_FIELDS: readonly DirectoryField[] = [
   ...DIRECTORY_APPS.map(({ field }) => field),
   "qoderCnConfigDir",
+  "workbuddyAiConfigDir",
 ];
 
 /** 按当前激活版本解析应用在设置中对应的目录覆盖字段。 */
 export const directoryFieldForApp = (
   app: DirectoryAppId,
-  settings?: Pick<Settings, "qoderEdition" | "language"> | null,
+  settings?: Pick<
+    Settings,
+    "qoderEdition" | "workbuddyEdition" | "language"
+  > | null,
   language?: string,
-): DirectoryField =>
-  app === "qoder" && qoderEdition(settings, language) === "cn"
-    ? "qoderCnConfigDir"
-    : DIRECTORY_APP[app].field;
+): DirectoryField => {
+  if (app === "qoder" && qoderEdition(settings, language) === "cn") {
+    return "qoderCnConfigDir";
+  }
+  if (
+    app === "workbuddy" &&
+    workbuddyEdition(settings, language) === "global"
+  ) {
+    return "workbuddyAiConfigDir";
+  }
+  return DIRECTORY_APP[app].field;
+};
 
 // 编译期保证每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
 type _AssertAllAppsCovered =
