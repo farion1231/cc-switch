@@ -139,9 +139,13 @@ pub fn should_rectify_thinking_disabled(
         return false;
     };
     let lower = msg.to_lowercase();
-    lower.contains("thinking")
-        && lower.contains("disabled")
-        && (lower.contains("not allowed") || lower.contains("requires adaptive thinking"))
+    let requires_adaptive = lower.contains("requires adaptive thinking");
+    // Some Claude-compatible APIs describe the accepted modes without echoing
+    // the rejected value. The rectifier still only removes explicit disabled thinking.
+    (requires_adaptive && lower.contains("omit thinking or use"))
+        || (lower.contains("thinking")
+            && lower.contains("disabled")
+            && (lower.contains("not allowed") || requires_adaptive))
 }
 
 /// 对请求体执行关思考整流：删掉 `thinking.type = "disabled"`，让上游按默认思考
@@ -367,6 +371,10 @@ mod tests {
         for msg in [
             Some("Invalid `signature` in `thinking` block"),
             Some("thinking is disabled for this account"),
+            Some(
+                "Anthropic model requires adaptive thinking and cannot honor a forced tool_choice",
+            ),
+            Some("To use forced tool_choice, omit thinking or use tool_choice auto"),
             None,
         ] {
             assert!(!should_rectify_thinking_disabled(msg, &cfg), "{msg:?}");
