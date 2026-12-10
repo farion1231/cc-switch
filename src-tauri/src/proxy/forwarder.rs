@@ -951,10 +951,14 @@ impl RequestForwarder {
                     };
 
                     // 检测是否需要触发整流器（上游为 Anthropic Messages 的供应商）
-                    let is_anthropic_provider = uses_anthropic_rectifiers(
+                    let provider_type =
                         matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
-                            .then(|| ClaudeAdapter::new().provider_type(provider)),
-                    );
+                            .then(|| ClaudeAdapter::new().provider_type(provider));
+                    let is_anthropic_provider = uses_anthropic_rectifiers(provider_type);
+                    // OpenRouter 的 /v1/messages 同样是 Anthropic Messages 透传：
+                    // budget/disabled 整流（关键词匹配 + 可整流才重试）一并放行，
+                    // 签名整流仍只走 uses_anthropic_rectifiers 的原门控。
+                    let thinking_rectifier_provider = thinking_rectifiers_allowed(provider_type);
                     let mut signature_rectifier_non_retryable_client_error = false;
 
                     if self.media_retry_should_trigger(
@@ -1279,9 +1283,10 @@ impl RequestForwarder {
                         }
                     }
 
-                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商）；
+                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商，
+                    // 以及透传该协议的 OpenRouter）；
                     // 上游拒绝关思考（#8887、#9671）也走这条重试路径
-                    if is_anthropic_provider {
+                    if thinking_rectifier_provider {
                         let error_message = extract_error_message(&e);
                         let budget_hit = should_rectify_thinking_budget(
                             error_message.as_deref(),
@@ -2827,6 +2832,14 @@ fn uses_anthropic_rectifiers(provider_type: Option<ProviderType>) -> bool {
         provider_type,
         Some(ProviderType::Claude | ProviderType::ClaudeAuth | ProviderType::GitHubCopilot)
     )
+}
+
+/// budget/disabled 整流的供应商门控：除签名整流的原门控外，额外放行 OpenRouter。
+/// OpenRouter 以 Anthropic Messages 透传 `/v1/messages`，其常开思考模型拒绝
+/// `thinking: disabled`（如返回 "Reasoning is mandatory … cannot be disabled"），
+/// 与原生 Anthropic 供应商走同一条关键词匹配 + 可整流才重试的路径。
+fn thinking_rectifiers_allowed(provider_type: Option<ProviderType>) -> bool {
+    uses_anthropic_rectifiers(provider_type) || provider_type == Some(ProviderType::OpenRouter)
 }
 
 #[cfg(test)]

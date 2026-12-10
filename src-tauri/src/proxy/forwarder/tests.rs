@@ -10,6 +10,32 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 #[test]
+fn thinking_rectifiers_allow_openrouter_but_signature_gate_unchanged() {
+    use crate::proxy::providers::ProviderType;
+    // OpenRouter 走 Anthropic Messages 透传：budget/disabled 整流放行，
+    // 签名整流维持原门控（不放行 OpenRouter）。
+    assert!(thinking_rectifiers_allowed(Some(ProviderType::OpenRouter)));
+    assert!(!uses_anthropic_rectifiers(Some(ProviderType::OpenRouter)));
+    for ty in [
+        ProviderType::Claude,
+        ProviderType::ClaudeAuth,
+        ProviderType::GitHubCopilot,
+    ] {
+        assert!(thinking_rectifiers_allowed(Some(ty)), "{ty:?}");
+        assert!(uses_anthropic_rectifiers(Some(ty)), "{ty:?}");
+    }
+    for ty in [
+        ProviderType::Gemini,
+        ProviderType::GeminiCli,
+        ProviderType::CodexOAuth,
+        ProviderType::XaiOAuth,
+    ] {
+        assert!(!thinking_rectifiers_allowed(Some(ty)), "{ty:?}");
+    }
+    assert!(!thinking_rectifiers_allowed(None));
+}
+
+#[test]
 fn opencode_upstream_host_matching() {
     // With or without a port, and subdomains, count as OpenCode; other
     // upstreams must not (they would otherwise gain a stray header).
