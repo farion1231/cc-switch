@@ -41,7 +41,8 @@ import {
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import type { ManagedAuthAccount } from "@/lib/api";
 import { authApi } from "@/lib/api";
-import { WORKBUDDY_STATUS_KEY } from "@/components/providers/workbuddyOfficial";
+import { workbuddyStatusKey } from "@/components/providers/workbuddyOfficial";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import { WorkBuddyOfficialSection } from "./WorkBuddyOfficialSection";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import {
@@ -204,19 +205,24 @@ export function WorkBuddyProviderForm({
   const modelIds = models.map((model) => model.id.trim());
   // WorkBuddy 里模型 id 既是唯一键又是发给上游的模型名，一个 id 只能属于一张卡：
   // 别的卡（或用户自己在 WorkBuddy 里加的）已经占用的 id，这里跳过或标出来。
+  const edition = useWorkBuddyEdition();
+  const modelOwnersEnabled = !isOfficial && Boolean(edition);
   const { data: modelOwners } = useQuery({
-    queryKey: MODEL_OWNERS_KEY,
+    queryKey: [...MODEL_OWNERS_KEY, edition],
     queryFn: providersApi.getWorkBuddyModelOwners,
-    enabled: !isOfficial,
+    enabled: modelOwnersEnabled,
     staleTime: 0,
   });
+  const activeModelOwners = modelOwnersEnabled ? modelOwners : undefined;
   const ownerLabel = (owner: string | null) =>
     owner === null
       ? t("workbuddy.form.modelOwnerUser")
       : (existing?.providers?.[owner]?.name ?? owner);
   // 编辑时自己的条目不算占用；用户自己加的（owner 为 null）总算占用。
   const takenBy = (id: string): WorkBuddyModelOwner | undefined =>
-    modelOwners?.find((entry) => entry.id === id && entry.owner !== providerId);
+    activeModelOwners?.find(
+      (entry) => entry.id === id && entry.owner !== providerId,
+    );
   const [skippedModels, setSkippedModels] = useState<string[]>([]);
   const modelsValid =
     models.length > 0 &&
@@ -224,15 +230,21 @@ export function WorkBuddyProviderForm({
     new Set(modelIds).size === modelIds.length;
   const urlValid = /^https?:\/\/\S+$/.test(config.url?.trim() ?? "");
   // 和账号区共用缓存：绑定的号已被删掉时不能保存，要重新选
+  const workbuddyAccountsEnabled = isOfficial && Boolean(edition);
   const { data: workbuddyAccounts } = useQuery({
-    queryKey: WORKBUDDY_STATUS_KEY,
+    queryKey: workbuddyStatusKey(edition),
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
-    enabled: isOfficial,
+    enabled: workbuddyAccountsEnabled,
     staleTime: 30_000,
   });
+  const activeWorkbuddyAccounts = workbuddyAccountsEnabled
+    ? workbuddyAccounts
+    : undefined;
   const accountAvailable =
     accountId !== null &&
-    (workbuddyAccounts?.accounts.some((account) => account.id === accountId) ??
+    (activeWorkbuddyAccounts?.accounts.some(
+      (account) => account.id === accountId,
+    ) ??
       false);
   const ready = isOfficial
     ? Boolean(name.trim() && accountAvailable)

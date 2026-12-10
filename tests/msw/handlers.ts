@@ -657,6 +657,8 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({
+      edition: "cn",
+      installed: true,
       running: false,
       signedIn: false,
       recognized: false,

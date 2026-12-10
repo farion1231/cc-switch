@@ -1977,6 +1977,16 @@ fn added_provider_ids(
         // 两个版本共用卡片，按当前版本的 settings.json 现算
         AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
             .map(|providers| providers.keys().cloned().collect()),
+        // 两个版本共用卡片，按当前版本的 models.json 现算（官方登录卡不走 models.json）
+        AppType::WorkBuddy => crate::workbuddy_config::get_providers().map(|providers| {
+            rows.iter()
+                .filter(|(id, provider)| {
+                    !crate::workbuddy_config::is_official_provider(provider)
+                        && providers.contains_key(*id)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        }),
         // 原生配置应用：标记跟着写入一起提交，不用读客户端文件。
         _ => Ok(rows
             .values()

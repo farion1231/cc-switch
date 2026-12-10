@@ -118,6 +118,7 @@ jobs:
               - "src-tauri/src/session_manager/terminal/**"
               - "src-tauri/src/tray*.rs"
               - "src-tauri/src/tray/**"
+              - "src-tauri/src/workbuddy_config.rs"
               - "src-tauri/tests/**"
               - "src-tauri/.config/nextest.toml"
               - "tests/fixtures/**"

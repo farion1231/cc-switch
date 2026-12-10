@@ -6099,6 +6099,25 @@ impl ProviderService {
             }
             return Ok(saved);
         }
+        if app_type == AppType::WorkBuddy {
+            let mut saved = state.db.get_provider_rows(&AppType::WorkBuddy)?.readable;
+            match crate::workbuddy_config::get_providers() {
+                Ok(native) => {
+                    for (id, provider) in &mut saved {
+                        if !crate::workbuddy_config::is_official_provider(provider) {
+                            Self::set_provider_live_config_managed(
+                                provider,
+                                native.contains_key(id),
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    log::warn!("Could not read WorkBuddy models.json: {error}");
+                }
+            }
+            return Ok(saved);
+        }
         Ok(state.db.get_provider_rows(&app_type)?.readable)
     }
 
@@ -7482,6 +7501,13 @@ impl ProviderService {
                 && existing
                     .as_ref()
                     .is_some_and(crate::workbuddy_config::is_official_provider);
+            if app_type == AppType::WorkBuddy {
+                if !workbuddy_official {
+                    crate::workbuddy_config::remove_provider_from_all_editions(id)?;
+                }
+                state.db.delete_provider(&app_type, id)?;
+                return Ok(());
+            }
             let codebuddy_official = existing
                 .as_ref()
                 .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));

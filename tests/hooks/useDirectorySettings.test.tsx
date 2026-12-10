@@ -571,6 +571,78 @@ describe("useDirectorySettings", () => {
     expect(result.current.resolvedDirs.qoder).toBe("/custom/global");
   });
 
+  it("isolates WorkBuddy overrides per edition across edition switches, resets, and stale reads", async () => {
+    getConfigDirMock.mockImplementation(
+      async (
+        app: string,
+        _qoderEdition?: "global" | "cn",
+        wbEdition?: "global" | "cn",
+      ) =>
+        app === "workbuddy"
+          ? wbEdition === "global"
+            ? "/native/workbuddy-ai"
+            : "/native/workbuddy"
+          : `/remote/${app}`,
+    );
+    const initial = createSettings({
+      workbuddyEdition: "cn",
+      workbuddyConfigDir: "/custom/wb-cn",
+      workbuddyAiConfigDir: "/custom/wb-ai",
+    });
+    const { result, rerender } = renderHook(
+      ({ settings }) => useDirectorySettings({ settings, onUpdateSettings }),
+      { initialProps: { settings: initial } },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    rerender({ settings: { ...initial, workbuddyEdition: "global" } });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.workbuddy).toBe("/custom/wb-ai"),
+    );
+    act(() => result.current.updateDirectory("workbuddy", "/edited/wb-ai"));
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      workbuddyAiConfigDir: "/edited/wb-ai",
+    });
+    await act(async () => result.current.resetDirectory("workbuddy"));
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      workbuddyAiConfigDir: undefined,
+    });
+    expect(result.current.resolvedDirs.workbuddy).toBe(
+      "/home/mock/.workbuddy-ai",
+    );
+    rerender({ settings: initial });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.workbuddy).toBe("/custom/wb-cn"),
+    );
+
+    let resolveAi!: (path: string) => void;
+    getConfigDirMock.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveAi = resolve;
+        }),
+    );
+    rerender({
+      settings: {
+        ...initial,
+        workbuddyEdition: "global",
+        workbuddyAiConfigDir: undefined,
+      },
+    });
+    await waitFor(() =>
+      expect(getConfigDirMock).toHaveBeenLastCalledWith(
+        "workbuddy",
+        undefined,
+        "global",
+      ),
+    );
+    rerender({ settings: initial });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.workbuddy).toBe("/custom/wb-cn"),
+    );
+    await act(async () => resolveAi("/env/wb-ai"));
+    expect(result.current.resolvedDirs.workbuddy).toBe("/custom/wb-cn");
+  });
+
   it("resets the app config directory to its default under home", async () => {
     const { result } = renderHook(() =>
       useDirectorySettings({ settings: createSettings(), onUpdateSettings }),

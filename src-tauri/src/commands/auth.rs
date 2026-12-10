@@ -163,17 +163,19 @@ pub(crate) fn map_agy_account(
     }
 }
 
-/// WorkBuddy 的「默认」是桌面端现在登着的那个号；明文刷新期限已过的标成需要重新登录。
+/// WorkBuddy 的「默认」是对应版本桌面端现在登着的那个号；
+/// 明文刷新期限已过的标成需要重新登录。`github_domain` 存放版本标识（`workbuddy` / `workbuddy-ai`）。
 pub(crate) fn map_workbuddy_account(
     account: WorkBuddyAccount,
     current_account_id: Option<&str>,
 ) -> ManagedAuthAccount {
+    let is_default = current_account_id == Some(account.id.as_str());
     ManagedAuthAccount {
-        is_default: current_account_id == Some(account.id.as_str()),
+        is_default,
         login: account.label(),
         avatar_url: None,
         authenticated_at: account.added_at,
-        github_domain: "workbuddy".to_string(),
+        github_domain: account.edition.auth_domain().to_string(),
         reauth_required: false,
         requires_reauth: account.expired,
         provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
@@ -664,9 +666,13 @@ pub async fn auth_get_status(
                     .collect(),
             })
         }
-        // 「默认账号」是 WorkBuddy 桌面端当前登录的那个号
+        // 「默认账号」是当前选中版本桌面端当前登录的号
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
-            let status = run_workbuddy(&workbuddy_state.0, |manager| manager.status()).await?;
+            let edition = crate::workbuddy_config::current_edition();
+            let status = run_workbuddy(&workbuddy_state.0, move |manager| {
+                manager.status_for(edition)
+            })
+            .await?;
             let current = status.current_account_id;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
@@ -865,10 +871,11 @@ pub async fn auth_set_default_account(
             .await
             .map_err(|e| e.to_string())?
         }
-        // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
+        // 还原这个账号的那组凭据文件（要求对应版本已退出，且属于当前选中的版本）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+            let edition = crate::workbuddy_config::current_edition();
             run_workbuddy(&workbuddy_state.0, move |manager| {
-                manager.switch_to(&account_id)
+                manager.switch_to_in_edition(&account_id, edition)
             })
             .await
         }

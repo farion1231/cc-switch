@@ -1388,7 +1388,17 @@
       "quitFirst": "請先結束 WorkBuddy 再切換帳號",
       "quitFirstBody": "完全結束 WorkBuddy（含選單列／系統匣）後再切換，否則它會把目前的登入寫回去。",
       "switched": "已切換到「{{name}}」，下次開啟 WorkBuddy 會使用這個帳號。",
-      "switchFailed": "切換 WorkBuddy 帳號失敗"
+      "switchFailed": "切換 WorkBuddy 帳號失敗",
+      "emptyBodyEdition": "點「登入另一個帳號」，在 {{app}} 裡登入後，帳號會自動收錄到這裡。",
+      "notInstalledTitle": "未偵測到 {{app}} 用戶端",
+      "notInstalledBody": "未在本機找到 {{app}}（{{dir}}）的安裝或登入記錄。安裝並登入後回到這裡點「新增帳號」，或在「應用」頁切換版本。",
+      "addAnotherRunningEdition": "{{app}} 正在執行：先完全結束它（含選單列/系統匣），再點「登入另一個帳號」。",
+      "preparedNewLoginEdition": "已收錄目前帳號，{{app}} 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
+      "quitFirstEdition": "請先結束 {{app}} 再切換帳號",
+      "quitFirstEditionBody": "完全結束 {{app}}（含選單列/系統匣）後再切換，否則它會把目前登入寫回去。",
+      "switchedEdition": "已切換到「{{name}}」，下次開啟 {{app}} 會使用這個帳號。",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "這個帳號屬於 {{app}}，請先在「應用」頁切換版本。"
     },
     "quota": {
       "title": "額度",
@@ -1413,7 +1423,11 @@
       "expiryTitle": "積分到期時間",
       "expiryShowAll": "查看每筆積分的到期時間",
       "inTime": "{{time}}後"
-    }
+    },
+    "edition": "WorkBuddy 版本",
+    "globalEdition": "國際版",
+    "chinaEdition": "國內版",
+    "editionHint": "目前管理 {{app}}，可在「應用」頁切換版本。"
   },
   "pi": {
     "empty": {
@@ -4573,7 +4587,7 @@
     "columnVisible": "顯示",
     "visibleHelp": "關掉後，這個應用不再出現在側欄、系統匣選單、MCP / Skills 的應用欄，以及提示詞和工作階段的應用下拉選單裡。只是不顯示：它的供應商、MCP 等設定都還在，它自己的設定檔也不會被改動。",
     "desktopHelp": "Claude Desktop 是桌面應用，不能在這裡安裝或升級；CC Switch 透過它的設定檔接入。",
-    "workbuddyHelp": "WorkBuddy 是桌面應用程式，無法在這裡安裝或升級，它會自行更新；CC Switch 透過它的設定檔（~/.workbuddy/models.json）接入。",
+    "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
     "desktopUnsupported": "目前系統不支援",
@@ -5010,7 +5024,8 @@
       "codebuddyNote": "（依 .mcp.json → mcp.json → ~/.codebuddy.json 讀取最先存在的一個）",
       "dshNote": "（寫入所有已初始化的 profile：web、desktop、headless、acp。home 層級的 ~/.dsh/cordis.patch.yml 不讀取也不改寫，其中的 MCP 請在該檔案裡管理）",
       "ok": "知道了",
-      "qoderNote": "（settings.json 頂層 mcpServers；中國版為 ~/.qoder-cn/settings.json）"
+      "qoderNote": "（settings.json 頂層 mcpServers；中國版為 ~/.qoder-cn/settings.json）",
+      "workbuddyNote": "（國際版為 ~/.workbuddy-ai/mcp.json）"
     },
     "templateLabels": {
       "sequential-thinking": "循序思考"
@@ -5399,7 +5414,7 @@
       "xaiHelp": "用於 Claude Code、Claude Desktop、Codex 的 xAI 預設，以及 Grok Build 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
       "agyHelp": "Antigravity 桌面版與 CLI（agy）共用的官方登入。同時只能登入一個帳號，「切換」會寫入選中的帳號並清理桌面端狀態，重新開啟後即生效。「新增帳號」會透過 agy 在應用程式內取得登入連結並由你在瀏覽器完成授權（舊版 agy 會開啟終端機；沒裝 agy 但裝了桌面端時，會開啟桌面端讓你在裡面登入）。額度用 agy 自己的 /usage 查詢，只查得到目前登入的帳號，其他帳號顯示切走前最後一次查到的。",
       "codebuddyHelp": "CodeBuddy 的官方登入（國內版、國際版都在這裡）。要切換帳號，請在帳號的「…」裡選「將 CodeBuddy 切換到這個帳號」，或在供應商列表裡新增綁定它的「CodeBuddy 官方登入」卡。「新增帳號」會開啟終端機執行 codebuddy，登入後這裡自動收錄；已登入時會先讓 CodeBuddy 暫時登出原來的帳號，放棄可恢復。權杖由 CodeBuddy 自己續期。",
-      "workbuddyHelp": "WorkBuddy 桌面端的官方登入。CC Switch 不能替 WorkBuddy 登入，只能收錄它目前登入的帳號（整組登入檔案的快照）。要切換帳號，請在帳號的「…」裡選「將 WorkBuddy 切換到這個帳號」，或在供應商列表裡加入綁定它的「WorkBuddy 官方登入」卡（同一時間只有一張在「已加入」）。快照只在這台電腦上有效，不會隨雲端同步。",
+      "workbuddyHelp": "{{app}} 桌面端的官方登入。CC Switch 不能替 {{app}} 登入，只能收錄 {{app}} 目前登入的帳號（整組登入檔案的快照）。要切換帳號，請在帳號的「…」裡選「將 {{app}} 切換到這個帳號」，或在供應商列表裡加入綁定它的「WorkBuddy 官方登入」卡（同一時間只有一張在「已加入」）。快照只在這台電腦上有效，不會隨雲端同步。",
       "claudeHelpTerminal": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。設定裡覆寫了 Claude 設定目錄，切卡不會切換 Claude Code 的登入；在官方卡上選一個帳號，再從卡片「開啟終端機」使用。",
       "claudeHelpWsl": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。Claude 設定目錄在 WSL 裡時暫不支援，後續會跟進。",
       "claudeHelp": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。在 Claude 官方卡上選一個帳號，切到這張卡後，Claude Code 的登入會即時換成這個帳號；想同時用幾個帳號，從卡片「開啟終端機」。登入權杖只留在本機，不上傳、不重新整理、不登出。第一次切換會自動收進 Claude Code 目前登入的帳號；切換帳號後 Remote Control 會中斷，提示快取要重建。"
@@ -5506,14 +5521,14 @@
     },
     "workbuddy": {
       "addedOn": "{{date}}收錄",
-      "expiredNote": "登入已過期，點「重新登入」後在 WorkBuddy 裡登入這個帳號",
+      "expiredNote": "登入已過期，點「重新登入」後在 {{app}} 裡登入這個帳號",
       "reauthPrepared": "WorkBuddy 開啟後會停在登入頁。請登入 {{login}}，登入後 CC Switch 會用新的登入取代它的快照。",
       "reauthRunningTitle": "WorkBuddy 正在執行，無法讓它停在登入頁",
       "reauthRunningBody": "可以先完全結束 WorkBuddy（含選單列/系統匣）再點「重新登入」；也可以直接在 WorkBuddy 裡登出目前帳號、重新登入 {{login}}，CC Switch 會自動取代它的快照。",
       "reauthOtherAdded": "登入的不是 {{target}}，已將 {{login}} 收錄為新帳號。",
       "reauthOtherUpdated": "登入的不是 {{target}}，{{login}} 已在清單裡，副本已更新。",
-      "statusLoadFailed": "無法讀取 WorkBuddy 帳號，請重試。",
-      "empty": "還沒有 WorkBuddy 帳號。先在 WorkBuddy 裡登入，再收錄目前登入的帳號。",
+      "statusLoadFailed": "無法讀取 {{app}} 帳號，請重試。",
+      "empty": "還沒有 {{app}} 帳號。先在 {{app}} 裡登入，再收錄目前登入的帳號。",
       "plan": {
         "free": "免費版",
         "pro": "專業版",
@@ -5523,20 +5538,30 @@
         "_raw": "{{plan}}"
       },
       "importNow": "收錄",
-      "removeNote": "只刪除 CC Switch 裡的快照，不會讓 WorkBuddy 登出。",
+      "removeNote": "只刪除 CC Switch 裡的快照，不會讓 {{app}} 登出。",
       "localOnly": "快照只在這台電腦上有效（登入憑證綁定本機），不會隨雲端同步，換電腦後需要重新收錄。",
       "runningTitle": "WorkBuddy 正在執行",
       "runningBody": "切換帳號或登入另一個帳號前，請先完全結束 WorkBuddy（含選單列／系統匣），否則它會把目前的登入寫回去。",
-      "unrecognizedTitle": "無法辨識 WorkBuddy 目前登入的帳號",
+      "unrecognizedTitle": "無法辨識 {{app}} 目前登入的帳號",
       "unrecognizedBody": "登入檔案的格式可能變了，暫時無法收錄。在供應商列表切換到別的帳號前會把它原樣暫存。",
-      "notImportedTitle": "WorkBuddy 目前登著 {{login}}，還沒收錄到這裡。",
+      "notImportedTitle": "{{app}} 目前登著 {{login}}，還沒收錄到這裡。",
       "alreadyTitle": "目前登入的帳號已在清單中（副本已更新）",
-      "alreadyBody": "要新增另一個帳號：先完全結束 WorkBuddy，點「登入另一個帳號」（CC Switch 只在本機讓 WorkBuddy 停在登入頁，不會在伺服器端登出目前帳號），在 WorkBuddy 裡登入另一個帳號，再回來點「新增帳號」。",
-      "signedOutTitle": "WorkBuddy 目前沒有登入",
-      "signedOutBody": "在 WorkBuddy 裡登入後，回到這裡點「新增帳號」收錄。",
+      "alreadyBody": "要新增另一個帳號：先完全結束 {{app}}，點「登入另一個帳號」（CC Switch 只在本機讓 {{app}} 停在登入頁，不會在伺服器端登出目前帳號），在 {{app}} 裡登入另一個帳號，再回來點「新增帳號」。",
+      "signedOutTitle": "{{app}} 目前沒有登入",
+      "signedOutBody": "在 {{app}} 裡登入後，回到這裡點「新增帳號」收錄。",
       "prepareNewLogin": "登入另一個帳號",
       "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
-      "openApp": "開啟 WorkBuddy"
+      "openApp": "開啟 WorkBuddy",
+      "reauthPreparedEdition": "{{app}} 開啟後會停在登入頁。請登入 {{login}}，登入後 CC Switch 會用新的登入替換它的快照。",
+      "reauthRunningEditionTitle": "{{app}} 正在執行，沒法讓它停在登入頁",
+      "reauthRunningEditionBody": "可以先完全結束 {{app}}（含選單列/系統匣）再點「重新登入」；也可以直接在 {{app}} 裡登出目前帳號、重新登入 {{login}}，CC Switch 會自動替換它的快照。",
+      "runningEditionTitle": "{{app}} 正在執行",
+      "runningEditionBody": "切換帳號或登入另一個帳號前，請先完全結束 {{app}}（含選單列/系統匣），否則它會把目前登入寫回去。",
+      "notInstalledTitle": "未偵測到 {{app}} 用戶端",
+      "notInstalledBody": "未在本機找到 {{app}}（{{dir}}）的安裝或登入記錄。安裝並登入後回到這裡點「新增帳號」，或在「應用」頁切換版本。",
+      "preparedNewLoginEdition": "已收錄目前帳號，{{app}} 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
+      "openEdition": "開啟 {{app}}",
+      "editionHint": "目前管理{{edition}}帳號，可在「應用」頁切換版本。"
     },
     "claude": {
       "pasteSubmitted": "已送出，正在完成登入…",
