@@ -1365,9 +1365,9 @@ async fn handle_responses_for_app(
             .await;
     }
 
-    // Native Responses passthrough to a strict gateway (xAI) or Grok Build:
-    // restore flattened function-call names and rewrite whole-float tool
-    // arguments for xAI, and ensure output_text.annotations for Grok Build.
+    // Native Responses passthrough that needs namespace restoration (xAI or
+    // OpenCode-Muse), xAI argument/schema compatibility, and/or Grok Build
+    // output_text.annotations normalization.
     let restore_namespaces = super::providers::provider_needs_responses_namespace_flatten(
         &ctx.provider,
         ctx.outbound_model.as_deref(),
@@ -1377,16 +1377,22 @@ async fn handle_responses_for_app(
         ctx.outbound_model.as_deref(),
     );
     let add_annotations = matches!(app_type, AppType::GrokBuild);
-    if should_use_native_responses_compat(restore_namespaces || xai_sanitize, add_annotations) {
+    let rewrite_options = NativeResponsesRewriteOptions {
+        restore_namespaces,
+        xai_sanitize,
+        add_output_text_annotations: add_annotations,
+    };
+    if should_use_native_responses_compat(
+        rewrite_options.restore_namespaces || rewrite_options.xai_sanitize,
+        rewrite_options.add_output_text_annotations,
+    ) {
         return handle_codex_xai_native_responses_rewrite(
             response,
             &ctx,
             &state,
             connection_guard,
             namespace_restore_map,
-            restore_namespaces,
-            xai_sanitize,
-            add_annotations,
+            rewrite_options,
         )
         .await;
     }
@@ -1673,10 +1679,18 @@ async fn handle_codex_late_arguments_repair(
         })
 }
 
-/// Response handler for native Responses to xAI (direct or Copilot): restore
-/// flattened `function_call` names and rewrite whole-float tool arguments.
-/// Error bodies pass through unchanged. Usage is collected exactly as
-/// `process_response` would (same `CODEX_PARSER_CONFIG`).
+/// Response handler for native Responses routes that need namespace restoration
+/// (xAI or OpenCode-Muse), xAI request/response sanitization (direct, Copilot,
+/// or related routes), and/or Grok Build annotation normalization. Error bodies
+/// pass through unchanged. Usage is collected exactly as `process_response`
+/// would (same `CODEX_PARSER_CONFIG`).
+#[derive(Clone, Copy, Debug)]
+struct NativeResponsesRewriteOptions {
+    restore_namespaces: bool,
+    xai_sanitize: bool,
+    add_output_text_annotations: bool,
+}
+
 async fn handle_codex_xai_native_responses_rewrite(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -1686,10 +1700,13 @@ async fn handle_codex_xai_native_responses_rewrite(
         String,
         transform_codex_responses_namespace::NamespacedName,
     >,
-    restore_namespaces: bool,
-    xai_sanitize: bool,
-    add_output_text_annotations: bool,
+    options: NativeResponsesRewriteOptions,
 ) -> Result<axum::response::Response, ProxyError> {
+    let NativeResponsesRewriteOptions {
+        restore_namespaces,
+        xai_sanitize,
+        add_output_text_annotations,
+    } = options;
     let status = response.status();
 
     // Error bodies (and any non-SSE, non-success response) never contain
@@ -6000,9 +6017,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             restore_map,
-            true,
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6061,9 +6080,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6115,9 +6136,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6147,9 +6170,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
