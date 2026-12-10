@@ -2651,11 +2651,8 @@ fn find_direct_model_pricing_row(
         if let Some(stripped) = strip_bedrock_model_version_suffix(&candidate) {
             queue.push_back(stripped);
         }
-        if candidate.starts_with("claude-")
-            && candidate.contains('.')
-            && strip_claude_desktop_non_anthropic_prefix(&candidate).is_none()
-        {
-            queue.push_back(candidate.replace('.', "-"));
+        if let Some(dashed) = claude_dotted_model_id_to_dashed(&candidate) {
+            queue.push_back(dashed);
         }
         if let Some(stripped) = strip_model_date_suffix(&candidate) {
             queue.push_back(stripped);
@@ -2789,16 +2786,28 @@ impl PricingCatalog {
             exact: HashMap::new(),
             prefixes: HashMap::new(),
         };
+        let mut dashed_aliases = Vec::new();
         for row in rows {
             let (model, pricing) = row?;
             let model = model.to_ascii_lowercase();
-            for (at, _) in model.match_indices('-') {
-                catalog
-                    .prefixes
-                    .entry(model[..at].to_string())
-                    .or_insert_with(|| pricing.clone());
+            let dashed = claude_dotted_model_id_to_dashed(&model);
+            for key in std::iter::once(&model).chain(dashed.as_ref()) {
+                for (at, _) in key.match_indices('-') {
+                    catalog
+                        .prefixes
+                        .entry(key[..at].to_string())
+                        .or_insert_with(|| pricing.clone());
+                }
+            }
+            if let Some(dashed) = dashed {
+                dashed_aliases.push((dashed, pricing.clone()));
             }
             catalog.exact.entry(model).or_insert(pricing);
+        }
+        // 与 query_model_pricing_exact 一致：真实 ID 全部登记后才补点号行的短横线别名，
+        // 同时存在 `claude-x-5-2` 与 `claude-x-5.2` 时短横线行优先。
+        for (dashed, pricing) in dashed_aliases {
+            catalog.exact.entry(dashed).or_insert(pricing);
         }
         Ok(catalog)
     }
@@ -2817,23 +2826,42 @@ fn query_model_pricing_exact(
     conn: &Connection,
     model_id: &str,
 ) -> Result<Option<(String, String, String, String)>, AppError> {
-    conn.query_row(
-        "SELECT input_cost_per_million, output_cost_per_million,
+    let exact = conn
+        .query_row(
+            "SELECT input_cost_per_million, output_cost_per_million,
                 cache_read_cost_per_million, cache_creation_cost_per_million
          FROM model_pricing
          WHERE model_id = ?1 COLLATE NOCASE ORDER BY rowid LIMIT 1",
-        [model_id],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        },
-    )
-    .optional()
-    .map_err(|e| AppError::Database(format!("查询模型定价失败: {e}")))
+            [model_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| AppError::Database(format!("查询模型定价失败: {e}")))?;
+    if exact.is_some() {
+        return Ok(exact);
+    }
+
+    // 定价表里点号写法的 Claude 行（如 models.dev 导入的 `claude-mythos-5.2`）
+    // 也能匹配短横线写法的日志 ID；精确行已在上面优先返回。
+    let model_id = model_id.to_ascii_lowercase();
+    if !model_id.starts_with("claude-") || model_id.contains('.') {
+        return Ok(None);
+    }
+    Ok(query_dotted_claude_pricing_row(
+        conn,
+        "REPLACE(model_id, '.', '-') = ?1 COLLATE NOCASE",
+        &model_id,
+        "ORDER BY rowid",
+        |dashed| dashed == model_id,
+    )?
+    .map(|(_, _, row)| row))
 }
 
 fn query_model_pricing_prefix(
@@ -2845,25 +2873,88 @@ fn query_model_pricing_prefix(
         .replace('%', "\\%")
         .replace('_', "\\_");
     let pattern = format!("{escaped}-%");
-    conn.query_row(
-        "SELECT input_cost_per_million, output_cost_per_million,
-                cache_read_cost_per_million, cache_creation_cost_per_million
+    let direct = conn
+        .query_row(
+            "SELECT model_id, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million, rowid
          FROM model_pricing
          WHERE model_id LIKE ?1 ESCAPE '\\'
          ORDER BY LENGTH(model_id) ASC, rowid
          LIMIT 1",
-        [pattern],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        },
-    )
-    .optional()
-    .map_err(|e| AppError::Database(format!("查询模型前缀定价失败: {e}")))
+            [&pattern],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, String>(0)?.chars().count(),
+                    (
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                    ),
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| AppError::Database(format!("查询模型前缀定价失败: {e}")))?;
+
+    // 点号写法的 Claude 行按短横线写法参与前缀匹配，与 PricingCatalog 的前缀登记一致；
+    // 两类命中按 (长度, rowid) 统一排序，保证结果确定。
+    let lowered = model_id.to_ascii_lowercase();
+    let dotted = if lowered.starts_with("claude") {
+        let prefix = format!("{lowered}-");
+        query_dotted_claude_pricing_row(
+            conn,
+            "REPLACE(model_id, '.', '-') LIKE ?1 ESCAPE '\\'",
+            &pattern,
+            "ORDER BY LENGTH(model_id) ASC, rowid",
+            |dashed| dashed.starts_with(&prefix),
+        )?
+    } else {
+        None
+    };
+
+    Ok(match (direct, dotted) {
+        (Some(a), Some(b)) => Some(if (b.1, b.0) < (a.1, a.0) { b.2 } else { a.2 }),
+        (a, b) => a.or(b).map(|(_, _, row)| row),
+    })
+}
+
+/// 查询定价表中点号写法的 Claude 行，按 [`claude_dotted_model_id_to_dashed`] 转成短横线写法后
+/// 用 `accept` 过滤（排除 `claude-gpt-5.5` 这类非 Anthropic 前缀行），返回第一条命中的
+/// (rowid, model_id 长度, 价格)，前两项供前缀查询与直接命中的行比较先后。
+fn query_dotted_claude_pricing_row(
+    conn: &Connection,
+    filter: &str,
+    param: &str,
+    order_by: &str,
+    accept: impl Fn(&str) -> bool,
+) -> Result<Option<(i64, usize, PricingRow)>, AppError> {
+    let sql = format!(
+        "SELECT model_id, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million, rowid
+         FROM model_pricing
+         WHERE model_id LIKE 'claude-%.%' AND {filter}
+         {order_by}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query([param])?;
+    while let Some(row) = rows.next()? {
+        let model: String = row.get(0)?;
+        let model = model.to_ascii_lowercase();
+        let Some(dashed) = claude_dotted_model_id_to_dashed(&model) else {
+            continue;
+        };
+        if !accept(&dashed) {
+            continue;
+        }
+        return Ok(Some((
+            row.get(5)?,
+            model.chars().count(),
+            (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+        )));
+    }
+    Ok(None)
 }
 
 fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
@@ -2900,11 +2991,8 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         if let Some(stripped) = strip_bedrock_model_version_suffix(&candidate) {
             push_derived(&mut queue, stripped);
         }
-        if candidate.starts_with("claude-")
-            && candidate.contains('.')
-            && strip_claude_desktop_non_anthropic_prefix(&candidate).is_none()
-        {
-            push_derived(&mut queue, candidate.replace('.', "-"));
+        if let Some(dashed) = claude_dotted_model_id_to_dashed(&candidate) {
+            push_derived(&mut queue, dashed);
         }
         if let Some(stripped) = strip_model_date_suffix(&candidate) {
             push_derived(&mut queue, stripped);
@@ -3017,6 +3105,17 @@ fn strip_known_model_namespace(model_id: &str) -> Option<String> {
     }
 
     None
+}
+
+/// Claude 模型 ID 的点号写法（`claude-opus-4.5`，models.dev 聚合源常用）转为
+/// 短横线写法（`claude-opus-4-5`，Claude Code 日志和内置定价使用）。只处理 Anthropic
+/// 的 `claude-*` ID；Claude Desktop 给非 Anthropic 模型加的 `claude-` 前缀
+/// （如 `claude-gpt-5.5`）保留点号。日志侧候选和定价表侧别名共用这一条规则。
+fn claude_dotted_model_id_to_dashed(model_id: &str) -> Option<String> {
+    (model_id.starts_with("claude-")
+        && model_id.contains('.')
+        && strip_claude_desktop_non_anthropic_prefix(model_id).is_none())
+    .then(|| model_id.replace('.', "-"))
 }
 
 fn strip_claude_desktop_non_anthropic_prefix(model_id: &str) -> Option<String> {

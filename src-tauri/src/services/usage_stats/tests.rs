@@ -5388,3 +5388,172 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
     );
     Ok(())
 }
+
+fn insert_test_pricing(conn: &Connection, model_id: &str, input: &str) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+             VALUES (?1, 'test', ?2, '2')",
+        params![model_id, input],
+    )?;
+    Ok(())
+}
+
+#[test]
+fn dotted_claude_pricing_row_prices_dashed_model_id() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    assert_eq!(find_model_pricing_row(&conn, "claude-mythos-5-2")?, None);
+
+    // models.dev 聚合源（Kilo、OpenRouter 等）导入后的 ID 保留点号。
+    insert_test_pricing(&conn, "Claude-Mythos-5.2", "7")?;
+    let catalog = PricingCatalog::load(&conn)?;
+    for model in [
+        "claude-mythos-5-2",
+        "CLAUDE-MYTHOS-5-2",
+        "claude-mythos-5-2-20261201",
+        "claude-mythos-5-2[1m]",
+        "anthropic/claude-mythos-5-2",
+        "claude-mythos-5.2",
+    ] {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(sql.as_ref().map(|row| row.0.as_str()), Some("7"), "{model}");
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+    }
+    assert_eq!(
+        find_direct_model_pricing_row(&*conn, "claude-mythos-5-2")?.map(|row| row.0),
+        Some("7".to_string())
+    );
+    assert_eq!(
+        find_direct_model_pricing_row(&catalog, "claude-mythos-5-2")?.map(|row| row.0),
+        Some("7".to_string())
+    );
+    Ok(())
+}
+
+#[test]
+fn dotted_claude_pricing_row_joins_prefix_match() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_test_pricing(&conn, "claude-zeta-9.1-preview", "3")?;
+    insert_test_pricing(&conn, "claude-zeta-9.1-preview-long", "4")?;
+    let catalog = PricingCatalog::load(&conn)?;
+    for base in ["claude-zeta-9", "claude-zeta-9-1", "claude-zeta-9.1"] {
+        let sql = query_model_pricing_prefix(&conn, base)?;
+        assert_eq!(sql.as_ref().map(|row| row.0.as_str()), Some("3"), "{base}");
+        assert_eq!(catalog.prefix(base)?, sql, "{base}");
+    }
+    let sql = find_model_pricing_row(&conn, "claude-zeta-9-1")?;
+    assert_eq!(sql.as_ref().map(|row| row.0.as_str()), Some("3"));
+    assert_eq!(lookup_model_pricing(&catalog, "claude-zeta-9-1")?, sql);
+    Ok(())
+}
+
+#[test]
+fn dashed_claude_pricing_row_wins_over_dotted_row() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    // 点号行先插入（rowid 更小），短横线行仍然优先；只有点号行时按 rowid 取第一条。
+    insert_test_pricing(&conn, "claude-mythos-5.2", "7")?;
+    insert_test_pricing(&conn, "claude.mythos-5.2", "8")?;
+    insert_test_pricing(&conn, "claude-mythos-5-2", "9")?;
+    insert_test_pricing(&conn, "claude-omega-1.5", "5")?;
+    insert_test_pricing(&conn, "CLAUDE-OMEGA-1.5", "6")?;
+    let catalog = PricingCatalog::load(&conn)?;
+    for (model, expected) in [
+        ("claude-mythos-5-2", "9"),
+        ("claude-mythos-5.2", "7"),
+        ("claude-omega-1-5", "5"),
+    ] {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(
+            sql.as_ref().map(|row| row.0.as_str()),
+            Some(expected),
+            "{model}"
+        );
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+    }
+    Ok(())
+}
+
+#[test]
+fn dotted_pricing_alias_skips_claude_desktop_non_anthropic_ids() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_test_pricing(&conn, "claude-gpt-9.9", "7")?;
+    insert_test_pricing(&conn, "claude-kimi-k9.5-turbo", "8")?;
+    let catalog = PricingCatalog::load(&conn)?;
+    for model in ["claude-gpt-9-9", "claude-kimi-k9-5-turbo"] {
+        assert_eq!(query_model_pricing_exact(&conn, model)?, None, "{model}");
+        assert_eq!(catalog.exact(model)?, None, "{model}");
+        assert_eq!(find_model_pricing_row(&conn, model)?, None, "{model}");
+        assert_eq!(lookup_model_pricing(&catalog, model)?, None, "{model}");
+    }
+    for base in ["claude-kimi-k9", "claude-kimi-k9-5"] {
+        assert_eq!(query_model_pricing_prefix(&conn, base)?, None, "{base}");
+        assert_eq!(catalog.prefix(base)?, None, "{base}");
+    }
+    // 原样写法仍按精确匹配命中。
+    assert_eq!(
+        find_model_pricing_row(&conn, "claude-gpt-9.9")?.map(|row| row.0),
+        Some("7".to_string())
+    );
+    Ok(())
+}
+
+#[test]
+fn backfill_prices_dashed_claude_log_after_dotted_pricing_import() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for request_id in ["mythos-full", "mythos-scoped"] {
+            insert_usage_log(
+                &conn,
+                request_id,
+                "claude",
+                "_claude_session",
+                "claude-mythos-5-2",
+                "session_log",
+                1000,
+                1_000_000,
+                0,
+                0,
+                0,
+                200,
+                "0",
+            )?;
+        }
+        conn.execute(
+            "UPDATE proxy_request_logs
+             SET model = 'claude-other-0-1', request_model = 'claude-other-0-1'
+             WHERE request_id = 'mythos-full'",
+            [],
+        )?;
+    }
+    // 尚无定价：保持零成本。
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        insert_test_pricing(&conn, "claude-mythos-5.2", "7")?;
+        insert_test_pricing(&conn, "claude-other-0.1", "3")?;
+    }
+    // 保存单条定价后的精准回填：按点号 ID 筛选也能纳入短横线日志。
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("claude-mythos-5.2")?,
+        1
+    );
+    // 全量回填补上其余行。
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+
+    let conn = lock_conn!(db.conn);
+    for (request_id, expected) in [("mythos-scoped", "7.000000"), ("mythos-full", "3.000000")] {
+        let total: String = conn.query_row(
+            "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id = ?1",
+            [request_id],
+            |row| row.get(0),
+        )?;
+        assert_eq!(total, expected, "{request_id}");
+    }
+    Ok(())
+}
