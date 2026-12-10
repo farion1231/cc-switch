@@ -74,7 +74,7 @@ function projectAsLive() {
           settingsConfig?: Record<string, unknown>;
         };
         const settings = { ...settingsConfig };
-        if (app === "gemini") {
+        if (app === "gemini" || app === "agy") {
           settings.env = {
             ...(settingsConfig.env as Record<string, unknown>),
             GEMINI_SANDBOX: "docker",
@@ -92,13 +92,13 @@ function projectAsLive() {
   );
 }
 
-function renderForm(appId: AppId, bases: Base[]) {
+function renderForm(appId: AppId, bases: Base[], onSubmit = vi.fn()) {
   return render(
     <QueryClientProvider client={createTestQueryClient()}>
       <ProviderForm
         appId={appId}
         submitLabel="save"
-        onSubmit={vi.fn()}
+        onSubmit={onSubmit}
         onCancel={vi.fn()}
         onEditorBaseChange={(base) => bases.push(base)}
       />
@@ -141,9 +141,7 @@ describe("新增对话框的草稿投影", () => {
     renderForm("codex", bases);
 
     let base = await nextBase(bases, 0);
-    await waitFor(() =>
-      expect(editorTexts()).toContain(String(base!.config)),
-    );
+    await waitFor(() => expect(editorTexts()).toContain(String(base!.config)));
 
     const preset = codexProviderPresets.find(
       (item) => item.category !== "official" && item.name === "Nvidia",
@@ -152,17 +150,13 @@ describe("新增对话框的草稿投影", () => {
     clickPreset(preset.name);
     base = await nextBase(bases, seen);
     expect(String(base!.config)).toContain(LIVE_TOML.trim());
-    await waitFor(() =>
-      expect(editorTexts()).toContain(String(base!.config)),
-    );
+    await waitFor(() => expect(editorTexts()).toContain(String(base!.config)));
 
     seen = bases.length;
     clickPreset("providerPreset.custom");
     base = await nextBase(bases, seen);
     expect(String(base!.config)).not.toContain("nvidia");
-    await waitFor(() =>
-      expect(editorTexts()).toContain(String(base!.config)),
-    );
+    await waitFor(() => expect(editorTexts()).toContain(String(base!.config)));
   });
 
   it("Gemini：选预设、切回自定义后，全局设置仍在显示内容和底里", async () => {
@@ -193,6 +187,32 @@ describe("新增对话框的草稿投影", () => {
     );
   });
 
+  it.each([
+    ["agy", ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]],
+    ["gemini", undefined],
+  ] as const)("%s：预设的网关模型表只给 Antigravity", async (app, models) => {
+    const bases: Base[] = [];
+    const onSubmit = vi.fn();
+    renderForm(app, bases, onSubmit);
+    await nextBase(bases, 0);
+
+    const seen = bases.length;
+    clickPreset("PackyCode");
+    await nextBase(bases, seen);
+    fireEvent.change(document.getElementById("apiKey")!, {
+      target: { value: "fixture-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    const settings = JSON.parse(onSubmit.mock.calls[0][0].settingsConfig);
+    expect(settings.env.GEMINI_API_KEY).toBe("fixture-key");
+    expect(settings.gateway?.models).toEqual(models);
+    expect(
+      settings.gateway?.modelOptions["gemini-4-hydrogen"].effortVariants,
+    ).toEqual(models && ["low", "medium", "high", "xhigh"]);
+  });
+
   it("Grok Build：选预设后显示投影内容，切到官方卡作废底", async () => {
     const bases: Base[] = [];
     renderForm("grokbuild", bases);
@@ -202,9 +222,7 @@ describe("新增对话框的草稿投影", () => {
     const seen = bases.length;
     clickPreset(preset.nameKey ?? preset.name);
     const base = await nextBase(bases, seen);
-    await waitFor(() =>
-      expect(editorTexts()).toContain(String(base!.config)),
-    );
+    await waitFor(() => expect(editorTexts()).toContain(String(base!.config)));
 
     fireEvent.click(screen.getByRole("button", { name: /Grok Official/ }));
     await waitFor(() => expect(bases.at(-1)).toBeNull());

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderStatsTable } from "@/components/usage/ProviderStatsTable";
@@ -30,10 +30,13 @@ const stat = (overrides: Partial<ProviderStats>): ProviderStats => ({
   totalCost: "1",
   successRate: 100,
   avgLatencyMs: 1_000,
+  cacheReadTokens: 0,
+  cacheableInputTokens: 0,
   ...overrides,
 });
 
-// 列顺序：…成功率、速度、首字
+// 列顺序：…Tokens、命中率、成功率、速度、首字
+const hitRateCell = (row: HTMLElement) => row.children[row.children.length - 4];
 const speedCell = (row: HTMLElement) => row.children[row.children.length - 2];
 const firstTokenCell = (row: HTMLElement) => row.lastElementChild;
 
@@ -124,6 +127,94 @@ describe("ProviderStatsTable", () => {
     expect(speedCell(rows[0])).toHaveTextContent("92tok/s");
     expect(rows[1]).toHaveTextContent("Kimi For Coding");
     expect(speedCell(rows[1])).toHaveTextContent("—");
+  });
+
+  it("sorts by a clicked header like the model table, keeping — rows last", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [
+        stat({
+          providerId: "a",
+          providerName: "Kimi For Coding",
+          requestCount: 30,
+        }),
+        stat({
+          providerId: "b",
+          providerName: "DeepSeek",
+          requestCount: 2,
+          speedOutputTokens: 9_200,
+          speedGenerationMs: 100_000,
+        }),
+        stat({
+          providerId: "c",
+          providerName: "anyrouter",
+          requestCount: 9,
+          speedOutputTokens: 1_000,
+          speedGenerationMs: 100_000,
+        }),
+      ],
+    });
+
+    render(
+      <ProviderStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />,
+    );
+
+    const header = (label: string) =>
+      screen.getByRole("columnheader", { name: new RegExp(label) });
+    const click = (label: string) =>
+      fireEvent.click(
+        within(header(label)).getByRole("button", { name: label }),
+      );
+    const order = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.firstElementChild?.textContent);
+
+    expect(header("usage.requests")).toHaveAttribute("aria-sort", "descending");
+    expect(order()).toEqual(["Kimi For Coding", "anyrouter", "DeepSeek"]);
+
+    click("usage.speed");
+    expect(order()).toEqual(["DeepSeek", "anyrouter", "Kimi For Coding"]);
+    click("usage.speed");
+    expect(order()).toEqual(["anyrouter", "DeepSeek", "Kimi For Coding"]);
+    expect(header("usage.speed")).toHaveAttribute("aria-sort", "ascending");
+
+    // 名称不分大小写
+    click("usage.provider");
+    expect(order()).toEqual(["anyrouter", "DeepSeek", "Kimi For Coding"]);
+    click("usage.provider");
+    expect(order()).toEqual(["Kimi For Coding", "DeepSeek", "anyrouter"]);
+  });
+
+  it("shows the cache hit rate from summed counts, or — without cacheable input", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [
+        stat({
+          providerId: "a",
+          requestCount: 5,
+          cacheReadTokens: 873,
+          cacheableInputTokens: 1_000,
+        }),
+        stat({ providerId: "b", requestCount: 3 }),
+      ],
+    });
+
+    render(
+      <ProviderStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />,
+    );
+
+    expect(
+      screen.getByRole("columnheader", { name: /usage.logColumns.hitRate/ }),
+    ).toBeInTheDocument();
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(hitRateCell(rows[0])).toHaveTextContent("87.3%");
+    expect(hitRateCell(rows[0])).toHaveAttribute(
+      "title",
+      "usage.logColumns.hitRateTip",
+    );
+    expect(hitRateCell(rows[1])).toHaveTextContent("—");
   });
 
   it("shows the first-token median in seconds, or — without routed streams", () => {

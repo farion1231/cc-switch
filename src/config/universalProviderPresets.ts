@@ -47,7 +47,7 @@ const NEWAPI_DEFAULT_MODELS: UniversalProviderModels = {
     opusModel: "claude-opus-5",
   },
   codex: {
-    model: "gpt-5.6-sol",
+    model: "gpt-6.2-sol",
     reasoningEffort: "high",
   },
   gemini: {
@@ -113,20 +113,4 @@ export function createUniversalProviderFromPreset(
     iconColor: preset.iconColor,
     createdAt: Date.now(),
   };
-}
-
-/**
- * 获取预设的显示名称（用于 UI）
- */
-export function getPresetDisplayName(preset: UniversalProviderPreset): string {
-  return preset.name;
-}
-
-/**
- * 根据类型查找预设
- */
-export function findPresetByType(
-  providerType: string,
-): UniversalProviderPreset | undefined {
-  return universalProviderPresets.find((p) => p.providerType === providerType);
 }

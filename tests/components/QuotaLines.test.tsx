@@ -225,18 +225,70 @@ describe("expanded quota bars", () => {
 });
 
 describe("reset countdown on the card", () => {
-  it("only widens the column when some tier has a reset time", () => {
+  it("only widens the column when some tier has a reset time or pace badge", () => {
     vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
     const { container, rerender } = render(<QuotaLines lines={lines} />);
-    expect(container.firstElementChild).toHaveClass("w-[136px]");
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--pace-slot:var(--w-quota-pace)]",
+    );
     expect(container.querySelector("svg")).toBeNull();
 
+    // 带重置时间但非周期档位（无 pace 徽标）：只加倒计时宽度
+    rerender(
+      <QuotaLines
+        lines={[
+          {
+            ...lines[0],
+            key: "credits",
+            resetsAt: "2026-10-04T12:30:00Z",
+          },
+        ]}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(screen.getByText("2h30m")).toBeInTheDocument();
+
+    // 周期档位带有效 pace 徽标：同时预留 --w-quota-pace 宽度
     rerender(
       <QuotaLines
         lines={[{ ...lines[0], resetsAt: "2026-10-04T12:30:00Z" }]}
       />,
     );
-    expect(container.firstElementChild).toHaveClass("w-[194px]");
-    expect(screen.getByText("2h30m")).toBeInTheDocument();
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+      "[--pace-slot:var(--w-quota-pace)]",
+    );
+    expect(
+      container.querySelector('[data-pace-badge="behind"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("adds chevron room and clears the -mx-1 hover pill when breakdown is set", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaLines
+        lines={[{ ...lines[0], resetsAt: "2026-10-04T12:30:00Z" }]}
+        onRefresh={vi.fn()}
+        breakdown={{
+          title: "Quota",
+          openLabel: "Show all",
+          items: [{ key: "a", label: "5h", value: "80%", tone: "normal" }],
+        }}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+      "[--pace-slot:var(--w-quota-pace)]",
+      "[--chevron-slot:14px]",
+    );
+    const refreshButton = screen.getByRole("button", {
+      name: "quota.clickToRefresh",
+    });
+    expect(refreshButton).toHaveClass("me-1", "pe-1");
   });
 });
