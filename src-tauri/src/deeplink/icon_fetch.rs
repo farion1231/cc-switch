@@ -4,7 +4,7 @@
 //! - 只允许 https、默认端口、域名主机，不收 IP 字面量和带账号密码的地址；
 //! - 解析出的地址必须全部是公网地址（拒绝私网、回环、链路本地、CGNAT、ULA 等），
 //!   再把连接钉在这些已核对的地址上，防止 DNS 重绑定在核对之后换成内网地址
-//!   （fake-ip 网段是例外，见 `is_public_ipv4`）；
+//!   （fake-ip 网段是例外，见 `is_public_ipv4` / `is_public_ipv6`）；
 //! - 不跟随自动重定向，手动最多跟 3 跳，每一跳重新核对；
 //! - 不走系统代理（代理替我们解析域名，核对过的地址就不算数了），不带 Cookie / Referer；
 //! - 整个过程 5 秒超时，响应体流式读取，超过 256 KB 立即放弃；
@@ -119,6 +119,11 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
     // NAT64 众所周知前缀 64:ff9b::/96：纯 IPv6 网络下访问 IPv4 站点会解析成它，按内嵌地址判断
     if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
         return is_public_ipv4(embedded_ipv4(segments[6], segments[7]));
+    }
+    // Clash Verge / Mihomo / Surge 等代理工具默认的 IPv6 fake-ip 固定网段 fdfe:dcba:9876::/48，
+    // 和 `is_public_ipv4` 放行 198.18.0.0/15 同理；其它 ULA（fc00::/7）仍全部拒绝
+    if segments[..3] == [0xfdfe, 0xdcba, 0x9876] {
+        return true;
     }
     // 只认全球单播 2000::/3，回环、ULA、链路本地、组播、IPv4 映射地址都不在里面
     if segments[0] & 0xe000 != 0x2000 {
@@ -461,6 +466,7 @@ mod tests {
             "::ffff:8.8.8.8",
             "fc00::1",
             "fd12:3456::1",
+            "fdfe:dcba:9877::1",
             "fe80::1",
             "ff02::1",
             "2001:db8::1",
@@ -481,6 +487,9 @@ mod tests {
             "172.32.0.1",
             "198.18.0.15",
             "198.19.255.255",
+            "fdfe:dcba:9876::1",
+            "fdfe:dcba:9876::2a4",
+            "fdfe:dcba:9876:ffff::1",
             "2606:4700::1111",
             "2400:cb00::1",
             "2002:808:808::",
