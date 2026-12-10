@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control text-body font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control text-body font-medium transition-colors focus-ring disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
@@ -83,4 +83,15 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 );
 Button.displayName = "Button";
 
-export { Button, buttonVariants };
+type IconButtonProps = Omit<ButtonProps, "aria-label" | "asChild"> & {
+  label: string;
+};
+
+const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
+  ({ label, size = "icon", type = "button", ...props }, ref) => (
+    <Button {...props} ref={ref} size={size} type={type} aria-label={label} />
+  ),
+);
+IconButton.displayName = "IconButton";
+
+export { Button, IconButton, buttonVariants };

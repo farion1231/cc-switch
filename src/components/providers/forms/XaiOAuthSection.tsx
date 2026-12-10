@@ -257,7 +257,7 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
               onAccountSelect(value === "none" ? null : value)
             }
           >
-            <SelectTrigger>
+            <SelectTrigger aria-label={t("xaiOauth.selectAccount", "选择账号")}>
               <SelectValue
                 placeholder={t(
                   "xaiOauth.selectAccountPlaceholder",
