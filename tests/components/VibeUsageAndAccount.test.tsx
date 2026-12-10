@@ -77,6 +77,32 @@ it("clears an opt-in account observation and invalidates usage queries when the 
   expect(await screen.findByText(/browserUnavailable/)).toBeVisible();
 });
 
+it.each([
+  ["vibe.support.checkAuth", "get_vibe_account_status"],
+  ["vibe.support.setup", "open_vibe_setup"],
+])(
+  "retries the selected native operation after %s fails",
+  async (label, command) => {
+    const client = new QueryClient();
+    invoke.mockRejectedValueOnce("Vibe unavailable").mockResolvedValue({
+      credentialSource: null,
+      supportsBrowserSignIn: false,
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <VibeAccountSection />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Vibe unavailable",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "authCenter.retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(invoke.mock.calls.map(([name]) => name)).toEqual([command, command]);
+  },
+);
+
 it("formats the Mistral Vibe session fallback provider label cleanly", () => {
   const t = vi.fn((key: string, opts?: Record<string, unknown>) =>
     opts?.app ? `${key}:${String(opts.app)}` : key,

@@ -1,16 +1,17 @@
-import { AccountGroupPanel } from "./AccountGroupPanel";
+import {
+  AccountGroupAction,
+  AccountGroupPanel,
+  AccountGroupStatus,
+} from "./AccountGroupPanel";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import {
-  CircleAlert,
   Copy,
   ExternalLink,
   Link2,
   Loader2,
   MoreHorizontal,
-  Plus,
-  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -308,21 +309,16 @@ export function ManagedAccountsGroup({
         <>
           {ready && loginControl}
           {ready && (
-            <Button
-              type="button"
+            <AccountGroupAction
               id={`auth-add-${slug}`}
-              variant="neutral"
-              size="compact"
-              className="gap-1.5 pe-3 ps-2.5"
               aria-disabled={busy || loginBlocked || undefined}
               aria-describedby={
                 busy ? pendingId : loginBlocked ? blockedId : undefined
               }
               onClick={add}
             >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
               {t("authCenter.addAccount", { defaultValue: "添加账号" })}
-            </Button>
+            </AccountGroupAction>
           )}
         </>
       }
@@ -334,33 +330,14 @@ export function ManagedAccountsGroup({
         </div>
       )}
 
-      {status === "loading" && (
-        <div className="flex items-center gap-2 border-t border-border py-3.5 pe-3 ps-4 text-caption text-fg-2">
-          <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
-          {t("authCenter.statusLoading", { defaultValue: "正在加载账号…" })}
-        </div>
-      )}
+      {status === "loading" && <AccountGroupStatus state="loading" />}
 
       {status === "error" && (
-        <div className="flex items-center gap-3 border-t border-border py-3 pe-3 ps-4">
-          <CircleAlert
-            aria-hidden="true"
-            strokeWidth={1.5}
-            className="h-4 w-4 shrink-0 text-danger-text"
-          />
-          <span className="min-w-0 flex-1 text-caption text-fg-1">
-            {statusErrorText}
-          </span>
-          <Button
-            type="button"
-            variant="neutral"
-            size="compact"
-            onClick={onRetryStatus}
-          >
-            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
-            {t("authCenter.retry", { defaultValue: "重试" })}
-          </Button>
-        </div>
+        <AccountGroupStatus
+          state="error"
+          message={statusErrorText}
+          onRetry={onRetryStatus}
+        />
       )}
 
       {ready &&
@@ -385,9 +362,7 @@ export function ManagedAccountsGroup({
         ))}
 
       {showEmpty && (
-        <div className="border-t border-border py-3.5 pe-3 ps-4 text-caption text-fg-2">
-          {emptyText}
-        </div>
+        <AccountGroupStatus state="ready">{emptyText}</AccountGroupStatus>
       )}
 
       {chooser}

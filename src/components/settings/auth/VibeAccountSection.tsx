@@ -1,10 +1,14 @@
 import { useMutation } from "@tanstack/react-query";
-import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useVibeAccount } from "@/hooks/useVibe";
 import { vibeApi } from "@/lib/api/vibe";
 import { Button } from "@/components/ui/button";
-import { AccountGroupPanel } from "./AccountGroupPanel";
+import {
+  AccountGroupAction,
+  AccountGroupPanel,
+  AccountGroupStatus,
+} from "./AccountGroupPanel";
 
 export function VibeAccountSection({
   helpSide,
@@ -14,8 +18,11 @@ export function VibeAccountSection({
   const { t } = useTranslation();
   const account = useVibeAccount();
   const setup = useMutation({ mutationFn: vibeApi.openSetup });
-  const status = account.isError ? undefined : account.data;
-  const failure = setup.error || account.error;
+  const status = account.data;
+  const check = () => {
+    setup.reset();
+    void account.refetch();
+  };
   return (
     <AccountGroupPanel
       name="Mistral Vibe"
@@ -30,10 +37,7 @@ export function VibeAccountSection({
             title={t("vibe.support.checkAuth")}
             aria-label={t("vibe.support.checkAuth")}
             disabled={account.isFetching}
-            onClick={() => {
-              setup.reset();
-              void account.refetch();
-            }}
+            onClick={check}
           >
             <RefreshCw
               aria-hidden="true"
@@ -44,65 +48,61 @@ export function VibeAccountSection({
               }
             />
           </Button>
-          <Button
-            variant="neutral"
-            size="compact"
-            className="gap-1.5 pe-3 ps-2.5"
+          <AccountGroupAction
+            icon={ExternalLink}
+            busy={setup.isPending}
             disabled={setup.isPending}
             onClick={() => setup.mutate()}
           >
-            {setup.isPending ? (
-              <Loader2
-                aria-hidden="true"
-                className="h-3.5 w-3.5 motion-safe:animate-spin"
-              />
-            ) : (
-              <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-            )}
             {t("vibe.support.setup")}
-          </Button>
+          </AccountGroupAction>
         </>
       }
     >
-      {failure && (
-        <p
-          role="alert"
-          className="m-0 border-t border-border py-3 pe-3 ps-4 text-caption text-danger-text"
-        >
-          {String(failure)}
-        </p>
+      {setup.isError && (
+        <AccountGroupStatus
+          state="error"
+          announce
+          message={String(setup.error)}
+          onRetry={() => setup.mutate()}
+        />
       )}
-      <div
-        role="status"
-        aria-live="polite"
-        className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-border py-3.5 pe-3 ps-4 text-caption text-fg-2"
-      >
-        {status ? (
-          <>
-            <span>
-              {t("vibe.support.source")} ·{" "}
-              <span className="text-fg-1">
+      {account.isError ? (
+        <AccountGroupStatus
+          state="error"
+          announce
+          message={String(account.error)}
+          onRetry={check}
+        />
+      ) : account.isFetching && !status ? (
+        <AccountGroupStatus state="loading" announce />
+      ) : (
+        <AccountGroupStatus state="ready" announce>
+          {status ? (
+            <>
+              <span className="flex-1">
+                {t("vibe.support.source")} ·{" "}
+                <span className="text-fg-1">
+                  {t(
+                    status.credentialSource
+                      ? "vibe.support." + status.credentialSource
+                      : "vibe.support.noCredential",
+                  )}
+                </span>
+              </span>
+              <span>
                 {t(
-                  status.credentialSource
-                    ? "vibe.support." + status.credentialSource
-                    : "vibe.support.noCredential",
+                  status.supportsBrowserSignIn
+                    ? "vibe.support.browserAvailable"
+                    : "vibe.support.browserUnavailable",
                 )}
               </span>
-            </span>
-            <span>
-              {t(
-                status.supportsBrowserSignIn
-                  ? "vibe.support.browserAvailable"
-                  : "vibe.support.browserUnavailable",
-              )}
-            </span>
-          </>
-        ) : account.isFetching ? (
-          t("authCenter.statusLoading")
-        ) : (
-          t("vibe.support.authUnchecked")
-        )}
-      </div>
+            </>
+          ) : (
+            t("vibe.support.authUnchecked")
+          )}
+        </AccountGroupStatus>
+      )}
     </AccountGroupPanel>
   );
 }
