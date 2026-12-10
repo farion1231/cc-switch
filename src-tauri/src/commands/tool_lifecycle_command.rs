@@ -2382,6 +2382,144 @@ mod tests {
             assert!(!batch_line.contains("path%foo%"), "{batch_line}");
         }
 
+        /// 造一个 scoop 布局：`<root>\shims\<cmd>.exe`（MZ 头，等同 scoop 复制的 shim.exe）
+        /// + 同名 `.shim` + sibling `npm.cmd`（scoop 的 node app 会留下它）。scoop 只给 exe
+        /// 目标写 `.shim`（lib/core.ps1 的 shim 函数），内容一行 `path = "<真身>"`，真身
+        /// 形如 `<root>\apps\<app>\current\<cmd>.exe`。
+        fn setup_scoop_shim(
+            app: &str,
+            cmd: &str,
+            with_scoop_cli: bool,
+        ) -> (tempfile::TempDir, String, String) {
+            let dir = tempfile::tempdir().unwrap();
+            let shims = dir.path().join("shims");
+            std::fs::create_dir_all(&shims).unwrap();
+            let launcher = shims.join(format!("{cmd}.exe"));
+            std::fs::write(&launcher, [0x4d, 0x5a, 0x90, 0x00]).unwrap();
+            let target = dir
+                .path()
+                .join("apps")
+                .join(app)
+                .join("current")
+                .join(format!("{cmd}.exe"));
+            std::fs::write(
+                shims.join(format!("{cmd}.shim")),
+                format!("path = \"{}\"\r\n", target.display()),
+            )
+            .unwrap();
+            std::fs::write(shims.join("npm.cmd"), "").unwrap();
+            let scoop = shims.join("scoop.cmd");
+            if with_scoop_cli {
+                std::fs::write(&scoop, "").unwrap();
+            }
+            (
+                dir,
+                launcher.to_string_lossy().to_string(),
+                scoop.to_string_lossy().to_string(),
+            )
+        }
+
+        fn tool_install(path: &str) -> ToolInstallation {
+            ToolInstallation {
+                path: path.to_string(),
+                version: Some("1.0.0".to_string()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: infer_install_source(Path::new(path)).to_string(),
+                is_path_default: true,
+                real: Path::new(path).to_path_buf(),
+            }
+        }
+
+        /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
+        /// （claude → claude-code、omp → oh-my-pi），不能从命令名猜；有 official_update
+        /// 的工具（claude / omp）不得先跑自更新——它们的自更新本质是 npm i -g。
+        #[test]
+        fn scoop_channel_updates_through_scoop_not_npm() {
+            for (tool, app) in [("claude", "claude-code"), ("omp", "oh-my-pi")] {
+                let (_dir, bin, scoop) = setup_scoop_shim(app, tool, true);
+                let expected = format!("{} update {app}", win_quote_path_for_batch(&scoop));
+                assert_eq!(
+                    anchored_command_from_paths(tool, &bin, &bin).as_deref(),
+                    Some(expected.as_str()),
+                    "{tool}"
+                );
+                assert_eq!(
+                    resolve_update_command(tool, &[tool_install(&bin)]),
+                    UpdateCommand::Anchored(expected),
+                    "{tool}"
+                );
+            }
+        }
+
+        /// codex 没有 official_update：修前会直接落到 sibling npm（#7650 的回潮）。
+        #[test]
+        fn scoop_channel_updates_codex_through_scoop_not_npm() {
+            let (_dir, bin, scoop) = setup_scoop_shim("codex", "codex", true);
+            let command = resolve_update_command("codex", &[tool_install(&bin)]);
+            let expected = format!("{} update codex", win_quote_path_for_batch(&scoop));
+            assert_eq!(command, UpdateCommand::Anchored(expected.clone()));
+            assert!(!expected.contains("npm"), "{expected}");
+        }
+
+        /// #7650 的护栏不能被削弱：认出是 scoop 但 `scoop.cmd` 不在时，既不回 npm
+        /// 也不跑自更新，仍然走 unmanaged 提示（不执行）。
+        #[test]
+        fn scoop_owned_without_scoop_cli_stays_unmanaged() {
+            for tool in ["claude", "codex", "omp"] {
+                let (_dir, bin, _scoop) = setup_scoop_shim("claude-code", "claude", false);
+                assert_eq!(
+                    resolve_update_command(tool, &[tool_install(&bin)]),
+                    UpdateCommand::Unmanaged,
+                    "{tool}"
+                );
+            }
+        }
+
+        /// 没有 `.shim` 的原生可执行文件（哪怕整个目录叫 scoop）仍按 #7650 跳过，
+        /// 不能因为路径里带 `/scoop/` 就当成 scoop app。
+        #[test]
+        fn native_install_without_shim_stays_unmanaged() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin_dir = dir
+                .path()
+                .join("scoop")
+                .join("apps")
+                .join("gemini-cli")
+                .join("current");
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            let bin = bin_dir.join("gemini.exe");
+            std::fs::write(&bin, [0x4d, 0x5a, 0x90, 0x00]).unwrap();
+            assert_eq!(
+                resolve_update_command(
+                    "gemini",
+                    &[tool_install(&bin.to_string_lossy().to_string())]
+                ),
+                UpdateCommand::Unmanaged
+            );
+        }
+
+        /// scoop 自带 node 里 `npm i -g` 装的 CLI 只有 `.cmd`、没有 `.shim`：渠道判成
+        /// scoop 也只说明「node 装在 scoop 里」，升级仍锚定 sibling npm（#9789 的硬约束）。
+        #[test]
+        fn npm_global_inside_scoop_node_keeps_npm_channel() {
+            let (_dir, _sub, bin) = setup_sibling(
+                "scoop/apps/nodejs24/current/bin",
+                "dsh.cmd",
+                &["npm.cmd"],
+            );
+            let command = resolve_update_command("dsh", &[tool_install(&bin)]);
+            assert!(
+                matches!(
+                    &command,
+                    UpdateCommand::Anchored(c)
+                        if c.contains("npm") && c.contains("i -g @deepseek-ai/dsh@latest")
+                ),
+                "{command:?}"
+            );
+        }
+
         #[test]
         fn wsl_action_line_quotes_unix_installer_without_pipefail() {
             let line = build_wsl_tool_action_line("Ubuntu", HERMES_INSTALL_UNIX, None, None)
