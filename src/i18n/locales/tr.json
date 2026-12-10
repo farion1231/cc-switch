@@ -560,7 +560,7 @@
     "tabAdvanced": "Gelişmiş",
     "tabProxy": "Yönlendirme",
     "authCenter": {
-      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir. Qoder hesapları, Uygulamalar sayfasında seçilen sürüm için resmî Qoder CLI oturumunu değiştirir.",
+      "description": "Yüklü uygulamalar için resmî oturum açma ve hesap geçişlerini yönetin. GitHub Copilot, ChatGPT ve xAI aboneliklerinin kimlik bilgileri yönlendirme hizmeti tarafından enjekte edildiğinden bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç).",
       "beta": "beta"
     },
     "advanced": {
@@ -5385,7 +5385,7 @@
       "reauthNote": "Oturum süresi doldu, bu hesaba geçilemiyor",
       "addedOn": "{{date}} tarihinde eklendi",
       "statusLoadFailed": "Antigravity hesapları okunamadı. Yeniden deneyin.",
-      "empty": "Henüz Antigravity hesabı yok. agy içinde oturum açmak için Hesap ekle'ye tıklayın ya da Antigravity içinde oturum açılmış hesabı içe aktarın.",
+      "empty": "Henüz Antigravity hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın ya da Antigravity'de oturum açılmış hesabı içe aktarın.",
       "uncollected": "Antigravity şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz aktarılmadı.",
       "importCurrent": "Geçerli hesabı içe aktar",
       "imported": "{{login}} içe aktarıldı.",
@@ -5458,7 +5458,7 @@
       "reauthOtherUpdated": "{{target}} yerine başka bir hesapla oturum açtınız. {{login}} zaten listede; kopyası güncellendi.",
       "statusLoadFailed": "WorkBuddy hesapları yüklenemedi. Tekrar deneyin.",
       "empty": "Henüz WorkBuddy hesabı yok. WorkBuddy'de oturum açın, ardından açık olan hesabı ekleyin.",
-      "importNow": "Ekle",
+      "importNow": "Geçerli hesabı ekle",
       "removeNote": "Yalnızca CC Switch'teki anlık görüntüyü siler; WorkBuddy oturumu açık kalır.",
       "localOnly": "Anlık görüntüler yalnızca bu bilgisayarda çalışır (oturum bu cihaza bağlıdır) ve eşitlenmez. Başka bir bilgisayarda hesapları yeniden ekleyin.",
       "runningTitle": "WorkBuddy çalışıyor",
@@ -5467,7 +5467,7 @@
       "unrecognizedBody": "Oturum dosyası biçimi değişmiş olabilir, bu yüzden henüz eklenemiyor. Sağlayıcı listesinden başka bir hesaba geçmeden önce olduğu gibi saklanır.",
       "notImportedTitle": "WorkBuddy şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
       "alreadyTitle": "Geçerli hesap zaten listede (anlık görüntü güncellendi)",
-      "alreadyBody": "Başka bir hesap eklemek için: WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda WorkBuddy'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), WorkBuddy'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
+      "alreadyBody": "Başka bir hesap eklemek için: WorkBuddy'den tamamen çıkın ve Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda WorkBuddy'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz). WorkBuddy'de diğer hesapla oturum açtığınızda hesap otomatik olarak listede görünür.",
       "signedOutTitle": "WorkBuddy'de oturum açık değil",
       "signedOutBody": "WorkBuddy'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "prepareNewLogin": "Başka bir hesapla oturum aç",
@@ -5480,7 +5480,11 @@
         "enterprise": "Kurumsal",
         "personal": "Kişisel",
         "_raw": "{{plan}}"
-      }
+      },
+      "edition": "WorkBuddy Sürümü",
+      "globalEdition": "Küresel",
+      "chinaEdition": "Çin",
+      "openAppNamed": "{{app}} uygulamasını aç"
     },
     "openBrowser": {
       "title": "Oturum açarken tarayıcıyı aç",
@@ -5489,7 +5493,8 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
-    }
+    },
+    "noInstalledApps": "Hesap yönetimini destekleyen yüklü bir uygulama algılanmadı."
   },
   "kimi": {
     "oauth": {
@@ -5803,13 +5808,12 @@
     "deleteCurrentAccountConfirm": "Geçerli hesap “{{name}}” CC Switch'ten kaldırılsın mı? Yalnızca CC Switch'in kaydettiği oturum bilgisi silinir; Qoder bu hesapla oturum açık kalır. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
     "deleteSessionHint": "Oturum durumu ile geçmişi tutarlı tutmak için oturumları Qoder CLI içinde silin.",
     "edition": "Qoder sürümü",
-    "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin.",
+    "editionHint": "Sürüm: {{edition}}",
     "globalEdition": "Global",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "Oturum açık: {{name}}",
     "loginBrowserFailed": "Tarayıcı açılamadı. Aşağıdaki düğmeyle yeniden deneyin.",
     "loginDescription": "Her biri kendi oturumuyla birden çok resmî Qoder hesabını CC Switch'e kaydedin, ardından Qoder CLI oturumunu değiştirmek için birini seçin.",
-    "loginInstallRequired": "Önce Uygulamalar sayfasından bu Qoder CLI sürümünü yükleyin, ardından hesap durumunu yenileyin.",
     "loginNotConfirmed": "Qoder oturumu doğrulanamadı. Yeniden deneyin.",
     "loginOpenBrowser": "Giriş sayfasını aç",
     "loginWaiting": "Tarayıcı yetkilendirmesi bekleniyor…",

@@ -10,22 +10,38 @@ import type { QoderEdition } from "@/config/qoder";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { deliverLoginLink } from "@/lib/authLoginLink";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
+interface QoderAccountLoginProps {
+  edition: QoderEdition;
+  availableEditions?: readonly QoderEdition[];
+  onSelectEdition?: (edition: QoderEdition) => void;
+  editionSwitchPending?: boolean;
+  helpSide?: "top" | "bottom";
+}
+
 /**
- * Qoder 的账号：设置里选的那个版本（国际版 / 国内版各一套账号）。看状态只刷新已收录的号；
+ * Qoder 的账号：按实际安装的版本（国际版 / 国内版各一套账号）管理与登录。看状态只刷新已收录的号；
  * Qoder 里登录了还没收录的号，用户点「收录」才收录。删除只从 CC Switch 移除，不替 Qoder 登出。
  */
-export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
+export function QoderAccountLogin({
+  edition,
+  availableEditions,
+  onSelectEdition,
+  editionSwitchPending = false,
+  helpSide,
+}: QoderAccountLoginProps) {
   const { t } = useTranslation();
   const app = "qoder" as const;
   const queryClient = useQueryClient();
   const auth = useQuery({
     queryKey: qoderKeys.auth(edition),
-    queryFn: () => qoderApi.getAuthStatus(),
+    queryFn: () => qoderApi.getAuthStatus(edition),
     retry: false,
     staleTime: 30_000,
   });
@@ -100,7 +116,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
         try {
           await qoderApi.cancelLogin(flowId);
           activeFlow.current = null;
-          const status = await qoderApi.getAuthStatus();
+          const status = await qoderApi.getAuthStatus(edition);
           if (current !== generation.current) return;
           queryClient.setQueryData(qoderKeys.auth(edition), status);
           await invalidateCards();
@@ -125,7 +141,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     setStarting(true);
     setError("");
     try {
-      const id = await qoderApi.startLogin(accountId);
+      const id = await qoderApi.startLogin(accountId, edition);
       if (current !== generation.current) {
         await qoderApi.cancelLogin(id);
         return;
@@ -147,7 +163,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     setWorking(true);
     setError("");
     try {
-      const status = await qoderApi.useAccount(accountId);
+      const status = await qoderApi.useAccount(accountId, edition);
       queryClient.setQueryData(qoderKeys.auth(edition), status);
       await invalidateCards();
     } catch (cause) {
@@ -162,7 +178,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     setRemoving(true);
     setDeleteError("");
     try {
-      const status = await qoderApi.deleteAccount(deleting.id);
+      const status = await qoderApi.deleteAccount(deleting.id, edition);
       queryClient.setQueryData(qoderKeys.auth(edition), status);
       await invalidateCards();
       setDeleting(null);
@@ -177,7 +193,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     setWorking(true);
     setError("");
     try {
-      const status = await qoderApi.importCurrentAccount();
+      const status = await qoderApi.importCurrentAccount(edition);
       queryClient.setQueryData(qoderKeys.auth(edition), status);
       await invalidateCards();
     } catch (cause) {
@@ -224,21 +240,47 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
       className="space-y-4 rounded-panel border border-border bg-surface p-4"
     >
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <ProviderIcon icon="qoder" name={APP_DISPLAY_NAME[app]} size={24} />
           <h3 className="text-strong text-fg-1">{APP_DISPLAY_NAME[app]}</h3>
+          <HelpTip
+            title={t("authCenter.group.helpTitle", {
+              defaultValue: "{{service}} 账号怎么用",
+              service: APP_DISPLAY_NAME[app],
+            })}
+            side={helpSide}
+          >
+            {t("qoder.loginDescription")}
+          </HelpTip>
         </div>
         {addButton}
       </div>
-      <p className="text-body text-fg-2">{t("qoder.loginDescription")}</p>
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-caption text-fg-2">
-          {t("qoder.editionHint", {
-            edition: t(
-              edition === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
-            ),
-          })}
-        </span>
+        {availableEditions &&
+        availableEditions.length > 1 &&
+        onSelectEdition ? (
+          <SegmentedControl<QoderEdition>
+            size="sm"
+            aria-label={t("qoder.edition")}
+            value={edition}
+            onValueChange={onSelectEdition}
+            items={availableEditions.map((value) => ({
+              value,
+              label: t(
+                value === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
+              ),
+              disabled: working || removing || editionSwitchPending,
+            }))}
+          />
+        ) : (
+          <span className="text-caption text-fg-2">
+            {t("qoder.editionHint", {
+              edition: t(
+                edition === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
+              ),
+            })}
+          </span>
+        )}
         <span role="status" className="text-caption text-fg-2">
           {auth.isPending
             ? t("common.loading")
@@ -246,11 +288,9 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
               ? t("qoder.statusFailed")
               : accounts.length
                 ? t("qoder.accountCount", { count: accounts.length })
-                : !auth.data.installed
-                  ? t("common.notInstalled")
-                  : auth.data.loggedIn
-                    ? t("qoder.signedIn")
-                    : t("qoder.signedOut")}
+                : auth.data.loggedIn
+                  ? t("qoder.signedIn")
+                  : t("qoder.signedOut")}
         </span>
         <Button
           type="button"
@@ -280,9 +320,6 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
             </Button>
           }
         />
-      )}
-      {auth.data && !auth.data.installed && (
-        <Notice tone="warning" title={t("qoder.loginInstallRequired")} />
       )}
       {uncollected && (
         <Notice

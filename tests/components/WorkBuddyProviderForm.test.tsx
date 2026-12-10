@@ -8,7 +8,11 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkBuddyProviderForm } from "@/components/providers/forms/WorkBuddyProviderForm";
-import { setProviders, setWorkBuddyModelOwners } from "../msw/state";
+import {
+  setProviders,
+  setSettings,
+  setWorkBuddyModelOwners,
+} from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const modelFetchApiMock = vi.hoisted(() => ({
@@ -191,6 +195,72 @@ describe("WorkBuddyProviderForm", () => {
     });
   });
 
+  it.each(["cn", "global"] as const)(
+    "edits and opens a bound %s account when settings selects the other edition",
+    async (edition) => {
+      const other = edition === "cn" ? "global" : "cn";
+      setSettings({ language: "zh", workbuddyEdition: other });
+      const accounts = [
+        { ...wbAccount("cn-user", "CN user"), is_default: true },
+        {
+          ...wbAccount("global:user", "Global user"),
+          github_domain: "workbuddy-ai",
+          is_default: true,
+        },
+      ];
+      const accountId = edition === "cn" ? "cn-user" : "global:user";
+      authMocks.getStatus.mockImplementation(async (_provider, requested) => ({
+        provider: "workbuddy_account",
+        authenticated: true,
+        default_account_id: other === "cn" ? "cn-user" : "global:user",
+        accounts: requested
+          ? accounts.filter(
+              (a) =>
+                a.github_domain ===
+                (requested === "cn" ? "workbuddy" : "workbuddy-ai"),
+            )
+          : accounts,
+      }));
+      const submit = vi.fn();
+      render(
+        <WorkBuddyProviderForm
+          appId="workbuddy"
+          providerId="workbuddy-official"
+          initialData={officialCard(accountId)}
+          submitLabel="Save"
+          onSubmit={submit}
+          onCancel={() => {}}
+        />,
+      );
+      await waitFor(() =>
+        expect(authMocks.liveState).toHaveBeenCalledWith(edition),
+      );
+      expect(authMocks.liveState).not.toHaveBeenCalledWith(other);
+      expect(
+        screen.queryAllByText("workbuddy.official.accountDeleted"),
+      ).toHaveLength(0);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "authCenter.workbuddy.prepareNewLogin",
+        }),
+      );
+      await waitFor(() =>
+        expect(authMocks.prepareNewLogin).toHaveBeenCalledWith(
+          undefined,
+          edition,
+        ),
+      );
+      await waitFor(() =>
+        expect(authMocks.openApp).toHaveBeenCalledWith(edition),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      expect(submit.mock.calls[0][0]).toMatchObject({
+        meta: { authBinding: { accountId } },
+      });
+    },
+  );
+
   it("asks to choose again when the bound account was deleted", async () => {
     render(
       <WorkBuddyProviderForm
@@ -220,11 +290,11 @@ describe("WorkBuddyProviderForm", () => {
         onCancel={() => {}}
       />,
     );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "authCenter.workbuddy.prepareNewLogin",
-      }),
-    );
+    const prepare = await screen.findByRole("button", {
+      name: "authCenter.workbuddy.prepareNewLogin",
+    });
+    await waitFor(() => expect(prepare).toBeEnabled());
+    fireEvent.click(prepare);
     await waitFor(() => expect(authMocks.prepareNewLogin).toHaveBeenCalled());
     await waitFor(() => expect(authMocks.openApp).toHaveBeenCalled());
   });

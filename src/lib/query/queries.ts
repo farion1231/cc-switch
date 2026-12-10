@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { providersApi } from "@/lib/api/providers";
+import { authApi } from "@/lib/api";
 import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
 import type { AppId } from "@/lib/api/types";
@@ -33,6 +34,17 @@ const sortProviders = (
 };
 
 export const CLAUDE_DESKTOP_STATUS_QUERY_KEY = ["claudeDesktopStatus"] as const;
+export const AUTH_CENTER_INSTALL_STATUS_KEY = [
+  "auth-center-install-status",
+] as const;
+
+export const useAuthCenterInstallStatusQuery = () =>
+  useQuery({
+    queryKey: AUTH_CENTER_INSTALL_STATUS_KEY,
+    queryFn: authApi.getAuthCenterInstallStatus,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
 
 export interface ProvidersQueryData {
   providers: Record<string, Provider>;

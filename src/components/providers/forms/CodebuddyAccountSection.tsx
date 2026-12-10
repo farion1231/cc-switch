@@ -212,6 +212,9 @@ export const CodebuddyAccountSection: React.FC<
       })}
       onRetryStatus={() => void refetchStatus()}
       notice={notice}
+      hideEmpty={
+        live?.state === "uncollected" || live?.state === "unrecognized"
+      }
       emptyText={t("authCenter.codebuddy.empty", {
         defaultValue:
           "还没有 CodeBuddy 账号。点「添加账号」登录，或收录 CodeBuddy 当前登录的号。",

@@ -10,6 +10,8 @@ import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "@/lib/toast";
 import { settingsApi } from "@/lib/api";
+import { queryClient } from "@/lib/query/queryClient";
+import { AUTH_CENTER_INSTALL_STATUS_KEY } from "@/lib/query/queries";
 import type {
   NodeRequirementGap,
   ToolInstallation,
@@ -997,6 +999,9 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
     await Promise.all([
       loadAllToolVersions({ force: true }),
       loadInstallations({ force: true }),
+      queryClient.invalidateQueries({
+        queryKey: AUTH_CENTER_INSTALL_STATUS_KEY,
+      }),
     ]);
   }, [loadAllToolVersions, loadInstallations]);
 
@@ -1248,6 +1253,12 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
           }
         }),
       );
+
+      if (action === "install" || action === "uninstall") {
+        void queryClient.invalidateQueries({
+          queryKey: AUTH_CENTER_INSTALL_STATUS_KEY,
+        });
+      }
 
       const actionLabel =
         action === "install"

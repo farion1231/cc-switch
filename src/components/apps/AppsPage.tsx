@@ -56,6 +56,7 @@ import {
 } from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import { workbuddyEdition, type WorkBuddyEdition } from "@/config/workbuddy";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
@@ -241,17 +242,58 @@ export function AppsPage() {
       />
     </div>
   );
+  // WorkBuddy 的国内版 / 国际版也是同一个应用入口，这里按设置选的那个版本
+  const wbEdition = workbuddyEdition(settings, i18n.language);
+  const [savingWorkbuddyEdition, setSavingWorkbuddyEdition] = useState(false);
+  const changeWorkbuddyEdition = async (next: WorkBuddyEdition) => {
+    if (!settings || savingWorkbuddyEdition || next === wbEdition) return;
+    const previous = settings.workbuddyEdition;
+    setSavingWorkbuddyEdition(true);
+    updateSettings({ workbuddyEdition: next });
+    try {
+      await autoSaveSettings({ workbuddyEdition: next });
+    } catch {
+      updateSettings({ workbuddyEdition: previous });
+    } finally {
+      setSavingWorkbuddyEdition(false);
+    }
+  };
+  const workbuddyEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("authCenter.workbuddy.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={wbEdition}
+        onValueChange={(next) => void changeWorkbuddyEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn"
+              ? "authCenter.workbuddy.chinaEdition"
+              : "authCenter.workbuddy.globalEdition",
+          ),
+          disabled: !settings || savingWorkbuddyEdition,
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus } = useQuery({
     queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
     staleTime: 30_000,
   });
+  const workbuddyStatusEnabled = !savingWorkbuddyEdition;
   const { data: workbuddyStatus } = useQuery({
-    queryKey: ["config-status", "workbuddy"],
+    queryKey: ["config-status", "workbuddy", wbEdition],
     queryFn: () => getDesktopAppStatus("workbuddy"),
+    enabled: workbuddyStatusEnabled,
     staleTime: 30_000,
   });
+  const activeWorkbuddyStatus = workbuddyStatusEnabled
+    ? workbuddyStatus
+    : undefined;
   const { data: zcodeStatus } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
@@ -269,7 +311,7 @@ export function AppsPage() {
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language);
+    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
@@ -502,7 +544,7 @@ export function AppsPage() {
         name={<span className="truncate">{APP_DISPLAY_NAME.workbuddy}</span>}
         version={
           <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-            {workbuddyStatus?.connected
+            {activeWorkbuddyStatus?.connected
               ? t("appsPage.desktopConnected")
               : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
@@ -511,6 +553,7 @@ export function AppsPage() {
           </span>
         }
         visibility={visibilitySwitch("workbuddy")}
+        subRow={workbuddyEditionSubRow}
       />
     ) : row.kind === "desktop" ? (
       <AppRow

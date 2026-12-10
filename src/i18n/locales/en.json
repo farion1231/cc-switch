@@ -560,7 +560,7 @@
     "tabAdvanced": "Advanced",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in. Qoder accounts switch the Qoder CLI official sign-in for the edition selected on the Apps page.",
+      "description": "Manage official sign-ins and account switching for installed apps. Credentials for GitHub Copilot, ChatGPT, and xAI subscriptions are injected by the routing service, so those providers run in Routing mode (except Codex's official-login binding).",
       "beta": "Beta"
     },
     "advanced": {
@@ -5456,7 +5456,7 @@
       "reauthNote": "Sign-in expired, can't switch to it",
       "addedOn": "Added {{date}}",
       "statusLoadFailed": "Couldn't read Antigravity accounts. Try again.",
-      "empty": "No Antigravity accounts yet. Click Add account to sign in within agy, or import the account Antigravity is signed in with.",
+      "empty": "No Antigravity accounts yet. Click Add account to sign in, or import the account Antigravity is signed in with.",
       "uncollected": "Antigravity is signed in with {{login}}, which hasn't been imported here.",
       "importCurrent": "Import current account",
       "imported": "Imported {{login}}.",
@@ -5522,7 +5522,7 @@
         "personal": "Personal",
         "_raw": "{{plan}}"
       },
-      "importNow": "Add",
+      "importNow": "Add current account",
       "removeNote": "Only deletes the snapshot in CC Switch; WorkBuddy stays signed in.",
       "localOnly": "Snapshots only work on this computer (the sign-in is bound to this device) and are not synced. Add accounts again on another computer.",
       "runningTitle": "WorkBuddy is running",
@@ -5531,12 +5531,16 @@
       "unrecognizedBody": "The sign-in file format may have changed, so it can't be added yet. It's stashed as-is before you switch to another account from the provider list.",
       "notImportedTitle": "WorkBuddy is signed in with {{login}}, which hasn't been added here.",
       "alreadyTitle": "The current account is already in the list (snapshot updated)",
-      "alreadyBody": "To add another account: quit WorkBuddy completely, click Sign in to another account (CC Switch only makes WorkBuddy open at its sign-in page on this computer; the current account is not signed out on the server), sign in to the other account in WorkBuddy, then come back and click Add account.",
+      "alreadyBody": "To add another account: quit WorkBuddy completely, click Sign in to another account (CC Switch only makes WorkBuddy open at its sign-in page on this computer; the current account is not signed out on the server), and once you sign in to the other account in WorkBuddy, it appears in the account list automatically.",
       "signedOutTitle": "WorkBuddy isn't signed in",
       "signedOutBody": "Sign in in WorkBuddy, then come back and click Add account.",
       "prepareNewLogin": "Sign in to another account",
       "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
-      "openApp": "Open WorkBuddy"
+      "openApp": "Open WorkBuddy",
+      "edition": "WorkBuddy Edition",
+      "globalEdition": "Global",
+      "chinaEdition": "China",
+      "openAppNamed": "Open {{app}}"
     },
     "claude": {
       "pasteSubmitted": "Submitted. Finishing sign-in…",
@@ -5560,7 +5564,8 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
-    }
+    },
+    "noInstalledApps": "No installed apps with account management were detected."
   },
   "kimi": {
     "oauth": {
@@ -5803,13 +5808,12 @@
     "deleteCurrentAccountConfirm": "Remove the current account “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder stays signed in with this account. Other accounts and provider configurations are kept.",
     "deleteSessionHint": "Delete sessions in Qoder CLI to keep session state and history consistent.",
     "edition": "Qoder edition",
-    "editionHint": "Managing the {{edition}} edition. Switch editions on the Apps page.",
+    "editionHint": "Edition: {{edition}}",
     "globalEdition": "Global",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "Signed in as {{name}}",
     "loginBrowserFailed": "Could not open the browser. Use the button below to try again.",
     "loginDescription": "Save several Qoder official accounts in CC Switch, each with its own sign-in, then select one to switch the Qoder CLI sign-in.",
-    "loginInstallRequired": "Install this edition of Qoder CLI on the Apps page, then refresh the account status.",
     "loginNotConfirmed": "Qoder sign-in could not be confirmed. Please retry.",
     "loginOpenBrowser": "Open sign-in page",
     "loginWaiting": "Waiting for browser authorization…",

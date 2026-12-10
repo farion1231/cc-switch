@@ -4,8 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
+import { workbuddyAppName, type WorkBuddyEdition } from "@/config/workbuddy";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
+import { useSaveSettingsMutation, useSettingsQuery } from "@/lib/query";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
 import {
   ManagedAccountRemoveDialog,
@@ -38,6 +42,15 @@ const notifiedReauth = new Set<number>();
 type AddHint = "already" | "signedOut" | null;
 
 interface WorkBuddyAccountSectionProps {
+  installedEditions?: readonly WorkBuddyEdition[];
+  helpSide?: "top" | "bottom";
+}
+
+interface WorkBuddyEditionAccountSectionProps {
+  activeEdition?: WorkBuddyEdition;
+  availableEditions: readonly WorkBuddyEdition[];
+  onSelectEdition?: (edition: WorkBuddyEdition) => void;
+  editionSwitchPending?: boolean;
   helpSide?: "top" | "bottom";
 }
 
@@ -56,10 +69,72 @@ const message = (error: unknown) =>
  * 不让 WorkBuddy 登出。
  */
 export function WorkBuddyAccountSection({
+  installedEditions,
   helpSide,
 }: WorkBuddyAccountSectionProps) {
+  const { data: settings } = useSettingsQuery();
+  const saveSettings = useSaveSettingsMutation();
+  const preferredEdition = useWorkBuddyEdition();
+  const [fallbackEdition, setFallbackEdition] =
+    React.useState<WorkBuddyEdition | null>(null);
+  const availableEditions = installedEditions ?? [];
+
+  const activeEdition: WorkBuddyEdition | undefined =
+    availableEditions.length === 0
+      ? undefined
+      : availableEditions.length === 1
+        ? availableEditions[0]
+        : preferredEdition && availableEditions.includes(preferredEdition)
+          ? preferredEdition
+          : fallbackEdition && availableEditions.includes(fallbackEdition)
+            ? fallbackEdition
+            : availableEditions[0];
+
+  const handleSelectEdition = (next: WorkBuddyEdition) => {
+    if (
+      !activeEdition ||
+      next === activeEdition ||
+      availableEditions.length <= 1 ||
+      saveSettings.isPending
+    ) {
+      return;
+    }
+    if (!settings) {
+      setFallbackEdition(next);
+      return;
+    }
+    // 保留缓存中的旧版本，让保存 mutation 能正确失效两版相关的查询。
+    void saveSettings
+      .mutateAsync({ ...settings, workbuddyEdition: next })
+      .catch(() => {});
+  };
+
+  return (
+    <WorkBuddyEditionAccountSection
+      key={activeEdition ?? "auto"}
+      activeEdition={activeEdition}
+      availableEditions={availableEditions}
+      onSelectEdition={handleSelectEdition}
+      editionSwitchPending={saveSettings.isPending}
+      helpSide={helpSide}
+    />
+  );
+}
+
+function WorkBuddyEditionAccountSection({
+  activeEdition,
+  availableEditions,
+  onSelectEdition,
+  editionSwitchPending = false,
+  helpSide,
+}: WorkBuddyEditionAccountSectionProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const appName = workbuddyAppName(activeEdition);
+  const liveQueryKey = activeEdition ? [...LIVE_KEY, activeEdition] : LIVE_KEY;
+  const authArgs: Parameters<typeof useManagedAuth> = activeEdition
+    ? [PROVIDER, undefined, undefined, { edition: activeEdition }]
+    : [PROVIDER];
   const {
     accounts,
     defaultAccountId,
@@ -68,11 +143,14 @@ export function WorkBuddyAccountSection({
     isRemovingAccount,
     removeAccount,
     refetchStatus,
-  } = useManagedAuth(PROVIDER);
+  } = useManagedAuth(...authArgs);
   const accountUsers = useManagedAccountUsers(PROVIDER, defaultAccountId);
   const { data: live } = useQuery({
-    queryKey: LIVE_KEY,
-    queryFn: authApi.workbuddyAccountLiveState,
+    queryKey: liveQueryKey,
+    queryFn: () =>
+      activeEdition
+        ? authApi.workbuddyAccountLiveState(activeEdition)
+        : authApi.workbuddyAccountLiveState(),
     refetchInterval: 5000,
   });
   const { switchToAccount, switching } = useWorkBuddySwitch();
@@ -86,14 +164,17 @@ export function WorkBuddyAccountSection({
   };
 
   const importMutation = useMutation({
-    mutationFn: authApi.workbuddyAccountImportCurrent,
+    mutationFn: () =>
+      activeEdition
+        ? authApi.workbuddyAccountImportCurrent(activeEdition)
+        : authApi.workbuddyAccountImportCurrent(),
     onSuccess: async (result) => {
       if (result.created) {
         setAddHint(null);
         toast.success(
           t("authCenter.toast.added", {
             defaultValue: "已添加 {{service}} 账号。",
-            service: "WorkBuddy",
+            service: appName,
           }),
         );
       } else {
@@ -103,7 +184,11 @@ export function WorkBuddyAccountSection({
     },
     onError: async (error) => {
       // 没登录时换成带「打开 WorkBuddy」的提示，其他错误照常弹出
-      const state = await authApi.workbuddyAccountLiveState().catch(() => null);
+      const state = await (
+        activeEdition
+          ? authApi.workbuddyAccountLiveState(activeEdition)
+          : authApi.workbuddyAccountLiveState()
+      ).catch(() => null);
       if (state && !state.signedIn) setAddHint("signedOut");
       else toast.error(message(error));
       await refresh();
@@ -111,18 +196,24 @@ export function WorkBuddyAccountSection({
   });
 
   const openApp = () =>
-    authApi.workbuddyAccountOpenApp().catch((error) => {
+    (activeEdition
+      ? authApi.workbuddyAccountOpenApp(activeEdition)
+      : authApi.workbuddyAccountOpenApp()
+    ).catch((error) => {
       toast.error(message(error));
     });
 
   const prepareMutation = useMutation({
-    mutationFn: () => authApi.workbuddyAccountPrepareNewLogin(),
+    mutationFn: () =>
+      activeEdition
+        ? authApi.workbuddyAccountPrepareNewLogin(undefined, activeEdition)
+        : authApi.workbuddyAccountPrepareNewLogin(),
     onSuccess: async () => {
       setAddHint(null);
       toast.success(
         t("authCenter.workbuddy.preparedNewLogin", {
           defaultValue:
-            "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后回到这里点「添加账号」。",
+            "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
         }),
       );
       await refresh();
@@ -140,7 +231,9 @@ export function WorkBuddyAccountSection({
   // 登进了别的号就按普通收录处理；结果经 live 状态的 `reauth` 回来。
   const reauthMutation = useMutation({
     mutationFn: (accountId: string) =>
-      authApi.workbuddyAccountPrepareNewLogin(accountId),
+      activeEdition
+        ? authApi.workbuddyAccountPrepareNewLogin(accountId, activeEdition)
+        : authApi.workbuddyAccountPrepareNewLogin(accountId),
     onSuccess: async (_captured, accountId) => {
       setAddHint(null);
       toast.success(
@@ -155,7 +248,11 @@ export function WorkBuddyAccountSection({
     },
     onError: async (error, accountId) => {
       // WorkBuddy 在运行时没法让它停在登录页：说明可以在 WorkBuddy 里直接重新登录（目标已记下）
-      const state = await authApi.workbuddyAccountLiveState().catch(() => null);
+      const state = await (
+        activeEdition
+          ? authApi.workbuddyAccountLiveState(activeEdition)
+          : authApi.workbuddyAccountLiveState()
+      ).catch(() => null);
       if (state?.running) {
         toast.error(
           t("authCenter.workbuddy.reauthRunningTitle", {
@@ -267,7 +364,15 @@ export function WorkBuddyAccountSection({
     };
   });
 
-  const liveNotice = live?.running ? (
+  const installed = live?.installed !== false;
+  const hasUnrecognized = Boolean(
+    installed && live?.signedIn && !live.recognized,
+  );
+  const hasUncollected = Boolean(
+    installed && live?.signedIn && live.recognized && !live.imported,
+  );
+
+  const liveNotice = !installed ? null : live?.running ? (
     <Notice
       tone="neutral"
       title={t("authCenter.workbuddy.runningTitle", {
@@ -279,7 +384,7 @@ export function WorkBuddyAccountSection({
           "切换账号或登录另一个账号前，请先完全退出 WorkBuddy（含菜单栏/托盘），否则它会把当前登录写回去。",
       })}
     </Notice>
-  ) : live?.signedIn && !live.recognized ? (
+  ) : hasUnrecognized ? (
     <Notice
       tone="warning"
       title={t("authCenter.workbuddy.unrecognizedTitle", {
@@ -291,12 +396,12 @@ export function WorkBuddyAccountSection({
           "登录文件的格式可能变了，暂时不能收录。在供应商列表切换到别的账号前会把它原样暂存。",
       })}
     </Notice>
-  ) : live?.signedIn && live.recognized && !live.imported ? (
+  ) : hasUncollected ? (
     <Notice
       tone="neutral"
       title={t("authCenter.workbuddy.notImportedTitle", {
         defaultValue: "WorkBuddy 当前登着 {{login}}，还没收录到这里。",
-        login: live.uncollectedLogin ?? "WorkBuddy",
+        login: live?.uncollectedLogin ?? "WorkBuddy",
       })}
       actions={
         <Button
@@ -306,7 +411,9 @@ export function WorkBuddyAccountSection({
           disabled={importMutation.isPending}
           onClick={() => importMutation.mutate()}
         >
-          {t("authCenter.workbuddy.importNow", { defaultValue: "收录" })}
+          {t("authCenter.workbuddy.importNow", {
+            defaultValue: "收录当前账号",
+          })}
         </Button>
       }
     />
@@ -350,9 +457,14 @@ export function WorkBuddyAccountSection({
               onClick={() => void openApp()}
             >
               <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
-              {t("authCenter.workbuddy.openApp", {
-                defaultValue: "打开 WorkBuddy",
-              })}
+              {activeEdition === "global"
+                ? t("authCenter.workbuddy.openAppNamed", {
+                    app: appName,
+                    defaultValue: "打开 {{app}}",
+                  })
+                : t("authCenter.workbuddy.openApp", {
+                    defaultValue: "打开 WorkBuddy",
+                  })}
             </Button>
           </>
         }
@@ -360,7 +472,7 @@ export function WorkBuddyAccountSection({
         {addHint === "already"
           ? t("authCenter.workbuddy.alreadyBody", {
               defaultValue:
-                "要添加另一个账号：先完全退出 WorkBuddy，点「登录另一个账号」（CC Switch 只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录另一个账号，再回来点「添加账号」。",
+                "要添加另一个账号：先完全退出 WorkBuddy，点「登录另一个账号」（CC Switch 只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录另一个账号后，它会自动出现在账号列表里。",
             })
           : t("authCenter.workbuddy.signedOutBody", {
               defaultValue:
@@ -369,6 +481,37 @@ export function WorkBuddyAccountSection({
       </Notice>
     </div>
   );
+
+  const editionControl =
+    availableEditions.length > 1 && activeEdition && onSelectEdition ? (
+      <SegmentedControl<WorkBuddyEdition>
+        size="sm"
+        aria-label={t("authCenter.workbuddy.edition", {
+          defaultValue: "WorkBuddy 版本",
+        })}
+        value={activeEdition}
+        onValueChange={onSelectEdition}
+        items={availableEditions.map((value) => ({
+          value,
+          label: t(
+            value === "cn"
+              ? "authCenter.workbuddy.chinaEdition"
+              : "authCenter.workbuddy.globalEdition",
+            { defaultValue: value === "cn" ? "国内版" : "国际版" },
+          ),
+          disabled: switching || isRemovingAccount || editionSwitchPending,
+        }))}
+      />
+    ) : availableEditions.length === 1 && activeEdition ? (
+      <span className="text-caption text-fg-2">
+        {t(
+          activeEdition === "cn"
+            ? "authCenter.workbuddy.chinaEdition"
+            : "authCenter.workbuddy.globalEdition",
+          { defaultValue: activeEdition === "cn" ? "国内版" : "国际版" },
+        )}
+      </span>
+    ) : undefined;
 
   return (
     <ManagedAccountsGroup
@@ -387,25 +530,27 @@ export function WorkBuddyAccountSection({
       })}
       onRetryStatus={() => void refresh()}
       notice={liveNotice}
+      hideEmpty={hasUncollected || hasUnrecognized}
       emptyText={t("authCenter.workbuddy.empty", {
         defaultValue:
           "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",
       })}
+      loginControl={editionControl}
       onAdd={() => importMutation.mutate()}
       chooser={addHintPanel || undefined}
       defaultLabel={t("authCenter.inUseBy", {
         defaultValue: "{{app}} 在用",
-        app: "WorkBuddy",
+        app: appName,
       })}
       setDefaultLabel={t("authCenter.switchAppTo", {
         defaultValue: "切换 {{app}} 到这个账号",
-        app: "WorkBuddy",
+        app: appName,
       })}
       onSetDefault={(accountId) => {
         const login =
           accounts.find((account) => account.id === accountId)?.login ??
           accountId;
-        void switchToAccount(accountId, login);
+        void switchToAccount(accountId, login, activeEdition);
       }}
       canReauth
       onReauth={(accountId) => {

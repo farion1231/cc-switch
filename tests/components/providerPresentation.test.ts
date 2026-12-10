@@ -1248,8 +1248,8 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
   const custom = provider("custom", { meta: { liveConfigManaged: true } });
   const base = (overrides: Record<string, unknown> = {}) => ({
     accountIds: new Set(["u-1", "u-2"]) as ReadonlySet<string>,
-    currentAccountId: "u-1",
-    running: false,
+    currentAccountIds: new Set(["u-1"]) as ReadonlySet<string>,
+    runningAccountIds: new Set<string>() as ReadonlySet<string>,
     switching: false,
     ...overrides,
   });
@@ -1288,7 +1288,7 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
   });
 
   it("keeps at most one official card in Added", () => {
-    const { sections } = build(base({ currentAccountId: "u-2" }), [
+    const { sections } = build(base({ currentAccountIds: new Set(["u-2"]) }), [
       wbCard("a", "u-1"),
       wbCard("b", "u-2"),
       wbCard("c", "u-1"),
@@ -1319,7 +1319,10 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
   });
 
   it("asks to quit WorkBuddy before adding while it is running", () => {
-    const { sections } = build(base({ running: true }), [wbCard("b", "u-2")]);
+    const { sections } = build(
+      base({ runningAccountIds: new Set(["u-1", "u-2"]) }),
+      [wbCard("b", "u-2")],
+    );
     expect(button(sections, "b", "add").disabledReason).toBe(
       "workbuddy.official.quitFirst",
     );
@@ -1338,6 +1341,33 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     expect(button(unset, "none", "add").disabledReason).toBe(
       "workbuddy.official.accountUnset",
     );
+  });
+
+  it("keeps both editions' current cards added and only blocks the running edition", () => {
+    const { sections } = build(
+      base({
+        accountIds: new Set(["u-1", "u-2", "global:u-1", "global:u-2"]),
+        currentAccountIds: new Set(["u-1", "global:u-1"]),
+        runningAccountIds: new Set(["u-1", "u-2"]),
+      }),
+      [
+        wbCard("cn-current", "u-1"),
+        wbCard("global-current", "global:u-1"),
+        wbCard("cn-other", "u-2"),
+        wbCard("global-other", "global:u-2"),
+      ],
+    );
+    expect(
+      sections
+        .find((section) => section.key === "added")
+        ?.items.map((i) => i.provider.id),
+    ).toEqual(["custom", "cn-current", "global-current"]);
+    expect(button(sections, "cn-other", "add").disabledReason).toBe(
+      "workbuddy.official.quitFirst",
+    );
+    expect(
+      button(sections, "global-other", "add").disabledReason,
+    ).toBeUndefined();
   });
 });
 

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
+import { getSettings, setSettings } from "../msw/state";
 
 const mocks = vi.hoisted(() => ({
   useManagedAuth: vi.fn(),
@@ -47,21 +48,18 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-const renderWithClient = (ui: ReactElement) =>
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: {
-            queries: { retry: false },
-            mutations: { retry: false },
-          },
-        })
-      }
-    >
-      {ui}
-    </QueryClientProvider>,
-  );
+const renderWithClient = (ui: ReactElement) => {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  return {
+    client,
+    ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>),
+  };
+};
 
 const baseAuth = () => ({
   accounts: [] as unknown[],
@@ -86,7 +84,8 @@ const account = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const live = (patch: Record<string, boolean> = {}) => ({
+const live = (patch: Record<string, boolean | string | null> = {}) => ({
+  installed: true,
   running: false,
   signedIn: true,
   recognized: true,
@@ -317,6 +316,51 @@ describe("WorkBuddyAccountSection", () => {
     expect(await screen.findByText("WorkBuddy 正在运行")).toBeInTheDocument();
   });
 
+  it("ignores stale credential notice when WorkBuddy is not installed", async () => {
+    mocks.useManagedAuth.mockReturnValue(baseAuth());
+    mocks.liveState.mockResolvedValue(
+      live({
+        installed: false,
+        running: false,
+        signedIn: true,
+        recognized: true,
+        imported: false,
+        uncollectedLogin: "ea095bc4-5e3b-4bea-b67e-6591f943ffaa",
+      }),
+    );
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText(
+        "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ea095bc4/)).not.toBeInTheDocument();
+  });
+
+  it("hides contradictory empty-state text when an uncollected login notice is shown", async () => {
+    mocks.useManagedAuth.mockReturnValue(baseAuth());
+    mocks.liveState.mockResolvedValue(
+      live({
+        installed: true,
+        signedIn: true,
+        recognized: true,
+        imported: false,
+        uncollectedLogin: "alice",
+      }),
+    );
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText("WorkBuddy 当前登着 alice，还没收录到这里。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
   describe("sign in again", () => {
     it("shows the inline button only on expired accounts and starts a new login for it", async () => {
       const auth = baseAuth();
@@ -437,6 +481,111 @@ describe("WorkBuddyAccountSection", () => {
         ),
       );
       expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("installed edition alignment and switcher", () => {
+    it("locks to the single installed Global edition and targets WorkBuddy AI", async () => {
+      setSettings({
+        language: "zh",
+        workbuddyEdition: "cn",
+      });
+      const auth = baseAuth();
+      auth.accounts = [
+        account("global:u-1", {
+          login: "Alice",
+          github_domain: "workbuddy-ai",
+        }),
+      ];
+      auth.defaultAccountId = "global:u-1";
+      mocks.useManagedAuth.mockReturnValue(auth);
+      mocks.liveState.mockResolvedValue({
+        ...live({ signedIn: true, recognized: true, imported: true }),
+        edition: "global",
+      });
+      mocks.importCurrent.mockResolvedValue({
+        account: auth.accounts[0],
+        created: false,
+      });
+      mocks.prepareNewLogin.mockResolvedValue(auth.accounts[0]);
+
+      renderWithClient(
+        <WorkBuddyAccountSection installedEditions={["global"]} />,
+      );
+
+      expect(await screen.findByText("WorkBuddy AI 在用")).toBeInTheDocument();
+      expect(screen.getByText("国际版")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("group", { name: "WorkBuddy 版本" }),
+      ).not.toBeInTheDocument();
+      expect(mocks.useManagedAuth).toHaveBeenCalledWith(
+        "workbuddy_account",
+        undefined,
+        undefined,
+        { edition: "global" },
+      );
+      expect(mocks.liveState).toHaveBeenCalledWith("global");
+
+      await userEvent.click(screen.getByRole("button", { name: /添加账号/ }));
+      expect(mocks.importCurrent).toHaveBeenCalledWith("global");
+      expect(
+        await screen.findByRole("button", { name: "打开 WorkBuddy AI" }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "登录另一个账号" }),
+      );
+      expect(mocks.prepareNewLogin).toHaveBeenCalledWith(undefined, "global");
+      await waitFor(() => expect(mocks.openApp).toHaveBeenCalledWith("global"));
+    });
+
+    it("lets users switch editions when both are installed and syncs back to settings", async () => {
+      setSettings({
+        language: "zh",
+        workbuddyEdition: "cn",
+      });
+      const auth = baseAuth();
+      mocks.useManagedAuth.mockReturnValue(auth);
+
+      const { client } = renderWithClient(
+        <WorkBuddyAccountSection installedEditions={["global", "cn"]} />,
+      );
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+
+      await waitFor(() => {
+        const switcher = screen.getByRole("group", {
+          name: "WorkBuddy 版本",
+        });
+        expect(
+          within(switcher).getByRole("button", { name: "国内版" }),
+        ).toHaveAttribute("aria-pressed", "true");
+      });
+      await waitFor(() => expect(mocks.liveState).toHaveBeenCalledWith("cn"));
+
+      await userEvent.click(
+        within(screen.getByRole("group", { name: "WorkBuddy 版本" })).getByRole(
+          "button",
+          { name: "国际版" },
+        ),
+      );
+
+      await waitFor(() =>
+        expect(getSettings().workbuddyEdition).toBe("global"),
+      );
+      await waitFor(() =>
+        expect(mocks.liveState).toHaveBeenCalledWith("global"),
+      );
+      for (const queryKey of [
+        ["providers", "workbuddy"],
+        ["config-status", "workbuddy"],
+        ["managed-auth-status", "workbuddy_account"],
+        ["workbuddy-account-live"],
+        ["workbuddy-account-quota"],
+      ]) {
+        await waitFor(() =>
+          expect(invalidate).toHaveBeenCalledWith({ queryKey }),
+        );
+      }
     });
   });
 });

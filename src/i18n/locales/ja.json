@@ -560,7 +560,7 @@
     "tabAdvanced": "詳細",
     "tabProxy": "ルーティング",
     "authCenter": {
-      "description": "GitHub Copilot、ChatGPT、xAI のサブスクリプションをプロバイダーとして使えます。認証情報はルーティングサービスが注入するため、これらのプロバイダーはルーティングモードで使います（Codex の公式ログインのバインドを除く）。Antigravity アカウントは agy の公式ログインの切り替えに使います。Qoder アカウントは Qoder CLI の公式ログインを切り替えます。対象は「アプリ」ページで選んだエディションです。",
+      "description": "インストール済みアプリの公式ログインとアカウント切り替えを一元管理します。GitHub Copilot、ChatGPT、xAI サブスクリプションの認証情報はルーティングサービスが注入するため、該当プロバイダーはルーティングモードで使用します（Codex の公式ログイン連携を除く）。",
       "beta": "Beta"
     },
     "advanced": {
@@ -5456,7 +5456,7 @@
       "reauthNote": "ログイン情報が失効しているため切り替えできません",
       "addedOn": "{{date}}に追加",
       "statusLoadFailed": "Antigravity アカウントを読み込めませんでした。再試行してください。",
-      "empty": "Antigravity アカウントがまだありません。「アカウントを追加」から agy でログインするか、Antigravity でログイン中のアカウントを取り込めます。",
+      "empty": "Antigravity アカウントがまだありません。「アカウントを追加」でログインするか、現在 Antigravity でログイン中のアカウントを取り込んでください。",
       "uncollected": "Antigravity は現在 {{login}} でログインしています。まだここに取り込まれていません。",
       "importCurrent": "現在のアカウントを取り込む",
       "imported": "{{login}} を取り込みました。",
@@ -5522,7 +5522,7 @@
         "personal": "個人版",
         "_raw": "{{plan}}"
       },
-      "importNow": "取り込む",
+      "importNow": "現在のアカウントを取り込む",
       "removeNote": "CC Switch のスナップショットだけを削除します。WorkBuddy からはログアウトしません。",
       "localOnly": "スナップショットはこのコンピューターでのみ有効で（ログイン情報が端末に紐づくため）、クラウド同期されません。別のコンピューターでは取り込み直してください。",
       "runningTitle": "WorkBuddy が起動しています",
@@ -5531,12 +5531,16 @@
       "unrecognizedBody": "ログインファイルの形式が変わった可能性があり、まだ取り込めません。プロバイダー一覧で別のアカウントに切り替える前に、そのまま退避します。",
       "notImportedTitle": "WorkBuddy は現在 {{login}} でログインしています。まだここに取り込まれていません。",
       "alreadyTitle": "現在のアカウントはすでに一覧にあります（スナップショットを更新しました）",
-      "alreadyBody": "別のアカウントを追加するには：WorkBuddy を完全に終了し、「別のアカウントでログイン」をクリックします（CC Switch はこのコンピューター上で WorkBuddy をログイン画面で開くようにするだけで、サーバー側で現在のアカウントをログアウトしません）。WorkBuddy で別のアカウントにログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "alreadyBody": "別のアカウントを追加するには：WorkBuddy を完全に終了し、「別のアカウントでログイン」をクリックします（CC Switch はこのコンピューター上で WorkBuddy をログイン画面で開くようにするだけで、サーバー側で現在のアカウントをログアウトしません）。WorkBuddy で別のアカウントにログインすると、アカウント一覧に自動で追加されます。",
       "signedOutTitle": "WorkBuddy はログインしていません",
       "signedOutBody": "WorkBuddy でログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
       "prepareNewLogin": "別のアカウントでログイン",
       "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントでログインすると、自動でアカウント一覧に表示されます。",
-      "openApp": "WorkBuddy を開く"
+      "openApp": "WorkBuddy を開く",
+      "edition": "WorkBuddy エディション",
+      "globalEdition": "グローバル版",
+      "chinaEdition": "中国版",
+      "openAppNamed": "{{app}} を開く"
     },
     "claude": {
       "pasteSubmitted": "送信しました。ログインを完了しています…",
@@ -5560,7 +5564,8 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
-    }
+    },
+    "noInstalledApps": "アカウント管理に対応したインストール済みアプリが見つかりません。"
   },
   "kimi": {
     "oauth": {
@@ -5803,13 +5808,12 @@
     "deleteCurrentAccountConfirm": "現在のアカウント「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder はこのアカウントでログインしたままです。他のアカウントとプロバイダー設定は残ります。",
     "deleteSessionHint": "セッションの状態と履歴を整合させるため、Qoder CLI でセッションを削除してください。",
     "edition": "Qoder のエディション",
-    "editionHint": "{{edition}}のアカウントを管理しています。エディションは「アプリ」ページで切り替えます。",
+    "editionHint": "エディション: {{edition}}",
     "globalEdition": "国際版",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "ログイン中：{{name}}",
     "loginBrowserFailed": "ブラウザーを開けませんでした。下のボタンで再試行してください。",
     "loginDescription": "Qoder の公式アカウントを複数、それぞれのログイン情報ごと CC Switch に保存できます。アカウントを選ぶと Qoder CLI のログインが切り替わります。",
-    "loginInstallRequired": "「アプリ」でこのバージョンの Qoder CLI をインストールし、ログイン状態を更新してください。",
     "loginNotConfirmed": "Qoder のログインを確認できませんでした。再試行してください。",
     "loginOpenBrowser": "ログインページを開く",
     "loginWaiting": "ブラウザーの認証を待っています…",

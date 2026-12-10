@@ -1552,6 +1552,14 @@ fn is_supported_platform() -> bool {
     cfg!(any(target_os = "macos", windows, target_os = "linux"))
 }
 
+/// 本机是否安装了 Claude Desktop（macOS 只看 `.app` 包，Windows / Linux 看应用数据目录）。
+pub fn is_installed() -> bool {
+    is_supported_platform()
+        && current_platform_paths()
+            .ok()
+            .is_some_and(|paths| detect_installed(&paths, macos_app_bundle_candidates().as_deref()))
+}
+
 #[allow(clippy::needless_return)]
 fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
     if let Some(override_dir) = crate::settings::get_override_dir(&AppType::ClaudeDesktop) {

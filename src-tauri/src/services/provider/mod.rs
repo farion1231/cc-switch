@@ -6099,7 +6099,25 @@ impl ProviderService {
             }
             return Ok(saved);
         }
-        Ok(state.db.get_provider_rows(&app_type)?.readable)
+        let mut saved = state.db.get_provider_rows(&app_type)?.readable;
+        if app_type == AppType::WorkBuddy {
+            // 两个版本共用供应商卡，但「已添加」只取决于当前版本的 models.json。
+            // 不把这个视图写回共享标记，避免另一版的添加 / 移除状态互相覆盖。
+            let native = match crate::workbuddy_config::get_providers() {
+                Ok(native) => native,
+                Err(error) => {
+                    // 配置损坏不等于卡片被移除；保留卡片供用户修复配置。
+                    log::warn!("Could not refresh WorkBuddy models.json: {error}");
+                    return Ok(saved);
+                }
+            };
+            for (id, provider) in &mut saved {
+                let in_file = !crate::workbuddy_config::is_official_provider(provider)
+                    && native.contains_key(id);
+                Self::set_provider_live_config_managed(provider, in_file);
+            }
+        }
+        Ok(saved)
     }
 
     /// 库里读不出来的供应商：界面单独列出，只能删除。
