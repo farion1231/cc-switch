@@ -596,26 +596,6 @@ html:not([data-keyboard]) [tabindex]:focus {
 }
 
 @layer utilities {
-  html[data-keyboard] .focus-ring:focus-visible {
-    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-surface;
-  }
-
-  html[data-keyboard] [cmdk-input-wrapper]:has(input:focus-visible) {
-    @apply ring-2 ring-inset ring-ring;
-  }
-
-  @media (forced-colors: active) {
-    html[data-keyboard] .focus-ring:focus-visible {
-      outline: 2px solid Highlight;
-      outline-offset: 2px;
-    }
-
-    html[data-keyboard] [cmdk-input-wrapper]:has(input:focus-visible) {
-      outline: 2px solid Highlight;
-      outline-offset: -2px;
-    }
-  }
-
   .no-scrollbar {
     scrollbar-width: none;
   }
