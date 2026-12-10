@@ -63,6 +63,11 @@ import { useSettings } from "@/hooks/useSettings";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import {
+  workbuddyAppName,
+  workbuddyEdition,
+  type WorkBuddyEdition,
+} from "@/config/workbuddy";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
@@ -246,6 +251,41 @@ export function AppsPage() {
       />
     </div>
   );
+  const wbEdition = workbuddyEdition(settings, i18n.language);
+  const [savingWorkBuddyEdition, setSavingWorkBuddyEdition] = useState(false);
+  const changeWorkBuddyEdition = async (next: WorkBuddyEdition) => {
+    if (!settings || savingWorkBuddyEdition || next === wbEdition) return;
+    const previous = settings.workbuddyEdition;
+    setSavingWorkBuddyEdition(true);
+    updateSettings({ workbuddyEdition: next });
+    try {
+      await autoSaveSettings({ workbuddyEdition: next });
+    } catch {
+      updateSettings({ workbuddyEdition: previous });
+    } finally {
+      setSavingWorkBuddyEdition(false);
+    }
+  };
+  const workbuddyEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("workbuddy.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={wbEdition}
+        onValueChange={(next) => void changeWorkBuddyEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn"
+              ? "workbuddy.chinaEdition"
+              : "workbuddy.globalEdition",
+          ),
+          disabled: !settings || savingWorkBuddyEdition,
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const {
     data: desktopStatus,
@@ -270,11 +310,16 @@ export function AppsPage() {
     queryFn: () => settingsApi.getOfficialWorkbuddyInstallation(),
     staleTime: 30_000,
   });
+  const workbuddyStatusEnabled = Boolean(settings) && !savingWorkBuddyEdition;
   const { data: workbuddyStatus, refetch: refreshWorkBuddy } = useQuery({
-    queryKey: ["config-status", "workbuddy"],
+    queryKey: ["config-status", "workbuddy", wbEdition],
     queryFn: () => getDesktopAppStatus("workbuddy"),
+    enabled: workbuddyStatusEnabled,
     staleTime: 30_000,
   });
+  const activeWorkbuddyStatus = workbuddyStatusEnabled
+    ? workbuddyStatus
+    : undefined;
 
   const installFromChannel = async (app: InstallApp, method: InstallMethod) => {
     if (app === "workbuddy" || app === "zcode") return;
@@ -336,7 +381,7 @@ export function AppsPage() {
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language);
+    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
@@ -558,6 +603,14 @@ export function AppsPage() {
     </div>
   );
 
+  // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
+  const notConnectedLabel = (section: RowSection["key"]) =>
+    t(
+      section === "notInstalled"
+        ? "appsPage.notDetected"
+        : "appsPage.desktopNotConnected",
+    );
+
   const renderRow = (row: Row, section: RowSection["key"]) =>
     row.kind === "zcode" ? (
       <AppRow
@@ -568,7 +621,7 @@ export function AppsPage() {
           <span className="inline-flex items-center gap-1 text-caption text-fg-2">
             {zcodeStatus?.connected
               ? t("appsPage.desktopConnected")
-              : t("appsPage.desktopNotConnected")}
+              : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME.zcode} align="end">
               {t("appsPage.zcodeHelp")}
             </HelpTip>
@@ -585,7 +638,7 @@ export function AppsPage() {
       <AppRow
         key="workbuddy"
         app="workbuddy"
-        name={<span className="truncate">{APP_DISPLAY_NAME.workbuddy}</span>}
+        name={<span className="truncate">{workbuddyAppName(wbEdition)}</span>}
         version={
           officialWorkbuddy ? (
             <span className="font-mono text-body font-medium tabular-nums text-fg-1">
@@ -593,10 +646,10 @@ export function AppsPage() {
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-              {workbuddyStatus?.connected
+              {activeWorkbuddyStatus?.connected
                 ? t("appsPage.desktopConnected")
-                : t("appsPage.desktopNotConnected")}
-              <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
+                : notConnectedLabel(section)}
+              <HelpTip title={workbuddyAppName(wbEdition)} align="end">
                 {t("appsPage.workbuddyHelp")}
               </HelpTip>
             </span>
@@ -608,6 +661,7 @@ export function AppsPage() {
           desktopInstallButton("workbuddy")
         }
         visibility={visibilitySwitch("workbuddy")}
+        subRow={workbuddyEditionSubRow}
       />
     ) : row.kind === "desktop" ? (
       <AppRow
@@ -634,7 +688,7 @@ export function AppsPage() {
                 ? t("appsPage.desktopUnsupported")
                 : desktopStatus?.configured
                   ? t("appsPage.desktopConnected")
-                  : t("appsPage.desktopNotConnected")}
+                  : notConnectedLabel(section)}
               <HelpTip title={APP_DISPLAY_NAME["claude-desktop"]} align="end">
                 {t("appsPage.desktopHelp")}
               </HelpTip>
@@ -915,7 +969,9 @@ export function AppsPage() {
               return Boolean(officialClaude || desktopStatus?.installed);
             }
             if (app === "workbuddy") {
-              return Boolean(officialWorkbuddy || workbuddyStatus?.installed);
+              return Boolean(
+                officialWorkbuddy || activeWorkbuddyStatus?.installed,
+              );
             }
             const cliInstalled = resolveCliInstalledStatus(app, {
               toolVersionByName: tools.toolVersionByName,

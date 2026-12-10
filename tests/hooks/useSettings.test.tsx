@@ -381,7 +381,8 @@ describe("useSettings hook", () => {
     ["agyConfigDir", 1],
     ["ompConfigDir", 0],
     ["copilotConfigDir", 0],
-    ["workbuddyConfigDir", 1],
+    ["workbuddyConfigDir", 0],
+    ["workbuddyAiConfigDir", 0],
     ["codebuddyConfigDir", 0],
     ["zcodeConfigDir", 1],
     ["qoderConfigDir", 0],
@@ -443,7 +444,12 @@ describe("useSettings hook", () => {
         ["providers", "copilot"],
         ["copilot", "cli-signed-in-account"],
         ["providers", "workbuddy"],
+        ["workbuddy", "modelOwners"],
         ["config-status", "workbuddy"],
+        ["managed-auth-status", "workbuddy_account"],
+        ["workbuddy-account-live"],
+        ["workbuddy-account-quota"],
+        ["prompts"],
         ["providers", "codebuddy"],
         ["providers", "qoder"],
         ["qoder"],
@@ -475,6 +481,39 @@ describe("useSettings hook", () => {
       expect.arrayContaining([
         ["providers", "qoder"],
         ["qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
+  it("invalidates WorkBuddy caches when workbuddyAiConfigDir changes", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        workbuddyAiConfigDir: "/custom/workbuddy-ai",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
+        ["providers", "workbuddy"],
+        ["workbuddy", "modelOwners"],
+        ["config-status", "workbuddy"],
+        ["managed-auth-status", "workbuddy_account"],
+        ["workbuddy-account-live"],
+        ["workbuddy-account-quota"],
+        ["prompts"],
         ["skills", "installed"],
         ["sessions"],
       ]),

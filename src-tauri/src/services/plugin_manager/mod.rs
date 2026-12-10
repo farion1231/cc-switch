@@ -913,6 +913,16 @@ fn run_json(app: PluginApp, args: &[&str], timeout: Duration) -> Result<Value, S
         .ok_or_else(|| format!("Unexpected output from `{} {}`", app.tool(), args.join(" ")))
 }
 
+/// `plugin list` 的时限。登录 ChatGPT 的 Codex 列插件前要先拉远程插件目录（磁盘缓存 3 小时），
+/// 缓存过期后冷拉实测 108–121 秒；超时会杀掉子进程，缓存写不进去，重试又是冷拉，永远读不出来
+/// （#10412）。所以 Codex 用联网操作的时限。
+fn list_timeout(app: PluginApp) -> Duration {
+    match app {
+        PluginApp::Codex => NETWORK_TIMEOUT,
+        _ => LIST_TIMEOUT,
+    }
+}
+
 /// `plugin list [--available] --json`（Claude Code、Codex、MiniMax Code、Grok Build 都是这条）。
 fn run_list(app: PluginApp, with_catalog: bool) -> Result<PluginListing, String> {
     let args: &[&str] = if with_catalog {
@@ -920,7 +930,7 @@ fn run_list(app: PluginApp, with_catalog: bool) -> Result<PluginListing, String>
     } else {
         &["plugin", "list", "--json"]
     };
-    let value = run_json(app, args, LIST_TIMEOUT)?;
+    let value = run_json(app, args, list_timeout(app))?;
     let wsl_root = wsl_root_for_app(app);
     Ok(match app {
         PluginApp::Claude => parse_claude_listing(&value, wsl_root.as_deref()),
@@ -1465,6 +1475,13 @@ pub fn refresh_marketplaces(app: PluginApp) -> Result<PluginActionOutcome, Strin
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Codex 冷拉远程插件目录实测要 108–121 秒，列表时限得盖住它（#10412）。
+    #[test]
+    fn codex_list_outlasts_a_cold_remote_catalog_fetch() {
+        assert!(list_timeout(PluginApp::Codex) >= Duration::from_secs(180));
+        assert_eq!(list_timeout(PluginApp::Claude), LIST_TIMEOUT);
+    }
 
     #[test]
     fn plugin_id_requires_name_and_marketplace() {

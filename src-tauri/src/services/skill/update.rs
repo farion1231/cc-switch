@@ -81,6 +81,9 @@ impl SkillService {
 
     /// Pi copy 部署的破坏性操作需要比较完整目录树，不能沿用更新检测哈希：
     /// 隐藏文件、空目录或文件类型变化都意味着用户已修改原生目录。
+    /// 但运行 Python 类 Skill 生成的普通字节码缓存（`*.pyc` 普通文件与仅含 `*.pyc`
+    /// 普通文件的 `__pycache__` 真实目录）不属于用户改动，需容忍（同 #7772），同时保留对
+    /// `__pycache__` 内非 `.pyc` 文件、子目录及同名符号链接/目录联接的保护。
     pub(super) fn compute_pi_deployment_hash(dir: &Path) -> Result<String> {
         use sha2::{Digest, Sha256};
 
@@ -113,6 +116,22 @@ impl SkillService {
         Ok(format!("{:x}", hasher.finalize()))
     }
 
+    fn is_pure_pycache_dir(dir: &Path) -> Result<bool> {
+        for entry in
+            fs::read_dir(dir).with_context(|| format!("读取目录失败: {}", dir.display()))?
+        {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            let name = entry.file_name();
+            let is_pyc_file =
+                file_type.is_file() && name.to_str().is_some_and(|text| text.ends_with(".pyc"));
+            if !is_pyc_file {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn collect_tree_entries(current: &Path, entries: &mut Vec<PathBuf>) -> Result<()> {
         for entry in
             fs::read_dir(current).with_context(|| format!("读取目录失败: {}", current.display()))?
@@ -120,6 +139,16 @@ impl SkillService {
             let entry = entry?;
             let path = entry.path();
             let file_type = entry.file_type()?;
+            let name = entry.file_name();
+            // 仅忽略普通 Python 字节码缓存文件，目录或符号链接同名条目仍参与校验。
+            if file_type.is_file() && name.to_str().is_some_and(|text| text.ends_with(".pyc")) {
+                continue;
+            }
+            // 仅当 `__pycache__` 是真实目录且内部只含普通 `*.pyc` 文件时忽略；
+            // 若里面存在用户文件、子目录或符号链接，则保留整个目录参与归属校验。
+            if file_type.is_dir() && name == "__pycache__" && Self::is_pure_pycache_dir(&path)? {
+                continue;
+            }
             entries.push(path.clone());
             if file_type.is_dir() {
                 Self::collect_tree_entries(&path, entries)?;
@@ -573,7 +602,10 @@ impl SkillService {
                 ]
                 .iter()
                 .filter(|app| skill.apps.is_enabled_for(app))
-                .map(|app| Self::get_app_skills_dir(app).map(|dir| dir.join(&skill.directory)))
+                .map(|app| {
+                    Self::get_app_skills_dir(app)
+                        .map(|dir| (dir.join(&skill.directory), app.clone()))
+                })
                 .collect::<Result<Vec<_>>>()?,
                 || {
                     if !db.update_skill_metadata(&updated_metadata)? {
@@ -701,7 +733,10 @@ impl SkillService {
             ssot,
             directory,
             deployments,
-            &[Self::get_app_skills_dir(&AppType::Mcode)?.join(directory)],
+            &[(
+                Self::get_app_skills_dir(&AppType::Mcode)?.join(directory),
+                AppType::Mcode,
+            )],
             commit,
         )
     }
@@ -711,26 +746,33 @@ impl SkillService {
         ssot: &Path,
         directory: &str,
         deployments: &[(PathBuf, PiSkillDeployment, AppType)],
-        native_targets: &[PathBuf],
+        native_targets: &[(PathBuf, AppType)],
         commit: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         Self::validate_sync_source_dir(source, directory)?;
-        let mut targets = vec![(ssot.to_path_buf(), false)];
+        let mut targets = vec![(ssot.to_path_buf(), false, false)];
         for (destination, deployment, app) in deployments {
             Self::ensure_pi_skill_destination_matches(ssot, destination, directory, app)?;
-            targets.push((
-                destination.clone(),
-                matches!(deployment, PiSkillDeployment::Symlink { .. }),
-            ));
+            let use_symlink = matches!(deployment, PiSkillDeployment::Symlink { .. })
+                && !Self::app_requires_copy_sync(app);
+            let strict_symlink = use_symlink
+                && (Self::effective_sync_method(app, destination) == SyncMethod::Symlink
+                    || Self::is_symlink(destination));
+            targets.push((destination.clone(), use_symlink, strict_symlink));
         }
-        for native in native_targets {
+        for (native, app) in native_targets {
             if !native.exists() && !Self::is_symlink(native) {
-                targets.push((native.clone(), Self::get_sync_method() != SyncMethod::Copy));
+                let effective = Self::effective_sync_method(app, native);
+                targets.push((
+                    native.clone(),
+                    effective != SyncMethod::Copy,
+                    effective == SyncMethod::Symlink,
+                ));
             }
         }
 
         let mut staged = Vec::new();
-        for (destination, symlink) in targets {
+        for (destination, symlink, strict_symlink) in targets {
             let parent = destination
                 .parent()
                 .context("Skill destination has no parent")?;
@@ -741,9 +783,7 @@ impl SkillService {
             let replacement = staging.path().join("new");
             if symlink {
                 if let Err(error) = Self::create_symlink(ssot, &replacement) {
-                    if Self::get_sync_method() == SyncMethod::Symlink
-                        || Self::is_symlink(&destination)
-                    {
+                    if strict_symlink {
                         return Err(error);
                     }
                     Self::copy_dir_recursive(source, &replacement)?;

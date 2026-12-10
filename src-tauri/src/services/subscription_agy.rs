@@ -110,6 +110,7 @@ fn collect_tiers(
                 utilization: (1.0 - remaining) * 100.0,
                 resets_at: reset_time,
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             })
         })

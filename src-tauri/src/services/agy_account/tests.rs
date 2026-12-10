@@ -1064,6 +1064,7 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
             utilization: 35.0,
             resets_at: Some("2026-10-21T04:16:37Z".into()),
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         }],
         extra_usage: None,

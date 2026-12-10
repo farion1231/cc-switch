@@ -6,6 +6,8 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import {
   boundWorkBuddyAccountId,
   isWorkBuddyOfficial,
+  workbuddyAccountIdEdition,
+  workbuddyAppName,
   type WorkBuddyOfficialState,
 } from "@/components/providers/workbuddyOfficial";
 import {
@@ -1112,9 +1114,18 @@ function workbuddyOfficialCard(
   const { t } = input;
   const state = input.workbuddyOfficial;
   const bound = boundWorkBuddyAccountId(p);
+  const boundEdition = bound ? workbuddyAccountIdEdition(bound) : null;
+  const otherEdition = Boolean(
+    boundEdition && state?.edition && boundEdition !== state.edition,
+  );
   const missing =
-    !bound || (state?.accountIds != null && !state.accountIds.has(bound));
-  const current = !missing && bound === state?.currentAccountId;
+    !otherEdition &&
+    (!bound || (state?.accountIds != null && !state.accountIds.has(bound)));
+  const current =
+    !otherEdition &&
+    !missing &&
+    Boolean(bound) &&
+    bound === state?.currentAccountId;
   const chips: CardChip[] = [
     {
       key: "official",
@@ -1122,7 +1133,15 @@ function workbuddyOfficialCard(
       tone: "outline",
     },
   ];
-  if (missing) {
+  if (otherEdition && boundEdition) {
+    chips.push({
+      key: "otherEdition",
+      label: t("workbuddy.official.otherEditionChip", {
+        app: workbuddyAppName(boundEdition),
+      }),
+      tone: "warning",
+    });
+  } else if (missing) {
     chips.push({
       key: "accountMissing",
       label: bound
@@ -1147,6 +1166,13 @@ function workbuddyOfficialCard(
       },
     };
   }
+  const quitFirstReason =
+    state?.edition === "global"
+      ? t("workbuddy.official.quitFirstEdition", {
+          defaultValue: "请先退出 {{app}} 再切换账号",
+          app: workbuddyAppName("global"),
+        })
+      : t("workbuddy.official.quitFirst");
   return {
     added: false,
     presentation: {
@@ -1156,15 +1182,20 @@ function workbuddyOfficialCard(
           key: "add",
           label: t("providerCard.action.add"),
           onClick: () => input.actions.switchAccount?.(p),
-          disabledReason: missing
-            ? bound
-              ? t("workbuddy.official.accountDeleted")
-              : t("workbuddy.official.accountUnset")
-            : state?.running
-              ? t("workbuddy.official.quitFirst")
-              : state?.switching
-                ? t("workbuddy.official.switching")
-                : undefined,
+          disabledReason:
+            otherEdition && boundEdition
+              ? t("workbuddy.official.otherEditionHint", {
+                  app: workbuddyAppName(boundEdition),
+                })
+              : missing
+                ? bound
+                  ? t("workbuddy.official.accountDeleted")
+                  : t("workbuddy.official.accountUnset")
+                : state?.running
+                  ? quitFirstReason
+                  : state?.switching
+                    ? t("workbuddy.official.switching")
+                    : undefined,
         },
       ],
     },

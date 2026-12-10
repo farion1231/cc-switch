@@ -119,12 +119,10 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     websiteUrl: "https://www.aicodemirror.ai",
     apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
     auth: grokAuth(),
-    config: grokPresetConfig(
-      "AICodeMirror",
-      "https://api.aicodemirror.ai/api/codex/backend-api/codex",
-    ),
+    config: grokPresetConfig("AICodeMirror", "https://api.aicodemirror.ai/v1"),
     endpointCandidates: [
-      "https://api.aicodemirror.ai/api/codex/backend-api/codex",
+      "https://api.aicodemirror.ai/v1",
+      "https://api.claudecode.net.cn/v1",
     ],
     isPartner: true,
     partnerPromotionKey: "aicodemirror",

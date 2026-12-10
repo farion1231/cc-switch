@@ -104,7 +104,7 @@ pub use services::{
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
     ConfigService, McpService, PromptService, ProviderService, SkillService,
 };
-pub use settings::{update_settings, AppSettings};
+pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -1024,6 +1024,15 @@ pub fn run() {
                 log::info!("✓ First-run welcome notice pending");
             }
 
+            // 尚未手动选过 WorkBuddy 版本且本机只安装了其中一版时，自动固定为该版本，
+            // 避免非中文界面的老用户升级后按默认语言规则被切到另一版。
+            if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
+                log::info!(
+                    "✓ Detected installed WorkBuddy edition: {}",
+                    edition.display_name()
+                );
+            }
+
             // 1.6. 自动同步累加模式应用的原生 providers 到数据库
             //
             // additive 模式的 import 函数按 id 幂等——
@@ -1460,6 +1469,22 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
+                // Windows 上 AGY 扫描 skills 目录会跳过目录联接/符号链接，后台把存量链接修复为真实目录。
+                #[cfg(windows)]
+                {
+                    let db_for_agy_skills = state.db.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        match crate::services::SkillService::repair_windows_agy_skill_links(
+                            &db_for_agy_skills,
+                        ) {
+                            Ok(count) if count > 0 => {
+                                log::info!("✓ Windows AGY Skill 链接自愈完成，共修复 {count} 个");
+                            }
+                            Ok(_) => {}
+                            Err(e) => log::warn!("Windows AGY Skill 链接自愈失败: {e}"),
+                        }
+                    });
+                }
                 // Codex 官方做路由、发布了 Stack 模型时，官方模型列表过期就在后台刷新。
                 crate::services::provider::codex_official_models::start_background_checks(
                     state.inner().clone(),
