@@ -98,7 +98,7 @@ export function useDeleteSkillBackup() {
  */
 const DISCOVER_CACHE_KEY = "skills.discoverable.v1";
 const DISCOVERABLE_QUERY_KEY = ["skills", "discoverable"];
-const DISCOVERY_SCAN_VERSION = 2;
+export const DISCOVERY_SCAN_VERSION = 2;
 type CachedSkillDiscovery = SkillDiscoveryResult & {
   repoConfig?: string;
   scanVersion?: number;

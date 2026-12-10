@@ -55,6 +55,16 @@ describe("skillErrorReason", () => {
     );
   });
 
+  it("includes the submodule diagnostic with the localized error", () => {
+    const error = JSON.stringify({
+      code: "SUBMODULE_LOAD_FAILED",
+      context: { reason: "Duplicate Git submodule path" },
+    });
+    expect(skillErrorReason(error, t)).toBe(
+      'skills.error.submoduleLoadFailed:{"reason":"Duplicate Git submodule path"}',
+    );
+  });
+
   it("keeps the first line of an unstructured error", () => {
     expect(skillErrorReason("connection reset\nstack…", t)).toBe(
       "connection reset",
