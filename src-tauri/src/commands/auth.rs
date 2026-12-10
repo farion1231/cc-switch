@@ -18,16 +18,13 @@ use crate::services::agy_account::AgyAccount;
 use crate::services::claude_account::ClaudeAccount;
 use crate::services::codebuddy_account::CodebuddyAccount;
 use crate::services::provider::agy_direct;
+use crate::services::provider::official_account_cards::{
+    AUTH_PROVIDER_AGY_OAUTH, AUTH_PROVIDER_CLAUDE_OFFICIAL, AUTH_PROVIDER_CODEBUDDY_OAUTH,
+    AUTH_PROVIDER_CODEX_OAUTH, AUTH_PROVIDER_GITHUB_COPILOT, AUTH_PROVIDER_WORKBUDDY_ACCOUNT,
+    AUTH_PROVIDER_XAI_OAUTH,
+};
 use crate::services::workbuddy_account::WorkBuddyAccount;
 use crate::store::AppState;
-
-const AUTH_PROVIDER_GITHUB_COPILOT: &str = "github_copilot";
-const AUTH_PROVIDER_CODEX_OAUTH: &str = "codex_oauth";
-const AUTH_PROVIDER_XAI_OAUTH: &str = "xai_oauth";
-const AUTH_PROVIDER_AGY_OAUTH: &str = "agy_oauth";
-const AUTH_PROVIDER_WORKBUDDY_ACCOUNT: &str = "workbuddy_account";
-const AUTH_PROVIDER_CODEBUDDY_OAUTH: &str = "codebuddy_oauth";
-const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ManagedAuthAccount {
@@ -550,14 +547,31 @@ pub async fn auth_poll_for_account(
         }
         _ => unreachable!(),
     };
-    if matches!(&result, Ok(Some(_))) {
+    if let Ok(Some(ref account)) = result {
         crate::tray::schedule_tray_status_check(&app);
+        if let Some(app_type) =
+            crate::services::provider::official_account_cards::app_for_auth_provider(auth_provider)
+        {
+            let entry = crate::services::provider::official_account_cards::OfficialAccountEntry {
+                id: account.id.clone(),
+                login: account.login.clone(),
+            };
+            crate::commands::official_cards_sync::sync_official_cards_and_emit(
+                &app,
+                app_state.inner(),
+                &app_type,
+                &[entry],
+                true,
+            )
+            .await;
+        }
     }
     result
 }
 
 #[tauri::command(rename_all = "camelCase")]
 pub async fn auth_cancel_login(
+    app: tauri::AppHandle,
     auth_provider: String,
     device_code: String,
     codex_state: State<'_, CodexOAuthState>,
@@ -566,7 +580,7 @@ pub async fn auth_cancel_login(
     claude_state: State<'_, ClaudeAccountState>,
 ) -> Result<bool, String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
-    match auth_provider {
+    let cancelled = match auth_provider {
         AUTH_PROVIDER_CODEX_OAUTH => Ok(codex_state.0.cancel_device_flow(&device_code).await),
         AUTH_PROVIDER_AGY_OAUTH => Ok(agy_state.0.cancel_login(&device_code).await),
         // 放弃登录：开始时为了让 CLI 进登录界面写的登出标记也删掉，原来的登录回来
@@ -577,13 +591,25 @@ pub async fn auth_cancel_login(
             .map_err(|e| e.to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(claude_state.0.cancel_login(&device_code).await),
         _ => Err("Login cancellation is only supported for Codex OAuth".to_string()),
+    };
+    if matches!(cancelled, Ok(false)) {
+        // 取消前竞态 poll 已提交账号的卡片同步已在 auth_poll_for_account 内按该账号完成，
+        // 取消登录只刷新状态，账号卡随已收录账号显示。
+        if let Some(app_type) =
+            crate::services::provider::official_account_cards::app_for_auth_provider(auth_provider)
+        {
+            crate::commands::official_cards_sync::emit_official_cards_updated(&app, &app_type);
+        }
     }
+    cancelled
 }
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command(rename_all = "camelCase")]
 pub async fn auth_get_status(
+    app: tauri::AppHandle,
     auth_provider: String,
+    app_state: State<'_, AppState>,
     copilot_state: State<'_, CopilotAuthState>,
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
@@ -649,9 +675,27 @@ pub async fn auth_get_status(
                 uncollected_login: None,
             })
         }
-        // 「默认账号」在这里是 agy 当前登录的那个号
+        // 「默认账号」在这里是 agy 当前登录的那个号；status() 会顺手收录本机新登录的号，被动补建卡片
         AUTH_PROVIDER_AGY_OAUTH => {
             let status = agy_state.0.status().await?;
+            let entries: Vec<_> = status
+                .accounts
+                .iter()
+                .map(|account| {
+                    crate::services::provider::official_account_cards::OfficialAccountEntry {
+                        id: account.id.clone(),
+                        login: account.label(),
+                    }
+                })
+                .collect();
+            crate::commands::official_cards_sync::sync_official_cards_and_emit(
+                &app,
+                app_state.inner(),
+                &AppType::Agy,
+                &entries,
+                false,
+            )
+            .await;
             let current = status.current_account_id;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
@@ -673,6 +717,24 @@ pub async fn auth_get_status(
                 manager.status_for(edition)
             })
             .await?;
+            let entries: Vec<_> = status
+                .accounts
+                .iter()
+                .map(|account| {
+                    crate::services::provider::official_account_cards::OfficialAccountEntry {
+                        id: account.id.clone(),
+                        login: account.label(),
+                    }
+                })
+                .collect();
+            crate::commands::official_cards_sync::sync_official_cards_and_emit(
+                &app,
+                app_state.inner(),
+                &AppType::WorkBuddy,
+                &entries,
+                false,
+            )
+            .await;
             let current = status.current_account_id;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
@@ -687,13 +749,31 @@ pub async fn auth_get_status(
                 uncollected_login: None,
             })
         }
-        // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
+        // 「默认账号」在这里是 CodeBuddy 当前登录的那个号；status() 会顺手收录本机新登录的号
         AUTH_PROVIDER_CODEBUDDY_OAUTH => {
             let status = codebuddy_state
                 .0
                 .status()
                 .await
                 .map_err(|e| e.to_string())?;
+            let entries: Vec<_> = status
+                .accounts
+                .iter()
+                .map(|account| {
+                    crate::services::provider::official_account_cards::OfficialAccountEntry {
+                        id: account.id.clone(),
+                        login: account.label(),
+                    }
+                })
+                .collect();
+            crate::commands::official_cards_sync::sync_official_cards_and_emit(
+                &app,
+                app_state.inner(),
+                &AppType::Codebuddy,
+                &entries,
+                false,
+            )
+            .await;
             let current = status.current_account_id;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
@@ -766,8 +846,9 @@ pub async fn auth_remove_account(
             .map_err(|e| e.to_string()),
         // 只删 CC Switch 里的副本，不替 WorkBuddy 登出
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+            let target_id = account_id.clone();
             run_workbuddy(&workbuddy_state.0, move |manager| {
-                manager.remove(&account_id)
+                manager.remove(&target_id)
             })
             .await
         }
@@ -790,6 +871,12 @@ pub async fn auth_remove_account(
     };
     // 删除账号可能已成功、后续解绑失败，仍检查落盘后的账号标签。
     crate::tray::schedule_tray_status_check(&app);
+    // Credentials may already be removed even if refreshing the live client failed.
+    if let Some(app_type) =
+        crate::services::provider::official_account_cards::app_for_auth_provider(auth_provider)
+    {
+        crate::commands::official_cards_sync::emit_official_cards_updated(&app, &app_type);
+    }
     result
 }
 
@@ -813,7 +900,7 @@ pub(crate) async fn remove_codex_oauth_account_with_switch_lock(
         .db
         .unbind_codex_managed_accounts(&[account_id.to_string()])
         .map_err(|error| {
-            format!("账号已删除，但 Codex 供应商解绑失败；请编辑供应商重新选择账号或切换供应商: {error}")
+            format!("账号已删除，但 Codex 供应商解绑失败；请切换其他账号卡片或前往授权中心重新登录: {error}")
         })?;
     Ok(())
 }
@@ -938,6 +1025,12 @@ pub async fn auth_logout(
         _ => unreachable!(),
     };
     crate::tray::schedule_tray_status_check(&app);
+    // Credentials may already be removed even if refreshing the live client failed.
+    if let Some(app_type) =
+        crate::services::provider::official_account_cards::app_for_auth_provider(auth_provider)
+    {
+        crate::commands::official_cards_sync::emit_official_cards_updated(&app, &app_type);
+    }
     result
 }
 
@@ -965,7 +1058,7 @@ pub(crate) async fn logout_codex_oauth_with_switch_lock(
         .db
         .unbind_codex_managed_accounts(&removed)
         .map_err(|error| {
-            format!("托管账号已登出，但 Codex 供应商解绑失败；请编辑供应商重新选择账号或切换供应商: {error}")
+            format!("托管账号已登出，但 Codex 供应商解绑失败；请切换其他账号卡片或前往授权中心重新登录: {error}")
         })?;
     Ok(())
 }

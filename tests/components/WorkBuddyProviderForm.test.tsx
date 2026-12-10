@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http } from "msw";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
@@ -130,112 +131,40 @@ describe("WorkBuddyProviderForm", () => {
     authMocks.openApp.mockResolvedValue(undefined);
   });
 
-  it("creates an official sign-in card bound to the current account", async () => {
+  it("directs creating an official sign-in card to the Auth Center", async () => {
     setProviders("workbuddy", {});
-    const submit = vi.fn();
+    const onAccountLoginChange = vi.fn();
+    const onManageAuthAccounts = vi.fn();
     render(
       <WorkBuddyProviderForm
         appId="workbuddy"
         initialData={undefined}
         submitLabel="Add"
-        onSubmit={submit}
+        onSubmit={vi.fn()}
         onCancel={() => {}}
+        onAccountLoginChange={onAccountLoginChange}
+        onManageAuthAccounts={onManageAuthAccounts}
       />,
     );
     fireEvent.click(await screen.findByText("workbuddy.official.presetName"));
 
-    // 账号区代替接口地址、Key、模型和 JSON
-    expect(
-      await screen.findByLabelText("workbuddy.official.account"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(onAccountLoginChange).toHaveBeenCalledWith(true),
+    );
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
     expect(screen.queryByLabelText(/workbuddy.form.url/)).toBeNull();
     expect(screen.queryByLabelText(/opencode.providerKey/)).toBeNull();
     expect(screen.queryByLabelText("provider.configJson")).toBeNull();
 
-    // 默认绑定 WorkBuddy 现在登着的号，名称用它的昵称
-    await waitFor(() =>
-      expect(screen.getByLabelText("provider.name")).toHaveValue("Alice"),
-    );
-    const save = screen.getByRole("button", { name: "Add" });
-    await waitFor(() => expect(save).toBeEnabled());
-    fireEvent.click(save);
-    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-    const call = submit.mock.calls[0][0];
-    expect(call).toMatchObject({
-      name: "Alice",
-      presetCategory: "official",
-      providerKey: "workbuddy-official",
-      meta: {
-        authBinding: {
-          source: "managed_account",
-          authProvider: "workbuddy_account",
-          accountId: "u-1",
-        },
-      },
-    });
-    expect(JSON.parse(call.settingsConfig)).toEqual({});
-  });
-
-  it("collects the selected edition login and warns when editing a card from the other edition", async () => {
-    setSettings({ workbuddyEdition: "global" });
-    authMocks.getStatus.mockResolvedValue({
-      provider: "workbuddy_account",
-      authenticated: true,
-      default_account_id: "ai:u-1",
-      accounts: [
-        {
-          ...wbAccount("ai:u-1", "Alice AI", "pro"),
-          github_domain: "workbuddy-ai",
-        },
-      ],
-    });
-    authMocks.liveState.mockResolvedValue({
-      edition: "global",
-      installed: true,
-      running: false,
-      signedIn: true,
-      recognized: true,
-      imported: false,
-      uncollectedLogin: "AI user",
-    });
-    authMocks.importCurrent.mockResolvedValue({
-      account: {
-        ...wbAccount("ai:new", "AI user"),
-        github_domain: "workbuddy-ai",
-      },
-      created: true,
-    });
-    render(
-      <WorkBuddyProviderForm
-        appId="workbuddy"
-        providerId="workbuddy-official"
-        initialData={officialCard("u-1")}
-        submitLabel="Save"
-        onSubmit={vi.fn()}
-        onCancel={() => {}}
-      />,
-    );
-    expect(
-      await screen.findByText(
-        "WorkBuddy AI 当前登着 AI user，还没收录到这里。",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      (await screen.findAllByText("workbuddy.official.otherEditionHint"))
-        .length,
-    ).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(
-      screen.getByRole("button", { name: "authCenter.workbuddy.importNow" }),
+      screen.getByRole("button", { name: "前往授权中心管理账号" }),
     );
-    await waitFor(() =>
-      expect(authMocks.importCurrent).toHaveBeenCalledWith("global"),
-    );
-    expect(authMocks.importCurrent).toHaveBeenCalledTimes(1);
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("workbuddy_account");
   });
 
-  it("keeps the binding when editing an official card", async () => {
+  it("keeps the binding when editing an official card without an account selector", async () => {
     const submit = vi.fn();
+    const onManageAuthAccounts = vi.fn();
     render(
       <WorkBuddyProviderForm
         appId="workbuddy"
@@ -244,11 +173,13 @@ describe("WorkBuddyProviderForm", () => {
         submitLabel="Save"
         onSubmit={submit}
         onCancel={() => {}}
+        onManageAuthAccounts={onManageAuthAccounts}
       />,
     );
+    expect(screen.queryByLabelText("workbuddy.official.account")).toBeNull();
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
     const save = screen.getByRole("button", { name: "Save" });
     await waitFor(() => expect(save).toBeEnabled());
-    // 用户起的名称不被昵称覆盖
     expect(screen.getByLabelText("provider.name")).toHaveValue("Work account");
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -259,7 +190,78 @@ describe("WorkBuddyProviderForm", () => {
     });
   });
 
-  it("asks to choose again when the bound account was deleted", async () => {
+  it("reads managed accounts for the selected WorkBuddy edition", async () => {
+    setSettings({ workbuddyEdition: "global" });
+    authMocks.getStatus.mockResolvedValue({
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "ai:u-1",
+      accounts: [wbAccount("ai:u-1", "Alice AI", "pro")],
+    });
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="wb-ai"
+        initialData={officialCard("ai:u-1")}
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    expect(await screen.findByText("Alice AI")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "绑定到授权中心账号" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("binds an official card left unbound from before the upgrade once", async () => {
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const user = userEvent.setup();
+    const submit = vi.fn();
+    const unbound = { ...officialCard("u-1"), meta: {} };
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="workbuddy-official"
+        initialData={unbound}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    await user.click(
+      await screen.findByRole("combobox", { name: "绑定到授权中心账号" }),
+    );
+    await user.click(await screen.findByRole("option", { name: "Bob" }));
+    const save = screen.getByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0]).toMatchObject({
+      meta: { authBinding: { accountId: "u-2" } },
+    });
+  });
+
+  it("offers no account picker once an official card is bound", async () => {
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="workbuddy-official"
+        initialData={officialCard("u-2")}
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "绑定到授权中心账号" }),
+    ).toBeNull();
+  });
+
+  it("shows missing-account status while allowing metadata edits on an official card", async () => {
+    const onManageAuthAccounts = vi.fn();
     render(
       <WorkBuddyProviderForm
         appId="workbuddy"
@@ -268,33 +270,13 @@ describe("WorkBuddyProviderForm", () => {
         submitLabel="Save"
         onSubmit={vi.fn()}
         onCancel={() => {}}
+        onManageAuthAccounts={onManageAuthAccounts}
       />,
     );
-    expect(
-      (await screen.findAllByText("workbuddy.official.accountDeleted")).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  });
-
-  it("prepares a new sign-in and opens WorkBuddy", async () => {
-    authMocks.prepareNewLogin.mockResolvedValue(null);
-    render(
-      <WorkBuddyProviderForm
-        appId="workbuddy"
-        providerId="workbuddy-official"
-        initialData={officialCard("u-1")}
-        submitLabel="Save"
-        onSubmit={vi.fn()}
-        onCancel={() => {}}
-      />,
-    );
-    const prepareButton = await screen.findByRole("button", {
-      name: "authCenter.workbuddy.prepareNewLogin",
-    });
-    await waitFor(() => expect(prepareButton).toBeEnabled());
-    fireEvent.click(prepareButton);
-    await waitFor(() => expect(authMocks.prepareNewLogin).toHaveBeenCalled());
-    await waitFor(() => expect(authMocks.openApp).toHaveBeenCalled());
+    expect(await screen.findByText("不在这台电脑上的账号")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("workbuddy_account");
   });
 
   it("edits fields while keeping the key and unknown settings", async () => {
@@ -711,7 +693,8 @@ describe("WorkBuddyProviderForm", () => {
         </QueryClientProvider>,
       );
 
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      // Editing metadata does not require local credentials, but cached accounts must not leak.
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
       expect(screen.queryByText("LeakedAlice")).toBeNull();
       expect(
         screen.queryByText("authCenter.workbuddy.runningTitle"),
@@ -748,7 +731,7 @@ describe("WorkBuddyProviderForm", () => {
     };
     rtlRender(
       <QueryClientProvider client={lineClient}>
-        <WorkBuddyOfficialAccountLine provider={crossCard} onEdit={vi.fn()} />
+        <WorkBuddyOfficialAccountLine provider={crossCard} />
       </QueryClientProvider>,
     );
     expect(

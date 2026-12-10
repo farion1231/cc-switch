@@ -103,6 +103,10 @@ function WorkBuddyEditionAccountSection({
   const refresh = async () => {
     await refetchStatus();
     await queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY });
+    await queryClient.invalidateQueries({
+      queryKey: ["providers", "workbuddy"],
+      refetchType: "all",
+    });
   };
 
   const noClientDetected =
@@ -245,7 +249,11 @@ function WorkBuddyEditionAccountSection({
       );
     }
     void refetchStatus();
-  }, [reauthOutcome, refetchStatus, t]);
+    void queryClient.invalidateQueries({
+      queryKey: ["providers", "workbuddy"],
+      refetchType: "all",
+    });
+  }, [reauthOutcome, refetchStatus, queryClient, t]);
 
   const confirmRemove = () => {
     const target = removeTarget;
