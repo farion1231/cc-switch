@@ -53,6 +53,7 @@ import {
   codexProviderPresets,
   type CodexProviderPreset,
 } from "@/config/codexProviderPresets";
+import { agyPresetSettings } from "@/config/agyPresetModels";
 import {
   geminiProviderPresets,
   type GeminiProviderPreset,
@@ -253,6 +254,7 @@ export const normalizeCodexCatalogModelsForSave = (
       ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),
       ...(typeof item.fast === "boolean" ? { fast: item.fast } : {}),
       ...(typeof item.lite === "boolean" ? { lite: item.lite } : {}),
+      ...(item.toolMode ? { toolMode: item.toolMode } : {}),
       // Native Responses profile overrides (ignored by the chat/proxy profile).
       ...(typeof item.supportsParallelToolCalls === "boolean"
         ? { supportsParallelToolCalls: item.supportsParallelToolCalls }
@@ -1251,10 +1253,7 @@ function ProviderFormFull({
   const handleGeminiBaseUrlChange = useCallback(
     (url: string) => {
       originalHandleGeminiBaseUrlChange(url);
-      updateGeminiEnvField(
-        "GOOGLE_GEMINI_BASE_URL",
-        url.trim().replace(/\/+$/, ""),
-      );
+      updateGeminiEnvField("GOOGLE_GEMINI_BASE_URL", url.trim());
     },
     [originalHandleGeminiBaseUrlChange, updateGeminiEnvField],
   );
@@ -2615,7 +2614,7 @@ function ProviderFormFull({
       const config = (preset.settingsConfig as any)?.config ?? {};
 
       resetGeminiConfig(env, config);
-      setAgyGateway(agyGatewayFromSettings(preset.settingsConfig));
+      setAgyGateway(agyGatewayFromSettings(agyPresetSettings(preset)));
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,

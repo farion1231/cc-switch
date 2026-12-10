@@ -1913,6 +1913,16 @@ impl Database {
                 "0.20",
                 "10",
             ),
+            // Claude Mythos 5.2（2026-11-09 发布，仅限验证机构；与 Fable 5.2 同规格同价）
+            // 来源：https://platform.claude.com/docs/en/about-claude/pricing
+            (
+                "claude-mythos-5-2",
+                "Claude Mythos 5.2",
+                "8",
+                "40",
+                "0.20",
+                "10",
+            ),
             // Claude Fable 5.1 / Mythos 5.1（2026-09-01 发布；同 Fable 5 价，
             // 但缓存读为 0.025x = $0.25，非 Fable 5 的 $1）
             (

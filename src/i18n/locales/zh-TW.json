@@ -305,7 +305,7 @@
         "maxOutputTokens": "輸出上限",
         "limitsHelp": "agy 只認得 Gemini、GPT、Claude 系列的上下文，其他模型（如 DeepSeek、Kimi、Qwen）必須填上下文視窗，否則一對話就報錯；只填上下文時輸出只有 4096 tokens。填輸出上限要同時填上下文視窗，上下文至少是輸出的 2 倍。從清單選模型時會依 models.dev 自動補上。",
         "effortVariants": "思考等級",
-        "effortVariantsHelp": "選了哪些檔位，agy 的模型選單裡就能切換哪些思考強度。只在路由和聚合模式下生效，直連時暫不生效。從清單選模型時會自動填好。",
+        "effortVariantsHelp": "選了哪些檔位，agy 的模型選單裡就能切換哪些思考強度。路由和聚合模式下都生效；直連時只有 Gemini 4（Argon、Carbon、Hydrogen、Neon）生效，其中 xhigh 僅限 Gemini 原生協定下的 Hydrogen 和 Neon，max 不可用。從清單選模型時會自動填好。",
         "imageInput": "支援圖片輸入",
         "imageInputHelp": "agy 只讓模型 ID 裡含 gemini、claude、gpt 的模型讀圖片，其餘模型讀圖會報「目前模型不支援」。上游模型能看圖就打開它；從列表選模型時按 models.dev 自動打開。",
         "imageInputGenaiOnly": "OpenAI 相容協定下 agy 不把圖片傳給上游，這個開關只在 Gemini 原生協定下生效。",
@@ -322,6 +322,7 @@
         "model": "模型",
         "oauthTitle": "OAuth 驗證模式",
         "oauthHint": "Google 官方使用 OAuth 個人驗證，無需填寫 API Key。首次使用時會自動開啟瀏覽器進行登入。",
+        "oauthHintGeminiCli": "Google 已於 2026 年 6 月 18 日停止為個人帳號（免費、Google AI Pro、Google AI Ultra）提供 Gemini CLI 服務，這張卡只適用於 Gemini Code Assist 企業版（Standard / Enterprise）的 OAuth 登入。個人帳號請改用 Antigravity，或選擇其他預設填寫 API Key。",
         "apiKeyPlaceholder": "請輸入 Gemini API Key"
       },
       "managedAccount": {
@@ -1023,7 +1024,7 @@
     "codexAuth": "Codex 應用增強",
     "codexQuotaProtection": {
       "title": "官方額度保護",
-      "help": "達到任一使用率門檻時暫停新的官方請求，第三方模型仍可使用。僅保護經過 CC Switch 本機路由的 Codex 官方請求。使用率直接讀取官方回應中自帶的額度資訊，正常使用時不會多發請求；只有剛開始使用或閒置約 5 分鐘後，才會先單獨查詢一次。查不到額度（網路問題、登入過期等）時照常放行，不會誤擋。已放行的請求和其他應用程式仍可能把額度用過門檻；暫停期間不會因正常額度耗盡而進入 Luna Reserve。",
+      "help": "達到任一使用率門檻時暫停新的官方請求，第三方模型仍可使用。僅保護經過 CC Switch 本機路由的 Codex 官方請求。使用率直接讀取官方回應中自帶的額度資訊，正常使用時不會多發請求；只有剛開始使用或閒置約 5 分鐘後，才會先單獨查詢一次。查詢失敗（如網路問題）時，如果上次讀到的使用率已達門檻，會繼續暫停到視窗重置或重新查到額度；沒有讀數或登入過期時照常放行。已放行的請求和其他應用程式仍可能把額度用過門檻；暫停期間不會因正常額度耗盡而進入 Luna Reserve。",
       "thresholds": "暫停官方請求的使用率",
       "fiveHour": "五小時使用率（%）",
       "weekly": "每週使用率（%）",
@@ -1074,6 +1075,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "oxideterm": "OxideTerm",
           "wezterm": "WezTerm",
           "kaku": "Kaku",
           "warp": "Warp"
@@ -1089,7 +1091,12 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1260,7 +1267,11 @@
       "about": "關於"
     },
     "appConfig": {
-      "configDir": "設定目錄"
+      "configDir": "設定目錄",
+      "quickJump": "快速跳轉",
+      "unsavedChanges": "有未儲存的修改",
+      "scrollUp": "向上捲動應用列表",
+      "scrollDown": "向下捲動應用列表"
     },
     "routing": {
       "service": "服務"
@@ -2360,6 +2371,11 @@
     "tierDefaultOff": "預設（關）",
     "tierEnabled": "開啟",
     "tierDisabled": "關閉",
+    "catalogToolModeLabel": "工具模式",
+    "catalogToolModeHint": "MCP 工具太多、超過上游上限時選 Code Mode：只發少數幾個工具，其餘由模型寫程式碼呼叫。上游不支援自訂工具時選直接呼叫。",
+    "toolModeDefault": "預設",
+    "toolModeDirect": "直接呼叫",
+    "toolModeCode": "Code Mode",
     "modelListHint": "修改後需要重新啟動 Codex。",
     "modelListDefaultHelp": "這些模型會出現在 Codex 的 /model 裡，第一行是預設模型。名稱是官方 GPT 模型的行依官方條目產生，行裡的顯示名、視窗和思考等級不生效。",
     "addCatalogModel": "手動新增",
@@ -2385,6 +2401,9 @@
     "reasoningModeHint": "上游 Chat 介面能開關 thinking 時開啟，Kimi、GLM、Qwen 等通常屬於這一類。",
     "reasoningEffortToggle": "支援思考等級",
     "reasoningEffortHint": "上游支援 low/high/max 等思考深度時開啟。會同時開啟思考模式，並把 Codex 的 reasoning.effort 轉成上游 Chat 參數。",
+    "thinkingParamLabel": "思考開關欄位",
+    "thinkingParamHint": "用哪個請求欄位告訴上游開 / 關思考。上游只認 reasoning_effort、不認 thinking 欄位時選「不傳送」。",
+    "thinkingParamNone": "不傳送",
     "reasoningGroupTitle": "思考能力",
     "keyFieldsHint": "位址、Key、模型、推理檔位、上下文視窗和相容開關隨供應商切換；其餘是 Codex 全域設定，儲存後對所有供應商生效。",
     "inactiveFieldsHint": "這些是舊版存進卡裡的設定，現在切換不會寫出去。點一下複製 TOML，需要時貼到上方。",
@@ -3865,6 +3884,7 @@
     "haikuModel": "Haiku 模型",
     "sonnetModel": "Sonnet 模型",
     "opusModel": "Opus 模型",
+    "fableModel": "Fable 模型",
     "multiModel": "多模態模型",
     "notes": "備註",
     "import": "匯入",
@@ -4554,12 +4574,13 @@
     "visibleHelp": "關掉後，這個應用不再出現在側欄、系統匣選單、MCP / Skills 的應用欄，以及提示詞和工作階段的應用下拉選單裡。只是不顯示：它的供應商、MCP 等設定都還在，它自己的設定檔也不會被改動。",
     "desktopHelp": "Claude Desktop 是桌面應用，不能在這裡安裝或升級；CC Switch 透過它的設定檔接入。",
     "workbuddyHelp": "WorkBuddy 是桌面應用程式，無法在這裡安裝或升級，它會自行更新；CC Switch 透過它的設定檔（~/.workbuddy/models.json）接入。",
-    "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口。",
+    "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
     "desktopUnsupported": "目前系統不支援",
     "desktopConnected": "已接入",
     "desktopNotConnected": "未接入",
     "newVersion": "有新版本 {{version}}",
+    "notDetected": "未偵測到",
     "notRunnable": "無法執行",
     "updateNeedsNode": "新版本 {{version}} 需要 Node {{required}}，這處安裝用的是 Node {{current}}，需要先升級 Node。",
     "otherInstalls": "另有 {{count}} 處安裝",
@@ -4620,7 +4641,7 @@
       "unavailableOption": "{{model}}（已不在聚合裡）",
       "unavailable": "所選模型已不在聚合名單裡（成員被移除或模型不再發布），子代理暫時跟隨主模型；加回來後自動恢復。",
       "noModels": "聚合名單裡還沒有發布的模型，先把供應商加入聚合。",
-      "classicOff": "子代理和主代理不在同一家，Codex 新版的子 agent 工具會把任務加密，只有主代理那家解得開，子代理會收不到任務。必須打開下面的「聚合模式下子 agent 用經典工具」。",
+      "classicOff": "當子代理和主代理不在同一家時，Codex 新版的子 agent 工具會把任務加密，只有主代理那家解得開，子代理會收不到任務。必須打開下面的「聚合模式下子 agent 用經典工具」。",
       "autoReviewModel": "自動審批模型",
       "autoReviewDescription": "Codex 開了自動審批（Approve for me）時，判斷操作能不能放行所用的模型，可以選聚合裡別家的模型。修改後需要重新啟動 Codex。",
       "autoReviewDefaultOfficial": "官方 Auto Review（預設）",
@@ -4649,7 +4670,9 @@
       "officialLoginPaused": "Codex 已暫停使用官方登入",
       "officialLoginPausedBody": "官方模型送不出去，Codex 側欄「專案」裡原來的對話暫時看不到。官方額度恢復後點「恢復官方登入」，再徹底結束並重新開啟 Codex。",
       "resumeOfficialLogin": "恢復官方登入",
-      "attachFailed": "上次的{{mode}}模式沒能接上，{{app}} 已回到直連。"
+      "attachFailed": "上次的{{mode}}模式沒能接上，{{app}} 已回到直連。",
+      "agyAdminGateway": "系統裡另有一份 Antigravity 設定，會覆蓋 CC Switch 的設定。",
+      "agyAdminGatewayBody": "{{path}} 裡啟用了閘道。Antigravity 優先使用這個檔案裡的位址、Key 和模型等設定，在這裡切換供應商或換回 Google 登入可能不會生效。CC Switch 不會改動它：如果是公司派送的，請聯絡管理員；如果是你自己新增的，把它改名或刪除（需要管理員權限），再重新啟動 Antigravity。"
     },
     "toast": {
       "enteredRoute": "{{app}} 已開始路由 → {{provider}}。",
@@ -4837,7 +4860,8 @@
     "failed": "額度查詢失敗",
     "reason": {
       "loginExpired": "登入已過期",
-      "tokenRefreshPending": "權杖待重新整理"
+      "tokenRefreshPending": "權杖待重新整理",
+      "geminiCliDiscontinued": "Google 已停止為個人帳號提供 Gemini CLI 服務，請改用 Antigravity 或 API Key"
     },
     "updatedAt": "{{time}}更新",
     "clickToRefresh": "點擊重新查詢",
@@ -4865,6 +4889,20 @@
     "windows": {
       "title": "各檔額度",
       "showAll": "查看各檔額度"
+    },
+    "pace": {
+      "behind": "時間進度 {{elapsed}}%（低於進度 {{diff}}%）",
+      "ahead": "時間進度 {{elapsed}}%（超出進度 {{diff}}%）",
+      "fast": "時間進度 {{elapsed}}%（超出進度 {{diff}}%，消耗極快）",
+      "onPace": "時間進度 {{elapsed}}%（與進度持平）",
+      "badgeRoomy": "寬裕",
+      "badgeNormal": "正常",
+      "badgeAhead": "偏快",
+      "badgeFast": "極快",
+      "targetRoomy": "寬裕 · {{target}}%",
+      "targetNormal": "正常 · {{target}}%",
+      "targetAhead": "偏快 · {{target}}%",
+      "targetFast": "極快 · {{target}}%"
     }
   },
   "appMatrix": {
@@ -5359,7 +5397,7 @@
       "copilotHelp": "用於 Claude Code、Claude Desktop、Codex 的 GitHub Copilot 預設，以及 Copilot CLI 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
       "chatgptHelp": "用於 Claude Code、Claude Desktop 的 ChatGPT 預設，以及 Codex 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
       "xaiHelp": "用於 Claude Code、Claude Desktop、Codex 的 xAI 預設，以及 Grok Build 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
-      "agyHelp": "Antigravity 桌面版與 CLI（agy）共用的官方登入。同時只能登入一個帳號，「切換」會寫入選中的帳號並清理桌面端狀態，重新開啟後即生效。「新增帳號」會透過 agy 在應用程式內取得登入連結並由你在瀏覽器完成授權（舊版 agy 會開啟終端機；沒裝 agy 但裝了桌面端時，會開啟桌面端讓你在裡面登入）。額度僅在手動重新整理時用 agy 自己的 /usage 查詢，只查得到目前登入的帳號，其他帳號顯示切走前最後一次查到的。",
+      "agyHelp": "Antigravity 桌面版與 CLI（agy）共用的官方登入。同時只能登入一個帳號，「切換」會寫入選中的帳號並清理桌面端狀態，重新開啟後即生效。「新增帳號」會透過 agy 在應用程式內取得登入連結並由你在瀏覽器完成授權（舊版 agy 會開啟終端機；沒裝 agy 但裝了桌面端時，會開啟桌面端讓你在裡面登入）。額度用 agy 自己的 /usage 查詢，只查得到目前登入的帳號，其他帳號顯示切走前最後一次查到的。",
       "codebuddyHelp": "CodeBuddy 的官方登入（國內版、國際版都在這裡）。要切換帳號，請在帳號的「…」裡選「將 CodeBuddy 切換到這個帳號」，或在供應商列表裡新增綁定它的「CodeBuddy 官方登入」卡。「新增帳號」會開啟終端機執行 codebuddy，登入後這裡自動收錄；已登入時會先讓 CodeBuddy 暫時登出原來的帳號，放棄可恢復。權杖由 CodeBuddy 自己續期。",
       "workbuddyHelp": "WorkBuddy 桌面端的官方登入。CC Switch 不能替 WorkBuddy 登入，只能收錄它目前登入的帳號（整組登入檔案的快照）。要切換帳號，請在帳號的「…」裡選「將 WorkBuddy 切換到這個帳號」，或在供應商列表裡加入綁定它的「WorkBuddy 官方登入」卡（同一時間只有一張在「已加入」）。快照只在這台電腦上有效，不會隨雲端同步。",
       "claudeHelpTerminal": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。設定裡覆寫了 Claude 設定目錄，切卡不會切換 Claude Code 的登入；在官方卡上選一個帳號，再從卡片「開啟終端機」使用。",

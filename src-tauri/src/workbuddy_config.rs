@@ -63,6 +63,14 @@ impl WorkBuddyEdition {
         }
     }
 
+    /// WorkBuddy 5.13 把凭据从旧目录迁进 `<data_dir>/auth` 后留下的标记。
+    pub const fn migrated_marker_filename(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-desktop.info.migrated",
+            Self::Global => "workbuddy-desktop-ai.info.migrated",
+        }
+    }
+
     pub const fn lock_dirname(self) -> &'static str {
         match self {
             Self::Cn => ".workbuddy-desktop.info.workbuddy.lock",

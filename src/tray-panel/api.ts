@@ -24,6 +24,11 @@ export interface PanelTexts {
   durationSep: string;
   /** 可用的额度重置次数：`{count}` */
   resetCredits: string;
+  /** 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点 */
+  paceBehind?: string;
+  paceAhead?: string;
+  paceFast?: string;
+  paceOnPace?: string;
 }
 
 export interface PanelLink {
@@ -40,6 +45,8 @@ export interface PanelQuotaLine {
   warn: boolean;
   /** 这一档什么时候重置（ISO 8601） */
   resetsAt: string | null;
+  /** 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位缺省 */
+  windowSeconds?: number | null;
   /** `text` 里要上绿色的那段数值（还有余额时的金额） */
   emphasis: string | null;
 }
@@ -51,6 +58,8 @@ export interface PanelQuota {
   resetCredits: number | null;
   /** 百分比是否按「已用」展示 */
   showsUsed?: boolean;
+  /** 本份额度数据的查询时间戳（Unix 毫秒），用于把时间进度锚定到查询时刻 */
+  queriedAt?: number | null;
 }
 
 export interface PanelProvider {

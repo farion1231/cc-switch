@@ -1314,6 +1314,57 @@ fn test_anthropic_to_responses_url_image_and_document() {
 }
 
 #[test]
+fn test_anthropic_to_responses_keeps_text_document_body_and_title() {
+    // Claude Code sends attached .log/.txt files as text documents (#10327).
+    let input = json!({
+        "model":"gpt-5",
+        "messages":[{"role":"user","content":[
+            {"type":"document","title":"attachment-test.log","source":{
+                "type":"text","media_type":"text/plain",
+                "data":"ATTACHMENT_MARKER_7F3A\nThis is a plain-text attachment.\n"
+            }},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"abc123"}},
+            {"type":"text","text":"Return the marker."}
+        ]}]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let content = result["input"][0]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 3);
+    assert_eq!(
+        content[0],
+        json!({
+            "type":"input_text",
+            "text":"<document title=\"attachment-test.log\">\nATTACHMENT_MARKER_7F3A\nThis is a plain-text attachment.\n</document>"
+        })
+    );
+    assert_eq!(content[1]["type"], "input_image");
+    assert_eq!(content[2]["text"], "Return the marker.");
+}
+
+#[test]
+fn test_anthropic_to_responses_tool_result_text_document_becomes_text() {
+    let input = json!({
+        "model":"gpt-5",
+        "messages":[{"role":"user","content":[{
+            "type":"tool_result",
+            "tool_use_id":"call_1",
+            "is_error":true,
+            "content":[
+                {"type":"document","source":{"type":"text","media_type":"text/plain","data":"line one"}}
+            ]
+        }]}]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let output = result["input"][0]["output"].as_array().unwrap();
+    assert_eq!(
+        output[1],
+        json!({"type":"input_text","text":"<document>\nline one\n</document>"})
+    );
+}
+
+#[test]
 fn test_responses_to_anthropic_simple() {
     let input = json!({
         "id": "resp_123",

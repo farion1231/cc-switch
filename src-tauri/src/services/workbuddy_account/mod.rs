@@ -10,6 +10,15 @@
 //! - `<auth 目录>/workbuddy-desktop.info.<hash>.observation.json`：WorkBuddy 的登录观测记录。
 //! - `~/.workbuddy/keyblob`：解密上面那些信封用的密钥包，可能会轮换，所以跟 `.info` 绑在一起。
 //!
+//! `<auth 目录>` 有新旧两处（#10428）：5.12 及以前是两个版本共用的
+//! `CodeBuddyExtension/Data/Public/auth`（靠文件名区分）；5.13 起各自挪到自己的数据目录
+//! `<data_dir>/auth`（`~/.workbuddy/auth` / `~/.workbuddy-ai/auth`，文件名不变，首启时复制过去
+//! 并留下 `<info>.migrated`，旧目录不再读）。某个版本的新目录里有该版本的登录、登出标记或迁移标记
+//! 就用新的，否则用旧的：没升级的 WorkBuddy 只认旧目录；全新装的 5.13 还没登录时写进旧目录，
+//! 最多这一次没切成（5.13 登录后新目录就有了），反过来写进新目录却会一直遮住 5.12 在旧目录里
+//! 的真登录。同目录的 `workbuddy-desktop*.device-report`、`.migrated` 是设备 / 迁移记录，
+//! 不算凭据，不动。
+//!
 //! 登出标记是 `workbuddy-desktop.info.logged-out`（WorkBuddy `main/file-authentication-storage.js`
 //! 的 `hasLogoutMarker` → `dev-env-override.js` 的 `getLogoutMarkerPath`：`${path}.logged-out`）。
 //! 标记在时 WorkBuddy 无视 `.info`、当作没登录；还原账号时要删掉它。
@@ -61,8 +70,10 @@ const REAUTH_NOTICE: Duration = Duration::from_secs(10 * 60);
 #[derive(Debug, Clone)]
 pub struct WorkBuddyPaths {
     pub edition: WorkBuddyEdition,
-    /// `CodeBuddyExtension/Data/Public/auth`
+    /// `<data_dir>/auth`（WorkBuddy 5.13 起：`~/.workbuddy/auth` 或 `~/.workbuddy-ai/auth`）
     pub auth_dir: PathBuf,
+    /// `CodeBuddyExtension/Data/Public/auth`（WorkBuddy 5.12 及以前）
+    pub legacy_auth_dir: PathBuf,
     /// `~/.workbuddy/keyblob` 或 `~/.workbuddy-ai/keyblob`
     pub keyblob: PathBuf,
     /// `<data_dir>/storage/skeleton/account-snapshot.json`：WorkBuddy 自己维护的当前登录画像
@@ -74,6 +85,8 @@ pub struct WorkBuddyPaths {
 }
 
 impl WorkBuddyPaths {
+    /// 本机的真实位置。macOS、Windows 已确认（Windows 的新旧两处见 #10428）；Linux 按 Electron
+    /// 惯例推断，未实测。
     pub fn system() -> Self {
         Self::for_edition(crate::workbuddy_config::current_edition())
     }
@@ -84,23 +97,43 @@ impl WorkBuddyPaths {
         let data_dir = crate::workbuddy_config::data_dir_for(edition);
         Self {
             edition,
-            auth_dir: system_shared_data_dir().join("auth"),
+            auth_dir: data_dir.join("auth"),
+            legacy_auth_dir: system_shared_data_dir().join("auth"),
             keyblob: data_dir.join("keyblob"),
             profile_snapshot: data_dir.join("storage/skeleton/account-snapshot.json"),
             wbipc_discovery: data_dir.join("wbipc/endpoint.json"),
         }
     }
 
+    /// 该版本 WorkBuddy 现在读的那个 auth 目录（规则见模块说明）。每次现查：WorkBuddy 可能在
+    /// CC Switch 开着时升级。
+    pub(crate) fn active_auth_dir(&self) -> PathBuf {
+        let relocated = [
+            self.edition.info_filename(),
+            self.edition.logout_marker_filename(),
+            self.edition.migrated_marker_filename(),
+        ]
+        .iter()
+        .any(|name| self.auth_dir.join(name).exists());
+        if relocated {
+            self.auth_dir.clone()
+        } else {
+            self.legacy_auth_dir.clone()
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn info(&self) -> PathBuf {
-        self.auth_dir.join(self.edition.info_filename())
+        self.active_auth_dir().join(self.edition.info_filename())
     }
 
     pub(crate) fn logout_marker(&self) -> PathBuf {
-        self.auth_dir.join(self.edition.logout_marker_filename())
+        self.active_auth_dir()
+            .join(self.edition.logout_marker_filename())
     }
 
     fn lock_dir(&self) -> PathBuf {
-        self.auth_dir.join(self.edition.lock_dirname())
+        self.active_auth_dir().join(self.edition.lock_dirname())
     }
 
     fn is_observation_name(&self, name: &str) -> bool {
@@ -1025,10 +1058,11 @@ impl WorkBuddyAccountManager {
         edition: WorkBuddyEdition,
         paths: &WorkBuddyPaths,
     ) -> Result<LiveLogin, AppError> {
-        if paths.logout_marker().exists() {
+        let auth_dir = paths.active_auth_dir();
+        if auth_dir.join(edition.logout_marker_filename()).exists() {
             return Ok(LiveLogin::None);
         }
-        let info_path = paths.info();
+        let info_path = auth_dir.join(edition.info_filename());
         let info = match std::fs::read(&info_path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1054,7 +1088,7 @@ impl WorkBuddyAccountManager {
             });
 
         let mut observations = BTreeMap::new();
-        if let Ok(entries) = std::fs::read_dir(&paths.auth_dir) {
+        if let Ok(entries) = std::fs::read_dir(&auth_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if !paths.is_observation_name(&name) {
@@ -1098,11 +1132,13 @@ impl WorkBuddyAccountManager {
             observations.push((name.as_str(), decode(content)?));
         }
 
+        // 先定下写哪个目录，写到一半也不会换地方
+        let auth_dir = paths.active_auth_dir();
         if let Some(keyblob) = keyblob {
             crate::config::atomic_write_private(&paths.keyblob, &keyblob)?;
         }
         // 上一个账号的观测文件已经收进它的副本，这里换成目标账号那一份（绝不碰另一个版本的观测文件）
-        if let Ok(entries) = std::fs::read_dir(&paths.auth_dir) {
+        if let Ok(entries) = std::fs::read_dir(&auth_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if paths.is_observation_name(&name) && !bundle.observations.contains_key(&name) {
@@ -1111,10 +1147,10 @@ impl WorkBuddyAccountManager {
             }
         }
         for (name, content) in observations {
-            crate::config::atomic_write_private(&paths.auth_dir.join(name), &content)?;
+            crate::config::atomic_write_private(&auth_dir.join(name), &content)?;
         }
-        crate::config::atomic_write_private(&paths.info(), &info)?;
-        let marker = paths.logout_marker();
+        crate::config::atomic_write_private(&auth_dir.join(paths.edition.info_filename()), &info)?;
+        let marker = auth_dir.join(paths.edition.logout_marker_filename());
         match std::fs::remove_file(&marker) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1124,10 +1160,14 @@ impl WorkBuddyAccountManager {
     }
 
     fn verify(paths: &WorkBuddyPaths, bundle: &Bundle) -> Result<bool, AppError> {
-        if paths.logout_marker().exists() {
+        let auth_dir = paths.active_auth_dir();
+        if auth_dir
+            .join(paths.edition.logout_marker_filename())
+            .exists()
+        {
             return Ok(false);
         }
-        let info = std::fs::read(paths.info()).ok();
+        let info = std::fs::read(auth_dir.join(paths.edition.info_filename())).ok();
         if info.as_deref() != Some(decode(&bundle.info)?.as_slice()) {
             return Ok(false);
         }
@@ -1329,10 +1369,14 @@ fn user_data_dir_in(paths: &WorkBuddyPaths, root: &Path) -> PathBuf {
 
 /// `.info` 里明文的 `account`（uid、版型、`enterpriseId` 等，不含 token）；没登录或读不出时为 `None`。
 fn live_account(paths: &WorkBuddyPaths) -> Option<Value> {
-    if paths.logout_marker().exists() {
+    let auth_dir = paths.active_auth_dir();
+    if auth_dir
+        .join(paths.edition.logout_marker_filename())
+        .exists()
+    {
         return None;
     }
-    std::fs::read(paths.info())
+    std::fs::read(auth_dir.join(paths.edition.info_filename()))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|mut doc| doc.get_mut("account").map(Value::take))
@@ -1667,17 +1711,9 @@ pub fn workbuddy_running_for(edition: WorkBuddyEdition) -> bool {
         else {
             return false;
         };
-        let expected = exe_names_for(edition);
-        String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-            line.trim_start_matches('"')
-                .split('"')
-                .next()
-                .is_some_and(|name| {
-                    expected
-                        .iter()
-                        .any(|candidate| name.eq_ignore_ascii_case(candidate))
-                })
-        })
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|row| is_workbuddy_tasklist_row_for(row, edition))
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -1685,6 +1721,26 @@ pub fn workbuddy_running_for(edition: WorkBuddyEdition) -> bool {
             .iter()
             .any(|line| is_workbuddy_process_for(line, edition))
     }
+}
+
+/// `tasklist /FO CSV` 的一行是不是指定 WorkBuddy 版本的进程：第一列是映像名。5.12.1 起主进程从
+/// `WorkBuddy.exe` 改名为 `WorkBuddy-app.exe`，两个都认。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn is_workbuddy_tasklist_row_for(row: &str, edition: WorkBuddyEdition) -> bool {
+    let expected = exe_names_for(edition);
+    row.trim_start_matches('"')
+        .split('"')
+        .next()
+        .is_some_and(|name| {
+            expected
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+        })
+}
+
+#[cfg(test)]
+fn is_workbuddy_tasklist_row(row: &str) -> bool {
+    is_workbuddy_tasklist_row_for(row, WorkBuddyEdition::Cn)
 }
 
 #[cfg(unix)]

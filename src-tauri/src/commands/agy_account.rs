@@ -496,6 +496,7 @@ mod tests {
                 utilization,
                 resets_at: None,
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             }],
             extra_usage: None,
