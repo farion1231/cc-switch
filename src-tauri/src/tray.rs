@@ -9,7 +9,7 @@
 //! 模型（单测覆盖这一层），`attach_*` 把模型挂到 Tauri 原生菜单上。
 
 use crate::sync_utils::MutexExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
@@ -1762,9 +1762,24 @@ struct TrayAccountLabels {
     xai: ManagedAccountLabels,
     /// 授权中心的 Antigravity 账号（内存里最后一次读到的账号表，不碰钥匙串）
     agy: HashMap<String, String>,
+    workbuddy: HashSet<String>,
+    codebuddy: HashSet<String>,
 }
 
 impl TrayAccountLabels {
+    fn contains(&self, app: &AppType, id: &str) -> bool {
+        match app {
+            AppType::Claude => self.claude.contains_key(id),
+            AppType::Codex => self.codex.labels.contains_key(id),
+            AppType::GrokBuild => self.xai.labels.contains_key(id),
+            AppType::Agy => self.agy.contains_key(id),
+            AppType::Copilot => self.copilot.labels.contains_key(id),
+            AppType::WorkBuddy => self.workbuddy.contains(id),
+            AppType::Codebuddy => self.codebuddy.contains(id),
+            _ => false,
+        }
+    }
+
     fn load_from_disk(data_dir: &std::path::Path) -> Self {
         Self {
             claude: crate::services::claude_account::labels_on_disk(data_dir),
@@ -1777,6 +1792,8 @@ impl TrayAccountLabels {
             xai: ManagedAccountLabels::from_parts(
                 crate::proxy::providers::xai_oauth_auth::labels_on_disk(data_dir),
             ),
+            workbuddy: crate::services::workbuddy_account::account_ids_on_disk(data_dir),
+            codebuddy: crate::services::codebuddy_account::account_ids_on_disk(data_dir),
             agy: crate::services::agy_account::last_known_status()
                 .map(|status| {
                     status
@@ -2048,11 +2065,16 @@ fn collect_app_snapshot(
     // 读不出来的行不进托盘（没有能切换的内容），也不拖垮整个菜单。
     let rows = app_state.db.get_provider_rows(app)?.readable;
     // 另一个版本收录的 Qoder 账号卡不显示（同主界面）
-    let rows = if *app == AppType::Qoder {
+    let mut rows = if *app == AppType::Qoder {
         crate::services::provider::qoder::without_hidden_accounts(rows)
     } else {
         rows
     };
+    crate::services::provider::official_account_cards::retain_local_accounts(
+        &mut rows,
+        app,
+        |id| accounts.contains(app, id),
+    );
     let providers: Vec<ProviderEntry> = sort_providers(&rows)
         .into_iter()
         .map(|(_, provider)| provider_entry(app, provider, accounts))

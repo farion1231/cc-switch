@@ -19,6 +19,40 @@ fn now() -> chrono::DateTime<chrono::Local> {
 }
 
 #[test]
+#[serial_test::serial]
+fn tray_shows_native_and_locally_bound_official_cards() {
+    let _home = crate::test_support::TestHome::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    for (id, account) in [
+        ("native", None),
+        ("local", Some("saved")),
+        ("foreign", Some("missing")),
+    ] {
+        let mut card = claude_bound_provider(account, None);
+        card.id = id.into();
+        state.db.save_provider(&AppType::Claude, &card).unwrap();
+    }
+    let accounts = TrayAccountLabels {
+        claude: HashMap::from([("saved".to_string(), "Local".to_string())]),
+        ..Default::default()
+    };
+    let snapshot = collect_app_snapshot(
+        &state,
+        &en(),
+        &crate::settings::AppSettings::default(),
+        &AppType::Claude,
+        None,
+        &[],
+        &accounts,
+    )
+    .unwrap();
+    let ids: HashSet<_> = snapshot.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, HashSet::from(["local", "native"]));
+}
+
+#[test]
 fn an_unreadable_provider_is_left_out_of_the_tray_instead_of_breaking_it() {
     use std::sync::Arc;
     let state = AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
