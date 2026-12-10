@@ -2302,6 +2302,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "Endpunkt {{url}} entfernen",
     "title": "API-Endpunkte verwalten",
     "endpoints": "Endpunkte",
     "autoSelect": "Automatisch wählen",
@@ -4143,6 +4144,15 @@
         "unverifiedHint": "CC Switch kann nicht feststellen, ob die Desktop-App oder Editor-Erweiterungen laufen. Wenn sie nicht geöffnet sind, schließen Sie diesen Hinweis einfach.",
         "daemon": "CLI: Codex erneut zu öffnen genügt nicht; der Hintergrund-Daemon muss neu gestartet werden.",
         "others": "Desktop-App: Beenden Sie sie vollständig und öffnen Sie sie erneut (⌘Q unter macOS; das Fenster zu schließen genügt nicht). Editor-Erweiterungen: Öffnen Sie das Editor-Fenster erneut.",
+        "restartDesktops": "Codex-Desktop-Apps neu starten",
+        "confirmAllTitle": "Alle betroffenen Codex-Desktop-Apps neu starten?",
+        "confirmAllMessage": "Alle erkannten betroffenen Desktop-Apps werden neu gestartet. Laufende Aufgaben können unterbrochen werden.",
+        "restartDesktop": "Codex-Desktop-App neu starten",
+        "restartDesktopBeta": "Codex-Desktop-App (Beta) neu starten",
+        "confirmDesktopMessage": "Die ausgewählte Desktop-App wird beendet und erneut geöffnet. Laufende Aufgaben können unterbrochen werden.",
+        "desktopRestarted": "Codex-Desktop-App wurde neu gestartet.",
+        "desktopNotRunning": "Diese Instanz der Codex-Desktop-App wurde bereits beendet.",
+        "desktopFailed": "Die Codex-Desktop-App konnte nicht neu gestartet werden: {{error}}",
         "restart": "Codex-Daemon neu starten",
         "confirmTitle": "Codex-Daemon neu starten?",
         "confirmMessage": "Alle Codex-Sitzungen in Ihren Terminals teilen sich diesen Daemon, daher werden laufende Aufgaben unterbrochen. Öffnen Sie Codex danach erneut, um das aktuelle Konto und die Modellliste zu laden.",
@@ -5755,9 +5765,18 @@
     },
     "deleteSessionHint": "Löschen Sie diese Sitzung in DeepSeek Harness, damit der Verlauf konsistent bleibt."
   },
+  "desktopRestart": {
+    "title": "{{app}} neu starten?",
+    "confirm": "Die Desktop-App wird beendet und erneut geöffnet. Laufende Aufgaben können unterbrochen werden.",
+    "notRunning": "Keine laufende {{app}}-Desktop-App erkannt.",
+    "done": "{{app}} wurde neu gestartet.",
+    "failed": "{{app}} konnte nicht neu gestartet werden."
+  },
   "autoUpdate": {
     "toggle": "Updates automatisch herunterladen",
-    "toggleHelp": "Lädt neue Versionen im Hintergrund herunter und fragt vor der Installation nach. Ohne Ihre Bestätigung wird nichts installiert.",
+    "toggleHelp": "Lädt neue Versionen von CC Switch im Hintergrund herunter.",
+    "autoInstallToggle": "Updates automatisch installieren",
+    "autoInstallHelp": "Installiert heruntergeladene Updates automatisch. CC Switch startet danach neu. Die Installation wartet, bis laufende Anfragen über das lokale Routing abgeschlossen sind. Automatische Downloads müssen aktiviert sein.",
     "unsupported": "Nicht verfügbar für die portable Version und Linux-deb-/rpm-Pakete",
     "readyTitle": "v{{version}} wurde heruntergeladen",
     "readyBody": "Jetzt installieren? CC Switch wird neu gestartet.",

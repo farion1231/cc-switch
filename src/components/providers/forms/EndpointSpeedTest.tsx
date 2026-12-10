@@ -633,13 +633,16 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
 
                     <button
                       type="button"
+                      aria-label={t("endpointTest.removeEndpoint", {
+                        url: entry.url,
+                      })}
                       onClick={(event) => {
                         event.stopPropagation();
                         handleRemoveEndpoint(entry);
                       }}
-                      className="opacity-0 transition hover:text-danger-text group-hover:opacity-100"
+                      className="opacity-0 transition hover:text-danger-text focus-visible:opacity-100 group-hover:opacity-100"
                     >
-                      <X className="h-4 w-4" />
+                      <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>

@@ -2302,6 +2302,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "移除端点 {{url}}",
     "title": "请求地址管理",
     "endpoints": "个端点",
     "autoSelect": "自动选择",
@@ -4143,6 +4144,15 @@
         "unverifiedHint": "CC Switch 看不到桌面版和编辑器插件是否在运行；没开着的话直接关掉这条提示即可。",
         "daemon": "命令行：重开 codex 不够，要重启后台的守护进程。",
         "others": "桌面版：要彻底退出再重开（macOS 上按 ⌘Q，只关窗口不行）；编辑器插件要重开编辑器窗口。",
+        "restartDesktops": "重启 Codex 桌面端",
+        "confirmAllTitle": "重启所有受影响的 Codex 桌面端？",
+        "confirmAllMessage": "将重启检测到的受影响桌面端，正在运行的任务可能会中断。",
+        "restartDesktop": "重启 Codex 桌面端",
+        "restartDesktopBeta": "重启 Codex 桌面端（Beta）",
+        "confirmDesktopMessage": "将退出并重开选中的桌面端，正在运行的任务可能会中断。",
+        "desktopRestarted": "Codex 桌面端已重启。",
+        "desktopNotRunning": "选中的 Codex 桌面端已退出。",
+        "desktopFailed": "重启 Codex 桌面端失败：{{error}}",
         "restart": "重启 Codex 守护进程",
         "confirmTitle": "重启 Codex 守护进程？",
         "confirmMessage": "所有终端里的 codex 共用这个守护进程，正在运行的任务会被中断。重启之后重新打开 codex，载入最新的账号和模型列表。",
@@ -5755,9 +5765,18 @@
     },
     "deleteSessionHint": "请在 DeepSeek Harness 中删除此会话，以保持原生历史记录一致。"
   },
+  "desktopRestart": {
+    "title": "重启 {{app}}？",
+    "confirm": "桌面应用会退出并重新打开，正在运行的任务可能会中断。",
+    "notRunning": "未检测到正在运行的 {{app}} 桌面端。",
+    "done": "{{app}} 已重启。",
+    "failed": "无法重启 {{app}}。"
+  },
   "autoUpdate": {
     "toggle": "自动下载更新",
-    "toggleHelp": "在后台下载新版本，下载完成后询问是否安装，不会未经确认就安装。",
+    "toggleHelp": "在后台下载 CC Switch 的新版本。",
+    "autoInstallToggle": "自动安装",
+    "autoInstallHelp": "下载后自动安装更新。安装完成后 CC Switch 会重启。如果有正在进行的本地路由请求，会等请求结束后再安装。需要开启自动下载更新。",
     "unsupported": "便携版和 Linux 的 deb / rpm 安装包不支持自动更新",
     "readyTitle": "新版本 v{{version}} 已下载完成",
     "readyBody": "现在安装吗？CC Switch 会重启。",

@@ -119,6 +119,11 @@ export interface CodexStaleClients {
   unverified?: boolean;
 }
 
+export interface CodexDesktopClient {
+  id: string;
+  edition: "stable" | "beta";
+}
+
 /** Codex 聚合设置里「子代理模型」下拉的一项：发布的模型和它在合并目录里的推理强度档位。 */
 export interface ProxyStackSubagentModel {
   /** 发布给客户端的模型 id（第三方为 `ccs-<key>/<model>`，官方为原生 ID），也是写进 `[agents]` 的值。 */
@@ -138,6 +143,7 @@ export interface ProxyStack {
   notice?: ProxyStackNotice;
   noticeReasons?: ProxyStackNoticeReason[];
   staleClients?: CodexStaleClients;
+  codexDesktopRestartTargets?: CodexDesktopClient[];
   /** `staleClients` 对应的目录和登录：关掉提示后这个值变了（同一个供应商上又改了目录），重新显示。 */
   staleRevision?: string;
   /** Codex：聚合设置里「子代理模型」下拉的选项，发布 Stack 模型的成员按名单顺序。 */
@@ -146,6 +152,8 @@ export interface ProxyStack {
 
 /** 重启 Codex 守护进程的结果：`notRunning` 表示它没在运行，什么都没做。 */
 export type CodexDaemonRestartOutcome = "restarted" | "notRunning";
+
+export type DesktopRestartOutcome = "restarted" | "notRunning";
 
 /** 增删 Stack 模型失败。`partial` 为真：已部分写入，下次操作或重启 CC Switch 时补完。 */
 export interface ProxyStackWriteError {

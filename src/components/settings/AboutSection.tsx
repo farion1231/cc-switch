@@ -28,10 +28,16 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 import { Switch } from "@/components/ui/switch";
 import { SettingsRow } from "./SettingsLayout";
 
+interface UpdatePreferences {
+  autoUpdateEnabled: boolean;
+  autoUpdateInstallEnabled: boolean;
+}
+
 interface AboutSectionProps {
   isPortable: boolean;
   autoUpdateEnabled?: boolean;
-  onAutoSave?: (updates: { autoUpdateEnabled: boolean }) => Promise<boolean>;
+  autoUpdateInstallEnabled?: boolean;
+  onAutoSave?: (updates: Partial<UpdatePreferences>) => Promise<boolean>;
 }
 
 // 应用自身版本（getVersion，本地毫秒级、无网络）也缓存一份，纯为重挂时免去 loading 闪烁。
@@ -55,6 +61,7 @@ function readStarPromptDismissed(): boolean {
 export function AboutSection({
   isPortable,
   autoUpdateEnabled = false,
+  autoUpdateInstallEnabled = false,
   onAutoSave,
 }: AboutSectionProps) {
   const { t } = useTranslation();
@@ -65,6 +72,8 @@ export function AboutSection({
     () => appVersionCache === null,
   );
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isSavingUpdatePreferences, setIsSavingUpdatePreferences] =
+    useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [starPromptDismissed, setStarPromptDismissed] = useState(
     readStarPromptDismissed,
@@ -87,16 +96,21 @@ export function AboutSection({
     startAutoDownload,
   } = useUpdate();
 
-  const handleAutoUpdateChange = useCallback(
-    async (enabled: boolean) => {
+  const saveUpdatePreferences = useCallback(
+    async (updates: Partial<UpdatePreferences>) => {
       if (!onAutoSave) return;
-      const saved = await onAutoSave({ autoUpdateEnabled: enabled });
-      if (!saved) return;
-      // 关掉即视为不要已下好的包（后端不再报），打开就马上在后台下一次
-      await refreshAutoUpdate();
-      // 托盘里的「重启并更新」跟着开关出现 / 消失
-      providersApi.updateTrayMenu().catch(console.error);
-      if (enabled) void startAutoDownload();
+      setIsSavingUpdatePreferences(true);
+      try {
+        if (!(await onAutoSave(updates))) return;
+        await refreshAutoUpdate();
+        if (updates.autoUpdateEnabled !== undefined) {
+          // 托盘里的「重启并更新」跟着自动下载开关出现 / 消失。
+          providersApi.updateTrayMenu().catch(console.error);
+          if (updates.autoUpdateEnabled) void startAutoDownload();
+        }
+      } finally {
+        setIsSavingUpdatePreferences(false);
+      }
     },
     [onAutoSave, refreshAutoUpdate, startAutoDownload],
   );
@@ -338,9 +352,49 @@ export function AboutSection({
           control={
             <Switch
               checked={autoUpdateEnabled && autoUpdateSupported}
-              disabled={!autoUpdateSupported}
-              onCheckedChange={(value) => void handleAutoUpdateChange(value)}
+              disabled={!autoUpdateSupported || isSavingUpdatePreferences}
+              onCheckedChange={(enabled) =>
+                void saveUpdatePreferences(
+                  enabled
+                    ? { autoUpdateEnabled: true }
+                    : {
+                        autoUpdateEnabled: false,
+                        autoUpdateInstallEnabled: false,
+                      },
+                )
+              }
               aria-label={t("autoUpdate.toggle")}
+            />
+          }
+        />
+      )}
+
+      {onAutoSave && (
+        <SettingsRow
+          className="px-5 py-4"
+          label={t("autoUpdate.autoInstallToggle")}
+          help={{
+            title: t("autoUpdate.autoInstallToggle"),
+            body: t("autoUpdate.autoInstallHelp"),
+          }}
+          control={
+            <Switch
+              checked={
+                autoUpdateSupported &&
+                autoUpdateEnabled &&
+                autoUpdateInstallEnabled
+              }
+              disabled={
+                !autoUpdateSupported ||
+                !autoUpdateEnabled ||
+                isSavingUpdatePreferences
+              }
+              onCheckedChange={(enabled) =>
+                void saveUpdatePreferences({
+                  autoUpdateInstallEnabled: enabled,
+                })
+              }
+              aria-label={t("autoUpdate.autoInstallToggle")}
             />
           }
         />

@@ -594,9 +594,12 @@ pub struct AppSettings {
     /// many users do not want to chase every release).
     #[serde(default)]
     pub check_tool_updates_on_startup: bool,
-    /// 自动下载 CC Switch 新版本，下好后问用户要不要安装（默认关）。设备级，不随云同步。
+    /// 自动下载 CC Switch 新版本（默认关）。设备级，不随云同步。
     #[serde(default)]
     pub auto_update_enabled: bool,
+    /// 下载完成后自动安装（默认关，需要开启自动下载）。设备级，不随云同步。
+    #[serde(default)]
+    pub auto_update_install_enabled: bool,
     /// 点托盘图标出原生菜单，不出托盘面板（macOS / Windows；Linux 只能出原生菜单，不看这一项）。
     /// 默认关：用托盘面板，想要原生菜单在设置里换回。
     #[serde(default)]
@@ -867,6 +870,7 @@ impl Default for AppSettings {
             show_provider_search: true,
             check_tool_updates_on_startup: false,
             auto_update_enabled: false,
+            auto_update_install_enabled: false,
             native_tray_menu: false,
             preserve_codex_official_auth_on_switch: false,
             codex_quota_protection: CodexQuotaProtection::default(),
@@ -1266,6 +1270,7 @@ pub fn get_settings_for_frontend() -> AppSettings {
 pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     new_settings.codex_quota_protection.validate()?;
     new_settings.normalize_paths();
+    new_settings.auto_update_install_enabled &= new_settings.auto_update_enabled;
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
     save_settings_file(&new_settings)?;
@@ -1727,6 +1732,24 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 mod tests {
     use super::*;
     use crate::app_config::AppType;
+
+    #[test]
+    fn auto_install_is_opt_in_even_with_existing_auto_download_settings() {
+        let legacy: AppSettings =
+            serde_json::from_value(serde_json::json!({ "autoUpdateEnabled": true })).unwrap();
+        assert!(legacy.auto_update_enabled);
+        assert!(!legacy.auto_update_install_enabled);
+        assert!(!AppSettings::default().auto_update_install_enabled);
+
+        let opted_in = AppSettings {
+            auto_update_install_enabled: true,
+            ..legacy
+        };
+        let round_trip: AppSettings =
+            serde_json::from_value(serde_json::to_value(opted_in).unwrap()).unwrap();
+        assert!(round_trip.auto_update_enabled);
+        assert!(round_trip.auto_update_install_enabled);
+    }
 
     #[test]
     #[serial_test::serial]

@@ -2302,6 +2302,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "エンドポイント {{url}} を削除",
     "title": "API エンドポイント管理",
     "endpoints": "エンドポイント",
     "autoSelect": "自動選択",
@@ -4143,6 +4144,15 @@
         "unverifiedHint": "CC Switch からはデスクトップ版やエディター拡張が起動中かどうか確認できません。開いていなければ、この通知を閉じてください。",
         "daemon": "CLI：codex を開き直すだけでは反映されません。バックグラウンドのデーモンを再起動する必要があります。",
         "others": "デスクトップ版：完全に終了してから開き直してください（macOS では ⌘Q。ウィンドウを閉じるだけでは不十分です）。エディター拡張：エディターのウィンドウを開き直してください。",
+        "restartDesktops": "Codex デスクトップを再起動",
+        "confirmAllTitle": "影響を受けているすべての Codex デスクトップを再起動しますか？",
+        "confirmAllMessage": "検出された対象のデスクトップをすべて再起動します。実行中のタスクが中断されることがあります。",
+        "restartDesktop": "Codex デスクトップを再起動",
+        "restartDesktopBeta": "Codex デスクトップ（ベータ版）を再起動",
+        "confirmDesktopMessage": "選択したデスクトップアプリを終了して開き直します。実行中のタスクが中断されることがあります。",
+        "desktopRestarted": "Codex デスクトップを再起動しました。",
+        "desktopNotRunning": "選択した Codex デスクトップはすでに終了しています。",
+        "desktopFailed": "Codex デスクトップを再起動できませんでした: {{error}}",
         "restart": "Codex デーモンを再起動",
         "confirmTitle": "Codex デーモンを再起動しますか？",
         "confirmMessage": "ターミナルで動いているすべての codex がこのデーモンを共有しているため、実行中のタスクは中断されます。再起動後に codex を開き直して現在のアカウントとモデル一覧を読み込んでください。",
@@ -5755,9 +5765,18 @@
     },
     "deleteSessionHint": "履歴の整合性を保つため、DeepSeek Harness でこのセッションを削除してください。"
   },
+  "desktopRestart": {
+    "title": "{{app}} を再起動しますか？",
+    "confirm": "デスクトップアプリを終了して開き直します。実行中のタスクが中断されることがあります。",
+    "notRunning": "実行中の {{app}} デスクトップアプリが見つかりませんでした。",
+    "done": "{{app}} を再起動しました。",
+    "failed": "{{app}} を再起動できませんでした。"
+  },
   "autoUpdate": {
     "toggle": "アップデートを自動でダウンロード",
-    "toggleHelp": "新しいバージョンをバックグラウンドでダウンロードし、インストール前に確認します。確認なしにインストールすることはありません。",
+    "toggleHelp": "CC Switch の新しいバージョンをバックグラウンドでダウンロードします。",
+    "autoInstallToggle": "自動インストール",
+    "autoInstallHelp": "ダウンロードした更新を自動でインストールし、完了後に CC Switch を再起動します。ローカルルーティングで処理中のリクエストがある場合は、完了を待ちます。更新の自動ダウンロードを有効にしてください。",
     "unsupported": "ポータブル版と Linux の deb / rpm パッケージでは利用できません",
     "readyTitle": "新しいバージョン v{{version}} のダウンロードが完了しました",
     "readyBody": "今すぐインストールしますか？CC Switch が再起動します。",

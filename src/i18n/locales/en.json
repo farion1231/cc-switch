@@ -2302,6 +2302,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "Remove endpoint {{url}}",
     "title": "API Endpoint Management",
     "endpoints": "endpoints",
     "autoSelect": "Auto Select",
@@ -4143,6 +4144,15 @@
         "unverifiedHint": "CC Switch can't tell whether the desktop app or editor extensions are running. If they aren't open, just close this notice.",
         "daemon": "CLI: reopening codex isn't enough; its background daemon needs a restart.",
         "others": "Desktop app: quit it completely and reopen it (⌘Q on macOS; closing the window isn't enough). Editor extensions: reopen the editor window.",
+        "restartDesktops": "Restart Codex desktop",
+        "confirmAllTitle": "Restart all affected Codex desktop instances?",
+        "confirmAllMessage": "All detected affected desktop instances will restart. Running tasks may be interrupted.",
+        "restartDesktop": "Restart Codex desktop",
+        "restartDesktopBeta": "Restart Codex desktop (Beta)",
+        "confirmDesktopMessage": "The selected desktop app will quit and reopen. Running tasks may be interrupted.",
+        "desktopRestarted": "Codex desktop restarted.",
+        "desktopNotRunning": "That Codex desktop instance has already exited.",
+        "desktopFailed": "Could not restart Codex desktop: {{error}}",
         "restart": "Restart Codex daemon",
         "confirmTitle": "Restart the Codex daemon?",
         "confirmMessage": "Every codex session in your terminals shares this daemon, so running tasks will be interrupted. Reopen codex afterwards to load the current account and model list.",
@@ -5755,9 +5765,18 @@
     },
     "deleteSessionHint": "Delete this session in DeepSeek Harness to keep its history consistent."
   },
+  "desktopRestart": {
+    "title": "Restart {{app}}?",
+    "confirm": "The desktop app will quit and reopen. Running tasks may be interrupted.",
+    "notRunning": "No running {{app}} desktop app was detected.",
+    "done": "{{app}} restarted.",
+    "failed": "Could not restart {{app}}."
+  },
   "autoUpdate": {
     "toggle": "Download updates automatically",
-    "toggleHelp": "Downloads new versions in the background and asks before installing. Nothing is installed without your confirmation.",
+    "toggleHelp": "Downloads new versions of CC Switch in the background.",
+    "autoInstallToggle": "Install updates automatically",
+    "autoInstallHelp": "Installs downloaded updates automatically. CC Switch restarts after installation. Installation waits for active local routing requests to finish. Requires automatic downloads.",
     "unsupported": "Not available for the portable build or Linux deb / rpm packages",
     "readyTitle": "v{{version}} has been downloaded",
     "readyBody": "Install it now? CC Switch will restart.",

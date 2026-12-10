@@ -13,6 +13,8 @@ export interface UpdateInfo {
 export interface ReadyUpdate {
   version: string;
   notes?: string | null;
+  /** 后台会安装此版本，无需弹出手动安装提示。 */
+  automatic?: boolean;
 }
 
 /** 后端 `app_update::AutoUpdateStatus`。 */
