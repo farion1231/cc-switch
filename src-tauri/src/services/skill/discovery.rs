@@ -377,7 +377,8 @@ impl SkillService {
                 ),
             )
             .await
-            .map_err(|_| anyhow!(Self::download_timeout_error(repo)))??;
+            .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
+            .map_err(Self::submodule_load_error)?;
             let hosts = mounts.iter().map(|mount| mount.repo.host.clone()).collect();
             let skills = tokio::task::spawn_blocking(move || {
                 let mut skills = Vec::new();
@@ -862,7 +863,7 @@ impl SkillService {
         let mut pending = vec![current_dir.to_owned()];
         while let Some(dir) = pending.pop() {
             let skill_md = dir.join("SKILL.md");
-            if skill_md.exists() {
+            if skill_md.is_file() {
                 let directory = if dir == base_dir {
                     repo.name.clone()
                 } else {

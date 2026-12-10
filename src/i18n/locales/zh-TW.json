@@ -3712,6 +3712,7 @@
       "downloadStalled": "下載儲存庫 {{owner}}/{{name}} 時連續 {{timeout}} 秒沒有收到資料，已中止",
       "skillDirNotFound": "技能目錄不存在：{{path}}",
       "directoryConflict": "技能目錄 '{{directory}}' 已被 {{existing_repo}} 佔用，無法從 {{new_repo}} 安裝",
+      "submoduleLoadFailed": "無法載入 Git 子模組。{{reason}}",
       "emptyArchive": "下載的壓縮檔為空",
       "archiveInvalid": "下載到的不是壓縮檔：這個站點可能不是 GitHub / GitLab / Gitea 儲存庫，暫不支援",
       "invalidRepoRef": "倉庫位址不合法：{{owner}}/{{name}}",

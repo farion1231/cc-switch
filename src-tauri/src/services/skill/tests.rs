@@ -3680,6 +3680,24 @@ fn update_lookup_uses_unique_metadata_name_without_overriding_directory_match() 
 }
 
 #[test]
+fn directory_named_skill_md_does_not_hide_catalog_skills() {
+    let catalog = tempdir().unwrap();
+    fs::create_dir(catalog.path().join("SKILL.md")).unwrap();
+    write_skill(&catalog.path().join("child"), "Child skill");
+    let mut skills = Vec::new();
+    SkillService::new()
+        .scan_dir_recursive(
+            catalog.path(),
+            catalog.path(),
+            &repo("example", "catalog", true),
+            &mut skills,
+        )
+        .unwrap();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].directory, "child");
+}
+
+#[test]
 fn discovery_lists_one_copy_per_install_name_like_waza_layout() {
     // tw93/Waza 把每个技能放两份：skills/<名> 和 plugins/waza/skills/<名>。
     let temp = tempdir().expect("tempdir");
@@ -4001,6 +4019,47 @@ fn choose_doc_path_prefers_resolved_source_over_stale_readme_url() {
         doc_path,
         "skills/developertools/solutions/alibabacloud-cli-guidance/SKILL.md"
     );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn install_existing_skill_directory_preserves_pinned_submodule_document() {
+    let _home = crate::test_support::TestHome::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let service = SkillService::new();
+    let parent = repo("example", "catalog", true);
+    let sha = "a".repeat(40);
+    let skill = DiscoverableSkill {
+        key: "example/catalog:tools/child".into(),
+        name: "child".into(),
+        description: String::new(),
+        directory: "tools/child".into(),
+        readme_url: Some(format!(
+            "https://gitlab.com/team/child/-/blob/{sha}/SKILL.md"
+        )),
+        repo_host: parent.host.clone(),
+        repo_owner: parent.owner.clone(),
+        repo_name: parent.name.clone(),
+        repo_branch: parent.branch.clone(),
+    };
+    write_skill(
+        &SkillService::get_ssot_dir().unwrap().join("child"),
+        "child",
+    );
+    let installed = service
+        .install(&db, &skill, &AppType::Claude)
+        .await
+        .unwrap();
+    assert_eq!(installed.readme_url, skill.readme_url);
+    assert_eq!(installed.repo_name.as_deref(), Some("catalog"));
+    for candidate in [
+        format!("https://unconfigured.example/team/child/-/blob/{sha}/SKILL.md"),
+        "https://gitlab.com/team/child/-/blob/main/SKILL.md".into(),
+    ] {
+        assert!(service
+            .pinned_discovery_doc_url(&parent, Some(&candidate))
+            .is_none());
+    }
 }
 
 #[test]

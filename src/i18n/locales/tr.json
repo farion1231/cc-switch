@@ -3625,6 +3625,7 @@
       "downloadStalled": "{{owner}}/{{name}} deposunun indirmesi durdu: {{timeout}} sn boyunca veri alınmadı",
       "skillDirNotFound": "Beceri dizini bulunamadı: {{path}}",
       "directoryConflict": "'{{directory}}' beceri dizini zaten {{existing_repo}} tarafından kullanılıyor, {{new_repo}}'den yüklenemiyor",
+      "submoduleLoadFailed": "Git alt modülleri yüklenemedi. {{reason}}",
       "emptyArchive": "İndirilen arşiv boş",
       "archiveInvalid": "İndirilen dosya bir ZIP arşivi değil: bu site bir GitHub / GitLab / Gitea deposu olmayabilir ve henüz desteklenmiyor",
       "invalidRepoRef": "Geçersiz depo referansı: {{owner}}/{{name}}",

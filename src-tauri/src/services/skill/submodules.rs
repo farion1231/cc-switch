@@ -51,6 +51,20 @@ pub(super) struct SubmoduleMount {
 }
 
 impl SkillService {
+    pub(super) fn submodule_load_error(error: anyhow::Error) -> anyhow::Error {
+        let reason = error.to_string();
+        if serde_json::from_str::<serde_json::Value>(&reason)
+            .is_ok_and(|value| value["code"].is_string() && value["context"].is_object())
+        {
+            return error;
+        }
+        anyhow!(format_skill_error(
+            "SUBMODULE_LOAD_FAILED",
+            &[("reason", &reason)],
+            None,
+        ))
+    }
+
     pub(super) async fn unpack_with_submodules(
         &self,
         repo: &SkillRepo,
@@ -275,6 +289,34 @@ impl SkillService {
         Some(url.into())
     }
 
+    /// Reuse a discovered pinned document when installation adopts an existing directory.
+    pub(super) fn pinned_discovery_doc_url(
+        &self,
+        parent: &SkillRepo,
+        candidate: Option<&str>,
+    ) -> Option<String> {
+        let url = url::Url::parse(candidate?).ok()?;
+        if url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        let repository = Self::doc_url_repository(url.as_str())?;
+        let tail = url.as_str().strip_prefix(&repository)?;
+        let target = ["/blob/", "/-/blob/", "/src/commit/"]
+            .iter()
+            .find_map(|prefix| tail.strip_prefix(prefix))?;
+        let (revision, path) = target.split_once('/')?;
+        if !Self::valid_git_object_id(revision) || path.rsplit('/').next() != Some("SKILL.md") {
+            return None;
+        }
+        Self::validate_repo(parent).ok()?;
+        let hosts = self
+            .repo_token_list()
+            .map(|list| list.hosts.into_iter().collect())
+            .unwrap_or_default();
+        Self::resolve_submodule_repo(parent, &repository, &hosts).ok()?;
+        Some(url.into())
+    }
+
     pub(super) fn apply_submodule_doc_urls(
         root: &Path,
         skills: &mut [DiscoverableSkill],
@@ -305,14 +347,17 @@ impl SkillService {
         links: Vec<ModuleLink>,
         configured_hosts: &HashSet<String>,
     ) -> Result<Vec<(PathBuf, SkillRepo, String)>> {
-        let mut by_path = HashMap::new();
-        for config in configs {
-            if by_path.insert(config.path.clone(), config.url).is_some() {
-                return Err(anyhow!("Duplicate Git submodule path"));
-            }
-        }
         if links.len() > MAX_SUBMODULES {
             return Err(anyhow!("Repository exceeds the Git submodule limit"));
+        }
+        let gitlink_paths: HashSet<_> = links.iter().map(|link| link.path.as_str()).collect();
+        let mut by_path = HashMap::new();
+        for config in configs {
+            if gitlink_paths.contains(config.path.as_str())
+                && by_path.insert(config.path, config.url).is_some()
+            {
+                return Err(anyhow!("Duplicate Git submodule path"));
+            }
         }
         let mut plans = Vec::new();
         let mut paths: Vec<String> = Vec::new();
@@ -1160,8 +1205,10 @@ mod tests {
                 .await
                 .err()
                 .expect("overlapping symlink destination");
-            assert!(
-                error.to_string().contains("overlaps an archive symlink"),
+            let error: serde_json::Value = serde_json::from_str(&error.to_string()).unwrap();
+            assert_eq!(error["code"], "SUBMODULE_LOAD_FAILED", "{path}: {error}");
+            assert_eq!(
+                error["context"]["reason"], "Git submodule path overlaps an archive symlink",
                 "{path}: {error}"
             );
         }
@@ -1414,6 +1461,12 @@ mod tests {
     url = ../orphan.git
 [submodule "no-url"]
     path = missing
+[submodule "unused-1"]
+    path = unused
+    url = ../one.git
+[submodule "unused-2"]
+    path = unused
+    url = ../two.git
 [SuBmOdUlE "child"]
     PATH = "skills/first child" ; comment
     url = ../chi\
@@ -1421,7 +1474,7 @@ ld.git # comment
 "#,
         )
         .unwrap();
-        assert_eq!(config.len(), 1);
+        assert_eq!(config.len(), 3);
         let plan = |path: &str| {
             SkillService::plan_submodules(
                 &repo(),
@@ -1435,6 +1488,7 @@ ld.git # comment
         };
         assert_eq!(plan("skills/first child").unwrap()[0].1.name, "child");
         assert!(plan("missing").is_err());
+        assert!(plan("unused").is_err());
     }
 
     #[test]

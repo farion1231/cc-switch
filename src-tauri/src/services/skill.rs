@@ -680,7 +680,7 @@ const MAX_DISCOVERY_METADATA_BYTES: usize = 8 * 1024 * 1024;
 /// 本地发现缓存文件名（仅存本机，不进数据库和云同步）
 const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
 /// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
-const DISCOVERY_SCAN_VERSION: u32 = 2;
+pub(crate) const DISCOVERY_SCAN_VERSION: u32 = 2;
 
 impl Default for SkillService {
     fn default() -> Self {
@@ -1069,19 +1069,18 @@ impl SkillService {
         let mut repo_branch = skill.repo_branch.clone();
         // 真实解析出的源目录推导的文档路径（仅本次真正下载解析时可得）
         let mut resolved_doc_path: Option<String> = None;
-        let mut resolved_submodule_doc_url: Option<String> = None;
+        let resolved_submodule_doc_url;
         let mut downloaded_source: Option<(tempfile::TempDir, PathBuf)> = None;
+        let repo = SkillRepo {
+            host: skill.repo_host.clone(),
+            owner: skill.repo_owner.clone(),
+            name: skill.repo_name.clone(),
+            branch: skill.repo_branch.clone(),
+            enabled: true,
+        };
 
         // 如果已存在则跳过下载
         if !dest.exists() {
-            let repo = SkillRepo {
-                host: skill.repo_host.clone(),
-                owner: skill.repo_owner.clone(),
-                name: skill.repo_name.clone(),
-                branch: skill.repo_branch.clone(),
-                enabled: true,
-            };
-
             // 下载仓库
             let (temp_guard, used_branch, mounts) = self.download_repo_bounded(&repo).await?;
             let temp_dir = temp_guard.path();
@@ -1133,6 +1132,9 @@ impl SkillService {
                     repo_branch
                 );
             }
+        } else {
+            resolved_submodule_doc_url =
+                self.pinned_discovery_doc_url(&repo, skill.readme_url.as_deref());
         }
 
         let doc_path = Self::choose_doc_path(

@@ -3712,6 +3712,7 @@
       "downloadStalled": "{{timeout}}초 동안 데이터를 받지 못해 {{owner}}/{{name}} 저장소 다운로드를 중단했습니다.",
       "skillDirNotFound": "스킬 디렉터리를 찾을 수 없습니다: {{path}}",
       "directoryConflict": "스킬 디렉터리 '{{directory}}' 항목을 {{existing_repo}}에서 이미 사용 중이므로 {{new_repo}}에서 설치할 수 없습니다.",
+      "submoduleLoadFailed": "Git 하위 모듈을 불러올 수 없습니다. {{reason}}",
       "emptyArchive": "다운로드한 아카이브가 비어 있습니다.",
       "archiveInvalid": "다운로드한 파일이 ZIP 아카이브가 아닙니다. 이 사이트는 GitHub / GitLab / Gitea 저장소가 아닐 수 있으며 아직 지원되지 않습니다.",
       "invalidRepoRef": "잘못된 저장소 참조: {{owner}}/{{name}}",
