@@ -1570,9 +1570,20 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
         _ => (None, Vec::new()),
     };
     // 名单里每一家都列上（含路由那家）：切换到聚合的确认框里还能换默认那家，由前端按默认
-    // 那家去掉它的模型（默认那家不发布 `ccs-*` 模型，选了也写不进去）。
+    // 那家去掉它的 `ccs-*` 模型；官方默认供应商的原生模型保留。
     let subagent_models = match app {
-        AppType::Codex => codex_direct::stack_subagent_choices(&members),
+        AppType::Codex => {
+            let mut choices = codex_direct::stack_subagent_choices(&members);
+            if stack.enabled {
+                if let Some(route) = route {
+                    if let Some(provider) = state.db.get_provider_by_id(route, app).map_err(err)? {
+                        choices
+                            .extend(codex_direct::published_official_subagent_choices(&provider));
+                    }
+                }
+            }
+            choices
+        }
         _ => Vec::new(),
     };
     Ok(StackView {
