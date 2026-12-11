@@ -43,6 +43,19 @@ export const piThinkingProfiles = {
       max: "max",
     },
   },
+  // Wylon host checks (2026-12-07): anomalyco/models.dev#13739.
+  // Unlike the shared V4 profile, this endpoint also accepts low.
+  // An omitted off entry permits the native thinking.type toggle.
+  wylonDeepseekV41: {
+    map: {
+      minimal: null,
+      low: "low",
+      medium: null,
+      high: "high",
+      xhigh: null,
+      max: "max",
+    },
+  },
   offUnsupported: {
     map: {
       off: null,

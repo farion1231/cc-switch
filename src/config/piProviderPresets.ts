@@ -976,7 +976,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
             id: "deepseek-ai/DeepSeek-V4.1-Flash",
             name: "DeepSeek V4.1 Flash",
             maxTokens: 393216,
-            thinkingProfile: "deepseekV4",
+            thinkingProfile: "wylonDeepseekV41",
           }),
           compat: {
             supportsStore: false,

@@ -1141,6 +1141,8 @@ requires_openai_auth = true`,
         displayName: "DeepSeek V4.1 Flash",
         contextWindow: 1048576,
         inputModalities: ["text", "image"],
+        reasoningLevels: ["none", "low", "high", "max"],
+        defaultReasoningLevel: "high",
       },
     ]),
     // Host-specific behavior verified in anomalyco/models.dev#13739:

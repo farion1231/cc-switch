@@ -2031,6 +2031,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           input: ["text", "image"],
           contextWindow: 1048576,
           maxTokens: 393216,
+          compat: {
+            maxTokensField: "max_completion_tokens",
+            supportsReasoningEffort: true,
+            supportedReasoningEfforts: ["low", "high", "max"],
+          },
         },
       ],
     },
@@ -2041,6 +2046,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       modelCatalog: {
         "wylon/deepseek-ai/DeepSeek-V4.1-Flash": {
           alias: "DeepSeek V4.1 Flash",
+          params: { thinking: "high" },
         },
       },
     },

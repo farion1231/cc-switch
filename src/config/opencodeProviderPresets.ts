@@ -1713,6 +1713,21 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
           reasoning: true,
           limit: { context: 1048576, output: 393216 },
           modalities: { input: ["text", "image"], output: ["text"] },
+          options: {
+            thinking: { type: "enabled" },
+            reasoningEffort: "high",
+          },
+          // Do not inherit OpenAI-compatible medium or send effort="none".
+          // Wylon disables reasoning with thinking.type, not an effort label.
+          variants: {
+            none: { thinking: { type: "disabled" } },
+            minimal: { disabled: true },
+            low: { reasoningEffort: "low" },
+            medium: { disabled: true },
+            high: { reasoningEffort: "high" },
+            xhigh: { disabled: true },
+            max: { reasoningEffort: "max" },
+          },
         },
       },
     },
