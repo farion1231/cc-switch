@@ -3,7 +3,6 @@
 use super::*;
 use crate::proxy::copilot_auto_session::AutoSessionKey;
 use crate::proxy::providers::{
-    copilot_auth::CopilotModel,
     copilot_auto::{extract_prompt_summary_for_auto, RequestProtocol},
     copilot_model_map::advertised_transport,
 };
@@ -169,6 +168,7 @@ pub(super) fn apply_codex_copilot_model(
 /// chat endpoint stops prefix caching at the first mid-conversation `system`
 /// message Claude Code inserts, so every turn re-bills the whole history.
 pub(super) fn copilot_api_format_for_model(
+    model_id: Option<&str>,
     vendor: Option<&str>,
     supported_endpoints: &[String],
 ) -> &'static str {
@@ -181,13 +181,39 @@ pub(super) fn copilot_api_format_for_model(
     {
         "anthropic"
     } else if transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiResponses).is_some()
-        && transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiChat).is_none()
+        && (transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiChat).is_none()
+            || model_id.is_some_and(copilot_serves_only_responses))
     {
         // Copilot rejects these models on the chat endpoint (e.g. xAI grok)
         "openai_responses"
     } else {
         "openai_chat"
     }
+}
+
+/// Copilot lists `/chat/completions` for the MAI Code models but answers 400
+/// `no_available_model_endpoints` there; only `/responses` serves them.
+fn copilot_serves_only_responses(model_id: &str) -> bool {
+    model_id
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mai-"))
+}
+
+/// Auto 选中的模型给 Claude 客户端用哪个端点。
+///
+/// 非 Anthropic 模型优先 `/responses`：Auto 发的 `Copilot-Session-Token` 在 Free 账号上只被
+/// `/responses` 接受，同一个模型走 `/chat/completions` 会报 `no_available_model_endpoints`。
+pub(super) fn copilot_auto_claude_transport(
+    vendor: &str,
+    supported_endpoints: &[String],
+) -> Option<CopilotTransport> {
+    use CopilotProtocol::{Chat, Messages, Responses};
+    let preferred = if vendor.eq_ignore_ascii_case("anthropic") {
+        [Messages, Chat, Responses]
+    } else {
+        [Responses, Chat, Messages]
+    };
+    advertised_transport(supported_endpoints, &preferred)
 }
 
 pub(super) struct CopilotAutoRoute {
@@ -263,11 +289,8 @@ impl RequestForwarder {
         .await
         .map_err(|_| ProxyError::Timeout("Copilot Auto account lookup timed out".into()))??;
 
-        if !catalogue.iter().any(CopilotModel::supports_auto_routing) {
-            return Err(ProxyError::ConfigError(
-                "This Copilot account does not advertise Auto routing".into(),
-            ));
-        }
+        // 不按目录的 `auto_discount` 拦：Free 账号没有这个计价字段，/auto 却照样可用。
+        // 账号真不能用 Auto 时，/auto 自己会报错。
         let protocol = if is_copilot_auto_chat_endpoint(endpoint) {
             RequestProtocol::ChatCompletions
         } else if matches!(app_type, AppType::Codex) {
@@ -317,15 +340,7 @@ impl RequestForwarder {
                 CodexCopilotApiFormat::from_meta(provider.meta.as_ref()),
             ),
             RequestProtocol::AnthropicMessages => {
-                use CopilotProtocol::{Chat, Messages, Responses};
-                let preferred = if m.vendor.eq_ignore_ascii_case("anthropic") {
-                    [Messages, Chat, Responses]
-                } else if m.vendor.eq_ignore_ascii_case("openai") {
-                    [Responses, Chat, Messages]
-                } else {
-                    [Chat, Responses, Messages]
-                };
-                advertised_transport(&m.supported_endpoints, &preferred)
+                copilot_auto_claude_transport(&m.vendor, &m.supported_endpoints)
             }
         });
         let Some(transport) = transport else {
@@ -399,6 +414,7 @@ impl RequestForwarder {
             None => None,
         };
         copilot_api_format_for_model(
+            record.as_ref().map(|model| model.id.as_str()),
             record.as_ref().map(|model| model.vendor.as_str()),
             record
                 .as_ref()

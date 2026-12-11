@@ -107,6 +107,7 @@ fn parse_provider_deeplink(
             | "dsh"
             | "omp"
             | "workbuddy"
+            | "zcode"
     ) {
         return Err(AppError::InvalidInput(format!(
             "Invalid provider app type: '{app}'"
@@ -142,10 +143,10 @@ fn parse_provider_deeplink(
     // Extract optional fields
     let model = params.get("model").cloned();
     // 这几家的节点没有模型就选不到任何模型（见 `provider::build_pi_family_settings`）；
-    // WorkBuddy 的卡至少要一个模型才能保存
+    // WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落
     if matches!(
         app.as_str(),
-        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy"
+        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode"
     ) && model.as_deref().is_none_or(|model| model.trim().is_empty())
     {
         return Err(AppError::InvalidInput(format!(
@@ -156,6 +157,7 @@ fn parse_provider_deeplink(
     let haiku_model = params.get("haikuModel").cloned();
     let sonnet_model = params.get("sonnetModel").cloned();
     let opus_model = params.get("opusModel").cloned();
+    let fable_model = params.get("fableModel").cloned();
     // 在解析阶段就核对，用户当场看到「这个应用不支持这种接口」，而不是确认导入之后才失败
     let api_format = params.get("apiFormat").cloned();
     if let Some(ref format) = api_format {
@@ -219,6 +221,7 @@ fn parse_provider_deeplink(
         haiku_model,
         sonnet_model,
         opus_model,
+        fable_model,
         api_format,
         content: None,
         description: None,
@@ -313,6 +316,7 @@ fn parse_prompt_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         apps: None,
         repo: None,
@@ -368,9 +372,11 @@ fn parse_mcp_deeplink(
                 | "workbuddy"
                 | "work-buddy"
                 | "codebuddy"
+                | "zcode"
+                | "qoder"
         ) {
             return Err(AppError::InvalidInput(format!(
-                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', or 'codebuddy', got '{trimmed}'"
+                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', 'zcode', or 'qoder', got '{trimmed}'"
             )));
         }
     }
@@ -400,6 +406,7 @@ fn parse_mcp_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         content: None,
         description: None,
@@ -457,6 +464,7 @@ fn parse_skill_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         content: None,
         description: None,

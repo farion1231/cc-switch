@@ -11,6 +11,9 @@ use std::{
 };
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Mcode) {
+        return dir;
+    }
     explicit_data_dir(
         std::env::var("MINIMAX_DATA_DIR").ok().as_deref(),
         std::env::var("MAVIS_DATA_DIR").ok().as_deref(),
@@ -781,5 +784,25 @@ mod capability_tests {
         SkillService::remove_from_app("cc-switch-validation", &AppType::Mcode).unwrap();
         assert!(!data_dir().join("skills/cc-switch-validation").exists());
         SkillService::sync_to_app_dir("cc-switch-validation", &AppType::Mcode).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("MINIMAX_DATA_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.mcode_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

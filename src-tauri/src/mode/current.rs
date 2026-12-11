@@ -74,6 +74,24 @@ pub fn provider_in_use(db: &Database, app: &AppType) -> Result<Option<Provider>,
     }
 }
 
+pub(crate) fn routing_providers(
+    db: &Database,
+    app: &AppType,
+    auto_failover_enabled: bool,
+) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
+    if !auto_failover_enabled {
+        return Ok((provider_in_use(db, app).ok().flatten(), Vec::new()));
+    }
+
+    let mode = mode_state(app);
+    let proxy_id = if mode.is_proxy() {
+        mode.proxy_route
+    } else {
+        None
+    };
+    db.get_failover_route(app, proxy_id, local_direct_pointer(app))
+}
+
 /// 代理模式下代理路由那一家的 id；不在代理模式、或者路由那家在库里不存在（按直连处理）
 /// 时为 `None`。只看在不在、不解析那一行：它读不出来时指针照样指着它。
 fn proxy_route_id(db: &Database, app: &AppType) -> Result<Option<String>, AppError> {
@@ -102,8 +120,7 @@ pub fn direct_provider(db: &Database, app: &AppType) -> Result<Option<Provider>,
     }
 }
 
-/// 设备本地记录的直连指针（不验证是否存在、不回落到 DB）。只给切换失败时的回滚用：
-/// 回滚要把本地记录恢复成原样。
+/// 设备本地记录的直连指针。路由在数据库快照内校验它，回滚直接恢复原值。
 pub fn local_direct_pointer(app: &AppType) -> Option<String> {
     crate::settings::get_current_provider(app)
 }

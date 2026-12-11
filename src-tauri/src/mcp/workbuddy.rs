@@ -46,6 +46,25 @@ pub fn sync(id: &str, spec: Option<&Value>) -> Result<(), AppError> {
     sync_and_commit(id, spec, || Ok(()))
 }
 
+/// 把库里对 WorkBuddy 开着的 MCP 全部写进当前版本的 mcp.json：切换版本后调用。
+/// 只增改，不删新版本里原有的条目（那些可能是用户自己在 WorkBuddy 里加的）。
+/// 单条失败不中断其余条目的写入，全部尝试完再汇总错误。
+pub fn sync_enabled(state: &AppState) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    for server in state.db.get_all_mcp_servers()?.values() {
+        if server.apps.workbuddy {
+            if let Err(err) = sync(&server.id, Some(&server.server)) {
+                errors.push(format!("{}: {err}", server.id));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Message(errors.join("; ")))
+    }
+}
+
 pub(crate) fn sync_and_commit<T>(
     id: &str,
     spec: Option<&Value>,
@@ -300,5 +319,59 @@ mod tests {
         let stdio = transport_spec(&json!({"command":"node","defer_loading":false}));
         assert_eq!(stdio["type"], "stdio");
         assert!(stdio.get("defer_loading").is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn sync_enabled_continues_after_a_connector_conflict_and_reports_errors() {
+        let _home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+        let settings = crate::settings::AppSettings {
+            workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Cn),
+            ..Default::default()
+        };
+        crate::settings::update_settings(settings).unwrap();
+
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            json!({
+                "mcpServers": {
+                    "a-connector": {"url": "https://connector.example.com", "managedBy": "connector"}
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let state = AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let failing: McpServer = serde_json::from_value(json!({
+            "id": "a-connector",
+            "name": "Connector",
+            "server": {"command": "node"},
+            "apps": {"workbuddy": true}
+        }))
+        .unwrap();
+        let succeeding: McpServer = serde_json::from_value(json!({
+            "id": "z-fetch",
+            "name": "Fetch",
+            "server": {"type": "http", "url": "https://mcp.example.com"},
+            "apps": {"workbuddy": true}
+        }))
+        .unwrap();
+        state.db.save_mcp_server(&failing).unwrap();
+        state.db.save_mcp_server(&succeeding).unwrap();
+
+        let err = sync_enabled(&state).unwrap_err().to_string();
+        assert!(err.contains("a-connector"), "{err}");
+
+        let doc = read(&path).unwrap();
+        assert_eq!(doc["mcpServers"]["z-fetch"]["type"], "http");
+        assert_eq!(doc["mcpServers"]["a-connector"]["managedBy"], "connector");
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

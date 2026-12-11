@@ -22,6 +22,7 @@ const toastMocks = vi.hoisted(() => ({
 }));
 const modelFetchMocks = vi.hoisted(() => ({
   fetchCodexOauthModels: vi.fn(),
+  fetchModelsForConfig: vi.fn(),
 }));
 
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => {
@@ -29,6 +30,7 @@ vi.mock("@/lib/api/model-fetch", async (importOriginal) => {
   return {
     ...actual,
     fetchCodexOauthModels: modelFetchMocks.fetchCodexOauthModels,
+    fetchModelsForConfig: modelFetchMocks.fetchModelsForConfig,
   };
 });
 
@@ -117,6 +119,7 @@ describe("ClaudeDesktopProviderForm", () => {
     authState.copilotAuthenticated = false;
     toastMocks.error.mockReset();
     modelFetchMocks.fetchCodexOauthModels.mockReset();
+    modelFetchMocks.fetchModelsForConfig.mockReset();
   });
 
   it("托管 OAuth 供应商也能获取模型并在映射行里选择（#8426）", async () => {
@@ -528,6 +531,64 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(document.activeElement).toBe(currentInput);
   });
 
+  // #6308: 菜单显示名是用户手输的中文，走输入法合成。合成期间任何父级回写都会
+  // 替换掉浏览器自己管理的候选区。#6333 为 Hermes / OpenClaw 的同类行做了修复，
+  // 这个编辑器此前仍是原生受控输入。
+  it("模型映射的菜单显示名在输入法提交前不写回路由状态", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Proxy Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          claudeDesktopModelRoutes: {
+            "claude-old": {
+              model: "upstream-old",
+            },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    const input = screen.getAllByPlaceholderText(
+      "DeepSeek V4 Pro",
+    )[0] as HTMLInputElement;
+    input.focus();
+
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "深度求索" } });
+
+    // 候选文本留在本地草稿里，输入框既不被重建也不丢焦点。
+    expect(input).toHaveValue("深度求索");
+    expect(document.activeElement).toBe(input);
+
+    fireEvent.compositionEnd(input, {
+      data: "深度求索 V4 Pro",
+      target: { value: "深度求索 V4 Pro" },
+    });
+
+    expect(screen.getAllByPlaceholderText("DeepSeek V4 Pro")[0]).toHaveValue(
+      "深度求索 V4 Pro",
+    );
+
+    // 显示值对不足以说明问题：原生受控输入没有 compositionend 处理器，界面上留着
+    // 合成后的文本，写进路由的却仍是合成中途那半截。所以要断言落库的值。
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(
+      onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes["claude-sonnet-5"]
+        .labelOverride,
+    ).toBe("深度求索 V4 Pro");
+  });
+
   it("代理模式始终渲染 Sonnet / Opus / Fable / Haiku 四档（即使只配了一档）", () => {
     renderForm({
       name: "Proxy Provider",
@@ -929,5 +990,290 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(saved.meta?.claudeDesktopModelRoutes?.["claude-opus-5"]?.model).toBe(
       "copilot-fusion-auto",
     );
+  });
+  it("模型映射模式下显示「完整 URL」开关并随保存写入 meta（#8393）", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Zhipu Proxy Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/paas/v4",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          apiFormat: "openai_chat",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "glm-4.6" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    const toggle = screen.getByRole("switch", { name: "完整 URL" });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0].meta.isFullUrl).toBe(true);
+  });
+
+  it("已有的完整 URL 标记在编辑时回显为开启（#8393）", () => {
+    renderForm({
+      name: "Proxy Provider",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/paas/v4",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+      meta: {
+        claudeDesktopMode: "proxy",
+        apiFormat: "openai_chat",
+        isFullUrl: true,
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "glm-4.6" },
+        },
+      },
+    });
+
+    expect(screen.getByRole("switch", { name: "完整 URL" })).toBeChecked();
+  });
+
+  it("直连模式不显示「完整 URL」开关（#8393）", () => {
+    renderForm({
+      name: "Direct Provider",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+      meta: {
+        claudeDesktopMode: "direct",
+        isFullUrl: true,
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "claude-sonnet-5" },
+        },
+      },
+    });
+
+    expect(
+      screen.queryByRole("switch", { name: "完整 URL" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("托管 OAuth 供应商不显示「完整 URL」开关（#8393）", () => {
+    renderForm({
+      name: "Codex OAuth Provider",
+      category: "third_party",
+      settingsConfig: { env: {} },
+      meta: {
+        providerType: "codex_oauth",
+        authBinding: {
+          source: "managed_account",
+          authProvider: "codex_oauth",
+          accountId: "acct-managed",
+        },
+        claudeDesktopMode: "proxy",
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "upstream-model" },
+        },
+      },
+    });
+
+    expect(
+      screen.queryByRole("switch", { name: "完整 URL" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("从模型映射切回直连时清掉完整 URL 标记（#8393）", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Proxy Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/paas/v4",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          apiFormat: "openai_chat",
+          isFullUrl: true,
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "glm-4.6" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "接入方式" }));
+    await user.click(await screen.findByRole("option", { name: "直连" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0].meta.isFullUrl).toBeUndefined();
+  });
+
+  describe("User-Agent 与请求覆盖（#10358）", () => {
+    const advancedToggle = { name: "providerForm.advancedOptionsToggle" };
+    const card = (
+      meta: ProviderMeta,
+      baseUrl = "https://api.example.com",
+    ): ComponentProps<typeof ClaudeDesktopProviderForm>["initialData"] => ({
+      name: "Override Provider",
+      settingsConfig: {
+        env: { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_AUTH_TOKEN: "sk-test" },
+      },
+      meta: {
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "claude-sonnet-5" },
+        },
+        ...meta,
+      },
+    });
+    const saved = {
+      customUserAgent: "agent/1.0",
+      localProxyRequestOverrides: {
+        headers: { "x-test": "1" },
+        body: { temperature: 1 },
+      },
+    } satisfies ProviderMeta;
+    const userAgent = () => screen.getByPlaceholderText(/Mozilla/);
+    const headers = () => screen.getByPlaceholderText(/X-Provider/);
+    const body = () => screen.getByPlaceholderText(/temperature/);
+    const type = (field: HTMLElement, value: string) =>
+      fireEvent.change(field, { target: { value } });
+    const save = () =>
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    it.each(["direct", "proxy"] as const)(
+      "%s 卡都能填写并保存",
+      async (claudeDesktopMode) => {
+        const { onSubmit } = renderForm(card({ claudeDesktopMode }));
+
+        // 没填过时默认收起
+        expect(screen.queryByPlaceholderText(/temperature/)).toBeNull();
+        fireEvent.click(screen.getByRole("button", advancedToggle));
+        type(userAgent(), " agent/1.0 ");
+        type(headers(), '{"X-Test":"1"}');
+        type(body(), '{"temperature":1,"top_p":0.95}');
+        save();
+
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+        expect(onSubmit.mock.calls[0][0].meta).toMatchObject({
+          customUserAgent: "agent/1.0",
+          localProxyRequestOverrides: {
+            headers: { "x-test": "1" },
+            body: { temperature: 1, top_p: 0.95 },
+          },
+        });
+      },
+    );
+
+    it("编辑时回显已有的值，清空后不再保存", async () => {
+      const { onSubmit } = renderForm(
+        card({ claudeDesktopMode: "proxy", ...saved }),
+      );
+
+      expect(userAgent()).toHaveValue("agent/1.0");
+      expect(headers()).toHaveValue('{\n  "x-test": "1"\n}');
+      expect(body()).toHaveValue('{\n  "temperature": 1\n}');
+      for (const field of [userAgent(), headers(), body()]) type(field, "");
+      save();
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      const { meta } = onSubmit.mock.calls[0][0];
+      expect(meta.customUserAgent).toBeUndefined();
+      expect(meta.localProxyRequestOverrides).toBeUndefined();
+    });
+
+    it("格式错误时提示并且不保存", async () => {
+      const { onSubmit } = renderForm(
+        card({ claudeDesktopMode: "proxy", ...saved }),
+      );
+
+      type(body(), '{"stream":false}');
+      save();
+
+      await waitFor(() => expect(toastMocks.error).toHaveBeenCalledOnce());
+      expect(toastMocks.error.mock.calls[0][0]).toContain("stream");
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("获取模型时带上 User-Agent 和自定义请求头", async () => {
+      modelFetchMocks.fetchModelsForConfig.mockResolvedValue([]);
+      renderForm(card({ claudeDesktopMode: "proxy", ...saved }));
+
+      fireEvent.click(screen.getByRole("button", { name: /获取模型/ }));
+
+      await waitFor(() =>
+        expect(modelFetchMocks.fetchModelsForConfig).toHaveBeenCalledWith(
+          "https://api.example.com",
+          "sk-test",
+          undefined,
+          undefined,
+          "agent/1.0",
+          expect.objectContaining({ requestHeaders: { "x-test": "1" } }),
+        ),
+      );
+    });
+
+    it("Copilot 卡不显示入口，保存时原有的值不变", async () => {
+      const { onSubmit } = renderForm(
+        card(
+          { claudeDesktopMode: "proxy", ...saved },
+          "https://api.githubcopilot.com",
+        ),
+      );
+
+      expect(screen.queryByRole("button", advancedToggle)).toBeNull();
+      save();
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      expect(onSubmit.mock.calls[0][0].meta).toMatchObject(saved);
+    });
+
+    it("官方卡不显示入口", () => {
+      renderForm({
+        name: "Claude Desktop Official",
+        category: "official",
+        settingsConfig: { env: {} },
+      });
+
+      expect(screen.queryByRole("button", advancedToggle)).toBeNull();
+    });
+
+    it("换预设时清空已填的值", async () => {
+      const user = userEvent.setup();
+      const { onSubmit } = renderForm(undefined);
+
+      await user.click(screen.getByRole("button", advancedToggle));
+      type(userAgent(), "agent/1.0");
+      type(headers(), '{"X-Test":"1"}');
+      type(body(), '{"temperature":1}');
+      await user.click(screen.getByRole("button", { name: /PackyCode/ }));
+
+      for (const field of [userAgent(), headers(), body()]) {
+        expect(field).toHaveValue("");
+      }
+      await user.type(screen.getByLabelText("API Key"), "sk-test");
+      save();
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      const { meta } = onSubmit.mock.calls[0][0];
+      expect(meta.customUserAgent).toBeUndefined();
+      expect(meta.localProxyRequestOverrides).toBeUndefined();
+    });
   });
 });

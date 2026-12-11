@@ -41,6 +41,9 @@ fn candidate_paths(config_dir: &Path, base_dir: &Path) -> [PathBuf; 3] {
 }
 
 fn base_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Codebuddy) {
+        return dir;
+    }
     std::env::var("CODEBUDDY_CONFIG_DIR")
         .ok()
         .map(|value| value.trim().to_string())
@@ -482,5 +485,28 @@ mod tests {
             .into_readable_and_unreadable_ids();
         assert_eq!(unreadable, vec!["shared".to_string()]);
         assert!(readable["fresh"].apps.codebuddy);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn config_path_honors_settings_override_dir_for_base_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let override_dir = dir.path().join("override-codebuddy");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&override_dir).unwrap();
+        // Put a legacy .codebuddy.json in home; override_dir must not pick it up.
+        std::fs::write(home.join(".codebuddy.json"), "{}").unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", &home);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.codebuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(base_dir(), override_dir);
+        assert_eq!(config_path(), override_dir.join(".mcp.json"));
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

@@ -89,6 +89,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn provider_names_do_not_decide_the_login_mode() {
         let row = provider(byok_settings());
         assert!(!is_official(&row));
@@ -104,6 +105,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn model_only_cards_use_the_github_login() {
         let row = provider(json!({"env":{"COPILOT_MODEL":"claude-sonnet-4.6"}}));
         assert!(is_official(&row));
@@ -368,5 +370,39 @@ mod tests {
             );
             assert!(!should_import_default_config_on_startup(state, &AppType::Copilot).unwrap());
         });
+    }
+
+    #[test]
+    #[serial]
+    fn added_byok_card_passes_custom_copilot_home_on_terminal_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .remove("COPILOT_HOME")
+            .remove(copilot_config::PROVIDERS_CONFIG_ENV);
+        let custom_dir = dir.path().join("custom-copilot");
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.copilot_config_dir = Some(custom_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let card = Provider::with_id("relay".into(), "Relay".into(), byok_settings(), None);
+        ProviderService::add(&state, AppType::Copilot, card, false).unwrap();
+        ProviderService::add_to_live_config(&state, AppType::Copilot, "relay").unwrap();
+
+        assert!(custom_dir.join("providers.json").is_file());
+        assert!(!dir.path().join(".copilot/providers.json").exists());
+
+        let listed = ProviderService::list(&state, AppType::Copilot).unwrap();
+        let launch = terminal_launch(&listed["relay"]).unwrap();
+        assert_eq!(launch.model.as_deref(), Some("relay/gpt-5.4"));
+        assert!(launch.env.contains(&(
+            "COPILOT_HOME",
+            Some(custom_dir.to_string_lossy().into_owned())
+        )));
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }
