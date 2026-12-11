@@ -32,6 +32,7 @@ import { useUpdate } from "@/contexts/UpdateContext";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
+import { isFeatureEnabled, isViewAvailable } from "@/config/features";
 import {
   fmtInt,
   formatHitRatePercent,
@@ -229,7 +230,7 @@ function MainDirectory({
     todayRequests,
     todayHitRate,
     authNeedsAttention,
-  } = useSidebarStatus();
+  } = useSidebarStatus({ usage: isFeatureEnabled(settings, "usage") });
   const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   // 顺序跟应用页一致（已安装优先，再按拖动后的 appOrder）
   const apps = orderedApps.filter((app) => visibleApps[app]);
@@ -266,7 +267,7 @@ function MainDirectory({
       : undefined;
   const todayTrailing = todayValues.length > 1 ? todayValues : todayText;
 
-  const globals: {
+  const allGlobals: {
     page: GlobalPage;
     label: string;
     icon: IconComponent;
@@ -293,6 +294,10 @@ function MainDirectory({
       trailingLabel: todayText,
     },
   ];
+  // 关掉的功能（设置 → 通用）不出现在侧栏
+  const globals = allGlobals.filter((item) =>
+    isViewAvailable(settings, item.page),
+  );
 
   const isGlobalSelected = (page: GlobalPage) =>
     view === page || (page === "skills" && view === "skillsDiscovery");

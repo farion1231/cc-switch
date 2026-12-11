@@ -1134,63 +1134,10 @@ pub fn run() {
             }
 
             // 3. 导入 MCP 服务器配置（表空时触发）
-            if app_state.db.is_mcp_table_empty().unwrap_or(false) {
-                log::info!("MCP table empty, importing from live configurations...");
-
-                for (app, label) in [
-                    (crate::app_config::AppType::Claude, "Claude"),
-                    (crate::app_config::AppType::Codex, "Codex"),
-                    (crate::app_config::AppType::Gemini, "Gemini"),
-                    (crate::app_config::AppType::GrokBuild, "Grok Build"),
-                    (crate::app_config::AppType::OpenCode, "OpenCode"),
-                    (crate::app_config::AppType::Hermes, "Hermes"),
-                ] {
-                    if !crate::scope::app_enabled(&app) {
-                        continue;
-                    }
-                    match crate::services::mcp::McpService::import_from_app(&app_state, &app) {
-                        Ok(count) if count > 0 => {
-                            log::info!("✓ Imported {count} MCP server(s) from {label}");
-                        }
-                        Ok(_) => log::debug!("○ No {label} MCP servers found to import"),
-                        Err(e) => log::warn!("✗ Failed to import {label} MCP: {e}"),
-                    }
-                }
-            }
+            crate::services::mcp::McpService::import_when_empty(&app_state);
 
             // 4. 导入提示词文件（表空时触发）
-            if app_state.db.is_prompts_table_empty().unwrap_or(false) {
-                log::info!("Prompts table empty, importing from live configurations...");
-
-                for app in [
-                    crate::app_config::AppType::Claude,
-                    crate::app_config::AppType::Codex,
-                    crate::app_config::AppType::Gemini,
-                    crate::app_config::AppType::GrokBuild,
-                    crate::app_config::AppType::OpenCode,
-                    crate::app_config::AppType::OpenClaw,
-                    crate::app_config::AppType::Hermes,
-                    crate::app_config::AppType::Pi,
-                    crate::app_config::AppType::Mcode,
-                    crate::app_config::AppType::WorkBuddy,
-                    crate::app_config::AppType::Codebuddy,
-                    crate::app_config::AppType::StepCode,
-                ] {
-                    if !crate::scope::app_enabled(&app) {
-                        continue;
-                    }
-                    match crate::services::prompt::PromptService::import_from_file_on_first_launch(
-                        &app_state,
-                        app.clone(),
-                    ) {
-                        Ok(count) if count > 0 => {
-                            log::info!("✓ Imported {count} prompt(s) for {}", app.as_str());
-                        }
-                        Ok(_) => log::debug!("○ No prompt file found for {}", app.as_str()),
-                        Err(e) => log::warn!("✗ Failed to import prompt for {}: {e}", app.as_str()),
-                    }
-                }
-            }
+            crate::services::prompt::PromptService::import_when_empty(&app_state);
 
             // 迁移旧的 app_config_dir 配置到 Store
             if let Err(e) = app_store::migrate_app_config_dir_from_settings(app.handle()) {
@@ -1542,7 +1489,12 @@ pub fn run() {
                     async fn run_session_sync(db: std::sync::Arc<crate::database::Database>, backfill: bool) {
                         // 手动扫描模式下跳过定时扫描；backfill 轮（启动首轮）仍进入，
                         // 费用回填只修补数据库既有行（含代理记账行），不读会话文件
-                        if !backfill && !crate::settings::get_settings().session_auto_sync_enabled {
+                        // 用量统计功能关着时同理：不读会话文件，费用回填照做
+                        let scans = || {
+                            crate::settings::get_settings().session_auto_sync_enabled
+                                && crate::scope::Feature::Usage.enabled()
+                        };
+                        if !backfill && !scans() {
                             return;
                         }
                         let _guard = crate::services::session_usage::session_sync_mutex()
@@ -1554,7 +1506,7 @@ pub fn run() {
                                     log::warn!("Usage cost startup backfill failed: {error}");
                                 }
                             }
-                            let result = if crate::settings::get_settings().session_auto_sync_enabled {
+                            let result = if scans() {
                                 crate::services::session_usage::sync_all_unlocked(&db)
                             } else {
                                 crate::services::session_usage::SessionSyncResult::default()
@@ -1687,6 +1639,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::set_app_managed,
+            commands::set_feature_enabled,
             commands::has_codex_unify_history_backup,
             commands::codex_forces_multi_agent_v2,
             commands::get_codex_session_compression,

@@ -21,6 +21,7 @@ use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
 use crate::config::get_app_config_dir;
 use crate::database::Database;
 use crate::error::format_skill_error;
+use crate::scope::Feature;
 use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 
 mod backup;
@@ -1668,7 +1669,7 @@ impl SkillService {
     /// 启用：复制到应用目录
     /// 禁用：从应用目录删除
     pub fn toggle_app(db: &Arc<Database>, id: &str, app: &AppType, enabled: bool) -> Result<()> {
-        crate::scope::require_enabled(app)?;
+        Feature::Skills.require_for(app)?;
         let _state_guard = skill_state_write_guard();
         // 获取当前 skill
         let mut skill = db
@@ -1772,7 +1773,7 @@ impl SkillService {
 
         // 收集所有待扫描的目录及其来源标签
         let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
-        for app in crate::scope::enabled_apps() {
+        for app in Feature::Skills.apps() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
                 scan_sources.push((d, app.as_str().to_string()));
             }
@@ -1846,7 +1847,7 @@ impl SkillService {
 
         // 收集所有候选搜索目录
         let mut search_sources: Vec<(PathBuf, String)> = Vec::new();
-        for app in crate::scope::enabled_apps() {
+        for app in Feature::Skills.apps() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
                 search_sources.push((d, app.as_str().to_string()));
             }
@@ -1964,7 +1965,7 @@ impl SkillService {
             // 只存标志的话，界面显示已启用、应用却读不到，要等下次切换供应商才补上。
             // 已经在应用目录里的保持原样；投影失败就不记这个应用的启用，
             // 让库里的标志始终等于磁盘上的事实。
-            for app in crate::scope::enabled_apps() {
+            for app in Feature::Skills.apps() {
                 if matches!(
                     app,
                     AppType::Pi
@@ -2185,7 +2186,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
     }
 
     // 扫描各应用目录
-    for app in crate::scope::enabled_apps() {
+    for app in Feature::Skills.apps() {
         let app_dir = match SkillService::get_app_skills_dir(&app) {
             Ok(d) => d,
             Err(_) => continue,

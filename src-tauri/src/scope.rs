@@ -1,4 +1,4 @@
-//! CC Switch 管哪些应用。
+//! CC Switch 管哪些应用、开着哪些功能。
 //!
 //! 用户在应用页把一个应用停用后，它不只是从界面上消失：后端不再读写它的客户端文件
 //! （供应商、MCP、Skills、提示词、会话用量导入、托盘都跳过它）。库里的数据原样留着，
@@ -10,6 +10,12 @@
 //! 约定：生产代码里遍历应用一律用 [`enabled_apps`]。确实要遍历全部应用的地方（定义清单、
 //! 只读数据库、路径安全检查），在 `AppType::all()` / `AppType::ALL` 的同一行或上一行写一条
 //! `// 不看启用：<原因>`，否则本模块的测试 `app_loops_go_through_enabled_apps` 会拦下。
+//!
+//! 功能（[`Feature`]）是另一个维度：MCP、Skills、提示词、插件、会话、用量统计可以整项关掉，
+//! 存在 `settings.json` 的 `disabledFeatures`（黑名单，没有＝全部开着）。关掉的功能入口从界面
+//! 消失，后端不为它读写任何应用的文件，库里的数据原样留着。属于某项功能的门控一律用
+//! [`Feature::enabled_for`] / [`Feature::apps`] / [`Feature::require_for`]：功能关着时它们把每个
+//! 应用都当成停用的，于是「应用停用」已有的行为（标志照记、文件不动）原样适用。
 
 use crate::app_config::AppType;
 use crate::error::AppError;
@@ -20,6 +26,108 @@ thread_local! {
     /// 改全局设置会让别的测试里的同步被跳过。
     static TEST_ENABLED: std::cell::RefCell<Option<Vec<AppType>>> =
         const { std::cell::RefCell::new(None) };
+    /// 同上，按线程指定关掉的功能。
+    static TEST_DISABLED_FEATURES: std::cell::RefCell<Option<Vec<Feature>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 可以整项关掉的功能。`as_str` 是 `settings.json` 里 `disabledFeatures` 的值，也是前端的
+/// `FeatureId`（`src/config/features.ts`），两边的清单经 `tests/config/backendConstants.json` 比对。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    Mcp,
+    Skills,
+    Prompts,
+    /// 只有界面：插件由各应用自己的命令行管，后端没有后台任务要停。
+    Plugins,
+    /// 会话列表和正文索引。
+    Sessions,
+    /// 用量统计页和会话日志里的用量导入。路由的请求记账不受影响，重新打开时数据不断档。
+    Usage,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 6] = [
+        Feature::Mcp,
+        Feature::Skills,
+        Feature::Prompts,
+        Feature::Plugins,
+        Feature::Sessions,
+        Feature::Usage,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Feature::Mcp => "mcp",
+            Feature::Skills => "skills",
+            Feature::Prompts => "prompts",
+            Feature::Plugins => "plugins",
+            Feature::Sessions => "sessions",
+            Feature::Usage => "usage",
+        }
+    }
+
+    /// 报错里用的名字：(中文, 英文)，和侧栏上的叫法一致。
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Feature::Mcp => ("MCP", "MCP"),
+            Feature::Skills => ("Skills", "Skills"),
+            Feature::Prompts => ("提示词", "Prompts"),
+            Feature::Plugins => ("插件", "Plugins"),
+            Feature::Sessions => ("会话", "Sessions"),
+            Feature::Usage => ("用量统计", "Usage"),
+        }
+    }
+
+    /// 这项功能是否开着。
+    pub fn enabled(self) -> bool {
+        #[cfg(test)]
+        if let Some(disabled) = TEST_DISABLED_FEATURES.with(|cell| cell.borrow().clone()) {
+            return !disabled.contains(&self);
+        }
+        !crate::settings::feature_disabled(self)
+    }
+
+    /// 这项功能要不要管这个应用：功能开着，应用也启用着。
+    pub fn enabled_for(self, app: &AppType) -> bool {
+        self.enabled() && app_enabled(app)
+    }
+
+    /// 这项功能要管的应用；功能关着时一个都没有。
+    pub fn apps(self) -> impl Iterator<Item = AppType> {
+        let enabled = self.enabled();
+        enabled_apps().filter(move |_| enabled)
+    }
+
+    /// 功能关着就拒绝。
+    pub fn require(self) -> Result<(), AppError> {
+        if self.enabled() {
+            return Ok(());
+        }
+        let (zh, en) = self.names();
+        Err(AppError::localized(
+            "features.not_enabled",
+            format!("「{zh}」功能已关闭，请先在「设置 → 通用」里打开"),
+            format!("{en} is turned off. Turn it on in Settings → General first"),
+        ))
+    }
+
+    /// 要为这项功能写某个应用的文件之前调用：功能关着或应用停用着都拒绝。
+    pub fn require_for(self, app: &AppType) -> Result<(), AppError> {
+        self.require()?;
+        require_enabled(app)
+    }
+}
+
+impl std::str::FromStr for Feature {
+    type Err = AppError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Feature::ALL
+            .into_iter()
+            .find(|feature| feature.as_str() == value)
+            .ok_or_else(|| AppError::InvalidInput(format!("unknown feature: {value}")))
+    }
 }
 
 /// 这个应用是否启用（归 CC Switch 管）。
@@ -71,6 +179,26 @@ pub fn require_enabled(app: &AppType) -> Result<(), AppError> {
 pub(crate) fn enable_only_for_test(apps: &[AppType]) -> TestScope {
     let previous = TEST_ENABLED.with(|cell| cell.replace(Some(apps.to_vec())));
     TestScope { previous }
+}
+
+/// 测试用：在当前线程上关掉这些功能，守卫析构时恢复。
+#[cfg(test)]
+pub(crate) fn disable_features_for_test(features: &[Feature]) -> TestFeatures {
+    let previous = TEST_DISABLED_FEATURES.with(|cell| cell.replace(Some(features.to_vec())));
+    TestFeatures { previous }
+}
+
+#[cfg(test)]
+pub(crate) struct TestFeatures {
+    previous: Option<Vec<Feature>>,
+}
+
+#[cfg(test)]
+impl Drop for TestFeatures {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        TEST_DISABLED_FEATURES.with(|cell| *cell.borrow_mut() = previous);
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +268,106 @@ mod tests {
         assert!(
             crate::services::PromptService::enable_prompt(&state, AppType::Codex, "any").is_err()
         );
+    }
+
+    #[test]
+    fn feature_ids_are_unique_and_round_trip() {
+        let ids: Vec<&str> = Feature::ALL.into_iter().map(Feature::as_str).collect();
+        // 前端 `src/config/features.ts` 的 FEATURE_IDS 经 tests/config/backendConstants.json 和这份清单比对
+        assert_eq!(
+            ids.iter().collect::<std::collections::HashSet<_>>().len(),
+            ids.len()
+        );
+        for feature in Feature::ALL {
+            assert_eq!(feature.as_str().parse::<Feature>().unwrap(), feature);
+        }
+        assert!("routing".parse::<Feature>().is_err());
+    }
+
+    #[test]
+    fn a_disabled_feature_treats_every_app_as_disabled() {
+        assert!(Feature::Mcp.enabled());
+        assert!(Feature::Mcp.apps().count() > 0);
+        {
+            let _features = disable_features_for_test(&[Feature::Mcp]);
+            assert!(!Feature::Mcp.enabled());
+            assert!(!Feature::Mcp.enabled_for(&AppType::Claude));
+            assert_eq!(Feature::Mcp.apps().count(), 0);
+            let error = Feature::Mcp.require_for(&AppType::Claude).unwrap_err();
+            assert!(
+                matches!(&error, AppError::Localized { key, .. } if *key == "features.not_enabled"),
+                "{error}"
+            );
+            // 别的功能不受影响，应用本身也还启用着
+            assert!(Feature::Skills.enabled_for(&AppType::Claude));
+            assert!(app_enabled(&AppType::Claude));
+        }
+        assert!(Feature::Mcp.enabled());
+
+        // 功能开着，应用停用：按应用拒绝
+        let _scope = enable_only_for_test(&[AppType::Claude]);
+        assert!(!Feature::Skills.enabled_for(&AppType::Codex));
+        let error = Feature::Skills.require_for(&AppType::Codex).unwrap_err();
+        assert!(
+            matches!(&error, AppError::Localized { key, .. } if *key == "apps.not_enabled"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_disabled_feature_refuses_writes_and_skips_background_work() {
+        use crate::store::AppState;
+        use std::sync::Arc;
+
+        let state = AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
+        let _features = disable_features_for_test(&[Feature::Skills, Feature::Prompts]);
+
+        let refused = |error: String| {
+            assert!(error.contains("is turned off"), "{error}");
+        };
+        refused(
+            crate::services::PromptService::enable_prompt(&state, AppType::Claude, "any")
+                .unwrap_err()
+                .to_string(),
+        );
+        refused(
+            crate::services::SkillService::toggle_app(&state.db, "any", &AppType::Claude, true)
+                .unwrap_err()
+                .to_string(),
+        );
+        // 尽力而为的重投影不报错，直接跳过；「立即重新同步」没有可同步的应用。
+        crate::services::SkillService::sync_to_app(&state.db, &AppType::Claude).unwrap();
+        crate::services::PromptService::sync_to_live(&state, AppType::Claude).unwrap();
+        assert!(crate::services::SkillService::resync_all_apps(&state.db).is_empty());
+        crate::services::PromptService::import_when_empty(&state);
+        assert!(state.db.is_prompts_table_empty().unwrap());
+    }
+
+    /// 属于某项功能的服务里，应用门控必须带上功能（`Feature::X.enabled_for` 等）：裸的
+    /// `scope::app_enabled` 在功能关着时照常放行，会继续读写应用的文件。
+    #[test]
+    fn feature_services_gate_through_their_feature() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for file in [
+            "services/mcp.rs",
+            "services/skill.rs",
+            "services/skill/sync.rs",
+            "services/prompt.rs",
+            "services/session_usage.rs",
+            "session_manager/mod.rs",
+        ] {
+            let text = fs::read_to_string(root.join(file)).unwrap();
+            for bare in [
+                "scope::app_enabled(",
+                "scope::enabled_apps()",
+                "scope::require_enabled(",
+            ] {
+                assert!(
+                    !text.contains(bare),
+                    "{file} 用了 {bare}，请改用所属功能的 Feature::X.enabled_for / apps / require_for"
+                );
+            }
+        }
     }
 
     /// 定义应用清单的文件本身不查。

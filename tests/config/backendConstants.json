@@ -621,5 +621,13 @@
         "dsh"
       ]
     }
+  ],
+  "features": [
+    "mcp",
+    "skills",
+    "prompts",
+    "plugins",
+    "sessions",
+    "usage"
   ]
 }

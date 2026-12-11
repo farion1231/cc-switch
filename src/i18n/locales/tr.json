@@ -1195,6 +1195,20 @@
         "invalidResponse": "Hizmet geçersiz veri döndürdü",
         "unavailable": "Hizmet veri sağlayamadı"
       }
+    },
+    "features": {
+      "title": "Özellikler",
+      "help": "Kullanmadığınız özellikleri kapatabilirsiniz: girişi kenar çubuğundan kaybolur ve CC Switch bu özellik için hiçbir uygulamanın dosyalarını okumaz veya yazmaz. Verileriniz korunur ve istediğiniz zaman yeniden açabilirsiniz.",
+      "turnedOn": "{{name}} açıldı",
+      "turnedOff": "{{name}} kapatıldı",
+      "offDesc": {
+        "mcp": "Uygulamalarınıza daha önce yazılmış MCP sunucuları olduğu gibi kalır. Yeniden açtığınızda seçimlerinize göre tekrar yazılır.",
+        "skills": "Uygulamalarınıza daha önce yüklenmiş Skills olduğu gibi kalır. Yeniden açtığınızda tekrar eşitlenir.",
+        "prompts": "CC Switch uygulamalarınızın istem dosyalarını artık okumaz ve yazmaz. İçerikleri olduğu gibi kalır.",
+        "plugins": "Yalnızca giriş gizlenir. Uygulamalarınızda yüklü eklentiler etkilenmez.",
+        "sessions": "CC Switch uygulamalarınızın oturum kayıtlarını artık okumaz. Oturum dosyaları etkilenmez.",
+        "usage": "CC Switch artık oturum günlüklerinden kullanım içe aktarmaz. Yönlendirme üzerinden geçen istekler kaydedilmeye devam eder."
+      }
     }
   },
   "apps": {

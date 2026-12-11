@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -24,6 +25,8 @@ import {
 import { ModalDragStrip } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isFeatureEnabled, type FeatureId } from "@/config/features";
+import type { Settings as AppSettings } from "@/types";
 
 /**
  * 界面上给教程指路的锚点：元素上写 `data-tour="<id>"`，教程按 id 找到它、把它圈出来。
@@ -87,6 +90,8 @@ interface TourStep {
   targets: TourTarget[];
   /** 一组都找不到时的提示条（比如当前应用没有模式切换） */
   missingCalloutKey?: string;
+  /** 这一步讲的功能；全都被关掉（设置 → 通用）时跳过这一步 */
+  features?: FeatureId[];
 }
 
 const MODE_GUIDE_ITEMS: ModeGuideItem[] = [
@@ -168,6 +173,7 @@ export const TOUR_STEPS: TourStep[] = [
     icon: Server,
     titleKey: "tutorial.shared.title",
     bodyKeys: ["tutorial.shared.body"],
+    features: ["mcp", "skills", "plugins", "prompts", "sessions"],
     targets: [
       {
         groups: [
@@ -197,6 +203,7 @@ export const TOUR_STEPS: TourStep[] = [
     page: "usage",
     titleKey: "tutorial.usage.title",
     bodyKeys: ["tutorial.usage.body"],
+    features: ["usage"],
     calloutKey: "tutorial.usage.callout",
     targets: [{ groups: [["usage-filters"], ["usage-actions"]] }],
   },
@@ -605,6 +612,8 @@ interface OnboardingTourProps {
   onClose: () => void;
   /** 切到应用 / 用量 / 授权中心步骤时联动切换页面，离开或关闭时回到供应商页 */
   onNavigatePage?: (page: TourPage) => void;
+  /** 关掉的功能不讲：对应的步骤跳过 */
+  disabledFeatures?: AppSettings["disabledFeatures"];
 }
 
 /**
@@ -616,6 +625,7 @@ export function OnboardingTour({
   open,
   onClose,
   onNavigatePage,
+  disabledFeatures,
 }: OnboardingTourProps) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -638,7 +648,19 @@ export function OnboardingTour({
     setTarget(NO_TARGET);
   }, [open]);
 
-  const step = TOUR_STEPS[index];
+  const steps = useMemo(
+    () =>
+      TOUR_STEPS.filter(
+        (candidate) =>
+          !candidate.features ||
+          candidate.features.some((feature) =>
+            isFeatureEnabled({ disabledFeatures }, feature),
+          ),
+      ),
+    [disabledFeatures],
+  );
+  // 教程开着时功能开关变了、步骤变少：停在最后一步，不越界
+  const step = steps[Math.min(index, steps.length - 1)];
   const matchedTarget = target.match >= 0 ? step.targets[target.match] : null;
   const bodyKeys = matchedTarget?.bodyKeys ?? step.bodyKeys;
   const calloutKey = matchedTarget
@@ -647,7 +669,7 @@ export function OnboardingTour({
       : matchedTarget.calloutKey
     : (step.missingCalloutKey ?? step.calloutKey);
   const isFirst = index === 0;
-  const isLast = index === TOUR_STEPS.length - 1;
+  const isLast = index === steps.length - 1;
   const Icon = step.icon;
 
   // 走到「应用 / 用量统计 / 授权中心」步骤时自动切换页面；离开或关掉教程时回到供应商页
@@ -906,8 +928,8 @@ export function OnboardingTour({
           <span className="shrink-0 text-caption font-medium tabular-nums text-fg-3">
             {t("tutorial.stepCounter", {
               current: index + 1,
-              total: TOUR_STEPS.length,
-              defaultValue: `${index + 1} / ${TOUR_STEPS.length}`,
+              total: steps.length,
+              defaultValue: `${index + 1} / ${steps.length}`,
             })}
           </span>
           {!isLast && (
@@ -976,17 +998,17 @@ export function OnboardingTour({
             role="group"
             aria-label={t("tutorial.progress", {
               current: index + 1,
-              total: TOUR_STEPS.length,
+              total: steps.length,
             })}
           >
-            {TOUR_STEPS.map((s, i) => (
+            {steps.map((s, i) => (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => setIndex(i)}
                 aria-label={t("tutorial.progress", {
                   current: i + 1,
-                  total: TOUR_STEPS.length,
+                  total: steps.length,
                 })}
                 aria-current={i === index ? "step" : undefined}
                 className="flex items-center justify-center px-0.5 py-1.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm"

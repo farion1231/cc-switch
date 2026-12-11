@@ -146,6 +146,7 @@ import {
   resolveFeatureApp,
   resolveVisibleApps,
 } from "@/config/appConfig";
+import { isFeatureEnabled, isViewAvailable } from "@/config/features";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
@@ -398,6 +399,13 @@ function App() {
       setCurrentView("providers");
     }
   }, [activeApp, currentView]);
+
+  // 当前页面的功能被关掉了（设置 → 通用的功能开关）：回到供应商页
+  useEffect(() => {
+    if (!isViewAvailable(settingsData, currentView)) {
+      setCurrentView("providers");
+    }
+  }, [settingsData, currentView]);
 
   // 正在编辑的供应商不放 App 的 state：开关编辑页时不让整个 App 和列表重渲染
   const editProviderStore = useCreateEditProviderStore();
@@ -1040,7 +1048,9 @@ function App() {
   };
 
   const exitSettings = () => {
-    setCurrentView(settingsReturnViewRef.current);
+    // 进设置前所在的页面，可能刚在设置里被关掉
+    const back = settingsReturnViewRef.current;
+    setCurrentView(isViewAvailable(settingsData, back) ? back : "providers");
   };
 
   const selectApp = (app: AppId) => {
@@ -1060,6 +1070,7 @@ function App() {
     if (managementBusyRef.current) return;
     // 再点当前页不会离开：不弹确认，也不能清掉编辑页的未保存登记
     if (currentViewRef.current === page) return;
+    if (!isViewAvailable(settingsData, page)) return;
     if (confirmLeave(() => openPage(page))) return;
     closeProviderPanels();
     if (page === "prompts" && currentViewRef.current !== "prompts") {
@@ -1532,15 +1543,17 @@ function App() {
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[180px]">
-        <DropdownMenuItem
-          onSelect={() => {
-            setSessionsAppFilter(sessionsApp);
-            openPage("sessions");
-          }}
-        >
-          {t("appPage.viewSessions")}
-        </DropdownMenuItem>
-        {activeUsageApp && (
+        {isFeatureEnabled(settingsData, "sessions") && (
+          <DropdownMenuItem
+            onSelect={() => {
+              setSessionsAppFilter(sessionsApp);
+              openPage("sessions");
+            }}
+          >
+            {t("appPage.viewSessions")}
+          </DropdownMenuItem>
+        )}
+        {activeUsageApp && isFeatureEnabled(settingsData, "usage") && (
           <DropdownMenuItem
             onSelect={() => {
               setUsageAppFilter(activeUsageApp);
@@ -1870,6 +1883,8 @@ function App() {
   // ─── 全局页 ─────────────────────────────────────────────────────────────
 
   const renderGlobalPage = () => {
+    // 功能关着：上面的 effect 马上会切回供应商页，这一帧不挂载它的页面（不发它的请求）
+    if (!isViewAvailable(settingsData, currentView)) return null;
     switch (currentView) {
       case "usage":
         return (

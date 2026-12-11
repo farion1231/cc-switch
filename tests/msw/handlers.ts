@@ -1,6 +1,11 @@
 import { http, HttpResponse } from "msw";
 import type { AppId } from "@/lib/api/types";
 import { APP_IDS } from "@/config/appSpecs";
+import {
+  disabledFeaturesAfter,
+  isFeatureEnabled,
+  type FeatureId,
+} from "@/config/features";
 import type { Provider, Settings } from "@/types";
 import {
   addProvider,
@@ -326,8 +331,25 @@ export const handlers = [
 
   http.post(`${TAURI_ENDPOINT}/save_settings`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Settings }>(request);
-    // 和后端一样：启用名单只能经 set_app_managed 改，整份保存带来的值不算
-    setSettings({ ...settings, managedApps: getSettings().managedApps });
+    // 和后端一样：启用名单、功能开关只能经各自的命令改，整份保存带来的值不算
+    setSettings({
+      ...settings,
+      managedApps: getSettings().managedApps,
+      disabledFeatures: getSettings().disabledFeatures,
+    });
+    return success(true);
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/set_feature_enabled`, async ({ request }) => {
+    const { feature, enabled } = await withJson<{
+      feature: FeatureId;
+      enabled: boolean;
+    }>(request);
+    const current = getSettings();
+    if (isFeatureEnabled(current, feature) === enabled) return success(false);
+    setSettings({
+      disabledFeatures: disabledFeaturesAfter(current, feature, enabled),
+    });
     return success(true);
   }),
 

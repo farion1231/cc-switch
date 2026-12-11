@@ -145,7 +145,7 @@ type SyncStep = (&'static str, SyncStepFn);
 /// 调用方必须持有 [`session_sync_mutex`]。此函数是同步内核，供后台任务、
 /// 手动同步和 Codex 重建共享，避免 tokio Mutex 重入。
 pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
-    // 每一步读一个应用的会话日志；停用的应用不读。
+    // 每一步读一个应用的会话日志；停用的应用不读，用量统计功能关着时一步都不跑。
     let steps: [(AppType, &'static str, SyncStepFn); 18] = [
         (AppType::Claude, "Claude", sync_claude_session_logs),
         (
@@ -234,7 +234,7 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
     ];
     let steps: Vec<SyncStep> = steps
         .into_iter()
-        .filter(|(app, _, _)| crate::scope::app_enabled(app))
+        .filter(|(app, _, _)| crate::scope::Feature::Usage.enabled_for(app))
         .map(|(_, name, sync)| (name, sync))
         .collect();
     let result = run_sync_steps(db, &steps);

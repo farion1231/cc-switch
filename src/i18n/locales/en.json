@@ -1195,6 +1195,20 @@
         "invalidResponse": "Service returned invalid data",
         "unavailable": "Service could not provide data"
       }
+    },
+    "features": {
+      "title": "Features",
+      "help": "Turn off the features you don't use: the entry disappears from the sidebar, and CC Switch stops reading or writing any app's files for it. Your data is kept, and you can turn it back on at any time.",
+      "turnedOn": "{{name}} turned on",
+      "turnedOff": "{{name}} turned off",
+      "offDesc": {
+        "mcp": "MCP servers already written to your apps stay as they are. Turning it back on writes them again from your selections.",
+        "skills": "Skills already installed in your apps stay as they are. Turning it back on syncs them again.",
+        "prompts": "CC Switch no longer reads or writes your apps' prompt files. Their content stays as it is.",
+        "plugins": "This only hides the entry. Plugins installed in your apps are not affected.",
+        "sessions": "CC Switch no longer reads your apps' session records. The session files are not affected.",
+        "usage": "CC Switch no longer imports usage from session logs. Requests that go through routing are still recorded."
+      }
     }
   },
   "apps": {
