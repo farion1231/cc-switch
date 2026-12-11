@@ -626,6 +626,27 @@ describe("SessionManagerPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers CodeArts Agent when a native session is discovered", async () => {
+    setSessionFixtures(
+      [
+        {
+          providerId: "codearts",
+          sessionId: "ses_ide",
+          sourcePath: "sqlite:/project/vscode-data/opencode.db:ses_ide",
+          title: "CodeArts IDE session",
+        },
+      ],
+      {},
+    );
+    renderPage("codex");
+    await openAppMenu();
+    const item = await screen.findByRole("menuitemradio", {
+      name: /CodeArts Agent/,
+    });
+    await userEvent.click(item);
+    expect(await screen.findByText("CodeArts IDE session")).toBeInTheDocument();
+  });
+
   it("only offers apps that are shown in the sidebar", async () => {
     setSettings({
       visibleApps: {

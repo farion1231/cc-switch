@@ -1685,6 +1685,7 @@
     "selectSessionLabel": "Select {{title}}",
     "agyDeleteHint": "Delete this session in Antigravity to also remove its runtime state",
     "mcodeDeleteHint": "Delete it in MiniMax Code",
+    "codeartsDeleteHint": "Delete this session in CodeArtsAgent so its native session database stays consistent",
     "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
     "groupMeta": "{{count}} sessions · {{time}}",

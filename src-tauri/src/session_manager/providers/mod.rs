@@ -1,6 +1,7 @@
 pub mod agy;
 mod blocks;
 pub mod claude;
+pub mod codearts;
 pub mod codex;
 mod codex_items;
 pub mod copilot;
