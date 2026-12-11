@@ -46,7 +46,7 @@ use crate::services::{
         SessionSyncResult, SyncCursor,
     },
     sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
-    usage_stats::find_model_pricing,
+    usage_stats::{find_model_pricing, has_matching_proxy_usage_log, DedupKey},
 };
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -270,6 +270,23 @@ fn sync_file(
             result.skipped += 1;
             continue;
         }
+        let created_at = request.created_at_ms / 1000;
+        if !request.via_account {
+            let dedup_key = DedupKey {
+                app_type: DSH_APP_TYPE,
+                data_source: DSH_DATA_SOURCE,
+                model: &request.model,
+                input_tokens: request.usage.input_tokens,
+                output_tokens: request.usage.output_tokens,
+                cache_read_tokens: request.usage.cache_read_tokens,
+                cache_creation_tokens: request.usage.cache_creation_tokens,
+                created_at,
+            };
+            if has_matching_proxy_usage_log(&tx, &dedup_key)? {
+                result.skipped += 1;
+                continue;
+            }
+        }
         // DSH 的模型 id 可能带 `<路由>:<模型>` 前缀（如 `global:deepseek-v4.1-flash`）。
         // 计价按去掉前缀的模型名，并把真正用于计价的 id 记在 pricing_model 上，
         // 面板的模型分组也按它收敛，避免同一个模型被拆成两行。
@@ -316,7 +333,7 @@ fn sync_file(
                 } else {
                     DSH_PROVIDER_TYPE
                 },
-                request.created_at_ms / 1000,
+                created_at,
                 DSH_DATA_SOURCE,
                 INPUT_TOKEN_SEMANTICS_FRESH,
             ],
@@ -1719,5 +1736,102 @@ mod tests {
             Some(value) => std::env::set_var("DSH_HOME", value),
             None => std::env::remove_var("DSH_HOME"),
         }
+    }
+
+    #[test]
+    fn dsh_usage_skips_requests_already_logged_by_local_proxy_and_keeps_direct() {
+        let db = Database::memory().unwrap();
+        // Seed a Codex proxy row with cache-inclusive input (232_992 = 544 fresh + 232_448 cache_read)
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source, input_token_semantics
+                ) VALUES ('codex-proxy-1', 'openai-official', 'codex', 'gpt-6.2-sol', 'gpt-6.2-sol',
+                          232992, 63, 232448, 0, '0.0249628', 1200, 200, 1700000003, 'proxy', 0)",
+                [],
+            )
+            .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("--proj--")
+            .join("session-test")
+            .join("session.v4.jsonl");
+
+        let mut proxied = assistant_message(
+            1,
+            1,
+            "m-proxied",
+            1_700_000_003_000,
+            "gpt-6.2-sol",
+            544,
+            63,
+            232_448,
+            1_700_000_000_200,
+        );
+        proxied["data"]["message"]["source"]["provider"] = json!("openai-codex-local");
+
+        let mut direct = assistant_message(
+            1,
+            2,
+            "m-direct",
+            1_700_000_010_000,
+            "gpt-6.2-sol",
+            999,
+            63,
+            232_448,
+            1_700_000_008_200,
+        );
+        direct["data"]["message"]["source"]["provider"] = json!("gateway");
+
+        // OAuth DeepSeek account request (via_account = true) is never routed through local proxy
+        let oauth = assistant_message(
+            1,
+            3,
+            "m-oauth",
+            1_700_000_003_000,
+            "gpt-6.2-sol",
+            544,
+            63,
+            232_448,
+            1_700_000_000_200,
+        );
+
+        write_lines(&path, &[header(), proxied, direct, oauth]);
+
+        let result = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(result.imported, 2);
+        assert_eq!(result.skipped, 1);
+
+        let ids: Vec<String> = {
+            let conn = db.conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT request_id FROM proxy_request_logs ORDER BY request_id")
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(ids, vec!["codex-proxy-1", "dsh:m-direct", "dsh:m-oauth"]);
+
+        // Durable ledger prevents re-importing the skipped proxied message even after proxy log pruning.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "DELETE FROM proxy_request_logs WHERE request_id = 'codex-proxy-1'",
+                [],
+            )
+            .unwrap();
+            conn.execute("DELETE FROM session_log_sync", []).unwrap();
+        }
+        let replayed = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(replayed.imported, 0);
+        assert_eq!(replayed.skipped, 3);
     }
 }

@@ -5446,3 +5446,278 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
     );
     Ok(())
 }
+
+#[test]
+fn test_effective_filter_dedups_dsh_session_against_cross_app_proxy_rows() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    // 1) Codex proxy (legacy cache-inclusive input: 232_992 = 544 fresh + 232_448 cache_read)
+    //    paired with DSH session row (fresh input: 544). Exact reproduction of #10448.
+    insert_usage_log(
+        &conn,
+        "codex-proxy-legacy",
+        "codex",
+        "openai-official",
+        "gpt-6.2-sol",
+        "proxy",
+        10_000,
+        232_992,
+        63,
+        232_448,
+        0,
+        200,
+        "0.0249628",
+    )?;
+    insert_usage_log(
+        &conn,
+        "dsh-dup-codex-legacy",
+        "dsh",
+        "_dsh_session",
+        "gpt-6.2-sol",
+        "dsh_session",
+        10_000,
+        544,
+        63,
+        232_448,
+        0,
+        200,
+        "0.0249628",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET input_token_semantics = ?1 WHERE request_id = 'dsh-dup-codex-legacy'",
+        params![INPUT_TOKEN_SEMANTICS_FRESH],
+    )?;
+
+    // 2) Codex proxy (TOTAL semantics: input_tokens = fresh + cache_read + cache_creation)
+    insert_usage_log(
+        &conn,
+        "codex-proxy-total",
+        "codex",
+        "openai-official",
+        "gpt-6.2-sol",
+        "proxy",
+        20_000,
+        1_500,
+        80,
+        1_000,
+        200,
+        200,
+        "0.01",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET input_token_semantics = ?1 WHERE request_id = 'codex-proxy-total'",
+        params![INPUT_TOKEN_SEMANTICS_TOTAL],
+    )?;
+    insert_usage_log(
+        &conn,
+        "dsh-dup-codex-total",
+        "dsh",
+        "_dsh_session",
+        "gpt-6.2-sol",
+        "dsh_session",
+        20_005,
+        300,
+        80,
+        1_000,
+        200,
+        200,
+        "0.01",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET input_token_semantics = ?1 WHERE request_id = 'dsh-dup-codex-total'",
+        params![INPUT_TOKEN_SEMANTICS_FRESH],
+    )?;
+
+    // 3) Claude proxy (fresh input + request_model alias) paired with DSH session row
+    insert_usage_log(
+        &conn,
+        "claude-proxy-alias",
+        "claude",
+        "anthropic-official",
+        "claude-sonnet-4-6-20260501",
+        "proxy",
+        30_000,
+        120,
+        40,
+        500,
+        30,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = 'claude-sonnet-alias', input_token_semantics = ?1 WHERE request_id = 'claude-proxy-alias'",
+        params![INPUT_TOKEN_SEMANTICS_FRESH],
+    )?;
+    insert_usage_log(
+        &conn,
+        "dsh-dup-claude-alias",
+        "dsh",
+        "_dsh_session",
+        "claude-sonnet-alias",
+        "dsh_session",
+        30_002,
+        120,
+        40,
+        500,
+        30,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET input_token_semantics = ?1 WHERE request_id = 'dsh-dup-claude-alias'",
+        params![INPUT_TOKEN_SEMANTICS_FRESH],
+    )?;
+
+    // 4) Standalone direct DSH request (no matching proxy row) and standalone Codex proxy row
+    insert_usage_log(
+        &conn,
+        "dsh-direct-keep",
+        "dsh",
+        "_dsh_session",
+        "gpt-6.2-sol",
+        "dsh_session",
+        10_000,
+        545, // differs by 1 input token
+        63,
+        232_448,
+        0,
+        200,
+        "0.025",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET input_token_semantics = ?1 WHERE request_id = 'dsh-direct-keep'",
+        params![INPUT_TOKEN_SEMANTICS_FRESH],
+    )?;
+    insert_usage_log(
+        &conn,
+        "codex-proxy-standalone",
+        "codex",
+        "openai-official",
+        "gpt-6.2-sol",
+        "proxy",
+        40_000,
+        1_000,
+        50,
+        0,
+        0,
+        200,
+        "0.005",
+    )?;
+
+    let query_ids = |filter: &str| -> Result<Vec<String>, AppError> {
+        let sql = format!(
+            "SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+
+    let expected = vec![
+        "claude-proxy-alias".to_string(),
+        "codex-proxy-legacy".to_string(),
+        "codex-proxy-standalone".to_string(),
+        "codex-proxy-total".to_string(),
+        "dsh-direct-keep".to_string(),
+    ];
+
+    let base_filter = effective_usage_log_filter("l");
+    assert_eq!(query_ids(&base_filter)?, expected);
+
+    // proxy_count (4) <= session_count (0) + dsh_count (4) -> takes NOT IN fast path
+    let range_filter = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
+    assert!(
+        range_filter.contains("NOT IN"),
+        "expected NOT IN fast path, got: {range_filter}"
+    );
+    assert_eq!(query_ids(&range_filter)?, expected);
+
+    Ok(())
+}
+
+#[test]
+fn test_has_matching_proxy_usage_log_matches_dsh_session_with_normalized_input(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    insert_usage_log(
+        &conn,
+        "codex-proxy-1",
+        "codex",
+        "openai-official",
+        "gpt-6.2-sol",
+        "proxy",
+        10_000,
+        232_992,
+        63,
+        232_448,
+        0,
+        200,
+        "0.0249628",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = 'gpt-6.2-alias' WHERE request_id = 'codex-proxy-1'",
+        [],
+    )?;
+    // Non-2xx proxy row should never match
+    insert_usage_log(
+        &conn,
+        "codex-proxy-500",
+        "codex",
+        "openai-official",
+        "gpt-6.2-err",
+        "proxy",
+        10_000,
+        1_000,
+        10,
+        500,
+        0,
+        500,
+        "0",
+    )?;
+
+    let key = DedupKey {
+        app_type: "dsh",
+        data_source: "dsh_session",
+        model: "gpt-6.2-sol",
+        input_tokens: 544,
+        output_tokens: 63,
+        cache_read_tokens: 232_448,
+        cache_creation_tokens: 0,
+        created_at: 10_000,
+    };
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+
+    let alias_key = DedupKey {
+        model: "gpt-6.2-alias",
+        ..key
+    };
+    assert!(has_matching_proxy_usage_log(&conn, &alias_key)?);
+
+    let outside_window = DedupKey {
+        created_at: 10_000 + SESSION_PROXY_DEDUP_WINDOW_SECONDS + 1,
+        ..key
+    };
+    assert!(!has_matching_proxy_usage_log(&conn, &outside_window)?);
+
+    let different_input = DedupKey {
+        input_tokens: 545,
+        ..key
+    };
+    assert!(!has_matching_proxy_usage_log(&conn, &different_input)?);
+
+    let error_status_key = DedupKey {
+        model: "gpt-6.2-err",
+        input_tokens: 500,
+        output_tokens: 10,
+        cache_read_tokens: 500,
+        ..key
+    };
+    assert!(!has_matching_proxy_usage_log(&conn, &error_status_key)?);
+
+    Ok(())
+}
