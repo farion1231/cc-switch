@@ -6,7 +6,12 @@ use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::services::sql_helpers::{fresh_input_sql, INPUT_TOKEN_SEMANTICS_FRESH};
 use crate::services::usage_stats::effective_usage_log_filter;
-use chrono::{Duration, Local, TimeZone};
+use crate::services::usage_timezone::UsageTimeZone;
+use chrono::{DateTime, TimeDelta, Utc};
+
+const ROLLUP_TIME_BOUNDS_SQL: &str = "SELECT
+    (SELECT MIN(created_at) FROM proxy_request_logs WHERE created_at < ?1),
+    (SELECT MAX(created_at) FROM proxy_request_logs WHERE created_at < ?1)";
 
 /// Compute the rollup/prune cutoff aligned to a local-day boundary.
 ///
@@ -17,42 +22,19 @@ use chrono::{Duration, Local, TimeZone};
 /// the cutoff falls mid-day, leaving the day half-rolled-up and half-pruned —
 /// which would silently under-count any range query that touches that day
 /// after `compute_rollup_date_bounds` trims partial-coverage rollup days.
-fn compute_local_midnight_cutoff(
-    now: chrono::DateTime<Local>,
+fn compute_local_midnight_cutoff_in_tz(
+    now_utc: DateTime<Utc>,
     retain_days: i64,
+    tz: &UsageTimeZone,
 ) -> Result<i64, AppError> {
-    let target_day = now
-        .checked_sub_signed(Duration::days(retain_days))
-        .ok_or_else(|| AppError::Database("rollup cutoff overflow".to_string()))?
-        .date_naive();
-
-    // Use the *next* day's midnight so anything before it has fully been bucketed.
+    let today = tz.date_from_timestamp(now_utc.timestamp())?;
+    let target_day = TimeDelta::try_days(retain_days)
+        .and_then(|days| today.checked_sub_signed(days))
+        .ok_or_else(|| AppError::Database("rollup cutoff overflow".to_string()))?;
     let next_day = target_day
         .succ_opt()
         .ok_or_else(|| AppError::Database("rollup cutoff next-day overflow".to_string()))?;
-    let naive_midnight = next_day
-        .and_hms_opt(0, 0, 0)
-        .ok_or_else(|| AppError::Database("rollup cutoff midnight overflow".to_string()))?;
-
-    let local_dt = match Local.from_local_datetime(&naive_midnight) {
-        chrono::LocalResult::Single(dt) => dt,
-        chrono::LocalResult::Ambiguous(earliest, _) => earliest,
-        chrono::LocalResult::None => {
-            // DST gap: fall back to one hour later, which always exists.
-            let bumped = naive_midnight + Duration::hours(1);
-            match Local.from_local_datetime(&bumped) {
-                chrono::LocalResult::Single(dt) => dt,
-                chrono::LocalResult::Ambiguous(earliest, _) => earliest,
-                chrono::LocalResult::None => {
-                    return Err(AppError::Database(
-                        "rollup cutoff fell into DST gap".to_string(),
-                    ))
-                }
-            }
-        }
-    };
-
-    Ok(local_dt.timestamp())
+    tz.day_start_timestamp(next_day)
 }
 
 impl Database {
@@ -60,7 +42,24 @@ impl Database {
     /// then delete the aggregated detail rows.
     /// Returns the number of deleted detail rows.
     pub fn rollup_and_prune(&self, retain_days: i64) -> Result<u64, AppError> {
-        let cutoff = compute_local_midnight_cutoff(Local::now(), retain_days)?;
+        self.rollup_and_prune_in_tz(retain_days, UsageTimeZone::Local)
+    }
+
+    pub(crate) fn rollup_and_prune_in_tz(
+        &self,
+        retain_days: i64,
+        tz: UsageTimeZone,
+    ) -> Result<u64, AppError> {
+        self.rollup_and_prune_at(Utc::now(), retain_days, &tz)
+    }
+
+    fn rollup_and_prune_at(
+        &self,
+        now_utc: DateTime<Utc>,
+        retain_days: i64,
+        tz: &UsageTimeZone,
+    ) -> Result<u64, AppError> {
+        let cutoff = compute_local_midnight_cutoff_in_tz(now_utc, retain_days, tz)?;
         let conn = lock_conn!(self.conn);
 
         // Check if there are any rows to process
@@ -89,7 +88,7 @@ impl Database {
         conn.execute("SAVEPOINT rollup_prune;", [])
             .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let result = Self::do_rollup_and_prune(&conn, cutoff);
+        let result = Self::do_rollup_and_prune(&conn, cutoff, tz);
 
         match result {
             Ok(deleted) => {
@@ -113,7 +112,20 @@ impl Database {
         }
     }
 
-    fn do_rollup_and_prune(conn: &rusqlite::Connection, cutoff: i64) -> Result<u64, AppError> {
+    fn do_rollup_and_prune(
+        conn: &rusqlite::Connection,
+        cutoff: i64,
+        tz: &UsageTimeZone,
+    ) -> Result<u64, AppError> {
+        let (min_ts, max_ts): (Option<i64>, Option<i64>) =
+            conn.query_row(ROLLUP_TIME_BOUNDS_SQL, [cutoff], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        let Some((min_ts, max_ts)) = min_ts.zip(max_ts) else {
+            return Ok(0);
+        };
+        let bucket_date = tz.sqlite_date_expr("l.created_at", min_ts, max_ts);
+
         // Aggregate old logs, merging with any pre-existing rollup rows via LEFT JOIN.
         let effective_filter = effective_usage_log_filter("l");
         let fresh_detail_input = fresh_input_sql("l");
@@ -145,7 +157,7 @@ impl Database {
                     ELSE 0 END
             FROM (
                 SELECT
-                    date(l.created_at, 'unixepoch', 'localtime') as d,
+                    {bucket_date} as d,
                     l.app_type as a, l.provider_id as p, l.model as m,
                     COALESCE(l.request_model, '') as rm,
                     COALESCE(l.pricing_model, '') as pm,
@@ -196,7 +208,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use super::compute_local_midnight_cutoff;
+    use super::{compute_local_midnight_cutoff_in_tz, UsageTimeZone};
     use crate::database::Database;
     use crate::error::AppError;
     use chrono::{Local, TimeZone};
@@ -221,7 +233,8 @@ mod tests {
         // now = 2026-04-16 14:32:17 local; retain_days = 30
         // target day = 2026-03-17; cutoff should be 2026-03-18 00:00 local.
         let now = local_dt(2026, 4, 16, 14, 32, 17);
-        let cutoff_ts = compute_local_midnight_cutoff(now, 30)?;
+        let cutoff_ts =
+            compute_local_midnight_cutoff_in_tz(now.to_utc(), 30, &UsageTimeZone::Local)?;
         let cutoff_dt = Local.timestamp_opt(cutoff_ts, 0).single().unwrap();
         let expected = local_dt(2026, 3, 18, 0, 0, 0);
         assert_eq!(cutoff_dt, expected);
@@ -232,11 +245,116 @@ mod tests {
     fn cutoff_at_local_midnight_now_still_lands_on_midnight() -> Result<(), AppError> {
         // If `now` is itself local midnight, the math should not introduce drift.
         let now = local_dt(2026, 4, 16, 0, 0, 0);
-        let cutoff_ts = compute_local_midnight_cutoff(now, 7)?;
+        let cutoff_ts =
+            compute_local_midnight_cutoff_in_tz(now.to_utc(), 7, &UsageTimeZone::Local)?;
         let cutoff_dt = Local.timestamp_opt(cutoff_ts, 0).single().unwrap();
         // (2026-04-16 - 7d) = 2026-04-09; cutoff = 2026-04-10 00:00 local.
         let expected = local_dt(2026, 4, 10, 0, 0, 0);
         assert_eq!(cutoff_dt, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn cutoff_skips_a_nonexistent_calendar_day() -> Result<(), AppError> {
+        let now = chrono::DateTime::parse_from_rfc3339("2012-01-28T12:00:00+14:00")
+            .unwrap()
+            .to_utc();
+        let tz = UsageTimeZone::Iana(jiff::tz::TimeZone::get("Pacific/Apia").unwrap());
+        let cutoff = compute_local_midnight_cutoff_in_tz(now, 30, &tz)?;
+        assert_eq!(
+            tz.timestamp_to_rfc3339(cutoff)?,
+            "2011-12-31T00:00:00+14:00"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rollup_time_bounds_use_two_index_endpoint_lookups() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let conn = crate::database::lock_conn!(db.conn);
+        let sql = super::ROLLUP_TIME_BOUNDS_SQL;
+        let plan = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+            .query_map([100], |row| row.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let lookups = plan
+            .iter()
+            .filter(|step| {
+                step.contains(
+                    "SEARCH proxy_request_logs USING COVERING INDEX idx_request_logs_created_at",
+                )
+            })
+            .count();
+        assert_eq!(
+            lookups, 2,
+            "Keep MIN and MAX in separate indexed scalar subqueries: {plan:?}"
+        );
+
+        // QUERY PLAN reports SEARCH for the combined aggregate too. VDBE must
+        // jump past Next/Prev after the first row to prove endpoint lookup.
+        let instructions = conn
+            .prepare(&format!("EXPLAIN {sql}"))?
+            .query_map([100], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(3)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let aggregates = instructions
+            .iter()
+            .enumerate()
+            .filter(|(_, (opcode, _))| opcode == "AggStep")
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        assert_eq!(aggregates.len(), 2);
+        for i in aggregates {
+            assert_eq!(
+                instructions[i + 1].0,
+                "Goto",
+                "Use SQLite's MIN/MAX endpoint optimization: {instructions:?}"
+            );
+            assert!(instructions[i + 1].1 > (i + 2) as i64);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn iana_time_zone_controls_rollup_cutoff_and_date() -> Result<(), AppError> {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-04T02:00:00Z")
+            .unwrap()
+            .to_utc();
+        let ts = |time| {
+            chrono::DateTime::parse_from_rfc3339(time)
+                .unwrap()
+                .timestamp()
+        };
+        for (zone, cutoff, date) in [
+            ("Asia/Taipei", "2026-11-04T16:00:00Z", "2026-10-15"),
+            ("America/Los_Angeles", "2026-11-04T08:00:00Z", "2026-10-14"),
+        ] {
+            let tz = UsageTimeZone::Iana(jiff::tz::TimeZone::get(zone).unwrap());
+            assert_eq!(
+                compute_local_midnight_cutoff_in_tz(now, 30, &tz)?,
+                ts(cutoff)
+            );
+
+            let db = Database::memory()?;
+            crate::database::lock_conn!(db.conn).execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, input_tokens, output_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at
+                 ) VALUES ('old', 'p1', 'claude', 'claude-3', 100, 50, '0.01', 100, 200, ?1)",
+                [ts("2026-10-14T18:00:00Z")],
+            )?;
+            assert_eq!(db.rollup_and_prune_at(now, 30, &tz)?, 1);
+
+            let conn = crate::database::lock_conn!(db.conn);
+            let (actual_date, requests): (String, i64) = conn.query_row(
+                "SELECT date, request_count FROM usage_daily_rollups",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(actual_date, date);
+            assert_eq!(requests, 1);
+        }
         Ok(())
     }
 
