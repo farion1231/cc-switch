@@ -44,6 +44,9 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
+  http.post("http://tauri.local/get_qoder_auth_status", () =>
+    HttpResponse.json({ installed: true, loggedIn: false }),
+  ),
   http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
     success(JSON.stringify({})),
   ),
@@ -197,6 +200,9 @@ export const handlers = [
     });
   }),
 
+  http.post(`${TAURI_ENDPOINT}/cancel_session_content_search`, () =>
+    success(null),
+  ),
   http.post(`${TAURI_ENDPOINT}/clear_session_index`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/get_session_messages`, async ({ request }) => {
@@ -289,6 +295,11 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/restart_app`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/get_settings`, () => success(getSettings())),
+  http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_targets`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/sync_copilot_vscode`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_sync_status`, () =>
+    success({ pending: false, error: null }),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/check_env_conflicts`, () => success([])),
 
@@ -539,6 +550,7 @@ export const handlers = [
       });
     },
   ),
+  http.post(`${TAURI_ENDPOINT}/open_prompt_folder`, () => success(true)),
   http.post(`${TAURI_ENDPOINT}/get_claude_desktop_status`, () =>
     success({
       supported: true,
@@ -548,6 +560,19 @@ export const handlers = [
       staleRawModels: false,
       missingRouteMappings: false,
       gatewayTokenConfigured: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_agy_admin_gateway_path`, () =>
+    success(null),
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/get_agy_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory`, async ({ request }) => {
@@ -626,6 +651,7 @@ export const handlers = [
       signedIn: false,
       expired: false,
       issuer: null,
+      grantFingerprint: null,
       profile: null,
       wallets: [],
       bonusWallets: [],
@@ -636,6 +662,8 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({
+      edition: "cn",
+      installed: true,
       running: false,
       signedIn: false,
       recognized: false,
@@ -648,6 +676,16 @@ export const handlers = [
       current: false,
       unavailable: "not_running",
       error: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/agy_account_last_quota`, () => success(null)),
+  // 授权中心的 CodeBuddy 分区一打开就读本机登录状态：默认没装 / 没登录
+  http.post(`${TAURI_ENDPOINT}/codebuddy_account_live`, () =>
+    success({
+      state: "none",
+      account_id: null,
+      label: null,
+      domain: null,
     }),
   ),
 ];

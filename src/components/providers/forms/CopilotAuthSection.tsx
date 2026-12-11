@@ -29,6 +29,7 @@ import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
 import type { GitHubAccount } from "@/lib/api";
 import {
   ManagedAccountsGroup,
+  useAvatarImage,
   type GroupAccountRow,
 } from "@/components/settings/auth/ManagedAccountsGroup";
 import { CopilotAccountQuota } from "@/components/settings/auth/AccountQuota";
@@ -419,7 +420,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
       iconName="githubcopilot"
       help={t("authCenter.group.copilotHelp", {
         defaultValue:
-          "用于 Claude Code、Claude Desktop 的 GitHub Copilot 预设。没指定账号的供应商用「默认」账号。",
+          "用于 Claude Code、Claude Desktop、Codex 的 GitHub Copilot 预设，以及 Copilot CLI 官方登录绑定。没指定账号的供应商用「默认」账号。",
       })}
       helpSide={helpSide}
       accounts={rows}
@@ -487,20 +488,21 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
 const CopilotAccountAvatar: React.FC<{ account: GitHubAccount }> = ({
   account,
 }) => {
-  const [failed, setFailed] = React.useState(false);
+  const { src, imageKey, onError } = useAvatarImage(account.avatar_url);
 
-  if (!account.avatar_url || failed) {
+  if (!src) {
     return <User className="h-5 w-5 text-fg-2" />;
   }
 
   return (
     <img
-      src={account.avatar_url}
+      key={imageKey}
+      src={src}
       alt={account.login}
       className="h-5 w-5 rounded-full"
       loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={onError}
     />
   );
 };

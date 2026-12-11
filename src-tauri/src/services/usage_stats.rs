@@ -156,14 +156,22 @@ pub const SPEED_MIN_OUTPUT_TOKENS: i64 = 100;
 /// 或短回复整段落在同一个网络包里，算出来的是传输突发而不是生成速度。
 pub const SPEED_MIN_GENERATION_MS: i64 = 100;
 
+/// 速度上限（tok/s）：超过该值的样本属于整包突发或异常计时（如整段工具调用末帧一次吐出），
+/// 不应计入速度或拉高汇总。
+pub const SPEED_MAX_TPS: i64 = 10_000;
+
 /// 明细行能不能计速度的 SQL 条件（和前端 `isSpeedEligible` 同口径）。会话日志导入的行
 /// 也可能有首字（按时间戳推出来的），所以先按来源分开，不能只看有没有首字。
 fn speed_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
-        "{data_source} = 'proxy' AND {alias}.first_token_ms IS NOT NULL \
+        "{data_source} = 'proxy' \
+         AND {alias}.status_code >= 200 AND {alias}.status_code < 300 \
+         AND {alias}.first_token_ms IS NOT NULL \
+         AND {alias}.first_token_ms >= 0 \
          AND {alias}.output_tokens >= {SPEED_MIN_OUTPUT_TOKENS} \
-         AND {alias}.latency_ms - {alias}.first_token_ms >= {SPEED_MIN_GENERATION_MS}"
+         AND ({alias}.latency_ms - {alias}.first_token_ms) >= {SPEED_MIN_GENERATION_MS} \
+         AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * ({alias}.latency_ms - {alias}.first_token_ms)"
     )
 }
 
@@ -182,8 +190,10 @@ fn speed_estimate_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
         "{data_source} <> 'proxy' \
+         AND {alias}.status_code >= 200 AND {alias}.status_code < 300 \
          AND {alias}.output_tokens >= {SPEED_ESTIMATE_MIN_OUTPUT_TOKENS} \
-         AND {alias}.latency_ms >= {SPEED_ESTIMATE_MIN_DURATION_MS}"
+         AND {alias}.latency_ms >= {SPEED_ESTIMATE_MIN_DURATION_MS} \
+         AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * {alias}.latency_ms"
     )
 }
 
@@ -201,15 +211,29 @@ fn first_token_eligible_sql(alias: &str) -> String {
 /// 组装请求的时间，系统性偏高。
 fn est_first_token_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
-    format!("{data_source} <> 'proxy' AND {alias}.first_token_ms IS NOT NULL")
+    format!(
+        "{data_source} <> 'proxy' AND {alias}.first_token_ms IS NOT NULL \
+         AND {alias}.status_code >= 200 AND {alias}.status_code < 300"
+    )
+}
+
+/// Grouping key expression for [`first_token_medians`].
+/// `Pair` selects two columns separately and formats them into a reused scratch
+/// buffer with `\u{1f}` instead of doing SQLite `|| char(31) ||` per row.
+enum MedianKey<'a> {
+    Single(&'a str),
+    Pair(&'a str, &'a str),
 }
 
 /// Read exact and estimated samples together, then select each median in O(n).
 /// SQL need not sort either population or scan the same detail rows twice.
+/// Borrows the grouping key directly from SQLite and only allocates a `String`
+/// the first time each distinct group is seen, avoiding tens of thousands of
+/// per-row heap allocations on large request logs.
 type MedianGroups = HashMap<String, u64>;
 fn first_token_medians(
     conn: &Connection,
-    key_sql: &str,
+    key: MedianKey<'_>,
     from_sql: &str,
     detail_where: &str,
     params: &[&dyn rusqlite::ToSql],
@@ -221,28 +245,51 @@ fn first_token_medians(
     };
     let exact = first_token_eligible_sql("l");
     let estimated = est_first_token_eligible_sql("l");
-    let sql = format!(
-        "SELECT {key_sql}, l.first_token_ms, ({exact}) {from_sql} {detail_where}
-         {connector} (({exact}) OR ({estimated}))"
-    );
+    let sql = match key {
+        MedianKey::Single(col_sql) => format!(
+            "SELECT {col_sql}, l.first_token_ms, ({exact}) {from_sql} {detail_where}
+             {connector} (({exact}) OR ({estimated}))"
+        ),
+        MedianKey::Pair(col1_sql, col2_sql) => format!(
+            "SELECT {col1_sql}, {col2_sql}, l.first_token_ms, ({exact}) {from_sql} {detail_where}
+             {connector} (({exact}) OR ({estimated}))"
+        ),
+    };
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params, |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?.max(0) as u64,
-            row.get::<_, bool>(2)?,
-        ))
-    })?;
+    let mut rows = stmt.query(params)?;
     let mut exact_groups: HashMap<String, Vec<u64>> = HashMap::new();
     let mut estimated_groups: HashMap<String, Vec<u64>> = HashMap::new();
-    for row in rows {
-        let (key, ms, exact) = row?;
-        let groups = if exact {
+    let mut scratch = String::new();
+    while let Some(row) = rows.next()? {
+        let (group_key, ms, is_exact) = match key {
+            MedianKey::Single(_) => {
+                let k = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                let ms = row.get::<_, i64>(1)?.max(0) as u64;
+                let is_exact = row.get::<_, bool>(2)?;
+                (k, ms, is_exact)
+            }
+            MedianKey::Pair(_, _) => {
+                let part1 = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                let part2 = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+                let ms = row.get::<_, i64>(2)?.max(0) as u64;
+                let is_exact = row.get::<_, bool>(3)?;
+                scratch.clear();
+                scratch.push_str(part1);
+                scratch.push('\u{1f}');
+                scratch.push_str(part2);
+                (scratch.as_str(), ms, is_exact)
+            }
+        };
+        let groups = if is_exact {
             &mut exact_groups
         } else {
             &mut estimated_groups
         };
-        groups.entry(key).or_default().push(ms);
+        if let Some(bucket) = groups.get_mut(group_key) {
+            bucket.push(ms);
+        } else {
+            groups.insert(group_key.to_owned(), vec![ms]);
+        }
     }
     let medians = |groups: HashMap<String, Vec<u64>>| {
         groups
@@ -413,10 +460,14 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_kimi_session' THEN 'Kimi Code (Session)' \
          WHEN '_copilot_session' THEN 'Copilot CLI (Session)' \
          WHEN '_workbuddy_session' THEN 'WorkBuddy (Session)' \
+         WHEN '_codebuddy_session' THEN 'CodeBuddy (Session)' \
          WHEN '_dsh_session' THEN 'DeepSeek Harness (Session)' \
          WHEN '_dsh_account_session' THEN 'DeepSeek Harness (OAuth)' \
+         WHEN '_qoder_session' THEN 'Qoder CLI (Session)' \
+         WHEN '_qoder_cn_session' THEN 'Qoder CLI CN (Session)' \
          WHEN '_mcode_session' THEN 'MiniMax Code (Session)' \
          WHEN '_pi_session' THEN 'Pi (Session)' \
+         WHEN '_zcode_session' THEN 'ZCode (Session)' \
          WHEN '_omp_session' THEN 'Oh My Pi (Session)' \
          ELSE {log_alias}.provider_id END)"
     )
@@ -691,10 +742,16 @@ fn strip_model_prefix_sql(expr: &str) -> String {
 /// 跨来源去重的模型匹配条件。
 ///
 /// 常规路径按上游回显模型匹配（支持剥离 `provider/` 等命名空间前缀，如 `antigravity/`）。
-/// 仅 Codex 会话允许再匹配代理记录的请求模型：
-/// Codex rollout 保留客户端别名，而代理 `model` 可能已被映射为实际上游模型。
+/// Codex 和 Claude 会话还允许匹配代理记录的请求模型（`request_model`）：
+/// - Codex rollout 保留客户端别名，而代理 `model` 可能已被映射为实际上游模型；
+/// - Claude 代理会把响应里的 `model` 回写为客户端请求模型（避免客户端丢弃带 signature 的
+///   thinking 块），会话 jsonl 随之记录客户端模型名，而代理日志的 `model` 仍记录上游真实模型。
+///   若 Claude 代理行本身已带 `session:{message_id}` 主键，则同一请求会直接命中主键去重，
+///   此时不再放宽别名启发式匹配，避免把不同 `message_id` 的独立请求误判为重复。
+///
 /// 空白或 `unknown` 请求模型不能放宽匹配，避免无有效别名时扩大启发式去重范围。
 fn session_proxy_model_match_sql(
+    proxy_request_id: &str,
     proxy_model: &str,
     proxy_request_model: &str,
     session_model: &str,
@@ -714,8 +771,14 @@ fn session_proxy_model_match_sql(
             OR LOWER(TRIM({proxy_model})) = 'unknown'
             OR LOWER(TRIM({session_model})) = 'unknown'
             OR (
-                {session_app_type} = 'codex'
-                AND {session_data_source} = 'codex_session'
+                (
+                    ({session_app_type} = 'codex' AND {session_data_source} = 'codex_session')
+                    OR (
+                        {session_app_type} = 'claude'
+                        AND {session_data_source} = 'session_log'
+                        AND {proxy_request_id} NOT LIKE 'session:%'
+                    )
+                )
                 AND NULLIF({p_req_model}, '') IS NOT NULL
                 AND LOWER({p_req_model}) <> 'unknown'
                 AND NULLIF({s_model}, '') IS NOT NULL
@@ -731,6 +794,7 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
     let app_type_match =
         dedup_app_type_match_sql("proxy_dedup.app_type", &format!("{log_alias}.app_type"));
     let model_match = session_proxy_model_match_sql(
+        "proxy_dedup.request_id",
         "proxy_dedup.model",
         "proxy_dedup.request_model",
         &format!("{log_alias}.model"),
@@ -822,6 +886,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
     let dp_source = data_source_expr("dedup_p");
     let ds_source = data_source_expr("dedup_s");
     let model_match = session_proxy_model_match_sql(
+        "dedup_p.request_id",
         "dedup_p.model",
         "dedup_p.request_model",
         "dedup_s.model",
@@ -961,7 +1026,10 @@ pub(crate) fn should_skip_session_insert(
     has_matching_proxy_usage_log(conn, key)
 }
 
-fn proxy_request_id_exists(conn: &Connection, request_id: &str) -> Result<bool, AppError> {
+pub(crate) fn proxy_request_id_exists(
+    conn: &Connection,
+    request_id: &str,
+) -> Result<bool, AppError> {
     conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM proxy_request_logs WHERE request_id = ?1)")
         .and_then(|mut stmt| stmt.query_row(params![request_id], |row| row.get::<_, bool>(0)))
         .map_err(|e| AppError::Database(format!("查询 request_id 失败: {e}")))
@@ -972,8 +1040,14 @@ fn proxy_request_id_exists(conn: &Connection, request_id: &str) -> Result<bool, 
 static MATCHING_PROXY_USAGE_LOG_SQL: LazyLock<String> = LazyLock::new(|| {
     let l_data_source = data_source_expr("l");
     let app_type_match = dedup_app_type_match_sql("l.app_type", "?1");
-    let model_match =
-        session_proxy_model_match_sql("l.model", "l.request_model", "?2", "?1", "?11");
+    let model_match = session_proxy_model_match_sql(
+        "l.request_id",
+        "l.model",
+        "l.request_model",
+        "?2",
+        "?1",
+        "?11",
+    );
     format!(
         "SELECT EXISTS (
             SELECT 1
@@ -1470,9 +1544,10 @@ impl Database {
             let effective_filter =
                 effective_usage_log_filter_for_range(&conn, "l", Some(start_ts), Some(end_ts))?;
             let fresh_input = fresh_input_sql("l");
+            // Fold an inclusive end on an hour boundary into the last bucket before summing.
             let sql = format!(
                 "SELECT
-                    CAST((l.created_at - ?1) / ?3 AS INTEGER) as bucket_idx,
+                    MIN(CAST((l.created_at - ?1) / ?3 AS INTEGER), ?4) as bucket_idx,
                     COUNT(*) as request_count,
                     COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
                     COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
@@ -1510,19 +1585,14 @@ impl Database {
                 Box::new(start_ts),
                 Box::new(end_ts),
                 Box::new(bucket_seconds),
+                Box::new(bucket_count - 1),
             ];
             all_params.extend(extra_params);
             let param_refs: Vec<&dyn rusqlite::ToSql> =
                 all_params.iter().map(|p| p.as_ref()).collect();
             let rows = stmt.query_map(param_refs.as_slice(), row_mapper)?;
             for row in rows {
-                let (mut bucket_idx, stat) = row?;
-                if bucket_idx < 0 {
-                    continue;
-                }
-                if bucket_idx >= bucket_count {
-                    bucket_idx = bucket_count - 1;
-                }
+                let (bucket_idx, stat) = row?;
                 map.insert(bucket_idx, stat);
             }
 
@@ -1856,15 +1926,17 @@ impl Database {
             ORDER BY total_cost DESC"
         );
 
-        // 分组键用不会出现在 ID 里的 0x1F 拼接，和下面主查询的 (provider_id, app_type) 对上
+        // 分组键用不会出现在 ID 里的 0x1F 拼接，和下面主查询的 (provider_id, app_type) 对上；
+        // 与 get_model_stats 保持一致，通过 filter.join("l", "p") 按需拼接 providers 表。
         let (first_token_ms, est_first_token_ms) = {
             let detail_refs: Vec<&dyn rusqlite::ToSql> =
                 detail_params.iter().map(|p| p.as_ref()).collect();
+            let detail_join = filter.join("l", "p");
+            let from_sql = format!("FROM proxy_request_logs l {detail_join}");
             first_token_medians(
                 &conn,
-                "l.provider_id || char(31) || l.app_type",
-                "FROM proxy_request_logs l
-                 LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type",
+                MedianKey::Pair("l.provider_id", "l.app_type"),
+                &from_sql,
                 &detail_where,
                 &detail_refs,
             )?
@@ -2100,8 +2172,13 @@ impl Database {
         let detail_refs: Vec<&dyn rusqlite::ToSql> =
             detail_params.iter().map(|p| p.as_ref()).collect();
         let from_sql = format!("FROM proxy_request_logs l {detail_join}");
-        let (first_token_ms, est_first_token_ms) =
-            first_token_medians(&conn, &median_model, &from_sql, &detail_where, &detail_refs)?;
+        let (first_token_ms, est_first_token_ms) = first_token_medians(
+            &conn,
+            MedianKey::Single(&median_model),
+            &from_sql,
+            &detail_where,
+            &detail_refs,
+        )?;
         let mut stats: Vec<_> = grouped
             .into_values()
             .map(|(mut stat, cost, successes)| {
@@ -2549,6 +2626,7 @@ struct PricingCandidate {
 
 /// 直接定价查询：只认精确匹配及命名空间/版本/日期/点号标准化后的精确匹配，
 /// 不走推理档位回退，也不走 `LIKE 'base-%'` 前缀匹配，避免缺失基础定价时借用邻近档位价格。
+/// 也不查点号 Claude 别名：主查价里别名排在前缀之后，这里没有前缀层，查了会和实际计费的基础价不一致。
 fn find_direct_model_pricing_row(
     conn: &impl PricingLookup,
     model_id: &str,
@@ -2629,6 +2707,12 @@ fn lookup_model_pricing(
         }
     }
 
+    for candidate in &candidates {
+        if let Some(row) = conn.dotted_claude_alias(&candidate.model_id)? {
+            return Ok(Some(row));
+        }
+    }
+
     Ok(None)
 }
 
@@ -2671,6 +2755,9 @@ type PricingRow = (String, String, String, String);
 trait PricingLookup {
     fn exact(&self, model: &str) -> Result<Option<PricingRow>, AppError>;
     fn prefix(&self, model: &str) -> Result<Option<PricingRow>, AppError>;
+    /// Exact match against a dotted Claude row's dashed alias; see
+    /// [`dotted_claude_pricing_alias`].
+    fn dotted_claude_alias(&self, model: &str) -> Result<Option<PricingRow>, AppError>;
 }
 
 impl PricingLookup for Connection {
@@ -2680,6 +2767,24 @@ impl PricingLookup for Connection {
     fn prefix(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
         query_model_pricing_prefix(self, model)
     }
+    fn dotted_claude_alias(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
+        query_model_pricing_dotted_claude_alias(self, model)
+    }
+}
+
+/// models.dev aggregators (OpenRouter, Kilo, Vercel, ...) spell Claude versions with a
+/// dot (`claude-mythos-5.2`), and importing them keeps that spelling, while Anthropic and
+/// Claude Code use dashes (`claude-mythos-5-2`). Such a row answers to its dashed form,
+/// but only after every real exact and prefix match has failed, so it never replaces a
+/// price that already matched. Only `claude-*`: a dot is the official spelling of
+/// `gpt-5.2`, `gemini-2.5` and the non-Anthropic models Claude Desktop prefixes with
+/// `claude-`, mirroring the dot rule in [`model_pricing_candidates`].
+fn dotted_claude_pricing_alias(model_id: &str) -> Option<String> {
+    let model_id = model_id.to_ascii_lowercase();
+    (model_id.starts_with("claude-")
+        && model_id.contains('.')
+        && strip_claude_desktop_non_anthropic_prefix(&model_id).is_none())
+    .then(|| model_id.replace('.', "-"))
 }
 
 /// A statistics request owns one immutable pricing snapshot. Every reasoning
@@ -2688,6 +2793,7 @@ impl PricingLookup for Connection {
 struct PricingCatalog {
     exact: HashMap<String, PricingRow>,
     prefixes: HashMap<String, PricingRow>,
+    dotted_claude_aliases: HashMap<String, PricingRow>,
 }
 
 impl PricingCatalog {
@@ -2711,10 +2817,19 @@ impl PricingCatalog {
         let mut catalog = Self {
             exact: HashMap::new(),
             prefixes: HashMap::new(),
+            dotted_claude_aliases: HashMap::new(),
         };
         for row in rows {
             let (model, pricing) = row?;
             let model = model.to_ascii_lowercase();
+            // Rows sharing an alias have the same length, so the first by rowid wins,
+            // as in `query_model_pricing_dotted_claude_alias`.
+            if let Some(alias) = dotted_claude_pricing_alias(&model) {
+                catalog
+                    .dotted_claude_aliases
+                    .entry(alias)
+                    .or_insert_with(|| pricing.clone());
+            }
             for (at, _) in model.match_indices('-') {
                 catalog
                     .prefixes
@@ -2734,6 +2849,47 @@ impl PricingLookup for PricingCatalog {
     fn prefix(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
         Ok(self.prefixes.get(&model.to_ascii_lowercase()).cloned())
     }
+    fn dotted_claude_alias(&self, model: &str) -> Result<Option<PricingRow>, AppError> {
+        Ok(self
+            .dotted_claude_aliases
+            .get(&model.to_ascii_lowercase())
+            .cloned())
+    }
+}
+
+fn query_model_pricing_dotted_claude_alias(
+    conn: &Connection,
+    model_id: &str,
+) -> Result<Option<PricingRow>, AppError> {
+    let model_id = model_id.to_ascii_lowercase();
+    if !model_id.starts_with("claude-") {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT model_id, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+         FROM model_pricing
+         WHERE model_id LIKE 'claude-%' AND instr(model_id, '.') > 0
+         ORDER BY rowid",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            (
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ),
+        ))
+    })?;
+    for row in rows {
+        let (row_model, pricing) = row?;
+        if dotted_claude_pricing_alias(&row_model).as_deref() == Some(model_id.as_str()) {
+            return Ok(Some(pricing));
+        }
+    }
+    Ok(None)
 }
 
 fn query_model_pricing_exact(

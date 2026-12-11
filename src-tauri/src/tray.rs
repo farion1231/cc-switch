@@ -9,7 +9,7 @@
 //! 模型（单测覆盖这一层），`attach_*` 把模型挂到 Tauri 原生菜单上。
 
 use crate::sync_utils::MutexExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use crate::provider::Provider;
+use crate::provider::{PaceWindow, Provider};
 use crate::provider_kind::ProviderKind;
 use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
@@ -35,35 +35,19 @@ const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 pub const TRAY_ID: &str = "cc-switch";
 
-/// 进托盘的应用，顺序和侧栏一致。累加式应用没有「当前供应商」，不进托盘。
-pub const TRAY_APPS: [AppType; 5] = [
-    AppType::Claude,
-    AppType::ClaudeDesktop,
-    AppType::Codex,
-    AppType::Gemini,
-    AppType::GrokBuild,
-];
+/// 进托盘的应用，顺序默认和侧栏一致（`APP_IDS`）；实际显示哪些、什么顺序看
+/// [`shown_tray_apps`]。累加式应用没有「当前供应商」，子菜单见 [`TrayMode::Additive`]；
+/// Antigravity 沿用供应商卡片切换。
+pub static TRAY_APPS: std::sync::LazyLock<Vec<AppType>> =
+    std::sync::LazyLock::new(|| AppType::ALL.into_iter().collect());
 
-/// 应用全称（产品名，不翻译）。用全称是为了把 Claude Code 和 Claude Desktop 分开。
-fn app_display_name(app: &AppType) -> &'static str {
-    match app {
-        AppType::Claude => "Claude Code",
-        AppType::ClaudeDesktop => "Claude Desktop",
-        AppType::Codex => "Codex",
-        AppType::Gemini => "Gemini CLI",
-        AppType::GrokBuild => "Grok Build",
-        AppType::OpenCode => "OpenCode",
-        AppType::OpenClaw => "OpenClaw",
-        AppType::Hermes => "Hermes",
-        AppType::Pi => "Pi",
-        AppType::Mcode => "MiniMax Code",
-        AppType::Kimi => "Kimi Code",
-        AppType::Dsh => "DeepSeek Harness",
-        AppType::WorkBuddy => "WorkBuddy",
-        AppType::Agy => "Antigravity",
-        AppType::Omp => "Oh My Pi",
-        AppType::Copilot => "Copilot CLI",
-    }
+/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
+fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
+    let visible_apps = settings.visible_apps.clone().unwrap_or_default();
+    AppType::ordered(settings.app_order.as_deref())
+        .into_iter()
+        .filter(|app| TRAY_APPS.contains(app) && visible_apps.is_visible(app))
+        .collect()
 }
 
 /// 问题区最多几行，再多写「还有 N 个问题」。
@@ -104,11 +88,21 @@ pub struct TrayTexts {
     pub header_stack: &'static str,
     /// 聚合子菜单标题，写出默认那家：`{name}`
     pub header_stack_default: &'static str,
+    /// 累加式应用的子菜单标题
+    pub header_additive: &'static str,
+    /// 累加式应用读不到客户端配置（这时不知道哪些已添加，不让点）
+    pub additive_unavailable: &'static str,
+    /// 累加式应用已添加几家：`{count}`
+    pub added_count: &'static str,
+    /// 面板里累加式应用已添加那一行的标记（切换式应用写「使用中」）
+    pub added_label: &'static str,
     pub failover_note: &'static str,
     pub mode_route: &'static str,
     pub mode_stack: &'static str,
     pub needs_routing_suffix: &'static str,
     pub official_blocked_suffix: &'static str,
+    /// 不是官方订阅、但只能直连的卡（Antigravity 没填 Key、用了自定义 CA 证书）
+    pub direct_only_suffix: &'static str,
     pub open_app_page: &'static str,
     pub add_provider: &'static str,
     pub almost_out: &'static str,
@@ -125,16 +119,27 @@ pub struct TrayTexts {
     pub feedback_stack_default: &'static str,
     /// 反馈行：应用项目
     pub feedback_profile: &'static str,
+    /// 反馈行：累加式应用添加了一家
+    pub feedback_added: &'static str,
     pub tier_five_hour: &'static str,
     pub tier_weekly: &'static str,
     pub tier_fable: &'static str,
     pub tier_monthly: &'static str,
+    pub tier_kimi_monthly_total: &'static str,
+    pub tier_kimi_monthly_code: &'static str,
     pub tier_thirty_day: &'static str,
     pub tier_credits: &'static str,
     pub tier_gemini_pro: &'static str,
     pub tier_gemini_flash: &'static str,
     pub tier_gemini_flash_lite: &'static str,
     pub tier_premium: &'static str,
+    /// Antigravity 各档（模型名不翻译，窗口照主界面 `subscription.agy*`）；Claude/GPT 共用的那组
+    /// 照主界面短档名 `subscription.short.agyThirdParty*` 只写 Claude，长了面板一行放不下重置时间
+    pub tier_agy_gemini_five_hour: &'static str,
+    pub tier_agy_gemini_weekly: &'static str,
+    pub tier_agy_third_party_five_hour: &'static str,
+    pub tier_agy_third_party_weekly: &'static str,
+    pub tier_agy_argon_weekly: &'static str,
     pub tier_left: &'static str,
     pub tier_used: &'static str,
     pub tier_used_up: &'static str,
@@ -144,6 +149,8 @@ pub struct TrayTexts {
     pub quota_failed: &'static str,
     pub quota_failed_login_expired: &'static str,
     pub quota_failed_token_refresh_pending: &'static str,
+    /// Gemini CLI 对个人账号停服（重新登录也没用），见 `GEMINI_CLI_DISCONTINUED`
+    pub quota_failed_gemini_cli_discontinued: &'static str,
     pub reset_on_date: &'static str,
     pub reset_at_time: &'static str,
     /// chrono 格式串：重置日期
@@ -193,7 +200,7 @@ fn map_locale_to_tray_language(locale: &str) -> &'static str {
 }
 
 /// 读取系统区域并映射为托盘语言码；取不到区域时回退到 `zh`。
-fn detect_system_tray_language() -> &'static str {
+pub(crate) fn detect_system_tray_language() -> &'static str {
     sys_locale::get_locale()
         .as_deref()
         .map(map_locale_to_tray_language)
@@ -222,6 +229,7 @@ impl TrayTexts {
                 mode_stack: "Aggregation",
                 needs_routing_suffix: " (needs routing)…",
                 official_blocked_suffix: " (official plans don't go through routing)",
+                direct_only_suffix: " (direct connection only)",
                 open_app_page: "Open {app} page",
                 add_provider: "Add provider…",
                 almost_out: "almost out",
@@ -236,16 +244,28 @@ impl TrayTexts {
                 feedback_stack_default:
                     "{app}'s default provider is now {name}. Restart {app} to apply",
                 feedback_profile: "Applied project \u{201c}{name}\u{201d} to {app}",
+                feedback_added: "Added {name} to {app}",
+                header_additive: "Click one to add it to the config",
+                additive_unavailable: "Can't read the config file",
+                added_count: "{count} added",
+                added_label: "Added",
                 tier_five_hour: "5-hour",
                 tier_weekly: "Weekly",
                 tier_fable: "Fable",
                 tier_monthly: "Monthly",
+                tier_kimi_monthly_total: "Monthly total",
+                tier_kimi_monthly_code: "Monthly coding",
                 tier_thirty_day: "30-day",
                 tier_credits: "Credits",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "Credits",
+                tier_agy_gemini_five_hour: "Gemini 5-hour",
+                tier_agy_gemini_weekly: "Gemini weekly",
+                tier_agy_third_party_five_hour: "Claude 5-hour",
+                tier_agy_third_party_weekly: "Claude weekly",
+                tier_agy_argon_weekly: "Argon weekly",
                 tier_left: "{label} {value}% left",
                 tier_used: "{label} {value}% used",
                 tier_used_up: "{label} used up",
@@ -255,6 +275,7 @@ impl TrayTexts {
                 quota_failed: "Quota unavailable",
                 quota_failed_login_expired: "Quota unavailable: sign-in expired",
                 quota_failed_token_refresh_pending: "Quota unavailable: token refresh pending",
+                quota_failed_gemini_cli_discontinued: "Quota unavailable: Gemini CLI no longer serves personal accounts",
                 reset_on_date: "{label} quota resets {when}",
                 reset_at_time: "{label} quota resets at {when}",
                 date_format: "%b %-d",
@@ -279,6 +300,7 @@ impl TrayTexts {
                 mode_stack: "통합",
                 needs_routing_suffix: " (라우팅 필요)…",
                 official_blocked_suffix: " (공식 요금제는 라우팅을 사용하지 않음)",
+                direct_only_suffix: " (직접 연결만 가능)",
                 open_app_page: "{app} 페이지 열기",
                 add_provider: "공급자 추가…",
                 almost_out: "거의 소진됨",
@@ -291,16 +313,28 @@ impl TrayTexts {
                 feedback_switched: "{app}의 공급자가 {name}(으)로 전환되었습니다. 적용하려면 {app}을(를) 다시 시작하세요",
                 feedback_stack_default: "{app}의 기본 공급자가 {name}(으)로 변경되었습니다. 적용하려면 {app}을(를) 다시 시작하세요",
                 feedback_profile: "{app}에 {name} 프로젝트를 적용했습니다",
+                feedback_added: "{name}을(를) {app}에 추가했습니다",
+                header_additive: "클릭하여 설정에 추가하세요",
+                additive_unavailable: "설정 파일을 읽을 수 없습니다",
+                added_count: "{count}개 추가됨",
+                added_label: "추가됨",
                 tier_five_hour: "5시간",
                 tier_weekly: "주간",
                 tier_fable: "Fable",
                 tier_monthly: "월간",
+                tier_kimi_monthly_total: "월간 총한도",
+                tier_kimi_monthly_code: "월간 코딩 한도",
                 tier_thirty_day: "30일",
                 tier_credits: "크레딧",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "프리미엄 요청",
+                tier_agy_gemini_five_hour: "Gemini 5시간",
+                tier_agy_gemini_weekly: "Gemini 주간",
+                tier_agy_third_party_five_hour: "Claude 5시간",
+                tier_agy_third_party_weekly: "Claude 주간",
+                tier_agy_argon_weekly: "Argon 주간",
                 tier_left: "{label} {value}% 남음",
                 tier_used: "{label} {value}% 사용",
                 tier_used_up: "{label} 소진됨",
@@ -310,6 +344,7 @@ impl TrayTexts {
                 quota_failed: "할당량 조회 실패",
                 quota_failed_login_expired: "할당량 조회 실패: 로그인 만료",
                 quota_failed_token_refresh_pending: "할당량 조회 실패: 토큰 갱신 대기 중",
+                quota_failed_gemini_cli_discontinued: "할당량 조회 실패: Gemini CLI는 더 이상 개인 계정을 지원하지 않음",
                 reset_on_date: "{when}에 {label} 할당량 초기화",
                 reset_at_time: "{when}에 {label} 할당량 초기화",
                 date_format: "%-m월 %-d일",
@@ -334,6 +369,7 @@ impl TrayTexts {
                 mode_stack: "Aggregation",
                 needs_routing_suffix: " (benötigt Routing)…",
                 official_blocked_suffix: " (offizielle Tarife laufen nicht über Routing)",
+                direct_only_suffix: " (nur Direktverbindung)",
                 open_app_page: "Seite von {app} öffnen",
                 add_provider: "Anbieter hinzufügen…",
                 almost_out: "fast aufgebraucht",
@@ -348,16 +384,28 @@ impl TrayTexts {
                 feedback_stack_default:
                     "Standardanbieter von {app} ist jetzt {name}. {app} neu starten, um es zu übernehmen",
                 feedback_profile: "Projekt \u{201e}{name}\u{201c} auf {app} angewendet",
+                feedback_added: "{name} zu {app} hinzugefügt",
+                header_additive: "Zum Hinzufügen zur Konfiguration anklicken",
+                additive_unavailable: "Konfigurationsdatei kann nicht gelesen werden",
+                added_count: "{count} hinzugefügt",
+                added_label: "Hinzugefügt",
                 tier_five_hour: "5 Stunden",
                 tier_weekly: "Woche",
                 tier_fable: "Fable",
                 tier_monthly: "Monat",
+                tier_kimi_monthly_total: "Monat gesamt",
+                tier_kimi_monthly_code: "Monat Coding",
                 tier_thirty_day: "30 Tage",
                 tier_credits: "Credits",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "Credits",
+                tier_agy_gemini_five_hour: "Gemini 5 Stunden",
+                tier_agy_gemini_weekly: "Gemini wöchentlich",
+                tier_agy_third_party_five_hour: "Claude 5 Stunden",
+                tier_agy_third_party_weekly: "Claude wöchentlich",
+                tier_agy_argon_weekly: "Argon wöchentlich",
                 tier_left: "{label}: {value} % übrig",
                 tier_used: "{label}: {value} % verbraucht",
                 tier_used_up: "{label}: aufgebraucht",
@@ -367,6 +415,7 @@ impl TrayTexts {
                 quota_failed: "Kontingent unbekannt",
                 quota_failed_login_expired: "Kontingent unbekannt: Anmeldung abgelaufen",
                 quota_failed_token_refresh_pending: "Kontingent unbekannt: Token-Aktualisierung ausstehend",
+                quota_failed_gemini_cli_discontinued: "Kontingent unbekannt: Gemini CLI unterstützt keine privaten Konten mehr",
                 reset_on_date: "Kontingent {label} wird am {when} zurückgesetzt",
                 reset_at_time: "Kontingent {label} wird um {when} zurückgesetzt",
                 date_format: "%-d.%-m.",
@@ -391,6 +440,7 @@ impl TrayTexts {
                 mode_stack: "Агрегация",
                 needs_routing_suffix: " (нужна маршрутизация)…",
                 official_blocked_suffix: " (официальные планы не идут через маршрутизацию)",
+                direct_only_suffix: " (только прямое подключение)",
                 open_app_page: "Открыть страницу {app}",
                 add_provider: "Добавить провайдера…",
                 almost_out: "почти исчерпано",
@@ -403,16 +453,28 @@ impl TrayTexts {
                 feedback_switched: "{app} переключён на {name}. Перезапустите {app}, чтобы применить",
                 feedback_stack_default: "Провайдер по умолчанию для {app} теперь {name}. Перезапустите {app}, чтобы применить",
                 feedback_profile: "Проект \u{00ab}{name}\u{00bb} применён к {app}",
+                feedback_added: "{name} добавлен в {app}",
+                header_additive: "Нажмите, чтобы добавить в конфигурацию",
+                additive_unavailable: "Не удалось прочитать файл конфигурации",
+                added_count: "Добавлено: {count}",
+                added_label: "Добавлено",
                 tier_five_hour: "5 часов",
                 tier_weekly: "Неделя",
                 tier_fable: "Fable",
                 tier_monthly: "Месяц",
+                tier_kimi_monthly_total: "Всего за месяц",
+                tier_kimi_monthly_code: "Кодинг за месяц",
                 tier_thirty_day: "30 дней",
                 tier_credits: "Кредиты",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "Credits",
+                tier_agy_gemini_five_hour: "Gemini, 5 часов",
+                tier_agy_gemini_weekly: "Gemini, неделя",
+                tier_agy_third_party_five_hour: "Claude, 5 часов",
+                tier_agy_third_party_weekly: "Claude, неделя",
+                tier_agy_argon_weekly: "Argon, неделя",
                 tier_left: "{label}: осталось {value}%",
                 tier_used: "{label}: использовано {value}%",
                 tier_used_up: "{label}: исчерпано",
@@ -422,6 +484,7 @@ impl TrayTexts {
                 quota_failed: "Квота недоступна",
                 quota_failed_login_expired: "Квота недоступна: срок входа истёк",
                 quota_failed_token_refresh_pending: "Квота недоступна: ожидается обновление токена",
+                quota_failed_gemini_cli_discontinued: "Квота недоступна: Gemini CLI больше не обслуживает личные аккаунты",
                 reset_on_date: "Квота {label} сбросится {when}",
                 reset_at_time: "Квота {label} сбросится в {when}",
                 date_format: "%d.%m",
@@ -446,6 +509,7 @@ impl TrayTexts {
                 mode_stack: "Birleştirme",
                 needs_routing_suffix: " (yönlendirme gerekir)…",
                 official_blocked_suffix: " (resmî abonelikler yönlendirmeyi kullanmaz)",
+                direct_only_suffix: " (yalnızca doğrudan bağlantı)",
                 open_app_page: "{app} sayfasını aç",
                 add_provider: "Sağlayıcı ekle…",
                 almost_out: "bitmek üzere",
@@ -458,16 +522,28 @@ impl TrayTexts {
                 feedback_switched: "{app}, {name} sağlayıcısına geçti. Uygulamak için {app} uygulamasını yeniden başlatın",
                 feedback_stack_default: "{app} için varsayılan sağlayıcı artık {name}. Uygulamak için {app} uygulamasını yeniden başlatın",
                 feedback_profile: "{name} projesi {app} uygulamasına uygulandı",
+                feedback_added: "{name}, {app} uygulamasına eklendi",
+                header_additive: "Yapılandırmaya eklemek için tıklayın",
+                additive_unavailable: "Yapılandırma dosyası okunamıyor",
+                added_count: "{count} eklendi",
+                added_label: "Eklendi",
                 tier_five_hour: "5 saatlik",
                 tier_weekly: "Haftalık",
                 tier_fable: "Fable",
                 tier_monthly: "Aylık",
+                tier_kimi_monthly_total: "Aylık toplam",
+                tier_kimi_monthly_code: "Aylık kodlama",
                 tier_thirty_day: "30 günlük",
                 tier_credits: "Krediler",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "Credits",
+                tier_agy_gemini_five_hour: "Gemini 5 saatlik",
+                tier_agy_gemini_weekly: "Gemini haftalık",
+                tier_agy_third_party_five_hour: "Claude 5 saatlik",
+                tier_agy_third_party_weekly: "Claude haftalık",
+                tier_agy_argon_weekly: "Argon haftalık",
                 tier_left: "{label} %{value} kaldı",
                 tier_used: "{label} %{value} kullanıldı",
                 tier_used_up: "{label} tükendi",
@@ -477,6 +553,7 @@ impl TrayTexts {
                 quota_failed: "Kota bilgisi alınamıyor",
                 quota_failed_login_expired: "Kota bilgisi alınamıyor: oturumun süresi doldu",
                 quota_failed_token_refresh_pending: "Kota bilgisi alınamıyor: token yenilenmesi bekleniyor",
+                quota_failed_gemini_cli_discontinued: "Kota bilgisi alınamıyor: Gemini CLI artık kişisel hesapları desteklemiyor",
                 reset_on_date: "{label} kotası {when} tarihinde sıfırlanır",
                 reset_at_time: "{label} kotası {when} saatinde sıfırlanır",
                 date_format: "%d.%m",
@@ -501,6 +578,7 @@ impl TrayTexts {
                 mode_stack: "集約",
                 needs_routing_suffix: "（ルーティングが必要）…",
                 official_blocked_suffix: "（公式サブスクリプションはルーティングを通りません）",
+                direct_only_suffix: "（直接接続のみ）",
                 open_app_page: "{app} のページを開く",
                 add_provider: "プロバイダーを追加…",
                 almost_out: "残りわずか",
@@ -515,16 +593,28 @@ impl TrayTexts {
                     "{app} を {name} に切り替えました。反映するには {app} を再起動してください",
                 feedback_stack_default: "{app} のデフォルトのプロバイダーを {name} に変更しました。反映するには {app} を再起動してください",
                 feedback_profile: "プロジェクト「{name}」を {app} に適用しました",
+                feedback_added: "{name} を {app} に追加しました",
+                header_additive: "クリックして設定に追加",
+                additive_unavailable: "設定ファイルを読み取れません",
+                added_count: "{count} 件追加済み",
+                added_label: "追加済み",
                 tier_five_hour: "5時間",
                 tier_weekly: "週間",
                 tier_fable: "Fable",
                 tier_monthly: "月間",
+                tier_kimi_monthly_total: "月間合計",
+                tier_kimi_monthly_code: "月間コーディング",
                 tier_thirty_day: "30日間",
                 tier_credits: "クレジット",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "Credits",
+                tier_agy_gemini_five_hour: "Gemini 5時間",
+                tier_agy_gemini_weekly: "Gemini 週間",
+                tier_agy_third_party_five_hour: "Claude 5時間",
+                tier_agy_third_party_weekly: "Claude 週間",
+                tier_agy_argon_weekly: "Argon 週間",
                 tier_left: "{label} 残り {value}%",
                 tier_used: "{label} 使用済み {value}%",
                 tier_used_up: "{label} 使い切り",
@@ -534,6 +624,7 @@ impl TrayTexts {
                 quota_failed: "残量を取得できません",
                 quota_failed_login_expired: "残量を取得できません：ログインの期限切れ",
                 quota_failed_token_refresh_pending: "残量を取得できません：トークンの更新待ち",
+                quota_failed_gemini_cli_discontinued: "残量を取得できません：Gemini CLI は個人アカウントのサポートを終了しました",
                 reset_on_date: "{label}の枠は {when} にリセット",
                 reset_at_time: "{label}の枠は {when} にリセット",
                 date_format: "%-m月%-d日",
@@ -558,6 +649,7 @@ impl TrayTexts {
                 mode_stack: "聚合",
                 needs_routing_suffix: "（需要路由）…",
                 official_blocked_suffix: "（官方訂閱不經過路由）",
+                direct_only_suffix: "（只能直連）",
                 open_app_page: "開啟 {app} 頁面",
                 add_provider: "新增供應商…",
                 almost_out: "快用完",
@@ -570,16 +662,28 @@ impl TrayTexts {
                 feedback_switched: "{app} 已切換到 {name}，重新啟動 {app} 後生效",
                 feedback_stack_default: "{app} 的預設供應商改為 {name}，重新啟動 {app} 後生效",
                 feedback_profile: "已把專案「{name}」套用到 {app}",
+                feedback_added: "已把 {name} 新增至 {app}",
+                header_additive: "點一家新增至設定",
+                additive_unavailable: "讀不到設定檔",
+                added_count: "已新增 {count} 家",
+                added_label: "已新增",
                 tier_five_hour: "5 小時",
                 tier_weekly: "每週",
                 tier_fable: "Fable",
                 tier_monthly: "每月",
+                tier_kimi_monthly_total: "月總額度",
+                tier_kimi_monthly_code: "月程式設計額度",
                 tier_thirty_day: "30 天",
                 tier_credits: "額度",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "Credits",
+                tier_agy_gemini_five_hour: "Gemini 5 小時",
+                tier_agy_gemini_weekly: "Gemini 每週",
+                tier_agy_third_party_five_hour: "Claude 5 小時",
+                tier_agy_third_party_weekly: "Claude 每週",
+                tier_agy_argon_weekly: "Argon 每週",
                 tier_left: "{labelSp}剩餘 {value}%",
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
@@ -589,6 +693,7 @@ impl TrayTexts {
                 quota_failed: "額度查詢失敗",
                 quota_failed_login_expired: "額度查詢失敗：登入已過期",
                 quota_failed_token_refresh_pending: "額度查詢失敗：權杖待重新整理",
+                quota_failed_gemini_cli_discontinued: "額度查詢失敗：Gemini CLI 已停止支援個人帳號",
                 reset_on_date: "{labelSp}額度 {when}重置",
                 reset_at_time: "{labelSp}額度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
@@ -613,6 +718,7 @@ impl TrayTexts {
                 mode_stack: "聚合",
                 needs_routing_suffix: "（需要路由）…",
                 official_blocked_suffix: "（官方订阅不经过路由）",
+                direct_only_suffix: "（只能直连）",
                 open_app_page: "打开 {app} 页面",
                 add_provider: "添加供应商…",
                 almost_out: "快用完",
@@ -625,16 +731,28 @@ impl TrayTexts {
                 feedback_switched: "{app} 已切换到 {name}，重启 {app} 后生效",
                 feedback_stack_default: "{app} 的默认供应商改为 {name}，重启 {app} 后生效",
                 feedback_profile: "已把项目「{name}」用到 {app}",
+                feedback_added: "已把 {name} 添加到 {app}",
+                header_additive: "点一家添加到配置",
+                additive_unavailable: "读不到配置文件",
+                added_count: "已添加 {count} 家",
+                added_label: "已添加",
                 tier_five_hour: "5 小时",
                 tier_weekly: "每周",
                 tier_fable: "Fable",
                 tier_monthly: "每月",
+                tier_kimi_monthly_total: "月总额度",
+                tier_kimi_monthly_code: "月编程额度",
                 tier_thirty_day: "30 天",
                 tier_credits: "额度",
                 tier_gemini_pro: "Pro",
                 tier_gemini_flash: "Flash",
                 tier_gemini_flash_lite: "Flash Lite",
                 tier_premium: "Credits",
+                tier_agy_gemini_five_hour: "Gemini 5 小时",
+                tier_agy_gemini_weekly: "Gemini 每周",
+                tier_agy_third_party_five_hour: "Claude 5 小时",
+                tier_agy_third_party_weekly: "Claude 每周",
+                tier_agy_argon_weekly: "Argon 每周",
                 tier_left: "{labelSp}剩余 {value}%",
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
@@ -644,6 +762,7 @@ impl TrayTexts {
                 quota_failed: "额度查询失败",
                 quota_failed_login_expired: "额度查询失败：登录已过期",
                 quota_failed_token_refresh_pending: "额度查询失败：令牌待刷新",
+                quota_failed_gemini_cli_discontinued: "额度查询失败：Gemini CLI 已停止支持个人账号",
                 reset_on_date: "{labelSp}额度 {when}重置",
                 reset_at_time: "{labelSp}额度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
@@ -714,11 +833,20 @@ enum TierGroup {
     Weekly,
     Fable,
     Monthly,
+    KimiMonthlyTotal,
+    KimiMonthlyCode,
     Credits,
     GeminiPro,
     GeminiFlash,
     GeminiFlashLite,
     Premium,
+    /// Antigravity：Gemini、Claude/GPT（共用额度）各有 5 小时和每周两档，Pro 档另有 Argon 每周。
+    /// 每档各一行，同主界面卡片（曾按模型合成一行只留用得多的那档，周限就看不到了）。
+    AgyGeminiFiveHour,
+    AgyGeminiWeekly,
+    AgyThirdPartyFiveHour,
+    AgyThirdPartyWeekly,
+    AgyArgon,
 }
 
 const TIER_GROUPS: &[(TierGroup, &[&str])] = {
@@ -736,11 +864,33 @@ const TIER_GROUPS: &[(TierGroup, &[&str])] = {
         ),
         (TierGroup::Fable, &[s::TIER_SEVEN_DAY_FABLE]),
         (TierGroup::Monthly, &[s::TIER_MONTHLY, s::TIER_THIRTY_DAY]),
+        (TierGroup::KimiMonthlyTotal, &[s::TIER_KIMI_MONTHLY_TOTAL]),
+        (TierGroup::KimiMonthlyCode, &[s::TIER_KIMI_MONTHLY_CODE]),
         (TierGroup::Credits, &[s::TIER_CREDITS]),
         (TierGroup::GeminiPro, &[s::TIER_GEMINI_PRO]),
         (TierGroup::GeminiFlash, &[s::TIER_GEMINI_FLASH]),
         (TierGroup::GeminiFlashLite, &[s::TIER_GEMINI_FLASH_LITE]),
         (TierGroup::Premium, &["premium"]),
+        (
+            TierGroup::AgyGeminiFiveHour,
+            &[crate::services::subscription_agy::TIER_AGY_GEMINI_FIVE_HOUR],
+        ),
+        (
+            TierGroup::AgyGeminiWeekly,
+            &[crate::services::subscription_agy::TIER_AGY_GEMINI_WEEKLY],
+        ),
+        (
+            TierGroup::AgyThirdPartyFiveHour,
+            &[crate::services::subscription_agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR],
+        ),
+        (
+            TierGroup::AgyThirdPartyWeekly,
+            &[crate::services::subscription_agy::TIER_AGY_THIRD_PARTY_WEEKLY],
+        ),
+        (
+            TierGroup::AgyArgon,
+            &[crate::services::subscription_agy::TIER_AGY_GEMINI_ARGON_WEEKLY],
+        ),
     ]
 };
 
@@ -753,11 +903,85 @@ fn tier_label(texts: &TrayTexts, group: TierGroup, tier_name: &str) -> &'static 
             texts.tier_thirty_day
         }
         TierGroup::Monthly => texts.tier_monthly,
+        TierGroup::KimiMonthlyTotal => texts.tier_kimi_monthly_total,
+        TierGroup::KimiMonthlyCode => texts.tier_kimi_monthly_code,
         TierGroup::Credits => texts.tier_credits,
         TierGroup::GeminiPro => texts.tier_gemini_pro,
         TierGroup::GeminiFlash => texts.tier_gemini_flash,
         TierGroup::GeminiFlashLite => texts.tier_gemini_flash_lite,
         TierGroup::Premium => texts.tier_premium,
+        TierGroup::AgyGeminiFiveHour => texts.tier_agy_gemini_five_hour,
+        TierGroup::AgyGeminiWeekly => texts.tier_agy_gemini_weekly,
+        TierGroup::AgyThirdPartyFiveHour => texts.tier_agy_third_party_five_hour,
+        TierGroup::AgyThirdPartyWeekly => texts.tier_agy_third_party_weekly,
+        TierGroup::AgyArgon => texts.tier_agy_argon_weekly,
+    }
+}
+
+/// 托盘面板专用的紧凑短档名：去重中文宽字符、让各应用与子账号的进度条垂直对齐。
+fn tier_short_label(texts: &TrayTexts, group: TierGroup, tier_name: &str) -> &'static str {
+    match group {
+        TierGroup::FiveHour => "5h",
+        TierGroup::Weekly => "7d",
+        TierGroup::Fable => "Fable",
+        TierGroup::Monthly if tier_name == crate::services::subscription::TIER_THIRTY_DAY => "30d",
+        TierGroup::Monthly => "Mo",
+        TierGroup::KimiMonthlyTotal => "Mo total",
+        TierGroup::KimiMonthlyCode => "Mo code",
+        TierGroup::Credits => texts.tier_credits,
+        TierGroup::GeminiPro => "Pro",
+        TierGroup::GeminiFlash => "Flash",
+        TierGroup::GeminiFlashLite => "Lite",
+        TierGroup::Premium => "Credits",
+        // Antigravity 每档一行，短名带上窗口才分得清（列宽随最长短名放宽，见面板 `shortLabelWidth`）
+        TierGroup::AgyGeminiFiveHour => "Gemini 5h",
+        TierGroup::AgyGeminiWeekly => "Gemini 7d",
+        TierGroup::AgyThirdPartyFiveHour => "Claude 5h",
+        TierGroup::AgyThirdPartyWeekly => "Claude 7d",
+        TierGroup::AgyArgon => "Argon 7d",
+    }
+}
+
+const FIVE_HOUR_SECS: u64 = 5 * 3600;
+const DAY_SECS: u64 = 24 * 3600;
+const SEVEN_DAY_SECS: u64 = 7 * DAY_SECS;
+const THIRTY_DAY_SECS: u64 = 30 * DAY_SECS;
+
+/// 根据重置时间倒推上月同日，得到该自然月周期的总秒数（保留原 RFC3339 时区偏移，兼容 28–31 天及月末对齐）。
+fn calendar_month_window_seconds(resets_at: &str) -> Option<u64> {
+    use chrono::Datelike;
+    let reset = chrono::DateTime::parse_from_rfc3339(resets_at).ok()?;
+    let start = reset.checked_sub_months(chrono::Months::new(1))?;
+    // 短月月末可能是上个月多个账单日顺延后的结果。
+    if reset.date_naive().succ_opt()?.day() == 1 && start.date_naive().succ_opt()?.day() != 1 {
+        return None;
+    }
+    let secs = (reset - start).num_seconds();
+    (secs > 0).then_some(secs as u64)
+}
+
+/// 托盘额度档位的周期总秒数（供托盘面板绘制时间进度闸刀）；非周期档位返回 `None`。
+fn tier_window_seconds(group: TierGroup, tier_name: &str, resets_at: Option<&str>) -> Option<u64> {
+    match group {
+        TierGroup::FiveHour | TierGroup::AgyGeminiFiveHour | TierGroup::AgyThirdPartyFiveHour => {
+            Some(FIVE_HOUR_SECS)
+        }
+        TierGroup::Weekly
+        | TierGroup::Fable
+        | TierGroup::AgyGeminiWeekly
+        | TierGroup::AgyThirdPartyWeekly
+        | TierGroup::AgyArgon => Some(SEVEN_DAY_SECS),
+        TierGroup::GeminiPro | TierGroup::GeminiFlash | TierGroup::GeminiFlashLite => {
+            Some(DAY_SECS)
+        }
+        TierGroup::Monthly if tier_name == crate::services::subscription::TIER_THIRTY_DAY => {
+            Some(THIRTY_DAY_SECS)
+        }
+        TierGroup::Monthly
+        | TierGroup::KimiMonthlyTotal
+        | TierGroup::KimiMonthlyCode
+        | TierGroup::Premium => resets_at.and_then(calendar_month_window_seconds),
+        TierGroup::Credits => None,
     }
 }
 
@@ -768,7 +992,11 @@ struct QuotaLine {
     left: f64,
     /// 档名（重置说明用；余额等没有档名）。
     label: Option<&'static str>,
+    /// 托盘面板用的紧凑短档名（`5h`、`7d`、`30d`、`Gemini`、`Claude` 等）。
+    short_label: Option<&'static str>,
     resets_at: Option<String>,
+    /// 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位为空。
+    window_seconds: Option<u64>,
     /// 要上色的那段数值（还有余额时的金额，照卡片 `balanceLine` 的 `emphasis`）；其余为空。
     emphasis: Option<String>,
 }
@@ -780,15 +1008,22 @@ enum QuotaFailure {
     LoginExpired,
     /// 访问令牌过期、刷新令牌还在：客户端下次运行时自己会换新的。
     TokenRefreshPending,
+    /// Gemini CLI 对个人账号停服，重新登录也没用。
+    GeminiCliDiscontinued,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum QuotaView {
-    Lines(Vec<QuotaLine>),
+    Lines {
+        lines: Vec<QuotaLine>,
+        queried_at: Option<i64>,
+        reset_credits: Option<usize>,
+    },
     Failed(QuotaFailure),
 }
 
 struct TierEntry<'a> {
+    pace_window: PaceWindow,
     name: &'a str,
     utilization: f64,
     resets_at: Option<String>,
@@ -797,8 +1032,10 @@ struct TierEntry<'a> {
 fn tier_line(
     texts: &TrayTexts,
     label: &'static str,
+    short_label: &'static str,
     utilization: f64,
     resets_at: Option<String>,
+    window_seconds: Option<u64>,
 ) -> QuotaLine {
     let left = (100.0 - utilization).round().max(0.0);
     let text = if left <= 0.0 {
@@ -814,9 +1051,17 @@ fn tier_line(
         text,
         left,
         label: Some(label),
+        short_label: Some(short_label),
         resets_at,
+        window_seconds,
         emphasis: None,
     }
+}
+
+/// 窗口档名仅靠离重置天数推断的服务（Grok 账单响应未提供周期总长，月额度剩 4–12 天会被归为 weekly_limit）；
+/// 在接口确认真实周期起止前不下发 `window_seconds`，避免托盘面板画出误导性时间进度线。
+fn is_inferred_window_tool(tool: &str) -> bool {
+    matches!(tool, "grokbuild" | "xai_oauth")
 }
 
 /// 已知档位按组合并成额度行（每组取利用率最高的那档）。
@@ -832,11 +1077,20 @@ fn grouped_tier_lines(texts: &TrayTexts, entries: &[TierEntry<'_>]) -> Vec<Quota
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
         if let Some(entry) = worst {
+            let window_seconds = match entry.pace_window {
+                PaceWindow::ByTier => {
+                    tier_window_seconds(group, entry.name, entry.resets_at.as_deref())
+                }
+                PaceWindow::Unknown => None,
+                PaceWindow::Seconds(seconds) => Some(seconds),
+            };
             lines.push(tier_line(
                 texts,
                 tier_label(texts, group, entry.name),
+                tier_short_label(texts, group, entry.name),
                 entry.utilization,
                 entry.resets_at.clone(),
+                window_seconds,
             ));
         }
     }
@@ -853,6 +1107,9 @@ fn format_subscription_quota(
 ) -> Option<QuotaView> {
     use crate::services::subscription::CredentialStatus;
     if !quota.success {
+        if quota.is_gemini_cli_discontinued() {
+            return Some(QuotaView::Failed(QuotaFailure::GeminiCliDiscontinued));
+        }
         // 没有凭据 / 凭据读不懂时不说话（和卡片一致）。
         return match quota.credential_status {
             CredentialStatus::NotFound | CredentialStatus::ParseError => None,
@@ -867,13 +1124,22 @@ fn format_subscription_quota(
         .tiers
         .iter()
         .map(|tier| TierEntry {
+            pace_window: if is_inferred_window_tool(&quota.tool) {
+                PaceWindow::Unknown
+            } else {
+                tier.pace_window
+            },
             name: tier.name.as_str(),
             utilization: tier.utilization,
             resets_at: tier.resets_at.clone(),
         })
         .collect();
     let lines = grouped_tier_lines(texts, &entries);
-    (!lines.is_empty()).then_some(QuotaView::Lines(lines))
+    (!lines.is_empty()).then_some(QuotaView::Lines {
+        lines,
+        queried_at: quota.queried_at,
+        reset_credits: quota.reset_credits.as_ref().map(|c| c.expires_at.len()),
+    })
 }
 
 fn tier_pct(data: &crate::provider::UsageData) -> Option<f64> {
@@ -915,7 +1181,9 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             text: texts.plan_expired.to_string(),
             left: -1.0,
             label: None,
+            short_label: None,
             resets_at: None,
+            window_seconds: None,
             emphasis: None,
         });
     }
@@ -930,7 +1198,30 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             return None;
         }
         let utilization = (total - remaining) / total * 100.0;
-        return Some(tier_line(texts, texts.tier_premium, utilization, None));
+        let reset = data
+            .extra
+            .as_deref()
+            .and_then(|s| s.strip_prefix("Reset: "))
+            .and_then(|s| {
+                chrono::DateTime::parse_from_rfc3339(s)
+                    .ok()
+                    .map(|dt| dt.to_rfc3339())
+                    .or_else(|| {
+                        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                            .ok()?
+                            .and_hms_opt(0, 0, 0)
+                            .map(|dt| dt.and_utc().to_rfc3339())
+                    })
+            });
+        let window = reset.as_deref().and_then(calendar_month_window_seconds);
+        return Some(tier_line(
+            texts,
+            texts.tier_premium,
+            tier_short_label(texts, TierGroup::Premium, ""),
+            utilization,
+            reset,
+            window,
+        ));
     }
     if let Some(remaining) = data.remaining {
         // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
@@ -943,7 +1234,9 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             text,
             left,
             label: None,
+            short_label: None,
             resets_at: None,
+            window_seconds: None,
             emphasis,
         });
     }
@@ -951,7 +1244,9 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
         text: fill(texts.used_amount, &[("value", &amount(used, unit))]),
         left: f64::INFINITY,
         label: None,
+        short_label: None,
         resets_at: None,
+        window_seconds: None,
         emphasis: None,
     })
 }
@@ -959,6 +1254,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
 fn format_script_result(
     texts: &TrayTexts,
     result: &crate::provider::UsageResult,
+    queried_at: i64,
 ) -> Option<QuotaView> {
     if !result.success {
         return Some(QuotaView::Failed(QuotaFailure::Other));
@@ -975,6 +1271,7 @@ fn format_script_result(
             }
             Some(TierEntry {
                 name,
+                pace_window: d.pace_window,
                 utilization: tier_pct(d)?,
                 resets_at: resets_at_from_extra(d.extra.as_deref()),
             })
@@ -986,7 +1283,11 @@ fn format_script_result(
             .filter(|d| !d.plan_name.as_deref().is_some_and(is_known_tier))
             .filter_map(|d| plan_line(texts, d)),
     );
-    (!lines.is_empty()).then_some(QuotaView::Lines(lines))
+    (!lines.is_empty()).then_some(QuotaView::Lines {
+        lines,
+        queried_at: Some(queried_at),
+        reset_credits: None,
+    })
 }
 
 fn worst_left(lines: &[QuotaLine]) -> f64 {
@@ -999,7 +1300,7 @@ fn worst_left(lines: &[QuotaLine]) -> f64 {
 /// 应用行标题里的额度：`(文字, 快用完)`。每档都写（#8011：只留剩余最少的两档时，
 /// 5 小时 / 周 / 月三档的 5 小时几乎总被挤掉）。查询失败时标题不写额度，原因写在子菜单里。
 fn quota_title(view: &QuotaView) -> Option<(String, bool)> {
-    let QuotaView::Lines(lines) = view else {
+    let QuotaView::Lines { lines, .. } = view else {
         return None;
     };
     let text = lines
@@ -1024,12 +1325,15 @@ fn quota_note(
                 match reason {
                     QuotaFailure::LoginExpired => texts.quota_failed_login_expired,
                     QuotaFailure::TokenRefreshPending => texts.quota_failed_token_refresh_pending,
+                    QuotaFailure::GeminiCliDiscontinued => {
+                        texts.quota_failed_gemini_cli_discontinued
+                    }
                     QuotaFailure::Other => texts.quota_failed,
                 }
                 .to_string(),
             )
         }
-        QuotaView::Lines(lines) => lines,
+        QuotaView::Lines { lines, .. } => lines,
     };
     let worst = lines
         .iter()
@@ -1065,6 +1369,27 @@ fn managed_codex_account_id(provider: &Provider) -> Option<String> {
             .filter(|id| !id.is_empty());
     }
     None
+}
+
+/// xAI OAuth 卡（Claude Code、Codex 等经路由用授权中心 xAI 账号的卡）的额度属于哪个账号：
+/// 绑定的账号，没绑时同卡片（`XaiOauthQuotaFooter`）用授权中心的默认账号。卡片查到的额度由
+/// `get_xai_oauth_quota` 按解析出的账号写进托盘缓存。
+fn xai_oauth_account_id(provider: &Provider) -> Option<String> {
+    if !provider.is_xai_oauth() {
+        return None;
+    }
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for("xai_oauth"))
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            crate::proxy::providers::xai_oauth_auth::labels_on_disk(
+                &crate::config::get_app_config_dir(),
+            )
+            .1
+        })
 }
 
 /// Claude 官方卡绑了授权中心的账号（同前端 ProviderCard 的 `claudeBoundAccountId`）。
@@ -1103,6 +1428,10 @@ enum TrayUsageSource {
     ManagedCodex(String),
     /// 绑了账号的 Claude 官方卡：按绑定的账号取，不读客户端默认登录的应用级缓存。
     ClaudeAccount(String),
+    /// 授权中心的 xAI 账号（绑了账号的 Grok 官方卡、xAI OAuth 卡）：按账号取，不读应用级订阅缓存。
+    XaiAccount(String),
+    /// 绑了授权中心账号的 Antigravity 官方卡：按账号取（同前端 `AgyAccountQuotaFooter`）。
+    AgyAccount(String),
     /// 客户端自己登录的官方订阅：和供应商卡片读写同一份应用级订阅缓存。
     Subscription,
     Script,
@@ -1110,30 +1439,56 @@ enum TrayUsageSource {
 
 /// Keep the tray's refresh and display paths on the same credentials and toggle.
 fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsageSource> {
-    if *app_type == AppType::Codex {
-        if let Some(account_id) = managed_codex_account_id(provider) {
-            // Match ProviderCard: managed accounts query by default until the
-            // user explicitly disables usage, including older saved providers.
-            let enabled = provider
-                .meta
-                .as_ref()
-                .and_then(|meta| meta.usage_script.as_ref())
-                .map(|script| script.enabled)
-                .unwrap_or(true);
-            return enabled.then_some(TrayUsageSource::ManagedCodex(account_id));
+    // Antigravity 官方卡（同卡片）：没存过用量配置时默认查官方额度，和 4.0.44 托盘默认实时查
+    // agy 当前登录的号一致；用户关掉了就不查。绑了号的按账号取，没绑的跟随 agy 当前登录，
+    // 读应用级订阅缓存。
+    if *app_type == AppType::Agy && crate::services::provider::agy_direct::is_official(provider) {
+        let enabled = match provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.usage_script.as_ref())
+        {
+            None => true,
+            Some(_) => provider_uses_official_subscription(provider),
+        };
+        if !enabled {
+            return None;
         }
+        return Some(match agy_bound_account_id(provider) {
+            Some(account_id) => TrayUsageSource::AgyAccount(account_id),
+            None => TrayUsageSource::Subscription,
+        });
     }
-    if let Some(account_id) = claude_bound_account_id(app_type, provider) {
-        // 同卡片：绑了账号的 Claude 官方卡没保存过开关时默认查额度，用户关掉才不查。
+    // Copilot 反代卡（任意应用下，含聚合成员）：卡片底部恒显示 Copilot 额度，这类卡的
+    // 「配置用量查询」入口也已隐藏、存不下开关（#10106），托盘同口径按 Copilot 路径查。
+    if is_copilot_proxy(app_type, provider) {
+        return Some(TrayUsageSource::Script);
+    }
+    // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI OAuth）按账号取额度
+    let bound = match app_type {
+        // xAI OAuth 卡在哪个应用下都按 xAI 账号取（同卡片），聚合成员也一样（#9899）
+        _ if provider.is_xai_oauth() => {
+            xai_oauth_account_id(provider).map(TrayUsageSource::XaiAccount)
+        }
+        AppType::Codex => managed_codex_account_id(provider).map(TrayUsageSource::ManagedCodex),
+        // Grok 官方卡绑了授权中心的 xAI 账号（同前端 ProviderCard 的 `grokBoundAccountId`）
+        AppType::GrokBuild => crate::services::provider::grok_direct::bound_account(provider)
+            .map(TrayUsageSource::XaiAccount),
+        _ => claude_bound_account_id(app_type, provider).map(TrayUsageSource::ClaudeAccount),
+    };
+    if let Some(source) = bound {
+        // Match ProviderCard: bound accounts query by default until the user
+        // explicitly disables usage, including older saved providers.
         let enabled = provider
             .meta
             .as_ref()
             .and_then(|meta| meta.usage_script.as_ref())
             .map(|script| script.enabled)
             .unwrap_or(true);
-        return enabled.then_some(TrayUsageSource::ClaudeAccount(account_id));
+        return enabled.then_some(source);
     }
-    // xAI OAuth 的额度属于绑定的 SuperGrok 账号，不是所在应用的客户端登录，仍走脚本路径。
+    // xAI OAuth 的额度属于 SuperGrok 账号，不是所在应用的客户端登录：授权中心里一个账号都
+    // 没有时退回脚本路径，不读应用级订阅缓存。
     if provider_uses_official_subscription(provider) && !provider.is_xai_oauth() {
         return Some(TrayUsageSource::Subscription);
     }
@@ -1177,32 +1532,20 @@ fn cached_usage_view(
     provider_id: &str,
     source: Option<&TrayUsageSource>,
 ) -> Option<QuotaView> {
-    if let Some(TrayUsageSource::ManagedCodex(account_id)) = source {
-        // No fallback: a missing account snapshot must not display another
-        // account's quota from a provider cache or the CLI subscription cache.
-        return usage_cache
-            .with_codex_oauth(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
+    let subscription = |quota: &_| format_subscription_quota(texts, quota);
+    match source? {
+        TrayUsageSource::ManagedCodex(id) => usage_cache.with_codex_oauth(id, subscription),
+        TrayUsageSource::ClaudeAccount(id) => usage_cache.with_claude_account(id, subscription),
+        TrayUsageSource::XaiAccount(id) => usage_cache.with_xai_account(id, subscription),
+        TrayUsageSource::AgyAccount(id) => usage_cache.with_agy_account(id, subscription),
+        TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, subscription),
+        TrayUsageSource::Script => {
+            usage_cache.with_script(app_type, provider_id, |result, queried_at| {
+                format_script_result(texts, result, queried_at)
+            })
+        }
     }
-    if let Some(TrayUsageSource::ClaudeAccount(account_id)) = source {
-        // 同上：没查到这个号就不显示，不回落到默认登录的应用级缓存。
-        return usage_cache
-            .with_claude_account(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if source == Some(&TrayUsageSource::Subscription) {
-        // 只读订阅缓存：卡片查到的和托盘悬停查到的都写在这里，两边不会各说各的。
-        return usage_cache
-            .with_subscription(app_type, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    source?;
-    // 脚本缓存（Copilot/coding_plan/balance/自定义脚本），借用访问避免克隆整条 UsageResult。
-    usage_cache
-        .with_script(app_type, provider_id, |result| {
-            format_script_result(texts, result)
-        })
-        .flatten()
+    .flatten()
 }
 
 // ─── 「需要路由」判定（镜像前端 `providerNeedsRouting`）──────────────────────────────
@@ -1215,6 +1558,9 @@ fn is_official_account(app: &AppType, provider: &Provider) -> bool {
 
 /// 官方订阅不经过路由（Codex 官方卡除外）：路由 / 聚合下不能选。
 fn blocked_from_routing(app: &AppType, provider: &Provider) -> bool {
+    if *app == AppType::Agy {
+        return !crate::services::provider::agy_direct::can_route(provider);
+    }
     is_official_account(app, provider)
         && !crate::services::provider::official_provider_supports_proxy_takeover(app, provider)
 }
@@ -1287,6 +1633,8 @@ enum TrayMode {
     /// 路由 + 自动故障转移：子菜单只读（#6022）。
     Failover,
     Stack,
+    /// 累加式应用：几家共存，勾 = 已写进配置，点一家 = 添加。
+    Additive,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1298,6 +1646,8 @@ struct ProviderEntry {
     needs_routing: bool,
     official: bool,
     blocked_from_routing: bool,
+    /// 启动卡 / 官方登录卡要到应用页操作，不能写进累加式模型配置。
+    opens_app: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1320,6 +1670,8 @@ struct AppSnapshot {
     queue: Vec<String>,
     /// 聚合名单。
     stack_members: Vec<String>,
+    /// 累加式应用已写进配置的那几家；读不到配置时为 `None`。
+    added: Option<Vec<String>>,
     quota: Option<QuotaView>,
     /// 路由服务该在跑却没在跑。
     service_down: bool,
@@ -1337,7 +1689,7 @@ impl AppSnapshot {
     fn uses_service(&self) -> bool {
         match self.mode {
             TrayMode::Route | TrayMode::Failover | TrayMode::Stack => true,
-            TrayMode::Direct => false,
+            TrayMode::Direct | TrayMode::Additive => false,
         }
     }
 }
@@ -1408,9 +1760,26 @@ struct TrayAccountLabels {
     codex: ManagedAccountLabels,
     copilot: ManagedAccountLabels,
     xai: ManagedAccountLabels,
+    /// 授权中心的 Antigravity 账号（内存里最后一次读到的账号表，不碰钥匙串）
+    agy: HashMap<String, String>,
+    workbuddy: HashSet<String>,
+    codebuddy: HashSet<String>,
 }
 
 impl TrayAccountLabels {
+    fn contains(&self, app: &AppType, id: &str) -> bool {
+        match app {
+            AppType::Claude => self.claude.contains_key(id),
+            AppType::Codex => self.codex.labels.contains_key(id),
+            AppType::GrokBuild => self.xai.labels.contains_key(id),
+            AppType::Agy => self.agy.contains_key(id),
+            AppType::Copilot => self.copilot.labels.contains_key(id),
+            AppType::WorkBuddy => self.workbuddy.contains(id),
+            AppType::Codebuddy => self.codebuddy.contains(id),
+            _ => false,
+        }
+    }
+
     fn load_from_disk(data_dir: &std::path::Path) -> Self {
         Self {
             claude: crate::services::claude_account::labels_on_disk(data_dir),
@@ -1423,8 +1792,26 @@ impl TrayAccountLabels {
             xai: ManagedAccountLabels::from_parts(
                 crate::proxy::providers::xai_oauth_auth::labels_on_disk(data_dir),
             ),
+            workbuddy: crate::services::workbuddy_account::account_ids_on_disk(data_dir),
+            codebuddy: crate::services::codebuddy_account::account_ids_on_disk(data_dir),
+            agy: crate::services::agy_account::last_known_status()
+                .map(|status| {
+                    status
+                        .accounts
+                        .iter()
+                        .map(|account| (account.id.clone(), account.label()))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
+}
+
+/// Antigravity 官方卡绑定的授权中心账号；不能切号的平台上没有（同前端 `canSwitchAgyAccount`）。
+fn agy_bound_account_id(provider: &Provider) -> Option<String> {
+    crate::services::provider::agy_direct::bound_account_id(provider)
+        .map(|id| id.trim().to_string())
+        .filter(|_| crate::services::agy_account::keychain::supported())
 }
 
 fn trimmed_managed_account_id(provider: &Provider, auth_provider: &str) -> Option<String> {
@@ -1476,6 +1863,19 @@ fn provider_account_label(
             .codex
             .resolve(bound.as_deref(), true)
             .map(str::to_string);
+    }
+    if *app == AppType::GrokBuild {
+        // Grok 官方卡只在绑了授权中心 xAI 账号时显示该账号；未绑定的跟随 Grok CLI 自己的登录，
+        // 不回落授权中心默认账号（同前端 GrokBoundAccountLine）。
+        if let Some(id) = crate::services::provider::grok_direct::bound_account(provider) {
+            return accounts.xai.resolve(Some(&id), false).map(str::to_string);
+        }
+    }
+    if *app == AppType::Agy {
+        // 只在绑了号时显示该号；没绑的跟随 agy 当前登录，不猜是哪个号
+        if let Some(id) = agy_bound_account_id(provider) {
+            return accounts.agy.get(&id).cloned();
+        }
     }
     if is_copilot_proxy(app, provider) {
         let bound = trimmed_managed_account_id(provider, "github_copilot");
@@ -1534,10 +1934,111 @@ fn provider_entry(
         needs_routing: provider_needs_routing(app, provider),
         official: is_official_account(app, provider),
         blocked_from_routing: blocked_from_routing(app, provider),
+        opens_app: provider_opens_app(app, provider),
+    }
+}
+
+fn provider_opens_app(app: &AppType, provider: &Provider) -> bool {
+    match app {
+        AppType::Copilot => {
+            provider.has_official_category()
+                || !crate::copilot_config::is_byok_settings(&provider.settings_config)
+        }
+        AppType::WorkBuddy => crate::workbuddy_config::is_official_provider(provider),
+        AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
+        // Qoder 官方账号卡：换号要经授权中心，点了跳到应用页
+        AppType::Qoder => crate::services::provider::qoder::is_official(provider),
+        _ => false,
+    }
+}
+
+/// 累加式应用没有唯一「在用的那家」。
+fn has_current_provider(app: &AppType) -> bool {
+    !app.spec().additive
+}
+
+/// 累加式应用已写进配置的那几家，和主界面 `isInConfig` 同一口径（OMO / OMO Slim 看当前启用的
+/// 那家）。读不到客户端配置时为 `None`，不让一份坏配置把整个托盘带崩。
+fn added_provider_ids(
+    db: &crate::database::Database,
+    app: &AppType,
+    rows: &indexmap::IndexMap<String, Provider>,
+) -> Option<Vec<String>> {
+    let live = match app {
+        AppType::OpenCode => crate::opencode_config::get_providers().and_then(|providers| {
+            let mut ids = Vec::new();
+            for (id, provider) in rows {
+                let added = match provider.category.as_deref() {
+                    Some(category @ ("omo" | "omo-slim")) => {
+                        db.is_omo_provider_current(app, id, category)?
+                    }
+                    _ => providers.contains_key(id),
+                };
+                if added {
+                    ids.push(id.clone());
+                }
+            }
+            Ok(ids)
+        }),
+        AppType::OpenClaw => crate::openclaw_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
+        AppType::Hermes => crate::hermes_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
+        AppType::Pi => crate::pi_config::read_pi_native_providers()
+            .map(|providers| providers.keys().cloned().collect()),
+        AppType::Omp => {
+            crate::omp_config::get_providers().map(|providers| providers.keys().cloned().collect())
+        }
+        AppType::ZCode => crate::zcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
+        // 两个版本共用卡片，按当前版本的 settings.json 现算
+        AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
+            .map(|providers| providers.keys().cloned().collect()),
+        // 两个版本共用卡片，按当前版本的 models.json 现算（官方登录卡不走 models.json）
+        AppType::WorkBuddy => crate::workbuddy_config::get_providers().map(|providers| {
+            rows.iter()
+                .filter(|(id, provider)| {
+                    !crate::workbuddy_config::is_official_provider(provider)
+                        && providers.contains_key(*id)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        }),
+        // 原生配置应用：标记跟着写入一起提交，不用读客户端文件。
+        _ => Ok(rows
+            .values()
+            .filter(|provider| {
+                provider
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.live_config_managed)
+                    == Some(true)
+            })
+            .map(|provider| provider.id.clone())
+            .collect()),
+    };
+    match live {
+        // 配置里可能有没导入的；官方登录卡不作为模型写入，也不计入已添加数量。
+        Ok(ids) => Some(
+            ids.into_iter()
+                .filter(|id| {
+                    rows.get(id)
+                        .is_some_and(|row| !provider_opens_app(app, row))
+                })
+                .collect(),
+        ),
+        Err(e) => {
+            // 每次悬停托盘都会读，不打 warn。
+            log::debug!("[Tray] 读取{}配置失败: {e}", app.display_name());
+            None
+        }
     }
 }
 
 fn tray_mode(app_state: &AppState, app: &AppType) -> TrayMode {
+    if app.spec().additive {
+        return TrayMode::Additive;
+    }
     if !crate::mode::current::is_proxy(app) {
         return TrayMode::Direct;
     }
@@ -1563,27 +2064,47 @@ fn collect_app_snapshot(
 ) -> Result<AppSnapshot, AppError> {
     // 读不出来的行不进托盘（没有能切换的内容），也不拖垮整个菜单。
     let rows = app_state.db.get_provider_rows(app)?.readable;
+    // 另一个版本收录的 Qoder 账号卡不显示（同主界面）
+    let mut rows = if *app == AppType::Qoder {
+        crate::services::provider::qoder::without_hidden_accounts(rows)
+    } else {
+        rows
+    };
+    crate::services::provider::official_account_cards::retain_local_accounts(
+        &mut rows,
+        app,
+        |id| accounts.contains(app, id),
+    );
     let providers: Vec<ProviderEntry> = sort_providers(&rows)
         .into_iter()
         .map(|(_, provider)| provider_entry(app, provider, accounts))
         .collect();
     // 代理模式下是代理路由到的那家（含故障转移切过去的）。
-    let current_id = crate::mode::current::provider_for(
-        &app_state.db,
-        app,
-        crate::mode::current::Purpose::InUse,
-    )?
-    .filter(|id| {
-        let readable = rows.contains_key(id);
-        if !readable {
-            log::warn!(
-                "{} 正在用的 {id} 读不出来，托盘按没有当前供应商显示",
-                app.as_str()
-            );
-        }
-        readable
-    });
+    let current_id = if has_current_provider(app) {
+        crate::mode::current::provider_for(
+            &app_state.db,
+            app,
+            crate::mode::current::Purpose::InUse,
+        )?
+        .filter(|id| {
+            let readable = rows.contains_key(id);
+            if !readable {
+                log::warn!(
+                    "{} 正在用的 {id} 读不出来，托盘按没有当前供应商显示",
+                    app.as_str()
+                );
+            }
+            readable
+        })
+    } else {
+        None
+    };
     let mode = tray_mode(app_state, app);
+    let added = if mode == TrayMode::Additive {
+        added_provider_ids(&app_state.db, app, &rows)
+    } else {
+        None
+    };
 
     let queue = if mode == TrayMode::Failover {
         app_state
@@ -1635,6 +2156,7 @@ fn collect_app_snapshot(
         current_id,
         queue,
         stack_members,
+        added,
         quota,
         service_down: false,
         needs_attention: false,
@@ -1776,12 +2298,14 @@ const FEEDBACK_TTL: std::time::Duration = std::time::Duration::from_secs(2 * 60)
 /// 存结构不存文字：语言改了照样按新语言写。
 #[derive(Debug, Clone, PartialEq)]
 enum TrayFeedback {
-    /// Codex / Gemini CLI / Grok Build 直连切换，或 Claude Desktop 切换。
+    /// Codex / Gemini CLI / Grok Build / Antigravity 直连切换，或 Claude Desktop 切换。
     Switched { app: AppType, name: String },
     /// 聚合换默认：发布给客户端的模型列表跟着变。
     StackDefault { app: AppType, name: String },
     /// 应用项目：同时改了供应商、MCP、Skills、提示词。
     ProfileApplied { app: AppType, name: String },
+    /// 累加式应用添加了一家。
+    Added { app: AppType, name: String },
 }
 
 struct FeedbackRecord {
@@ -1798,6 +2322,10 @@ static FEEDBACK: Mutex<Option<FeedbackRecord>> = Mutex::new(None);
 /// 里，聚合换默认也一样）。
 fn switch_feedback(app: &AppType, mode: TrayMode, name: String) -> Option<TrayFeedback> {
     match mode {
+        TrayMode::Additive => Some(TrayFeedback::Added {
+            app: app.clone(),
+            name,
+        }),
         TrayMode::Direct | TrayMode::Route | TrayMode::Stack if *app == AppType::ClaudeDesktop => {
             Some(TrayFeedback::Switched {
                 app: app.clone(),
@@ -1805,7 +2333,10 @@ fn switch_feedback(app: &AppType, mode: TrayMode, name: String) -> Option<TrayFe
             })
         }
         TrayMode::Direct
-            if matches!(app, AppType::Codex | AppType::Gemini | AppType::GrokBuild) =>
+            if matches!(
+                app,
+                AppType::Codex | AppType::Gemini | AppType::GrokBuild | AppType::Agy
+            ) =>
         {
             Some(TrayFeedback::Switched {
                 app: app.clone(),
@@ -1865,17 +2396,18 @@ fn feedback_text(texts: &TrayTexts, feedback: &TrayFeedback) -> String {
         TrayFeedback::Switched { app, name } => (texts.feedback_switched, app, name),
         TrayFeedback::StackDefault { app, name } => (texts.feedback_stack_default, app, name),
         TrayFeedback::ProfileApplied { app, name } => (texts.feedback_profile, app, name),
+        TrayFeedback::Added { app, name } => (texts.feedback_added, app, name),
     };
     fill(
         template,
         &[
-            ("app", app_display_name(app)),
+            ("app", app.display_name()),
             ("name", &truncate_chars(name, MAX_NAME_CHARS)),
         ],
     )
 }
 
-/// 菜单上会自己过时的那部分：问题区、反馈行、账号副标题、「退出」写不写后果。
+/// 菜单上会自己过时的那部分：问题区、反馈行、账号副标题、累加式配置、「退出」写不写后果。
 #[derive(Debug, Clone, Default, PartialEq)]
 struct MenuStatus {
     problems: Vec<TrayProblem>,
@@ -1885,6 +2417,8 @@ struct MenuStatus {
     update_ready: Option<String>,
     /// 授权中心切号或代理令牌失效也会改变副标题，不能只比较路由状态。
     provider_hints: Vec<(AppType, String, Option<String>)>,
+    /// 客户端在外部添加 / 移除供应商或配置损坏时，原生菜单的勾选和可点击状态要更新。
+    additive_membership: Vec<(AppType, Option<Vec<String>>)>,
 }
 
 // ─── 菜单模型（纯数据）────────────────────────────────────────────────────────
@@ -1951,7 +2485,7 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
         TrayProblem::AttachFailed { app, stack } => fill(
             texts.problem_attach_failed,
             &[
-                ("app", app_display_name(app)),
+                ("app", app.display_name()),
                 (
                     "mode",
                     if *stack {
@@ -1965,7 +2499,7 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
         TrayProblem::SwitchFailed { app, reason } => fill(
             texts.problem_switch_failed,
             &[
-                ("app", app_display_name(app)),
+                ("app", app.display_name()),
                 ("reason", &truncate_chars(reason, MAX_REASON_CHARS)),
             ],
         ),
@@ -1974,7 +2508,6 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
 
 /// 托盘 / 面板里「重启并更新」的事件 id。
 const INSTALL_UPDATE_ID: &str = "app_update:install";
-
 fn problem_id(problem: &TrayProblem) -> String {
     match problem {
         TrayProblem::ServiceDown { .. } => "nav:settings:routing".to_string(),
@@ -1983,18 +2516,31 @@ fn problem_id(problem: &TrayProblem) -> String {
     }
 }
 
-/// 应用行标题：`<应用全称> · [模式词 · ]<在用供应商>[ · <额度>][ · 快用完][ · 需要处理]`。
+/// 累加式应用行上写什么：已添加几家（或读不到配置）。
+fn membership_summary(texts: &TrayTexts, snapshot: &AppSnapshot) -> Option<String> {
+    match snapshot.mode {
+        TrayMode::Additive => Some(match &snapshot.added {
+            Some(added) => fill(texts.added_count, &[("count", &added.len().to_string())]),
+            None => texts.additive_unavailable.to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// 应用行标题：`<应用全称> · [模式词 · ]<在用供应商>[ · <额度>][ · 快用完][ · 需要处理]`；
+/// 累加式应用是 `<应用全称> · <已添加几家>`。
 fn app_row_title(texts: &TrayTexts, snapshot: &AppSnapshot) -> String {
-    let mut parts: Vec<String> = vec![app_display_name(&snapshot.app).to_string()];
+    let mut parts: Vec<String> = vec![snapshot.app.display_name().to_string()];
     let current = snapshot.current();
     let mode_word = match snapshot.mode {
         TrayMode::Route | TrayMode::Failover => Some(texts.mode_route),
         TrayMode::Stack => Some(texts.mode_stack),
-        TrayMode::Direct => None,
+        TrayMode::Direct | TrayMode::Additive => None,
     };
     if let Some(word) = mode_word {
         parts.push(word.to_string());
     }
+    parts.extend(membership_summary(texts, snapshot));
     if let Some(provider) = current {
         parts.push(truncate_chars(&provider.name, MAX_NAME_CHARS));
     }
@@ -2072,7 +2618,14 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
                     if p.blocked_from_routing {
                         TrayEntry::label(
                             format!("info:{}:blocked:{}", app.as_str(), p.id),
-                            format!("{name}{}", texts.official_blocked_suffix),
+                            format!(
+                                "{name}{}",
+                                if p.official {
+                                    texts.official_blocked_suffix
+                                } else {
+                                    texts.direct_only_suffix
+                                }
+                            ),
                         )
                     } else {
                         TrayEntry::check(provider_id_for(app, &p.id), name, true, is_current(p))
@@ -2128,6 +2681,29 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
                 })
                 .collect()
         }
+        TrayMode::Additive => {
+            let listed: Vec<&ProviderEntry> = snapshot.providers.iter().collect();
+            let names = display_names(&listed);
+            listed
+                .iter()
+                .zip(names)
+                .map(|(p, name)| match &snapshot.added {
+                    _ if p.opens_app => {
+                        TrayEntry::item(format!("nav:app:{}:card:{}", app.as_str(), p.id), name)
+                    }
+                    Some(added) => TrayEntry::check(
+                        provider_id_for(app, &p.id),
+                        name,
+                        true,
+                        added.contains(&p.id),
+                    ),
+                    // 不知道哪些已添加：同主界面读不到 Pi 配置时，一律不能改。
+                    None => {
+                        TrayEntry::label(format!("info:{}:blocked:{}", app.as_str(), p.id), name)
+                    }
+                })
+                .collect()
+        }
     }
 }
 
@@ -2140,6 +2716,8 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
+        // 没有路由模式的应用只有直连，写出来没有信息量（托盘里的应用现在都有路由模式）
+        TrayMode::Direct if !snapshot.app.spec().route_mode => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
@@ -2151,6 +2729,10 @@ fn app_children(
             ),
             None => texts.header_stack.to_string(),
         }),
+        TrayMode::Additive if snapshot.added.is_none() => {
+            Some(texts.additive_unavailable.to_string())
+        }
+        TrayMode::Additive => Some(texts.header_additive.to_string()),
     };
     if let Some(header) = header {
         children.push(TrayEntry::label(format!("info:{app}:header"), header));
@@ -2191,10 +2773,7 @@ fn app_children(
     children.push(TrayEntry::Separator);
     children.push(TrayEntry::item(
         format!("nav:app:{app}"),
-        fill(
-            texts.open_app_page,
-            &[("app", app_display_name(&snapshot.app))],
-        ),
+        fill(texts.open_app_page, &[("app", snapshot.app.display_name())]),
     ));
     children
 }
@@ -2208,11 +2787,7 @@ fn app_entry(
     if snapshot.providers.is_empty() {
         return TrayEntry::item(
             format!("nav:add:{app}"),
-            format!(
-                "{} · {}",
-                app_display_name(&snapshot.app),
-                texts.add_provider
-            ),
+            format!("{} · {}", snapshot.app.display_name(), texts.add_provider),
         );
     }
     TrayEntry::Submenu {
@@ -2308,7 +2883,6 @@ fn collect_snapshots(
     texts: &TrayTexts,
 ) -> Result<(Vec<AppSnapshot>, Vec<TrayProblem>), AppError> {
     let settings = crate::settings::get_settings();
-    let visible_apps = settings.visible_apps.clone().unwrap_or_default();
     let running = service_running(app_state);
     let profiles = if settings.show_profile_switcher {
         app_state.db.get_all_profiles()?
@@ -2318,7 +2892,7 @@ fn collect_snapshots(
 
     let accounts = TrayAccountLabels::load_from_disk(&crate::config::get_app_config_dir());
     let mut snapshots = Vec::new();
-    for app in TRAY_APPS.iter().filter(|app| visible_apps.is_visible(app)) {
+    for app in &shown_tray_apps(&settings) {
         snapshots.push(collect_app_snapshot(
             app_state, texts, &settings, app, running, &profiles, &accounts,
         )?);
@@ -2358,6 +2932,11 @@ fn collect_status(
                     )
                 })
             })
+            .collect(),
+        additive_membership: snapshots
+            .iter()
+            .filter(|snapshot| snapshot.mode == TrayMode::Additive)
+            .map(|snapshot| (snapshot.app.clone(), snapshot.added.clone()))
             .collect(),
     };
     Ok((snapshots, status))
@@ -2412,12 +2991,14 @@ pub struct PanelApp {
     pub name: &'static str,
     /// 在用那家的名字。
     pub current: Option<String>,
-    /// 直连 / 路由 / 聚合。
-    pub mode: &'static str,
+    /// 直连 / 路由 / 聚合；累加式应用写已添加几家，没有路由模式的应用为空串。
+    pub mode: String,
     /// 同一模式的机器可读值（`direct` / `route` / `stack`），面板按它给模式名上主题色。
     pub mode_kind: &'static str,
     /// 子面板标题下的说明（「路由 · 故障转移开启中」等）。
     pub header: Option<String>,
+    /// 勾着的那行写什么；为空时写「使用中」。
+    pub checked_text: Option<&'static str>,
     pub attention: Option<&'static str>,
     pub quota: Option<PanelQuota>,
     /// 还没有供应商：点这一行去添加。
@@ -2435,17 +3016,29 @@ pub struct PanelQuota {
     pub note: Option<String>,
     /// ChatGPT 订阅（Codex）可用的额度重置次数；没有这项数据时为空。
     pub reset_credits: Option<usize>,
+    /// 百分比是否按「已用」展示（同设置 `quota_shows_used`）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shows_used: bool,
+    /// 这份额度快照的查询时间戳（Unix 毫秒），前端用它固定已过时间避免旧数据漂移。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queried_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelQuotaLine {
     pub text: String,
+    /// 托盘面板专用的紧凑短档名（如 `5h`、`7d`、`30d`、`Gemini`、`Claude`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_label: Option<String>,
     /// 剩余百分比（0–100）；余额这种没有总额的为空，不画进度条。
     pub left: Option<f64>,
     pub warn: bool,
     /// 这一档什么时候重置（ISO 8601），前端按本地时间写。
     pub resets_at: Option<String>,
+    /// 这一档的周期总秒数（供前端绘制时间进度闸刀）；非周期档位为空。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_seconds: Option<u64>,
     /// `text` 里要上绿色的那段数值（还有余额时的金额）；其余为空。
     pub emphasis: Option<String>,
 }
@@ -2476,57 +3069,47 @@ fn panel_quota(
     texts: &TrayTexts,
     view: &QuotaView,
     now: chrono::DateTime<chrono::Local>,
-    reset_credits: Option<usize>,
 ) -> PanelQuota {
     match view {
-        QuotaView::Lines(lines) => PanelQuota {
+        QuotaView::Lines {
+            lines,
+            queried_at,
+            reset_credits,
+        } => PanelQuota {
             lines: lines
                 .iter()
                 .map(|line| PanelQuotaLine {
                     text: line.text.clone(),
+                    short_label: line.short_label.map(str::to_string),
                     left: line.left.is_finite().then(|| line.left.clamp(0.0, 100.0)),
                     warn: line.left < WARN_BELOW_PERCENT,
                     resets_at: line.resets_at.clone(),
+                    window_seconds: line.window_seconds,
                     emphasis: line.emphasis.clone(),
                 })
                 .collect(),
             note: None,
-            reset_credits,
+            reset_credits: *reset_credits,
+            shows_used: texts.quota_used,
+            queried_at: *queried_at,
         },
         QuotaView::Failed(_) => PanelQuota {
             lines: Vec::new(),
             note: quota_note(texts, view, now),
             reset_credits: None,
+            shows_used: texts.quota_used,
+            queried_at: None,
         },
     }
 }
 
-/// 缓存里 ChatGPT 订阅（客户端登录或托管 Codex 账号）还能用几次额度重置。
-fn cached_reset_credits(
-    usage_cache: &UsageCache,
-    app_type: &AppType,
-    source: Option<&TrayUsageSource>,
-) -> Option<usize> {
-    let count = |quota: &crate::services::subscription::SubscriptionQuota| {
-        quota
-            .reset_credits
-            .as_ref()
-            .map(|credits| credits.expires_at.len())
-    };
-    match source? {
-        TrayUsageSource::ManagedCodex(account_id) => {
-            usage_cache.with_codex_oauth(account_id, count).flatten()
-        }
-        TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, count).flatten(),
-        TrayUsageSource::ClaudeAccount(_) | TrayUsageSource::Script => None,
-    }
-}
-
-/// 菜单 id 里带的供应商 id：`prov:<应用>:<id>`、`nav:needs:<应用>:<id>`、`info:<应用>:blocked:<id>`。
+/// 菜单 id 里带的供应商 id：`prov:<应用>:<id>`、`nav:needs:<应用>:<id>`、`info:<应用>:blocked:<id>`、
+/// `nav:app:<应用>:card:<id>`。
 fn row_provider_id<'a>(id: &'a str, app: &str) -> Option<&'a str> {
     id.strip_prefix(&format!("prov:{app}:"))
         .or_else(|| id.strip_prefix(&format!("nav:needs:{app}:")))
         .or_else(|| id.strip_prefix(&format!("info:{app}:blocked:")))
+        .or_else(|| id.strip_prefix(&format!("nav:app:{app}:card:")))
         .filter(|id| !id.is_empty())
 }
 
@@ -2587,11 +3170,7 @@ fn panel_rows(
                         provider_id,
                         source.as_ref(),
                     )
-                    .map(|view| {
-                        let credits =
-                            cached_reset_credits(usage_cache, &snapshot.app, source.as_ref());
-                        panel_quota(texts, &view, now, credits)
-                    }),
+                    .map(|view| panel_quota(texts, &view, now)),
                 })
             });
             let kind = if provider.is_some() {
@@ -2626,33 +3205,30 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
         let app = snapshot.app.as_str();
         let providers = app_state.db.get_provider_rows(&snapshot.app)?.readable;
         let (header, rows) = panel_rows(&app_state.usage_cache, &texts, snapshot, &providers, now);
-        let credits = snapshot
-            .current_id
-            .as_deref()
-            .and_then(|id| providers.get(id))
-            .and_then(|provider| {
-                let source = tray_usage_source(&snapshot.app, provider);
-                cached_reset_credits(&app_state.usage_cache, &snapshot.app, source.as_ref())
-            });
         let quota = snapshot
             .quota
             .as_ref()
-            .map(|view| panel_quota(&texts, view, now, credits));
+            .map(|view| panel_quota(&texts, view, now));
         apps.push(PanelApp {
             app: app.to_string(),
-            name: app_display_name(&snapshot.app),
+            name: snapshot.app.display_name(),
             current: snapshot.current().map(|p| p.name.clone()),
-            mode: match snapshot.mode {
-                TrayMode::Direct => texts.header_direct,
-                TrayMode::Route | TrayMode::Failover => texts.mode_route,
-                TrayMode::Stack => texts.mode_stack,
-            },
+            mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
+                match snapshot.mode {
+                    TrayMode::Direct if !snapshot.app.spec().route_mode => "",
+                    TrayMode::Route | TrayMode::Failover => texts.mode_route,
+                    TrayMode::Stack => texts.mode_stack,
+                    _ => texts.header_direct,
+                }
+                .to_string()
+            }),
             mode_kind: match snapshot.mode {
-                TrayMode::Direct => "direct",
+                TrayMode::Direct | TrayMode::Additive => "direct",
                 TrayMode::Route | TrayMode::Failover => "route",
                 TrayMode::Stack => "stack",
             },
             header,
+            checked_text: (snapshot.mode == TrayMode::Additive).then_some(texts.added_label),
             attention: snapshot.needs_attention.then_some(texts.needs_attention),
             quota,
             add_id: snapshot
@@ -2866,10 +3442,13 @@ fn icon_with_problem_dot(icon: &Image<'_>, template: bool) -> Image<'static> {
 /// 出现在鼠标停留的别处，只有退出应用才消失。macOS 上出问题时照样有图标圆点，点开面板能看到问题区。
 pub const TRAY_TOOLTIP_ENABLED: bool = cfg!(not(target_os = "macos"));
 
+/// 托盘默认悬停提示（构建托盘时已设置；无问题时与之相同，启动首轮无需再调 `set_tooltip`）。
+pub const DEFAULT_TRAY_TOOLTIP: &str = "CC Switch";
+
 /// 悬停提示：平时 `CC Switch`，出问题时 `CC Switch · 需要处理：<问题区第一条>`。额度不算问题。
 fn tray_tooltip(texts: &TrayTexts, problems: &[TrayProblem]) -> String {
     match problems.first() {
-        None => "CC Switch".to_string(),
+        None => DEFAULT_TRAY_TOOLTIP.to_string(),
         Some(problem) => truncate_chars(
             &fill(
                 texts.tooltip_problem,
@@ -2880,8 +3459,34 @@ fn tray_tooltip(texts: &TrayTexts, problems: &[TrayProblem]) -> String {
     }
 }
 
-/// 现在托盘上的（有没有圆点，悬停提示）；`None` = 托盘图标还没建好，还是建图标时的样子。
+/// 现在托盘上的（有没有圆点，悬停提示）；`None` = 托盘图标还是建图标时的样子（无圆点、默认提示）。
 static APPLIED_INDICATOR: Mutex<Option<(bool, String)>> = Mutex::new(None);
+
+fn plan_indicator_update(
+    applied: &mut Option<(bool, String)>,
+    has_dot: bool,
+    tooltip: String,
+    tooltip_enabled: bool,
+) -> (bool, bool) {
+    let (prev_dot, prev_tip) = match applied.as_ref() {
+        Some((dot, tip)) => (*dot, tip.as_str()),
+        None => (
+            false,
+            if tooltip_enabled {
+                DEFAULT_TRAY_TOOLTIP
+            } else {
+                ""
+            },
+        ),
+    };
+    if applied.is_some() && prev_dot == has_dot && prev_tip == tooltip {
+        return (false, false);
+    }
+    let icon_changed = prev_dot != has_dot;
+    let tooltip_changed = tooltip_enabled && prev_tip != tooltip;
+    *applied = Some((has_dot, tooltip));
+    (icon_changed, tooltip_changed)
+}
 
 /// 问题区有内容时托盘图标加圆点、悬停提示写第一条问题（macOS 不设提示，见
 /// `TRAY_TOOLTIP_ENABLED`）；问题都消失后换回原图标和提示。只在变了时才动（Linux 每次换图标
@@ -2898,15 +3503,13 @@ fn update_problem_indicator(app: &tauri::AppHandle, texts: &TrayTexts, problems:
         String::new()
     };
     // 只在锁里比对和记账：换图标要回主线程执行，不能拿着锁等。
-    let icon_changed = {
+    let (icon_changed, tooltip_changed) = {
         let mut applied = APPLIED_INDICATOR.lock_recover();
-        if applied.as_ref() == Some(&(has_dot, tooltip.clone())) {
-            return;
-        }
-        let changed = applied.as_ref().map_or(has_dot, |(dot, _)| *dot != has_dot);
-        *applied = Some((has_dot, tooltip.clone()));
-        changed
+        plan_indicator_update(&mut applied, has_dot, tooltip.clone(), TRAY_TOOLTIP_ENABLED)
     };
+    if !icon_changed && !tooltip_changed {
+        return;
+    }
     if icon_changed {
         if let Some((base, template)) = base_tray_icon(app) {
             let icon = if has_dot {
@@ -2926,7 +3529,7 @@ fn update_problem_indicator(app: &tauri::AppHandle, texts: &TrayTexts, problems:
         }
     }
     // Linux（AppIndicator）不显示悬停提示，设了也无害。
-    if TRAY_TOOLTIP_ENABLED {
+    if tooltip_changed {
         if let Err(e) = tray.set_tooltip(Some(&tooltip)) {
             log::warn!("[Tray] 更新托盘悬停提示失败: {e}");
         }
@@ -2964,7 +3567,7 @@ fn update_tray_usage_labels(app: &tauri::AppHandle) {
             if let Err(e) = submenu.set_text(app_row_title(&texts, snapshot)) {
                 log::debug!(
                     "[Tray] 更新{}子菜单标题失败: {e}",
-                    app_display_name(&snapshot.app)
+                    snapshot.app.display_name()
                 );
             }
         }
@@ -3055,7 +3658,7 @@ pub fn native_menu_on_left_click(native: bool) -> bool {
     native && cfg!(not(target_os = "windows"))
 }
 
-/// 悬停到托盘图标时：账号副标题、问题区或反馈行变了就重建菜单。
+/// 悬停到托盘图标时：账号副标题、累加式配置、问题区或反馈行变了就重建菜单。
 /// 只在变了时重建，菜单还没打开，不会被关掉。
 pub fn refresh_tray_if_problems_changed(app: &tauri::AppHandle) {
     static LAST_CHECK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
@@ -3184,6 +3787,9 @@ fn navigate(app: &tauri::AppHandle, navigation: TrayNavigation) {
 }
 
 pub(crate) fn hide_main_to_tray(window: &tauri::Window) -> bool {
+    // 隐藏后读到的几何不可信（macOS 会报 1×1），退出时也不再保存隐藏的主窗口，
+    // 所以趁还可见先落盘一次（#7562）。
+    crate::save_window_state_before_exit(window.app_handle());
     if let Err(err) = window.hide() {
         log::warn!("主窗口隐藏失败: {err}");
         return false;
@@ -3209,6 +3815,7 @@ pub(crate) fn reveal_main_window(window: &tauri::WebviewWindow, _source: &'stati
     #[cfg(target_os = "windows")]
     let _ = window.set_skip_taskbar(false);
     let _ = window.unminimize();
+    #[cfg(not(target_os = "linux"))]
     crate::window_fit::fit_to_work_area(window);
     let _ = window.show();
     let _ = window.set_focus();
@@ -3338,7 +3945,7 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
         log::warn!("未知应用的供应商托盘事件: {event_id}");
         return true;
     };
-    log::info!("托盘切换 {} 到 {provider_id}", app_display_name(&app_type));
+    log::info!("托盘切换 {} 到 {provider_id}", app_type.display_name());
     let app_handle = app.clone();
     let provider_id = provider_id.to_string();
     tauri::async_runtime::spawn_blocking(move || {
@@ -3364,7 +3971,7 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
             }
             Ok(ClickOutcome::Unchanged) => {}
             Err(e) => {
-                log::error!("托盘切换{}失败: {e}", app_display_name(&app_type));
+                log::error!("托盘切换{}失败: {e}", app_type.display_name());
                 record_switch_failure(&app_type, e.to_string());
             }
         }
@@ -3377,7 +3984,7 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
 enum ClickOutcome {
     /// 切过去了；`mode` 是点击时的模式，决定要不要出反馈行。
     Switched { mode: TrayMode, name: String },
-    /// 已经在用 / 故障转移开着（只读）：什么都不做。
+    /// 已经在用 / 已添加 / 故障转移开着（只读）：什么都不做。
     Unchanged,
     /// 直连下点了需要路由的那家：不直接切。
     NeedsRoute,
@@ -3394,6 +4001,10 @@ fn handle_provider_click(
         return Ok(ClickOutcome::Unchanged);
     };
     let state = app_state.inner();
+    let mode = tray_mode(state, app_type);
+    if mode == TrayMode::Additive {
+        return add_provider_from_tray(state, app_type, provider_id);
+    }
     let current = crate::mode::current::provider_for(
         &state.db,
         app_type,
@@ -3402,11 +4013,10 @@ fn handle_provider_click(
     if current.as_deref() == Some(provider_id) {
         return Ok(ClickOutcome::Unchanged);
     }
-    let mode = tray_mode(state, app_type);
     if mode == TrayMode::Failover {
         log::info!(
             "{} 的故障转移开着，托盘只读，不切换",
-            app_display_name(app_type)
+            app_type.display_name()
         );
         return Ok(ClickOutcome::Unchanged);
     }
@@ -3417,10 +4027,47 @@ fn handle_provider_click(
     if mode == TrayMode::Direct && provider_needs_routing(app_type, &provider) {
         return Ok(ClickOutcome::NeedsRoute);
     }
-    crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
+    if *app_type == AppType::Agy {
+        // 绑了号的官方卡先把 agy 的登录切过去（同主界面切换）
+        let accounts = app.state::<crate::commands::AgyAccountState>();
+        crate::services::provider::agy_direct::switch_with_login(state, &accounts.0, provider_id)?;
+    } else {
+        crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
+    }
     Ok(ClickOutcome::Switched {
         mode,
         name: provider.name,
+    })
+}
+
+/// 累加式应用点一家：和主界面的「添加 / 启用」同一条路（Kimi 的添加不改默认模型，其他走
+/// `switch`）。托盘只加不减：移除要确认，默认那家还不能移除，这些都留在主界面。
+fn add_provider_from_tray(
+    state: &AppState,
+    app_type: &AppType,
+    provider_id: &str,
+) -> Result<ClickOutcome, AppError> {
+    let provider_rows = state.db.get_provider_rows(app_type)?;
+    let rows = &provider_rows.readable;
+    let provider = provider_rows
+        .get(provider_id)?
+        .ok_or_else(|| AppError::Message(format!("供应商 {provider_id} 不存在")))?;
+    if provider_opens_app(app_type, provider) {
+        return Ok(ClickOutcome::Unchanged);
+    }
+    let addable = added_provider_ids(&state.db, app_type, rows)
+        .is_some_and(|added| !added.iter().any(|id| id == provider_id));
+    if !addable {
+        return Ok(ClickOutcome::Unchanged);
+    }
+    if matches!(app_type, AppType::Kimi | AppType::Copilot) {
+        crate::services::ProviderService::add_to_live_config(state, app_type.clone(), provider_id)?;
+    } else {
+        crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
+    }
+    Ok(ClickOutcome::Switched {
+        mode: TrayMode::Additive,
+        name: provider.name.clone(),
     })
 }
 
@@ -3555,7 +4202,8 @@ pub fn schedule_tray_refresh(app: &tauri::AppHandle) {
 ///
 /// 刷新面与 `usage_view` 的展示面严格对齐 —— 每次悬停最多发
 /// `TRAY_APPS.len()` 个用量查询；按供应商用量开关查询，Codex 托管账号
-/// 未保存开关时与卡片一致默认启用。
+/// 未保存开关时与卡片一致默认启用。Antigravity 绑号的官方卡按 `AGY_TRAY_QUOTA_REUSE`
+/// 问 agy（只有 agy 现在登着的号会真的查，别的号读最后一次查到的）。
 pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
     use crate::commands::CopilotAuthState;
     use futures::future::join_all;
@@ -3577,19 +4225,18 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
 
     // 与 `create_tray_menu` 保持一致：用户隐藏的 app 不参与外部 API 查询，
     // 避免在未使用的 app 上浪费请求、撞 rate limit 或反复触发鉴权失败日志。
-    let visible_apps = crate::settings::get_settings()
-        .visible_apps
-        .unwrap_or_default();
+    let settings = crate::settings::get_settings();
+    let official_manual_only = settings.official_quota_manual_only;
 
     let mut usage_futures = Vec::new();
 
-    for app_type in TRAY_APPS.iter() {
-        if !visible_apps.is_visible(app_type) {
+    for app_type in &shown_tray_apps(&settings) {
+        if !has_current_provider(app_type) {
             continue;
         }
 
         let app_type_str = app_type.as_str();
-        let log_name = app_display_name(app_type);
+        let log_name = app_type.display_name();
 
         // 解析在用的那家；未设置 / 出错都静默跳过，与 create_tray_menu 的行为保持一致。
         let current_id = match crate::mode::current::provider_for(
@@ -3615,7 +4262,9 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
             }
         };
 
-        if let Some(source) = tray_usage_source(app_type, &current) {
+        if let Some(source) = tray_usage_source(app_type, &current)
+            .filter(|source| auto_refresh_allowed(source, &current, official_manual_only))
+        {
             let app_clone = app.clone();
             let state = app.state::<AppState>();
             let copilot_state = app.state::<CopilotAuthState>();
@@ -3639,6 +4288,41 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                         crate::commands::get_claude_account_quota(app_clone, state, account_id)
                             .await
                             .map(|_| ())
+                    }
+                    TrayUsageSource::XaiAccount(account_id) => {
+                        // 托盘不显示套餐，不多问那一次
+                        crate::commands::query_and_cache_xai_account(
+                            &app_clone,
+                            &state,
+                            &xai_state,
+                            Some(account_id),
+                            false,
+                        )
+                        .await
+                        .map(|_| ())
+                    }
+                    TrayUsageSource::AgyAccount(account_id) => {
+                        // 只有 agy 现在登着的号会真的起 agy 查；别的号读切走前最后一次的
+                        let accounts = app.state::<crate::commands::AgyAccountState>();
+                        match crate::commands::agy_quota(
+                            &accounts.0,
+                            Some(&account_id),
+                            AGY_TRAY_QUOTA_REUSE,
+                            false,
+                        )
+                        .await
+                        {
+                            Ok(quota) => {
+                                crate::commands::remember_account_quota(
+                                    &app_clone,
+                                    state.inner(),
+                                    account_id,
+                                    &quota,
+                                );
+                                Ok(())
+                            }
+                            Err(e) => Err(e),
+                        }
                     }
                     TrayUsageSource::Subscription => {
                         crate::commands::get_subscription_quota(app_clone, state, app_str)
@@ -3666,6 +4350,42 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
     join_all(usage_futures).await;
 }
 
+/// 托盘替 agy 当前登录的号查额度时，这么久内查过就不再起 agy（`/usage` 要启动 agy，七八秒）。
+const AGY_TRAY_QUOTA_REUSE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// 这一路额度查询打的是不是官方账号的接口。托管 Codex、Claude 账号、客户端订阅都是；
+/// 脚本路径里 GitHub Copilot 卡（查 Copilot 账号用量）和官方订阅模板（xAI OAuth 查
+/// SuperGrok 账号额度）也是，其余脚本是第三方余额 / 套餐查询。
+fn queries_official_account(source: &TrayUsageSource, provider: &Provider) -> bool {
+    match source {
+        // 没存用量配置的 Copilot 反代卡也查 Copilot 账号（tray_usage_source 只按卡认）
+        TrayUsageSource::Script if provider.is_github_copilot() => true,
+        TrayUsageSource::Script => provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.usage_script.as_ref())
+            .and_then(|script| script.template_type.as_deref())
+            .is_some_and(|template| {
+                template == TEMPLATE_TYPE_GITHUB_COPILOT
+                    || template == TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION
+            }),
+        _ => true,
+    }
+}
+
+/// 托盘自己发起的额度查询（悬停、面板弹出）能不能查这一家。「自动查询额度」关着时
+/// 不替官方账号查（托盘照常显示上次的缓存）；第三方余额脚本不是官方账号，照常刷新。
+fn auto_refresh_allowed(
+    source: &TrayUsageSource,
+    provider: &Provider,
+    official_manual_only: bool,
+) -> bool {
+    !official_manual_only || !queries_official_account(source, provider)
+}
+
+/// 没存用量配置的 Copilot 反代卡，面板替它补查的间隔（同卡片 `useCopilotQuota` 的轮询间隔）。
+const COPILOT_PANEL_QUERY_MINUTES: u64 = 5;
+
 /// 托盘面板发起过的脚本额度查询：(应用, 供应商 id) → 上次查询时间。
 static PANEL_SCRIPT_QUERIES: LazyLock<Mutex<HashMap<(AppType, String), std::time::Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -3681,20 +4401,22 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
     let Some(app_state) = app.try_state::<AppState>() else {
         return;
     };
-    let visible_apps = crate::settings::get_settings()
-        .visible_apps
-        .unwrap_or_default();
+    let settings = crate::settings::get_settings();
+    let official_manual_only = settings.official_quota_manual_only;
     let mut due = Vec::new();
-    for app_type in TRAY_APPS.iter().filter(|app| visible_apps.is_visible(app)) {
+    for app_type in &shown_tray_apps(&settings) {
         let rows = match app_state.db.get_provider_rows(app_type) {
             Ok(rows) => rows.readable,
             Err(e) => {
-                log::warn!("[Tray] 读取{}供应商失败: {e}", app_display_name(app_type));
+                log::warn!("[Tray] 读取{}供应商失败: {e}", app_type.display_name());
                 continue;
             }
         };
         for (id, provider) in &rows {
-            if tray_usage_source(app_type, provider) != Some(TrayUsageSource::Script) {
+            if !tray_usage_source(app_type, provider).is_some_and(|source| {
+                source == TrayUsageSource::Script
+                    && auto_refresh_allowed(&source, provider, official_manual_only)
+            }) {
                 continue;
             }
             let interval_minutes = provider
@@ -3702,6 +4424,10 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
                 .as_ref()
                 .and_then(|meta| meta.usage_script.as_ref())
                 .and_then(|script| script.auto_query_interval)
+                // Copilot 反代卡没有用量查询配置（入口已隐藏）：照卡片额度的 5 分钟间隔补查
+                .or_else(|| {
+                    is_copilot_proxy(app_type, provider).then_some(COPILOT_PANEL_QUERY_MINUTES)
+                })
                 .unwrap_or(0);
             if interval_minutes == 0 {
                 continue;
@@ -3709,7 +4435,7 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
             let interval = std::time::Duration::from_secs(interval_minutes * 60);
             let cached = app_state
                 .usage_cache
-                .with_script(app_type, id, |_| ())
+                .with_script(app_type, id, |_, _| ())
                 .is_some();
             let key = (app_type.clone(), id.clone());
             let mut queried = PANEL_SCRIPT_QUERIES.lock_recover();
@@ -3742,7 +4468,7 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
             if let Err(e) = result {
                 log::debug!(
                     "[Tray] 刷新{}供应商 {provider_id} 用量失败: {e}",
-                    app_display_name(&app_type)
+                    app_type.display_name()
                 );
             }
         }

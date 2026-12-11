@@ -75,7 +75,7 @@ pub(crate) fn sqlite_unsupported_in_temp_dir() -> bool {
 ///
 /// 用 `var_os` 而非 `var`：非 Unicode 的取值只应让路径变 lossy，而不该让
 /// “覆盖是否存在”的判断失效、进而退回真实用户目录。
-fn test_home_override() -> Option<PathBuf> {
+pub(crate) fn test_home_override() -> Option<PathBuf> {
     let raw = std::env::var_os("CC_SWITCH_TEST_HOME")?;
     // to_string_lossy 的结果必须先绑住，否则 trim 借的是一个已释放的临时值。
     let lossy = raw.to_string_lossy();
@@ -310,13 +310,17 @@ pub fn get_claude_settings_path() -> PathBuf {
     settings
 }
 
+pub(crate) fn get_default_app_config_dir() -> PathBuf {
+    get_home_dir().join(".cc-switch")
+}
+
 /// 获取应用配置目录路径 (~/.cc-switch)
 pub fn get_app_config_dir() -> PathBuf {
     if let Some(custom) = crate::app_store::get_app_config_dir_override() {
         return custom;
     }
 
-    let default_dir = get_home_dir().join(".cc-switch");
+    let default_dir = get_default_app_config_dir();
 
     // 兼容 v3.10.3：当用户环境存在 `HOME` 且与真实用户目录不同，
     // v3.10.3 可能在 `HOME/.cc-switch/` 下创建/使用了数据库。
@@ -354,6 +358,85 @@ pub fn get_app_config_dir() -> PathBuf {
     }
 
     default_dir
+}
+
+#[cfg(unix)]
+pub(crate) fn ensure_private_default_app_config_dir(dir: &Path) -> Result<(), AppError> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(AppError::io(dir, error)),
+    }
+
+    // Treat a symlink as a user-managed location. Open the directory itself so
+    // a concurrent replacement cannot redirect the permission change.
+    let metadata = fs::symlink_metadata(dir).map_err(|error| AppError::io(dir, error))?;
+    // SAFETY: geteuid takes no arguments and has no memory preconditions.
+    let uid = unsafe { libc::geteuid() };
+    if metadata.is_symlink() || metadata.uid() != uid {
+        return Ok(());
+    }
+    let open_directory = |flags| {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | flags)
+            .open(dir)
+    };
+    let (directory, path_only) = match open_directory(0) {
+        Ok(directory) => (directory, false),
+        #[cfg(target_os = "linux")]
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => (
+            open_directory(libc::O_PATH).map_err(|error| AppError::io(dir, error))?,
+            true,
+        ),
+        #[cfg(target_os = "macos")]
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => (
+            open_directory(libc::O_SEARCH).map_err(|error| AppError::io(dir, error))?,
+            false,
+        ),
+        Err(error) => return Err(AppError::io(dir, error)),
+    };
+    let metadata = directory
+        .metadata()
+        .map_err(|error| AppError::io(dir, error))?;
+    if metadata.uid() == uid && metadata.mode() & 0o7777 != 0o700 {
+        let permissions = fs::Permissions::from_mode(0o700);
+        let result = if path_only {
+            set_path_only_directory_permissions(&directory, permissions)
+        } else {
+            directory.set_permissions(permissions)
+        };
+        result.map_err(|error| AppError::io(dir, error))?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_path_only_directory_permissions(
+    directory: &fs::File,
+    permissions: fs::Permissions,
+) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+
+    // Linux fchmod rejects O_PATH descriptors. Resolving "." through the
+    // descriptor only needs search access and keeps the operation on that directory.
+    let fd = directory.as_raw_fd();
+    let mode = permissions.mode() as libc::mode_t;
+    // SAFETY: the directory keeps fd open, and c"." is NUL-terminated.
+    if unsafe { libc::fchmodat(fd, c".".as_ptr(), mode, 0) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() != std::io::ErrorKind::PermissionDenied {
+        return Err(error);
+    }
+
+    // With search access also missing, use the procfs link to the same descriptor.
+    fs::set_permissions(format!("/proc/self/fd/{fd}"), permissions)
 }
 
 /// 获取应用配置文件路径
@@ -436,6 +519,41 @@ pub fn write_text_file(path: &Path, data: &str) -> Result<(), AppError> {
 /// `config.toml`，第三方 Key 就写在里面）：Unix 下 0600。
 pub fn write_text_file_private(path: &Path, data: &str) -> Result<(), AppError> {
     atomic_write_private(path, data.as_bytes())
+}
+
+/// 读 CC Switch 自己的 JSON 数据文件（账号表这类）。没有文件时是默认值；读不了或
+/// 解析不了时先把它改名成 `<文件名>.unreadable-<毫秒时间戳>` 留着，再按默认值继续——
+/// 否则下一次保存会用空表把里面的数据整份覆盖掉。
+pub(crate) fn load_json_or_set_aside<T: serde::de::DeserializeOwned + Default>(
+    path: &Path,
+    tag: &str,
+) -> T {
+    let error = match fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => return value,
+            Err(error) => error.to_string(),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        Err(error) => error.to_string(),
+    };
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(
+        ".unreadable-{}",
+        chrono::Utc::now().timestamp_millis()
+    ));
+    let aside = PathBuf::from(aside);
+    match fs::rename(path, &aside) {
+        Ok(()) => log::warn!(
+            "[{tag}] {} 读不了（{error}），已改名为 {} 保留，按空表继续",
+            path.display(),
+            aside.display()
+        ),
+        Err(rename_error) => log::warn!(
+            "[{tag}] {} 读不了（{error}），改名保留也失败（{rename_error}），按空表继续",
+            path.display()
+        ),
+    }
+    T::default()
 }
 
 /// 原子写入：写入临时文件后 rename 替换，避免半写状态
@@ -789,6 +907,61 @@ mod tests {
     fn atomic_write_replaces_existing_file() {
         let dir = tempfile::tempdir().unwrap();
         assert_atomic_write_replaces_existing_file(dir.path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_app_config_dir_is_private_on_creation_and_upgrade() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".cc-switch");
+        ensure_private_default_app_config_dir(&dir).unwrap();
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+
+        let data = dir.join("existing-data");
+        fs::write(&data, b"existing contents").unwrap();
+        let upgrade_modes = [
+            0o755,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            0o300,
+            #[cfg(target_os = "linux")]
+            0o000,
+        ];
+        for mode in upgrade_modes {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+            ensure_private_default_app_config_dir(&dir).unwrap();
+
+            assert_eq!(
+                fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(fs::read(&data).unwrap(), b"existing contents");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_app_config_dir_preserves_symlink_target_permissions() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let home = tempfile::tempdir().unwrap();
+        let target = home.path().join("shared-config");
+        fs::create_dir(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        let dir = home.path().join(".cc-switch");
+        symlink(&target, &dir).unwrap();
+
+        ensure_private_default_app_config_dir(&dir).unwrap();
+
+        assert_eq!(fs::read_link(&dir).unwrap(), target);
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
     }
 
     #[test]

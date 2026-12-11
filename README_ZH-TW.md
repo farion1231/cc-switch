@@ -80,6 +80,11 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.string.ink/register?ref=661AE533A60AF110"><img src="assets/partners/logos/stringai-banner.png" alt="StringAI" width="150"></a></td>
+<td>感謝弦界 StringAI 贊助本專案！弦界 StringAI 是一個高性價比、高效穩定的模型 API 平台，一站式接入 AI 程式設計（Coding）、圖像生成（Image）、語音合成（TTS）和影片生成（Video）四大能力。匯聚全球多款知名模型，提供自部署、雲端服務商及官方 API 等多種資源選擇，滿足高校、企業、個人開發者和創業團隊的接入需求，並由專業團隊提供接入指導與技術支援。弦界為 CC Switch 使用者提供了專屬福利，透過<a href="https://www.string.ink/register?ref=661AE533A60AF110">此連結</a>註冊，首儲 3.74 美元送 3.74 美元，獲贈 3.74 美元額外獎勵額度！</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL"><img src="assets/partners/logos/fenno-banner.png" alt="Fenno.ai" width="150"></a></td>
 <td>感謝 Fenno.ai 贊助本專案！Fenno.ai 是一家穩定、高效的 API 中轉服務商，目前專注於 Codex 中轉。它相容 OpenAI 與 Anthropic 協定，可靈活用於 Codex、Claude Code、OpenCode 等主流程式開發工具，穩定支撐每日數千億 Token 的企業級負載，並支援境內外主體的企業（B2B）結算與發票。Fenno.ai 為 CC Switch 用戶提供專屬福利：透過<a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL">此連結</a>訂閱 $1.99 體驗方案，即可獲得價值 $50 的額度（有效期 7 天），並可賺取最高 20% 的推薦獎勵，邀請越多賺越多！</td>
 </tr>
@@ -100,13 +105,13 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
-<td width="180"><a href="https://gpt.ge/signup?aff=URNP"><img src="assets/partners/logos/vapi-banner.jpg" alt="V-API" width="150"></a></td>
-<td>感謝 V-API 贊助本專案！V-API 是一個已營運三年的品牌，致力於為個人、開發者與企業提供穩定、快速、安全的高品質 LLM API 服務平台，並支援正式合約與正規發票（一般 / 專用增值稅發票）。V-API 為 CC Switch 用戶提供專屬優惠：透過<a href="https://gpt.ge/signup?aff=URNP">此連結</a>註冊，首單即可立減 ¥2 並享 9 折！</td>
+<td width="180"><a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans"><img src="assets/partners/logos/fluxa-banner.png" alt="FluxA TokenPlan" width="150"></a></td>
+<td>感謝 FluxA 與百度智能雲贊助本專案！FluxA 與百度智能雲聯合推出 AgenticPlan，讓 AI Agent 具備自主購買、管理與使用模型、API 和工具的能力。其中包含最高 6 折的百度千帆 TokenPlan，可使用 DeepSeek V4、GLM 5.2、Kimi 等旗艦模型，另贈 FluxA AgentMarket API 額度，可解鎖 13,000+ 個涵蓋搜尋、資料擷取、社群媒體、金融、加密貨幣、圖像生成、影片等領域的付費 API。<br>在使用者授權下，AI Agent 還可使用官方 Visa 卡自主付款採購資源、管理 API Key、監控用量並規劃續訂，讓 Agent 從「自主完成任務」邁向真正的「自行規劃預算並完成任務」。透過<a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans">此連結</a>購買！</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans"><img src="assets/partners/logos/fluxa-banner.png" alt="FluxA TokenPlan" width="150"></a></td>
-<td>感謝 FluxA 與百度智能雲贊助本專案！FluxA 與百度智能雲聯合推出 AgenticPlan，讓 AI Agent 具備自主購買、管理與使用模型、API 和工具的能力。其中包含最高 6 折的百度千帆 TokenPlan，可使用 DeepSeek V4、GLM 5.2、Kimi 等旗艦模型，另贈 FluxA AgentMarket API 額度，可解鎖 13,000+ 個涵蓋搜尋、資料擷取、社群媒體、金融、加密貨幣、圖像生成、影片等領域的付費 API。<br>在使用者授權下，AI Agent 還可使用官方 Visa 卡自主付款採購資源、管理 API Key、監控用量並規劃續訂，讓 Agent 從「自主完成任務」邁向真正的「自行規劃預算並完成任務」。透過<a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans">此連結</a>購買！</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>感謝 SudoCode 贊助本專案！SudoCode 讓 Claude Code 與 Codex 共用一個 API 入口，一個 Key 即可同時接入兩款工具。主控台依模型列出每次請求的 Token 用量與費用，每一筆花費都一目瞭然。SudoCode 為 CC Switch 使用者提供專屬福利：透過<a href="https://links.sudocode.chat/cc-switch-web">此連結</a>註冊後加入 QQ 群 1030742788，即可領取價值人民幣 ¥10 的日卡！</td>
 </tr>
 
 <tr>
@@ -147,8 +152,8 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>感謝 88API Token 聚合平台贊助本專案！88API 是一家香港公司營運的一站式多模型 API 平台，主要面向開發者、創作者與 AI 應用使用者。透過統一介面即可存取文字、圖像、語音與影片模型，涵蓋 AI 程式開發、智慧翻譯、內容創作、配音、圖像生成與影片生成等常見工作流程。你可以直接在 CC Switch 中將它新增為供應商並切換使用。88API 支援主流國際支付方式，可開立發票，並提供企業級穩定服務。透過<a href="https://88api.ai/sign-up?aff=HSGY">此連結</a>註冊即可獲得專屬贈送額度！</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>感謝 88API Token 聚合平台贊助本專案！88API 是一家香港公司營運的一站式多模型 API 平台，主要面向開發者、創作者與 AI 應用使用者。透過統一介面即可存取文字、圖像、語音與影片模型，涵蓋 AI 程式開發、智慧翻譯、內容創作、配音、圖像生成與影片生成等常見工作流程。你可以直接在 CC Switch 中將它新增為供應商並切換使用。88API 支援主流國際支付方式，可開立發票，並提供企業級穩定服務。透過<a href="https://88api.net/sign-up?aff=HSGY">此連結</a>註冊即可獲得專屬贈送額度！</td>
 </tr>
 
 <tr>
@@ -362,6 +367,8 @@ paru -S cc-switch-bin
 | MiniMax Code | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Kimi Code | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Oh My Pi | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
+| CodeBuddy | 共存 | – | – | – | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| Qoder CLI | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **切換**：同一時間只有一個供應商生效；**共存**：多個供應商會同時寫入該工具自己的設定，由你在工具內挑選其中一個。
 - **本地路由**：CC Switch 在你的電腦上轉發請求並轉換 API 格式；詳見下方的[本地路由與故障轉移](#本地路由與故障轉移)。Claude Desktop 的供應商可使用「直連」或「模型映射」；使用「模型映射」時，請求會經過本地路由。
@@ -400,7 +407,7 @@ paru -S cc-switch-bin
 
 ### MCP、提示詞與 Skills
 
-- **統一的 MCP 面板** — 在同一處管理所有 MCP 伺服器，選擇每個伺服器要同步到哪些工具（Claude Code、Codex、Gemini CLI、Grok Build、OpenCode、Hermes、Pi、MiniMax Code、Kimi Code、Oh My Pi），從各工具匯入現有設定，並可透過 Deep Link 匯入
+- **統一的 MCP 面板** — 在同一處管理所有 MCP 伺服器，選擇每個伺服器要同步到哪些工具（Claude Code、Codex、Gemini CLI、Grok Build、OpenCode、Hermes、Pi、MiniMax Code、Kimi Code、Oh My Pi、CodeBuddy），從各工具匯入現有設定，並可透過 Deep Link 匯入
 - **提示詞** — 依工具分別建立的提示詞庫，附 Markdown 編輯器；啟用提示詞時會將其寫入該工具的提示詞檔案（CLAUDE.md / AGENTS.md / GEMINI.md），並先把檔案現有的內容存回提示詞庫，確保不會遺失任何內容。Pi 還可編輯 SYSTEM.md、APPEND_SYSTEM.md 與提示詞範本
 - **Skills** — 搜尋 skills.sh，或從 GitHub 儲存庫或 ZIP 檔案一鍵安裝；可檢查更新並一鍵全部更新；可自動同步到各工具、僅用符號連結，或僅用複本；也可選擇存放在 `~/.agents/skills`
 - 三個面板都支援搜尋，MCP 與 Skills 還可依工具一次全部啟用或停用；供應商、MCP 伺服器與提示詞都在內容區以整頁方式編輯，離開時若有未儲存的變更會先提醒你
@@ -575,6 +582,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 ```
 
 如果你是從桌面圖示啟動，請把它加到 `.desktop` 檔的 `Exec=` 行（例如 `env CC_SWITCH_GDK_BACKEND=wayland /path/to/AppImage`），或設定在你的工作階段環境中。這個變數是通用的：在點擊沒有反應的平鋪式 Wayland 合成器（sway/Hyprland）上，請改試 `CC_SWITCH_GDK_BACKEND=x11`。不設定則維持預設行為。
+
+</details>
+
+<details>
+<summary><strong>Linux：將 WebView 切換為軟體算繪</strong></summary>
+
+WebKitGTK 2.54.4 及以上版本在 GPU 算繪裝置可用時會啟用 WebView 加速，並透過共享記憶體傳輸畫面。若遇到白畫面、繪製異常或調整視窗大小時當機，請結束 CC Switch 後以 `CC_SWITCH_DISABLE_GPU=1` 重新啟動。
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
 
 </details>
 

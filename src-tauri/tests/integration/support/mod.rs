@@ -69,12 +69,14 @@ pub fn reset_test_fs() {
         ".cc-switch",
         ".gemini",
         ".grok",
+        ".hermes",
         ".config",
         ".minimax",
         ".omp",
         ".openclaw",
         ".pi",
         ".workbuddy",
+        ".workbuddy-ai",
         "profiles",
     ] {
         let path = home.join(sub);

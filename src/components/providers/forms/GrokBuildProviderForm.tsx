@@ -55,6 +55,12 @@ import {
 import { resolveProviderIcon } from "@/utils/providerIcon";
 import { useDraftEditorProjection } from "./hooks/useDraftEditorProjection";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
+import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  useOfficialAccountAddStep,
+} from "./shared";
 
 type GrokBuildProviderFormProps = Omit<ProviderFormProps, "appId">;
 
@@ -81,6 +87,8 @@ export function GrokBuildProviderForm({
   showButtons = true,
   inactiveFields = [],
   onEditorBaseChange,
+  onManageAuthAccounts,
+  onAccountLoginChange,
 }: GrokBuildProviderFormProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -98,6 +106,15 @@ export function GrokBuildProviderForm({
   );
   const [category, setCategory] = useState<ProviderCategory | undefined>(
     initialData?.category ?? "custom",
+  );
+  // 官方卡绑定的授权中心 xAI 账号（null = 跟随 Grok CLI 登录）
+  const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
+    string | null
+  >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  const isOfficialAccountAdd = !initialData && category === "official";
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
   );
   const [isPartner, setIsPartner] = useState(
     initialData?.meta?.isPartner ?? false,
@@ -335,6 +352,19 @@ export function GrokBuildProviderForm({
     // 官方条目：config 快照原样透传（新增时为空），不做自定义模型字段校验，
     // 也不重建 config —— 新增走 ensure seed，编辑只允许改名称/图标等元信息。
     if (category === "official") {
+      // 绑了账号的卡：切过来时 Grok CLI 的登录换成这个号；不绑就跟随 Grok CLI 自己的登录
+      const officialMeta: ProviderMeta | undefined = selectedXaiAccountId
+        ? {
+            ...(initialData?.meta ?? {}),
+            authBinding: {
+              source: "managed_account",
+              authProvider: "xai_oauth",
+              accountId: selectedXaiAccountId,
+            },
+          }
+        : initialData?.meta?.authBinding
+          ? { ...initialData.meta, authBinding: undefined }
+          : initialData?.meta;
       await onSubmit({
         ...values,
         name,
@@ -344,7 +374,7 @@ export function GrokBuildProviderForm({
         presetId: selectedPresetId ?? undefined,
         presetCategory: "official",
         isPartner: false,
-        meta: initialData?.meta,
+        meta: officialMeta,
       });
       return;
     }
@@ -458,6 +488,28 @@ export function GrokBuildProviderForm({
 
   const rawConfigError = validateGrokBuildConfig(rawConfig);
 
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={selectedPresetId}
+      presetEntries={grokPresetEntries}
+      presetCategoryLabels={presetCategoryLabels}
+      onPresetChange={handlePresetChange}
+      category={category}
+    />
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider="xai_oauth"
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
+
   return (
     <Form {...form}>
       <form
@@ -465,17 +517,23 @@ export function GrokBuildProviderForm({
         onSubmit={form.handleSubmit(handleSubmit)}
         className="space-y-6"
       >
-        {!initialData && (
-          <ProviderPresetSelector
-            selectedPresetId={selectedPresetId}
-            presetEntries={grokPresetEntries}
-            presetCategoryLabels={presetCategoryLabels}
-            onPresetChange={handlePresetChange}
-            category={category}
-          />
-        )}
+        {presetSelector}
 
         <BasicFormFields form={form} />
+
+        {category === "official" && (
+          <OfficialAccountManagedInfo
+            authProvider="xai_oauth"
+            accountId={selectedXaiAccountId}
+            onManageAuthAccounts={onManageAuthAccounts}
+            onBind={
+              initialData &&
+              !resolveManagedAccountId(initialData.meta, "xai_oauth")
+                ? setSelectedXaiAccountId
+                : undefined
+            }
+          />
+        )}
 
         {category !== "official" && (
           <>
