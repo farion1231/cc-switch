@@ -387,7 +387,7 @@ describe("Antigravity quota groups", () => {
     );
   });
 
-  it("refreshes breakdown countdown and pace live while open", async () => {
+  it("refreshes breakdown countdown live while anchoring pace to queriedAt until resetsAt", async () => {
     vi.restoreAllMocks();
     vi.useFakeTimers();
     try {
@@ -404,19 +404,27 @@ describe("Antigravity quota groups", () => {
         { name: "agy_third_party_five_hour", utilization: 10, resetsAt: null },
         { name: "agy_third_party_weekly", utilization: 10, resetsAt: null },
       ];
-      renderQuota(liveTiers, true, {}, vi.fn(), "left");
+      renderQuota(liveTiers, true, { queriedAt: start }, vi.fn(), "left");
       fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
       const dialog = screen.getByRole("dialog", { name: "各档额度" });
       expect(within(dialog).getByText("4h01m后重置")).toBeInTheDocument();
       expect(within(dialog).getByText("极快 · 应剩 80%")).toBeInTheDocument();
 
-      // 推进 1 小时并触发一次 30s 刷新，剩余 3h01m（应剩 60%，实际剩 60% → 正常 · 应剩 60%）
+      // 推进 1 小时并触发一次 30s 刷新：倒计时实时更新为 3h01m，但节奏锚定 queriedAt 仍保持「极快 · 应剩 80%」
       vi.setSystemTime(start + 60 * 60_000 - 30_000);
       await act(async () => {
         vi.advanceTimersByTime(30_000);
       });
       expect(within(dialog).getByText("3h01m后重置")).toBeInTheDocument();
-      expect(within(dialog).getByText("正常 · 应剩 60%")).toBeInTheDocument();
+      expect(within(dialog).getByText("极快 · 应剩 80%")).toBeInTheDocument();
+
+      // 越过重置点后，倒计时与过期节奏徽标均实时隐藏
+      vi.setSystemTime(start + (4 * 60 + 2) * 60_000 - 30_000);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(within(dialog).queryByText(/后重置/)).not.toBeInTheDocument();
+      expect(dialog.querySelector("[data-pace-badge]")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -685,8 +693,8 @@ describe("quota pace edge cases", () => {
     otherExpanded.unmount();
   });
 
-  it("computes stale snapshot pace against real-time now instead of freezing at queriedAt", () => {
-    // 2 小时前（5 小时已过 20%）查到已用 35%；现在实时已过 60%，未刷新时按实时 now 为 behind
+  it("anchors stale snapshot pace to queriedAt instead of drifting with wall-clock time", () => {
+    // 2 小时前（5 小时已过 20%）查到已用 35% → 超出进度；现在虽已过 60%，未刷新前仍锚定在 ahead
     const queriedAt = now - 2 * 3600_000;
     const resetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
     const { container } = renderQuota(
@@ -698,7 +706,7 @@ describe("quota pace edge cases", () => {
     );
     expect(container.querySelector("[data-pace-badge]")).toHaveAttribute(
       "data-pace-badge",
-      "behind",
+      "ahead",
     );
   });
 
@@ -721,7 +729,9 @@ describe("quota pace edge cases", () => {
     expect(within(dialog).getByText("进度差")).toBeInTheDocument();
     expect(within(dialog).getByText("日均可用")).toBeInTheDocument();
     expect(within(dialog).getByText("重置时间")).toBeInTheDocument();
-    expect(within(dialog).getByText(/数据较旧/)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("按 2 小时前查询时计算 · 数据较旧"),
+    ).toBeInTheDocument();
   });
 });
 

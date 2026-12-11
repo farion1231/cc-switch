@@ -4856,6 +4856,7 @@
       "count": "Sayı",
       "resetTime": "Sıfırlama",
       "mayHaveReset": "Sıfırlanmış olabilir",
+      "calculatedAtQuery": "Sorgu anına göre ({{time}})",
       "staleData": "Eski veri"
     }
   },

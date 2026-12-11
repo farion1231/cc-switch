@@ -4941,6 +4941,7 @@
       "count": "次数",
       "resetTime": "重置时间",
       "mayHaveReset": "可能已重置",
+      "calculatedAtQuery": "按 {{time}}查询时计算",
       "staleData": "数据较旧"
     }
   },

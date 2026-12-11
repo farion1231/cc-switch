@@ -4915,10 +4915,10 @@
       "badgeNormal": "Норма",
       "badgeAhead": "Быстро",
       "badgeFast": "Резко",
-      "targetLeftRoomy": "Запас · ост. {{target}}%",
-      "targetLeftNormal": "Норма · ост. {{target}}%",
-      "targetLeftAhead": "Быстро · ост. {{target}}%",
-      "targetLeftFast": "Резко · ост. {{target}}%",
+      "targetLeftRoomy": "Запас · план {{target}}%",
+      "targetLeftNormal": "Норма · план {{target}}%",
+      "targetLeftAhead": "Быстро · план {{target}}%",
+      "targetLeftFast": "Резко · план {{target}}%",
       "targetUsedRoomy": "Запас · время {{elapsed}}%",
       "targetUsedNormal": "Норма · время {{elapsed}}%",
       "targetUsedAhead": "Быстро · время {{elapsed}}%",
@@ -4939,6 +4939,7 @@
       "count": "Кол-во",
       "resetTime": "Сброс",
       "mayHaveReset": "Возможно, сброшено",
+      "calculatedAtQuery": "На момент запроса ({{time}})",
       "staleData": "Устаревшие данные"
     }
   },

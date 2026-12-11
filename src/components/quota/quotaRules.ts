@@ -58,6 +58,8 @@ export interface QuotaBreakdown {
   items: QuotaBreakdownItem[];
   /** 分隔线下面另列的几条（卡片上点开重置次数时，附带 Credits 余额） */
   footer?: QuotaBreakdownItem[];
+  /** 快照查询时间戳（Unix 毫秒），用于在明细弹窗刷新倒计时时保持节奏锚定到查询时刻 */
+  queriedAt?: number | null;
 }
 
 export interface QuotaBreakdownItem {
@@ -73,7 +75,7 @@ export interface QuotaBreakdownItem {
   pace?: QuotaPace | null;
   /** 重置时间（弹窗保持打开跨过重置点时用于实时隐藏过期徽标） */
   resetsAt?: string | null;
-  /** 原始档位行（传入时明细弹窗按实时时钟刷新倒计时与节奏） */
+  /** 原始档位行（传入时明细弹窗按实时时钟刷新倒计时，并在跨过重置点后自动隐藏过期节奏） */
   line?: QuotaLine;
 }
 

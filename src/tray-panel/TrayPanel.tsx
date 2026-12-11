@@ -330,6 +330,7 @@ function QuotaBlock({
           ? line.windowSeconds * 1000
           : null,
       now: nowMs,
+      queriedAt: quota.queriedAt,
       display,
     });
     const when = line.resetsAt

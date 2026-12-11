@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
 import {
   QuotaDetailRow,
   hasQuotaDetail,
 } from "@/components/quota/QuotaDetailRow";
+import { QuotaBars } from "@/components/quota/QuotaLines";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import { QuotaPaceBadge } from "@/components/quota/QuotaPaceBadge";
 import {
@@ -58,6 +59,7 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     "quota.detail.count": "次数",
     "quota.detail.resetTime": "重置时间",
     "quota.detail.mayHaveReset": "可能已重置",
+    "quota.detail.calculatedAtQuery": "按 {{time}}查询时计算",
     "quota.detail.staleData": "数据较旧",
   };
   const template = templates[key] ?? key;
@@ -244,28 +246,77 @@ describe("quotaPace", () => {
     expect(lateOnPace.status).toBe("on_pace");
   });
 
-  it("uses real-time now instead of freezing stale snapshots and hides after resetsAt", () => {
+  it("anchors stale snapshot pace to queriedAt instead of drifting with wall-clock time, while still hiding after resetsAt", () => {
     const queriedAt = now - 2 * 3600_000;
     const resetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
-    // 查询时已过 20%（已用 30%），2 小时后实时进度已到 60%，应按实时 now 计算为 behind
-    const live = computeQuotaPace({
-      left: 70,
+    // 查询时已过 20%（已用 35% → +15% ahead）；2 小时后未刷新，锚定 queriedAt 仍为 ahead 而非翻成 behind
+    const anchored = computeQuotaPace({
+      left: 65,
+      resetsAt,
+      windowMs: 5 * 3600_000,
+      now,
+      queriedAt,
+      display: "used",
+    })!;
+    expect(anchored.elapsedRounded).toBe(20);
+    expect(anchored.deltaPercent).toBe(15);
+    expect(anchored.remainingMs).toBe(4 * 3600_000);
+    expect(anchored.status).toBe("ahead");
+
+    const line = tierLine(
+      t,
+      { name: "five_hour", utilization: 35, resetsAt },
+      "5 小时",
+      { display: "used" },
+    );
+    expect(quotaLinePace(line, { now, queriedAt })).toMatchObject({
+      elapsedRounded: 20,
+      deltaPercent: 15,
+      status: "ahead",
+    });
+
+    // 未提供 queriedAt 或 queriedAt 超前于 now 时，回落到实时 now（已过 60% → behind）
+    const withoutQueryTime = computeQuotaPace({
+      left: 65,
       resetsAt,
       windowMs: 5 * 3600_000,
       now,
       display: "used",
     })!;
-    expect(live.elapsedRounded).toBe(60);
-    expect(live.deltaPercent).toBe(-30);
-    expect(live.status).toBe("behind");
+    expect(withoutQueryTime.elapsedRounded).toBe(60);
+    expect(withoutQueryTime.status).toBe("behind");
 
-    // 越过重置点后返回 null
+    const futureQueryTime = computeQuotaPace({
+      left: 65,
+      resetsAt,
+      windowMs: 5 * 3600_000,
+      now,
+      queriedAt: now + 10 * 60_000,
+      display: "used",
+    })!;
+    expect(futureQueryTime.elapsedRounded).toBe(60);
+    expect(futureQueryTime.status).toBe("behind");
+
+    // 7 天旧快照的日均预算也锚定至查询时刻（当时剩 5 天、剩 55% → 11%/天，不因拖延 2 天虚高到 18.3%/天）
+    const staleWeeklyQuery = now - 2 * 24 * 3600_000;
+    const staleWeekly = computeQuotaPace({
+      left: 55,
+      resetsAt: new Date(staleWeeklyQuery + 5 * 24 * 3600_000).toISOString(),
+      windowMs: 7 * 24 * 3600_000,
+      now,
+      queriedAt: staleWeeklyQuery,
+      display: "left",
+    })!;
+    expect(staleWeekly.dailyBudgetPercent).toBeCloseTo(11, 5);
+
+    // 越过重置点后仍按实时 now 返回 null
     expect(
       computeQuotaPace({
-        left: 70,
+        left: 65,
         resetsAt,
         windowMs: 5 * 3600_000,
         now: Date.parse(resetsAt) + 1000,
+        queriedAt,
         display: "used",
       }),
     ).toBeNull();
@@ -273,10 +324,18 @@ describe("quotaPace", () => {
 
   it("enforces boundary guards for exhausted, near-start, near-end, and over-window tiers", () => {
     const windowMs = 5 * 3600_000;
-    // left <= 0 → null（已用完看倒计时即可）
+    // left <= 0 或四舍五入后剩余为 0%（已用 100%）→ null（已用完看倒计时即可）
     expect(
       computeQuotaPace({
         left: 0,
+        resetsAt: new Date(now + 2 * 3600_000).toISOString(),
+        windowMs,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      computeQuotaPace({
+        left: 0.3,
         resetsAt: new Date(now + 2 * 3600_000).toISOString(),
         windowMs,
         now,
@@ -396,8 +455,15 @@ describe("quotaPace", () => {
     expect(formatDailyPercent(3.33)).toBe("3.3");
     expect(formatDailyPercent(0.04)).toBe("<0.1");
 
-    // 纯日期串按 UTC 格式化日期，不附带时区偏移小时
+    // 纯日期串按 UTC 格式化日期，不附带时区偏移小时；同年判定对齐本地日历年
     expect(formatResetDateTime("2026-12-01", "en-US", now)).toBe("Dec 1");
+    expect(
+      formatResetDateTime(
+        "2027-02-01",
+        "en-US",
+        new Date(2027, 0, 1, 1, 0, 0).getTime(),
+      ),
+    ).toBe("Feb 1");
     // 跨年日期带年份
     expect(formatResetDateTime("2027-01-01", "en-US", now)).toContain("2027");
     // 含时刻的 ISO 串带具体时间
@@ -728,7 +794,8 @@ describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
       within(dialog).getByText("quota.detail.currentExpectedLeft"),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("35%")).toBeInTheDocument();
-    expect(within(dialog).getByText("71%")).toBeInTheDocument();
+    // 锚定到 2 小时前查询时刻（剩余 5d2h / 7d → 应剩 73%），而非漂移到 71%
+    expect(within(dialog).getByText("73%")).toBeInTheDocument();
     expect(
       within(dialog).getByText("quota.detail.paceDelta"),
     ).toBeInTheDocument();
@@ -744,8 +811,31 @@ describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
       within(dialog).getByText("quota.detail.resetTime"),
     ).toBeInTheDocument();
     expect(
+      within(dialog).getByText(/quota\.detail\.calculatedAtQuery/),
+    ).toBeInTheDocument();
+    expect(
       within(dialog).getByText(/quota\.detail\.staleData/),
     ).toBeInTheDocument();
+
+    // 20 分钟前查询且有节奏：显示「按查询时计算」，不附带「数据较旧」
+    rerender(
+      <QuotaDetailRow
+        label="每周"
+        line={weeklyLeft}
+        queriedAt={now - 20 * 60_000}
+        now={now}
+        align="end"
+      >
+        <span>row-trigger</span>
+      </QuotaDetailRow>,
+    );
+    const mediumAgeDialog = screen.getByRole("dialog", { name: "每周" });
+    expect(
+      within(mediumAgeDialog).getByText("quota.detail.calculatedAtQuery"),
+    ).toBeInTheDocument();
+    expect(
+      within(mediumAgeDialog).queryByText(/quota\.detail\.staleData/),
+    ).not.toBeInTheDocument();
 
     // 切到 used 模式 + on_pace（省略进度差行）+ 新鲜快照（省略底行）
     const onPaceUsed = tierLine(
@@ -780,10 +870,13 @@ describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
       within(usedDialog).queryByText("quota.detail.dailyBudget"),
     ).not.toBeInTheDocument();
     expect(
+      within(usedDialog).queryByText(/quota\.detail\.calculatedAtQuery/),
+    ).not.toBeInTheDocument();
+    expect(
       within(usedDialog).queryByText(/quota\.updatedAt/),
     ).not.toBeInTheDocument();
 
-    // 已过重置点：无节奏徽标，显示「可能已重置」
+    // 已过重置点：无节奏徽标，显示「可能已重置」，底行回落为普通更新时间
     const expiredLine = tierLine(
       t,
       {
@@ -816,6 +909,9 @@ describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
       within(expiredDialog).getByText("quota.updatedAt"),
     ).toBeInTheDocument();
     expect(
+      within(expiredDialog).queryByText(/quota\.detail\.calculatedAtQuery/),
+    ).not.toBeInTheDocument();
+    expect(
       within(expiredDialog).queryByText(/quota\.detail\.staleData/),
     ).not.toBeInTheDocument();
   });
@@ -841,6 +937,12 @@ describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
 
     expect(hasQuotaDetail(tierRow, quotaLinePace(tierRow, now))).toBe(true);
     expect(hasQuotaDetail(plainCredits, null)).toBe(false);
+    expect(
+      hasQuotaDetail({ ...plainCredits, resetsAt: "not-a-date" }, null),
+    ).toBe(false);
+    expect(hasQuotaDetail({ ...plainCredits, resetsAt: "   " }, null)).toBe(
+      false,
+    );
 
     const { container } = render(
       <AccountQuotaColumn
@@ -915,5 +1017,199 @@ describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
       "used",
     );
     expect(wb?.line.display).toBe("used");
+  });
+
+  it("syncs useNow immediately when AccountQuotaColumn transitions from idle to rows after a delay", () => {
+    vi.useFakeTimers();
+    try {
+      const mountAt = Date.parse("2026-12-08T08:00:00Z");
+      vi.setSystemTime(mountAt);
+      const { container, rerender } = render(
+        <AccountQuotaColumn
+          login="alice"
+          state={{ kind: "note", text: "点刷新查询额度" }}
+          queriedAt={null}
+          loading={false}
+          onRefresh={() => {}}
+        />,
+      );
+
+      // 10 分钟后手动刷新拿到 5 小时档（剩 4h55m）；若 useNow 不立即同步，remainingMs 将大于 5h 导致闸刀丢失 30 秒
+      const refreshedAt = mountAt + 10 * 60_000;
+      vi.setSystemTime(refreshedAt);
+      const freshTier = tierLine(
+        t,
+        {
+          name: "five_hour",
+          utilization: 30,
+          resetsAt: new Date(
+            refreshedAt + (4 * 60 + 55) * 60_000,
+          ).toISOString(),
+        },
+        "5 小时",
+        { display: "left" },
+      );
+
+      act(() => {
+        rerender(
+          <AccountQuotaColumn
+            login="alice"
+            state={{
+              kind: "rows",
+              rows: [{ label: "5 小时", line: freshTier }],
+            }}
+            queriedAt={refreshedAt}
+            loading={false}
+            onRefresh={() => {}}
+          />,
+        );
+      });
+
+      expect(container.querySelector("[data-pace-marker]")).toHaveAttribute(
+        "data-pace-marker",
+        "fast",
+      );
+      expect(screen.getByText("4h55m")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("anchors pace to queriedAt while reading fresh countdown when standalone QuotaDetailRow opens later, and wraps long values cleanly", () => {
+    vi.useFakeTimers();
+    try {
+      const mountAt = Date.parse("2026-12-08T08:00:00Z");
+      vi.setSystemTime(mountAt);
+      const resetsAt = new Date(mountAt + 3 * 3600_000).toISOString();
+      const line = tierLine(
+        t,
+        { name: "five_hour", utilization: 60, resetsAt },
+        "5 小时",
+        { display: "left" },
+      );
+
+      const { rerender } = render(
+        <QuotaDetailRow
+          label="5 小时"
+          line={line}
+          queriedAt={mountAt}
+          align="start"
+        >
+          <span>open-row</span>
+        </QuotaDetailRow>,
+      );
+
+      // 挂载 1 小时后才点开：节奏锚定在 queriedAt（40% 已过 / 应剩 60%，实剩 40% → fast），倒计时读新鲜时钟（2h00m）
+      vi.setSystemTime(mountAt + 3600_000);
+      fireEvent.click(
+        screen.getByRole("button", { name: "quota.detail.openLabel" }),
+      );
+
+      const dialog = screen.getByRole("dialog", { name: "5 小时" });
+      expect(dialog.querySelector("[data-pace-badge]")).toHaveAttribute(
+        "data-pace-badge",
+        "fast",
+      );
+      expect(within(dialog).getByText(/2h00m/)).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/quota\.detail\.calculatedAtQuery/),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/quota\.detail\.staleData/),
+      ).toBeInTheDocument();
+      // 长文案格允许在触达 max-w-[360px] 时换行，不强制 nowrap 溢出边框
+      const resetDd = within(dialog).getByText(/2h00m/);
+      expect(resetDd).toHaveClass("break-words");
+      expect(resetDd).not.toHaveClass("whitespace-nowrap");
+
+      // 未传 queriedAt 时按实时时钟计算节奏（剩 2h → 已过 60%，应剩 40%，实剩 40% → on_pace）
+      rerender(
+        <QuotaDetailRow
+          label="5 小时"
+          line={line}
+          queriedAt={null}
+          align="start"
+        >
+          <span>open-row</span>
+        </QuotaDetailRow>,
+      );
+      expect(
+        screen
+          .getByRole("dialog", { name: "5 小时" })
+          .querySelector("[data-pace-badge]"),
+      ).toHaveAttribute("data-pace-badge", "on_pace");
+
+      // 传了 queriedAt 且在弹窗打开期间跨过重置点：节奏徽标消失、显示「可能已重置」，底行切回更新时间
+      rerender(
+        <QuotaDetailRow
+          label="5 小时"
+          line={line}
+          queriedAt={mountAt}
+          align="start"
+        >
+          <span>open-row</span>
+        </QuotaDetailRow>,
+      );
+      vi.setSystemTime(mountAt + 3 * 3600_000 + 60_000 - 30_000);
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      const expiredDialog = screen.getByRole("dialog", { name: "5 小时" });
+      expect(expiredDialog.querySelector("[data-pace-badge]")).toBeNull();
+      expect(
+        within(expiredDialog).getByText(/quota\.detail\.mayHaveReset/),
+      ).toBeInTheDocument();
+      expect(
+        within(expiredDialog).getByText(/quota\.updatedAt/),
+      ).toBeInTheDocument();
+      expect(
+        within(expiredDialog).queryByText(/quota\.detail\.calculatedAtQuery/),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("upgrades periodic rows in QuotaBars to clickable popovers while keeping plain rows intact", () => {
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const tierRow = tierLine(
+      t,
+      { name: "five_hour", utilization: 35, resetsAt },
+      "5 小时",
+      { display: "used" },
+    );
+    const balanceRow: QuotaLine = {
+      key: "balance",
+      left: Infinity,
+      tone: "normal",
+      text: "余额 12.00 USD",
+      value: "12.00 USD",
+      detail: "Plan A · 余额 12.00 USD",
+    };
+
+    render(
+      <QuotaBars
+        title="Token Plan"
+        queriedAt={now}
+        rows={[
+          { label: "5 小时", line: tierRow },
+          { label: "余额", line: balanceRow },
+        ]}
+      />,
+    );
+
+    const detailBtn = screen.getByRole("button", {
+      name: "quota.detail.openLabel",
+    });
+    expect(detailBtn).not.toHaveAttribute("title");
+    fireEvent.click(detailBtn);
+    expect(screen.getByRole("dialog", { name: "5 小时" })).toBeInTheDocument();
+
+    const balanceMeter = screen.getByRole("meter", {
+      name: "余额: 12.00 USD",
+    });
+    expect(balanceMeter.closest("[title]")?.getAttribute("title")).toContain(
+      "Plan A",
+    );
   });
 });

@@ -4939,8 +4939,9 @@
       "dailyBudget": "日均可用",
       "dailyBudgetValue": "{{daily}}%（均速 {{even}}%）",
       "count": "次數",
-      "resetTime": "重置時間",
-      "mayHaveReset": "可能已重置",
+      "resetTime": "重設時間",
+      "mayHaveReset": "可能已重設",
+      "calculatedAtQuery": "按 {{time}}查詢時計算",
       "staleData": "資料較舊"
     }
   },

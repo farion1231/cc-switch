@@ -4917,10 +4917,10 @@
       "badgeNormal": "OK",
       "badgeAhead": "Fast",
       "badgeFast": "Rapid",
-      "targetLeftRoomy": "Roomy · {{target}}% left",
-      "targetLeftNormal": "OK · {{target}}% left",
-      "targetLeftAhead": "Fast · {{target}}% left",
-      "targetLeftFast": "Rapid · {{target}}% left",
+      "targetLeftRoomy": "Roomy · exp. {{target}}%",
+      "targetLeftNormal": "OK · exp. {{target}}%",
+      "targetLeftAhead": "Fast · exp. {{target}}%",
+      "targetLeftFast": "Rapid · exp. {{target}}%",
       "targetUsedRoomy": "Roomy · {{elapsed}}% elapsed",
       "targetUsedNormal": "OK · {{elapsed}}% elapsed",
       "targetUsedAhead": "Fast · {{elapsed}}% elapsed",
@@ -4941,6 +4941,7 @@
       "count": "Count",
       "resetTime": "Resets",
       "mayHaveReset": "May have reset",
+      "calculatedAtQuery": "As of query {{time}}",
       "staleData": "Stale data"
     }
   },

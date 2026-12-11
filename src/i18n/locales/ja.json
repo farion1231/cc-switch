@@ -4907,8 +4907,8 @@
     "pace": {
       "leftBehind": "目安残り {{target}}% · {{diff}}% 余裕",
       "leftOnPace": "目安残り {{target}}% · ペース通り",
-      "leftAhead": "目安残り {{target}}% · {{diff}}% 超過",
-      "leftFast": "目安残り {{target}}% · {{diff}}% 超過（逼迫）",
+      "leftAhead": "目安残り {{target}}% · {{diff}}% 不足",
+      "leftFast": "目安残り {{target}}% · {{diff}}% 不足（逼迫）",
       "usedBehind": "時間経過 {{elapsed}}% · {{diff}}% 余裕",
       "usedOnPace": "時間経過 {{elapsed}}% · ペース通り",
       "usedAhead": "時間経過 {{elapsed}}% · {{diff}}% 超過",
@@ -4934,13 +4934,14 @@
       "currentElapsed": "使用 / 経過",
       "paceDelta": "ペース差",
       "deltaBehind": "余裕 {{diff}}% · {{duration}}",
-      "deltaOverLeft": "超過 {{diff}}% · {{duration}}",
+      "deltaOverLeft": "不足 {{diff}}% · {{duration}}",
       "deltaOverUsed": "超過 {{diff}}% · {{duration}}",
       "dailyBudget": "1日あたり",
       "dailyBudgetValue": "{{daily}}%（平均 {{even}}%）",
       "count": "回数",
       "resetTime": "リセット",
       "mayHaveReset": "リセット済みの可能性",
+      "calculatedAtQuery": "{{time}}の取得時点で算出",
       "staleData": "データが古い"
     }
   },

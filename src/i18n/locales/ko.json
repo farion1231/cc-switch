@@ -4907,8 +4907,8 @@
     "pace": {
       "leftBehind": "예상 잔여 {{target}}% · {{diff}}% 여유",
       "leftOnPace": "예상 잔여 {{target}}% · 정상 페이스",
-      "leftAhead": "예상 잔여 {{target}}% · {{diff}}% 초과",
-      "leftFast": "예상 잔여 {{target}}% · {{diff}}% 초과 (빠듯)",
+      "leftAhead": "예상 잔여 {{target}}% · {{diff}}% 부족",
+      "leftFast": "예상 잔여 {{target}}% · {{diff}}% 부족 (빠듯)",
       "usedBehind": "시간 경과 {{elapsed}}% · {{diff}}% 여유",
       "usedOnPace": "시간 경과 {{elapsed}}% · 정상 페이스",
       "usedAhead": "시간 경과 {{elapsed}}% · {{diff}}% 초과",
@@ -4934,13 +4934,14 @@
       "currentElapsed": "사용 / 경과",
       "paceDelta": "페이스 차",
       "deltaBehind": "여유 {{diff}}% · {{duration}}",
-      "deltaOverLeft": "초과 {{diff}}% · {{duration}}",
+      "deltaOverLeft": "부족 {{diff}}% · {{duration}}",
       "deltaOverUsed": "초과 {{diff}}% · {{duration}}",
       "dailyBudget": "일평균 가용",
       "dailyBudgetValue": "{{daily}}% (평균 {{even}}%)",
       "count": "횟수",
       "resetTime": "초기화",
       "mayHaveReset": "초기화되었을 수 있음",
+      "calculatedAtQuery": "{{time}} 조회 기준 계산",
       "staleData": "오래된 데이터"
     }
   },

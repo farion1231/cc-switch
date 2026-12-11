@@ -192,7 +192,11 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
         queriedAt={lastQueriedAt}
         loading={loading}
         onRefresh={refresh}
-        breakdown={tierBreakdown(t, tiers, display) ?? undefined}
+        breakdown={
+          tierBreakdown(t, tiers, display, {
+            queriedAt: lastQueriedAt,
+          }) ?? undefined
+        }
       />
     ) : (
       <QuotaBars

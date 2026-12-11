@@ -169,7 +169,10 @@ export function tierBreakdown(
   t: TFunction,
   tiers: QuotaTier[],
   display: QuotaDisplay = "left",
-  { paceDisabled = false }: { paceDisabled?: boolean } = {},
+  {
+    queriedAt,
+    paceDisabled = false,
+  }: { queriedAt?: number | null; paceDisabled?: boolean } = {},
 ): QuotaBreakdown | null {
   const known = tiers.filter((tier) => tier.name in TIER_I18N_KEYS);
   if (collapseInlineGroups(known).length === known.length) return null;
@@ -177,6 +180,7 @@ export function tierBreakdown(
   return {
     title: t("quota.windows.title"),
     openLabel: t("quota.windows.showAll"),
+    queriedAt,
     items: known.map((tier) => {
       const label = tierLabel(t, tier.name);
       const line = tierLine(t, tier, label, { display, paceDisabled });
@@ -186,7 +190,7 @@ export function tierBreakdown(
         hint: resetText(t, line, now) ?? undefined,
         value: line.value ?? line.text,
         tone: line.tone,
-        pace: quotaLinePace(line, now),
+        pace: quotaLinePace(line, { now, queriedAt }),
         resetsAt: line.resetsAt,
         line,
       };
@@ -452,6 +456,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
         onRefresh={refetch}
         breakdown={
           tierBreakdown(t, quota.tiers || [], display, {
+            queriedAt: quota.queriedAt,
             paceDisabled: isInferredWindowTool(quota.tool),
           }) ?? undefined
         }

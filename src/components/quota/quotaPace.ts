@@ -21,7 +21,7 @@ export interface QuotaPace {
   elapsedRounded: number;
   /** 周期总时长（毫秒） */
   windowMs: number;
-  /** 距离重置剩余时长（毫秒） */
+  /** 截至计算基准时刻（`min(now, queriedAt)` 或 `now`）距离重置的剩余时长（毫秒） */
   remainingMs: number;
   /** 已用整数百分比减去已过时间整数百分比：>0 超出进度，<0 低于进度，0 持平 */
   deltaPercent: number;
@@ -131,9 +131,9 @@ const PACE_MAX_ELAPSED_PERCENT = 99.5;
 
 /**
  * 计算当前用量相对周期时间进度的基准线（闸刀）：
- * - 周期未开始（无 resetsAt）、已用完（left <= 0）、已过重置点（resetMs <= now）、
+ * - 周期未开始（无 resetsAt）、已用完（left <= 0 或四舍五入后剩余为 0%）、已过重置点（按 now 判断）、
  *   剩余时间超出周期总长、即将重置（elapsed >= 99.5%）或刚启动且未消耗（elapsed < 0.5% && used === 0）时返回 null；
- * - 时间基准始终以实时 `now` 计算（旧快照不再冻结在 `queriedAt`，由详情弹窗底行提示快照更新时间）；
+ * - 传入 queriedAt 时，已过时间与派生指标锚定至查询时刻（min(now, queriedAt)），避免旧快照随时间漂移把「偏快/极快」翻转成「宽裕」；
  * - 「已用」模式下闸刀位于已过时间比例，「剩余」模式下位于剩余时间比例；
  * - 4 档分级：|delta| <= 5 → on_pace；delta < -5 → behind；delta >= 20 或 left / expectedLeft < 0.5 → fast；其余 → ahead。
  */
@@ -142,12 +142,14 @@ export function computeQuotaPace({
   resetsAt,
   windowMs,
   now = Date.now(),
+  queriedAt,
   display = "left",
 }: {
   left: number | null | undefined;
   resetsAt: string | null | undefined;
   windowMs: number | null | undefined;
   now?: number;
+  queriedAt?: number | null;
   display?: QuotaDisplay;
 }): QuotaPace | null {
   if (
@@ -163,9 +165,14 @@ export function computeQuotaPace({
   }
   const resetMs = Date.parse(resetsAt);
   if (!Number.isFinite(resetMs)) return null;
+  // 是否过了重置点仍按当前时间 now 判断
   if (resetMs <= now) return null;
 
-  const remainingMs = resetMs - now;
+  const asOf =
+    typeof queriedAt === "number" && Number.isFinite(queriedAt) && queriedAt > 0
+      ? Math.min(now, queriedAt)
+      : now;
+  const remainingMs = resetMs - asOf;
   if (remainingMs <= 0 || remainingMs >= windowMs) return null;
 
   const elapsedPercent = ((windowMs - remainingMs) / windowMs) * 100;
@@ -178,6 +185,9 @@ export function computeQuotaPace({
   }
 
   const usedRounded = Math.max(0, Math.min(100, Math.round(100 - left)));
+  if (usedRounded >= 100) {
+    return null;
+  }
   if (elapsedPercent < PACE_MIN_ELAPSED_PERCENT && usedRounded === 0) {
     return null;
   }
@@ -233,12 +243,15 @@ export function quotaLinePace(
     | "paceDisabled"
     | "paceWindow"
   >,
-  now = Date.now(),
+  options: number | { now?: number; queriedAt?: number | null } = Date.now(),
 ): QuotaPace | null {
   if (line.paceDisabled || line.paceWindow === "unknown" || !line.resetsAt)
     return null;
   const resetMs = Date.parse(line.resetsAt);
   if (!Number.isFinite(resetMs)) return null;
+  const now =
+    typeof options === "number" ? options : (options.now ?? Date.now());
+  const queriedAt = typeof options === "number" ? undefined : options.queriedAt;
   const windowMs =
     typeof line.paceWindow === "object" && line.paceWindow !== null
       ? line.paceWindow.seconds * 1000
@@ -248,6 +261,7 @@ export function quotaLinePace(
     resetsAt: line.resetsAt,
     windowMs,
     now,
+    queriedAt,
     display: line.display ?? "left",
   });
 }
@@ -303,7 +317,7 @@ export function formatResetDateTime(
   const date = new Date(resetMs);
   const nowDate = new Date(now);
   if (ISO_DATE_ONLY.test(trimmed)) {
-    const sameYear = date.getUTCFullYear() === nowDate.getUTCFullYear();
+    const sameYear = date.getUTCFullYear() === nowDate.getFullYear();
     try {
       return new Intl.DateTimeFormat(locale, {
         ...(sameYear ? {} : { year: "numeric" }),

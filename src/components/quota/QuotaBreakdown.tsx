@@ -68,10 +68,14 @@ export function QuotaBreakdownRow({
             </span>
           )}
         </div>
-        <BreakdownItems items={breakdown.items} />
+        <BreakdownItems
+          items={breakdown.items}
+          queriedAt={breakdown.queriedAt}
+        />
         {breakdown.footer && (
           <BreakdownItems
             items={breakdown.footer}
+            queriedAt={breakdown.queriedAt}
             className="mt-2 border-t border-border pt-2"
           />
         )}
@@ -93,9 +97,11 @@ export function QuotaBreakdownChevron() {
 
 function BreakdownItems({
   items,
+  queriedAt,
   className,
 }: {
   items: QuotaBreakdownItem[];
+  queriedAt?: number | null;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -107,7 +113,7 @@ function BreakdownItems({
       return {
         item,
         hint: resetText(t, item.line, now) ?? undefined,
-        pace: quotaLinePace(item.line, now),
+        pace: quotaLinePace(item.line, { now, queriedAt }),
       };
     }
     let pace = item.pace ?? null;

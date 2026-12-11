@@ -249,8 +249,8 @@ impl PanelTexts {
                 pace_fast: "시간 경과 {elapsed}% · {diff}% 초과 (과속)",
                 pace_on_pace: "시간 경과 {elapsed}% · 정상 페이스",
                 pace_left_behind: "예상 잔여 {target}% · {diff}% 여유",
-                pace_left_ahead: "예상 잔여 {target}% · {diff}% 초과",
-                pace_left_fast: "예상 잔여 {target}% · {diff}% 초과 (빠듯)",
+                pace_left_ahead: "예상 잔여 {target}% · {diff}% 부족",
+                pace_left_fast: "예상 잔여 {target}% · {diff}% 부족 (빠듯)",
                 pace_left_on_pace: "예상 잔여 {target}% · 정상 페이스",
             },
             "ja" => Self {
@@ -276,8 +276,8 @@ impl PanelTexts {
                 pace_fast: "時間経過 {elapsed}% · {diff}% 超過（急消費）",
                 pace_on_pace: "時間経過 {elapsed}% · ペース通り",
                 pace_left_behind: "目安残り {target}% · {diff}% 余裕",
-                pace_left_ahead: "目安残り {target}% · {diff}% 超過",
-                pace_left_fast: "目安残り {target}% · {diff}% 超過（逼迫）",
+                pace_left_ahead: "目安残り {target}% · {diff}% 不足",
+                pace_left_fast: "目安残り {target}% · {diff}% 不足（逼迫）",
                 pace_left_on_pace: "目安残り {target}% · ペース通り",
             },
             "zh-TW" => Self {

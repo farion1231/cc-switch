@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import {
@@ -30,7 +30,12 @@ const DELTA_TONE: Record<QuotaPaceStatus, string> = {
   fast: "text-danger-text",
 };
 
-/** 哪些额度行升级为可点击详情弹窗：不含 breakdown / caption，且带节奏、重置时间或次数明细 */
+function hasValidReset(resetsAt: string | null | undefined): boolean {
+  if (!resetsAt) return false;
+  return Number.isFinite(Date.parse(resetsAt.trim()));
+}
+
+/** 哪些额度行升级为可点击详情弹窗：不含 breakdown / caption，且带节奏、有效重置时间或次数明细 */
 export function hasQuotaDetail(
   line: Pick<QuotaLine, "breakdown" | "caption" | "resetsAt" | "countText">,
   pace: QuotaPace | null | undefined,
@@ -38,22 +43,23 @@ export function hasQuotaDetail(
   return Boolean(
     !line.breakdown &&
       !line.caption &&
-      (pace || line.resetsAt || line.countText),
+      (pace || hasValidReset(line.resetsAt) || line.countText),
   );
 }
 
 /**
  * 额度进度行点击弹窗（授权中心与多套餐 `QuotaBars` 共用）：
  * - 整行（档名 + 进度条 + 百分比 + 倒计时）为无边框按钮，沿用 `QuotaBreakdownRow` 的悬停/打开底色与 `-mx-1 px-1` 对齐方式，不额外加 chevron；
- * - 弹窗使用简洁 KV 结构（最多 4 行 + 可选快照更新时刻底行），随 `display`（剩余 / 已用）对齐文案；
+ * - 弹窗使用简洁 KV 结构（最多 4 行 + 可选快照基准时刻底行），随 `display`（剩余 / 已用）对齐文案；
+ * - 节奏与衍生指标按查询时刻 `queriedAt` 锚定计算，快照超过 5 分钟时在底行明确提示「按 X 前查询时计算」（超 1 小时附「数据较旧」）；
  * - `PopoverContent` 添加 `.selectable` 解锁文字选中与原生右键复制。
  */
 export function QuotaDetailRow({
   label,
   line,
-  pace: paceProp,
+  pace,
   queriedAt,
-  now: nowProp,
+  now,
   align = "start",
   className,
   children,
@@ -68,11 +74,62 @@ export function QuotaDetailRow({
   className?: string;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={t("quota.detail.openLabel", { label })}
+          onClick={(event) => event.stopPropagation()}
+          className={cn(
+            className,
+            "-mx-1 cursor-pointer rounded-control px-1 text-start transition-colors hover:bg-black/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-black/[0.05] dark:hover:bg-white/[0.08] dark:data-[state=open]:bg-white/[0.08]",
+          )}
+        >
+          {children}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align={align}
+        sideOffset={6}
+        aria-label={label}
+        className="selectable w-max min-w-[236px] max-w-[360px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
+      >
+        <QuotaDetailContent
+          label={label}
+          line={line}
+          pace={pace}
+          queriedAt={queriedAt}
+          now={now}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** 弹窗打开后才挂载，避免关闭状态下对每行重复构造 Intl.DateTimeFormat 并保证独立打开时时钟新鲜 */
+function QuotaDetailContent({
+  label,
+  line,
+  pace: paceProp,
+  queriedAt,
+  now: nowProp,
+}: {
+  label: string;
+  line: QuotaLine;
+  pace?: QuotaPace | null;
+  queriedAt?: number | null;
+  now?: number;
+}) {
   const { t, i18n } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const internalNow = useNow(open && nowProp === undefined);
+  const internalNow = useNow(nowProp === undefined);
   const now = nowProp ?? internalNow;
-  const pace = paceProp !== undefined ? paceProp : quotaLinePace(line, now);
+  const pace =
+    paceProp !== undefined && nowProp !== undefined
+      ? paceProp
+      : quotaLinePace(line, { now, queriedAt });
   const display = line.display ?? pace?.display ?? "left";
 
   const usedRounded = Math.max(0, Math.min(100, Math.round(100 - line.left)));
@@ -105,7 +162,7 @@ export function QuotaDetailRow({
   const resetFormatted = line.resetsAt
     ? formatResetDateTime(line.resetsAt, i18n.language, now)
     : null;
-  const resetMs = line.resetsAt ? Date.parse(line.resetsAt) : NaN;
+  const resetMs = line.resetsAt ? Date.parse(line.resetsAt.trim()) : NaN;
   const resetExpired = Number.isFinite(resetMs) && resetMs <= now;
   const resetCountdown =
     !resetExpired && line.resetsAt ? countdownStr(line.resetsAt, now) : null;
@@ -127,138 +184,115 @@ export function QuotaDetailRow({
     snapshotAgeMs != null && snapshotAgeMs >= SNAPSHOT_STALE_AGE_MS;
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t("quota.detail.openLabel", { label })}
-          onClick={(event) => event.stopPropagation()}
-          className={cn(
-            className,
-            "-mx-1 cursor-pointer rounded-control px-1 text-start transition-colors hover:bg-black/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-black/[0.05] dark:hover:bg-white/[0.08] dark:data-[state=open]:bg-white/[0.08]",
-          )}
-        >
-          {children}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align={align}
-        sideOffset={6}
-        aria-label={label}
-        className="selectable w-max min-w-[236px] max-w-[360px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
-      >
-        <div className="mb-2 flex items-center justify-between gap-3 text-caption">
-          <span className="font-medium text-fg-1">{label}</span>
-          <QuotaPaceBadge pace={pace} />
-        </div>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-caption">
-          {pace ? (
-            <>
-              <dt className="whitespace-nowrap text-fg-3">
-                {t(
-                  display === "used"
-                    ? "quota.detail.currentElapsed"
-                    : "quota.detail.currentExpectedLeft",
-                )}
-              </dt>
-              <dd className="whitespace-nowrap text-end tabular-nums">
-                <span
-                  className={cn(
-                    "font-medium",
-                    line.tone === "normal" ? "text-fg-1" : TONE_TEXT[line.tone],
-                  )}
-                >
-                  {currentPercent}%
-                </span>
-                <span className="text-fg-3"> / </span>
-                <span className="text-fg-2">
-                  {display === "used"
-                    ? pace.elapsedRounded
-                    : pace.markerRounded}
-                  %
-                </span>
-              </dd>
-            </>
-          ) : (
-            <>
-              <dt className="whitespace-nowrap text-fg-3">
-                {t("quota.detail.current")}
-              </dt>
-              <dd
+    <>
+      <div className="mb-2 flex items-center justify-between gap-3 text-caption">
+        <span className="font-medium text-fg-1">{label}</span>
+        <QuotaPaceBadge pace={pace} />
+      </div>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-caption">
+        {pace ? (
+          <>
+            <dt className="whitespace-nowrap text-fg-3">
+              {t(
+                display === "used"
+                  ? "quota.detail.currentElapsed"
+                  : "quota.detail.currentExpectedLeft",
+              )}
+            </dt>
+            <dd className="whitespace-nowrap text-end tabular-nums">
+              <span
                 className={cn(
-                  "whitespace-nowrap text-end font-medium tabular-nums",
+                  "font-medium",
                   line.tone === "normal" ? "text-fg-1" : TONE_TEXT[line.tone],
                 )}
               >
-                {line.value ?? line.text}
-              </dd>
-            </>
-          )}
-
-          {pace && deltaText && (
-            <>
-              <dt className="whitespace-nowrap text-fg-3">
-                {t("quota.detail.paceDelta")}
-              </dt>
-              <dd
-                className={cn(
-                  "whitespace-nowrap text-end font-medium tabular-nums",
-                  DELTA_TONE[pace.status],
-                )}
-              >
-                {deltaText}
-              </dd>
-            </>
-          )}
-
-          {dailyBudgetText && (
-            <>
-              <dt className="whitespace-nowrap text-fg-3">
-                {t("quota.detail.dailyBudget")}
-              </dt>
-              <dd className="whitespace-nowrap text-end tabular-nums text-fg-2">
-                {dailyBudgetText}
-              </dd>
-            </>
-          )}
-
-          {line.countText && (
-            <>
-              <dt className="whitespace-nowrap text-fg-3">
-                {t("quota.detail.count")}
-              </dt>
-              <dd className="whitespace-nowrap text-end tabular-nums text-fg-2">
-                {line.countText}
-              </dd>
-            </>
-          )}
-
-          {resetValue && (
-            <>
-              <dt className="whitespace-nowrap text-fg-3">
-                {t("quota.detail.resetTime")}
-              </dt>
-              <dd
-                className={cn(
-                  "whitespace-nowrap text-end tabular-nums",
-                  resetExpired ? "text-fg-3" : "text-fg-2",
-                )}
-              >
-                {resetValue}
-              </dd>
-            </>
-          )}
-        </dl>
-
-        {showFooter && queriedAt != null && (
-          <div className="mt-2 border-t border-border pt-2 text-[11px] leading-[15px] text-fg-3">
-            {t("quota.updatedAt", {
-              time: formatRelativeTime(queriedAt, now, t),
-            })}
-            {isStale && ` · ${t("quota.detail.staleData")}`}
-          </div>
+                {currentPercent}%
+              </span>
+              <span className="text-fg-3"> / </span>
+              <span className="text-fg-2">
+                {display === "used" ? pace.elapsedRounded : pace.markerRounded}%
+              </span>
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt className="whitespace-nowrap text-fg-3">
+              {t("quota.detail.current")}
+            </dt>
+            <dd
+              className={cn(
+                "break-words text-end font-medium tabular-nums",
+                line.tone === "normal" ? "text-fg-1" : TONE_TEXT[line.tone],
+              )}
+            >
+              {line.value ?? line.text}
+            </dd>
+          </>
         )}
-      </PopoverContent>
-    </Popover>
+
+        {pace && deltaText && (
+          <>
+            <dt className="whitespace-nowrap text-fg-3">
+              {t("quota.detail.paceDelta")}
+            </dt>
+            <dd
+              className={cn(
+                "break-words text-end font-medium tabular-nums",
+                DELTA_TONE[pace.status],
+              )}
+            >
+              {deltaText}
+            </dd>
+          </>
+        )}
+
+        {dailyBudgetText && (
+          <>
+            <dt className="whitespace-nowrap text-fg-3">
+              {t("quota.detail.dailyBudget")}
+            </dt>
+            <dd className="break-words text-end tabular-nums text-fg-2">
+              {dailyBudgetText}
+            </dd>
+          </>
+        )}
+
+        {line.countText && (
+          <>
+            <dt className="whitespace-nowrap text-fg-3">
+              {t("quota.detail.count")}
+            </dt>
+            <dd className="break-words text-end tabular-nums text-fg-2">
+              {line.countText}
+            </dd>
+          </>
+        )}
+
+        {resetValue && (
+          <>
+            <dt className="whitespace-nowrap text-fg-3">
+              {t("quota.detail.resetTime")}
+            </dt>
+            <dd
+              className={cn(
+                "break-words text-end tabular-nums",
+                resetExpired ? "text-fg-3" : "text-fg-2",
+              )}
+            >
+              {resetValue}
+            </dd>
+          </>
+        )}
+      </dl>
+
+      {showFooter && queriedAt != null && (
+        <div className="mt-2 border-t border-border pt-2 text-[11px] leading-[15px] text-fg-3">
+          {t(pace ? "quota.detail.calculatedAtQuery" : "quota.updatedAt", {
+            time: formatRelativeTime(queriedAt, now, t),
+          })}
+          {isStale && ` · ${t("quota.detail.staleData")}`}
+        </div>
+      )}
+    </>
   );
 }
