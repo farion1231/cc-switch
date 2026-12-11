@@ -41,6 +41,7 @@ fn stack_exclusive(route: &Provider, others: &[&Provider]) -> Map<String, Value>
         &stack,
         default.as_ref(),
         others,
+        None,
     );
     assert_eq!(contract.exclusive, projection.exclusive);
     projection.exclusive
@@ -127,7 +128,8 @@ fn route_mode_keeps_only_the_route_switches() {
         }),
     );
     // 没有发布 Stack 模型（路由模式）时契约和原来一样，不看别家。
-    let (projection, _) = claude_contract(&route, "http://127.0.0.1:15721", &[], None, &[&other]);
+    let (projection, _) =
+        claude_contract(&route, "http://127.0.0.1:15721", &[], None, &[&other], None);
     assert_env_str(&projection.exclusive, "ENABLE_TOOL_SEARCH", Some("true"));
     assert_env_str(
         &projection.exclusive,
@@ -138,7 +140,7 @@ fn route_mode_keeps_only_the_route_switches() {
 
 /// 以 `live` 为底写入 `provider` 的代理契约，和进入代理时的补丁相同。
 fn takeover(live: &Value, provider: &Provider) -> Value {
-    let (projection, _) = claude_contract(provider, "http://127.0.0.1:15721", &[], None, &[]);
+    let (projection, _) = claude_contract(provider, "http://127.0.0.1:15721", &[], None, &[], None);
     let mut doc = live.clone();
     direct_patch(None, &projection)
         .apply_to(Path::new("settings.json"), &mut doc)
@@ -660,4 +662,51 @@ fn agy_contract_rejects_cards_that_can_only_connect_directly() {
     let contract = agy_contract(&relay, "http://127.0.0.1:1", &[]).unwrap();
     assert_eq!(contract.top["gateway"]["apiKey"], PROXY_TOKEN_PLACEHOLDER);
     assert!(agy_direct::can_route(&relay));
+}
+
+#[test]
+fn stack_custom_windows_bound_every_saved_selection_and_default_route() {
+    let wide = stack_member(
+        "wide",
+        json!({ "ANTHROPIC_MODEL": "wide-m", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "400000" }),
+    );
+    let mut small = stack_member(
+        "small",
+        json!({ "ANTHROPIC_MODEL": "small-m", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "500000" }),
+    );
+    small.meta = Some(
+        serde_json::from_value(json!({
+            "stackModels": [{ "model": "small-m", "contextWindow": 128000 }]
+        }))
+        .unwrap(),
+    );
+    let million = stack_member("million", json!({ "ANTHROPIC_MODEL": "million-m[1M]" }));
+    let providers = [&wide, &small, &million];
+    let stack: Vec<_> = providers
+        .iter()
+        .flat_map(|provider| stack::claude_models(&provider.id, provider))
+        .collect();
+    for (route, default) in providers.iter().zip(&stack) {
+        for selected in [
+            None,
+            Some("sonnet"),
+            Some("ccs-claude-wide--wide-m"),
+            Some("ccs-claude-small--small-m"),
+            Some("ccs-claude-million--million-m[1m]"),
+        ] {
+            let (projection, _) = claude_contract(
+                route,
+                "http://127.0.0.1:15721",
+                &stack,
+                Some(default),
+                &[],
+                selected,
+            );
+            assert_env_str(
+                &projection.exclusive,
+                CLAUDE_MAX_CONTEXT_ENV,
+                Some("128000"),
+            );
+        }
+    }
 }
