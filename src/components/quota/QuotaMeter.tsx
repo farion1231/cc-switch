@@ -74,8 +74,8 @@ export function QuotaMeter({
     markerPos != null &&
     display === "used" &&
     overPace &&
-    tone !== "warning" &&
     tone !== "danger" &&
+    (isFast || tone !== "warning") &&
     clampedPercent > markerPos
   ) {
     const cut = (markerPos / clampedPercent) * 100;

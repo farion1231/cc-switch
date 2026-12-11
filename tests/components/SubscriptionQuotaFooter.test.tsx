@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import {
@@ -361,17 +361,65 @@ describe("Antigravity quota groups", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Gemini 5 小时剩余 90%",
-      "Gemini 每周2d12h后重置剩余 60%宽裕 · 36%",
+      "Gemini 每周2d12h后重置剩余 60%宽裕 · 应剩 36%",
       "Claude 5 小时剩余 5%",
       "Claude 每周剩余 80%",
     ]);
-    expect(within(dialog).getByText("宽裕 · 36%")).toHaveAttribute(
+    expect(within(dialog).getByText("宽裕 · 应剩 36%")).toHaveAttribute(
       "data-pace-badge",
       "behind",
+    );
+    expect(within(dialog).getByText("宽裕 · 应剩 36%")).not.toHaveAttribute(
+      "title",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "点击重新查询" }));
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels breakdown pace target with elapsed prefix in used mode", async () => {
+    renderQuota(agyTiers, true, {}, vi.fn(), "used");
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(within(dialog).getByText("宽裕 · 进度 64%")).toHaveAttribute(
+      "data-pace-badge",
+      "behind",
+    );
+  });
+
+  it("refreshes breakdown countdown and pace live while open", async () => {
+    vi.restoreAllMocks();
+    vi.useFakeTimers();
+    try {
+      const start = Date.parse("2026-09-09T12:00:00Z");
+      vi.setSystemTime(start);
+      // 5 小时档剩 4h01m（已过 19.7%），已用 40% → fast（+20%）
+      const liveTiers: QuotaTier[] = [
+        {
+          name: "agy_gemini_five_hour",
+          utilization: 40,
+          resetsAt: new Date(start + (4 * 60 + 1) * 60_000).toISOString(),
+        },
+        { name: "agy_gemini_weekly", utilization: 10, resetsAt: null },
+        { name: "agy_third_party_five_hour", utilization: 10, resetsAt: null },
+        { name: "agy_third_party_weekly", utilization: 10, resetsAt: null },
+      ];
+      renderQuota(liveTiers, true, {}, vi.fn(), "left");
+      fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+      const dialog = screen.getByRole("dialog", { name: "各档额度" });
+      expect(within(dialog).getByText("4h01m后重置")).toBeInTheDocument();
+      expect(within(dialog).getByText("极快 · 应剩 80%")).toBeInTheDocument();
+
+      // 推进 1 小时并触发一次 30s 刷新，剩余 3h01m（应剩 60%，实际剩 60% → 正常 · 应剩 60%）
+      vi.setSystemTime(start + 60 * 60_000 - 30_000);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(within(dialog).getByText("3h01m后重置")).toBeInTheDocument();
+      expect(within(dialog).getByText("正常 · 应剩 60%")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps other cards' quota column clickable to refresh", () => {
@@ -637,8 +685,8 @@ describe("quota pace edge cases", () => {
     otherExpanded.unmount();
   });
 
-  it("anchors stale snapshot pace to queriedAt instead of drifting with wall-clock time", () => {
-    // 2 小时前（5 小时已过 20%）查到已用 35% → 超出进度；现在虽已过 60%，未刷新前仍保持 ahead
+  it("computes stale snapshot pace against real-time now instead of freezing at queriedAt", () => {
+    // 2 小时前（5 小时已过 20%）查到已用 35%；现在实时已过 60%，未刷新时按实时 now 为 behind
     const queriedAt = now - 2 * 3600_000;
     const resetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
     const { container } = renderQuota(
@@ -650,8 +698,30 @@ describe("quota pace edge cases", () => {
     );
     expect(container.querySelector("[data-pace-badge]")).toHaveAttribute(
       "data-pace-badge",
-      "ahead",
+      "behind",
     );
+  });
+
+  it("opens a detail popover when clicking a periodic tier row in expanded QuotaBars", async () => {
+    const resetsAt = new Date(now + 5 * 24 * 3600_000).toISOString();
+    renderQuota(
+      [{ name: "seven_day", utilization: 65, resetsAt }],
+      false,
+      { tool: "claude", queriedAt: now - 2 * 3600_000 },
+      vi.fn(),
+      "left",
+    );
+    const trigger = screen.getByRole("button", { name: "查看 每周 详情" });
+    expect(trigger).not.toHaveAttribute("title");
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole("dialog", { name: "每周" });
+    expect(dialog).toHaveClass("selectable");
+    expect(within(dialog).getByText("当前 / 应剩")).toBeInTheDocument();
+    expect(within(dialog).getByText("进度差")).toBeInTheDocument();
+    expect(within(dialog).getByText("日均可用")).toBeInTheDocument();
+    expect(within(dialog).getByText("重置时间")).toBeInTheDocument();
+    expect(within(dialog).getByText(/数据较旧/)).toBeInTheDocument();
   });
 });
 

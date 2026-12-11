@@ -19,14 +19,26 @@ export interface QuotaPace {
   elapsedPercent: number;
   /** 周期时间已过整数百分比（0–100），用于提示文案 */
   elapsedRounded: number;
+  /** 周期总时长（毫秒） */
+  windowMs: number;
+  /** 距离重置剩余时长（毫秒） */
+  remainingMs: number;
   /** 已用整数百分比减去已过时间整数百分比：>0 超出进度，<0 低于进度，0 持平 */
   deltaPercent: number;
+  /** 与平均进度的等效时间差（毫秒）：>0 超支/超前，<0 富余 */
+  deltaMs: number;
+  /** 到重置前平均每天可用百分比（仅 windowMs >= 2 天且 remainingMs >= 1 天时计算） */
+  dailyBudgetPercent: number | null;
+  /** 按周期均速每天应消耗百分比（与 dailyBudgetPercent 同条件） */
+  evenDailyPercent: number | null;
   /** 消耗节奏状态：宽裕（behind）/ 正常（on_pace）/ 偏快（ahead）/ 极快（fast） */
   status: QuotaPaceStatus;
 }
 
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+const TWO_DAY_MS = 2 * DAY_MS;
 const FIVE_HOUR_MS = 5 * HOUR_MS;
 const SEVEN_DAY_MS = 7 * DAY_MS;
 const THIRTY_DAY_MS = 30 * DAY_MS;
@@ -106,37 +118,42 @@ export function tierWindowMs(
   return null;
 }
 
-/** 用量与时间进度相差在此百分点以内视为正常/持平，避免 5 小时窗口每 3 分钟来回跳态 */
-const PACE_ON_PACE_TOLERANCE = 2;
+/** 用量与时间进度相差在此百分点以内视为正常/持平，避免短窗口频繁跳态 */
+const PACE_ON_PACE_TOLERANCE = 5;
 /** 实际已用超出时间进度达到此百分点视为「极快」 */
 const PACE_FAST_THRESHOLD = 20;
+/** 实际剩余不足应剩比例的此倍数时也视为「极快/偏紧」（兜底接近重置时的急剧耗尽） */
+const PACE_FAST_LEFT_RATIO = 0.5;
+/** 窗口刚启动且尚未消耗时的隐藏阈值（%） */
+const PACE_MIN_ELAPSED_PERCENT = 0.5;
+/** 窗口即将重置时的隐藏阈值（%），避免末段 expectedLeft 趋近 0 造成比例抖动 */
+const PACE_MAX_ELAPSED_PERCENT = 99.5;
 
 /**
  * 计算当前用量相对周期时间进度的基准线（闸刀）：
- * - 周期未开始（无 resetsAt）、已过重置点（按 now 判断）或剩余时间超出周期总长时不显示（返回 null）；
- * - 传入 queriedAt 时，已过时间只算至查询那一刻（min(now, queriedAt)），避免旧快照随时间漂移把「超出」变成「低于」；
+ * - 周期未开始（无 resetsAt）、已用完（left <= 0）、已过重置点（resetMs <= now）、
+ *   剩余时间超出周期总长、即将重置（elapsed >= 99.5%）或刚启动且未消耗（elapsed < 0.5% && used === 0）时返回 null；
+ * - 时间基准始终以实时 `now` 计算（旧快照不再冻结在 `queriedAt`，由详情弹窗底行提示快照更新时间）；
  * - 「已用」模式下闸刀位于已过时间比例，「剩余」模式下位于剩余时间比例；
- * - 两种模式下 `status` 一致反映真实消耗速度（behind=宽裕，±2% 为 on_pace=正常，+3%~+19% 为 ahead=偏快，≥+20% 为 fast=极快）。
+ * - 4 档分级：|delta| <= 5 → on_pace；delta < -5 → behind；delta >= 20 或 left / expectedLeft < 0.5 → fast；其余 → ahead。
  */
 export function computeQuotaPace({
   left,
   resetsAt,
   windowMs,
   now = Date.now(),
-  queriedAt,
   display = "left",
 }: {
   left: number | null | undefined;
   resetsAt: string | null | undefined;
   windowMs: number | null | undefined;
   now?: number;
-  queriedAt?: number | null;
   display?: QuotaDisplay;
 }): QuotaPace | null {
   if (
     typeof left !== "number" ||
     !Number.isFinite(left) ||
-    left < 0 ||
+    left <= 0 ||
     left > 100
   ) {
     return null;
@@ -146,40 +163,47 @@ export function computeQuotaPace({
   }
   const resetMs = Date.parse(resetsAt);
   if (!Number.isFinite(resetMs)) return null;
-  // 是否过了重置点仍按当前时间 now 判断
   if (resetMs <= now) return null;
 
-  const asOf =
-    typeof queriedAt === "number" && Number.isFinite(queriedAt) && queriedAt > 0
-      ? Math.min(now, queriedAt)
-      : now;
-  const remainingMs = resetMs - asOf;
+  const remainingMs = resetMs - now;
   if (remainingMs <= 0 || remainingMs >= windowMs) return null;
 
   const elapsedPercent = ((windowMs - remainingMs) / windowMs) * 100;
   if (
     !Number.isFinite(elapsedPercent) ||
     elapsedPercent <= 0 ||
-    elapsedPercent >= 100
+    elapsedPercent >= PACE_MAX_ELAPSED_PERCENT
   ) {
     return null;
   }
 
   const usedRounded = Math.max(0, Math.min(100, Math.round(100 - left)));
+  if (elapsedPercent < PACE_MIN_ELAPSED_PERCENT && usedRounded === 0) {
+    return null;
+  }
+
   const elapsedRounded = Math.max(0, Math.min(100, Math.round(elapsedPercent)));
   const deltaPercent = usedRounded - elapsedRounded;
+  const expectedLeft = 100 - elapsedPercent;
   const status: QuotaPaceStatus =
     Math.abs(deltaPercent) <= PACE_ON_PACE_TOLERANCE
       ? "on_pace"
-      : deltaPercent >= PACE_FAST_THRESHOLD
-        ? "fast"
-        : deltaPercent > 0
-          ? "ahead"
-          : "behind";
+      : deltaPercent < -PACE_ON_PACE_TOLERANCE
+        ? "behind"
+        : deltaPercent >= PACE_FAST_THRESHOLD ||
+            left / expectedLeft < PACE_FAST_LEFT_RATIO
+          ? "fast"
+          : "ahead";
   const markerPercent =
     display === "used" ? elapsedPercent : 100 - elapsedPercent;
   const markerRounded =
     display === "used" ? elapsedRounded : 100 - elapsedRounded;
+  const deltaMs = ((100 - left - elapsedPercent) / 100) * windowMs;
+  const hasDailyBudget = windowMs >= TWO_DAY_MS && remainingMs >= DAY_MS;
+  const dailyBudgetPercent = hasDailyBudget
+    ? left / (remainingMs / DAY_MS)
+    : null;
+  const evenDailyPercent = hasDailyBudget ? 100 / (windowMs / DAY_MS) : null;
 
   return {
     markerPercent,
@@ -187,7 +211,12 @@ export function computeQuotaPace({
     display,
     elapsedPercent,
     elapsedRounded,
+    windowMs,
+    remainingMs,
     deltaPercent,
+    deltaMs,
+    dailyBudgetPercent,
+    evenDailyPercent,
     status,
   };
 }
@@ -204,15 +233,12 @@ export function quotaLinePace(
     | "paceDisabled"
     | "paceWindow"
   >,
-  options: number | { now?: number; queriedAt?: number | null } = Date.now(),
+  now = Date.now(),
 ): QuotaPace | null {
   if (line.paceDisabled || line.paceWindow === "unknown" || !line.resetsAt)
     return null;
   const resetMs = Date.parse(line.resetsAt);
   if (!Number.isFinite(resetMs)) return null;
-  const now =
-    typeof options === "number" ? options : (options.now ?? Date.now());
-  const queriedAt = typeof options === "number" ? undefined : options.queriedAt;
   const windowMs =
     typeof line.paceWindow === "object" && line.paceWindow !== null
       ? line.paceWindow.seconds * 1000
@@ -222,34 +248,115 @@ export function quotaLinePace(
     resetsAt: line.resetsAt,
     windowMs,
     now,
-    queriedAt,
     display: line.display ?? "left",
   });
 }
 
-/** 生成主界面悬停提示中的时间进度说明 */
+function formatOneDecimal(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+/**
+ * 格式化与平均进度的等效时间差：
+ * - <1h：整数分钟（如 `35m`，最小 `1m`）
+ * - 1h..24h：至多 1 位小数的小时（如 `1.3h`、`6h`）
+ * - ≥24h：至多 1 位小数的天数（如 `1.8天`、`2天`）
+ */
+export function formatPaceDeltaDuration(
+  t: TFunction,
+  pace: Pick<QuotaPace, "deltaMs">,
+): string {
+  const absMs = Math.abs(pace.deltaMs);
+  const minutes = Math.round(absMs / MINUTE_MS);
+  if (minutes < 60) {
+    return `${Math.max(1, minutes)}m`;
+  }
+  const hoursRounded = Math.round((absMs / HOUR_MS) * 10) / 10;
+  if (hoursRounded < 24) {
+    return `${formatOneDecimal(absMs / HOUR_MS)}h`;
+  }
+  return t("quota.pace.durationDays", {
+    value: formatOneDecimal(absMs / DAY_MS),
+  });
+}
+
+/** 格式化日均百分比：≥10% 取整，0.1%..10% 至多保留 1 位小数，避免 30 天月窗口四舍五入失真 */
+export function formatDailyPercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 10) return String(Math.round(value));
+  if (value < 0.1) return "<0.1";
+  return formatOneDecimal(value);
+}
+
+const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 格式化具体重置时刻（纯日期串保留日期不补时区小时；同年省年份，跨年带年份） */
+export function formatResetDateTime(
+  resetsAt: string,
+  locale: string,
+  now = Date.now(),
+): string | null {
+  const trimmed = resetsAt.trim();
+  const resetMs = Date.parse(trimmed);
+  if (!Number.isFinite(resetMs)) return null;
+  const date = new Date(resetMs);
+  const nowDate = new Date(now);
+  if (ISO_DATE_ONLY.test(trimmed)) {
+    const sameYear = date.getUTCFullYear() === nowDate.getUTCFullYear();
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        ...(sameYear ? {} : { year: "numeric" }),
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }).format(date);
+    } catch {
+      return trimmed;
+    }
+  }
+  const sameYear = date.getFullYear() === nowDate.getFullYear();
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      ...(sameYear ? {} : { year: "numeric" }),
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
+/** 生成主界面单行时间进度提示（按剩余 / 已用双口径区分文案） */
 export function formatQuotaPaceHint(
   t: TFunction,
   pace: QuotaPace | null,
 ): string | null {
   if (!pace) return null;
+  const diff = Math.abs(pace.deltaPercent);
+  if (pace.display === "used") {
+    if (pace.status === "fast") {
+      return t("quota.pace.usedFast", { elapsed: pace.elapsedRounded, diff });
+    }
+    if (pace.status === "ahead") {
+      return t("quota.pace.usedAhead", { elapsed: pace.elapsedRounded, diff });
+    }
+    if (pace.status === "behind") {
+      return t("quota.pace.usedBehind", { elapsed: pace.elapsedRounded, diff });
+    }
+    return t("quota.pace.usedOnPace", { elapsed: pace.elapsedRounded });
+  }
   if (pace.status === "fast") {
-    return t("quota.pace.fast", {
-      elapsed: pace.elapsedRounded,
-      diff: pace.deltaPercent,
-    });
+    return t("quota.pace.leftFast", { target: pace.markerRounded, diff });
   }
   if (pace.status === "ahead") {
-    return t("quota.pace.ahead", {
-      elapsed: pace.elapsedRounded,
-      diff: pace.deltaPercent,
-    });
+    return t("quota.pace.leftAhead", { target: pace.markerRounded, diff });
   }
   if (pace.status === "behind") {
-    return t("quota.pace.behind", {
-      elapsed: pace.elapsedRounded,
-      diff: Math.abs(pace.deltaPercent),
-    });
+    return t("quota.pace.leftBehind", { target: pace.markerRounded, diff });
   }
-  return t("quota.pace.onPace", { elapsed: pace.elapsedRounded });
+  return t("quota.pace.leftOnPace", { target: pace.markerRounded });
 }

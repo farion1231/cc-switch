@@ -18,6 +18,10 @@ import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,
 } from "@/components/quota/QuotaBreakdown";
+import {
+  hasQuotaDetail,
+  QuotaDetailRow,
+} from "@/components/quota/QuotaDetailRow";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import {
   formatQuotaPaceHint,
@@ -137,27 +141,52 @@ export function AccountQuotaColumn({
       >
         {state.kind === "rows" &&
           state.rows.map(({ label, line }) => {
-            const pace = quotaLinePace(line, { now, queriedAt });
+            const pace = quotaLinePace(line, now);
             const paceHint = formatQuotaPaceHint(t, pace);
             const rowTitle = [lineHint(t, line, now), paceHint]
               .filter(Boolean)
               .join(" · ");
-            return line.breakdown ? (
-              <QuotaBreakdownRow
-                key={line.key}
-                line={line}
-                breakdown={line.breakdown}
-                className={ROW_CLASS}
-              >
-                <QuotaRowCells
+            if (line.breakdown) {
+              return (
+                <QuotaBreakdownRow
+                  key={line.key}
+                  line={line}
+                  breakdown={line.breakdown}
+                  className={ROW_CLASS}
+                >
+                  <QuotaRowCells
+                    label={label}
+                    line={line}
+                    pace={pace}
+                    trailing={<QuotaBreakdownChevron />}
+                  />
+                  {resetCell(line)}
+                </QuotaBreakdownRow>
+              );
+            }
+            if (hasQuotaDetail(line, pace)) {
+              return (
+                <QuotaDetailRow
+                  key={line.key}
                   label={label}
                   line={line}
                   pace={pace}
-                  trailing={<QuotaBreakdownChevron />}
-                />
-                {resetCell(line)}
-              </QuotaBreakdownRow>
-            ) : (
+                  queriedAt={queriedAt}
+                  now={now}
+                  align="end"
+                  className={ROW_CLASS}
+                >
+                  <QuotaRowCells
+                    label={label}
+                    line={line}
+                    pace={pace}
+                    suppressLabelTitle
+                  />
+                  {resetCell(line)}
+                </QuotaDetailRow>
+              );
+            }
+            return (
               <div key={line.key} title={rowTitle} className={ROW_CLASS}>
                 <QuotaRowCells label={label} line={line} pace={pace} />
                 {resetCell(line)}
@@ -281,12 +310,15 @@ function QuotaRowCells({
   line,
   pace,
   trailing,
+  suppressLabelTitle = false,
 }: {
   label: string;
   line: QuotaLine;
   pace?: QuotaPace | null;
   /** 跟在说明文字后面的小图标（可点开的行用） */
   trailing?: ReactNode;
+  /** 整行已升级为点击弹窗时移除档名原生 title，避免与 Popover 叠层 */
+  suppressLabelTitle?: boolean;
 }) {
   const width = barPercent(line);
   const value = line.value ?? line.text;
@@ -294,7 +326,7 @@ function QuotaRowCells({
     <>
       {/* 按内容放宽，列内各行一起撑到最长的档名（最宽 112，更长的截断，悬停看全名）；下限保住短档名不被长说明挤成省略号 */}
       <span
-        title={label}
+        title={suppressLabelTitle ? undefined : label}
         className="min-w-[3.5em] flex-auto truncate whitespace-nowrap text-fg-2"
       >
         {label}
@@ -867,6 +899,7 @@ export function codebuddyQuotaState(
           key: "codebuddy_credits",
           left: leftPct,
           bar: showUsed ? 100 - leftPct : leftPct,
+          display,
           tone: toneForLeft(quota.remaining <= 0 ? 0 : leftPct),
           text: value,
           value,

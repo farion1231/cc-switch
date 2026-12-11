@@ -9,11 +9,12 @@ import {
 } from "@/components/ui/popover";
 import { TONE_TEXT, useNow } from "./QuotaLines";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
-import { formatQuotaPaceHint } from "./quotaPace";
-import type {
-  QuotaBreakdown,
-  QuotaBreakdownItem,
-  QuotaLine,
+import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
+import {
+  resetText,
+  type QuotaBreakdown,
+  type QuotaBreakdownItem,
+  type QuotaLine,
 } from "./quotaRules";
 
 /**
@@ -98,16 +99,25 @@ function BreakdownItems({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const now = useNow(items.some((item) => Boolean(item.pace && item.resetsAt)));
-  const activePace = (item: QuotaBreakdownItem) => {
-    if (!item.pace) return null;
-    if (item.resetsAt) {
-      const resetMs = Date.parse(item.resetsAt);
-      if (Number.isFinite(resetMs) && resetMs <= now) return null;
+  const now = useNow(
+    items.some((item) => Boolean(item.resetsAt || item.line?.resetsAt)),
+  );
+  const resolved = items.map((item) => {
+    if (item.line) {
+      return {
+        item,
+        hint: resetText(t, item.line, now) ?? undefined,
+        pace: quotaLinePace(item.line, now),
+      };
     }
-    return item.pace;
-  };
-  const hasPace = items.some((item) => Boolean(activePace(item)));
+    let pace = item.pace ?? null;
+    if (pace && item.resetsAt) {
+      const resetMs = Date.parse(item.resetsAt);
+      if (Number.isFinite(resetMs) && resetMs <= now) pace = null;
+    }
+    return { item, hint: item.hint, pace };
+  });
+  const hasPace = resolved.some(({ pace }) => Boolean(pace));
   return (
     <ul
       className={cn(
@@ -118,8 +128,7 @@ function BreakdownItems({
         className,
       )}
     >
-      {items.map((item) => {
-        const pace = activePace(item);
+      {resolved.map(({ item, hint, pace }) => {
         return (
           <li
             key={item.key}
@@ -138,7 +147,7 @@ function BreakdownItems({
               {item.label}
             </span>
             <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-fg-3">
-              {item.hint}
+              {hint}
             </span>
             <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
               {item.value}

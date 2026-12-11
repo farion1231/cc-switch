@@ -1,16 +1,27 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
+import {
+  QuotaDetailRow,
+  hasQuotaDetail,
+} from "@/components/quota/QuotaDetailRow";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import { QuotaPaceBadge } from "@/components/quota/QuotaPaceBadge";
 import {
   calendarMonthWindowMs,
   computeQuotaPace,
+  formatDailyPercent,
+  formatPaceDeltaDuration,
   formatQuotaPaceHint,
+  formatResetDateTime,
   quotaLinePace,
   tierWindowMs,
+  type QuotaPace,
 } from "@/components/quota/quotaPace";
-import { tierLine } from "@/components/quota/quotaRules";
+import { tierLine, type QuotaLine } from "@/components/quota/quotaRules";
+import { AccountQuotaColumn } from "@/components/settings/auth/AccountQuota";
+import { codebuddyQuotaState } from "@/components/settings/auth/AccountQuota";
+import { workbuddyCreditsLine } from "@/components/providers/workbuddyQuota";
 
 const t = ((key: string, options?: Record<string, unknown>) => {
   const templates: Record<string, string> = {
@@ -19,16 +30,62 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     "quota.left": "剩余 {{value}}%",
     "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
     "quota.used": "已用 {{value}}%",
-    "quota.pace.behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
-    "quota.pace.ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
-    "quota.pace.fast": "时间进度 {{elapsed}}%（超出进度 {{diff}}%，消耗极快）",
-    "quota.pace.onPace": "时间进度 {{elapsed}}%（与进度持平）",
+    "quota.usedUp": "已用完",
+    "quota.updatedAt": "更新于 {{time}}",
+    "usage.justNow": "刚刚",
+    "usage.minutesAgo": "{{count}} 分钟前",
+    "usage.hoursAgo": "{{count}} 小时前",
+    "usage.daysAgo": "{{count}} 天前",
+    "quota.pace.leftBehind": "应剩 {{target}}% · 宽裕 {{diff}}%",
+    "quota.pace.leftOnPace": "应剩 {{target}}% · 节奏正常",
+    "quota.pace.leftAhead": "应剩 {{target}}% · 超支 {{diff}}%",
+    "quota.pace.leftFast": "应剩 {{target}}% · 超支 {{diff}}%（偏紧）",
+    "quota.pace.usedBehind": "时间进度 {{elapsed}}% · 宽裕 {{diff}}%",
+    "quota.pace.usedOnPace": "时间进度 {{elapsed}}% · 节奏正常",
+    "quota.pace.usedAhead": "时间进度 {{elapsed}}% · 超前 {{diff}}%",
+    "quota.pace.usedFast": "时间进度 {{elapsed}}% · 超前 {{diff}}%（极快）",
+    "quota.pace.durationDays": "{{value}}天",
+    "quota.detail.openLabel": "查看 {{label}} 详情",
+    "quota.detail.current": "当前",
+    "quota.detail.currentExpectedLeft": "当前 / 应剩",
+    "quota.detail.currentElapsed": "当前 / 进度",
+    "quota.detail.paceDelta": "进度差",
+    "quota.detail.deltaBehind": "宽裕 {{diff}}% · {{duration}}",
+    "quota.detail.deltaOverLeft": "超支 {{diff}}% · {{duration}}",
+    "quota.detail.deltaOverUsed": "超前 {{diff}}% · {{duration}}",
+    "quota.detail.dailyBudget": "日均可用",
+    "quota.detail.dailyBudgetValue": "{{daily}}%（均速 {{even}}%）",
+    "quota.detail.count": "次数",
+    "quota.detail.resetTime": "重置时间",
+    "quota.detail.mayHaveReset": "可能已重置",
+    "quota.detail.staleData": "数据较旧",
   };
   const template = templates[key] ?? key;
   return template.replace(/\{\{(\w+)\}\}/g, (_, name) =>
     String(options?.[name] ?? ""),
   );
 }) as unknown as TFunction;
+
+const makePace = (
+  overrides: Partial<QuotaPace> &
+    Pick<
+      QuotaPace,
+      | "markerPercent"
+      | "markerRounded"
+      | "display"
+      | "elapsedPercent"
+      | "elapsedRounded"
+      | "deltaPercent"
+      | "status"
+    >,
+): QuotaPace => ({
+  windowMs: 5 * 3600_000,
+  remainingMs: ((100 - overrides.elapsedPercent) / 100) * 5 * 3600_000,
+  deltaMs: (overrides.deltaPercent / 100) * 5 * 3600_000,
+  dailyBudgetPercent: null,
+  evenDailyPercent: null,
+  ...overrides,
+});
 
 describe("quotaPace", () => {
   const now = Date.parse("2026-12-08T07:23:00Z");
@@ -52,8 +109,10 @@ describe("quotaPace", () => {
     expect(fiveHourPace.elapsedRounded).toBe(19);
     expect(fiveHourPace.deltaPercent).toBe(-14);
     expect(fiveHourPace.status).toBe("behind");
+    expect(fiveHourPace.dailyBudgetPercent).toBeNull();
+    expect(fiveHourPace.evenDailyPercent).toBeNull();
     expect(formatQuotaPaceHint(t, fiveHourPace)).toBe(
-      "时间进度 19%（低于进度 14%）",
+      "时间进度 19% · 宽裕 14%",
     );
 
     // 每周窗口还剩 4d20h（116h，已过 52h ≈ 30.95%），已用 24% → 低于进度 7%
@@ -71,9 +130,13 @@ describe("quotaPace", () => {
     expect(weeklyPace.elapsedRounded).toBe(31);
     expect(weeklyPace.deltaPercent).toBe(-7);
     expect(weeklyPace.status).toBe("behind");
+    expect(weeklyPace.windowMs).toBe(7 * 24 * 3600_000);
+    expect(weeklyPace.remainingMs).toBe(116 * 3600_000);
+    expect(weeklyPace.dailyBudgetPercent).toBeCloseTo(76 / (116 / 24), 4);
+    expect(weeklyPace.evenDailyPercent).toBeCloseTo(100 / 7, 4);
   });
 
-  it("mirrors marker position in left mode while keeping status consistent", () => {
+  it("mirrors marker position in left mode and separates left vs used wording", () => {
     // 5 小时已过 1 小时（20%），剩余时间 80%；实际已用 45%（剩余 55%）→ 超出进度 25%（极快）
     const resetsAt = new Date(now + 4 * 3600_000).toISOString();
     const leftLine = tierLine(
@@ -101,175 +164,173 @@ describe("quotaPace", () => {
     expect(leftPace.status).toBe("fast");
     expect(usedPace.status).toBe("fast");
     expect(leftPace.deltaPercent).toBe(25);
+    expect(leftPace.deltaMs).toBeCloseTo(1.25 * 3600_000, 0);
     expect(formatQuotaPaceHint(t, leftPace)).toBe(
-      "时间进度 20%（超出进度 25%，消耗极快）",
+      "应剩 80% · 超支 25%（偏紧）",
+    );
+    expect(formatQuotaPaceHint(t, usedPace)).toBe(
+      "时间进度 20% · 超前 25%（极快）",
     );
   });
 
-  it("classifies ±2% as on_pace, +3%..+19% as ahead, and >=+20% as fast", () => {
-    // 5 小时已过 1 小时（20%）
+  it("classifies ±5% as on_pace, <-5% as behind, >=+20% or left/expectedLeft<0.5 as fast, rest ahead", () => {
+    // 5 小时已过 1 小时（20%，应剩 80%）
     const resetsAt = new Date(now + 4 * 3600_000).toISOString();
-    const atUsed = (used: number) =>
+    const atUsed = (used: number, display: "left" | "used" = "used") =>
       computeQuotaPace({
         left: 100 - used,
         resetsAt,
         windowMs: 5 * 3600_000,
         now,
-        display: "used",
+        display,
       })!;
 
-    expect(atUsed(20).status).toBe("on_pace");
-    expect(atUsed(20).deltaPercent).toBe(0);
-    expect(formatQuotaPaceHint(t, atUsed(20))).toBe(
-      "时间进度 20%（与进度持平）",
+    // ±5% 缓冲带内全部为 on_pace
+    for (const used of [15, 18, 20, 22, 25]) {
+      expect(atUsed(used).status).toBe("on_pace");
+    }
+    expect(formatQuotaPaceHint(t, atUsed(20, "used"))).toBe(
+      "时间进度 20% · 节奏正常",
     );
-    expect(atUsed(21).status).toBe("on_pace");
-    expect(atUsed(22).status).toBe("on_pace");
-    expect(atUsed(19).status).toBe("on_pace");
-    expect(atUsed(18).status).toBe("on_pace");
-    expect(atUsed(17).status).toBe("behind");
-    expect(atUsed(23).status).toBe("ahead");
+    expect(formatQuotaPaceHint(t, atUsed(20, "left"))).toBe(
+      "应剩 80% · 节奏正常",
+    );
+
+    // < -5% → behind
+    expect(atUsed(14).status).toBe("behind");
+    expect(formatQuotaPaceHint(t, atUsed(14, "left"))).toBe(
+      "应剩 80% · 宽裕 6%",
+    );
+    expect(formatQuotaPaceHint(t, atUsed(14, "used"))).toBe(
+      "时间进度 20% · 宽裕 6%",
+    );
+
+    // +6%..+19%（且 left/expectedLeft >= 0.5）→ ahead
+    expect(atUsed(26).status).toBe("ahead");
     expect(atUsed(39).status).toBe("ahead");
-    expect(formatQuotaPaceHint(t, atUsed(39))).toBe(
-      "时间进度 20%（超出进度 19%）",
+    expect(formatQuotaPaceHint(t, atUsed(39, "left"))).toBe(
+      "应剩 80% · 超支 19%",
     );
+    expect(formatQuotaPaceHint(t, atUsed(39, "used"))).toBe(
+      "时间进度 20% · 超前 19%",
+    );
+
+    // >= +20% → fast
     expect(atUsed(40).status).toBe("fast");
-    expect(formatQuotaPaceHint(t, atUsed(40))).toBe(
-      "时间进度 20%（超出进度 20%，消耗极快）",
-    );
+
+    // 末段兜底：7 天剩 2 天（expectedLeft ≈ 28.57%，elapsed ≈ 71.43%），实际剩 13%（used=87%，delta=+16% < 20%）
+    // 但 left / expectedLeft = 13 / 28.57 ≈ 0.455 < 0.5 → fast
+    const lateReset = new Date(now + 2 * 24 * 3600_000).toISOString();
+    const lateTight = computeQuotaPace({
+      left: 13,
+      resetsAt: lateReset,
+      windowMs: 7 * 24 * 3600_000,
+      now,
+      display: "left",
+    })!;
+    expect(lateTight.deltaPercent).toBe(16);
+    expect(lateTight.status).toBe("fast");
+
+    // 末段但 |delta| <= 5 时仍优先判 on_pace（不因剩余比例放大微小绝对差）
+    const tinyRemainingReset = new Date(now + 12 * 3600_000).toISOString();
+    const lateOnPace = computeQuotaPace({
+      left: 2,
+      resetsAt: tinyRemainingReset,
+      windowMs: 7 * 24 * 3600_000,
+      now,
+      display: "left",
+    })!;
+    expect(lateOnPace.deltaPercent).toBe(5);
+    expect(lateOnPace.status).toBe("on_pace");
   });
 
-  it("anchors elapsed time to queriedAt for stale snapshots while still hiding past resetsAt", () => {
-    // 5 小时窗口已过 1 小时（20%）时查到已用 30% → 超出进度 10%（ahead）
-    const queriedAt = now;
+  it("uses real-time now instead of freezing stale snapshots and hides after resetsAt", () => {
+    const queriedAt = now - 2 * 3600_000;
     const resetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
-    // 2 小时后仍展示这份旧快照：不能按 now=60% 把旧数据误算成低于进度
-    const twoHoursLater = queriedAt + 2 * 3600_000;
-    const stale = computeQuotaPace({
+    // 查询时已过 20%（已用 30%），2 小时后实时进度已到 60%，应按实时 now 计算为 behind
+    const live = computeQuotaPace({
       left: 70,
       resetsAt,
       windowMs: 5 * 3600_000,
-      now: twoHoursLater,
-      queriedAt,
+      now,
       display: "used",
     })!;
-    expect(stale).not.toBeNull();
-    expect(stale.elapsedRounded).toBe(20);
-    expect(stale.markerRounded).toBe(20);
-    expect(stale.deltaPercent).toBe(10);
-    expect(stale.status).toBe("ahead");
+    expect(live.elapsedRounded).toBe(60);
+    expect(live.deltaPercent).toBe(-30);
+    expect(live.status).toBe("behind");
 
-    // 越过重置点后仍按 now 隐藏
-    const afterReset = Date.parse(resetsAt) + 1000;
+    // 越过重置点后返回 null
     expect(
       computeQuotaPace({
         left: 70,
         resetsAt,
         windowMs: 5 * 3600_000,
-        now: afterReset,
-        queriedAt,
+        now: Date.parse(resetsAt) + 1000,
         display: "used",
       }),
     ).toBeNull();
-
-    // queriedAt 为 0 或无效时回退到 now
-    const fallback = computeQuotaPace({
-      left: 70,
-      resetsAt,
-      windowMs: 5 * 3600_000,
-      now: twoHoursLater,
-      queriedAt: 0,
-      display: "used",
-    })!;
-    expect(fallback.elapsedRounded).toBe(60);
-    expect(fallback.status).toBe("behind");
   });
 
-  it("returns null from quotaLinePace when paceDisabled is set", () => {
-    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
-    const disabled = tierLine(
-      t,
-      { name: "weekly_limit", utilization: 20, resetsAt },
-      "每周",
-      { display: "used", paceDisabled: true },
-    );
-    expect(quotaLinePace(disabled, { now, queriedAt: now })).toBeNull();
-  });
-
-  it("computes calendar month windows accurately including month-end clamping", () => {
-    // 12 月有 31 天
-    expect(calendarMonthWindowMs(Date.parse("2027-01-01T00:00:00Z"))).toBe(
-      31 * 24 * 3600_000,
-    );
-    // 非闰年 2 月有 28 天
-    expect(calendarMonthWindowMs(Date.parse("2026-03-01T00:00:00Z"))).toBe(
-      28 * 24 * 3600_000,
-    );
-    // 3 月 31 日倒推一个月对齐 2 月 28 日（31 天）
-    expect(calendarMonthWindowMs(Date.parse("2026-03-31T00:00:00Z"))).toBe(
-      31 * 24 * 3600_000,
-    );
-    // 带正时区偏移的 RFC3339（2026-03-01T00:00:00+08:00）保留原账单时区日期，得 28 天而非转 UTC 后的 31 天
-    const tzReset = "2026-03-01T00:00:00+08:00";
-    expect(calendarMonthWindowMs(Date.parse(tzReset), tzReset)).toBe(
-      28 * 24 * 3600_000,
-    );
-    expect(tierWindowMs("monthly", Date.parse(tzReset), tzReset)).toBe(
-      28 * 24 * 3600_000,
-    );
-    // Copilot 补全与月度窗口都使用自然月
-    expect(
-      tierWindowMs("completions", Date.parse("2027-01-01T00:00:00Z")),
-    ).toBe(31 * 24 * 3600_000);
-    expect(tierWindowMs("12_hour", now)).toBe(12 * 3600_000);
-    expect(tierWindowMs("14_day", now)).toBe(14 * 24 * 3600_000);
-    expect(tierWindowMs("balance", now)).toBeNull();
-  });
-
-  it("uses the supplied billing period and skips ambiguous or inferred windows", () => {
-    const now = Date.parse("2027-02-01T00:00:00Z");
-    const line = { key: "monthly", left: 91, resetsAt: "2027-02-28T00:00:00Z" };
-    expect(quotaLinePace(line, now)).toBeNull();
-    expect(
-      quotaLinePace({ ...line, paceWindow: { seconds: 28 * 86400 } }, now),
-    ).toMatchObject({ elapsedRounded: 4, status: "ahead" });
-    expect(
-      quotaLinePace(
-        {
-          key: "five_hour",
-          left: 40,
-          resetsAt: "2027-02-01T04:00:00Z",
-          paceWindow: "unknown",
-        },
-        now,
-      ),
-    ).toBeNull();
-  });
-
-  it("hides pace when reset time is missing, expired, or exceeds window length", () => {
+  it("enforces boundary guards for exhausted, near-start, near-end, and over-window tiers", () => {
+    const windowMs = 5 * 3600_000;
+    // left <= 0 → null（已用完看倒计时即可）
     expect(
       computeQuotaPace({
-        left: 95,
-        resetsAt: null,
-        windowMs: 5 * 3600_000,
+        left: 0,
+        resetsAt: new Date(now + 2 * 3600_000).toISOString(),
+        windowMs,
         now,
       }),
     ).toBeNull();
-    // 已过期
+
+    // elapsedPercent >= 99.5 → null（5h 的 0.5% = 90 秒）
+    expect(
+      computeQuotaPace({
+        left: 20,
+        resetsAt: new Date(now + 80_000).toISOString(),
+        windowMs,
+        now,
+      }),
+    ).toBeNull();
+
+    // elapsedPercent < 0.5 && usedRounded === 0 → null（刚启动且未消耗）
+    expect(
+      computeQuotaPace({
+        left: 100,
+        resetsAt: new Date(now + windowMs - 60_000).toISOString(),
+        windowMs,
+        now,
+      }),
+    ).toBeNull();
+
+    // elapsedPercent < 0.5 但已开始消耗（usedRounded > 0）→ 照常计算
+    const earlyBurn = computeQuotaPace({
+      left: 75,
+      resetsAt: new Date(now + windowMs - 60_000).toISOString(),
+      windowMs,
+      now,
+      display: "used",
+    })!;
+    expect(earlyBurn).not.toBeNull();
+    expect(earlyBurn.status).toBe("fast");
+
+    // 缺少 resetsAt / 已过期 / 剩余 >= 窗口长度 → null
+    expect(
+      computeQuotaPace({ left: 95, resetsAt: null, windowMs, now }),
+    ).toBeNull();
     expect(
       computeQuotaPace({
         left: 50,
         resetsAt: new Date(now - 1000).toISOString(),
-        windowMs: 5 * 3600_000,
+        windowMs,
         now,
       }),
     ).toBeNull();
-    // 剩余时间 >= 周期总长（窗口未启动或实际窗口更长）
     expect(
       computeQuotaPace({
         left: 100,
-        resetsAt: new Date(now + 5 * 3600_000).toISOString(),
-        windowMs: 5 * 3600_000,
+        resetsAt: new Date(now + windowMs).toISOString(),
+        windowMs,
         now,
       }),
     ).toBeNull();
@@ -283,6 +344,124 @@ describe("quotaPace", () => {
     ).toBeNull();
   });
 
+  it("computes dailyBudgetPercent only when window >= 2 days and remaining >= 1 day", () => {
+    const sevenDays = 7 * 24 * 3600_000;
+    // 剩 5 天、剩 55% → 日均可用 11%，均速 ~14.29%
+    const ok = computeQuotaPace({
+      left: 55,
+      resetsAt: new Date(now + 5 * 24 * 3600_000).toISOString(),
+      windowMs: sevenDays,
+      now,
+    })!;
+    expect(ok.dailyBudgetPercent).toBeCloseTo(11, 5);
+    expect(ok.evenDailyPercent).toBeCloseTo(100 / 7, 5);
+    expect(ok.dailyBudgetPercent!).toBeLessThanOrEqual(100);
+
+    // 剩不足 1 天（23h）→ 不展示日均预算
+    const underOneDay = computeQuotaPace({
+      left: 50,
+      resetsAt: new Date(now + 23 * 3600_000).toISOString(),
+      windowMs: sevenDays,
+      now,
+    })!;
+    expect(underOneDay.dailyBudgetPercent).toBeNull();
+    expect(underOneDay.evenDailyPercent).toBeNull();
+
+    // 24h 窗口（< 2 天）→ 不展示日均预算
+    const oneDayWindow = computeQuotaPace({
+      left: 60,
+      resetsAt: new Date(now + 12 * 3600_000).toISOString(),
+      windowMs: 24 * 3600_000,
+      now,
+    })!;
+    expect(oneDayWindow.dailyBudgetPercent).toBeNull();
+  });
+
+  it("formats delta durations, daily percentages, and reset date-times cleanly", () => {
+    expect(formatPaceDeltaDuration(t, { deltaMs: 35 * 60_000 })).toBe("35m");
+    expect(formatPaceDeltaDuration(t, { deltaMs: 59.7 * 60_000 })).toBe("1h");
+    expect(formatPaceDeltaDuration(t, { deltaMs: 1.25 * 3600_000 })).toBe(
+      "1.3h",
+    );
+    expect(formatPaceDeltaDuration(t, { deltaMs: 23.96 * 3600_000 })).toBe(
+      "1天",
+    );
+    expect(formatPaceDeltaDuration(t, { deltaMs: -1.75 * 24 * 3600_000 })).toBe(
+      "1.8天",
+    );
+
+    expect(formatDailyPercent(14.2857)).toBe("14");
+    expect(formatDailyPercent(11)).toBe("11");
+    expect(formatDailyPercent(7.0)).toBe("7");
+    expect(formatDailyPercent(3.33)).toBe("3.3");
+    expect(formatDailyPercent(0.04)).toBe("<0.1");
+
+    // 纯日期串按 UTC 格式化日期，不附带时区偏移小时
+    expect(formatResetDateTime("2026-12-01", "en-US", now)).toBe("Dec 1");
+    // 跨年日期带年份
+    expect(formatResetDateTime("2027-01-01", "en-US", now)).toContain("2027");
+    // 含时刻的 ISO 串带具体时间
+    expect(formatResetDateTime("2026-12-15T06:30:00Z", "zh", now)).toMatch(
+      /\d{2}:\d{2}/,
+    );
+  });
+
+  it("returns null from quotaLinePace when paceDisabled is set", () => {
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const disabled = tierLine(
+      t,
+      { name: "weekly_limit", utilization: 20, resetsAt },
+      "每周",
+      { display: "used", paceDisabled: true },
+    );
+    expect(quotaLinePace(disabled, now)).toBeNull();
+  });
+
+  it("computes calendar month windows accurately including month-end clamping", () => {
+    expect(calendarMonthWindowMs(Date.parse("2027-01-01T00:00:00Z"))).toBe(
+      31 * 24 * 3600_000,
+    );
+    expect(calendarMonthWindowMs(Date.parse("2026-03-01T00:00:00Z"))).toBe(
+      28 * 24 * 3600_000,
+    );
+    expect(calendarMonthWindowMs(Date.parse("2026-03-31T00:00:00Z"))).toBe(
+      31 * 24 * 3600_000,
+    );
+    const tzReset = "2026-03-01T00:00:00+08:00";
+    expect(calendarMonthWindowMs(Date.parse(tzReset), tzReset)).toBe(
+      28 * 24 * 3600_000,
+    );
+    expect(tierWindowMs("monthly", Date.parse(tzReset), tzReset)).toBe(
+      28 * 24 * 3600_000,
+    );
+    expect(
+      tierWindowMs("completions", Date.parse("2027-01-01T00:00:00Z")),
+    ).toBe(31 * 24 * 3600_000);
+    expect(tierWindowMs("12_hour", now)).toBe(12 * 3600_000);
+    expect(tierWindowMs("14_day", now)).toBe(14 * 24 * 3600_000);
+    expect(tierWindowMs("balance", now)).toBeNull();
+  });
+
+  it("uses the supplied billing period and skips ambiguous or inferred windows", () => {
+    const testNow = Date.parse("2027-02-01T00:00:00Z");
+    const line = { key: "monthly", left: 85, resetsAt: "2027-02-28T00:00:00Z" };
+    expect(quotaLinePace(line, testNow)).toBeNull();
+    expect(
+      quotaLinePace({ ...line, paceWindow: { seconds: 28 * 86400 } }, testNow),
+    ).toMatchObject({ elapsedRounded: 4, status: "ahead" });
+    expect(
+      quotaLinePace(
+        {
+          key: "five_hour",
+          left: 40,
+          resetsAt: "2027-02-01T04:00:00Z",
+          paceWindow: "unknown",
+        },
+        testNow,
+      ),
+    ).toBeNull();
+  });
+
   it("uses preserved tierName even when callers override React key (UsageFooter Token Plan)", () => {
     const resetsAt = new Date(now + 4 * 3600_000).toISOString();
     const base = tierLine(
@@ -291,7 +470,6 @@ describe("quotaPace", () => {
       "5 小时",
       { display: "used" },
     );
-    // 模拟 UsageFooter 为避免列表 key 冲突覆写 key 为 "0-five_hour"
     const overridden = { ...base, key: "0-five_hour" };
     expect(overridden.tierName).toBe("five_hour");
 
@@ -304,13 +482,13 @@ describe("quotaPace", () => {
 });
 
 describe("QuotaMeter", () => {
-  it("renders a pace marker and over-pace styling without breaking track child structure", () => {
+  it("renders a pace marker, keeps track child structure, and shows fast red segment even when tone is warning", () => {
     const { container, rerender } = render(
       <QuotaMeter
         percent={5}
         fillClassName="bg-chart-1"
         display="used"
-        pace={{
+        pace={makePace({
           markerPercent: 20,
           markerRounded: 20,
           display: "used",
@@ -318,26 +496,25 @@ describe("QuotaMeter", () => {
           elapsedRounded: 20,
           deltaPercent: -15,
           status: "behind",
-        }}
+        })}
       />,
     );
     const marker = container.querySelector<HTMLElement>("[data-pace-marker]");
     expect(marker).toHaveAttribute("data-pace-marker", "behind");
     expect(marker?.style.left).toBe("20%");
-    // 保持 .rounded-full > span 唯一子元素结构
     const fills = container.querySelectorAll<HTMLElement>(
       ".rounded-full > span",
     );
     expect(fills).toHaveLength(1);
     expect(fills[0].style.width).toBe("5%");
 
-    // 切换为已用偏快（橙色）状态
+    // 已用偏快（橙色）
     rerender(
       <QuotaMeter
         percent={35}
         fillClassName="bg-chart-1"
         display="used"
-        pace={{
+        pace={makePace({
           markerPercent: 20,
           markerRounded: 20,
           display: "used",
@@ -345,7 +522,7 @@ describe("QuotaMeter", () => {
           elapsedRounded: 20,
           deltaPercent: 15,
           status: "ahead",
-        }}
+        })}
       />,
     );
     const aheadMarker =
@@ -359,31 +536,53 @@ describe("QuotaMeter", () => {
       "var(--quota-pace-over)",
     );
 
-    // 切换为已用极快（红色）状态
+    // 已用模式低额度（tone="warning"）且状态为 ahead：基础条已是橙色，不叠加重复橙段
     rerender(
       <QuotaMeter
-        percent={50}
-        fillClassName="bg-chart-1"
+        percent={88}
+        fillClassName="bg-warning"
         display="used"
-        pace={{
+        tone="warning"
+        pace={makePace({
+          markerPercent: 75,
+          markerRounded: 75,
+          display: "used",
+          elapsedPercent: 75,
+          elapsedRounded: 75,
+          deltaPercent: 13,
+          status: "ahead",
+        })}
+      />,
+    );
+    expect(
+      container.querySelector<HTMLElement>(".rounded-full > span")?.style
+        .backgroundImage,
+    ).toBe("");
+
+    // 已用模式低额度（tone="warning"）且状态为 fast：仍叠加红色超速段（修复误屏蔽）
+    rerender(
+      <QuotaMeter
+        percent={90}
+        fillClassName="bg-warning"
+        display="used"
+        tone="warning"
+        pace={makePace({
           markerPercent: 20,
           markerRounded: 20,
           display: "used",
           elapsedPercent: 20,
           elapsedRounded: 20,
-          deltaPercent: 30,
+          deltaPercent: 70,
           status: "fast",
-        }}
+        })}
       />,
     );
-    const fastMarker =
-      container.querySelector<HTMLElement>("[data-pace-marker]");
-    expect(fastMarker).toHaveAttribute("data-pace-marker", "fast");
-    expect(fastMarker?.className).toContain("red");
-    const fastFill = container.querySelector<HTMLElement>(
+    const warningFastFill = container.querySelector<HTMLElement>(
       ".rounded-full > span",
     );
-    expect(fastFill?.style.backgroundImage).toContain("var(--quota-pace-fast)");
+    expect(warningFastFill?.style.backgroundImage).toContain(
+      "var(--quota-pace-fast)",
+    );
 
     // 剩余模式极快状态：缺口铺红色底纹
     rerender(
@@ -391,7 +590,7 @@ describe("QuotaMeter", () => {
         percent={50}
         fillClassName="bg-chart-1"
         display="left"
-        pace={{
+        pace={makePace({
           markerPercent: 80,
           markerRounded: 80,
           display: "left",
@@ -399,7 +598,7 @@ describe("QuotaMeter", () => {
           elapsedRounded: 20,
           deltaPercent: 30,
           status: "fast",
-        }}
+        })}
       />,
     );
     const fastTrack = container.querySelector<HTMLElement>(".rounded-full");
@@ -416,75 +615,305 @@ describe("QuotaMeter", () => {
 });
 
 describe("QuotaPaceBadge", () => {
-  it("uses semantic badge colors for each pace", () => {
-    const behind = {
+  it("uses semantic colors, mode-specific target keys, and omits own title", () => {
+    const behindUsed = makePace({
       markerPercent: 32,
       markerRounded: 32,
-      display: "used" as const,
+      display: "used",
       elapsedPercent: 32,
       elapsedRounded: 32,
       deltaPercent: -7,
-      status: "behind" as const,
-    };
-    const onPace = {
+      status: "behind",
+    });
+    const onPaceLeft = makePace({
       markerPercent: 68,
       markerRounded: 68,
-      display: "left" as const,
+      display: "left",
       elapsedPercent: 32,
       elapsedRounded: 32,
       deltaPercent: 1,
-      status: "on_pace" as const,
-    };
-    const ahead = {
+      status: "on_pace",
+    });
+    const aheadLeft = makePace({
       markerPercent: 68,
       markerRounded: 68,
-      display: "left" as const,
+      display: "left",
       elapsedPercent: 32,
       elapsedRounded: 32,
       deltaPercent: 12,
-      status: "ahead" as const,
-    };
-    const fast = {
-      markerPercent: 68,
-      markerRounded: 68,
-      display: "left" as const,
+      status: "ahead",
+    });
+    const fastUsed = makePace({
+      markerPercent: 32,
+      markerRounded: 32,
+      display: "used",
       elapsedPercent: 32,
       elapsedRounded: 32,
       deltaPercent: 23,
-      status: "fast" as const,
-    };
+      status: "fast",
+    });
 
-    const { container, rerender } = render(<QuotaPaceBadge pace={behind} />);
+    const { container, rerender } = render(
+      <QuotaPaceBadge pace={behindUsed} />,
+    );
     const roomy = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(roomy).toHaveAttribute("data-pace-badge", "behind");
     expect(roomy?.textContent).toBe("quota.pace.badgeRoomy");
+    expect(roomy).not.toHaveAttribute("title");
     expect(roomy).toHaveClass("bg-success-soft", "text-success-text");
 
-    rerender(<QuotaPaceBadge pace={behind} showTarget />);
+    rerender(<QuotaPaceBadge pace={behindUsed} showTarget />);
     expect(
       container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
-    ).toBe("quota.pace.targetRoomy");
+    ).toBe("quota.pace.targetUsedRoomy");
 
-    rerender(<QuotaPaceBadge pace={onPace} />);
+    rerender(<QuotaPaceBadge pace={onPaceLeft} showTarget />);
     const normal = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(normal).toHaveAttribute("data-pace-badge", "on_pace");
-    expect(normal?.textContent).toBe("quota.pace.badgeNormal");
+    expect(normal?.textContent).toBe("quota.pace.targetLeftNormal");
     expect(normal).toHaveClass("bg-success-soft", "text-success-text");
 
-    rerender(<QuotaPaceBadge pace={ahead} showTarget />);
+    rerender(<QuotaPaceBadge pace={aheadLeft} showTarget />);
     const aheadBadge =
       container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(aheadBadge).toHaveAttribute("data-pace-badge", "ahead");
-    expect(aheadBadge?.textContent).toBe("quota.pace.targetAhead");
+    expect(aheadBadge?.textContent).toBe("quota.pace.targetLeftAhead");
     expect(aheadBadge).toHaveClass("bg-warning-soft", "text-warning-text");
 
-    rerender(<QuotaPaceBadge pace={fast} showTarget />);
+    rerender(<QuotaPaceBadge pace={fastUsed} showTarget />);
     const fastBadge = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(fastBadge).toHaveAttribute("data-pace-badge", "fast");
-    expect(fastBadge?.textContent).toBe("quota.pace.targetFast");
+    expect(fastBadge?.textContent).toBe("quota.pace.targetUsedFast");
     expect(fastBadge).toHaveClass("bg-danger-soft", "text-danger-text");
 
     rerender(<QuotaPaceBadge pace={null} />);
     expect(container.querySelector("[data-pace-badge]")).toBeNull();
+  });
+});
+
+describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
+  const now = Date.parse("2026-12-08T08:00:00Z");
+
+  it("opens a selectable KV popover for weekly left/used modes, daily budget, copilot count, expired reset, and stale footer", () => {
+    const resetsAt = new Date(now + 5 * 24 * 3600_000).toISOString();
+    const weeklyLeft = tierLine(
+      t,
+      { name: "seven_day", utilization: 65, resetsAt },
+      "每周",
+      { display: "left" },
+    );
+    const queriedAtStale = now - 2 * 3600_000;
+
+    const { rerender } = render(
+      <QuotaDetailRow
+        label="每周"
+        line={{ ...weeklyLeft, countText: "剩余 350 / 共 1,000" }}
+        queriedAt={queriedAtStale}
+        now={now}
+        align="end"
+      >
+        <span>row-trigger</span>
+      </QuotaDetailRow>,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "quota.detail.openLabel",
+    });
+    expect(trigger).not.toHaveAttribute("title");
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "每周" });
+    expect(dialog).toHaveClass("selectable");
+    expect(
+      within(dialog).getByText("quota.detail.currentExpectedLeft"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("35%")).toBeInTheDocument();
+    expect(within(dialog).getByText("71%")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("quota.detail.paceDelta"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("quota.detail.deltaOverLeft"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("quota.detail.dailyBudget"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("quota.detail.count")).toBeInTheDocument();
+    expect(within(dialog).getByText("剩余 350 / 共 1,000")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("quota.detail.resetTime"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/quota\.detail\.staleData/),
+    ).toBeInTheDocument();
+
+    // 切到 used 模式 + on_pace（省略进度差行）+ 新鲜快照（省略底行）
+    const onPaceUsed = tierLine(
+      t,
+      {
+        name: "five_hour",
+        utilization: 22,
+        resetsAt: new Date(now + 4 * 3600_000).toISOString(),
+      },
+      "5 小时",
+      { display: "used" },
+    );
+    rerender(
+      <QuotaDetailRow
+        label="5 小时"
+        line={onPaceUsed}
+        queriedAt={now - 60_000}
+        now={now}
+        align="start"
+      >
+        <span>row-trigger</span>
+      </QuotaDetailRow>,
+    );
+    const usedDialog = screen.getByRole("dialog", { name: "5 小时" });
+    expect(
+      within(usedDialog).getByText("quota.detail.currentElapsed"),
+    ).toBeInTheDocument();
+    expect(
+      within(usedDialog).queryByText("quota.detail.paceDelta"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(usedDialog).queryByText("quota.detail.dailyBudget"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(usedDialog).queryByText(/quota\.updatedAt/),
+    ).not.toBeInTheDocument();
+
+    // 已过重置点：无节奏徽标，显示「可能已重置」
+    const expiredLine = tierLine(
+      t,
+      {
+        name: "five_hour",
+        utilization: 40,
+        resetsAt: new Date(now - 10 * 60_000).toISOString(),
+      },
+      "5 小时",
+      { display: "left" },
+    );
+    rerender(
+      <QuotaDetailRow
+        label="5 小时"
+        line={expiredLine}
+        queriedAt={now - 20 * 60_000}
+        now={now}
+      >
+        <span>row-trigger</span>
+      </QuotaDetailRow>,
+    );
+    const expiredDialog = screen.getByRole("dialog", { name: "5 小时" });
+    expect(expiredDialog.querySelector("[data-pace-badge]")).toBeNull();
+    expect(
+      within(expiredDialog).getByText("quota.detail.current"),
+    ).toBeInTheDocument();
+    expect(
+      within(expiredDialog).getByText(/quota\.detail\.mayHaveReset/),
+    ).toBeInTheDocument();
+    expect(
+      within(expiredDialog).getByText("quota.updatedAt"),
+    ).toBeInTheDocument();
+    expect(
+      within(expiredDialog).queryByText(/quota\.detail\.staleData/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("upgrades periodic rows in AccountQuotaColumn while keeping plain credits rows intact", () => {
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const tierRow = tierLine(
+      t,
+      { name: "five_hour", utilization: 40, resetsAt },
+      "5 小时",
+      { display: "left" },
+    );
+    const plainCredits: QuotaLine = {
+      key: "codebuddy_credits",
+      left: 50,
+      bar: 50,
+      display: "left",
+      tone: "normal",
+      text: "500",
+      value: "500",
+      detail: "剩余 500 / 共 1,000",
+    };
+
+    expect(hasQuotaDetail(tierRow, quotaLinePace(tierRow, now))).toBe(true);
+    expect(hasQuotaDetail(plainCredits, null)).toBe(false);
+
+    const { container } = render(
+      <AccountQuotaColumn
+        login="alice"
+        state={{
+          kind: "rows",
+          rows: [
+            { label: "5 小时", line: tierRow },
+            { label: "积分", line: plainCredits },
+          ],
+        }}
+        queriedAt={now}
+        loading={false}
+        onRefresh={() => {}}
+      />,
+    );
+
+    // 周期档升级为点击按钮且移除外层与档名 title
+    const detailBtn = screen.getByRole("button", {
+      name: "quota.detail.openLabel",
+    });
+    expect(detailBtn).not.toHaveAttribute("title");
+    expect(within(detailBtn).getByText("5 小时")).not.toHaveAttribute("title");
+
+    // 积分行保留外层 title 与档名 title
+    const creditsMeter = screen.getByRole("meter", { name: "积分: 500" });
+    expect(creditsMeter.closest("[title]")?.getAttribute("title")).toContain(
+      "剩余 500 / 共 1,000",
+    );
+    expect(container.querySelector('[title="积分"]')).toBeInTheDocument();
+  });
+
+  it("forwards display mode on CodeBuddy and WorkBuddy credits lines", () => {
+    const cb = codebuddyQuotaState(
+      t,
+      {
+        success: true,
+        credentialStatus: "valid",
+        remaining: 250,
+        used: 750,
+        total: 1000,
+        unlimited: false,
+        enterprise: false,
+        isPaid: true,
+        planName: "Pro",
+        expiries: [],
+        error: null,
+        queriedAt: now,
+      },
+      false,
+      "zh",
+      "used",
+    );
+    expect(cb?.kind === "rows" && cb.rows[0].line.display).toBe("used");
+
+    const wb = workbuddyCreditsLine(
+      t,
+      {
+        snapshot: {
+          planName: "Pro",
+          isPaid: true,
+          total: 1000,
+          remaining: 250,
+          used: 750,
+          queriedAt: now,
+        },
+        current: true,
+        unavailable: null,
+        error: null,
+      },
+      "zh",
+      "used",
+    );
+    expect(wb?.line.display).toBe("used");
   });
 });
