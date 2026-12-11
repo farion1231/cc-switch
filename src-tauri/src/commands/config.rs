@@ -151,6 +151,12 @@ pub async fn get_config_status(
                 path: directory.to_string_lossy().into_owned(),
             })
         }
+        AppType::JoyCode => Ok(ConfigStatus {
+            exists: crate::joycode_config::registry_path().is_file(),
+            path: crate::joycode_config::config_dir()
+                .to_string_lossy()
+                .into_owned(),
+        }),
         AppType::ZCode => {
             let provider_config = crate::zcode_config::get_zcode_provider_config_path();
             Ok(ConfigStatus {
@@ -164,18 +170,30 @@ pub async fn get_config_status(
 }
 
 /// 本机有没有装这个桌面应用（只查应用本体，不看配置文件）。
+///
+/// 返回 `None` 表示当前平台没有可靠的应用本体检测方式（Linux），调用方应退回
+/// 配置文件判断，避免把“查不到”当成“没装”。
 #[tauri::command]
-pub async fn is_desktop_app_installed(app: String) -> Result<bool, String> {
+pub async fn is_desktop_app_installed(app: String) -> Result<Option<bool>, String> {
     match AppType::from_str(&app)? {
         AppType::WorkBuddy => {
             let edition = crate::workbuddy_config::current_edition();
             tokio::task::spawn_blocking(move || crate::workbuddy_config::is_app_installed(edition))
                 .await
+                .map(Some)
                 .map_err(|e| format!("检测 {} 失败: {e}", edition.display_name()))
         }
-        AppType::ZCode => tokio::task::spawn_blocking(|| crate::desktop_app::is_installed("ZCode"))
+        app @ (AppType::ZCode | AppType::JoyCode) => {
+            if !crate::desktop_app::detection_supported() {
+                return Ok(None);
+            }
+            tokio::task::spawn_blocking(move || {
+                crate::desktop_app::is_installed(app.display_name())
+            })
             .await
-            .map_err(|e| format!("检测 ZCode 失败: {e}")),
+            .map(Some)
+            .map_err(|e| e.to_string())
+        }
         other => Err(format!("{} 不支持桌面应用检测", other.as_str())),
     }
 }
@@ -245,6 +263,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
+        AppType::JoyCode => crate::joycode_config::config_dir(),
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
     };
 

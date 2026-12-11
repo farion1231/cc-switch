@@ -181,11 +181,17 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       );
 
       if (cached) {
-        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingIds.slice(0, 4)).toEqual([
+          "codex",
+          "qoder",
+          "joycode",
+          "claude",
+        ]);
         expect(pendingInstalledIds).toEqual(["codex"]);
       } else {
-        expect(pendingIds.slice(0, 4)).toEqual([
+        expect(pendingIds.slice(0, 5)).toEqual([
           "qoder",
+          "joycode",
           "claude",
           "claude-desktop",
           "codex",
@@ -289,6 +295,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
 
   it.each([
     ["zcode", "ZCode"],
+    ["joycode", "JoyCode"],
     ["workbuddy", "WorkBuddy"],
   ])(
     "groups %s as installed when the app is there but was never opened",
@@ -307,6 +314,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
 
   it.each([
     ["zcode", "ZCode"],
+    ["joycode", "JoyCode"],
     ["workbuddy", "WorkBuddy"],
   ])(
     "puts %s under not installed only when neither the app nor its config is found",
@@ -317,10 +325,28 @@ describe("AppsPage layout, grouping and diagnostics", () => {
         path: "",
       }));
       await renderApps();
-      expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual(
+        app === "joycode" ? ["joycode"] : [app, "joycode"],
+      );
       expect(card(name).getByText("appsPage.notDetected")).toBeInTheDocument();
     },
   );
+
+  it("keeps JoyCode in not installed when only its config file remains", async () => {
+    mocks.isDesktopAppInstalled.mockResolvedValue(false);
+    mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
+      exists: id === "joycode",
+      path: "",
+    }));
+    await renderApps();
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("joycode");
+    expect(
+      card("JoyCode").getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
+    expect(
+      card("JoyCode").getByRole("button", { name: /settings\.toolInstall/ }),
+    ).toBeInTheDocument();
+  });
 
   it("orders rows by the saved app order within each section", async () => {
     missing.add("codex").add("hermes");
@@ -421,7 +447,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
-    expect(codebuddy + 2).toBe(names.length - 1);
+    expect(names[codebuddy + 3]).toContain("JoyCode");
+    expect(codebuddy + 3).toBe(names.length - 1);
     expect(card("CodeBuddy").getByText("1.0.0")).toBeInTheDocument();
 
     fireEvent.click(updateButton("CodeBuddy"));
@@ -831,6 +858,7 @@ describe("AppsPage visibility column", () => {
           "workbuddy",
           "zcode",
           "qoder",
+          "joycode",
         ].map((app) => [app, false]),
       ),
     };

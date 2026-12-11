@@ -1183,3 +1183,55 @@ mod pi_prompt_tests {
         crate::settings::update_settings(prev).unwrap();
     }
 }
+
+#[cfg(test)]
+#[serial_test::serial]
+fn joycode_prompt_uses_joycode_agents_file() -> Result<(), AppError> {
+    use crate::{
+        database::Database,
+        store::AppState,
+        test_support::{EnvVars, TestHome},
+    };
+    use std::sync::Arc;
+    let home = TestHome::new();
+    let joy_home = home.path().join("joycode-preview");
+    let _env = EnvVars::new().set("JOYCODE_HOME", &joy_home);
+    let state = AppState::new(Arc::new(Database::memory()?));
+    let path = prompt_file_path(&AppType::JoyCode)?;
+    assert_eq!(path, joy_home.join("AGENTS.md"));
+    std::fs::write(&path, "fixture-original").map_err(|e| AppError::io(&path, e))?;
+    assert_eq!(
+        PromptService::get_current_file_content(AppType::JoyCode)?.as_deref(),
+        Some("fixture-original")
+    );
+
+    let p = Prompt {
+        id: "test-joycode".into(),
+        name: "Test".into(),
+        content: "fixture-new".into(),
+        description: None,
+        enabled: true,
+        created_at: None,
+        updated_at: None,
+    };
+    PromptService::upsert_prompt(&state, AppType::JoyCode, p.id.as_str(), p.clone())?;
+    assert_eq!(
+        std::fs::read_to_string(&path).map_err(|e| AppError::io(&path, e))?,
+        "fixture-new"
+    );
+    PromptService::upsert_prompt(
+        &state,
+        AppType::JoyCode,
+        p.id.as_str(),
+        Prompt {
+            id: p.id.clone(),
+            enabled: false,
+            ..p.clone()
+        },
+    )?;
+    assert_eq!(
+        std::fs::read_to_string(&path).map_err(|e| AppError::io(&path, e))?,
+        ""
+    );
+    Ok(())
+}

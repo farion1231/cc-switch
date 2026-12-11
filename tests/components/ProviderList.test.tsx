@@ -175,6 +175,39 @@ describe("ProviderList Component", () => {
     onOpenWebsite: vi.fn(),
   };
 
+  it("shows live JoyCode models with their enablement even without a saved card", async () => {
+    const model = {
+      id: "native/ds",
+      model: "DeepSeek-Flash",
+      label: "My DeepSeek",
+      providerName: "DeepSeek",
+      protocol: "openai_chat",
+      enabled: false,
+    };
+    let models = [model];
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_joycode_native_models`, () =>
+        HttpResponse.json(models),
+      ),
+    );
+    const { queryClient } = renderWithQueryClient(
+      <ProviderList {...baseProps} appId="joycode" providers={{}} />,
+    );
+    expect(await screen.findByText(model.label)).toBeInTheDocument();
+    expect(screen.getByText("joycode.disabled")).toBeInTheDocument();
+    expect(
+      screen.getByText(/DeepSeek-Flash.*OpenAI Chat Completions/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "provider.connectivityCheck" }),
+    ).toBeEnabled();
+    expect(screen.queryByText("provider.noProviders")).not.toBeInTheDocument();
+    models = [];
+    await queryClient.invalidateQueries({ queryKey: ["providers", "joycode"] });
+    expect(await screen.findByText("provider.noProviders")).toBeInTheDocument();
+    expect(screen.queryByText(model.label)).not.toBeInTheDocument();
+  });
+
   it.each([false, true])(
     "keeps account login inside the add-provider flow with existing providers: %s",
     (hasProvider) => {

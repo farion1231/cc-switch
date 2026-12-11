@@ -23,6 +23,7 @@ export type AuthCenterTarget =
   | ManagedAuthProvider
   | "kimi_oauth"
   | "dsh_account"
+  | "joycode_account"
   | "qoder_oauth";
 
 export const CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR =

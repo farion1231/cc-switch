@@ -180,18 +180,19 @@ export function SessionManagerPage({
   );
   const [query, setQuery] = useState("");
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("all");
-  const activeArchiveFilter = appFilter === "codex" ? archiveFilter : "all";
+  const hasArchiveFilter = appFilter === "codex" || appFilter === "joycode";
+  const activeArchiveFilter = hasArchiveFilter ? archiveFilter : "all";
   const archiveScopedSessions = useMemo(
     () =>
       activeArchiveFilter === "all"
         ? sessions
         : sessions.filter(
             (session) =>
-              session.providerId === "codex" &&
+              session.providerId === appFilter &&
               isArchivedSession(session) ===
                 (activeArchiveFilter === "archived"),
           ),
-    [sessions, activeArchiveFilter],
+    [sessions, appFilter, activeArchiveFilter],
   );
   const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
@@ -1409,7 +1410,7 @@ export function SessionManagerPage({
               </span>
             </div>
 
-            {appFilter === "codex" && (
+            {hasArchiveFilter && (
               <Select
                 value={archiveFilter}
                 onValueChange={(value: ArchiveFilter) =>

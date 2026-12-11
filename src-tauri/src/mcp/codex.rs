@@ -8,7 +8,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::app_config::{McpApps, McpServer, MultiAppConfig};
+use crate::app_config::{AppType, McpApps, McpServer, MultiAppConfig};
 use crate::error::AppError;
 
 use super::validation::{spec_transport_type, validate_server_spec};
@@ -45,11 +45,19 @@ fn codex_entry_transport_type(entry_tbl: &toml::value::Table) -> &str {
 /// 已存在的服务器将启用 Codex 应用，不覆盖其他字段和应用状态
 pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError> {
     let text = crate::codex_config::read_and_validate_codex_config_text()?;
+    import_from_config_text(config, &text, AppType::Codex)
+}
+
+pub(super) fn import_from_config_text(
+    config: &mut MultiAppConfig,
+    text: &str,
+    app: AppType,
+) -> Result<usize, AppError> {
     if text.trim().is_empty() {
         return Ok(0);
     }
 
-    let root: toml::Table = toml::from_str(&text)
+    let root: toml::Table = toml::from_str(text)
         .map_err(|e| AppError::McpValidation(format!("解析 ~/.codex/config.toml 失败: {e}")))?;
 
     // 确保新结构存在
@@ -210,39 +218,21 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
             }
 
             if let Some(existing) = servers.get_mut(id) {
-                // 已存在：仅启用 Codex 应用
-                if !existing.apps.codex {
-                    existing.apps.codex = true;
+                // 已存在：只启用当前来源应用
+                if !existing.apps.is_enabled_for(&app) {
+                    existing.apps.set_enabled_for(&app, true);
                     changed += 1;
-                    log::info!("MCP 服务器 '{id}' 已启用 Codex 应用");
+                    log::info!("MCP 服务器 '{id}' 已启用 {} 应用", app.as_str());
                 }
             } else {
-                // 新建服务器：默认仅启用 Codex
+                // 新建服务器：默认只启用当前来源应用
                 servers.insert(
                     id.clone(),
                     McpServer {
                         id: id.clone(),
                         name: id.clone(),
                         server: spec_v,
-                        apps: McpApps {
-                            agy: false,
-                            claude: false,
-                            codex: true,
-                            gemini: false,
-                            grokbuild: false,
-                            opencode: false,
-                            hermes: false,
-                            mcode: false,
-                            kimi: false,
-                            copilot: false,
-                            codebuddy: false,
-                            dsh: false,
-                            workbuddy: false,
-                            pi: false,
-                            omp: false,
-                            zcode: false,
-                            qoder: false,
-                        },
+                        apps: McpApps::only(&app),
                         description: None,
                         homepage: None,
                         docs: None,
@@ -351,13 +341,21 @@ pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), 
     if !should_sync_codex_mcp() {
         return Ok(());
     }
+    sync_single_server_to_config(
+        &crate::codex_config::get_codex_config_path(),
+        id,
+        server_spec,
+    )
+}
 
-    // 读取现有的 config.toml
-    let config_path = crate::codex_config::get_codex_config_path();
-
+pub(super) fn sync_single_server_to_config(
+    config_path: &std::path::Path,
+    id: &str,
+    server_spec: &Value,
+) -> Result<(), AppError> {
     let mut doc = if config_path.exists() {
         let content =
-            std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
+            std::fs::read_to_string(config_path).map_err(|e| AppError::io(config_path, e))?;
         // 解析失败必须报错而不是用空文档顶替：写回空文档会把用户
         // config.toml 里的其它段落（model/model_providers/注释等）整体清空
         content
@@ -383,7 +381,7 @@ pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), 
 
     // 写回文件
     let new_text = doc.to_string();
-    crate::config::write_text_file(&config_path, &new_text)?;
+    crate::config::write_text_file(config_path, &new_text)?;
 
     Ok(())
 }
@@ -394,14 +392,18 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
     if !should_sync_codex_mcp() {
         return Ok(());
     }
-    let config_path = crate::codex_config::get_codex_config_path();
+    remove_server_from_config(&crate::codex_config::get_codex_config_path(), id)
+}
 
+pub(super) fn remove_server_from_config(
+    config_path: &std::path::Path,
+    id: &str,
+) -> Result<(), AppError> {
     if !config_path.exists() {
         return Ok(()); // 文件不存在，无需删除
     }
 
-    let content =
-        std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
+    let content = std::fs::read_to_string(config_path).map_err(|e| AppError::io(config_path, e))?;
 
     // 尝试解析现有配置，如果失败则直接返回（无法删除不存在的内容）
     let mut doc = match content.parse::<toml_edit::DocumentMut>() {
@@ -416,7 +418,7 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
 
     // 写回文件
     let new_text = doc.to_string();
-    crate::config::write_text_file(&config_path, &new_text)?;
+    crate::config::write_text_file(config_path, &new_text)?;
 
     Ok(())
 }

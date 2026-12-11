@@ -96,6 +96,8 @@ pub struct VisibleApps {
     #[serde(default = "default_true")]
     pub zcode: bool,
     #[serde(default = "default_true")]
+    pub joycode: bool,
+    #[serde(default = "default_true")]
     pub qoder: bool,
 }
 
@@ -120,6 +122,7 @@ impl Default for VisibleApps {
             workbuddy: true,
             codebuddy: true,
             zcode: true,
+            joycode: true,
             qoder: true,
         }
     }
@@ -147,6 +150,7 @@ impl VisibleApps {
             AppType::WorkBuddy => self.workbuddy,
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
+            AppType::JoyCode => self.joycode,
             AppType::Qoder => self.qoder,
         }
     }
@@ -733,6 +737,8 @@ pub struct AppSettings {
     /// ZCode 配置根目录（相当于 `~/.zcode`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zcode_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joycode_config_dir: Option<String>,
     /// 覆盖 Qoder CLI（国际版）配置目录（可选）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_config_dir: Option<String>,
@@ -909,6 +915,7 @@ impl Default for AppSettings {
             workbuddy_ai_config_dir: None,
             codebuddy_config_dir: None,
             zcode_config_dir: None,
+            joycode_config_dir: None,
             qoder_config_dir: None,
             qoder_cn_config_dir: None,
             current_provider_claude: None,
@@ -969,6 +976,7 @@ impl AppSettings {
             &mut self.workbuddy_ai_config_dir,
             &mut self.codebuddy_config_dir,
             &mut self.zcode_config_dir,
+            &mut self.joycode_config_dir,
             &mut self.qoder_config_dir,
             &mut self.qoder_cn_config_dir,
         ] {
@@ -1450,6 +1458,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         },
         AppType::Codebuddy => &settings.codebuddy_config_dir,
         AppType::ZCode => &settings.zcode_config_dir,
+        AppType::JoyCode => &settings.joycode_config_dir,
         AppType::Qoder => match crate::qoder_config::edition_for(&settings) {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
@@ -1555,6 +1564,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
+        | AppType::JoyCode
         | AppType::Qoder => None,
     }
 }
@@ -1584,6 +1594,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
+        | AppType::JoyCode
         | AppType::Qoder => {}
     })
 }
@@ -1754,6 +1765,7 @@ mod tests {
             codebuddy_config_dir: Some("/custom/codebuddy".into()),
             qoder_edition: Some(QoderEdition::Global),
             zcode_config_dir: Some("/custom/zcode".into()),
+            joycode_config_dir: Some("/custom/joycode".into()),
             qoder_config_dir: Some("/custom/qoder".into()),
             qoder_cn_config_dir: Some("/custom/qoder-cn".into()),
             current_provider_claude: Some("local-provider".into()),
@@ -1791,6 +1803,7 @@ mod tests {
             (AppType::WorkBuddy, "workbuddy"),
             (AppType::Codebuddy, "codebuddy"),
             (AppType::ZCode, "zcode"),
+            (AppType::JoyCode, "joycode"),
             (AppType::Qoder, "qoder"),
         ] {
             poison();
@@ -1892,6 +1905,7 @@ mod tests {
             "workbuddyAiConfigDir",
             "codebuddyConfigDir",
             "zcodeConfigDir",
+            "joycodeConfigDir",
             "qoderConfigDir",
             "qoderCnConfigDir",
         ];

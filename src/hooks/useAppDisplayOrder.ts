@@ -21,15 +21,29 @@ import {
 } from "@/components/apps/useToolManagement";
 
 /**
- * WorkBuddy、ZCode 没有命令可探。「接入」看配置文件在不在；「装没装」认应用本体或配置文件：
- * 装了没打开过时还没有配置文件，装在别处（或 Linux 上）时查不到应用本体。
+ * WorkBuddy、ZCode、JoyCode 没有命令可探。「接入」始终看配置文件在不在；
+ * 「装没装」优先认应用本体，Linux 没有可靠的应用本体检测时退回配置文件。
+ *
+ * JoyCode 的 `~/.joycode` 同时被 CLI/IDE 使用，卸载桌面端后配置仍会留下；
+ * 因此不能像 ZCode/WorkBuddy 那样把“配置还在”直接当成“桌面端还在装”。
  */
-export async function getDesktopAppStatus(app: "workbuddy" | "zcode") {
+export async function getDesktopAppStatus(
+  app: "workbuddy" | "zcode" | "joycode",
+) {
   const [config, appFound] = await Promise.all([
     settingsApi.getConfigStatus(app),
     settingsApi.isDesktopAppInstalled(app),
   ]);
-  return { connected: config.exists, installed: config.exists || appFound };
+  const installed =
+    app === "joycode"
+      ? (appFound ?? config.exists)
+      : config.exists || Boolean(appFound);
+  return {
+    connected: config.exists,
+    installed,
+    // Linux 上 appFound 为 null：没有可靠的应用本体检测，不能据此提供自动安装入口。
+    appDetectionSupported: appFound !== null,
+  };
 }
 
 const INSTALLED_APPS_CACHE_KEY = "installed-apps";
@@ -128,12 +142,14 @@ function resolveAppInstalledStatus(
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
+    joycodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
   },
 ): boolean | null {
   if (app === "claude-desktop") return ctx.desktopInstalled;
   if (app === "workbuddy") return ctx.workbuddyInstalled;
   if (app === "zcode") return ctx.zcodeInstalled;
+  if (app === "joycode") return ctx.joycodeInstalled;
 
   const tool: ToolName | undefined =
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
@@ -221,6 +237,12 @@ export function useAppDisplayOrder(
     staleTime: 30_000,
     enabled: inTauri,
   });
+  const { data: joycodeStatus, isPending: isJoycodeStatusPending } = useQuery({
+    queryKey: ["config-status", "joycode"],
+    queryFn: () => getDesktopAppStatus("joycode"),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
 
   const { data: agyDesktopStatus, isPending: isAgyDesktopStatusPending } =
     useQuery({
@@ -270,6 +292,12 @@ export function useAppDisplayOrder(
       : !inTauri || isZcodeStatusPending
         ? null
         : false;
+  const joycodeInstalled =
+    joycodeStatus !== undefined
+      ? Boolean(joycodeStatus.installed)
+      : !inTauri || isJoycodeStatusPending
+        ? null
+        : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
       ? Boolean(agyDesktopStatus.installed)
@@ -287,6 +315,7 @@ export function useAppDisplayOrder(
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
+        joycodeInstalled,
         agyDesktopInstalled,
       });
     }
@@ -299,6 +328,7 @@ export function useAppDisplayOrder(
     qoderTool,
     toolVersionByName,
     workbuddyInstalled,
+    joycodeInstalled,
     zcodeInstalled,
   ]);
 

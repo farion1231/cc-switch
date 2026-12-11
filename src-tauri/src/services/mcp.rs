@@ -447,6 +447,9 @@ impl McpService {
             AppType::OpenCode => {
                 mcp::sync_single_server_to_opencode(&server.id, &server.server)?;
             }
+            AppType::JoyCode => {
+                mcp::sync_single_server_to_joycode(&server.id, &server.server)?;
+            }
             AppType::OpenClaw => {
                 // OpenClaw MCP support is still in development (Issue #4834)
                 // Skip for now
@@ -499,6 +502,7 @@ impl McpService {
             AppType::OpenCode => {
                 mcp::remove_server_from_opencode(id)?;
             }
+            AppType::JoyCode => mcp::remove_server_from_joycode(id)?,
             AppType::OpenClaw => {
                 // OpenClaw MCP support is still in development
                 log::debug!("OpenClaw MCP support is still in development, skipping remove");
@@ -664,6 +668,7 @@ impl McpService {
             AppType::OpenCode => mcp::import_from_opencode,
             AppType::Hermes => mcp::import_from_hermes,
             AppType::ZCode => mcp::import_from_zcode,
+            AppType::JoyCode => mcp::import_from_joycode,
             AppType::Mcode => return mcp::mcode::import(state),
             AppType::Kimi => return mcp::kimi::import(state),
             AppType::Dsh => return mcp::dsh::import(state),
@@ -740,6 +745,7 @@ impl McpService {
             AppType::Copilot,
             AppType::ZCode,
             AppType::Qoder,
+            AppType::JoyCode,
         ] {
             match Self::import_from_app(state, &app) {
                 Ok(count) => total += count,

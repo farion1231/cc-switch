@@ -61,6 +61,7 @@ mod proxy;
 mod qoder_accounts;
 pub mod qoder_config;
 pub mod qoder_models;
+mod rollout_app;
 mod services;
 mod session_manager;
 mod settings;
@@ -69,6 +70,7 @@ mod sync_utils;
 #[cfg(test)]
 mod test_support;
 
+mod joycode_config;
 mod tray;
 #[cfg(target_os = "windows")]
 mod tray_compat;
@@ -1658,6 +1660,7 @@ pub fn run() {
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
             commands::is_desktop_app_installed,
+            commands::install_joycode_desktop,
             commands::get_config_dir,
             commands::pick_directory,
             commands::open_external,
@@ -1912,6 +1915,10 @@ pub fn run() {
             commands::fetch_exchange_rates,
             // Stream health check
             commands::stream_check_provider,
+            commands::get_joycode_native_models,
+            commands::get_joycode_account_status,
+            commands::open_joycode_account,
+            commands::check_joycode_native_model,
             // Session manager
             commands::list_sessions,
             commands::sync_session_index,

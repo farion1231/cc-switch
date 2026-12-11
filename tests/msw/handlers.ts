@@ -641,6 +641,9 @@ export const handlers = [
     success(""),
   ),
   http.post(`${TAURI_ENDPOINT}/get_claude_default_plan`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_joycode_account_status`, () =>
+    success(null),
+  ),
   http.post(`${TAURI_ENDPOINT}/dsh_account_status`, () =>
     success({
       signedIn: false,

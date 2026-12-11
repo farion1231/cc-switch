@@ -249,6 +249,7 @@ export function EditProviderDialog({
         appId === "mcode" ||
         appId === "kimi" ||
         appId === "qoder" ||
+        appId === "joycode" ||
         appId === "dsh" ||
         appId === "omp" ||
         appId === "copilot" ||

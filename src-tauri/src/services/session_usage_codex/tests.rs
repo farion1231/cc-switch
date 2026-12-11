@@ -220,7 +220,7 @@ fn append_jsonl(path: &Path, value: serde_json::Value) {
     writeln!(writer, "{value}").unwrap();
 }
 
-fn write_jsonl(path: &Path, values: &[serde_json::Value]) {
+pub(crate) fn write_jsonl(path: &Path, values: &[serde_json::Value]) {
     let contents = values
         .iter()
         .map(serde_json::Value::to_string)
@@ -230,7 +230,7 @@ fn write_jsonl(path: &Path, values: &[serde_json::Value]) {
     fs::write(path, contents).unwrap();
 }
 
-fn rollout_path(dir: &Path, thread_id: &str) -> PathBuf {
+pub(crate) fn rollout_path(dir: &Path, thread_id: &str) -> PathBuf {
     dir.join(format!("rollout-2026-07-10T03-00-00-{thread_id}.jsonl"))
 }
 
@@ -298,11 +298,11 @@ fn session_meta_at(
     })
 }
 
-fn session_meta(thread_id: &str) -> serde_json::Value {
+pub(crate) fn session_meta(thread_id: &str) -> serde_json::Value {
     session_meta_at(thread_id, None, None, "2026-07-10T03:00:00Z")
 }
 
-fn turn_context_for_model_at(model: &str, timestamp: &str) -> serde_json::Value {
+pub(crate) fn turn_context_for_model_at(model: &str, timestamp: &str) -> serde_json::Value {
     serde_json::json!({
         "timestamp": timestamp,
         "type": "turn_context",
@@ -346,7 +346,7 @@ fn token_count_at(input: u64, cached: u64, output: u64, timestamp: &str) -> serd
     })
 }
 
-fn token_count(input: u64, cached: u64, output: u64) -> serde_json::Value {
+pub(crate) fn token_count(input: u64, cached: u64, output: u64) -> serde_json::Value {
     token_count_at(input, cached, output, "2026-07-10T03:00:02Z")
 }
 
@@ -1819,7 +1819,12 @@ fn test_parse_codex_file_recognizes_branch_thread_paginated_continuation() -> Re
     );
 
     let index = build_rollout_index(&[root, file.clone()]);
-    let parsed = parse_codex_file_with_index(&file, thread_id_from_filename(&file), Some(&index))?;
+    let parsed = parse_codex_file_with_index(
+        RolloutApp::Codex,
+        &file,
+        thread_id_from_filename(&file),
+        Some(&index),
+    )?;
 
     assert!(
         matches!(parsed.parent, ParentResolution::Continuation { .. }),

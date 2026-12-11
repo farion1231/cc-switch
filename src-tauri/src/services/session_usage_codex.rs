@@ -20,6 +20,7 @@ use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
 use crate::proxy::usage::parser::TokenUsage;
+use crate::rollout_app::{normalize_codex_model, RolloutApp};
 use crate::services::session_usage::{
     cost_columns, estimated_first_token_ms, estimated_latency_ms, metadata_modified_nanos,
     parse_timestamp_millis, update_sync_state, update_sync_state_on_conn, EstimatedTiming,
@@ -50,6 +51,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
 };
 
+#[cfg(test)]
 const CODEX_THREAD_REQUEST_ID_PREFIX: &str = "codex_session:thread-v1";
 
 /// 累计 token 用量（跟踪 total_token_usage 字段）
@@ -558,6 +560,9 @@ fn is_rollout_filename(file_name: &str) -> bool {
 }
 
 fn is_codex_cursor_path(file_path: &str, codex_dir: &Path) -> bool {
+    if !RolloutApp::Codex.owns_cursor(file_path) {
+        return false;
+    }
     let path = Path::new(file_path);
     let file_name = file_path.rsplit(['/', '\\']).next().unwrap_or_default();
     if !is_rollout_filename(file_name) {
@@ -789,6 +794,7 @@ fn token_snapshot_source(payload: &serde_json::Value) -> Option<String> {
 /// - `pricing`：模型定价 pass 级缓存。定价表在 pass 进行中被修改时本 pass
 ///   仍用旧价，下一个同步 pass 生效。
 struct CodexSyncPass<'a> {
+    app: RolloutApp,
     cursors: std::borrow::Cow<'a, crate::services::session_usage::SyncCursors>,
     /// rollout 逻辑文件名（去掉 `.zst`）→ 记过游标的路径，供游标继承按名查找
     rollout_cursor_paths: HashMap<String, Vec<String>>,
@@ -798,16 +804,21 @@ struct CodexSyncPass<'a> {
 impl<'a> CodexSyncPass<'a> {
     #[cfg(test)]
     fn load(db: &Database) -> Result<Self, AppError> {
-        Ok(Self::from_cursors(std::borrow::Cow::Owned(
-            crate::services::session_usage::load_sync_cursors(db)?,
-        )))
+        Ok(Self::from_cursors(
+            RolloutApp::Codex,
+            std::borrow::Cow::Owned(crate::services::session_usage::load_sync_cursors(db)?),
+        ))
     }
 
     fn from_cursors(
+        app: RolloutApp,
         cursors: std::borrow::Cow<'a, crate::services::session_usage::SyncCursors>,
     ) -> Self {
         let mut rollout_cursor_paths: HashMap<String, Vec<String>> = HashMap::new();
         for path in cursors.keys() {
+            if !app.owns_cursor(path) {
+                continue;
+            }
             let name = codex_rollout_file::logical_file_name(path);
             if is_rollout_filename(name) {
                 rollout_cursor_paths
@@ -817,6 +828,7 @@ impl<'a> CodexSyncPass<'a> {
             }
         }
         Self {
+            app,
             cursors,
             rollout_cursor_paths,
             pricing: HashMap::new(),
@@ -835,7 +847,7 @@ fn get_codex_sync_state(
     file_path: &Path,
     pass: &CodexSyncPass,
 ) -> Result<(i64, i64), AppError> {
-    let file_path_str = file_path.to_string_lossy().to_string();
+    let file_path_str = pass.app.cursor_key(file_path);
     let state = pass
         .cursors
         .get(&file_path_str)
@@ -861,52 +873,6 @@ fn get_codex_sync_state(
         }
         _ => Ok(state),
     }
-}
-
-/// 归一化 Codex 模型名
-///
-/// 处理规则（按顺序）：
-/// 1. 转小写：`GLM-4.6` → `glm-4.6`
-/// 2. 剥离 provider 前缀：`openai/gpt-5.4` → `gpt-5.4`
-/// 3. 剥离 ISO 日期后缀：`gpt-5.4-2026-03-05` → `gpt-5.4`
-/// 4. 剥离紧凑日期后缀：`gpt-5.4-20260305` → `gpt-5.4`
-fn normalize_codex_model(raw: &str) -> String {
-    // Step 1: 小写
-    let mut name = raw.to_lowercase();
-
-    // Step 2: 剥离 "provider/" 前缀（如 openai/, azure/）
-    if let Some(pos) = name.rfind('/') {
-        name = name[pos + 1..].to_string();
-    }
-
-    // Step 3: 剥离 ISO 日期后缀 -YYYY-MM-DD（正好 11 字符）
-    if name.len() > 11 && name.is_char_boundary(name.len() - 11) {
-        let suffix = &name[name.len() - 11..];
-        if suffix.is_ascii()
-            && suffix.as_bytes()[0] == b'-'
-            && suffix[1..5].chars().all(|c| c.is_ascii_digit())
-            && suffix.as_bytes()[5] == b'-'
-            && suffix[6..8].chars().all(|c| c.is_ascii_digit())
-            && suffix.as_bytes()[8] == b'-'
-            && suffix[9..11].chars().all(|c| c.is_ascii_digit())
-        {
-            name.truncate(name.len() - 11);
-        }
-    }
-
-    // Step 4: 剥离紧凑日期后缀 -YYYYMMDD（正好 9 字符）
-    if name.len() > 9 {
-        let parts: Vec<&str> = name.rsplitn(2, '-').collect();
-        if parts.len() == 2 {
-            if let Some(suffix) = parts.first() {
-                if suffix.len() == 8 && suffix.chars().all(|c| c.is_ascii_digit()) {
-                    name = parts[1].to_string();
-                }
-            }
-        }
-    }
-
-    name
 }
 
 /// 计算两次累计值之间的 delta
@@ -1063,10 +1029,17 @@ pub(crate) fn sync_codex_usage_with_cursors(
     db: &Database,
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
-    let codex_dir = get_codex_config_dir();
-    let files = collect_codex_session_files(&codex_dir);
+    sync_rollout_usage(db, cursors, RolloutApp::Codex)
+}
+
+pub(crate) fn sync_rollout_usage(
+    db: &Database,
+    cursors: &crate::services::session_usage::SyncCursors,
+    app: RolloutApp,
+) -> Result<SessionSyncResult, AppError> {
+    let files = collect_codex_session_files(&app.config_dir());
     let rollout_index = build_rollout_index(&files);
-    let mut pass = CodexSyncPass::from_cursors(std::borrow::Cow::Borrowed(cursors));
+    let mut pass = CodexSyncPass::from_cursors(app, std::borrow::Cow::Borrowed(cursors));
 
     let mut result = SessionSyncResult {
         imported: 0,
@@ -1090,7 +1063,7 @@ pub(crate) fn sync_codex_usage_with_cursors(
                 }
             }
             Err(e) => {
-                let msg = format!("Codex 会话文件解析失败 {}: {e}", file_path.display());
+                let msg = format!("{} 会话文件解析失败 {}: {e}", app.id(), file_path.display());
                 log::warn!("[CODEX-SYNC] {msg}");
                 result.errors.push(msg);
             }
@@ -1099,7 +1072,8 @@ pub(crate) fn sync_codex_usage_with_cursors(
 
     if result.imported > 0 || result.deferred_files > 0 {
         log::info!(
-            "[CODEX-SYNC] 同步完成: 导入 {} 条, 跳过 {} 条, deferred {} 个, 扫描 {} 个文件",
+            "[{}] 同步完成: 导入 {} 条, 跳过 {} 条, deferred {} 个, 扫描 {} 个文件",
+            app.id(),
             result.imported,
             result.skipped,
             result.deferred_files,
@@ -1249,10 +1223,11 @@ fn parse_codex_file(
     file_path: &Path,
     root_thread_id: Option<String>,
 ) -> Result<ParsedCodexFile, AppError> {
-    parse_codex_file_with_index(file_path, root_thread_id, None)
+    parse_codex_file_with_index(RolloutApp::Codex, file_path, root_thread_id, None)
 }
 
 fn parse_codex_file_with_index(
+    app: RolloutApp,
     file_path: &Path,
     root_thread_id: Option<String>,
     rollout_index: Option<&RolloutIndex>,
@@ -1454,7 +1429,7 @@ fn parse_codex_file_with_index(
                         .or_else(|| payload.get("info").and_then(|info| info.get("model")))
                         .and_then(serde_json::Value::as_str)
                     {
-                        current_model = normalize_codex_model(model);
+                        current_model = app.logged_model(model);
                     }
                 }
             }
@@ -1475,7 +1450,7 @@ fn parse_codex_file_with_index(
                         .map(str::trim)
                         .filter(|model| !model.is_empty())
                     {
-                        current_model = normalize_codex_model(model);
+                        current_model = app.logged_model(model);
                     }
                     continue;
                 }
@@ -1495,7 +1470,7 @@ fn parse_codex_file_with_index(
                     .or_else(|| payload.get("model"))
                     .and_then(serde_json::Value::as_str)
                 {
-                    current_model = normalize_codex_model(model);
+                    current_model = app.logged_model(model);
                 }
 
                 let snapshot_source = token_snapshot_source(payload);
@@ -2640,7 +2615,7 @@ fn sync_single_codex_file(
     rollout_index: &RolloutIndex,
     pass: &mut CodexSyncPass,
 ) -> Result<CodexFileSyncResult, AppError> {
-    let file_path_str = file_path.to_string_lossy().to_string();
+    let file_path_str = pass.app.cursor_key(file_path);
 
     // 获取文件元数据
     let metadata = fs::metadata(file_path)
@@ -2698,6 +2673,7 @@ fn sync_single_codex_file(
     }
 
     let parsed = parse_codex_file_with_index(
+        pass.app,
         file_path,
         thread_id_from_filename(file_path),
         Some(rollout_index),
@@ -2883,9 +2859,13 @@ fn sync_single_codex_file(
         let mut batch_skipped = 0u32;
         let mut batch_suspected = 0u32;
         for (event, suffix) in batch {
-            let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{root_thread_id}:{suffix}");
+            let request_id = format!(
+                "{}:thread-v1:{root_thread_id}:{suffix}",
+                pass.app.data_source()
+            );
             match insert_codex_session_entry_on_conn(
                 &tx,
+                pass.app,
                 &request_id,
                 &event.delta,
                 &event.model,
@@ -2937,6 +2917,7 @@ fn insert_codex_session_entry(
     let conn = lock_conn!(db.conn);
     insert_codex_session_entry_on_conn(
         &conn,
+        RolloutApp::Codex,
         request_id,
         delta,
         model,
@@ -2957,6 +2938,7 @@ fn insert_codex_session_entry(
 #[allow(clippy::too_many_arguments)]
 fn insert_codex_session_entry_on_conn(
     conn: &rusqlite::Connection,
+    app: RolloutApp,
     request_id: &str,
     delta: &DeltaTokens,
     model: &str,
@@ -2980,8 +2962,8 @@ fn insert_codex_session_entry_on_conn(
         });
 
     let dedup_key = DedupKey {
-        app_type: "codex",
-        data_source: "codex_session",
+        app_type: app.id(),
+        data_source: app.data_source(),
         model,
         input_tokens: delta.input,
         output_tokens: delta.output,
@@ -2992,7 +2974,9 @@ fn insert_codex_session_entry_on_conn(
     if should_skip_session_insert(conn, request_id, &dedup_key)? {
         return Ok(false);
     }
-    if has_suspected_codex_session_duplicate(conn, request_id, &dedup_key)? {
+    if app == RolloutApp::Codex
+        && has_suspected_codex_session_duplicate(conn, request_id, &dedup_key)?
+    {
         *suspected_duplicates = suspected_duplicates.saturating_add(1);
         log::warn!(
             "[CODEX-SYNC] 疑似重复会话用量: request_id={request_id}, model={model}, input={}, output={}, cache_read={}",
@@ -3013,11 +2997,15 @@ fn insert_codex_session_entry_on_conn(
         message_id: None,
     };
 
-    let pricing = pricing_cache
-        .entry(model.to_string())
-        .or_insert_with(|| find_codex_pricing(conn, model));
+    let pricing = pricing_cache.entry(model.to_string()).or_insert_with(|| {
+        if app.uses_codex_pricing() {
+            find_codex_pricing(conn, model)
+        } else {
+            find_model_pricing(conn, model)
+        }
+    });
     let [input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost] =
-        cost_columns("codex", &usage, pricing.as_ref(), Decimal::ONE);
+        cost_columns(app.id(), &usage, pricing.as_ref(), Decimal::ONE);
 
     let inserted_rows = conn
         .prepare_cached(
@@ -3032,8 +3020,8 @@ fn insert_codex_session_entry_on_conn(
         )
         .and_then(|mut stmt| stmt.execute(rusqlite::params![
                 request_id,
-                "_codex_session",    // provider_id
-                "codex",             // app_type
+                app.session_provider(), // provider_id
+                app.id(), // app_type
                 model,
                 model,               // request_model = model
                 delta.input,
@@ -3050,11 +3038,11 @@ fn insert_codex_session_entry_on_conn(
                 200i64,              // status_code
                 Option::<String>::None, // error_message
                 session_id.map(|s| s.to_string()),
-                Some("codex_session"), // provider_type
+                Some(app.data_source()), // provider_type
                 1i64,                // is_streaming
                 "1.0",               // cost_multiplier
                 created_at,
-                "codex_session",     // data_source
+                app.data_source(), // data_source
                 INPUT_TOKEN_SEMANTICS_TOTAL, // input_tokens 含缓存读写
             ]))
         .map_err(|e| AppError::Database(format!("插入 Codex 会话日志失败: {e}")))?;
@@ -3068,4 +3056,4 @@ fn find_codex_pricing(conn: &rusqlite::Connection, model_id: &str) -> Option<Mod
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

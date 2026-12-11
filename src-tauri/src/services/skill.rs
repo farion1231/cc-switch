@@ -808,6 +808,9 @@ impl SkillService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::Qoder => {}
+            AppType::JoyCode => {
+                return Ok(crate::joycode_config::config_dir().join("skills"));
+            }
             AppType::ZCode => {}
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
@@ -847,6 +850,7 @@ impl SkillService {
             AppType::Pi => crate::pi_config::get_pi_agent_dir()?.join("skills"),
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
+            AppType::JoyCode => unreachable!("handled above"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
         })
     }

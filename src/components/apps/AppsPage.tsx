@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
 import {
   closestCenter,
   DndContext,
@@ -63,6 +64,7 @@ import {
 } from "@/config/workbuddy";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
+import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -132,12 +134,14 @@ type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
   | { kind: "workbuddy" }
-  | { kind: "zcode" };
+  | { kind: "zcode" }
+  | { kind: "joycode" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
+  ["joycode", { kind: "joycode" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
@@ -150,11 +154,9 @@ type RowSection = {
 const rowKey = (row: Row): AppId =>
   row.kind === "desktop"
     ? "claude-desktop"
-    : row.kind === "workbuddy"
-      ? "workbuddy"
-      : row.kind === "zcode"
-        ? "zcode"
-        : TOOL_APP_IDS[row.tool];
+    : row.kind === "tool"
+      ? TOOL_APP_IDS[row.tool]
+      : row.kind;
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -302,6 +304,13 @@ export function AppsPage() {
     queryFn: () => getDesktopAppStatus("zcode"),
     staleTime: 30_000,
   });
+  const { data: joycodeStatus, refetch: refetchJoycodeStatus } = useQuery({
+    queryKey: ["config-status", "joycode"],
+    queryFn: () => getDesktopAppStatus("joycode"),
+    staleTime: 30_000,
+    // 官方安装器是独立窗口，用户装完切回来时立即重查，而不是等 30 秒缓存过期。
+    refetchOnWindowFocus: "always",
+  });
   const {
     data: agyDesktopStatus,
     isPending: isAgyDesktopStatusPending,
@@ -418,6 +427,49 @@ export function AppsPage() {
     />
   );
 
+  const [joycodeInstalling, setJoycodeInstalling] = useState(false);
+  const [joycodeProgress, setJoycodeProgress] = useState<{
+    downloaded: number;
+    total: number | null;
+  } | null>(null);
+  const joycodeUnlistenRef = useRef<null | (() => void)>(null);
+  useEffect(
+    () => () => {
+      joycodeUnlistenRef.current?.();
+    },
+    [],
+  );
+
+  const installJoycode = async () => {
+    if (joycodeInstalling) return;
+    setJoycodeInstalling(true);
+    setJoycodeProgress(null);
+    try {
+      joycodeUnlistenRef.current?.();
+      joycodeUnlistenRef.current = await listen<{
+        downloaded: number;
+        total: number | null;
+      }>("joycode-installer-progress", (event) =>
+        setJoycodeProgress(event.payload),
+      );
+      const result = await settingsApi.installJoycodeDesktop();
+      toast.success(
+        t("appsPage.joycodeInstallerOpened", { version: result.version }),
+        { closeButton: true },
+      );
+      void refetchJoycodeStatus();
+    } catch (error) {
+      toast.error(t("appsPage.joycodeInstallFailed"), {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      joycodeUnlistenRef.current?.();
+      joycodeUnlistenRef.current = null;
+      setJoycodeInstalling(false);
+      setJoycodeProgress(null);
+    }
+  };
+
   // 检查更新时各工具逐个进入加载，可升级列表会先清零再逐个回来；页头沿用检查前的数，
   // 检查完再一次性更新，免得「全部升级」闪没又出现、数字逐个跳。
   const settledUpdatableCount = useRef(0);
@@ -521,6 +573,20 @@ export function AppsPage() {
         ? "appsPage.notDetected"
         : "appsPage.desktopNotConnected",
     );
+  const joycodePercent =
+    joycodeProgress?.total && joycodeProgress.total > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (joycodeProgress.downloaded / joycodeProgress.total) * 100,
+          ),
+        )
+      : null;
+  const canInstallJoycode = Boolean(
+    joycodeStatus &&
+      !joycodeStatus.installed &&
+      joycodeStatus.appDetectionSupported,
+  );
 
   const renderRow = (row: Row, section: RowSection["key"]) =>
     row.kind === "zcode" ? (
@@ -539,6 +605,48 @@ export function AppsPage() {
           </span>
         }
         visibility={visibilitySwitch("zcode")}
+      />
+    ) : row.kind === "joycode" ? (
+      <AppRow
+        key="joycode"
+        app="joycode"
+        name={<span className="truncate">{APP_DISPLAY_NAME.joycode}</span>}
+        version={
+          joycodeInstalling ? (
+            <span className="inline-flex items-center gap-1 font-mono text-caption tabular-nums text-fg-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
+              {joycodePercent !== null ? `${joycodePercent}%` : null}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+              {section !== "notInstalled" && joycodeStatus?.connected
+                ? t("appsPage.desktopConnected")
+                : notConnectedLabel(section)}
+              <HelpTip title={APP_DISPLAY_NAME.joycode} align="end">
+                {t("appsPage.joycodeHelp")}
+              </HelpTip>
+            </span>
+          )
+        }
+        action={
+          canInstallJoycode ? (
+            <Button
+              variant="neutral"
+              size="compact"
+              onClick={() => void installJoycode()}
+              disabled={joycodeInstalling}
+              aria-busy={joycodeInstalling}
+            >
+              {joycodeInstalling ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {t("settings.toolInstall")}
+            </Button>
+          ) : undefined
+        }
+        visibility={visibilitySwitch("joycode")}
       />
     ) : row.kind === "workbuddy" ? (
       <AppRow
@@ -648,6 +756,7 @@ export function AppsPage() {
               onClick={() => {
                 void tools.checkForUpdates();
                 void refetchAgyDesktopStatus();
+                void refetchJoycodeStatus();
               }}
             >
               <RefreshCw

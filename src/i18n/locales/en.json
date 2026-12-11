@@ -1140,6 +1140,7 @@
     "browsePlaceholderWorkbuddy": "e.g., /home/<your-username>/.workbuddy",
     "browsePlaceholderCodebuddy": "e.g., /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
+    "browsePlaceholderJoycode": "e.g., /home/<your-username>/.joycode",
     "browsePlaceholderQoder": "e.g., /home/<your-username>/.qoder",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
@@ -1331,6 +1332,7 @@
     }
   },
   "apps": {
+    "joycode": "JoyCode",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -1686,6 +1688,7 @@
     "agyDeleteHint": "Delete this session in Antigravity to also remove its runtime state",
     "mcodeDeleteHint": "Delete it in MiniMax Code",
     "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
+    "joycodeDeleteHint": "Delete this session in JoyCode to keep its thread index and history in sync.",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
     "groupMeta": "{{count}} sessions · {{time}}",
     "bucketToday": "Today",
@@ -4602,6 +4605,9 @@
     "desktopHelp": "Claude Desktop is a desktop app and can't be installed or upgraded here; CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
+    "joycodeHelp": "JoyCode loads providers and models from · ~/.joycode/model-providers.json",
+    "joycodeInstallerOpened": "JoyCode installer opened. Follow its prompts to finish installing v{{version}}.",
+    "joycodeInstallFailed": "Could not open the JoyCode installer",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",
@@ -5789,6 +5795,22 @@
     "hint": "It may have been saved by a newer version of CC Switch. The stored data is kept as is and can't be edited or enabled; upgrading restores it, or you can delete it.",
     "confirmTitle": "Delete unreadable entry",
     "confirmMessage": "Delete “{{name}}”? Only this CC Switch record is removed; the apps' own config files are not changed."
+  },
+  "joycode": {
+    "accountHelp": "Shows the local account in the configured JoyCode directory. Sign in, switch accounts or sign out in JoyCode Desktop.",
+    "accountSignIn": "Sign in to JoyCode",
+    "accountManage": "Manage in JoyCode",
+    "accountSignedIn": "Signed in to JoyCode",
+    "accountSignedOut": "No local JoyCode sign-in.",
+    "accountReadFailed": "Could not read the local JoyCode sign-in status.",
+    "accountOpenFailed": "Could not open JoyCode. Check that JoyCode Desktop is installed.",
+    "nativeModels": "Models from JoyCode · {{count}}",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "protocol": "Protocol",
+    "requestUrl": "Full request URL",
+    "models": "Model IDs (one per line)",
+    "invalidConfig": "The saved JoyCode configuration could not be read."
   },
   "zcode": {
     "addModel": "Add Model",

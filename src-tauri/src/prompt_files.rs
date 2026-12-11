@@ -28,6 +28,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
     }
 
     let base_dir: PathBuf = match app {
+        AppType::JoyCode => crate::joycode_config::config_dir(),
         AppType::Claude => get_base_dir_with_fallback(get_claude_settings_path(), ".claude"),
         AppType::Codex => get_base_dir_with_fallback(get_codex_auth_path(), ".codex"),
         AppType::Gemini => get_gemini_dir(),
@@ -59,6 +60,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
     };
 
     let filename = match app {
+        AppType::JoyCode => "AGENTS.md",
         AppType::Claude => "CLAUDE.md",
         AppType::Codex => "AGENTS.md",
         AppType::Gemini => "GEMINI.md",
@@ -197,7 +199,7 @@ mod tests {
             .remove("QODER_CONFIG_DIR")
             .remove("QODERCN_CONFIG_DIR");
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            if matches!(app, AppType::ClaudeDesktop | AppType::JoyCode) {
                 assert!(prompt_dir(&app).is_err());
                 continue;
             }

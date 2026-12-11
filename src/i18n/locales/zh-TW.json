@@ -1140,6 +1140,7 @@
     "browsePlaceholderWorkbuddy": "例如：/home/<您的帳號>/.workbuddy",
     "browsePlaceholderCodebuddy": "例如：/home/<您的帳號>/.codebuddy",
     "browsePlaceholderZcode": "例如：/home/<您的帳號>/.zcode",
+    "browsePlaceholderJoycode": "例如：/home/<您的帳號>/.joycode",
     "browsePlaceholderQoder": "例如：/home/<您的帳號>/.qoder",
     "browseDirectory": "瀏覽目錄",
     "resetDefault": "還原預設目錄（需儲存後生效）",
@@ -1331,6 +1332,7 @@
     }
   },
   "apps": {
+    "joycode": "JoyCode",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -1685,6 +1687,7 @@
     "selectSessionLabel": "選擇 {{title}}",
     "mcodeDeleteHint": "請在 MiniMax Code 中刪除",
     "codebuddyDeleteHint": "請在 CodeBuddy 中管理此會話：背景任務、團隊成員和檔案歷史都引用它的記錄",
+    "joycodeDeleteHint": "請在 JoyCode 中刪除對話，以同步更新執行緒索引和歷史記錄。",
     "zcodeDeleteHint": "請在 ZCode 中刪除此會話，以保持會話歷史和用量記錄一致",
     "agyDeleteHint": "請在 Antigravity 中刪除工作階段，以同步清理執行狀態",
     "groupMeta": "{{count}} 個工作階段 · {{time}}",
@@ -4602,6 +4605,9 @@
     "desktopHelp": "Claude Desktop 是桌面應用，不能在這裡安裝或升級；CC Switch 透過它的設定檔接入。",
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
+    "joycodeHelp": "JoyCode 從此檔案載入供應商和模型 · ~/.joycode/model-providers.json",
+    "joycodeInstallerOpened": "JoyCode 安裝器已開啟，請依提示完成安裝 v{{version}}。",
+    "joycodeInstallFailed": "開啟 JoyCode 安裝器失敗",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
     "desktopUnsupported": "目前系統不支援",
     "desktopConnected": "已接入",
@@ -5789,6 +5795,22 @@
     "hint": "可能由較新版本的 CC Switch 寫入。資料已原樣保留，無法編輯或啟用；升級後即可恢復，也可以刪除。",
     "confirmTitle": "刪除無法讀取的項目",
     "confirmMessage": "刪除「{{name}}」？只刪除 CC Switch 中的這筆記錄，不變更各應用自己的設定檔。"
+  },
+  "joycode": {
+    "accountHelp": "顯示目前 JoyCode 設定目錄中的本機帳號。請在 JoyCode 桌面版登入、切換帳號或登出。",
+    "accountSignIn": "在 JoyCode 中登入",
+    "accountManage": "在 JoyCode 中管理",
+    "accountSignedIn": "已登入 JoyCode",
+    "accountSignedOut": "目前未登入 JoyCode。",
+    "accountReadFailed": "無法讀取 JoyCode 的本機登入狀態。",
+    "accountOpenFailed": "無法開啟 JoyCode，請確認已安裝桌面版。",
+    "nativeModels": "來自 JoyCode 的模型 · {{count}}",
+    "enabled": "已啟用",
+    "disabled": "未啟用",
+    "protocol": "協定",
+    "requestUrl": "完整請求網址",
+    "models": "模型 ID（每行一個）",
+    "invalidConfig": "無法讀取已儲存的 JoyCode 設定。"
   },
   "zcode": {
     "addModel": "新增模型",

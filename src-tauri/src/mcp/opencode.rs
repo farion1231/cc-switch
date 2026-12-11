@@ -269,6 +269,7 @@ pub fn import_from_opencode(config: &mut MultiAppConfig) -> Result<usize, AppErr
                         omp: false,
                         zcode: false,
                         qoder: false,
+                        joycode: false,
                     },
                     description: None,
                     homepage: None,
