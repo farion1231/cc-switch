@@ -2316,6 +2316,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "Endpunkt {{url}} entfernen",
     "title": "API-Endpunkte verwalten",
     "endpoints": "Endpunkte",
     "autoSelect": "Automatisch wählen",

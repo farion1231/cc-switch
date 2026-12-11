@@ -2316,6 +2316,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "엔드포인트 {{url}} 삭제",
     "title": "API 엔드포인트 관리",
     "endpoints": "엔드포인트",
     "autoSelect": "자동 선택",

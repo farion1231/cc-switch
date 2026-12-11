@@ -26,7 +26,7 @@ const CommandInput = React.forwardRef<
     className="flex items-center border-b px-3 focus-within:outline-none focus-within:ring-0"
     cmdk-input-wrapper=""
   >
-    <Search className="mr-2 h-4 w-4 shrink-0 opacity-50" />
+    <Search className="mr-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
     <CommandPrimitive.Input
       ref={ref}
       className={cn(

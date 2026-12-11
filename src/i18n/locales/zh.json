@@ -2316,6 +2316,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "移除端点 {{url}}",
     "title": "请求地址管理",
     "endpoints": "个端点",
     "autoSelect": "自动选择",
