@@ -130,13 +130,39 @@ impl std::str::FromStr for Feature {
     }
 }
 
+/// 全新安装、用户还没在教程里选好管哪些应用：这段时间一个应用都不管。
+///
+/// 启动时判定（[`crate::settings::AppSettings::awaits_initial_setup`] 且供应商表是空的），
+/// 用户在教程的「初始设置」一步确认、或跳过教程（全部启用）时由 `complete_initial_setup`
+/// 收起。只存在进程里：选之前退出了，下次启动还是全新安装，会再问一次。
+///
+/// 放在 [`app_enabled`] / [`enabled_apps`] 里，而不是在启动流程里逐段跳过：首启导入、
+/// 会话用量导入、Claude 账号同步、模式接上……凡是经启用名单门控的地方都自动等用户选完。
+static INITIAL_SETUP_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 是不是还在等用户完成初始设置。
+pub fn initial_setup_pending() -> bool {
+    INITIAL_SETUP_PENDING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// 启动时判定为全新安装：先什么都不管，等用户选。
+pub(crate) fn begin_initial_setup() {
+    INITIAL_SETUP_PENDING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// 用户选完了。返回这次是不是真的从「等待」变成「完成」（并发的第二次调用拿到 false）。
+pub(crate) fn finish_initial_setup() -> bool {
+    INITIAL_SETUP_PENDING.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
 /// 这个应用是否启用（归 CC Switch 管）。
 pub fn app_enabled(app: &AppType) -> bool {
     #[cfg(test)]
     if let Some(enabled) = TEST_ENABLED.with(|cell| cell.borrow().clone()) {
         return enabled.contains(app);
     }
-    crate::settings::manages_app(app)
+    !initial_setup_pending() && crate::settings::manages_app(app)
 }
 
 /// 启用的应用，按默认顺序。名单只读一次，遍历途中名单变了也是同一份快照。
@@ -148,6 +174,9 @@ pub fn enabled_apps() -> impl Iterator<Item = AppType> {
             .filter(|app| enabled.contains(app))
             .collect::<Vec<_>>()
             .into_iter();
+    }
+    if initial_setup_pending() {
+        return Vec::new().into_iter();
     }
     let managed = crate::settings::managed_apps();
     // 不看启用：这里就是按名单过滤的地方
@@ -165,6 +194,13 @@ pub fn enabled_apps() -> impl Iterator<Item = AppType> {
 pub fn require_enabled(app: &AppType) -> Result<(), AppError> {
     if app_enabled(app) {
         return Ok(());
+    }
+    if initial_setup_pending() {
+        return Err(AppError::localized(
+            "apps.initial_setup_pending",
+            "请先在使用教程里选好要管理的应用",
+            "Choose the apps to manage in the tutorial first",
+        ));
     }
     let name = app.display_name();
     Err(AppError::localized(

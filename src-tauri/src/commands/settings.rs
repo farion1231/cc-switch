@@ -222,6 +222,55 @@ pub async fn set_feature_enabled(
     Ok(changed)
 }
 
+/// 是不是还在等首启的初始设置（全新安装、用户还没在教程里选应用和功能）。
+#[tauri::command]
+pub fn get_initial_setup_pending() -> bool {
+    crate::scope::initial_setup_pending()
+}
+
+/// 首启的初始设置：写下要管的应用（`None`＝全部，跳过教程时就是这样）和关掉的功能，再按
+/// 这个范围跑启动时推迟的导入（`run_startup_imports`）。已经设置过时什么都不做，返回 false。
+///
+/// 只在全新安装时可用：之后改应用、功能都走 `set_app_managed` / `set_feature_enabled`，
+/// 它们会处理路由模式、补同步这些这里用不到的情况。
+#[tauri::command]
+pub async fn complete_initial_setup(
+    handle: tauri::AppHandle,
+    state: tauri::State<'_, crate::store::AppState>,
+    apps: Option<Vec<String>>,
+    disabled_features: Vec<String>,
+) -> Result<bool, AppError> {
+    use std::str::FromStr;
+
+    if !crate::scope::initial_setup_pending() {
+        return Ok(false);
+    }
+    let apps = apps
+        .map(|ids| {
+            ids.iter()
+                .map(|id| AppType::from_str(id))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    let disabled = disabled_features
+        .iter()
+        .map(|id| crate::scope::Feature::from_str(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::settings::apply_initial_setup(apps.as_deref(), &disabled)?;
+    // 并发的第二次调用（比如点了下一步又马上关教程）只写设置，导入只跑一次
+    if !crate::scope::finish_initial_setup() {
+        return Ok(false);
+    }
+    let task_state = state.inner().clone();
+    if let Err(error) =
+        tauri::async_runtime::spawn_blocking(move || crate::run_startup_imports(&task_state)).await
+    {
+        log::warn!("初始设置：导入任务失败: {error}");
+    }
+    crate::tray::refresh_tray_menu(&handle);
+    Ok(true)
+}
+
 /// 应用刚启用：把客户端里已有的供应商导进数据库（和启动时一样，只读客户端文件）。
 fn import_existing_for_app(state: &crate::store::AppState, app: &AppType) {
     use crate::services::provider;

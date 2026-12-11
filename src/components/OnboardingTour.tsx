@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -19,6 +20,7 @@ import {
   Route,
   Server,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -225,6 +227,29 @@ export const TOUR_STEPS: TourStep[] = [
     targets: [{ groups: [["nav-settings"]] }],
   },
 ];
+
+/**
+ * 全新安装时插在「欢迎」后面的一步：选管哪些应用、开哪些功能。选完之前后端一个应用都不管，
+ * 所以这一步之后的步骤要等选完才能去（进度点、方向键都过不去）；选完由宿主撤掉 `setup`，
+ * 教程接着停在原来的位置，也就是下一步。
+ */
+const SETUP_STEP: TourStep = {
+  id: "setup",
+  icon: SlidersHorizontal,
+  titleKey: "tutorial.setup.title",
+  bodyKeys: ["tutorial.setup.body"],
+  calloutKey: "tutorial.setup.callout",
+  targets: [],
+};
+
+export interface TourSetup {
+  /** 选择界面 */
+  content: ReactNode;
+  /** 主按钮可不可以点（比如一个应用都没勾） */
+  canApply: boolean;
+  /** 主按钮：保存选择并导入。抛错时停在这一步 */
+  onApply: () => Promise<void>;
+}
 
 interface Rect {
   top: number;
@@ -614,6 +639,8 @@ interface OnboardingTourProps {
   onNavigatePage?: (page: TourPage) => void;
   /** 关掉的功能不讲：对应的步骤跳过 */
   disabledFeatures?: AppSettings["disabledFeatures"];
+  /** 全新安装时的「初始设置」一步，插在欢迎之后 */
+  setup?: TourSetup;
 }
 
 /**
@@ -626,6 +653,7 @@ export function OnboardingTour({
   onClose,
   onNavigatePage,
   disabledFeatures,
+  setup,
 }: OnboardingTourProps) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -648,17 +676,20 @@ export function OnboardingTour({
     setTarget(NO_TARGET);
   }, [open]);
 
-  const steps = useMemo(
-    () =>
-      TOUR_STEPS.filter(
-        (candidate) =>
-          !candidate.features ||
-          candidate.features.some((feature) =>
-            isFeatureEnabled({ disabledFeatures }, feature),
-          ),
-      ),
-    [disabledFeatures],
-  );
+  const hasSetup = setup !== undefined;
+  const steps = useMemo(() => {
+    const shown = TOUR_STEPS.filter(
+      (candidate) =>
+        !candidate.features ||
+        candidate.features.some((feature) =>
+          isFeatureEnabled({ disabledFeatures }, feature),
+        ),
+    );
+    return hasSetup ? [shown[0], SETUP_STEP, ...shown.slice(1)] : shown;
+  }, [disabledFeatures, hasSetup]);
+  // 还没选完时，初始设置之后的步骤去不了
+  const lastReachable = hasSetup ? steps.indexOf(SETUP_STEP) : steps.length - 1;
+  const [applying, setApplying] = useState(false);
   // 教程开着时功能开关变了、步骤变少：停在最后一步，不越界
   const step = steps[Math.min(index, steps.length - 1)];
   const matchedTarget = target.match >= 0 ? step.targets[target.match] : null;
@@ -670,6 +701,7 @@ export function OnboardingTour({
     : (step.missingCalloutKey ?? step.calloutKey);
   const isFirst = index === 0;
   const isLast = index === steps.length - 1;
+  const isSetup = step === SETUP_STEP;
   const Icon = step.icon;
 
   // 走到「应用 / 用量统计 / 授权中心」步骤时自动切换页面；离开或关掉教程时回到供应商页
@@ -761,14 +793,40 @@ export function OnboardingTour({
     return () => cancelAnimationFrame(frame);
   }, [open, step]);
 
+  const applySetup = async () => {
+    if (!setup || applying || !setup.canApply) return;
+    setApplying(true);
+    try {
+      // 成功后宿主撤掉 setup：这一步从列表里拿掉，同一个位置就是下一步
+      await setup.onApply();
+    } catch {
+      // 宿主自己提示；停在这一步可以改了再试
+    } finally {
+      setApplying(false);
+    }
+  };
+
   const goNext = () => {
-    if (isLast) onClose();
-    else setIndex((i) => i + 1);
+    if (isSetup) void applySetup();
+    else if (isLast) onClose();
+    else setIndex((i) => Math.min(i + 1, lastReachable));
   };
   const goBack = () => setIndex((i) => Math.max(0, i - 1));
 
-  const keyStateRef = useRef({ isFirst, isLast, onClose });
-  keyStateRef.current = { isFirst, isLast, onClose };
+  const keyStateRef = useRef({
+    isFirst,
+    isLast,
+    onClose,
+    atLastReachable: index >= lastReachable,
+    applying,
+  });
+  keyStateRef.current = {
+    isFirst,
+    isLast,
+    onClose,
+    atLastReachable: index >= lastReachable,
+    applying,
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -777,7 +835,17 @@ export function OnboardingTour({
         isFirst: firstStep,
         isLast: lastStep,
         onClose: closeTour,
+        atLastReachable,
+        applying: applyingSetup,
       } = keyStateRef.current;
+      // 正在保存初始设置：先别让人关掉或翻页，免得「跳过＝全部启用」和刚选的撞在一起
+      if (applyingSetup) {
+        if (["Escape", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
 
       // 教程开启期间拦截会修改底层页面或布局的全局快捷键（如 Cmd/Ctrl+F、Cmd/Ctrl+,、Cmd/Ctrl+\）
       if (
@@ -797,7 +865,7 @@ export function OnboardingTour({
         event.preventDefault();
         event.stopPropagation();
         if (lastStep) closeTour();
-        else setIndex((i) => i + 1);
+        else if (!atLastReachable) setIndex((i) => i + 1);
       } else if (event.key === "ArrowLeft" && !firstStep) {
         event.preventDefault();
         event.stopPropagation();
@@ -805,7 +873,9 @@ export function OnboardingTour({
       } else if (event.key === "Tab") {
         // 焦点只在卡片里的按钮间打转，不会跑到压暗的界面上
         const buttons = Array.from(
-          cardRef.current?.querySelectorAll<HTMLElement>("button") ?? [],
+          cardRef.current?.querySelectorAll<HTMLElement>(
+            "button:not(:disabled), input:not(:disabled)",
+          ) ?? [],
         );
         if (buttons.length === 0) return;
         const at = buttons.indexOf(document.activeElement as HTMLElement);
@@ -901,7 +971,10 @@ export function OnboardingTour({
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
-        className="fixed flex max-h-[calc(100vh-24px)] w-[360px] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg transition-[top,left] duration-300 ease-out focus:outline-none motion-reduce:transition-none"
+        className={cn(
+          "fixed flex max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg transition-[top,left] duration-300 ease-out focus:outline-none motion-reduce:transition-none",
+          isSetup ? "w-[440px]" : "w-[360px]",
+        )}
         style={{ top: cardPos.top, left: cardPos.left }}
       >
         {caret && (
@@ -938,6 +1011,7 @@ export function OnboardingTour({
               variant="quiet"
               size="compact"
               onClick={onClose}
+              disabled={applying}
               className="-me-2 shrink-0 px-2 text-caption text-fg-3 hover:text-fg-1"
             >
               {t("tutorial.skip")}
@@ -985,6 +1059,8 @@ export function OnboardingTour({
             </div>
           )}
 
+          {isSetup && setup?.content}
+
           {calloutKey && (
             <div className="rounded-panel border border-border bg-muted/70 px-3 py-2 text-caption leading-relaxed text-fg-2">
               {t(calloutKey)}
@@ -1005,6 +1081,7 @@ export function OnboardingTour({
               <button
                 key={s.id}
                 type="button"
+                disabled={i > lastReachable}
                 onClick={() => setIndex(i)}
                 aria-label={t("tutorial.progress", {
                   current: i + 1,
@@ -1018,7 +1095,9 @@ export function OnboardingTour({
                     "h-1.5 rounded-full transition-all",
                     i === index
                       ? "w-4 bg-action"
-                      : "w-1.5 bg-border-strong hover:bg-fg-3",
+                      : i > lastReachable
+                        ? "w-1.5 bg-border"
+                        : "w-1.5 bg-border-strong hover:bg-fg-3",
                   )}
                 />
               </button>
@@ -1026,7 +1105,12 @@ export function OnboardingTour({
           </div>
           <div className="flex items-center gap-2">
             {!isFirst && (
-              <Button variant="neutral" size="compact" onClick={goBack}>
+              <Button
+                variant="neutral"
+                size="compact"
+                onClick={goBack}
+                disabled={applying}
+              >
                 {t("tutorial.back")}
               </Button>
             )}
@@ -1035,8 +1119,17 @@ export function OnboardingTour({
               variant="solid"
               size="compact"
               onClick={goNext}
+              disabled={isSetup && (applying || !setup?.canApply)}
             >
-              {isLast ? t("tutorial.done") : t("tutorial.next")}
+              {isSetup
+                ? t(
+                    applying
+                      ? "tutorial.setup.applying"
+                      : "tutorial.setup.apply",
+                  )
+                : isLast
+                  ? t("tutorial.done")
+                  : t("tutorial.next")}
             </Button>
           </div>
         </div>

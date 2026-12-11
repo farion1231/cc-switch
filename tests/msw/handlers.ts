@@ -2,6 +2,7 @@ import { http, HttpResponse } from "msw";
 import type { AppId } from "@/lib/api/types";
 import { APP_IDS } from "@/config/appSpecs";
 import {
+  FEATURE_IDS,
   disabledFeaturesAfter,
   isFeatureEnabled,
   type FeatureId,
@@ -27,6 +28,8 @@ import {
   updateSortOrder,
   getSettings,
   setSettings,
+  getInitialSetupPending,
+  setInitialSetupPending,
   getAppConfigDirOverride,
   setAppConfigDirOverrideState,
   listCustomIcons,
@@ -350,6 +353,29 @@ export const handlers = [
     setSettings({
       disabledFeatures: disabledFeaturesAfter(current, feature, enabled),
     });
+    return success(true);
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/get_initial_setup_pending`, () =>
+    success(getInitialSetupPending()),
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/complete_initial_setup`, async ({ request }) => {
+    const { apps, disabledFeatures } = await withJson<{
+      apps: string[] | null;
+      disabledFeatures: string[];
+    }>(request);
+    if (!getInitialSetupPending()) return success(false);
+    const managedApps =
+      apps && apps.length < APP_IDS.length
+        ? APP_IDS.filter((id) => apps.includes(id))
+        : undefined;
+    const disabled = FEATURE_IDS.filter((id) => disabledFeatures.includes(id));
+    setSettings({
+      managedApps,
+      disabledFeatures: disabled.length > 0 ? disabled : undefined,
+    });
+    setInitialSetupPending(false);
     return success(true);
   }),
 

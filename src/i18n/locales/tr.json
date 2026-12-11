@@ -98,6 +98,30 @@
       "title": "Hesaplar ve abonelikler",
       "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
       "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
+    },
+    "setup": {
+      "title": "Uygulamaları ve özellikleri seçin",
+      "body": "CC Switch yalnızca işaretlediğiniz uygulamaların yapılandırmasını okur ve yazar. Bu bilgisayarda bulunan uygulamalar zaten işaretli; ihtiyacınız olmayan özellikleri kapatabilirsiniz.",
+      "callout": "Bunu daha sonra Uygulamalar sayfasından ve Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız tüm uygulamalar ve özellikler açılır.",
+      "appsTitle": "Yönetilecek uygulamalar",
+      "featuresTitle": "Açılacak özellikler",
+      "detected": "Bulundu",
+      "detecting": "Yüklü uygulamalar aranıyor…",
+      "noneDetected": "Yüklü uygulama bulunamadı, bu yüzden hepsi işaretlendi. Yalnızca kullandıklarınızı bırakın.",
+      "showOthers": "Diğer uygulamaları göster ({{count}})",
+      "allFeatures": "Tümünü seç",
+      "providersOnly": "Yalnızca sağlayıcı değiştirme",
+      "apply": "Kaydet ve devam et",
+      "applying": "İçe aktarılıyor…",
+      "failed": "İlk kurulum kaydedilemedi",
+      "featureDesc": {
+        "mcp": "Uygulamalarınızdaki mevcut MCP sunucularını içe aktarır, tek yerden yönetir ve uygulamalar arasında eşitler.",
+        "skills": "Skills yükler ve yönetir, her uygulamanın skills klasörüne eşitler.",
+        "prompts": "Her uygulamanın istem dosyasını (CLAUDE.md veya AGENTS.md gibi) yönetir.",
+        "plugins": "Her uygulamanın resmi eklentilerini yükler, açar veya kapatır.",
+        "sessions": "Uygulamalarınızın geçmiş oturumlarına göz atar, arar ve devam ettirir.",
+        "usage": "Oturum günlüklerinden token kullanımını ve maliyeti hesaplar."
+      }
     }
   },
   "apiKeyInput": {

@@ -9,6 +9,7 @@ import type { Settings } from "@/types";
 import {
   FEATURE_IDS,
   disabledFeaturesAfter,
+  featureLabel,
   isFeatureEnabled,
   type FeatureId,
 } from "@/config/features";
@@ -17,15 +18,6 @@ import {
   SettingsCard,
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
-
-/** 功能的名字，和侧栏上的叫法一致（MCP 是专名，不翻译）。 */
-const FEATURE_LABEL_KEY: Record<Exclude<FeatureId, "mcp">, string> = {
-  skills: "nav.skills",
-  prompts: "nav.prompts",
-  plugins: "nav.plugins",
-  sessions: "nav.sessions",
-  usage: "nav.usage",
-};
 
 /**
  * 设置 → 通用里的功能开关：用不到的功能整项关掉，入口从侧栏消失，后端也不再为它读写各应用的
@@ -37,8 +29,7 @@ export function FeatureToggles() {
   const { data: settings } = useSettingsQuery();
   const [pending, setPending] = useState<FeatureId | null>(null);
 
-  const labelOf = (feature: FeatureId) =>
-    feature === "mcp" ? "MCP" : t(FEATURE_LABEL_KEY[feature]);
+  const labelOf = (feature: FeatureId) => featureLabel(t, feature);
 
   const setList = (disabledFeatures: string[] | undefined) =>
     queryClient.setQueryData<Settings>(["settings"], (current) =>

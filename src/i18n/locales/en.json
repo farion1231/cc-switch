@@ -98,6 +98,30 @@
       "title": "Accounts & subscriptions",
       "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
       "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    },
+    "setup": {
+      "title": "Choose apps and features",
+      "body": "CC Switch only reads and writes the config of the apps you check. Apps found on this computer are already checked, and you can turn off features you don't need.",
+      "callout": "You can change this anytime on the Apps page and in Settings → General. Skipping the tutorial at this step turns on every app and feature.",
+      "appsTitle": "Apps to manage",
+      "featuresTitle": "Features to turn on",
+      "detected": "Detected",
+      "detecting": "Looking for installed apps…",
+      "noneDetected": "No installed apps were found, so all are checked. Keep only the ones you use.",
+      "showOthers": "Show other apps ({{count}})",
+      "allFeatures": "Select all",
+      "providersOnly": "Switching providers only",
+      "apply": "Save and continue",
+      "applying": "Importing…",
+      "failed": "Failed to save the initial setup",
+      "featureDesc": {
+        "mcp": "Imports the MCP servers your apps already have, then manages and syncs them across apps.",
+        "skills": "Installs and manages Skills and syncs them to each app's skills folder.",
+        "prompts": "Manages each app's prompt file (such as CLAUDE.md or AGENTS.md).",
+        "plugins": "Installs and turns on or off each app's official plugins.",
+        "sessions": "Browses, searches and resumes past sessions of your apps.",
+        "usage": "Counts token usage and cost from session logs."
+      }
     }
   },
   "apiKeyInput": {
