@@ -9,7 +9,7 @@ use crate::sync_utils::MutexExt;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -545,6 +545,59 @@ fn parse_branch_from_source_url(source_url: Option<&str>) -> Option<String> {
 fn get_agents_skills_dir() -> Option<PathBuf> {
     let dir = crate::config::get_home_dir().join(".agents").join("skills");
     dir.exists().then_some(dir)
+}
+
+fn local_skill_paths(root: &Path, scan_categories: bool) -> Vec<(String, PathBuf)> {
+    let mut pending = VecDeque::from([root.to_path_buf()]);
+    let mut skills = Vec::new();
+    while let Some(dir) = pending.pop_front() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        if scan_categories {
+            // Prefer flat entries, then visit categories in a stable order for duplicate names.
+            entries.sort_unstable_by_key(fs::DirEntry::file_name);
+        }
+        for entry in entries {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if !kind.is_dir() && !kind.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            if path.join("SKILL.md").is_file() {
+                skills.push((name, path));
+            } else if scan_categories && kind.is_dir() {
+                // Accept links to skill directories without following category links or cycles.
+                pending.push_back(path);
+            }
+        }
+    }
+    skills
+}
+
+fn excluded_hermes_skills(exclude_bundled: bool) -> HashSet<String> {
+    if !exclude_bundled {
+        return HashSet::new();
+    }
+    let manifest = crate::hermes_config::get_hermes_dir()
+        .join("skills")
+        .join(".bundled_manifest");
+    // Hermes v1 lists names; v2 records name:hash. Both use the SKILL.md name.
+    fs::read_to_string(manifest)
+        .unwrap_or_default()
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(|line| line.split_once(':').map_or(line, |(name, _)| name).trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// 解析 `~/.agents/.skill-lock.json`，返回 skill_name -> 仓库信息
@@ -1659,7 +1712,15 @@ impl SkillService {
     ///
     /// 扫描各应用目录，找出未被 CC Switch 管理的 Skills
     pub fn scan_unmanaged(db: &Arc<Database>) -> Result<Vec<UnmanagedSkill>> {
+        Self::scan_unmanaged_for_import(db, false)
+    }
+
+    pub fn scan_unmanaged_for_import(
+        db: &Arc<Database>,
+        exclude_bundled_hermes: bool,
+    ) -> Result<Vec<UnmanagedSkill>> {
         let _state_guard = skill_state_read_guard();
+        let excluded = excluded_hermes_skills(exclude_bundled_hermes);
         let managed_skills = db.get_all_installed_skills()?;
         let managed_dirs: HashSet<String> = managed_skills
             .values()
@@ -1683,29 +1744,24 @@ impl SkillService {
         let mut unmanaged: HashMap<String, UnmanagedSkill> = HashMap::new();
 
         for (scan_dir, label) in &scan_sources {
-            let entries = match fs::read_dir(scan_dir) {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let dir_name = entry.file_name().to_string_lossy().to_string();
-                if dir_name.starts_with('.') || managed_dirs.contains(&dir_name) {
+            for (dir_name, path) in local_skill_paths(scan_dir, label == "hermes") {
+                if managed_dirs.contains(&dir_name) {
                     continue;
                 }
 
                 let skill_md = path.join("SKILL.md");
-                if !skill_md.exists() {
+                let (name, description) = Self::read_skill_name_desc(&skill_md, &dir_name);
+                if label == "hermes" && excluded.contains(&name) {
                     continue;
                 }
-                let (name, description) = Self::read_skill_name_desc(&skill_md, &dir_name);
 
                 unmanaged
                     .entry(dir_name.clone())
-                    .and_modify(|s| s.found_in.push(label.clone()))
+                    .and_modify(|s| {
+                        if s.found_in.last() != Some(label) {
+                            s.found_in.push(label.clone());
+                        }
+                    })
                     .or_insert(UnmanagedSkill {
                         directory: dir_name,
                         name,
@@ -1726,7 +1782,16 @@ impl SkillService {
         db: &Arc<Database>,
         imports: Vec<ImportSkillSelection>,
     ) -> Result<Vec<InstalledSkill>> {
+        Self::import_from_apps_filtered(db, imports, false)
+    }
+
+    pub fn import_from_apps_filtered(
+        db: &Arc<Database>,
+        imports: Vec<ImportSkillSelection>,
+        exclude_bundled_hermes: bool,
+    ) -> Result<Vec<InstalledSkill>> {
         let _state_guard = skill_state_write_guard();
+        let excluded = excluded_hermes_skills(exclude_bundled_hermes);
         let ssot_dir = Self::get_ssot_dir()?;
         let agents_lock = parse_agents_lock();
         let mut imported = Vec::new();
@@ -1752,6 +1817,19 @@ impl SkillService {
         }
         search_sources.push((ssot_dir.clone(), "cc-switch".to_string()));
 
+        let mut hermes_sources = HashMap::new();
+        if let Some((root, _)) = search_sources.iter().find(|(_, label)| label == "hermes") {
+            for (directory, path) in local_skill_paths(root, true) {
+                if !excluded.is_empty() {
+                    let (name, _) = Self::read_skill_name_desc(&path.join("SKILL.md"), &directory);
+                    if excluded.contains(&name) {
+                        continue;
+                    }
+                }
+                hermes_sources.entry(directory).or_insert(path);
+            }
+        }
+
         'imports: for selection in imports {
             // selection.directory 由前端 IPC 直接传入、此前全程无校验，而它既被
             // 用来探测源目录、又作为 copy_dir_recursive 的目标、最后还原样入库。
@@ -1767,8 +1845,13 @@ impl SkillService {
             let mut source_path: Option<PathBuf> = None;
 
             for (base, label) in &search_sources {
-                let skill_path = base.join(&dir_name);
-                if skill_path.exists() {
+                let skill_path = if label == "hermes" {
+                    hermes_sources.get(&dir_name).cloned()
+                } else {
+                    let path = base.join(&dir_name);
+                    path.exists().then_some(path)
+                };
+                if let Some(skill_path) = skill_path {
                     if source_path.is_none() {
                         source_path = Some(skill_path);
                     }
@@ -1874,6 +1957,7 @@ impl SkillService {
                         | AppType::Qoder
                 ) || !apps.is_enabled_for(&app)
                     || Self::skill_exists_in_app(&dir_name, &app)
+                    || (app == AppType::Hermes && hermes_sources.contains_key(&dir_name))
                 {
                     continue;
                 }

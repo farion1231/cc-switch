@@ -256,7 +256,7 @@ fn remaining_database_commands_yield_during_session_sync_contention() {
     query!(clear_current_profile, "claude".into());
 
     assert!(skill_query!(get_installed_skills).is_empty());
-    skill_query!(scan_unmanaged_skills);
+    skill_query!(scan_unmanaged_skills, None);
     assert!(skill_query!(get_skill_repos).is_empty());
     let repo = crate::services::skill::SkillRepo {
         host: "github.com".into(),
