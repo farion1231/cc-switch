@@ -631,6 +631,17 @@
         "filterToolResults": "도구 결과도 필터링",
         "filterToolResultsDescription": "파일 내용이나 명령 출력 등 도구 실행 결과에 포함된 민감한 정보도 대체 텍스트로 바꿉니다. 모델은 원래 정보 대신 대체 텍스트를 보게 되므로, Edit / apply_patch 실행 시 원문과 일치하지 않아 편집에 실패할 수 있습니다. 또한 파일 전체를 다시 작성하면 대체 텍스트가 실제 파일에 저장될 수 있습니다. 이러한 위험을 이해하고 동의하는 경우에만 켜세요."
       },
+      "usageApi": {
+        "title": "사용량 조회 API",
+        "help": "상태 표시줄, 편집기 플러그인, 대시보드 등 로컬 프로그램이 앱의 사용량을 읽을 수 있게 합니다. 라우팅 모드에서는 모든 요청이 로컬 프록시를 거치므로 실제 합계는 여기에만 있습니다.",
+        "description": "엔드포인트는 로컬 프록시 포트에 있으며 아래 Bearer 토큰이 필요합니다. Claude Desktop gateway와 동일한 토큰이며 재시작해도 유지됩니다.",
+        "snapshotUrl": "스냅샷 엔드포인트",
+        "logsUrl": "요청 로그 엔드포인트",
+        "token": "Bearer 토큰",
+        "copy": "복사",
+        "copied": "{{label}} 복사됨",
+        "authHint": "Authorization: Bearer <token>을 보내세요. 지원되는 쿼리 매개변수: startDate / endDate(밀리초), appType, providerName, model."
+      },
       "optimizer": {
         "title": "Bedrock 요청 최적화",
         "description": "요청을 보내기 전에 Thinking 및 Cache 설정을 자동으로 최적화합니다(Bedrock 공급자에만 적용).",

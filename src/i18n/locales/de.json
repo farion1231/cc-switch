@@ -631,6 +631,17 @@
         "filterToolResults": "Auch Tool-Ergebnisse filtern",
         "filterToolResultsDescription": "Tool-Ergebnisse wie Dateiinhalte und Befehlsausgaben werden ebenfalls ersetzt. Das Modell sieht dann nur Platzhalter: Edit / apply_patch können fehlschlagen, weil sie nicht mehr zum Originaltext passen, und ein vollständiges Neuschreiben einer Datei kann Platzhalter in Ihre echten Dateien schreiben. Aktivieren Sie dies nur, wenn Sie das in Kauf nehmen."
       },
+      "usageApi": {
+        "title": "Usage-Abruf-API",
+        "help": "Ermöglicht anderen lokalen Programmen (Statusleisten, Editor-Plugins, Dashboards), die Nutzungszahlen dieser App zu lesen. Im Routing-Modus laufen alle Anfragen über den lokalen Proxy, daher gibt es nur hier die echten Summen.",
+        "description": "Die Endpunkte liegen am lokalen Proxy-Port und benötigen das unten stehende Bearer-Token. Es ist dasselbe Token wie beim Claude Desktop Gateway und bleibt über Neustarts erhalten.",
+        "snapshotUrl": "Snapshot-Endpunkt",
+        "logsUrl": "Anfrageprotokoll-Endpunkt",
+        "token": "Bearer-Token",
+        "copy": "Kopieren",
+        "copied": "{{label}} kopiert",
+        "authHint": "Senden Sie Authorization: Bearer <token>. Unterstützte Query-Parameter: startDate / endDate (Millisekunden-Zeitstempel), appType, providerName, model."
+      },
       "optimizer": {
         "title": "Bedrock-Anfrageoptimierer",
         "description": "Thinking- und Cache-Konfiguration vor dem Senden von Anfragen automatisch optimieren (gilt nur für Bedrock-Anbieter)",

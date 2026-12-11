@@ -631,6 +631,17 @@
         "filterToolResults": "Also filter tool results",
         "filterToolResultsDescription": "Tool results such as file contents and command output are replaced too. The model then sees only placeholders: Edit / apply_patch can fail because they no longer match the original text, and a full-file rewrite can write placeholders into your real files. Turn this on only if you accept that."
       },
+      "usageApi": {
+        "title": "Usage pull API",
+        "help": "Lets other local programs (status bars, editor plugins, dashboards) read this app's own usage numbers. In routing mode every request goes through the local proxy, so this is the only place with the real totals.",
+        "description": "The endpoints live on the local proxy port and require the Bearer token below. It is the same token the Claude Desktop gateway uses and survives restarts.",
+        "snapshotUrl": "Snapshot endpoint",
+        "logsUrl": "Request log endpoint",
+        "token": "Bearer token",
+        "copy": "Copy",
+        "copied": "Copied {{label}}",
+        "authHint": "Send Authorization: Bearer <token>. Supported query parameters: startDate / endDate (millisecond timestamps), appType, providerName, model."
+      },
       "optimizer": {
         "title": "Bedrock Request Optimizer",
         "description": "Automatically optimize Thinking and Cache configuration before sending requests (only applies to Bedrock providers)",
