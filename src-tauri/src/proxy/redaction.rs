@@ -723,6 +723,15 @@ impl TokenRestorer {
 
     /// 可以安全发出的字节数：末尾若是个没写完的占位符（或它的开头），先压住。
     fn emit_len(&self) -> usize {
+        // 末尾已经是完整占位符：整段发出。否则它末尾的十六进制字符可能恰好
+        // 与前缀开头相同（如 `...c`），会被下面的前缀探测误当成新占位符的开头切开。
+        if RE_TOKEN
+            .find_iter(&self.pending)
+            .any(|matched| matched.end() == self.pending.len())
+        {
+            return self.pending.len();
+        }
+
         // 末尾若是「前缀 + 不足 16 位 hex」，先压住，等下一块补齐。
         let mut last_prefix_start = None;
         for matched in RE_TOKEN_PREFIX.find_iter(&self.pending) {
@@ -742,8 +751,7 @@ impl TokenRestorer {
             if !self.pending.is_char_boundary(index) {
                 continue;
             }
-            if TOKEN_PREFIX
-                .as_bytes()
+            if TOKEN_PREFIX.as_bytes()[..len]
                 .eq_ignore_ascii_case(&self.pending.as_bytes()[index..])
             {
                 return index;
@@ -1084,6 +1092,25 @@ mod tests {
     #[test]
     fn restores_byte_by_byte_stream() {
         let token = token_for("AKIAIOSFODNN7EXAMPLE");
+        let text = format!("a{token}b");
+        let mut restorer = TokenRestorer::new(false);
+        let mut output = String::new();
+        for byte in text.as_bytes() {
+            output.push_str(&restorer.push(&[*byte]));
+        }
+        output.push_str(&restorer.finish());
+        assert_eq!(output, "aAKIAIOSFODNN7EXAMPLEb");
+    }
+
+    #[test]
+    fn token_ending_like_a_prefix_start_is_not_split() {
+        // 令牌末位是十六进制，可能恰好等于前缀首字符（如 `c`），不能因此把它
+        // 当成下一个占位符的开头切掉。
+        let token = "ccs-redacted-001122334455667c";
+        MAP.write()
+            .expect("map lock")
+            .insert(token.to_string(), "AKIAIOSFODNN7EXAMPLE".to_string());
+
         let text = format!("a{token}b");
         let mut restorer = TokenRestorer::new(false);
         let mut output = String::new();
