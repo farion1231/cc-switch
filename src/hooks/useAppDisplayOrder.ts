@@ -92,6 +92,24 @@ export function isToolPresent(
   );
 }
 
+/** Detection errors leave installation status unknown, rather than absent. */
+export function toolDetectionError(
+  info:
+    | Pick<
+        ToolVersion,
+        "version" | "error" | "installed_but_broken" | "env_type"
+      >
+    | undefined,
+  report: ToolInstallationOverview | undefined,
+): string | null {
+  if (info?.version || info?.installed_but_broken) return null;
+  return (
+    info?.error ||
+    (info?.env_type !== "wsl" && !report?.is_wsl ? report?.error : null) ||
+    null
+  );
+}
+
 /** 缓存最近一次完整解析到的应用安装状态，供冷启动首屏对齐「应用」页顺序并通知已挂载订阅方。 */
 export function writeInstalledAppsCache(
   installedByApp: Partial<Record<AppId, boolean>>,
@@ -124,6 +142,7 @@ function resolveAppInstalledStatus(
   ctx: {
     toolVersionByName: ReadonlyMap<string, ToolVersion>;
     installReports: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    pendingToolVersionRequests: ReadonlyMap<string, number>;
     qoderTool: ToolName;
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
@@ -141,15 +160,26 @@ function resolveAppInstalledStatus(
 
   const info = ctx.toolVersionByName.get(tool);
   const report = ctx.installReports?.[tool];
+  const localReport =
+    info?.env_type === "wsl" || report?.is_wsl ? undefined : report;
   let cliInstalled: boolean | null;
-  if (report && !report.is_wsl) {
-    cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
+  if (isToolPresent(info, localReport)) {
+    cliInstalled = true;
+  } else if (
+    toolDetectionError(info, report) ||
+    ctx.pendingToolVersionRequests.has(tool)
+  ) {
+    // A pending version request or failed filesystem lookup must not overwrite
+    // the last known status with false (#8362).
+    cliInstalled = null;
+  } else if (localReport) {
+    cliInstalled = false;
   } else if (!info) {
     // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
     // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
     cliInstalled = null;
   } else {
-    cliInstalled = isToolPresent(info, report);
+    cliInstalled = false;
   }
 
   if (tool === "agy") {
@@ -181,7 +211,8 @@ export function useAppDisplayOrder(
   options?: { workbuddyStatusEnabled?: boolean },
 ): AppDisplayOrderResult {
   const inTauri = typeof isTauri === "function" && isTauri();
-  const { installReports, toolVersionsCache } = useToolInstallState();
+  const { installReports, toolVersionsCache, pendingToolVersionRequests } =
+    useToolInstallState();
 
   useEffect(() => {
     if (inTauri) {
@@ -283,6 +314,7 @@ export function useAppDisplayOrder(
       map[app] = resolveAppInstalledStatus(app, {
         toolVersionByName,
         installReports,
+        pendingToolVersionRequests,
         qoderTool,
         desktopInstalled,
         workbuddyInstalled,
@@ -296,6 +328,7 @@ export function useAppDisplayOrder(
     baseOrder,
     desktopInstalled,
     installReports,
+    pendingToolVersionRequests,
     qoderTool,
     toolVersionByName,
     workbuddyInstalled,

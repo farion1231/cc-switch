@@ -4609,6 +4609,8 @@
     "newVersion": "{{version}} verfügbar",
     "notDetected": "Nicht erkannt",
     "notRunnable": "Nicht ausführbar",
+    "detectionFailed": "Erkennung fehlgeschlagen",
+    "detectionFailedHint": "Der Installationsstatus konnte nicht ermittelt werden. Versuche es erneut oder beende die App vollständig und öffne sie wieder.",
     "updateNeedsNode": "{{version}} erfordert Node {{required}}, diese Installation läuft aber mit Node {{current}}. Aktualisieren Sie zuerst Node.",
     "otherInstalls": "{{count}} weitere Installation(en)",
     "toolQueued": "In der Warteschlange, wartet auf eine andere App",

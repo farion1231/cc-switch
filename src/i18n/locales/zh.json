@@ -4609,6 +4609,8 @@
     "newVersion": "有新版本 {{version}}",
     "notDetected": "未检测到",
     "notRunnable": "无法运行",
+    "detectionFailed": "检测失败",
+    "detectionFailedHint": "无法确认安装状态。请重试，或完全退出应用后重新打开。",
     "updateNeedsNode": "新版本 {{version}} 要求 Node {{required}}，这处安装用的是 Node {{current}}，需要先升级 Node。",
     "otherInstalls": "另有 {{count}} 处安装",
     "toolQueued": "排队中，等前一个应用完成",
