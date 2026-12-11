@@ -57,6 +57,34 @@ fn filter_end_to_end_and_placeholder_idempotency() {
     second_pass_over_placeholders_is_a_noop();
     literal_placeholders_in_source_text_are_not_exempt();
     second_pass_may_relabel_across_kinds_once();
+    line_preserving_redaction_keeps_positions_and_default_behavior();
+}
+
+fn line_preserving_redaction_keeps_positions_and_default_behavior() {
+    let filter = Filter::from_gitleaks_toml(
+        r#"
+[[rules]]
+id = "multiline-test"
+regex = '''(?s)BEGIN.*?END(?:\n\z)?'''
+"#,
+    );
+    let placeholders = Placeholders::for_language("en");
+    let text = "before\nBEGIN\nsensitive content\nEND\nafter\n";
+    let (regular, count) = filter.redact_cow(text, placeholders);
+    assert_eq!(regular, "before\n[SECRET]\nafter\n");
+    assert_eq!(count, 1);
+
+    let (preserved, count) = filter.redact_cow_preserving_lines(text, placeholders);
+    assert_eq!(preserved, "before\n[SECRET]\n[SECRET]\n[SECRET]\nafter\n");
+    assert_eq!(count, 1);
+    let (second_pass, count) = filter.redact_cow_preserving_lines(&preserved, placeholders);
+    assert!(matches!(second_pass, std::borrow::Cow::Borrowed(_)));
+    assert_eq!(second_pass, preserved);
+    assert_eq!(count, 0);
+
+    let (trailing_newline, _) =
+        filter.redact_cow_preserving_lines("BEGIN\nsensitive content\nEND\n", placeholders);
+    assert_eq!(trailing_newline, "[SECRET]\n[SECRET]\n[SECRET]\n");
 }
 
 #[test]
