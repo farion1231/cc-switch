@@ -25,6 +25,7 @@ use crate::app_config::AppType;
 use crate::error::AppError;
 use indexmap::IndexMap;
 use rusqlite::types::{ToSql, ToSqlOutput};
+use std::sync::OnceLock;
 
 /// 解析一行里存的 JSON 列。解析失败就报错并点名是哪一行哪一列：不能换成默认值，
 /// 否则下一次保存会把默认值写回去，盖掉库里原来的数据（比如新版本写入、旧版本认不出的字段）。
@@ -115,5 +116,339 @@ pub(crate) fn read_row<T>(
 impl ToSql for AppType {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         self.as_str().to_sql()
+    }
+}
+
+/// `mcp_servers` / `skills` 上某个应用的启用开关列：`enabled_<应用 ID>`。
+///
+/// 列清单不再手写：哪些应用有列由 [`AppType::spec`] 的 `mcp` / `skills` 决定，SQL 由
+/// [`mcp_flag_columns`] / [`skill_flag_columns`] 生成。列名直接拼进 SQL，所以有列的应用 ID
+/// 只能含小写字母、数字和下划线（`claude-desktop` 这种带连字符的不行），由
+/// `flag_columns_are_plain_identifiers` 测试兜底。
+fn app_flag_column(app: &AppType) -> String {
+    format!("enabled_{}", app.as_str())
+}
+
+/// 应用及其开关列，进程内只生成一次。
+pub(crate) type FlagColumns = [(AppType, String)];
+
+/// 在 `mcp_servers` 上有启用开关列的应用，按 [`AppType::all`] 的顺序。
+pub(crate) fn mcp_flag_columns() -> &'static FlagColumns {
+    static COLUMNS: OnceLock<Vec<(AppType, String)>> = OnceLock::new();
+    COLUMNS.get_or_init(|| {
+        AppType::all()
+            .filter(|app| app.spec().mcp)
+            .map(|app| {
+                let column = app_flag_column(&app);
+                (app, column)
+            })
+            .collect()
+    })
+}
+
+/// 在 `skills` 上有启用开关列的应用：Pi 一族的启用状态按原生目录现算，不入库。
+pub(crate) fn skill_flag_columns() -> &'static FlagColumns {
+    static COLUMNS: OnceLock<Vec<(AppType, String)>> = OnceLock::new();
+    COLUMNS.get_or_init(|| {
+        AppType::all()
+            .filter(|app| {
+                let spec = app.spec();
+                spec.skills && !spec.skill_state_from_dir
+            })
+            .map(|app| {
+                let column = app_flag_column(&app);
+                (app, column)
+            })
+            .collect()
+    })
+}
+
+/// 开关列清单，逗号分隔。
+pub(crate) fn flag_column_list(columns: &FlagColumns) -> String {
+    columns
+        .iter()
+        .map(|(_, column)| column.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `?1, ?2, …, ?n`
+fn placeholders(count: usize) -> String {
+    (1..=count)
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// 整行保存用的 UPSERT：`INSERT … ON CONFLICT(id) DO UPDATE SET <列> = excluded.<列>`。
+///
+/// 不用 `INSERT OR REPLACE`：REPLACE 会先删掉旧行，本版本不认识的列（例如更新的版本加的
+/// `enabled_<新应用>`）就被清回默认值。这里只更新列出的列，其余列保持原值。
+pub(crate) fn upsert_sql(table: &str, base_columns: &str, flags: &FlagColumns) -> String {
+    let columns: Vec<&str> = base_columns
+        .split(',')
+        .map(str::trim)
+        .chain(flags.iter().map(|(_, column)| column.as_str()))
+        .collect();
+    let updates = columns
+        .iter()
+        .filter(|column| **column != "id")
+        .map(|column| format!("{column} = excluded.{column}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "INSERT INTO {table} ({}) VALUES ({}) ON CONFLICT(id) DO UPDATE SET {updates}",
+        columns.join(", "),
+        placeholders(columns.len())
+    )
+}
+
+#[cfg(test)]
+mod flag_column_tests {
+    use super::*;
+
+    #[test]
+    fn flag_columns_are_plain_identifiers() {
+        for (_, column) in mcp_flag_columns().iter().chain(skill_flag_columns()) {
+            assert!(
+                column
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+                "{column} 不能直接拼进 SQL"
+            );
+        }
+    }
+
+    /// 只开一个应用的开关，存进去再读出来：落到的正好是这个应用的列，读回的也只有它。
+    #[test]
+    fn each_app_flag_round_trips_through_its_own_column() {
+        use crate::app_config::{InstalledSkill, McpApps, McpServer, SkillApps};
+        let db = crate::database::Database::memory().unwrap();
+
+        let enabled_columns = |table: &str, id: &str| -> Vec<String> {
+            let conn = db.conn.lock().unwrap();
+            let names: Vec<String> = conn
+                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .filter(|name| name.starts_with("enabled_"))
+                .collect();
+            names
+                .into_iter()
+                .filter(|name| {
+                    conn.query_row(
+                        &format!("SELECT {name} FROM {table} WHERE id = ?1"),
+                        [id],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .unwrap()
+                })
+                .collect()
+        };
+
+        for (app, column) in mcp_flag_columns() {
+            let server = McpServer {
+                id: format!("mcp-{app}"),
+                name: "m".into(),
+                server: serde_json::json!({ "command": "echo" }),
+                apps: McpApps::only(app),
+                description: None,
+                homepage: None,
+                docs: None,
+                tags: vec![],
+            };
+            db.save_mcp_server(&server).unwrap();
+            assert_eq!(
+                enabled_columns("mcp_servers", &server.id),
+                vec![column.clone()]
+            );
+            let loaded = db
+                .get_all_mcp_servers()
+                .unwrap()
+                .swap_remove(&server.id)
+                .unwrap();
+            assert_eq!(loaded.apps, McpApps::only(app), "{app} 读回不一致");
+            assert!(db
+                .mcp_server_ids_enabled_for(app)
+                .unwrap()
+                .contains(&server.id));
+        }
+
+        for (app, column) in skill_flag_columns() {
+            let mut skill = InstalledSkill {
+                id: format!("skill-{app}"),
+                name: "s".into(),
+                description: None,
+                directory: format!("dir-{app}"),
+                repo_host: None,
+                repo_owner: None,
+                repo_name: None,
+                repo_branch: None,
+                readme_url: None,
+                apps: SkillApps::default(),
+                installed_at: 1,
+                content_hash: None,
+                updated_at: 0,
+            };
+            db.save_skill(&skill).unwrap();
+            assert!(enabled_columns("skills", &skill.id).is_empty());
+
+            skill.apps = SkillApps::only(app);
+            assert!(db.update_skill_apps(&skill.id, &skill.apps).unwrap());
+            assert_eq!(enabled_columns("skills", &skill.id), vec![column.clone()]);
+            let loaded = db.get_installed_skill(&skill.id).unwrap().unwrap();
+            assert_eq!(loaded.apps, SkillApps::only(app), "{app} 读回不一致");
+        }
+    }
+
+    fn column_exists(db: &crate::database::Database, table: &str, column: &str) -> bool {
+        let conn = db.conn.lock().unwrap();
+        crate::database::Database::has_column(&conn, table, column).unwrap()
+    }
+
+    fn sample_server(
+        id: &str,
+        name: &str,
+        apps: crate::app_config::McpApps,
+    ) -> crate::app_config::McpServer {
+        crate::app_config::McpServer {
+            id: id.into(),
+            name: name.into(),
+            server: serde_json::json!({ "command": "echo" }),
+            apps,
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        }
+    }
+
+    /// 更新的版本加的开关列（这里用 `enabled_future` 模拟），本版本保存同一行时不能清零。
+    #[test]
+    fn saving_keeps_flag_columns_this_version_does_not_know() {
+        use crate::app_config::{InstalledSkill, McpApps, SkillApps};
+        let db = crate::database::Database::memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "ALTER TABLE mcp_servers ADD COLUMN enabled_future BOOLEAN NOT NULL DEFAULT 0;
+                 ALTER TABLE skills ADD COLUMN enabled_future BOOLEAN NOT NULL DEFAULT 0;",
+            )
+            .unwrap();
+        }
+
+        db.save_mcp_server(&sample_server("m", "old", McpApps::only(&AppType::Claude)))
+            .unwrap();
+        let mut skill = InstalledSkill {
+            id: "s".into(),
+            name: "old".into(),
+            description: None,
+            directory: "s".into(),
+            repo_host: None,
+            repo_owner: None,
+            repo_name: None,
+            repo_branch: None,
+            readme_url: None,
+            apps: SkillApps::only(&AppType::Claude),
+            installed_at: 1,
+            content_hash: None,
+            updated_at: 0,
+        };
+        db.save_skill(&skill).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE mcp_servers SET enabled_future = 1; UPDATE skills SET enabled_future = 1;",
+            )
+            .unwrap();
+
+        db.save_mcp_server(&sample_server("m", "new", McpApps::only(&AppType::Codex)))
+            .unwrap();
+        skill.name = "new".into();
+        skill.apps = SkillApps::only(&AppType::Codex);
+        db.save_skill(&skill).unwrap();
+
+        let conn = db.conn.lock().unwrap();
+        for table in ["mcp_servers", "skills"] {
+            let row: (String, bool, bool, bool) = conn
+                .query_row(
+                    &format!(
+                        "SELECT name, enabled_claude, enabled_codex, enabled_future FROM {table}"
+                    ),
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(row, ("new".to_string(), false, true, true), "{table}");
+        }
+    }
+
+    /// 已是当前版本的库缺了开关列（不是旧迁移能补回的情况）：迁移后补上，原有数据不变，
+    /// 版本号不升；重复执行不报错。
+    #[test]
+    fn migrations_add_missing_flag_columns_idempotently() {
+        use crate::app_config::McpApps;
+        let db = crate::database::Database::memory().unwrap();
+        let mut apps = McpApps::only(&AppType::Claude);
+        apps.qoder = true;
+        db.save_mcp_server(&sample_server("m", "m", apps)).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            // `memory()` 不跑迁移，版本号是 0；先设成当前版本，否则 v28→29 / v30→31
+            // 的旧迁移会补回这两列，测不到 `ensure_app_flag_columns`。
+            crate::database::Database::set_user_version(&conn, crate::database::SCHEMA_VERSION)
+                .unwrap();
+            conn.execute_batch(
+                "ALTER TABLE mcp_servers DROP COLUMN enabled_qoder;
+                 ALTER TABLE skills DROP COLUMN enabled_zcode;",
+            )
+            .unwrap();
+        }
+        assert!(!column_exists(&db, "mcp_servers", "enabled_qoder"));
+
+        for _ in 0..2 {
+            let conn = db.conn.lock().unwrap();
+            crate::database::Database::apply_schema_migrations_on_conn(&conn).unwrap();
+            let version: i32 = conn
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, crate::database::SCHEMA_VERSION);
+        }
+        assert!(column_exists(&db, "mcp_servers", "enabled_qoder"));
+        assert!(column_exists(&db, "skills", "enabled_zcode"));
+        assert!(!column_exists(&db, "skills", "enabled_pi"));
+
+        let loaded = db.get_all_mcp_servers().unwrap().swap_remove("m").unwrap();
+        assert_eq!(loaded.apps, McpApps::only(&AppType::Claude));
+    }
+
+    /// 数据库里已有的开关列，改了 `AppSpec` 的 `mcp` / `skills` 时这里会提醒：
+    /// 删掉一列（或给新应用加一列）都要配套的迁移或补列。
+    #[test]
+    fn flag_columns_match_existing_schema() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::database::Database::create_tables_on_conn(&conn).unwrap();
+        crate::database::Database::apply_schema_migrations_on_conn(&conn).unwrap();
+        for (table, apps) in [
+            ("mcp_servers", mcp_flag_columns()),
+            ("skills", skill_flag_columns()),
+        ] {
+            let mut stmt = conn
+                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+                .unwrap();
+            let mut actual: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .filter(|name| name.starts_with("enabled_"))
+                .collect();
+            let mut expected: Vec<String> = apps.iter().map(|(_, c)| c.clone()).collect();
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected, "{table} 的开关列与 AppSpec 不一致");
+        }
     }
 }
