@@ -66,7 +66,7 @@ export function TonedText({
 
 /** 每 30 秒刷新一次「x 分钟前」和重置倒计时 */
 export function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
     setNow(Date.now());
@@ -81,7 +81,10 @@ function rowCountdown(row: QuotaLine[], now: number) {
   let earliest: string | null = null;
   for (const line of row) {
     if (!countdownStr(line.resetsAt, now)) continue;
-    if (!earliest || Date.parse(line.resetsAt!) < Date.parse(earliest)) {
+    if (
+      !earliest ||
+      Date.parse(line.resetsAt!.trim()) < Date.parse(earliest.trim())
+    ) {
       earliest = line.resetsAt!;
     }
   }
@@ -475,6 +478,7 @@ function DropdownQuotaColumn({
         </button>
         <QuotaBreakdownRow
           breakdown={breakdown}
+          queriedAt={queriedAt}
           align="end"
           className="flex min-w-0 flex-col items-end text-fg-2"
         >
@@ -595,6 +599,7 @@ function SplitQuotaColumn({
                     <QuotaBreakdownRow
                       line={line}
                       breakdown={line.breakdown!}
+                      queriedAt={queriedAt}
                       align="end"
                       className="flex items-center gap-0.5"
                     >
@@ -776,6 +781,7 @@ export function QuotaBars({
                 key={line.key}
                 line={line}
                 breakdown={line.breakdown}
+                queriedAt={queriedAt}
                 className={BAR_ROW_CLASS}
               >
                 {cells}

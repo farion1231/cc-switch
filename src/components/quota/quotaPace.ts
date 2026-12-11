@@ -163,7 +163,7 @@ export function computeQuotaPace({
   if (!resetsAt || !windowMs || !Number.isFinite(windowMs) || windowMs <= 0) {
     return null;
   }
-  const resetMs = Date.parse(resetsAt);
+  const resetMs = Date.parse(resetsAt.trim());
   if (!Number.isFinite(resetMs)) return null;
   // 是否过了重置点仍按当前时间 now 判断
   if (resetMs <= now) return null;
@@ -247,7 +247,7 @@ export function quotaLinePace(
 ): QuotaPace | null {
   if (line.paceDisabled || line.paceWindow === "unknown" || !line.resetsAt)
     return null;
-  const resetMs = Date.parse(line.resetsAt);
+  const resetMs = Date.parse(line.resetsAt.trim());
   if (!Number.isFinite(resetMs)) return null;
   const now =
     typeof options === "number" ? options : (options.now ?? Date.now());

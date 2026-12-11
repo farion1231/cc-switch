@@ -130,7 +130,7 @@ export function formatResetIn(
   now: Date,
   texts: PanelTexts,
 ): string | null {
-  const at = new Date(iso);
+  const at = new Date(iso.trim());
   if (Number.isNaN(at.getTime()) || at <= now) return null;
   const totalMinutes = Math.max(
     1,
@@ -164,7 +164,7 @@ export function formatResetIn(
  * 统一列宽、避免挤压进度条；完整本地化文案仍通过 `formatResetIn` 挂在 `title` 上。
  */
 export function formatResetCompact(iso: string, now: Date): string | null {
-  const at = new Date(iso);
+  const at = new Date(iso.trim());
   if (Number.isNaN(at.getTime()) || at <= now) return null;
   const totalMinutes = Math.max(
     1,

@@ -1460,4 +1460,16 @@ describe("TrayPanel compact quota presentation", () => {
       vi.useRealTimers();
     }
   });
+
+  it("trims padded resetsAt timestamps in tray reset formatters", () => {
+    const baseNow = new Date("2026-12-08T10:00:00Z");
+    const cleanIso = "2026-12-08T12:30:00Z";
+    const paddedIso = `  ${cleanIso}  `;
+    expect(formatResetIn(paddedIso, baseNow, texts)).toBe(
+      formatResetIn(cleanIso, baseNow, texts),
+    );
+    expect(formatResetCompact(paddedIso, baseNow)).toBe(
+      formatResetCompact(cleanIso, baseNow),
+    );
+  });
 });

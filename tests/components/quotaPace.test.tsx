@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
+import { QuotaBreakdownRow } from "@/components/quota/QuotaBreakdown";
 import {
   QuotaDetailRow,
   hasQuotaDetail,
 } from "@/components/quota/QuotaDetailRow";
-import { QuotaBars } from "@/components/quota/QuotaLines";
+import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import { QuotaPaceBadge } from "@/components/quota/QuotaPaceBadge";
 import {
@@ -19,7 +20,11 @@ import {
   tierWindowMs,
   type QuotaPace,
 } from "@/components/quota/quotaPace";
-import { tierLine, type QuotaLine } from "@/components/quota/quotaRules";
+import {
+  countdownStr,
+  tierLine,
+  type QuotaLine,
+} from "@/components/quota/quotaRules";
 import { AccountQuotaColumn } from "@/components/settings/auth/AccountQuota";
 import { codebuddyQuotaState } from "@/components/settings/auth/AccountQuota";
 import { workbuddyCreditsLine } from "@/components/providers/workbuddyQuota";
@@ -469,6 +474,53 @@ describe("quotaPace", () => {
     // 含时刻的 ISO 串带具体时间
     expect(formatResetDateTime("2026-12-15T06:30:00Z", "zh", now)).toMatch(
       /\d{2}:\d{2}/,
+    );
+
+    // 前后空白的 resetsAt 在节奏计算、倒计时与日期格式化间保持完全一致（不因未 trim 退回 NaN 或按本地午夜偏移）
+    const cleanIso = new Date(now + 4 * 3600_000).toISOString();
+    const paddedIso = `  ${cleanIso}  `;
+    expect(
+      computeQuotaPace({
+        left: 60,
+        resetsAt: paddedIso,
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toEqual(
+      computeQuotaPace({
+        left: 60,
+        resetsAt: cleanIso,
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    );
+    const paddedLine = tierLine(
+      t,
+      { name: "five_hour", utilization: 40, resetsAt: paddedIso },
+      "5 小时",
+      { display: "left" },
+    );
+    expect(quotaLinePace(paddedLine, now)).toEqual(
+      quotaLinePace({ ...paddedLine, resetsAt: cleanIso }, now),
+    );
+    expect(countdownStr(paddedIso, now)).toBe(countdownStr(cleanIso, now));
+    expect(countdownStr("  2026-12-15  ", now)).toBe(
+      countdownStr("2026-12-15", now),
+    );
+    expect(
+      computeQuotaPace({
+        left: 60,
+        resetsAt: "  2026-12-15  ",
+        windowMs: 30 * 24 * 3600_000,
+        now,
+      }),
+    ).toEqual(
+      computeQuotaPace({
+        left: 60,
+        resetsAt: "2026-12-15",
+        windowMs: 30 * 24 * 3600_000,
+        now,
+      }),
     );
   });
 
@@ -1211,5 +1263,120 @@ describe("QuotaDetailRow and AccountQuotaColumn popover", () => {
     expect(balanceMeter.closest("[title]")?.getAttribute("title")).toContain(
       "Plan A",
     );
+  });
+
+  it("handles padded resetsAt consistently in QuotaDetailRow and falls back to parent queriedAt in QuotaBreakdownRow", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(now);
+      const staleQueriedAt = now - 2 * 3600_000;
+      const paddedReset = `  ${new Date(staleQueriedAt + 4 * 3600_000).toISOString()}  `;
+      const staleLine = tierLine(
+        t,
+        { name: "five_hour", utilization: 35, resetsAt: paddedReset },
+        "5 小时",
+        { display: "left" },
+      );
+
+      render(
+        <QuotaDetailRow
+          label="5 小时"
+          line={staleLine}
+          queriedAt={staleQueriedAt}
+          now={now}
+        >
+          <span>padded-trigger</span>
+        </QuotaDetailRow>,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "quota.detail.openLabel" }),
+      );
+      const detailDialog = screen.getByRole("dialog", { name: "5 小时" });
+      expect(detailDialog.querySelector("[data-pace-badge]")).toHaveAttribute(
+        "data-pace-badge",
+        "ahead",
+      );
+      expect(within(detailDialog).getByText(/2h00m/)).toBeInTheDocument();
+
+      // QuotaLines 透传 queriedAt 到 QuotaBreakdownRow：即便 breakdown 未重复写 queriedAt，弹窗内节奏也与卡片一致锚定在 queriedAt（ahead 而非漂成 behind）
+      const expiredPadded = `  ${new Date(now - 60_000).toISOString()}  `;
+      const precomputedPace = makePace({
+        markerPercent: 80,
+        markerRounded: 80,
+        display: "left",
+        elapsedPercent: 20,
+        elapsedRounded: 20,
+        deltaPercent: 15,
+        status: "ahead",
+      });
+      render(
+        <QuotaLines
+          lines={[staleLine]}
+          queriedAt={staleQueriedAt}
+          onRefresh={() => {}}
+          breakdown={{
+            title: "各档额度",
+            openLabel: "打开各档额度",
+            items: [
+              {
+                key: "live-item",
+                label: "5 小时",
+                value: "剩余 65%",
+                tone: "normal",
+                line: staleLine,
+              },
+              {
+                key: "expired-padded-item",
+                label: "已过期档",
+                value: "剩余 50%",
+                tone: "normal",
+                pace: precomputedPace,
+                resetsAt: expiredPadded,
+              },
+            ],
+          }}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "打开各档额度" }));
+      const breakdownDialog = screen.getByRole("dialog", { name: "各档额度" });
+      const badges =
+        breakdownDialog.querySelectorAll<HTMLElement>("[data-pace-badge]");
+      expect(badges).toHaveLength(1);
+      expect(badges[0]).toHaveAttribute("data-pace-badge", "ahead");
+
+      // breakdown 自身显式指定 queriedAt 时优先于外层兜底（未来时间回落到 now → behind）
+      render(
+        <QuotaBreakdownRow
+          queriedAt={staleQueriedAt}
+          breakdown={{
+            title: "显式时间戳",
+            openLabel: "打开显式时间戳",
+            queriedAt: now + 60_000,
+            items: [
+              {
+                key: "override-item",
+                label: "5 小时",
+                value: "剩余 65%",
+                tone: "normal",
+                line: staleLine,
+              },
+            ],
+          }}
+        >
+          <span>explicit-breakdown</span>
+        </QuotaBreakdownRow>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "打开显式时间戳" }));
+      const explicitDialog = screen.getByRole("dialog", { name: "显式时间戳" });
+      expect(explicitDialog.querySelector("[data-pace-badge]")).toHaveAttribute(
+        "data-pace-badge",
+        "behind",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

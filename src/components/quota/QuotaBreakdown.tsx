@@ -27,17 +27,21 @@ import {
 export function QuotaBreakdownRow({
   line,
   breakdown,
+  queriedAt,
   className,
   align = "start",
   children,
 }: {
   line?: QuotaLine;
   breakdown: QuotaBreakdown;
+  /** 当 breakdown 未显式携带 queriedAt 时用作兜底，保证弹窗与外层卡片锚定到同一查询时刻 */
+  queriedAt?: number | null;
   className?: string;
   /** 弹窗和按钮哪边对齐：卡片额度列靠右，用 end */
   align?: "start" | "end";
   children: ReactNode;
 }) {
+  const effectiveQueriedAt = breakdown.queriedAt ?? queriedAt;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -70,12 +74,12 @@ export function QuotaBreakdownRow({
         </div>
         <BreakdownItems
           items={breakdown.items}
-          queriedAt={breakdown.queriedAt}
+          queriedAt={effectiveQueriedAt}
         />
         {breakdown.footer && (
           <BreakdownItems
             items={breakdown.footer}
-            queriedAt={breakdown.queriedAt}
+            queriedAt={effectiveQueriedAt}
             className="mt-2 border-t border-border pt-2"
           />
         )}
@@ -118,7 +122,7 @@ function BreakdownItems({
     }
     let pace = item.pace ?? null;
     if (pace && item.resetsAt) {
-      const resetMs = Date.parse(item.resetsAt);
+      const resetMs = Date.parse(item.resetsAt.trim());
       if (Number.isFinite(resetMs) && resetMs <= now) pace = null;
     }
     return { item, hint: item.hint, pace };

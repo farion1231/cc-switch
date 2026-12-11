@@ -18,7 +18,7 @@ import {
 } from "./quotaPace";
 import { countdownStr, formatRelativeTime, type QuotaLine } from "./quotaRules";
 
-/** 快照年龄超过此时长后在弹窗底行显示更新时间 */
+/** 快照年龄超过此时长后在弹窗底行显示查询基准时刻（无节奏时显示更新时间） */
 const SNAPSHOT_FOOTER_MIN_AGE_MS = 5 * 60 * 1000;
 /** 快照年龄超过此时长后附带「数据较旧」提示 */
 const SNAPSHOT_STALE_AGE_MS = 60 * 60 * 1000;
@@ -66,6 +66,7 @@ export function QuotaDetailRow({
 }: {
   label: string;
   line: QuotaLine;
+  /** 与 `now` 一并传入时直接复用外层算好的节奏；未传 `now` 时按弹窗自身实时时钟重算 */
   pace?: QuotaPace | null;
   queriedAt?: number | null;
   now?: number;
@@ -119,6 +120,7 @@ function QuotaDetailContent({
 }: {
   label: string;
   line: QuotaLine;
+  /** 与 `now` 一并传入时直接复用外层算好的节奏；未传 `now` 时按弹窗自身实时时钟重算 */
   pace?: QuotaPace | null;
   queriedAt?: number | null;
   now?: number;
@@ -136,20 +138,22 @@ function QuotaDetailContent({
   const leftRounded = 100 - usedRounded;
   const currentPercent = display === "used" ? usedRounded : leftRounded;
 
-  const deltaText =
-    pace && pace.status !== "on_pace"
-      ? t(
-          pace.status === "behind"
-            ? "quota.detail.deltaBehind"
-            : display === "used"
+  let deltaText: string | null = null;
+  if (pace && pace.status !== "on_pace") {
+    const deltaParams = {
+      diff: Math.abs(pace.deltaPercent),
+      duration: formatPaceDeltaDuration(t, pace),
+    };
+    deltaText =
+      pace.status === "behind"
+        ? t("quota.detail.deltaBehind", deltaParams)
+        : t(
+            display === "used"
               ? "quota.detail.deltaOverUsed"
               : "quota.detail.deltaOverLeft",
-          {
-            diff: Math.abs(pace.deltaPercent),
-            duration: formatPaceDeltaDuration(t, pace),
-          },
-        )
-      : null;
+            deltaParams,
+          );
+  }
 
   const dailyBudgetText =
     pace && pace.dailyBudgetPercent != null && pace.evenDailyPercent != null

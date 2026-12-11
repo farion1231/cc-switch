@@ -101,7 +101,7 @@ export function countdownStr(
   now = Date.now(),
 ) {
   if (!resetsAt) return null;
-  const diffMs = new Date(resetsAt).getTime() - now;
+  const diffMs = Date.parse(resetsAt.trim()) - now;
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
