@@ -3,6 +3,7 @@
 use crate::error::AppError;
 use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState};
 use crate::services::usage_stats::*;
+use crate::services::usage_timezone::UsageTimeZone;
 use crate::store::AppState;
 use tauri::State;
 
@@ -27,14 +28,16 @@ pub async fn get_usage_summary(
     app_type: Option<String>,
     provider_name: Option<String>,
     model: Option<String>,
+    time_zone: Option<String>,
 ) -> Result<UsageSummary, AppError> {
     run_db_query(&state, move |db| {
-        db.get_usage_summary(
+        db.get_usage_summary_in_tz(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
             model.as_deref(),
+            UsageTimeZone::resolve_for_command(time_zone.as_deref()),
         )
     })
     .await
@@ -61,13 +64,15 @@ pub async fn get_usage_summary_by_app(
     end_date: Option<i64>,
     provider_name: Option<String>,
     model: Option<String>,
+    time_zone: Option<String>,
 ) -> Result<Vec<UsageSummaryByApp>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_usage_summary_by_app(
+        db.get_usage_summary_by_app_in_tz(
             start_date,
             end_date,
             provider_name.as_deref(),
             model.as_deref(),
+            UsageTimeZone::resolve_for_command(time_zone.as_deref()),
         )
     })
     .await
@@ -81,14 +86,16 @@ pub async fn get_usage_trends(
     app_type: Option<String>,
     provider_name: Option<String>,
     model: Option<String>,
+    time_zone: Option<String>,
 ) -> Result<Vec<DailyStats>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_daily_trends(
+        db.get_daily_trends_in_tz(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
             model.as_deref(),
+            UsageTimeZone::resolve_for_command(time_zone.as_deref()),
         )
     })
     .await
@@ -101,12 +108,14 @@ pub async fn get_usage_first_date(
     app_type: Option<String>,
     provider_name: Option<String>,
     model: Option<String>,
+    time_zone: Option<String>,
 ) -> Result<Option<String>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_first_usage_date(
+        db.get_first_usage_date_in_tz(
             app_type.as_deref(),
             provider_name.as_deref(),
             model.as_deref(),
+            UsageTimeZone::resolve_for_command(time_zone.as_deref()),
         )
     })
     .await
@@ -120,14 +129,16 @@ pub async fn get_provider_stats(
     app_type: Option<String>,
     provider_name: Option<String>,
     model: Option<String>,
+    time_zone: Option<String>,
 ) -> Result<Vec<ProviderStats>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_provider_stats(
+        db.get_provider_stats_in_tz(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
             model.as_deref(),
+            UsageTimeZone::resolve_for_command(time_zone.as_deref()),
         )
     })
     .await
@@ -141,14 +152,16 @@ pub async fn get_model_stats(
     app_type: Option<String>,
     provider_name: Option<String>,
     model: Option<String>,
+    time_zone: Option<String>,
 ) -> Result<Vec<ModelStats>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_model_stats(
+        db.get_model_stats_in_tz(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
             model.as_deref(),
+            UsageTimeZone::resolve_for_command(time_zone.as_deref()),
         )
     })
     .await
