@@ -28,6 +28,7 @@ import {
   stackSubagentSettings,
   stackSubagentValue,
 } from "./StackSubagentFields";
+import { CodexPauseOfficialLoginSection } from "./CodexPauseOfficialLogin";
 
 // Radix Select 不收空值：代表「不写覆盖、用 Codex 的默认审批模型」。
 const CODEX_DEFAULT_REVIEWER = "__codex_default__";
@@ -38,15 +39,15 @@ const warningClass =
 interface StackSettingsSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 能选的模型（后端 `StackView.subagentModels` 去掉默认那家） */
+  /** 子代理可选模型，含默认官方供应商已发布的原生模型。 */
   models: ProxyStackSubagentModel[];
   /** 默认那家是官方：合并目录里有官方的 codex-auto-review，自动审批默认用它 */
   routeOfficial?: boolean;
 }
 
 /**
- * Codex 聚合页签上的「聚合设置 ›」：子代理默认用的模型和推理强度、经典子代理开关，以及
- * 自动审批（Auto Review）用的模型。都是设备级设置，改了就保存；后端按合并目录校验再写进
+ * Codex 聚合页签上的「聚合设置 ›」：最上面是「暂停使用官方登录」，下面是子代理默认用的模型
+ * 和推理强度、经典子代理开关、自动审批（Auto Review）用的模型。都是设备级设置，改了就保存；后端按合并目录校验再写进
  * 客户端（不在目录里就用默认：子代理跟随主模型，审批用 Codex 的默认）。
  */
 export function StackSettingsSheet({
@@ -82,8 +83,12 @@ export function StackSettingsSheet({
     }
   };
 
+  // 官方原生模型仅补入子代理选项，审批选项保持原来的范围。
+  const autoReviewModels = models.filter((model) =>
+    model.id.startsWith("ccs-"),
+  );
   const autoReviewModel = settings?.codexStackAutoReviewModel || undefined;
-  const autoReviewSelected = models.find(
+  const autoReviewSelected = autoReviewModels.find(
     (candidate) => candidate.id === autoReviewModel,
   );
   // 选过的模型不在名单里了：后端不写，用 Codex 的默认审批模型
@@ -99,6 +104,7 @@ export function StackSettingsSheet({
           <SheetDescription>{APP_DISPLAY_NAME.codex}</SheetDescription>
         </SheetHeader>
         <SheetBody className="space-y-3">
+          <CodexPauseOfficialLoginSection />
           <p className="text-caption text-fg-2">
             {t("mode.stackSettings.subagentDescription")}
           </p>
@@ -135,7 +141,7 @@ export function StackSettingsSheet({
                     ? t("mode.stackSettings.autoReviewDefaultOfficial")
                     : t("mode.stackSettings.autoReviewDefaultMain")}
                 </SelectItem>
-                {models.map((candidate) => (
+                {autoReviewModels.map((candidate) => (
                   <SelectItem key={candidate.id} value={candidate.id}>
                     {candidate.displayName}
                   </SelectItem>

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseDeepLinkConfigPreview } from "@/utils/deepLinkConfigPreview";
+import {
+  agyLinkModels,
+  parseDeepLinkConfigPreview,
+} from "@/utils/deepLinkConfigPreview";
 
 const encodeBase64 = (value: string) =>
   btoa(String.fromCharCode(...new TextEncoder().encode(value)));
@@ -170,4 +173,111 @@ it("previews agy wrapped and flat configs without unrelated native options", () 
     expect(preview?.env).toEqual({ GEMINI_API_KEY: "fixture" });
     expect(JSON.stringify(preview)).not.toContain("ignored");
   }
+});
+
+it("lists the agy models a link imports with their thinking levels", () => {
+  // 没带 config：Gemini 4 的档位由后端补，其他模型没有
+  expect(agyLinkModels({ model: "gemini-4-argon" })).toEqual([
+    { id: "gemini-4-argon", levels: ["low", "medium", "high"] },
+  ]);
+  expect(agyLinkModels({ model: "toString" })).toEqual([
+    { id: "toString", levels: [] },
+  ]);
+  expect(agyLinkModels({})).toEqual([]);
+  // 默认模型在最前、去重，链接写了的档位优先
+  expect(
+    agyLinkModels({
+      model: "deepseek-v4",
+      config: encodeBase64(
+        JSON.stringify({
+          gateway: {
+            models: ["gemini-4-neon", "deepseek-v4"],
+            modelOptions: {
+              "gemini-4-neon": { effortVariants: ["low", "high"] },
+              "deepseek-v4": {
+                displayName: "DeepSeek V4",
+                effortVariants: ["high", "max"],
+              },
+            },
+          },
+        }),
+      ),
+    }),
+  ).toEqual([
+    {
+      id: "deepseek-v4",
+      displayName: "DeepSeek V4",
+      levels: ["high", "max"],
+    },
+    { id: "gemini-4-neon", levels: ["low", "high"] },
+  ]);
+});
+
+it("previews Copilot providers.json entries and legacy env configs", () => {
+  const preview = parseDeepLinkConfigPreview({
+    app: "copilot",
+    config: encodeBase64(
+      JSON.stringify({
+        provider: {
+          type: "openai",
+          baseUrl: "https://relay.example/v1",
+          apiKey: "fixture",
+          headers: { "X-Ignored": "ignored" },
+        },
+        models: [{ id: "m1" }, { id: "m2" }],
+      }),
+    ),
+  });
+  expect(preview).toEqual({
+    type: "copilot",
+    env: { baseUrl: "https://relay.example/v1", apiKey: "fixture" },
+    model: "m1, m2",
+  });
+
+  const legacy = parseDeepLinkConfigPreview({
+    app: "copilot",
+    config: encodeBase64(
+      JSON.stringify({
+        env: {
+          COPILOT_PROVIDER_BASE_URL: "https://relay.example/v1",
+          COPILOT_PROVIDER_API_KEY: "fixture",
+          COPILOT_MODEL: "m1",
+        },
+      }),
+    ),
+  });
+  expect(legacy?.model).toBe("m1");
+  expect(legacy?.env).toEqual({
+    COPILOT_PROVIDER_API_KEY: "fixture",
+    COPILOT_PROVIDER_BASE_URL: "https://relay.example/v1",
+  });
+});
+
+it("shows the effective Copilot credential and ordered model IDs after overrides", () => {
+  const config = encodeBase64(
+    JSON.stringify({
+      provider: {
+        baseUrl: "https://example.org",
+        bearerToken: "token",
+        apiKey: "shadowed",
+      },
+      models: [{ id: "one" }, { id: "two" }],
+    }),
+  );
+  expect(parseDeepLinkConfigPreview({ app: "copilot", config })?.env).toEqual({
+    baseUrl: "https://example.org",
+    bearerToken: "token",
+  });
+  expect(
+    parseDeepLinkConfigPreview({
+      app: "copilot",
+      config,
+      apiKey: "url-key",
+      model: "two",
+    }),
+  ).toEqual({
+    type: "copilot",
+    env: { baseUrl: "https://example.org", apiKey: "url-key" },
+    model: "two, one",
+  });
 });

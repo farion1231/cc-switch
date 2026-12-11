@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AppId } from "@/lib/api/types";
 import type { AppMode } from "@/types/proxy";
 
-/** 托盘面板的数据（后端 `tray_panel::TrayPanelState`）。 */
+/** 面板文案（后端 `tray_panel::PanelTexts`），随方位一起下发。 */
 export interface PanelTexts {
   switchProvider: string;
   searchPlaceholder: string;
@@ -24,6 +24,11 @@ export interface PanelTexts {
   durationSep: string;
   /** 可用的额度重置次数：`{count}` */
   resetCredits: string;
+  /** 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点 */
+  paceBehind?: string;
+  paceAhead?: string;
+  paceFast?: string;
+  paceOnPace?: string;
 }
 
 export interface PanelLink {
@@ -33,11 +38,15 @@ export interface PanelLink {
 
 export interface PanelQuotaLine {
   text: string;
+  /** 托盘面板专用的紧凑短档名（如 `5h`、`7d`、`30d`、`Gemini`、`Claude`） */
+  shortLabel?: string | null;
   /** 剩余百分比；余额这种没有总额的为空 */
   left: number | null;
   warn: boolean;
   /** 这一档什么时候重置（ISO 8601） */
   resetsAt: string | null;
+  /** 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位缺省 */
+  windowSeconds?: number | null;
   /** `text` 里要上绿色的那段数值（还有余额时的金额） */
   emphasis: string | null;
 }
@@ -47,6 +56,10 @@ export interface PanelQuota {
   note: string | null;
   /** ChatGPT 订阅（Codex）可用的额度重置次数 */
   resetCredits: number | null;
+  /** 百分比是否按「已用」展示 */
+  showsUsed?: boolean;
+  /** 本份额度数据的查询时间戳（Unix 毫秒），用于把时间进度锚定到查询时刻 */
+  queriedAt?: number | null;
 }
 
 export interface PanelProvider {
@@ -73,6 +86,8 @@ export interface PanelApp {
   mode: string;
   modeKind: AppMode;
   header: string | null;
+  /** 勾着的那行写什么；为空时写「使用中」 */
+  checkedText: string | null;
   attention: string | null;
   quota: PanelQuota | null;
   addId: string | null;
@@ -80,8 +95,10 @@ export interface PanelApp {
   rows: PanelRow[];
 }
 
+/** 托盘面板的数据（后端 `tray::PanelModel`）。 */
 export interface TrayPanelState {
-  texts: PanelTexts;
+  /** 自动更新已下好新版本：点了重启安装 */
+  update?: PanelLink | null;
   problems: PanelLink[];
   feedback: string | null;
   apps: PanelApp[];
@@ -89,7 +106,7 @@ export interface TrayPanelState {
   quitHint: string | null;
 }
 
-/** 这次弹出的方位（后端 `tray_panel::PanelPlacement`），坐标为逻辑像素。 */
+/** 这次弹出的方位和文案（后端 `tray_panel::PanelPlacement`），坐标为逻辑像素。 */
 export interface PanelPlacement {
   seq: number;
   platform: string;
@@ -104,7 +121,8 @@ export interface PanelPlacement {
   gap: number;
   radius: number;
   layout: "floating" | "joined";
-  glass: "native" | "frosted";
+  glass: "native" | "wayland-blur" | "frosted";
+  texts: PanelTexts;
 }
 
 export interface CardRect {
@@ -125,6 +143,8 @@ export interface PanelLayout {
 }
 
 export const SHOW_EVENT = "tray-panel-show";
+export const GLASS_EVENT = "tray-panel-glass";
+export const HIDE_EVENT = "tray-panel-hide";
 export const CHANGED_EVENT = "tray-panel-changed";
 
 export const trayPanelApi = {

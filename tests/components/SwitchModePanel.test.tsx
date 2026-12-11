@@ -5,11 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import type { Provider } from "@/types";
-import type { ModeAppId } from "@/config/appConfig";
 import type { AppMode } from "@/types/proxy";
 import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { server } from "../msw/server";
+import { getSettings, setSettings } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import type { AppIdWith } from "@/config/appSpecs";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -81,7 +82,7 @@ function mockMode(
 }
 
 function renderPanel(
-  app: ModeAppId,
+  app: AppIdWith<"routeMode">,
   providers: Record<string, Provider>,
   onSwitch = vi.fn(),
 ) {
@@ -138,6 +139,12 @@ describe("SwitchModePanel — Stack mode", () => {
           ],
           subagentModels: [
             {
+              id: "gpt-official",
+              providerId: "route",
+              displayName: "GPT Official",
+              efforts: ["high"],
+            },
+            {
               id: "ccs-deepseek/deepseek-v4-flash",
               providerId: "deepseek",
               displayName: "DeepSeek V4 Flash（deepseek）",
@@ -148,7 +155,7 @@ describe("SwitchModePanel — Stack mode", () => {
       ),
     );
     renderPanel("codex", {
-      route: provider("route"),
+      route: { ...provider("route"), category: "official" },
       deepseek: provider("deepseek"),
     });
 
@@ -160,6 +167,21 @@ describe("SwitchModePanel — Stack mode", () => {
         name: "mode.stackSettings.subagentModel",
       }),
     ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "mode.stackSettings.subagentModel",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "GPT Official" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", {
+          name: "mode.stackSettings.subagentModel",
+        }),
+      ).toHaveTextContent("GPT Official"),
+    );
   });
 
   it("has no aggregation settings for Claude Code", async () => {
@@ -487,6 +509,53 @@ describe("SwitchModePanel — Claude Desktop", () => {
     expect(
       await screen.findByText("claudeDesktop.statusMissingRouteMappings"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SwitchModePanel — Antigravity system-wide gateway", () => {
+  const mockAdminGateway = (path: string | null) => {
+    let reads = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_agy_admin_gateway_path`, () => {
+        reads += 1;
+        return HttpResponse.json(path);
+      }),
+    );
+    return () => reads;
+  };
+
+  it("warns that the system-wide file wins", async () => {
+    mockMode("direct", null, "a");
+    mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel("agy", { a: provider("a") });
+
+    expect(
+      await screen.findByText("mode.notice.agyAdminGateway"),
+    ).toBeInTheDocument();
+  });
+
+  it("stays quiet without one", async () => {
+    mockMode("direct", null, "a");
+    const reads = mockAdminGateway(null);
+    renderPanel("agy", { a: provider("a") });
+
+    await waitFor(() => expect(reads()).toBeGreaterThan(0));
+    await screen.findByLabelText("mode.status.directLead a");
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is not checked for other apps", async () => {
+    mockMode("direct", null, "a");
+    const reads = mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel("gemini", { a: provider("a") });
+
+    await screen.findByLabelText("mode.status.directLead a");
+    expect(reads()).toBe(0);
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -952,5 +1021,58 @@ describe("SwitchModePanel — tray needs-route request", () => {
       await screen.findByText("mode.dialog.needsRouteTitle"),
     ).toBeInTheDocument();
     expect(onHandled).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SwitchModePanel — pause the Codex official login", () => {
+  const PAUSED_TITLE = "mode.notice.officialLoginPaused";
+  const TOGGLE = "settings.codexPauseOfficialLogin.title";
+
+  it("keeps a notice up while paused in route mode and resumes from it", async () => {
+    const user = userEvent.setup();
+    setSettings({ codexProxyWithoutOfficialLogin: true });
+    mockMode("route", "route");
+    renderPanel("codex", { route: provider("route") });
+
+    expect(await screen.findByText(PAUSED_TITLE)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "mode.notice.resumeOfficialLogin" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByText(PAUSED_TITLE)).not.toBeInTheDocument(),
+    );
+    expect(getSettings().codexProxyWithoutOfficialLogin).toBe(false);
+  });
+
+  it("shows no notice in direct mode, where the pause has no effect", async () => {
+    setSettings({ codexProxyWithoutOfficialLogin: true });
+    mockMode("direct", "route");
+    renderPanel("codex", { route: provider("route") });
+
+    await screen.findByTestId("card-route");
+    expect(screen.queryByText(PAUSED_TITLE)).not.toBeInTheDocument();
+  });
+
+  it("offers the switch in the route settings for Codex only", async () => {
+    const user = userEvent.setup();
+    mockMode("route", "route");
+    const codex = renderPanel("codex", { route: provider("route") });
+    await user.click(
+      await screen.findByRole("button", { name: "mode.routeSettings" }),
+    );
+    expect(
+      await screen.findByRole("switch", { name: TOGGLE }),
+    ).toBeInTheDocument();
+    codex.unmount();
+
+    renderPanel("claude", { route: provider("route") });
+    await user.click(
+      await screen.findByRole("button", { name: "mode.routeSettings" }),
+    );
+    await screen.findByText("mode.routeSettingsTitle");
+    expect(
+      screen.queryByRole("switch", { name: TOGGLE }),
+    ).not.toBeInTheDocument();
   });
 });

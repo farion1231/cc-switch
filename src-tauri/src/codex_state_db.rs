@@ -21,21 +21,65 @@ pub(crate) const CODEX_STATE_DB_FILENAME: &str = "state_5.sqlite";
 /// Env var that overrides the Codex SQLite state directory.
 const CODEX_SQLITE_HOME_ENV: &str = "CODEX_SQLITE_HOME";
 
-/// Resolve every candidate `state_5.sqlite` path: the config-dir DB plus, when
-/// Codex is configured to keep its SQLite state elsewhere, that DB too.
+/// Resolve every candidate `state_5.sqlite` path: the config-dir DB,
+/// `<config_dir>/sqlite/`, and last the one Codex is configured to keep
+/// elsewhere (if any), so it wins when titles are merged in order.
 ///
 /// `config_dir` is the Codex config dir (`~/.codex`); `config_text` is the raw
 /// `config.toml` contents, used to detect a `sqlite_home` override.
 pub(crate) fn codex_state_db_paths(config_dir: &Path, config_text: &str) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     push_unique_path(&mut paths, config_dir.join(CODEX_STATE_DB_FILENAME));
+    // Codex Desktop 没写 sqlite_home 时也会把状态库放在 `<CODEX_HOME>/sqlite/` 下（#4289），
+    // 只认根目录那份时统一会话历史迁不到真正在用的库，历史列表会变空。不存在的路径各
+    // 调用方自己跳过。显式配置的库放最后：标题按顺序合并，后读到的覆盖前面的。
+    push_unique_path(
+        &mut paths,
+        config_dir.join("sqlite").join(CODEX_STATE_DB_FILENAME),
+    );
     // Codex lets SQLite state move away from CODEX_HOME; config takes precedence.
-    if let Some(sqlite_home) = sqlite_home_from_codex_config(config_text) {
-        push_unique_path(&mut paths, sqlite_home.join(CODEX_STATE_DB_FILENAME));
-    } else if let Some(sqlite_home) = sqlite_home_from_env() {
-        push_unique_path(&mut paths, sqlite_home.join(CODEX_STATE_DB_FILENAME));
+    // 显式配置的库即使和前面的候选重合，也挪到最后。
+    if let Some(sqlite_home) =
+        sqlite_home_from_codex_config(config_text).or_else(sqlite_home_from_env)
+    {
+        let explicit = sqlite_home.join(CODEX_STATE_DB_FILENAME);
+        paths.retain(|path| path != &explicit);
+        paths.push(explicit);
     }
     paths
+}
+
+/// How many threads the state DBs record under `provider_id`.
+///
+/// `None` when no state DB could be read at all (none on disk, all on WSL
+/// paths, or no `threads.model_provider` column), so callers can tell "nothing
+/// to do" apart from "can't tell".
+pub(crate) fn count_threads_with_model_provider(
+    config_dir: &Path,
+    config_text: &str,
+    provider_id: &str,
+) -> Option<usize> {
+    let mut total = None;
+    for path in codex_state_db_paths(config_dir, config_text) {
+        if !path.exists() || !codex_state_db_is_lockable(&path) {
+            continue;
+        }
+        // 普通方式打开（只做 SELECT）：Codex 退出后 WAL 库的 -shm 会被清掉，
+        // 只读连接在这种状态下能不能打开取决于 SQLite 版本，别赌。
+        let Ok(conn) = rusqlite::Connection::open(&path) else {
+            continue;
+        };
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
+        let count: rusqlite::Result<i64> = conn.query_row(
+            "SELECT COUNT(*) FROM threads WHERE model_provider = ?1",
+            [provider_id],
+            |row| row.get(0),
+        );
+        if let Ok(count) = count {
+            *total.get_or_insert(0) += usize::try_from(count).unwrap_or(0);
+        }
+    }
+    total
 }
 
 /// Whether CC Switch can open this state DB with SQLite locking intact.
@@ -111,6 +155,44 @@ mod tests {
 
         let paths = codex_state_db_paths(temp.path(), &config_text);
 
+        assert_eq!(
+            paths,
+            vec![
+                temp.path().join(CODEX_STATE_DB_FILENAME),
+                temp.path().join("sqlite").join(CODEX_STATE_DB_FILENAME),
+                sqlite_home.join(CODEX_STATE_DB_FILENAME),
+            ]
+        );
+    }
+
+    #[test]
+    fn includes_default_sqlite_subdir_without_override() {
+        let temp = tempdir().expect("tempdir");
+        let paths = codex_state_db_paths(temp.path(), "");
+        assert!(paths.contains(&temp.path().join("sqlite").join(CODEX_STATE_DB_FILENAME)));
+        assert_eq!(paths[0], temp.path().join(CODEX_STATE_DB_FILENAME));
+    }
+
+    #[test]
+    fn explicit_sqlite_home_at_config_dir_stays_last() {
+        let temp = tempdir().expect("tempdir");
+        let config_text = format!("sqlite_home = '{}'\n", temp.path().display());
+        let paths = codex_state_db_paths(temp.path(), &config_text);
+        assert_eq!(
+            paths,
+            vec![
+                temp.path().join("sqlite").join(CODEX_STATE_DB_FILENAME),
+                temp.path().join(CODEX_STATE_DB_FILENAME),
+            ]
+        );
+    }
+
+    #[test]
+    fn sqlite_subdir_is_not_listed_twice() {
+        let temp = tempdir().expect("tempdir");
+        let sqlite_home = temp.path().join("sqlite");
+        let config_text = format!("sqlite_home = '{}'\n", sqlite_home.display());
+        let paths = codex_state_db_paths(temp.path(), &config_text);
         assert_eq!(
             paths,
             vec![

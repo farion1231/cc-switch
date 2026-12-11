@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
 import type { ProviderCategory } from "@/types";
+import type { AppId } from "@/lib/api";
 import {
   ProviderPresetSelector,
   filterPresetEntries,
@@ -25,7 +26,14 @@ import {
   sectionPresetRows,
 } from "@/components/providers/forms/presetGroups";
 import { providerPresets } from "@/config/claudeProviderPresets";
+import { PRESET_SORT_WEIGHTS } from "@/config/presetSortOrder";
+import {
+  dshAccountPreset,
+  DSH_ACCOUNT_PRESET_ID,
+} from "@/config/dshProviderPresets";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
+import { codebuddyProviderPresets } from "@/config/codebuddyProviderPresets";
+import { workbuddyOfficialPreset } from "@/config/workbuddyProviderPresets";
 import {
   PRESET_FAMILIES,
   PRESET_PLAN_KEYS,
@@ -35,6 +43,7 @@ import zh from "@/i18n/locales/zh.json";
 import zhTW from "@/i18n/locales/zh-TW.json";
 import en from "@/i18n/locales/en.json";
 import ja from "@/i18n/locales/ja.json";
+import tr from "@/i18n/locales/tr.json";
 
 vi.mock("@/components/ProviderIcon", () => ({
   ProviderIcon: ({ name }: { name: string }) => (
@@ -201,6 +210,38 @@ describe("preset helpers", () => {
     ]);
   });
 
+  it("orders by sort weight within a category, then by name", () => {
+    const withWeighted: PresetEntry[] = [
+      {
+        id: "fastaitoken",
+        preset: preset("FastAIToken", "aggregator", "https://fastaitoken.com"),
+      },
+      {
+        id: "zeta",
+        preset: preset("Zeta", "aggregator", "https://zeta.com"),
+      },
+      ...entries,
+    ];
+    const thirdpartyRows = () =>
+      sectionPresetRows(getVisiblePresetRows(withWeighted, { query: "", t }))
+        .find((section) => section.group === "thirdparty")
+        ?.items.map((item) => item.row.key);
+
+    // FastAIToken 登记了正权重，排在第三方平台最后
+    expect(thirdpartyRows()).toEqual(["gamma", "zeta", "fastaitoken"]);
+    expect(
+      getVisiblePresetEntries(withWeighted, { query: "", t }).at(-1)?.id,
+    ).toBe("fastaitoken");
+
+    // 负权重排在前面
+    PRESET_SORT_WEIGHTS.Zeta = -100;
+    try {
+      expect(thirdpartyRows()).toEqual(["zeta", "gamma", "fastaitoken"]);
+    } finally {
+      delete PRESET_SORT_WEIGHTS.Zeta;
+    }
+  });
+
   it("searches display names, domains and aliases but not TLDs", () => {
     expect(domainBody("api.gamma.com")).toBe("gamma");
     const ids = (query: string) =>
@@ -240,11 +281,16 @@ describe("preset families", () => {
     expect(hits("moonshot")).toEqual([["family:kimi", []]]);
   });
 
-  it("merges Claude's visible presets into 106 rows", () => {
+  it("preserves every visible Claude preset when grouping families", () => {
     const claudeEntries = providerPresets
       .map((item, index) => ({ id: `claude-${index}`, preset: item }))
       .filter((entry) => !entry.preset.hidden);
-    expect(groupPresetRows(claudeEntries)).toHaveLength(106);
+    const groupedIds = groupPresetRows(claudeEntries).flatMap((row) =>
+      row.versions.map((entry) => entry.id),
+    );
+    expect(groupedIds.sort()).toEqual(
+      claudeEntries.map((entry) => entry.id).sort(),
+    );
   });
 
   it("orders plans and regions as the design does where a family says so", () => {
@@ -385,9 +431,11 @@ describe("preset families", () => {
 function TwoSteps({
   onPresetChange,
   presetEntries = entries,
+  appId = "claude",
 }: {
   onPresetChange: (id: string) => void;
   presetEntries?: PresetEntry[];
+  appId?: AppId;
 }) {
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -395,7 +443,7 @@ function TwoSteps({
   // 表单的替身：选预设时程序重填（清空 Key），用户可以手动输入
   const [apiKey, setApiKey] = useState("");
   const state: PresetStepState = {
-    appId: "claude",
+    appId,
     step,
     setStep,
     host,
@@ -479,6 +527,88 @@ describe("ProviderPresetSelector", () => {
       screen.getByRole("button", { name: "providerPreset.change" }),
     );
     expect(await screen.findByTestId("host")).toBeInTheDocument();
+  });
+
+  it("shows the DeepSeek account subtitle for the DSH official preset", async () => {
+    const onPresetChange = vi.fn();
+    render(
+      <TwoSteps
+        appId="dsh"
+        onPresetChange={onPresetChange}
+        presetEntries={[
+          { id: DSH_ACCOUNT_PRESET_ID, preset: dshAccountPreset },
+        ]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    expect(
+      within(host).getByText("providerPreset.loginWith.deepseek"),
+    ).toBeInTheDocument();
+    expect(
+      within(host).queryByText("providerPreset.loginWith.claude"),
+    ).not.toBeInTheDocument();
+    for (const locale of [zh, zhTW, en, ja, tr]) {
+      expect(
+        (locale.providerPreset.loginWith as Record<string, string>).deepseek,
+      ).toContain("DeepSeek");
+    }
+    await userEvent
+      .setup()
+      .click(
+        within(host).getByRole("button", { name: "dsh.account.presetName" }),
+      );
+    expect(onPresetChange).toHaveBeenCalledWith(DSH_ACCOUNT_PRESET_ID);
+  });
+
+  it("shows the WorkBuddy account subtitle for the WorkBuddy official preset", async () => {
+    render(
+      <TwoSteps
+        appId="workbuddy"
+        onPresetChange={vi.fn()}
+        presetEntries={[
+          { id: "workbuddy-official", preset: workbuddyOfficialPreset },
+        ]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    expect(
+      within(host).getByText("providerPreset.loginWith.workbuddy"),
+    ).toBeInTheDocument();
+    expect(
+      within(host).queryByText("providerPreset.loginWith.claude"),
+    ).not.toBeInTheDocument();
+    for (const locale of [zh, zhTW, en, ja, tr]) {
+      expect(
+        (locale.providerPreset.loginWith as Record<string, string>).workbuddy,
+      ).toContain("WorkBuddy");
+    }
+  });
+
+  it("shows the CodeBuddy account subtitle for the CodeBuddy official preset", async () => {
+    const codebuddyOfficialPreset = codebuddyProviderPresets.find(
+      (preset) => preset.category === "official",
+    )!;
+    render(
+      <TwoSteps
+        appId="codebuddy"
+        onPresetChange={vi.fn()}
+        presetEntries={[
+          { id: "codebuddy-official", preset: codebuddyOfficialPreset },
+        ]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    expect(
+      within(host).getByText("providerPreset.loginWith.codebuddy"),
+    ).toBeInTheDocument();
+    expect(
+      within(host).queryByText("providerPreset.loginWith.claude"),
+    ).not.toBeInTheDocument();
+    for (const locale of [zh, zhTW, en, ja, tr]) {
+      expect(
+        (locale.providerPreset.loginWith as Record<string, string>).codebuddy,
+      ).toContain("CodeBuddy");
+    }
   });
 
   it("filters by category and keeps the search text when clicking around", async () => {

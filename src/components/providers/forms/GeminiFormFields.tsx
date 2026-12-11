@@ -81,7 +81,8 @@ export function GeminiFormFields({
   const [isFetchingModels, setIsFetchingModels] = useState(false);
 
   const handleFetchModels = useCallback(() => {
-    // agy 两种模式都只认它自己清单里的显示名，接口的模型 ID 对不上，所以一律问本机 agy。
+    // agy 官方卡的模型是它自己清单里的显示名，接口的模型 ID 对不上，所以问本机 agy。
+    // 第三方卡不走这里：网关只认模型 ID，在 AgyGatewayFields 里直接问接口。
     const agy = appId === "agy";
     const modelBaseUrl = baseUrl.trim();
     if (!agy && (!modelBaseUrl || !apiKey)) {
@@ -94,7 +95,18 @@ export function GeminiFormFields({
     setIsFetchingModels(true);
     (agy
       ? getAgyModels({ apiKey, baseUrl: modelBaseUrl })
-      : fetchModelsForConfig(modelBaseUrl, apiKey, false)
+      : // Gemini CLI 只说 Gemini 原生协议（v1beta + x-goog-api-key），能被它用的
+        // 网关也必然认这一套；按默认的 Bearer + /v1/models 取，官方 401、网关回 0 条（#8546）。
+        fetchModelsForConfig(
+          modelBaseUrl,
+          apiKey,
+          false,
+          undefined,
+          undefined,
+          {
+            apiFormat: "google-generative-ai",
+          },
+        )
     )
       .then((models) => {
         setFetchedModels(models);
@@ -131,10 +143,13 @@ export function GeminiFormFields({
                 })}
               </p>
               <p className="text-sm text-fg-1">
-                {t("provider.form.gemini.oauthHint", {
-                  defaultValue:
-                    "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
-                })}
+                {/* Gemini CLI 已对个人账号停服；agy 的官方登录不受影响，仍用原说明 */}
+                {appId === "gemini"
+                  ? t("provider.form.gemini.oauthHintGeminiCli")
+                  : t("provider.form.gemini.oauthHint", {
+                      defaultValue:
+                        "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
+                    })}
               </p>
             </div>
           </div>

@@ -1,13 +1,20 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import {
   UsageDashboard,
   resetUsageSyncClockForTests,
 } from "@/components/usage/UsageDashboard";
-import type { UsageRangeSelection } from "@/types/usage";
+import { APP_IDS } from "@/config/appSpecs";
+import { writeInstalledAppsCache } from "@/hooks/useAppDisplayOrder";
+import type { AppId } from "@/lib/api/types";
+import type { VisibleApps } from "@/types";
+import { KNOWN_APP_TYPES, type UsageRangeSelection } from "@/types/usage";
+import { setSettings } from "../msw/state";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const useProviderStatsMock = vi.hoisted(() => vi.fn());
 const useModelStatsMock = vi.hoisted(() => vi.fn());
@@ -148,17 +155,38 @@ vi.mock("@/lib/query/proxy", () => ({
 }));
 
 const renderDashboard = (props: ComponentProps<typeof UsageDashboard> = {}) => {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-    },
-  });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <UsageDashboard {...props} />
-    </QueryClientProvider>,
+  const queryClient = createTestQueryClient();
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <UsageDashboard {...props} />
+      </QueryClientProvider>,
+    ),
+    queryClient,
+  };
+};
+
+const openSettings = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(
+    screen.getByRole("button", { name: "usage.settings.title" }),
   );
 };
+
+const pickInterval = async (
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+) => {
+  // jsdom 没有 scrollIntoView，下拉打开时会调
+  Element.prototype.scrollIntoView = vi.fn();
+  await user.click(
+    await screen.findByRole("combobox", { name: "usage.refreshInterval" }),
+  );
+  await user.click(await screen.findByRole("option", { name: label }));
+};
+
+// 页头同步按钮：文字是上次同步的时间（没同步过时是「立即同步」）
+const syncButton = () =>
+  screen.getByRole("button", { name: /^usage\.(syncStatus|sessionSync)\./ });
 
 describe("UsageDashboard", () => {
   beforeEach(() => {
@@ -218,13 +246,13 @@ describe("UsageDashboard", () => {
     const first = renderDashboard();
 
     await user.click(screen.getByRole("button", { name: "pick-all" }));
-    await user.click(screen.getByRole("tab", { name: "usage.tabs.models" }));
+    await user.click(screen.getByRole("tab", { name: /^usage\.tabs\.models/ }));
     first.unmount();
 
     const second = renderDashboard();
     expect(await screen.findByTestId("usage-heatmap")).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "usage.tabs.models" }),
+      screen.getByRole("tab", { name: /^usage\.tabs\.models/ }),
     ).toHaveAttribute("aria-selected", "true");
 
     // 自定义范围不记：下次还是上一个预设
@@ -243,41 +271,45 @@ describe("UsageDashboard", () => {
   });
 
   it("ignores a remembered tab or range it does not recognise", () => {
-    localStorage.setItem("cc-switch.usage.tab", "pricing");
+    // 「设置」页签已经并进用量设置抽屉
+    localStorage.setItem("cc-switch.usage.tab", "settings");
     localStorage.setItem("cc-switch.usage.rangePreset", "custom");
     renderDashboard();
 
     expect(
-      screen.getByRole("tab", { name: "usage.requestLogs" }),
+      screen.getByRole("tab", { name: /^usage\.requestLogs/ }),
     ).toHaveAttribute("aria-selected", "true");
     expect(usageHeroMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ range: { preset: "today" } }),
     );
   });
 
-  it("shows the saved refresh interval in the header menu", () => {
+  it("shows the saved refresh interval in the settings drawer", async () => {
+    const user = userEvent.setup();
     renderDashboard({ refreshIntervalMs: 5000 });
 
+    await openSettings(user);
     expect(
-      screen.getByRole("button", {
-        name: "usage.refreshInterval: usage.refreshMenu.label:5",
-      }),
-    ).toBeInTheDocument();
+      await screen.findByRole("combobox", { name: "usage.refreshInterval" }),
+    ).toHaveTextContent("usage.refreshMenu.label:5");
   });
 
-  it("treats a legacy 'off' interval as the 60 second default", () => {
+  it("treats a legacy 'off' interval as the 60 second default", async () => {
+    const user = userEvent.setup();
     renderDashboard({ refreshIntervalMs: 0 });
 
+    await openSettings(user);
     expect(
-      screen.getByRole("button", {
-        name: "usage.refreshInterval: usage.refreshMenu.label:60",
-      }),
-    ).toBeInTheDocument();
+      await screen.findByRole("combobox", { name: "usage.refreshInterval" }),
+    ).toHaveTextContent("usage.refreshMenu.label:60");
   });
 
   it("defaults to today", () => {
     renderDashboard();
 
+    expect(usageHeroMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ metric: "tokens" }),
+    );
     expect(
       screen.getByRole("button", { name: "usage.presetToday" }),
     ).toBeInTheDocument();
@@ -313,6 +345,30 @@ describe("UsageDashboard", () => {
     ).toBeInTheDocument();
   });
 
+  it("filters to Oh My Pi separately from Pi", async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    // Two products, two filters: the chip must query appType "omp" and must
+    // not be confused with Pi's.
+    await user.click(screen.getByRole("button", { name: "Oh My Pi" }));
+
+    await waitFor(() =>
+      expect(useProviderStatsMock).toHaveBeenLastCalledWith(
+        expect.anything(),
+        { appType: "omp" },
+        expect.anything(),
+      ),
+    );
+    expect(usageHeroMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ appType: "omp" }),
+    );
+    expect(screen.getByRole("button", { name: "Pi" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Oh My Pi", pressed: true }),
+    ).toBeInTheDocument();
+  });
+
   it("starts with the app filter passed in from an app page", () => {
     renderDashboard({ initialAppType: "codex" });
 
@@ -324,22 +380,494 @@ describe("UsageDashboard", () => {
     );
   });
 
+  it("lists only the apps shown on the Apps page, keeping the selected one", async () => {
+    setSettings({
+      visibleApps: {
+        claude: false,
+        "claude-desktop": true,
+        codex: true,
+        gemini: false,
+        grokbuild: false,
+        opencode: false,
+        openclaw: true,
+        hermes: true,
+        pi: false,
+        mcode: false,
+        kimi: false,
+        dsh: false,
+        agy: false,
+        omp: false,
+        copilot: false,
+        workbuddy: false,
+        codebuddy: false,
+        zcode: false,
+        qoder: false,
+      },
+    });
+    renderDashboard({ initialAppType: "gemini" });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Pi" }),
+      ).not.toBeInTheDocument(),
+    );
+    // Claude Desktop 显示时 Claude Code 的用量也列；选中的 Gemini 虽被隐藏也留着
+    expect(
+      screen.getByRole("button", { name: "Claude Code" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Codex/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Gemini/, pressed: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Grok/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  const onlyVisibleApps = (...shown: AppId[]): VisibleApps =>
+    Object.fromEntries(
+      APP_IDS.map((id) => [id, shown.includes(id)]),
+    ) as VisibleApps;
+
+  const appFilterNames = () => {
+    const group = screen.getByRole("group", { name: "usage.appFilter.label" });
+    return within(group)
+      .getAllByRole("button")
+      .slice(1)
+      .map((button) => button.getAttribute("aria-label"));
+  };
+
+  it("orders app filter chips in the default sidebar order before appOrder is customized", async () => {
+    setSettings({
+      visibleApps: onlyVisibleApps(
+        "claude",
+        "codex",
+        "grokbuild",
+        "opencode",
+        "agy",
+        "omp",
+        "workbuddy",
+        "codebuddy",
+      ),
+    });
+    renderDashboard();
+
+    const expectedAll = APP_IDS.filter((id) =>
+      (KNOWN_APP_TYPES as readonly string[]).includes(id),
+    ).map((id) => APP_DISPLAY_NAME[id]);
+    expect(appFilterNames()).toEqual(expectedAll);
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual([
+        "Claude Code",
+        "Codex",
+        "Grok Build",
+        "OpenCode",
+        "Antigravity",
+        "Oh My Pi",
+        "WorkBuddy",
+        "CodeBuddy",
+      ]),
+    );
+  });
+
+  it("follows the app order dragged on the Apps page", async () => {
+    const moved = new Set(["agy", "workbuddy", "codebuddy", "claude"]);
+    setSettings({
+      visibleApps: onlyVisibleApps(
+        "claude",
+        "codex",
+        "grokbuild",
+        "opencode",
+        "agy",
+        "omp",
+        "workbuddy",
+        "codebuddy",
+      ),
+      appOrder: [
+        "future-app",
+        "agy",
+        "workbuddy",
+        "codebuddy",
+        ...APP_IDS.filter((app) => !moved.has(app)),
+        "claude",
+      ],
+    });
+    renderDashboard();
+
+    // Claude Desktop 已隐藏时，Claude Code 跟着自己被拖到的末尾位置走，不被隐藏的 Claude Desktop 钉在前面
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual([
+        "Antigravity",
+        "WorkBuddy",
+        "CodeBuddy",
+        "Codex",
+        "Grok Build",
+        "OpenCode",
+        "Oh My Pi",
+        "Claude Code",
+      ]),
+    );
+  });
+
+  it("places the folded Claude chip at the visible Claude Desktop position when Claude Code is hidden", async () => {
+    setSettings({
+      visibleApps: onlyVisibleApps("claude-desktop", "codex", "agy"),
+      appOrder: [
+        "claude",
+        "codex",
+        "agy",
+        "claude-desktop",
+        ...APP_IDS.filter(
+          (app) => !["claude", "codex", "agy", "claude-desktop"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Codex", "Antigravity", "Claude Code"]),
+    );
+  });
+
+  it("places the folded Claude chip at the earlier visible Claude entry when both are shown", async () => {
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "claude-desktop", "codex", "agy"),
+      appOrder: [
+        "codex",
+        "claude-desktop",
+        "agy",
+        "claude",
+        ...APP_IDS.filter(
+          (app) => !["codex", "claude-desktop", "agy", "claude"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Codex", "Claude Code", "Antigravity"]),
+    );
+  });
+
+  it("keeps a hidden folded Claude selection at its earliest configured Claude position", async () => {
+    setSettings({
+      visibleApps: onlyVisibleApps("codex", "agy"),
+      appOrder: [
+        "codex",
+        "claude-desktop",
+        "agy",
+        "claude",
+        ...APP_IDS.filter(
+          (app) => !["codex", "claude-desktop", "agy", "claude"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard({ initialAppType: "claude" });
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Codex", "Claude Code", "Antigravity"]),
+    );
+    expect(
+      screen.getByRole("button", { name: "Claude Code", pressed: true }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders only the All chip when no usage apps are visible", async () => {
+    setSettings({
+      visibleApps: onlyVisibleApps("openclaw", "hermes"),
+    });
+    renderDashboard();
+
+    await waitFor(() => expect(appFilterNames()).toEqual([]));
+    expect(
+      screen.getByRole("button", {
+        name: "usage.appFilter.all",
+        pressed: true,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("re-measures the sliding indicator when appOrder moves the active chip", async () => {
+    const offsetLeftSpy = vi
+      .spyOn(HTMLElement.prototype, "offsetLeft", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.tagName !== "BUTTON" || !this.parentElement) return 0;
+        const buttons = Array.from(
+          this.parentElement.querySelectorAll("button"),
+        );
+        const index = buttons.indexOf(this as HTMLButtonElement);
+        return index >= 0 ? index * 32 : 0;
+      });
+    try {
+      setSettings({
+        appOrder: ["agy", ...APP_IDS.filter((app) => app !== "agy")],
+      });
+      const { queryClient } = renderDashboard({ initialAppType: "agy" });
+
+      const group = screen.getByRole("group", {
+        name: "usage.appFilter.label",
+      });
+      const thumb = () => group.querySelector("span[aria-hidden='true']");
+      const defaultAgyLeft = (KNOWN_APP_TYPES.indexOf("agy") + 1) * 32;
+      // settings 未回来前 agy 处于默认顺序位置；
+      // settings 回来后 agy 移到紧跟「全部」的第 1 个（1 * 32 = 32px），滑块需同步更新
+      expect(thumb()).toHaveStyle({ left: `${defaultAgyLeft}px` });
+      await waitFor(() => {
+        expect(appFilterNames()[0]).toBe("Antigravity");
+        expect(thumb()).toHaveStyle({ left: "32px" });
+      });
+
+      // 挂载后 appOrder 再次变化（如设置刷新），滑块也要跟着重算到第 2 个（2 * 32 = 64px）
+      setSettings({
+        appOrder: [
+          "codex",
+          "agy",
+          ...APP_IDS.filter((app) => app !== "codex" && app !== "agy"),
+        ],
+      });
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: ["settings"] }),
+      );
+      await waitFor(() => {
+        expect(appFilterNames().slice(0, 2)).toEqual(["Codex", "Antigravity"]);
+        expect(thumb()).toHaveStyle({ left: "64px" });
+      });
+    } finally {
+      offsetLeftSpy.mockRestore();
+    }
+  });
+
+  const installedAppsMap = (...installed: AppId[]): Record<AppId, boolean> =>
+    Object.fromEntries(
+      APP_IDS.map((id) => [id, installed.includes(id)]),
+    ) as Record<AppId, boolean>;
+
+  it("orders installed visible apps before uninstalled ones, preserving appOrder within each group", async () => {
+    writeInstalledAppsCache(installedAppsMap("pi", "codex"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "codex", "agy", "pi"),
+      appOrder: [
+        "agy",
+        "pi",
+        "claude",
+        "codex",
+        ...APP_IDS.filter(
+          (app) => !["agy", "pi", "claude", "codex"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual([
+        "Pi",
+        "Codex",
+        "Antigravity",
+        "Claude Code",
+      ]),
+    );
+  });
+
+  it("places the folded Claude chip in the installed group when only Claude Desktop is visible and installed", async () => {
+    writeInstalledAppsCache(installedAppsMap("claude-desktop"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude-desktop", "codex", "agy"),
+      appOrder: [
+        "codex",
+        "agy",
+        "claude-desktop",
+        "claude",
+        ...APP_IDS.filter(
+          (app) => !["codex", "agy", "claude-desktop", "claude"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    // Claude Code 本身未安装且隐藏，但 Claude Desktop 已安装且显示：
+    // 折叠后的 Claude 芯片应跟侧栏一致排到已安装组（在未安装的 Codex / Antigravity 前面）
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Antigravity"]),
+    );
+  });
+
+  it("places the folded Claude chip at the installed entry when both Claude apps are visible", async () => {
+    writeInstalledAppsCache(installedAppsMap("claude-desktop", "codex"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "claude-desktop", "codex", "agy"),
+      appOrder: [
+        "agy",
+        "claude",
+        "codex",
+        "claude-desktop",
+        ...APP_IDS.filter(
+          (app) => !["agy", "claude", "codex", "claude-desktop"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    // 已安装组内 Codex 在 Claude Desktop 前面；未安装的 Claude Code 和 Antigravity 排在后面
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Codex", "Claude Code", "Antigravity"]),
+    );
+  });
+
+  it("places a hidden folded Claude selection in the installed group when Claude Desktop is installed", async () => {
+    writeInstalledAppsCache(installedAppsMap("claude-desktop"));
+    setSettings({
+      visibleApps: onlyVisibleApps("codex", "agy"),
+      appOrder: [
+        "codex",
+        "agy",
+        "claude-desktop",
+        "claude",
+        ...APP_IDS.filter(
+          (app) => !["codex", "agy", "claude-desktop", "claude"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard({ initialAppType: "claude" });
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Antigravity"]),
+    );
+    expect(
+      screen.getByRole("button", { name: "Claude Code", pressed: true }),
+    ).toBeInTheDocument();
+  });
+
+  it("reactively reorders chips and re-measures the sliding indicator when installed apps cache updates", async () => {
+    const offsetLeftSpy = vi
+      .spyOn(HTMLElement.prototype, "offsetLeft", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.tagName !== "BUTTON" || !this.parentElement) return 0;
+        const buttons = Array.from(
+          this.parentElement.querySelectorAll("button"),
+        );
+        const index = buttons.indexOf(this as HTMLButtonElement);
+        return index >= 0 ? index * 32 : 0;
+      });
+    try {
+      setSettings({
+        visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+        appOrder: [
+          "claude",
+          "codex",
+          "pi",
+          ...APP_IDS.filter((app) => !["claude", "codex", "pi"].includes(app)),
+        ],
+      });
+      renderDashboard({ initialAppType: "pi" });
+
+      const group = screen.getByRole("group", {
+        name: "usage.appFilter.label",
+      });
+      const thumb = () => group.querySelector("span[aria-hidden='true']");
+      await waitFor(() => {
+        expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Pi"]);
+        expect(thumb()).toHaveStyle({ left: "96px" });
+      });
+
+      act(() => {
+        writeInstalledAppsCache(installedAppsMap("pi"));
+      });
+
+      await waitFor(() => {
+        expect(appFilterNames()).toEqual(["Pi", "Claude Code", "Codex"]);
+        expect(thumb()).toHaveStyle({ left: "32px" });
+      });
+    } finally {
+      offsetLeftSpy.mockRestore();
+    }
+  });
+
+  it("applies the cached installed-first order before settings finish loading, then refines with appOrder", async () => {
+    writeInstalledAppsCache(installedAppsMap("pi", "codex"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+      appOrder: [
+        "pi",
+        "codex",
+        "claude",
+        ...APP_IDS.filter((app) => !["pi", "codex", "claude"].includes(app)),
+      ],
+    });
+    renderDashboard();
+
+    // settings 还没回来时，已先按缓存把已安装应用（Codex、Pi）排在默认顺序最前面
+    const expectedCachedBeforeSettings = [
+      "Codex",
+      "Pi",
+      ...APP_IDS.filter(
+        (id) =>
+          (KNOWN_APP_TYPES as readonly string[]).includes(id) &&
+          id !== "codex" &&
+          id !== "pi",
+      ).map((id) => APP_DISPLAY_NAME[id]),
+    ];
+    expect(appFilterNames()).toEqual(expectedCachedBeforeSettings);
+
+    // settings 回来后，在已安装组内切到自定义 appOrder（Pi 在 Codex 前）并过滤隐藏项
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Pi", "Codex", "Claude Code"]),
+    );
+  });
+
+  const scopeTrigger = () =>
+    screen.getByRole("button", {
+      name: /^(usage\.providerFilter\.label|DeepSeek) \/ /,
+    });
+
   it("filters by provider and lists request counts", async () => {
     const user = userEvent.setup();
     renderDashboard();
 
-    await user.click(
-      screen.getByRole("button", { name: "usage.providerFilter.label" }),
-    );
+    await user.click(scopeTrigger());
     const item = await screen.findByRole("menuitem", { name: /DeepSeek/ });
     expect(item).toHaveTextContent("12");
     await user.click(item);
 
     await waitFor(() =>
       expect(usageHeroMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ providerName: "DeepSeek" }),
+        expect.objectContaining({ providerName: "DeepSeek", model: undefined }),
       ),
     );
+    expect(scopeTrigger()).toHaveTextContent(
+      "DeepSeek / usage.modelFilter.label",
+    );
+  });
+
+  it("picks a model from the provider's submenu", async () => {
+    const user = userEvent.setup();
+    useModelStatsMock.mockImplementation(
+      (_range: unknown, filters: { providerName?: string }) => ({
+        data:
+          filters.providerName === "DeepSeek"
+            ? [{ model: "deepseek-chat", requestCount: 7 }]
+            : [],
+      }),
+    );
+    renderDashboard();
+
+    await user.click(scopeTrigger());
+    const provider = await screen.findByRole("menuitem", { name: /DeepSeek/ });
+    provider.focus();
+    await user.keyboard("{ArrowRight}");
+    await user.click(
+      await screen.findByRole("menuitem", { name: /deepseek-chat/ }),
+    );
+
+    await waitFor(() =>
+      expect(usageHeroMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          providerName: "DeepSeek",
+          model: "deepseek-chat",
+        }),
+      ),
+    );
+    expect(scopeTrigger()).toHaveTextContent("DeepSeek / deepseek-chat");
   });
 
   it("persists refresh interval changes", async () => {
@@ -347,25 +875,15 @@ describe("UsageDashboard", () => {
     const onRefreshIntervalChange = vi.fn().mockResolvedValue(true);
     renderDashboard({ onRefreshIntervalChange });
 
-    await user.click(
-      screen.getByRole("button", {
-        name: "usage.refreshInterval: usage.refreshMenu.label:60",
-      }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "usage.refreshMenu.seconds:5",
-      }),
-    );
+    await openSettings(user);
+    await pickInterval(user, "usage.refreshMenu.label:5");
 
     await waitFor(() =>
       expect(onRefreshIntervalChange).toHaveBeenCalledWith(5000),
     );
     expect(
-      screen.getByRole("button", {
-        name: "usage.refreshInterval: usage.refreshMenu.label:5",
-      }),
-    ).toBeInTheDocument();
+      screen.getByRole("combobox", { name: "usage.refreshInterval" }),
+    ).toHaveTextContent("usage.refreshMenu.label:5");
   });
 
   it("rolls back optimistic interval changes when persistence fails", async () => {
@@ -373,26 +891,16 @@ describe("UsageDashboard", () => {
     const onRefreshIntervalChange = vi.fn().mockResolvedValue(false);
     renderDashboard({ onRefreshIntervalChange });
 
-    await user.click(
-      screen.getByRole("button", {
-        name: "usage.refreshInterval: usage.refreshMenu.label:60",
-      }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "usage.refreshMenu.seconds:5",
-      }),
-    );
+    await openSettings(user);
+    await pickInterval(user, "usage.refreshMenu.label:5");
 
     await waitFor(() =>
       expect(onRefreshIntervalChange).toHaveBeenCalledWith(5000),
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("button", {
-          name: "usage.refreshInterval: usage.refreshMenu.label:60",
-        }),
-      ).toBeInTheDocument(),
+        screen.getByRole("combobox", { name: "usage.refreshInterval" }),
+      ).toHaveTextContent("usage.refreshMenu.label:60"),
     );
   });
 
@@ -400,24 +908,19 @@ describe("UsageDashboard", () => {
     const user = userEvent.setup();
     renderDashboard();
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "usage.syncStatus.auto",
-    );
+    // 还没同步过时按钮写「立即同步」
+    expect(syncButton()).toHaveTextContent("usage.sessionSync.syncNow");
     // 打开页面会先自动扫一次，等它结束后再手动同步
     await waitFor(() =>
       expect(usageApiMock.syncSessionUsage).toHaveBeenCalledTimes(1),
     );
-    await user.click(
-      screen.getByRole("button", { name: "usage.sessionSync.syncNow" }),
-    );
+    await user.click(syncButton());
 
     await waitFor(() =>
       expect(usageApiMock.syncSessionUsage).toHaveBeenCalledTimes(2),
     );
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "usage.syncStatus.justNow",
-      ),
+      expect(syncButton()).toHaveTextContent("usage.syncStatus.justNow"),
     );
   });
 
@@ -428,9 +931,7 @@ describe("UsageDashboard", () => {
     renderDashboard();
 
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "usage.syncStatus.minutesAgo:5",
-      ),
+      expect(syncButton()).toHaveTextContent("usage.syncStatus.minutesAgo:5"),
     );
   });
 
@@ -441,26 +942,18 @@ describe("UsageDashboard", () => {
     );
     renderDashboard();
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "usage.syncStatus.minutesAgo:30",
-      ),
+      expect(syncButton()).toHaveTextContent("usage.syncStatus.minutesAgo:30"),
     );
 
-    await user.click(
-      screen.getByRole("button", { name: "usage.sessionSync.syncNow" }),
-    );
+    await user.click(syncButton());
 
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "usage.syncStatus.justNow",
-      ),
+      expect(syncButton()).toHaveTextContent("usage.syncStatus.justNow"),
     );
   });
 
   it("does not scan until settings load, and never once they say scanning is off", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    const client = createTestQueryClient();
     const view = render(
       <QueryClientProvider client={client}>
         <UsageDashboard settingsReady={false} />
@@ -477,14 +970,17 @@ describe("UsageDashboard", () => {
     expect(usageApiMock.syncSessionUsage).not.toHaveBeenCalled();
   });
 
-  it("says when automatic scanning is off and hides the scan interval", () => {
+  it("keeps the sync button about sync time when scanning is off, and hides the scan interval", async () => {
+    const user = userEvent.setup();
     renderDashboard({ sessionAutoSyncEnabled: false });
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "usage.syncStatus.off",
-    );
+    // 自动扫描开没开不写在同步按钮上
+    expect(syncButton()).toHaveTextContent("usage.sessionSync.syncNow");
+    expect(syncButton()).not.toHaveTextContent(/usage\.syncStatus\.off/);
+    await openSettings(user);
+    await screen.findByRole("switch", { name: "usage.sources.scanTitle" });
     expect(
-      screen.queryByRole("button", { name: /usage\.refreshInterval/ }),
+      screen.queryByRole("combobox", { name: "usage.refreshInterval" }),
     ).not.toBeInTheDocument();
     expect(usageApiMock.syncSessionUsage).not.toHaveBeenCalled();
   });
@@ -502,7 +998,7 @@ describe("UsageDashboard", () => {
 
   it("switches tabs and filters logs by status code", async () => {
     const user = userEvent.setup();
-    renderDashboard();
+    renderDashboard({ onUsageDisplayChange: vi.fn() });
 
     await user.click(
       screen.getByRole("button", {
@@ -516,11 +1012,20 @@ describe("UsageDashboard", () => {
       ),
     );
 
-    await user.click(screen.getByRole("tab", { name: "usage.tabs.settings" }));
-    expect(screen.getByTestId("pricing-config-panel")).toBeInTheDocument();
+    // 状态筛选和「显示的列」只在请求日志页签的工具栏里
     expect(
-      screen.getByRole("tab", { name: "usage.tabs.settings" }),
-    ).toHaveAttribute("aria-selected", "true");
+      screen.getByRole("button", { name: "usage.display.logColumns" }),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("tab", { name: /^usage\.tabs\.providers/ }),
+    );
+    expect(screen.getByTestId("provider-stats-table")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^usage\.statusCode/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "usage.tabs.settings" }),
+    ).not.toBeInTheDocument();
   });
 
   it("draws the request log with the columns picked in settings", () => {
@@ -535,19 +1040,15 @@ describe("UsageDashboard", () => {
     expect(columns).not.toContain("statusCode");
   });
 
-  it("puts the amount display above pricing in the settings tab", async () => {
+  it("puts display settings above the pricing entry in the settings drawer", async () => {
     const user = userEvent.setup();
     renderDashboard({
       usageDisplay: { currency: "CNY" },
       onUsageDisplayChange: vi.fn(),
     });
 
-    // 头部不再有单独的显示按钮
-    expect(
-      screen.queryByRole("button", { name: "usage.display.title" }),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "usage.tabs.settings" }));
-    const display = screen.getByRole("heading", {
+    await openSettings(user);
+    const display = await screen.findByRole("heading", {
       name: "usage.display.title",
     });
     const pricing = screen.getByRole("heading", { name: "usage.tabs.pricing" });
@@ -556,14 +1057,28 @@ describe("UsageDashboard", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.getByRole("textbox")).toHaveValue("6.8");
-    expect(screen.getByTestId("pricing-config-panel")).toBeInTheDocument();
+
+    // 定价表是单独的二级页，打开时抽屉先关
+    expect(
+      screen.queryByTestId("pricing-config-panel"),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "usage.settings.managePricing" }),
+    );
+    expect(
+      await screen.findByTestId("pricing-config-panel"),
+    ).toBeInTheDocument();
+    // 不是模态框：新增 / 编辑定价的二级页叠在上面也要能点（模态框会把 body 设成不接指针事件）
+    await waitFor(() =>
+      expect(document.body.style.pointerEvents).not.toBe("none"),
+    );
   });
 
   it("wires the tabs to the tabpanel and supports arrow / Home / End keys", async () => {
     const user = userEvent.setup();
     renderDashboard();
 
-    const logsTab = screen.getByRole("tab", { name: "usage.requestLogs" });
+    const logsTab = screen.getByRole("tab", { name: /^usage\.requestLogs/ });
     expect(logsTab).toHaveAttribute("id", "usage-tab-logs");
     expect(logsTab).toHaveAttribute("aria-controls", "usage-tabpanel");
     expect(screen.getByRole("tabpanel")).toHaveAttribute(
@@ -574,7 +1089,7 @@ describe("UsageDashboard", () => {
     logsTab.focus();
     await user.keyboard("{ArrowRight}");
     const providersTab = screen.getByRole("tab", {
-      name: "usage.tabs.providers",
+      name: /^usage\.tabs\.providers/,
     });
     expect(providersTab).toHaveAttribute("aria-selected", "true");
     expect(providersTab).toHaveFocus();
@@ -585,25 +1100,25 @@ describe("UsageDashboard", () => {
 
     await user.keyboard("{End}");
     expect(
-      screen.getByRole("tab", { name: "usage.tabs.settings" }),
+      screen.getByRole("tab", { name: /^usage\.tabs\.models/ }),
     ).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(logsTab).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowLeft}");
     expect(
-      screen.getByRole("tab", { name: "usage.tabs.settings" }),
+      screen.getByRole("tab", { name: /^usage\.tabs\.models/ }),
     ).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{Home}");
     expect(logsTab).toHaveFocus();
   });
 
-  it("toggles session scanning and links to routing settings from the data sources drawer", async () => {
+  it("toggles session scanning and links to routing settings from the settings drawer", async () => {
     const user = userEvent.setup();
     const onSessionAutoSyncEnabledChange = vi.fn();
     const onOpenRoutingSettings = vi.fn();
     renderDashboard({ onSessionAutoSyncEnabledChange, onOpenRoutingSettings });
 
-    await user.click(screen.getByRole("button", { name: "usage.dataSources" }));
+    await openSettings(user);
     await user.click(
       await screen.findByRole("switch", { name: "usage.sources.scanTitle" }),
     );
@@ -623,7 +1138,7 @@ describe("UsageDashboard", () => {
     expect(screen.queryByTestId("usage-hero")).not.toBeInTheDocument();
   });
 
-  it("still lets the pricing tab be opened from the empty state", async () => {
+  it("still lets pricing be opened from the empty state", async () => {
     usageApiMock.getUsageSummary.mockResolvedValue({ totalRequests: 0 });
     const user = userEvent.setup();
     renderDashboard();
@@ -638,9 +1153,6 @@ describe("UsageDashboard", () => {
     expect(
       await screen.findByTestId("pricing-config-panel"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("tab", { name: "usage.tabs.settings" }),
-    ).toHaveAttribute("aria-selected", "true");
     // 空库里没有可看的概览，不画全是 0 的卡
     expect(screen.queryByTestId("usage-hero")).not.toBeInTheDocument();
   });
