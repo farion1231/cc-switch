@@ -98,6 +98,30 @@
       "title": "Konten & Abonnements",
       "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
       "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
+    },
+    "setup": {
+      "title": "Apps und Funktionen auswählen",
+      "body": "CC Switch liest und schreibt nur die Konfiguration der Apps, die Sie anhaken. Auf diesem Computer gefundene Apps sind bereits angehakt; Funktionen, die Sie nicht brauchen, können Sie ausschalten.",
+      "callout": "Sie können das jederzeit auf der Seite „Apps“ und unter „Optionen → Allgemein“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, werden alle Apps und Funktionen eingeschaltet.",
+      "appsTitle": "Zu verwaltende Apps",
+      "featuresTitle": "Einzuschaltende Funktionen",
+      "detected": "Gefunden",
+      "detecting": "Suche nach installierten Apps…",
+      "noneDetected": "Keine installierten Apps gefunden, daher sind alle angehakt. Behalten Sie nur die, die Sie nutzen.",
+      "showOthers": "Weitere Apps anzeigen ({{count}})",
+      "allFeatures": "Alle auswählen",
+      "providersOnly": "Nur Anbieter wechseln",
+      "apply": "Speichern und weiter",
+      "applying": "Wird importiert…",
+      "failed": "Ersteinrichtung konnte nicht gespeichert werden",
+      "featureDesc": {
+        "mcp": "Importiert die MCP-Server, die Ihre Apps bereits haben, und verwaltet und synchronisiert sie über alle Apps.",
+        "skills": "Installiert und verwaltet Skills und synchronisiert sie in den Skills-Ordner jeder App.",
+        "prompts": "Verwaltet die Prompt-Datei jeder App (etwa CLAUDE.md oder AGENTS.md).",
+        "plugins": "Installiert die offiziellen Plugins jeder App und schaltet sie ein oder aus.",
+        "sessions": "Durchsucht vergangene Sitzungen Ihrer Apps und setzt sie fort.",
+        "usage": "Zählt Token-Verbrauch und Kosten aus den Sitzungsprotokollen."
+      }
     }
   },
   "apiKeyInput": {
@@ -1198,15 +1222,15 @@
     },
     "features": {
       "title": "Funktionen",
-      "help": "Funktionen, die du nicht brauchst, kannst du ausschalten: Der Eintrag verschwindet aus der Seitenleiste, und CC Switch liest und schreibt dafür keine Dateien deiner Apps mehr. Deine Daten bleiben erhalten, und du kannst die Funktion jederzeit wieder einschalten.",
+      "help": "Funktionen, die Sie nicht brauchen, können Sie ausschalten: Der Eintrag verschwindet aus der Seitenleiste, und CC Switch liest und schreibt dafür keine Dateien Ihrer Apps mehr. Ihre Daten bleiben erhalten, und Sie können die Funktion jederzeit wieder einschalten.",
       "turnedOn": "{{name}} eingeschaltet",
       "turnedOff": "{{name}} ausgeschaltet",
       "offDesc": {
-        "mcp": "Bereits in deine Apps geschriebene MCP-Server bleiben unverändert. Nach dem Wiedereinschalten werden sie gemäß deiner Auswahl neu geschrieben.",
-        "skills": "Bereits in deinen Apps installierte Skills bleiben unverändert. Nach dem Wiedereinschalten werden sie neu synchronisiert.",
-        "prompts": "CC Switch liest und schreibt die Prompt-Dateien deiner Apps nicht mehr. Ihr Inhalt bleibt unverändert.",
-        "plugins": "Es wird nur der Eintrag ausgeblendet. In deinen Apps installierte Plugins sind nicht betroffen.",
-        "sessions": "CC Switch liest die Sitzungsaufzeichnungen deiner Apps nicht mehr. Die Sitzungsdateien sind nicht betroffen.",
+        "mcp": "Bereits in Ihre Apps geschriebene MCP-Server bleiben unverändert. Nach dem Wiedereinschalten werden sie gemäß Ihrer Auswahl neu geschrieben.",
+        "skills": "Bereits in Ihren Apps installierte Skills bleiben unverändert. Nach dem Wiedereinschalten werden sie neu synchronisiert.",
+        "prompts": "CC Switch liest und schreibt die Prompt-Dateien Ihrer Apps nicht mehr. Ihr Inhalt bleibt unverändert.",
+        "plugins": "Es wird nur der Eintrag ausgeblendet. In Ihren Apps installierte Plugins sind nicht betroffen.",
+        "sessions": "CC Switch liest die Sitzungsaufzeichnungen Ihrer Apps nicht mehr. Die Sitzungsdateien sind nicht betroffen.",
         "usage": "CC Switch importiert keine Nutzung mehr aus Sitzungsprotokollen. Anfragen über das Routing werden weiterhin erfasst."
       }
     }

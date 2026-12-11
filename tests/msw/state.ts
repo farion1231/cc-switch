@@ -252,6 +252,9 @@ export const deleteCustomIcon = (id: string) => {
   customIconsState = customIconsState.filter((icon) => icon.id !== id);
 };
 
+/** 全新安装、还没在教程里选应用和功能（后端 `scope::initial_setup_pending`） */
+let initialSetupPending = false;
+
 export const resetProviderState = () => {
   pendingDeepLink = null;
   customIconsState = [];
@@ -274,6 +277,7 @@ export const resetProviderState = () => {
     language: "zh",
   };
   appConfigDirOverride = null;
+  initialSetupPending = false;
 };
 
 export const getProviders = (appType: AppId) =>
@@ -342,6 +346,12 @@ export const listProviders = (appType: AppId) =>
   deepClone(providers[appType] ?? {}) as Record<string, Provider>;
 
 export const getSettings = () => deepClone(settingsState) as Settings;
+
+export const getInitialSetupPending = () => initialSetupPending;
+
+export const setInitialSetupPending = (value: boolean) => {
+  initialSetupPending = value;
+};
 
 export const setSettings = (data: Partial<Settings>) => {
   settingsState = { ...settingsState, ...data };

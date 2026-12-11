@@ -11,6 +11,8 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
+  getInitialSetupPending: vi.fn(),
+  completeInitialSetup: vi.fn(),
   settings: undefined as
     | {
         firstRunNoticeConfirmed?: boolean;
@@ -22,7 +24,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api", () => ({
-  settingsApi: { save: mocks.save },
+  settingsApi: {
+    save: mocks.save,
+    getInitialSetupPending: mocks.getInitialSetupPending,
+    completeInitialSetup: mocks.completeInitialSetup,
+  },
 }));
 vi.mock("@/lib/query", () => ({
   useSettingsQuery: () => ({ data: mocks.settings }),
@@ -32,6 +38,7 @@ vi.mock("@tauri-apps/api/app", () => ({
 }));
 
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { APP_IDS } from "@/config/appSpecs";
 import { OnboardingTour, TOUR_STEPS } from "@/components/OnboardingTour";
 import { WindowControlsContext } from "@/components/shell/AppPageHeader";
 import { startOnboardingTour } from "@/lib/onboardingTour";
@@ -48,6 +55,8 @@ describe("FirstRunNoticeDialog", () => {
   beforeEach(() => {
     mocks.settings = { onboardingTourSeen: undefined };
     mocks.save.mockReset().mockResolvedValue(true);
+    mocks.getInitialSetupPending.mockReset().mockResolvedValue(false);
+    mocks.completeInitialSetup.mockReset().mockResolvedValue(true);
   });
 
   it("walks a fresh install through the tour and records it once finished", async () => {
@@ -761,5 +770,122 @@ describe("OnboardingTour", () => {
         value: prevHeight,
       });
     }
+  });
+});
+
+describe("FirstRunNoticeDialog initial setup", () => {
+  beforeEach(() => {
+    mocks.settings = { onboardingTourSeen: undefined };
+    mocks.save.mockReset().mockResolvedValue(true);
+    mocks.getInitialSetupPending.mockReset().mockResolvedValue(true);
+    mocks.completeInitialSetup.mockReset().mockResolvedValue(true);
+    // 本机「检测到」Claude Code 和 Codex（应用页共用的安装状态缓存）
+    localStorage.setItem(
+      "cc-switch-cache:installed-apps",
+      JSON.stringify(
+        Object.fromEntries(
+          APP_IDS.map((app) => [app, app === "claude" || app === "codex"]),
+        ),
+      ),
+    );
+  });
+
+  afterEach(() => {
+    localStorage.removeItem("cc-switch-cache:installed-apps");
+  });
+
+  const goToSetup = async () => {
+    render(withClient(<FirstRunNoticeDialog />));
+    // 后端说在等初始设置之后，欢迎之后才插进这一步
+    await waitFor(() =>
+      expect(mocks.getInitialSetupPending).toHaveBeenCalled(),
+    );
+    await waitFor(() => {
+      next();
+      expect(screen.getByText("tutorial.setup.title")).toBeInTheDocument();
+    });
+  };
+
+  it("pre-checks detected apps and saves the picks before moving on", async () => {
+    await goToSetup();
+
+    const claude = screen.getByRole("checkbox", { name: /^Claude Code/ });
+    const codex = screen.getByRole("checkbox", { name: /^Codex/ });
+    expect(claude).toBeChecked();
+    expect(codex).toBeChecked();
+    // 没检测到的收起来了
+    expect(
+      screen.queryByRole("checkbox", { name: /^Gemini CLI/ }),
+    ).not.toBeInTheDocument();
+    // 选完之前，后面的步骤去不了：进度点到初始设置为止
+    const dots = screen.getAllByRole("button", { name: "tutorial.progress" });
+    expect(dots[1]).toHaveAttribute("aria-current", "step");
+    expect(dots[0]).toBeEnabled();
+    expect(dots[2]).toBeDisabled();
+
+    fireEvent.click(codex);
+    fireEvent.click(screen.getByRole("checkbox", { name: /^MCP/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tutorial.setup.apply" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("tutorial.apps.title")).toBeInTheDocument(),
+    );
+    expect(mocks.completeInitialSetup).toHaveBeenCalledTimes(1);
+    expect(mocks.completeInitialSetup).toHaveBeenCalledWith(
+      ["claude"],
+      ["mcp"],
+    );
+    // 选完这一步就从教程里拿掉了，退回去是欢迎
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.back" }));
+    expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
+  });
+
+  it("keeps the user on the setup step until at least one app is checked", async () => {
+    await goToSetup();
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Claude Code/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Codex/ }));
+    const apply = screen.getByRole("button", { name: "tutorial.setup.apply" });
+    expect(apply).toBeDisabled();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("tutorial.setup.title")).toBeInTheDocument();
+
+    // 展开没检测到的应用，手动勾一个
+    fireEvent.click(
+      screen.getByRole("button", { name: /tutorial\.setup\.showOthers/ }),
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Gemini CLI/ }));
+    expect(apply).toBeEnabled();
+  });
+
+  it("turns everything on when the tour is skipped before choosing", async () => {
+    await goToSetup();
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.skip" }));
+    await waitFor(() =>
+      expect(mocks.completeInitialSetup).toHaveBeenCalledWith(null, []),
+    );
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ onboardingTourSeen: true }),
+      ),
+    );
+  });
+
+  it("stays on the setup step when saving fails", async () => {
+    mocks.completeInitialSetup.mockRejectedValue(new Error("disk full"));
+    await goToSetup();
+    fireEvent.click(
+      screen.getByRole("button", { name: "tutorial.setup.apply" }),
+    );
+    await waitFor(() =>
+      expect(mocks.completeInitialSetup).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "tutorial.setup.apply" }),
+      ).toBeEnabled(),
+    );
+    expect(screen.getByText("tutorial.setup.title")).toBeInTheDocument();
   });
 });

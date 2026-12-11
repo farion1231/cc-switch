@@ -98,6 +98,30 @@
       "title": "授权中心",
       "body": "集中管理 Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek 等订阅账号的登录状态与额度查询。",
       "callout": "可关闭「自动打开浏览器」改为复制链接多账号登录；右上角「全部刷新」会一并更新当前所有账号的额度。"
+    },
+    "setup": {
+      "title": "选择应用和功能",
+      "body": "CC Switch 只读写你勾选的应用的配置。已经勾上本机检测到的应用；用不到的功能也可以先关掉。",
+      "callout": "之后可以在「应用」页和「设置 → 通用」里随时改。在这一步跳过教程会启用全部应用和功能。",
+      "appsTitle": "管理哪些应用",
+      "featuresTitle": "开启哪些功能",
+      "detected": "已检测到",
+      "detecting": "正在检测本机安装的应用…",
+      "noneDetected": "没有检测到已安装的应用，已全部勾上，可以只留下你要用的。",
+      "showOthers": "显示其他应用（{{count}}）",
+      "allFeatures": "全选",
+      "providersOnly": "只切换供应商",
+      "apply": "保存并继续",
+      "applying": "正在导入…",
+      "failed": "保存初始设置失败",
+      "featureDesc": {
+        "mcp": "导入各应用里已有的 MCP 服务器，统一管理并同步到各应用。",
+        "skills": "安装和管理 Skills，同步到各应用的技能目录。",
+        "prompts": "管理各应用的提示词文件（如 CLAUDE.md、AGENTS.md）。",
+        "plugins": "安装、启停各应用的官方插件。",
+        "sessions": "浏览、搜索并恢复各应用的历史会话。",
+        "usage": "从会话日志统计 Token 用量和费用。"
+      }
     }
   },
   "apiKeyInput": {

@@ -18,6 +18,22 @@ export const FEATURE_IDS = [
 
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
+const FEATURE_LABEL_KEY: Record<Exclude<FeatureId, "mcp">, string> = {
+  skills: "nav.skills",
+  prompts: "nav.prompts",
+  plugins: "nav.plugins",
+  sessions: "nav.sessions",
+  usage: "nav.usage",
+};
+
+/** 功能的名字，和侧栏上的叫法一致（MCP 是专名，不翻译）。 */
+export function featureLabel(
+  t: (key: string) => string,
+  feature: FeatureId,
+): string {
+  return feature === "mcp" ? "MCP" : t(FEATURE_LABEL_KEY[feature]);
+}
+
 type FeatureSettings = Pick<Settings, "disabledFeatures">;
 
 /** 这项功能是否开着，和后端 `Feature::enabled` 一致。 */

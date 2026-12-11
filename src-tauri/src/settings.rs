@@ -979,6 +979,9 @@ impl Default for AppSettings {
     }
 }
 
+/// 首启写下的 `(managedApps, disabledFeatures)`，`None`＝不写这个字段。
+pub(crate) type InitialSetupLists = (Option<Vec<String>>, Option<Vec<String>>);
+
 impl AppSettings {
     /// 这个应用归不归 CC Switch 管。没有名单时全部都管。
     pub fn manages(&self, app: &AppType) -> bool {
@@ -1057,6 +1060,50 @@ impl AppSettings {
         Ok(Some(
             next.iter().map(|app| app.as_str().to_string()).collect(),
         ))
+    }
+
+    /// 这台设备还没走过首启：没看过教程（也没关过旧版欢迎框），也没动过应用、功能名单。
+    /// 启动时再加上「供应商表是空的」，就判定为全新安装，等用户在教程里选好再导入
+    /// （[`crate::scope::begin_initial_setup`]）。
+    pub fn awaits_initial_setup(&self) -> bool {
+        self.onboarding_tour_seen != Some(true)
+            && self.first_run_notice_confirmed != Some(true)
+            && self.managed_apps.is_none()
+            && self.disabled_features.is_none()
+    }
+
+    /// 首启选好的应用和关掉的功能，换算成两个名单字段（`managedApps`、`disabledFeatures`）。应用全选＝不写名单（和老用户一样，
+    /// 以后新增的应用默认启用）；一个都没选报错。
+    pub(crate) fn initial_setup_lists(
+        apps: Option<&[AppType]>,
+        disabled: &[crate::scope::Feature],
+    ) -> Result<InitialSetupLists, AppError> {
+        use crate::scope::Feature;
+        let managed = match apps {
+            None => None,
+            Some([]) => {
+                return Err(AppError::localized(
+                    "apps.choose_one",
+                    "至少要选一个应用",
+                    "Choose at least one app",
+                ))
+            }
+            Some(apps) => {
+                // 不看启用：这里在算新的启用名单
+                let picked: Vec<String> = AppType::all()
+                    .filter(|candidate| apps.contains(candidate))
+                    .map(|app| app.as_str().to_string())
+                    .collect();
+                // 不看启用：全选时不写名单，要和全部应用比
+                (picked.len() < AppType::all().count()).then_some(picked)
+            }
+        };
+        let disabled: Vec<String> = Feature::ALL
+            .into_iter()
+            .filter(|feature| disabled.contains(feature))
+            .map(|feature| feature.as_str().to_string())
+            .collect();
+        Ok((managed, (!disabled.is_empty()).then_some(disabled)))
     }
 
     /// 额度百分比按「已用」写（默认按剩余）
@@ -1666,6 +1713,21 @@ pub fn set_app_managed(app: &AppType, managed: bool) -> Result<bool, AppError> {
     save_settings_file(&next)?;
     *guard = next;
     Ok(true)
+}
+
+/// 首启选好之后一次写下应用名单和功能名单（见 [`AppSettings::initial_setup_lists`]）。
+pub fn apply_initial_setup(
+    apps: Option<&[AppType]>,
+    disabled: &[crate::scope::Feature],
+) -> Result<(), AppError> {
+    let (managed_apps, disabled_features) = AppSettings::initial_setup_lists(apps, disabled)?;
+    let mut guard = write_settings();
+    let mut next = guard.clone();
+    next.managed_apps = managed_apps;
+    next.disabled_features = disabled_features;
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(())
 }
 
 /// 这项功能是不是关着。门控点一律经 [`crate::scope::Feature`]，不要直接调这里。
@@ -2487,6 +2549,45 @@ mod tests {
         // 没写过名单就不落盘：老用户的 settings.json 不多出字段
         let saved = serde_json::to_value(&settings).expect("serialize");
         assert!(saved.get("managedApps").is_none());
+    }
+
+    #[test]
+    fn only_untouched_devices_await_initial_setup() {
+        let fresh: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(fresh.awaits_initial_setup());
+        for marked in [
+            r#"{"onboardingTourSeen":true}"#,
+            r#"{"firstRunNoticeConfirmed":true}"#,
+            r#"{"managedApps":["claude"]}"#,
+            r#"{"disabledFeatures":["mcp"]}"#,
+        ] {
+            let settings: AppSettings = serde_json::from_str(marked).expect("settings");
+            assert!(!settings.awaits_initial_setup(), "{marked}");
+        }
+    }
+
+    #[test]
+    fn initial_setup_lists_drop_fields_that_mean_everything() {
+        use crate::scope::Feature;
+        // 不看启用：全选
+        let all: Vec<AppType> = AppType::all().collect();
+        assert_eq!(
+            AppSettings::initial_setup_lists(Some(&all), &[]).expect("all"),
+            (None, None)
+        );
+        assert_eq!(
+            AppSettings::initial_setup_lists(None, &[]).expect("skip"),
+            (None, None)
+        );
+        // 名单按默认顺序，不按传进来的顺序
+        let (managed, disabled) = AppSettings::initial_setup_lists(
+            Some(&[AppType::Codex, AppType::Claude]),
+            &[Feature::Usage, Feature::Mcp],
+        )
+        .expect("subset");
+        assert_eq!(managed, Some(vec!["claude".into(), "codex".into()]));
+        assert_eq!(disabled, Some(vec!["mcp".into(), "usage".into()]));
+        assert!(AppSettings::initial_setup_lists(Some(&[]), &[]).is_err());
     }
 
     #[test]
