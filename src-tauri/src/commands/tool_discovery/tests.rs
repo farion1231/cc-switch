@@ -1,6 +1,68 @@
 use super::*;
 
 #[test]
+fn inaccessible_candidates_are_not_reported_as_absent() {
+    let bad_dir = PathBuf::from("inaccessible\0directory");
+    let probe = scan_cli_version_in("grok", std::slice::from_ref(&bad_dir));
+    assert!(matches!(probe, ShellProbe::Failed(error) if error.contains("Failed to inspect")));
+    let (installs, _, error) = locate_tool_installations_in("grok", vec![bad_dir], Ok(None), None);
+    assert!(installs.is_empty());
+    assert!(error.unwrap().contains("Failed to inspect"));
+
+    // ERROR_UNTRUSTED_MOUNT_POINT must never take the missing-file branch.
+    assert!(!path_is_missing(&std::io::Error::from_raw_os_error(448)));
+}
+
+#[test]
+fn installation_scan_keeps_access_errors_and_readable_candidates() {
+    let root = tempfile::tempdir().unwrap();
+    let executable = root
+        .path()
+        .join(if cfg!(windows) { "grok.exe" } else { "grok" });
+    std::fs::write(&executable, "").unwrap();
+    let (installs, _, error) = locate_tool_installations_in(
+        "grok",
+        vec![
+            PathBuf::from("inaccessible\0directory"),
+            root.path().to_path_buf(),
+        ],
+        Ok(None),
+        None,
+    );
+    assert_eq!(installs.len(), 1);
+    assert_eq!(installs[0].path, executable);
+    assert!(error.unwrap().contains("Failed to inspect"));
+
+    // Selecting a particular copy must not discard a PATH lookup failure.
+    let (selected, _, error) = locate_tool_installations_in(
+        "grok",
+        vec![root.path().to_path_buf()],
+        Err("Failed to resolve junction: os error 448".into()),
+        Some(&executable),
+    );
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].path, executable);
+    assert!(error.unwrap().contains("448"));
+}
+
+#[test]
+fn absent_files_and_same_name_directories_remain_absent() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(!tool_path_is_file(&root.path().join("missing")).unwrap());
+    for candidate in tool_executable_candidates("grok", root.path()) {
+        std::fs::create_dir_all(candidate).unwrap();
+    }
+    assert!(matches!(
+        scan_cli_version_in("grok", &[root.path().to_path_buf()]),
+        ShellProbe::NotFound(_)
+    ));
+    let (installs, _, error) =
+        locate_tool_installations_in("grok", vec![root.path().to_path_buf()], Ok(None), None);
+    assert!(installs.is_empty());
+    assert!(error.is_none());
+}
+
+#[test]
 fn agy_runtime_version_probe_uses_background_process_protections() {
     use std::ffi::OsStr;
     let command = agy_version_probe_command(Path::new("/fixture/agy.exe"));

@@ -130,6 +130,18 @@ export function isToolPresent(
   );
 }
 
+/** Detection errors leave installation status unknown, rather than absent. */
+export function toolDetectionError(
+  info: ToolVersion | undefined,
+  overview: ToolInstallationOverview | undefined,
+): string | null {
+  if (info?.version || info?.installed_but_broken || info?.desktop_installation)
+    return null;
+  if (info?.error) return info.error;
+  if (info?.env_type === "wsl" || overview?.is_wsl) return null;
+  return overview?.error ?? null;
+}
+
 /** 缓存最近一次完整解析到的应用安装状态，供冷启动首屏对齐「应用」页顺序并通知已挂载订阅方。 */
 export function writeInstalledAppsCache(
   installedByApp: Partial<Record<AppId, boolean>>,
@@ -157,46 +169,46 @@ export function writeInstalledAppsCache(
   installedAppsListeners.forEach((listener) => listener());
 }
 
+type CliInstallationContext = {
+  toolVersionByName: ReadonlyMap<string, ToolVersion>;
+  overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+  installReports: Partial<
+    Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+  > | null;
+  pendingToolVersionRequests: ReadonlyMap<string, number>;
+};
+
 export function resolveCliInstalledStatus(
   tool: ToolName,
-  ctx: {
-    toolVersionByName: ReadonlyMap<string, ToolVersion>;
-    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
-    installReports: Partial<
-      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
-    > | null;
-  },
+  ctx: CliInstallationContext,
 ): boolean | null {
   const info = ctx.toolVersionByName.get(tool);
   const overview = ctx.overviews?.[tool];
   const report = ctx.installReports?.[tool];
-  const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
-  if (overview && !overview.is_wsl) {
-    return (
-      Boolean(overview.desktop_installed) ||
-      overview.installs.length > 0 ||
-      isToolPresent(info, report)
-    );
+  const usesWsl =
+    info?.env_type === "wsl" ||
+    overview?.is_wsl ||
+    (report && "is_wsl" in report && report.is_wsl);
+  if (
+    isToolPresent(info, usesWsl ? undefined : report) ||
+    (!usesWsl && (overview?.desktop_installed || overview?.installs.length))
+  ) {
+    return true;
   }
-  if (report && !overview?.is_wsl && !reportIsWsl) {
-    return report.installs.length > 0 || isToolPresent(info, report);
-  }
-  if (!info) {
-    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
-    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
+  // An empty scan during a probe or an access failure must not overwrite
+  // the last known status. Windows paths cannot establish WSL presence.
+  if (
+    ctx.pendingToolVersionRequests.has(tool) ||
+    toolDetectionError(info, overview)
+  ) {
     return null;
   }
-  return isToolPresent(info, report);
+  return info || (!usesWsl && (overview || report)) ? false : null;
 }
 
 function resolveAppInstalledStatus(
   app: AppId,
-  ctx: {
-    toolVersionByName: ReadonlyMap<string, ToolVersion>;
-    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
-    installReports: Partial<
-      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
-    > | null;
+  ctx: CliInstallationContext & {
     qoderTool: ToolName;
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
@@ -265,8 +277,12 @@ export function useAppDisplayOrder(
   options?: { workbuddyStatusEnabled?: boolean },
 ): AppDisplayOrderResult {
   const inTauri = typeof isTauri === "function" && isTauri();
-  const { installReports, overviews, toolVersionsCache } =
-    useToolInstallState();
+  const {
+    installReports,
+    overviews,
+    toolVersionsCache,
+    pendingToolVersionRequests,
+  } = useToolInstallState();
 
   useEffect(() => {
     if (inTauri) {
@@ -403,6 +419,7 @@ export function useAppDisplayOrder(
         toolVersionByName,
         overviews,
         installReports,
+        pendingToolVersionRequests,
         qoderTool,
         desktopInstalled,
         workbuddyInstalled,
@@ -421,6 +438,7 @@ export function useAppDisplayOrder(
     installReports,
     opencodeDesktopInstalled,
     overviews,
+    pendingToolVersionRequests,
     qoderTool,
     toolVersionByName,
     workbuddyInstalled,

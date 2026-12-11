@@ -3895,6 +3895,8 @@
     "installUpdateUnverified": "Güncelleme sonrası {{path}} kurulumu doğrulanamadı.",
     "installVersionUnchanged": "{{path}} hâlâ {{version}} sürümünü bildiriyor.",
     "notRunnable": "Çalıştırılamıyor",
+    "detectionFailed": "Algılama başarısız",
+    "detectionFailedHint": "Kurulum durumu belirlenemedi. Yeniden deneyin veya uygulamayı tamamen kapatıp tekrar açın.",
     "installSourceUnknown": "Kaynak bilinmiyor",
     "desktopInstallation": "Masaüstü uygulaması",
     "detectedInstalled": "Yüklü",

@@ -3968,6 +3968,8 @@
     "installUpdateUnverified": "업데이트 후 {{path}}의 설치를 확인하지 못했습니다.",
     "installVersionUnchanged": "{{path}}에서 계속 {{version}} 버전을 보고합니다.",
     "notRunnable": "실행할 수 없습니다",
+    "detectionFailed": "감지 실패",
+    "detectionFailedHint": "설치 상태를 확인할 수 없습니다. 다시 시도하거나 앱을 완전히 종료한 후 다시 여세요.",
     "installSourceUnknown": "설치 출처 알 수 없음",
     "desktopInstallation": "데스크톱 앱",
     "detectedInstalled": "설치됨",

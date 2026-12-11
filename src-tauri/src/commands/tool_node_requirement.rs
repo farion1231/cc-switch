@@ -303,7 +303,7 @@ fn node_managed_install_package_and_bins(
 /// 升级默认那处时用到的 node 版本：与锚定升级同源，先找安装旁边的 node，再按 PATH 找。
 /// 默认那处不由 node 运行（原生二进制、Homebrew 管、bun、volta）时返回 None。
 fn update_node_version(tool: &str) -> Option<String> {
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool).ok()?;
     let inst = default_install(&installs)?;
     update_node_version_for_install(tool, inst)
 }

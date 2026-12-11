@@ -3968,6 +3968,8 @@
     "installUpdateUnverified": "Не удалось проверить установку {{path}} после обновления.",
     "installVersionUnchanged": "{{path}} по-прежнему сообщает версию {{version}}.",
     "notRunnable": "Не запускается",
+    "detectionFailed": "Ошибка обнаружения",
+    "detectionFailedHint": "Не удалось определить состояние установки. Повторите попытку или полностью закройте приложение и откройте его снова.",
     "installSourceUnknown": "Неизвестный источник",
     "desktopInstallation": "Настольное приложение",
     "detectedInstalled": "Установлено",

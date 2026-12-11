@@ -738,10 +738,8 @@ mod tests {
         let marker = home.path().join("model-command-ran");
         std::fs::write(&cli, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let installs = serde_json::to_value(
-            crate::commands::tool_discovery::list_tool_install_locations("agy"),
-        )
-        .unwrap();
+        let (locations, _) = crate::commands::tool_discovery::list_tool_install_locations("agy");
+        let installs = serde_json::to_value(locations).unwrap();
         assert!(installs
             .as_array()
             .unwrap()

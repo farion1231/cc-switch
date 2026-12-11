@@ -506,15 +506,19 @@ function commitToolVersionResults(
   const installationsToRefresh: string[] = [];
   for (const tool of current) {
     const previous = failures.get(tool.name);
+    const overview = overviews?.[tool.name as ToolName];
     if (tool.version || tool.desktop_installation) {
       // 上一轮失败过、这次恢复了：安装信息可能也变了，顺手重扫。
-      if (previous) installationsToRefresh.push(tool.name);
+      if (previous || overview?.error) {
+        installationsToRefresh.push(tool.name);
+      }
       failures.delete(tool.name);
     } else {
       // 版本消失时重验缓存路径，外部卸载后不能一直用旧路径挡住安装入口。
       if (
         installReports?.[tool.name as ToolName]?.installs.length ||
-        overviews?.[tool.name as ToolName]?.installs.length
+        overview?.installs.length ||
+        overview?.error
       ) {
         installationsToRefresh.push(tool.name);
       }
@@ -541,13 +545,21 @@ function commitToolVersionResults(
 // 安装分布：路径、来源（npm / 原生 / Homebrew…）、有没有多处安装。只在本机定位，不跑命令、
 // 不联网。快速重挂、启动时的后台检查和页面共用在途请求；「检查更新」强制重查。
 function loadInstallReports(options?: { force?: boolean }): Promise<void> {
-  if (!options?.force && installReportsComplete) return Promise.resolve();
   if (!options?.force && inflightInstallations) return inflightInstallations;
+  // Reopening the page should retry incomplete scans without replacing
+  // the detailed reports for tools whose last scan succeeded (#8396).
+  const names =
+    !options?.force && installReportsComplete
+      ? TOOL_NAMES.filter(
+          (tool) => toolManagementState.overviews?.[tool]?.error,
+        )
+      : [...TOOL_NAMES];
+  if (!names.length) return Promise.resolve();
   const requestId = ++toolInstallationRequestSequence;
   let load!: Promise<void>;
   load = (async () => {
     try {
-      const reports = await settingsApi.listToolInstallations([...TOOL_NAMES]);
+      const reports = await settingsApi.listToolInstallations(names);
       commitToolOverviews(reports, requestId);
       commitInstallReports(reports, requestId);
       installReportsComplete = true;
@@ -651,11 +663,18 @@ async function runBackgroundToolCheck(): Promise<void> {
 
 /** 只读模块缓存里的安装分布与版本探测结果（不触发版本命令检查）。 */
 export function useToolInstallState() {
-  const { installReports, overviews, toolVersionsCache } = useSyncExternalStore(
-    subscribeToolManagement,
-    getToolManagementState,
-  );
-  return { installReports, overviews, toolVersionsCache };
+  const {
+    installReports,
+    overviews,
+    toolVersionsCache,
+    pendingToolVersionRequests,
+  } = useSyncExternalStore(subscribeToolManagement, getToolManagementState);
+  return {
+    installReports,
+    overviews,
+    toolVersionsCache,
+    pendingToolVersionRequests,
+  };
 }
 
 /** 仅在本机定位 CLI 安装分布（不跑命令、不联网），供侧栏与应用配置页复用。 */
@@ -2233,6 +2252,7 @@ export function useToolManagement(
     toolVersionByName,
     overviews,
     installReports,
+    pendingToolVersionRequests,
     isLoadingTools,
     loadingTools,
     busyTools,
