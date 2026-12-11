@@ -98,6 +98,7 @@ function renderCard(
     onEdit?: (provider: Provider) => void;
     onConfigureUsage?: (provider: Provider) => void;
     planName?: string;
+    dshPlanName?: string;
   } = {},
 ) {
   const queryClient = createTestQueryClient();
@@ -109,6 +110,12 @@ function renderCard(
         provider.meta?.authBinding?.accountId ?? "default",
       ],
       { success: true, tiers: [], planName: options.planName },
+    );
+  }
+  if (options.dshPlanName) {
+    queryClient.setQueryData(
+      ["dsh_codex_oauth", "quota", provider.meta?.authBinding?.accountId],
+      { success: true, tiers: [], planName: options.dshPlanName },
     );
   }
   if (options.status) {
@@ -217,6 +224,40 @@ describe("ProviderCard Codex Official account identity", () => {
     expect(screen.getByText("· Pro 200")).toBeInTheDocument();
   });
 
+  it.each([true, false])(
+    "keeps DSH's bound plan separate from the shared Codex quota cache (enabled=%s)",
+    (enabled) => {
+      const provider = {
+        ...managedProvider("DSH Codex"),
+        id: "openai-codex",
+        category: "custom" as const,
+        settingsConfig: {},
+      };
+      provider.meta!.usage_script = {
+        enabled,
+        language: "javascript",
+        code: "",
+        templateType: "official_subscription",
+      };
+      renderCard(provider, {
+        appId: "dsh",
+        status: authStatus("me@example.com"),
+        planName: "WRONG_SHARED_PLAN",
+        dshPlanName: "BOUND_DSH_PLAN",
+      });
+
+      expect(screen.queryByText("· WRONG_SHARED_PLAN")).not.toBeInTheDocument();
+      if (enabled) {
+        expect(screen.getByText("· BOUND_DSH_PLAN")).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText("· BOUND_DSH_PLAN")).not.toBeInTheDocument();
+      }
+      expect(
+        screen.queryByRole("button", { name: "duplicate-provider" }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
   it("leaves the plan out when the card does not query quota", () => {
     const provider = managedProvider("OpenAI Official");
     provider.meta = {
@@ -231,8 +272,7 @@ describe("ProviderCard Codex Official account identity", () => {
     expect(screen.queryByText("· Pro 200")).not.toBeInTheDocument();
   });
 
-  it("lets the current provider open account selection after its account is deleted", async () => {
-    const user = userEvent.setup();
+  it("shows unavailable state without offering in-card account selection for official cards", () => {
     const onEdit = vi.fn();
     const provider = managedProvider("OpenAI Official", "deleted-account");
     renderCard(provider, {
@@ -242,9 +282,10 @@ describe("ProviderCard Codex Official account identity", () => {
     });
 
     expect(screen.getByText("绑定的账号不可用")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "选择账号" }));
-    expect(onEdit).toHaveBeenCalledOnce();
-    expect(onEdit).toHaveBeenCalledWith(provider);
+    expect(
+      screen.queryByRole("button", { name: "选择账号" }),
+    ).not.toBeInTheDocument();
+    expect(onEdit).not.toHaveBeenCalled();
   });
 
   it("keeps existing managed OAuth quota enabled and exposes its configuration", async () => {
@@ -351,7 +392,7 @@ describe("ProviderCard Codex Official account identity", () => {
     ).toHaveClass("truncate");
   });
 
-  it("keeps the provider name on the native card and explains its login", () => {
+  it("keeps the provider name on the native card without follow-login copy", () => {
     renderCard({
       id: "codex-official",
       name: "OpenAI Official",
@@ -363,8 +404,8 @@ describe("ProviderCard Codex Official account identity", () => {
       screen.getByRole("heading", { name: "OpenAI Official" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("账号会随 Codex CLI 当前登录变化"),
-    ).toBeInTheDocument();
+      screen.queryByText("账号会随 Codex CLI 当前登录变化"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("codex-oauth-quota")).not.toBeInTheDocument();
   });
 
@@ -400,7 +441,7 @@ describe("ProviderCard Codex Official account identity", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("treats a legacy unbound Official card as follow-login", () => {
+  it("does not show follow-login copy or in-card account selection on legacy unbound Official card", () => {
     const provider: Provider = {
       id: "legacy-unbound",
       name: "Legacy Official",
@@ -411,8 +452,8 @@ describe("ProviderCard Codex Official account identity", () => {
     renderCard(provider, { isCurrent: true });
 
     expect(
-      screen.getByText("账号会随 Codex CLI 当前登录变化"),
-    ).toBeInTheDocument();
+      screen.queryByText("账号会随 Codex CLI 当前登录变化"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "选择账号" }),
     ).not.toBeInTheDocument();

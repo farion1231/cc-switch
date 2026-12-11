@@ -107,7 +107,11 @@ const IMPORT_SOURCE_FILES: Record<
   },
   kimi: { file: "~/.kimi-code/mcp.json" },
   copilot: { file: "~/.copilot/mcp-config.json" },
-  workbuddy: { file: "~/.workbuddy/mcp.json" },
+  // 读设置里选的那个版本：国际版在 ~/.workbuddy-ai
+  workbuddy: {
+    file: "~/.workbuddy/mcp.json",
+    noteKey: "mcpPage.import.workbuddyNote",
+  },
   codebuddy: {
     file: "~/.codebuddy/.mcp.json",
     noteKey: "mcpPage.import.codebuddyNote",

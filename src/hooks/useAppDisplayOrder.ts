@@ -8,6 +8,7 @@ import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { writeLocalCache } from "@/lib/localCache";
 import type { Settings } from "@/types";
 import {
@@ -172,8 +173,12 @@ export interface AppDisplayOrderResult {
  * 已安装应用排在前面、未安装应用排在后面，各自内部保持 `appOrder` 的相对次序。
  */
 export function useAppDisplayOrder(
-  settings?: Pick<Settings, "appOrder" | "qoderEdition" | "language"> | null,
+  settings?: Pick<
+    Settings,
+    "appOrder" | "qoderEdition" | "workbuddyEdition" | "language"
+  > | null,
   language?: string,
+  options?: { workbuddyStatusEnabled?: boolean },
 ): AppDisplayOrderResult {
   const inTauri = typeof isTauri === "function" && isTauri();
   const { installReports, toolVersionsCache } = useToolInstallState();
@@ -198,12 +203,16 @@ export function useAppDisplayOrder(
     enabled: inTauri,
   });
 
+  const wbEdition = workbuddyEdition(settings, language);
+  const workbuddyAllowed = options?.workbuddyStatusEnabled ?? true;
+  const workbuddyStatusEnabled = inTauri && workbuddyAllowed;
+
   const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
     useQuery({
-      queryKey: ["config-status", "workbuddy"],
+      queryKey: ["config-status", "workbuddy", wbEdition],
       queryFn: () => getDesktopAppStatus("workbuddy"),
       staleTime: 30_000,
-      enabled: inTauri,
+      enabled: workbuddyStatusEnabled,
     });
 
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
@@ -248,8 +257,9 @@ export function useAppDisplayOrder(
       : !inTauri || isDesktopStatusPending
         ? null
         : false;
-  const workbuddyInstalled =
-    workbuddyStatus !== undefined
+  const workbuddyInstalled = !workbuddyAllowed
+    ? null
+    : workbuddyStatus !== undefined
       ? Boolean(workbuddyStatus.installed)
       : !inTauri || isWorkbuddyStatusPending
         ? null

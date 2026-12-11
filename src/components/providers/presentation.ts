@@ -6,10 +6,13 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import {
   boundWorkBuddyAccountId,
   isWorkBuddyOfficial,
+  workbuddyAccountIdEdition,
+  workbuddyAppName,
   type WorkBuddyOfficialState,
 } from "@/components/providers/workbuddyOfficial";
 import {
   isOfficialAccount,
+  isManagedOfficialAccountCard,
   providerNeedsRouting,
   supportsFailover,
   supportsOfficialProxyTakeover,
@@ -240,7 +243,9 @@ export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   return buildSwitchSectionsByView(input).map((section) => ({
     ...section,
     items: section.items.map((item) => {
-      const reason = deleteBlockedReason(item.provider.id);
+      const reason = isManagedOfficialAccountCard(input.app, item.provider)
+        ? t("provider.form.officialManaged.deleteHint")
+        : deleteBlockedReason(item.provider.id);
       return reason
         ? {
             ...item,
@@ -873,8 +878,8 @@ function codebuddyOfficialItem(
   }
   let disabledReason: string | undefined;
   if (!accountId) {
-    disabledReason = t("codebuddy.official.unbound", {
-      defaultValue: "还没有选择账号，请编辑卡片选择一个",
+    disabledReason = t("codebuddy.official.unboundManaged", {
+      defaultValue: "未绑定官方账号，请前往授权中心登录",
     });
   } else if (!state || state.status === "loading") {
     disabledReason = t("codebuddy.official.statusLoading", {
@@ -885,8 +890,8 @@ function codebuddyOfficialItem(
       defaultValue: "无法读取 CodeBuddy 账号，请重试。",
     });
   } else if (!account) {
-    disabledReason = t("codebuddy.official.accountDeleted", {
-      defaultValue: "账号已删除，请重新选择",
+    disabledReason = t("codebuddy.official.accountRemoved", {
+      defaultValue: "该账号已从授权中心移除",
     });
     chips.push({
       key: "accountDeleted",
@@ -1112,9 +1117,18 @@ function workbuddyOfficialCard(
   const { t } = input;
   const state = input.workbuddyOfficial;
   const bound = boundWorkBuddyAccountId(p);
+  const boundEdition = bound ? workbuddyAccountIdEdition(bound) : null;
+  const otherEdition = Boolean(
+    boundEdition && state?.edition && boundEdition !== state.edition,
+  );
   const missing =
-    !bound || (state?.accountIds != null && !state.accountIds.has(bound));
-  const current = !missing && bound === state?.currentAccountId;
+    !otherEdition &&
+    (!bound || (state?.accountIds != null && !state.accountIds.has(bound)));
+  const current =
+    !otherEdition &&
+    !missing &&
+    Boolean(bound) &&
+    bound === state?.currentAccountId;
   const chips: CardChip[] = [
     {
       key: "official",
@@ -1122,7 +1136,15 @@ function workbuddyOfficialCard(
       tone: "outline",
     },
   ];
-  if (missing) {
+  if (otherEdition && boundEdition) {
+    chips.push({
+      key: "otherEdition",
+      label: t("workbuddy.official.otherEditionChip", {
+        app: workbuddyAppName(boundEdition),
+      }),
+      tone: "warning",
+    });
+  } else if (missing) {
     chips.push({
       key: "accountMissing",
       label: bound
@@ -1147,6 +1169,13 @@ function workbuddyOfficialCard(
       },
     };
   }
+  const quitFirstReason =
+    state?.edition === "global"
+      ? t("workbuddy.official.quitFirstEdition", {
+          defaultValue: "请先退出 {{app}} 再切换账号",
+          app: workbuddyAppName("global"),
+        })
+      : t("workbuddy.official.quitFirst");
   return {
     added: false,
     presentation: {
@@ -1156,15 +1185,20 @@ function workbuddyOfficialCard(
           key: "add",
           label: t("providerCard.action.add"),
           onClick: () => input.actions.switchAccount?.(p),
-          disabledReason: missing
-            ? bound
-              ? t("workbuddy.official.accountDeleted")
-              : t("workbuddy.official.accountUnset")
-            : state?.running
-              ? t("workbuddy.official.quitFirst")
-              : state?.switching
-                ? t("workbuddy.official.switching")
-                : undefined,
+          disabledReason:
+            otherEdition && boundEdition
+              ? t("workbuddy.official.otherEditionHint", {
+                  app: workbuddyAppName(boundEdition),
+                })
+              : missing
+                ? bound
+                  ? t("workbuddy.official.accountRemoved")
+                  : t("workbuddy.official.unboundManaged")
+                : state?.running
+                  ? quitFirstReason
+                  : state?.switching
+                    ? t("workbuddy.official.switching")
+                    : undefined,
         },
       ],
     },
@@ -1474,6 +1508,14 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
         menuItems: menuItems.length ? menuItems : undefined,
       },
     });
+  }
+
+  for (const item of [...official, ...added, ...available]) {
+    if (isManagedOfficialAccountCard(app, item.provider)) {
+      item.presentation.deleteDisabledReason = t(
+        "provider.form.officialManaged.deleteHint",
+      );
+    }
   }
 
   return [

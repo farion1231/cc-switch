@@ -54,7 +54,6 @@ import {
   Trash2,
 } from "lucide-react";
 import EndpointSpeedTest from "./EndpointSpeedTest";
-import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import {
   ApiKeySection,
@@ -171,19 +170,7 @@ interface CodexFormFieldsProps {
   websiteUrl: string;
   isPartner?: boolean;
   partnerPromotionKey?: string;
-  isCodexOauthPreset?: boolean;
-  selectedCodexAccountId?: string | null;
-  onCodexAccountSelect?: (accountId: string | null) => void;
-  onCodexAuthSelectionConfirmed?: () => void;
-  onCodexAuthSelectionInvalidated?: () => void;
   onManageAuthAccounts?: (target: ManagedAuthProvider) => void;
-  codexOauthSelectionLabel?: string;
-  codexOauthNoneOptionLabel?: string;
-  codexOauthNoneOptionDescription?: string;
-  codexOauthAllowUnboundSelection?: boolean;
-  codexOauthAllowUnboundSelectionWithoutStatus?: boolean;
-  codexOauthNativeLoginOnly?: boolean;
-  codexOauthRequireExplicitSelection?: boolean;
 
   // Base URL
   shouldShowSpeedTest: boolean;
@@ -291,6 +278,18 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
       ? { defaultReasoningLevel: seed.defaultReasoningLevel }
       : {}),
   };
+}
+
+// 行换了模型 ID：上一个模型的图片输入声明（界面上看不到也改不了）不再算数。去掉后由后端
+// 按纯文本注册表判断，认不出的按支持图片处理；从拉取列表选的模型随后还会按查到的资料补。
+// 留着的话，glm-5.3 行改成 glm-5.3-flash 会沿用 ["text"]，Codex 就拦下图片（#7688）。
+function withCatalogRowModel<T extends CodexCatalogModel>(
+  row: T,
+  model: string,
+): T {
+  if (model.trim() === row.model.trim()) return { ...row, model };
+  const { inputModalities: _previousModel, ...rest } = row;
+  return { ...rest, model } as T;
 }
 
 // 有模型列表时第一行就是默认模型（`model`）。旧数据里默认模型可以是列表的任意一行，
@@ -443,19 +442,7 @@ export function CodexFormFields({
   websiteUrl,
   isPartner,
   partnerPromotionKey,
-  isCodexOauthPreset = false,
-  selectedCodexAccountId,
-  onCodexAccountSelect,
-  onCodexAuthSelectionConfirmed,
-  onCodexAuthSelectionInvalidated,
   onManageAuthAccounts,
-  codexOauthSelectionLabel,
-  codexOauthNoneOptionLabel,
-  codexOauthNoneOptionDescription,
-  codexOauthAllowUnboundSelection,
-  codexOauthAllowUnboundSelectionWithoutStatus,
-  codexOauthNativeLoginOnly,
-  codexOauthRequireExplicitSelection,
   shouldShowSpeedTest,
   codexBaseUrl,
   onBaseUrlChange,
@@ -977,7 +964,16 @@ export function CodexFormFields({
         onModelChange?.(patch.model);
       }
       setCatalogRows((current) =>
-        current.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+        current.map((row, i) =>
+          i === index
+            ? {
+                ...(patch.model === undefined
+                  ? row
+                  : withCatalogRowModel(row, patch.model)),
+                ...patch,
+              }
+            : row,
+        ),
       );
     },
     [linkedDefaultIndex, onModelChange],
@@ -993,8 +989,7 @@ export function CodexFormFields({
         rows.map((row) =>
           row.rowId === rowId
             ? {
-                ...row,
-                model: modelId,
+                ...withCatalogRowModel(row, modelId),
                 displayName: row.displayName?.trim()
                   ? row.displayName
                   : modelId,
@@ -1774,31 +1769,6 @@ export function CodexFormFields({
         />
       )}
 
-      {/* Codex OAuth 账号选择 */}
-      {isCodexOauthPreset && (
-        <CodexOAuthSection
-          mode="select"
-          selectedAccountId={selectedCodexAccountId}
-          onAccountSelect={onCodexAccountSelect}
-          onSelectionConfirmed={onCodexAuthSelectionConfirmed}
-          onSelectionInvalidated={onCodexAuthSelectionInvalidated}
-          onManageAccounts={
-            onManageAuthAccounts
-              ? () => onManageAuthAccounts("codex_oauth")
-              : undefined
-          }
-          selectionLabel={codexOauthSelectionLabel}
-          noneOptionLabel={codexOauthNoneOptionLabel}
-          noneOptionDescription={codexOauthNoneOptionDescription}
-          allowUnboundSelection={codexOauthAllowUnboundSelection}
-          allowUnboundSelectionWithoutStatus={
-            codexOauthAllowUnboundSelectionWithoutStatus
-          }
-          nativeLoginOnly={codexOauthNativeLoginOnly}
-          requireExplicitSelection={codexOauthRequireExplicitSelection}
-        />
-      )}
-
       {/* xAI OAuth 认证（Grok 订阅托管账号） */}
       {isXaiOauthPreset && (
         <XaiOAuthSection
@@ -1811,8 +1781,8 @@ export function CodexFormFields({
 
   const apiKeySection = (
     <>
-      {/* Codex API Key 输入框（托管 OAuth 预设无需 Key） */}
-      {!isCopilotPreset && !isCodexOauthPreset && !isXaiOauthPreset && (
+      {/* Codex API Key 输入框（托管 OAuth 预设与官方卡无需 Key） */}
+      {!isCopilotPreset && !isXaiOauthPreset && category !== "official" && (
         <ApiKeySection
           id="codexApiKey"
           label="API Key"

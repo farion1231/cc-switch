@@ -322,6 +322,7 @@
         "model": "Modell",
         "oauthTitle": "OAuth-Authentifizierungsmodus",
         "oauthHint": "Google Official verwendet die persönliche OAuth-Authentifizierung; ein API-Schlüssel ist nicht nötig. Beim ersten Gebrauch öffnet sich automatisch der Browser zur Anmeldung.",
+        "oauthHintGeminiCli": "Seit dem 18. Juni 2026 bietet Google Gemini CLI für private Konten (kostenlos, Google AI Pro, Google AI Ultra) nicht mehr an. Diese Karte funktioniert nur mit der OAuth-Anmeldung für Gemini Code Assist Standard oder Enterprise. Mit einem privaten Konto nutze Antigravity oder wähle eine andere Vorlage und gib einen API-Schlüssel ein.",
         "apiKeyPlaceholder": "Gemini-API-Schlüssel eingeben"
       },
       "managedAccount": {
@@ -342,8 +343,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team Premium",
           "enterprise": "Enterprise"
@@ -355,6 +355,18 @@
         "manage": "xAI-Konten hinzufügen oder verwalten",
         "help": "Wenn Sie zu dieser Karte wechseln, wird die Anmeldung von Grok CLI (~/.grok/auth.json) auf das ausgewählte Konto umgestellt. Das zuvor angemeldete Konto wird zuerst in der Kontoverwaltung gespeichert und kehrt zurück, wenn Sie zur Karte „Grok-CLI-Anmeldung folgen“ wechseln.",
         "xaiAccount": "xAI-Konto"
+      },
+      "officialManaged": {
+        "addDescription": "Offizielle Konten werden zentral im Auth-Center eingerichtet und verwaltet. Hinzugefügte Konten erscheinen automatisch als eigene Karte auf der Anbieterseite.",
+        "manageAccounts": "Konten im Auth-Center verwalten",
+        "accountLabel": "Offizielles Konto",
+        "unboundAccount": "Kein offizielles Konto verknüpft",
+        "openAuthCenter": "Auth-Center öffnen",
+        "editBoundHelp": "Diese Karte ist fest mit diesem offiziellen Konto verknüpft; ein Kontowechsel innerhalb der Karte wird nicht unterstützt. Wechsle direkt zur jeweiligen Kontokarte oder verwalte Konten im Auth-Center.",
+        "editUnboundHelp": "Jedes offizielle Konto wird als eigene Karte angezeigt; ein Kontowechsel innerhalb der Karte wird nicht unterstützt. Bitte melde dich im Auth-Center an oder verwalte dort deine Konten.",
+        "bindOnce": "Mit einem Konto aus dem Auth Center verknüpfen",
+        "bindOnceHelp": "Diese Karte stammt aus der Zeit vor dem Update und ist mit keinem Konto verknüpft. Sie können sie einmalig verknüpfen; nach dem Speichern ist dies nicht mehr änderbar. Konten werden im Auth Center hinzugefügt und gelöscht.",
+        "deleteHint": "Offizielle Konten im Auth Center hinzufügen und löschen"
       }
     },
     "duplicateLiveIdsLoadFailed": "Anbieterkennungen konnten nicht aus der Konfiguration gelesen werden. Bitte beheben Sie die Konfiguration und versuchen Sie es erneut",
@@ -380,7 +392,6 @@
     "officialRouting": "Routing über offizielles Konto",
     "nativeLogin": "Codex-Anmeldung",
     "followCodexLogin": "Codex-Anmeldung folgen",
-    "followCodexLoginDescription": "Das Konto ändert sich mit der aktuellen Codex-CLI-Anmeldung",
     "openAiAccount": "OpenAI-Konto",
     "accountNotSelected": "Kein Konto ausgewählt",
     "chooseAccount": "Konto auswählen",
@@ -1387,7 +1398,19 @@
       "quitFirst": "Beenden Sie WorkBuddy, bevor Sie das Konto wechseln",
       "quitFirstBody": "Beenden Sie WorkBuddy vollständig (einschließlich Menüleiste/Tray) und wechseln Sie dann erneut, sonst schreibt es seine aktuelle Anmeldung zurück.",
       "switched": "Zu „{{name}}“ gewechselt. WorkBuddy verwendet dieses Konto beim nächsten Öffnen.",
-      "switchFailed": "WorkBuddy-Konto konnte nicht gewechselt werden"
+      "switchFailed": "WorkBuddy-Konto konnte nicht gewechselt werden",
+      "emptyBodyEdition": "Klicken Sie auf „Mit anderem Konto anmelden“ und melden Sie sich in {{app}} an; das Konto wird hier automatisch hinzugefügt.",
+      "notInstalledTitle": "Kein {{app}}-Client erkannt",
+      "notInstalledBody": "Für {{app}} ({{dir}}) wurden keine Installations- oder Anmeldedaten gefunden. Installieren Sie die App, melden Sie sich an und klicken Sie dann hier auf „Konto hinzufügen“, oder wechseln Sie auf der Seite „Apps“ die Edition.",
+      "addAnotherRunningEdition": "{{app}} läuft. Beende die App vollständig (inkl. Menüleiste/Infobereich) und klicke dann auf „Mit anderem Konto anmelden“.",
+      "preparedNewLoginEdition": "Aktuelles Konto gespeichert. {{app}} öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
+      "quitFirstEdition": "Beende {{app}} vor dem Kontowechsel",
+      "quitFirstEditionBody": "Beende {{app}} vollständig (inkl. Menüleiste/Infobereich) und wechsle erneut, sonst wird die aktuelle Anmeldung zurückgeschrieben.",
+      "switchedEdition": "Zu „{{name}}“ gewechselt. Beim nächsten Start verwendet {{app}} dieses Konto.",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "Dieses Konto gehört zu {{app}}. Wechseln Sie zuerst auf der Seite „Apps“ zur passenden WorkBuddy-Edition.",
+      "accountRemoved": "Dieses Konto wurde aus dem Auth-Center entfernt",
+      "unboundManaged": "Kein offizielles Konto verknüpft. Bitte im Auth-Center anmelden"
     },
     "quota": {
       "title": "Kontingent",
@@ -1412,7 +1435,11 @@
       "expiryTitle": "Ablauf der Credits",
       "expiryShowAll": "Anzeigen, wann jede Credit-Charge verfällt",
       "inTime": "in {{time}}"
-    }
+    },
+    "edition": "WorkBuddy-Edition",
+    "globalEdition": "International",
+    "chinaEdition": "China",
+    "editionHint": "Verwaltet wird {{app}}. Die Edition wechseln Sie auf der Seite „Apps“."
   },
   "pi": {
     "empty": {
@@ -1879,6 +1906,7 @@
       "outlineAborted": "Unterbrochen",
       "outlineNoReply": "Keine Antwort",
       "chapter": "Kapitel",
+      "outlineChaptersOnly": "Nur Kapitel",
       "viewOptions": "Anzeigeoptionen",
       "noChanges": "Keine Dateiänderungen in dieser Sitzung",
       "rawMatch": "Treffer in der Quelle",
@@ -3884,6 +3912,7 @@
     "haikuModel": "Haiku-Modell",
     "sonnetModel": "Sonnet-Modell",
     "opusModel": "Opus-Modell",
+    "fableModel": "Fable-Modell",
     "multiModel": "Multimodales Modell",
     "notes": "Notizen",
     "import": "Importieren",
@@ -4572,7 +4601,7 @@
     "columnVisible": "Anzeigen",
     "visibleHelp": "Wenn ausgeschaltet, erscheint die App nicht mehr in der Seitenleiste, im Tray-Menü, in den App-Spalten von MCP / Skills oder in den App-Auswahlen bei Prompts und Sitzungen. Sie wird nur ausgeblendet: Ihre Anbieter, MCP-Server und anderen Einstellungen bleiben erhalten, und ihre eigenen Konfigurationsdateien bleiben unberührt.",
     "desktopHelp": "Claude Desktop ist eine Desktop-App und kann hier weder installiert noch aktualisiert werden; CC Switch verbindet sich über deren Konfigurationsdatei damit.",
-    "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier weder installiert noch aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über deren Konfigurationsdatei (~/.workbuddy/models.json) damit.",
+    "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über die Konfigurationsdatei der gewählten Edition (~/.workbuddy/models.json oder ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste, den der Schalter in der Zeile „Antigravity CLI“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Auf diesem System nicht unterstützt",
@@ -4640,7 +4669,7 @@
       "unavailableOption": "{{model}} (nicht mehr aggregiert)",
       "unavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation (der Anbieter wurde entfernt oder veröffentlicht es nicht mehr), daher folgen Sub-Agenten vorerst dem Hauptmodell. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
       "noModels": "Es sind noch keine aggregierten Modelle veröffentlicht. Fügen Sie zuerst Anbieter zur Aggregation hinzu.",
-      "classicOff": "Der Sub-Agent läuft auf einem anderen Anbieter als der Hauptagent, daher verschlüsseln die neuen Sub-Agent-Tools von Codex seine Aufgabe so, dass nur der Anbieter des Hauptagenten sie lesen kann, und der Sub-Agent erhält nichts. Sie müssen unten „Klassische Sub-Agent-Tools in der Aggregation“ aktivieren.",
+      "classicOff": "Wenn der Sub-Agent auf einem anderen Anbieter als der Hauptagent läuft, verschlüsseln die neuen Sub-Agent-Tools von Codex seine Aufgabe so, dass nur der Anbieter des Hauptagenten sie lesen kann, und der Sub-Agent erhält nichts. Sie müssen unten „Klassische Sub-Agent-Tools in der Aggregation“ aktivieren.",
       "autoReviewModel": "Auto-Review-Modell",
       "autoReviewDescription": "Das Modell, mit dem Codex entscheidet, ob eine Aktion fortgesetzt werden darf, wenn die automatische Genehmigung (Approve for me) aktiv ist. Es kann ein aggregiertes Modell eines anderen Anbieters sein. Nach Änderungen Codex neu starten.",
       "autoReviewDefaultOfficial": "Offizielles Auto Review (Standard)",
@@ -4859,7 +4888,8 @@
     "failed": "Kontingent unbekannt",
     "reason": {
       "loginExpired": "Anmeldung abgelaufen",
-      "tokenRefreshPending": "Token-Aktualisierung steht aus"
+      "tokenRefreshPending": "Token-Aktualisierung steht aus",
+      "geminiCliDiscontinued": "Google bietet Gemini CLI für private Konten nicht mehr an. Nutze stattdessen Antigravity oder einen API-Schlüssel"
     },
     "updatedAt": "Aktualisiert {{time}}",
     "clickToRefresh": "Klicken, um erneut abzufragen",
@@ -4887,6 +4917,20 @@
     "windows": {
       "title": "Alle Limits",
       "showAll": "Alle Limits anzeigen"
+    },
+    "pace": {
+      "behind": "{{elapsed}}% der Zeit vergangen ({{diff}}% unter Tempo)",
+      "ahead": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo)",
+      "fast": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo, sehr schnell)",
+      "onPace": "{{elapsed}}% der Zeit vergangen (im Tempo)",
+      "badgeRoomy": "Locker",
+      "badgeNormal": "OK",
+      "badgeAhead": "Schnell",
+      "badgeFast": "Rapide",
+      "targetRoomy": "Locker · {{target}}%",
+      "targetNormal": "OK · {{target}}%",
+      "targetAhead": "Schnell · {{target}}%",
+      "targetFast": "Rapide · {{target}}%"
     }
   },
   "appMatrix": {
@@ -4994,7 +5038,8 @@
       "codebuddyNote": " (die erste vorhandene von .mcp.json, mcp.json, ~/.codebuddy.json)",
       "dshNote": " (in jedes initialisierte Profil geschrieben: web, desktop, headless, acp. Die Datei auf Home-Ebene ~/.dsh/cordis.patch.yml wird weder gelesen noch geschrieben; MCP-Server darin bitte dort verwalten)",
       "ok": "Verstanden",
-      "qoderNote": " (mcpServers auf oberster Ebene in settings.json; China-Edition: ~/.qoder-cn/settings.json)"
+      "qoderNote": " (mcpServers auf oberster Ebene in settings.json; China-Edition: ~/.qoder-cn/settings.json)",
+      "workbuddyNote": " (Internationale Edition: ~/.workbuddy-ai/mcp.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sequenzielles Denken"
@@ -5383,7 +5428,7 @@
       "xaiHelp": "Wird von xAI-Vorlagen in Claude Code, Claude Desktop und Codex sowie von der Bindung an die offizielle Grok-Build-Anmeldung verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "agyHelp": "Die gemeinsame offizielle Anmeldung für Antigravity Desktop und CLI (agy). Es kann nur ein Konto gleichzeitig angemeldet sein. „Wechseln“ schreibt das ausgewählte Konto und räumt den Zustand der Desktop-App auf; nach dem erneuten Öffnen von Antigravity ist es aktiv. „Konto hinzufügen“ ruft über agy einen Anmeldelink zur Autorisierung im Browser ab (ältere agy-Versionen öffnen ein Terminal; ist agy nicht installiert, aber die Desktop-App vorhanden, öffnet sich die Desktop-App zur Anmeldung). Das Kontingent wird über agys eigenes /usage abgefragt, sodass nur das aktuell angemeldete Konto geprüft werden kann; andere Konten zeigen das zuletzt zwischengespeicherte Kontingent.",
       "codebuddyHelp": "Die offizielle Anmeldung für CodeBuddy (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „CodeBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „CodeBuddy-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist CodeBuddy bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. CodeBuddy erneuert seine Tokens selbst.",
-      "workbuddyHelp": "Die offizielle Anmeldung der WorkBuddy-Desktop-App. CC Switch kann sich nicht für Sie bei WorkBuddy anmelden; es kann nur das Konto speichern, mit dem WorkBuddy angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „WorkBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
+      "workbuddyHelp": "Die offizielle Anmeldung der {{app}}-Desktop-App. CC Switch kann sich nicht für Sie bei {{app}} anmelden; es kann nur das Konto speichern, mit dem {{app}} angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
       "claudeHelpWsl": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wird noch nicht unterstützt, solange der Claude-Konfigurationsordner in WSL liegt.",
       "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf."
@@ -5490,14 +5535,14 @@
     },
     "workbuddy": {
       "addedOn": "Hinzugefügt am {{date}}",
-      "expiredNote": "Anmeldung abgelaufen. Klicken Sie auf „Erneut anmelden“ und melden Sie sich dann in WorkBuddy mit diesem Konto an",
+      "expiredNote": "Anmeldung abgelaufen. Klicken Sie auf „Erneut anmelden“ und melden Sie sich dann in {{app}} mit diesem Konto an",
       "reauthPrepared": "WorkBuddy öffnet sich auf seiner Anmeldeseite. Melden Sie sich als {{login}} an; CC Switch ersetzt dann seinen Snapshot durch die neue Anmeldung.",
       "reauthRunningTitle": "WorkBuddy läuft und kann daher nicht auf seine Anmeldeseite geschickt werden",
       "reauthRunningBody": "Beenden Sie WorkBuddy vollständig (auch in der Menüleiste bzw. im Tray) und klicken Sie auf „Erneut anmelden“, oder melden Sie sich in WorkBuddy ab und dort als {{login}} an. CC Switch ersetzt seinen Snapshot automatisch.",
       "reauthOtherAdded": "Sie haben sich mit einem anderen Konto als {{target}} angemeldet. {{login}} wurde als neues Konto hinzugefügt.",
       "reauthOtherUpdated": "Sie haben sich mit einem anderen Konto als {{target}} angemeldet. {{login}} ist bereits in der Liste; seine Kopie wurde aktualisiert.",
-      "statusLoadFailed": "WorkBuddy-Konten konnten nicht geladen werden. Versuchen Sie es erneut.",
-      "empty": "Noch keine WorkBuddy-Konten. Melden Sie sich in WorkBuddy an und fügen Sie dann das Konto hinzu, mit dem es angemeldet ist.",
+      "statusLoadFailed": "{{app}}-Konten konnten nicht geladen werden. Versuchen Sie es erneut.",
+      "empty": "Noch keine {{app}}-Konten. Melden Sie sich in {{app}} an und fügen Sie dann das Konto hinzu, mit dem es angemeldet ist.",
       "plan": {
         "free": "Free",
         "pro": "Pro",
@@ -5507,20 +5552,30 @@
         "_raw": "{{plan}}"
       },
       "importNow": "Hinzufügen",
-      "removeNote": "Löscht nur den Snapshot in CC Switch; WorkBuddy bleibt angemeldet.",
+      "removeNote": "Löscht nur den Snapshot in CC Switch; {{app}} bleibt angemeldet.",
       "localOnly": "Snapshots funktionieren nur auf diesem Computer (die Anmeldung ist an dieses Gerät gebunden) und werden nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
       "runningTitle": "WorkBuddy läuft",
       "runningBody": "Beenden Sie WorkBuddy vollständig (auch in der Menüleiste bzw. im Tray), bevor Sie das Konto wechseln oder sich mit einem anderen anmelden, sonst schreibt es seine aktuelle Anmeldung zurück.",
-      "unrecognizedTitle": "Das aktuelle Konto von WorkBuddy wird nicht erkannt",
+      "unrecognizedTitle": "Das aktuelle Konto von {{app}} wird nicht erkannt",
       "unrecognizedBody": "Das Format der Anmeldedatei hat sich möglicherweise geändert, daher kann es noch nicht hinzugefügt werden. Es wird unverändert zwischengespeichert, bevor Sie über die Anbieterliste zu einem anderen Konto wechseln.",
-      "notImportedTitle": "WorkBuddy ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
+      "notImportedTitle": "{{app}} ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
       "alreadyTitle": "Das aktuelle Konto ist bereits in der Liste (Snapshot aktualisiert)",
-      "alreadyBody": "So fügen Sie ein weiteres Konto hinzu: Beenden Sie WorkBuddy vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (CC Switch lässt WorkBuddy nur auf diesem Computer auf der Anmeldeseite öffnen; das aktuelle Konto wird auf dem Server nicht abgemeldet), melden Sie sich in WorkBuddy mit dem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
-      "signedOutTitle": "WorkBuddy ist nicht angemeldet",
-      "signedOutBody": "Melden Sie sich in WorkBuddy an und klicken Sie danach hier auf „Konto hinzufügen“.",
+      "alreadyBody": "So fügen Sie ein weiteres Konto hinzu: Beenden Sie {{app}} vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (CC Switch lässt {{app}} nur auf diesem Computer auf der Anmeldeseite öffnen; das aktuelle Konto wird auf dem Server nicht abgemeldet), melden Sie sich in {{app}} mit dem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
+      "signedOutTitle": "{{app}} ist nicht angemeldet",
+      "signedOutBody": "Melden Sie sich in {{app}} an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
       "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
-      "openApp": "WorkBuddy öffnen"
+      "openApp": "WorkBuddy öffnen",
+      "reauthPreparedEdition": "{{app}} öffnet auf der Anmeldeseite. Melde dich als {{login}} an; CC Switch ersetzt den Schnappschuss automatisch.",
+      "reauthRunningEditionTitle": "{{app}} läuft und kann nicht zur Anmeldeseite geschickt werden",
+      "reauthRunningEditionBody": "Beende {{app}} vollständig (inkl. Menüleiste/Infobereich) und klicke auf „Erneut anmelden“, oder melde dich direkt in {{app}} ab und als {{login}} wieder an.",
+      "runningEditionTitle": "{{app}} läuft",
+      "runningEditionBody": "Beende {{app}} vollständig (inkl. Menüleiste/Infobereich), bevor du das Konto wechselst oder dich mit einem anderen Konto anmeldest.",
+      "notInstalledTitle": "Kein {{app}}-Client erkannt",
+      "notInstalledBody": "Für {{app}} ({{dir}}) wurden keine Installations- oder Anmeldedaten gefunden. Installieren Sie die App, melden Sie sich an und klicken Sie dann hier auf „Konto hinzufügen“, oder wechseln Sie auf der Seite „Apps“ die Edition.",
+      "preparedNewLoginEdition": "Aktuelles Konto gespeichert. {{app}} öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
+      "openEdition": "{{app}} öffnen",
+      "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“."
     },
     "claude": {
       "pasteSubmitted": "Gesendet. Anmeldung wird abgeschlossen …",
@@ -5670,7 +5725,9 @@
       "addFailed": "Hinzufügen fehlgeschlagen: {{error}}",
       "switched": "CodeBuddy ist jetzt mit {{name}} angemeldet. Ein laufendes CodeBuddy wechselt automatisch, und neue Sitzungen verwenden es ebenfalls.",
       "switchFailed": "Wechseln fehlgeschlagen: {{error}}",
-      "removeHint": "CodeBuddy kann nur mit einem Konto gleichzeitig angemeldet sein. Fügen Sie eine andere offizielle Karte hinzu, um zu wechseln."
+      "removeHint": "CodeBuddy kann nur mit einem Konto gleichzeitig angemeldet sein. Fügen Sie eine andere offizielle Karte hinzu, um zu wechseln.",
+      "accountRemoved": "Dieses Konto wurde aus dem Auth-Center entfernt",
+      "unboundManaged": "Kein offizielles Konto verknüpft. Bitte im Auth-Center anmelden"
     },
     "login": {
       "confirmTitle": "Mit einem anderen CodeBuddy-Konto anmelden",

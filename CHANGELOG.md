@@ -5,6 +5,43 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.52] - 2026-12-10
+
+WorkBuddy AI, the international edition, joins the China edition as one app with an edition picker. Quota bars gain a time-pace marker and provider cards a pace badge, Codex aggregation can hand sub-agents to the official default provider's own models, and deep links can fill Claude's Fable model. Fixes cover deleting an aggregated Antigravity card (which locked up CC Switch until it was killed), WorkBuddy 5.13 account switching, Antigravity Skills on Windows, Claude models that stayed unpriced after a models.dev import, Codex image input after renaming a catalog row, Bedrock behind LiteLLM in aggregation, GitHub Copilot's MAI Code models, OpenCode's Muse models in Codex, Gemini CLI personal accounts, empty Command Code balances, Codex plugin listing timeouts and Ghostty session resume.
+
+**Stats**: 25 commits | 163 files changed | +10317 insertions | -1474 deletions
+
+### Added
+
+- **WorkBuddy AI** (#10154, closes #9649): WorkBuddy AI (`~/.workbuddy-ai`) and WorkBuddy (China, `~/.workbuddy`) are one app with an edition picker on the Apps page, like Qoder. Accounts, quota, models, MCP, Skills and `MEMORY.md` follow the selected edition; sessions and usage are read from both. Without a choice, the only installed edition is picked, otherwise the UI language decides (Chinese uses the China edition). Windows installs outside the default folder are found, and full syncs no longer write cards added in one edition into the other. The WorkBuddy AI paths for 5.13's moved login directory are inferred from the China edition and not tried.
+- **Quota Pace Marker** (#10388, closes #10386): Quota bars in the auth center, the expanded quota bar and the tray panel draw a line where even usage would be by now, and the provider card's quota column and the per-tier dialog show a badge (roomy / normal / ahead / fast, green / green / orange / red; within 2 points counts as on pace). Elapsed time is measured to when the quota was read, so an old reading does not drift. Grok's inferred windows are not marked.
+- **Official Models as Codex Aggregation Sub-agents** (#8776, closes #8774; 58c12c046): With OpenAI Official as the default provider, Stack settings also offer its published models (not hidden ones or ones that disable sub-agents), so a third-party main model can hand work to an official one. The `[agents]` entries are withdrawn when a third-party provider becomes the default and restored on switching back. The cross-provider sub-agent warning is worded as a condition in all locales.
+- **Fable Model in Deep Links** (f463a59e5, refs #10413): Claude and Claude Desktop links accept an optional `fableModel`. It fills the Fable route of a Claude Desktop mapping card, joins a direct card's model list when it is a Claude-safe id, and is written to `ANTHROPIC_DEFAULT_FABLE_MODEL`. The confirm dialog, the link generator, the manual and the site integration guide include it; existing links import unchanged.
+
+### Changed
+
+- **Claude Plan Names** (#10435, closes #10434): Accounts on the 20x tier show as Ultra and the 5x tier (or a bare `max`) as Max, following Anthropic's 2026-10-30 rename.
+- **Gemini CLI for Personal Accounts** (71c8e1440): Google stopped serving Gemini CLI to personal accounts (free, Google AI Pro, Google AI Ultra) on 2026-06-18. Their quota lookup no longer says the sign-in expired; the card and the tray explain the shutdown and point to Antigravity or an API key. The Google Official preset's OAuth hint for Gemini CLI says it only works for Gemini Code Assist Standard or Enterprise. Other 403s still count as an expired login.
+- **Desktop Apps That Aren't Installed** (c45520626, refs #10369): Claude Desktop, ZCode and WorkBuddy say "Not detected" when neither the app nor its config file is found, instead of "Not connected".
+- **AICodeMirror Presets** (dd5fbbd9d): Use the root host (`https://api.aicodemirror.ai`, `/v1` for Codex, Grok Build and OpenCode) with `https://api.claudecode.net.cn` as a backup endpoint.
+- **Tests** (42429ffb1, 83e241cc5, 4dc4bdc63): Three timing-dependent tests no longer fail intermittently.
+
+### Fixed
+
+- **Deleting an Aggregated Antigravity Card** (aa7a42f5a, refs #10426): Deleting a card in the aggregation list took the switch lock twice and hung, which then blocked every later delete and Quit from the tray until the process was killed.
+- **WorkBuddy 5.13 Account Switching** (6b857c090, refs #10428): WorkBuddy 5.13 moved its login files to `~/.workbuddy/auth`. Switching writes there when the new directory is in use and to the old one otherwise, so 5.12 and earlier keep working.
+- **Antigravity Skills on Windows** (#10422): Antigravity skips directory junctions, so skills synced without symlink permission were never loaded. On Windows, skills for Antigravity are always copied, existing junctions are replaced with copies on startup, and Python bytecode caches no longer make a copied skill look edited.
+- **Claude Pricing Rows with Dotted Versions** (997108791, refs #10433): models.dev aggregator rows such as `claude-mythos-5.2` also price logs that use `claude-mythos-5-2`, only after every exact and prefix match fails, so no already priced model changes. Claude Mythos 5.2 is seeded at $8 / $40 per million tokens ($0.20 cache read, $10 cache write).
+- **Codex Image Input after Renaming a Model** (688d208d8, refs #7688): Changing a catalog row's model ID drops the previous model's hidden `inputModalities`, so turning a text-only preset row into a vision model no longer tells Codex it cannot take images. Rows saved before keep the flag until re-added.
+- **Bedrock behind LiteLLM in Codex Aggregation** (bba407d69, refs #10421): The "invalid encrypted reasoning" rejection is recognized, so foreign reasoning items are stripped and the request retried once.
+- **GitHub Copilot MAI Code Models** (c98a9a690, refs #10419): Claude and Claude Desktop requests for `mai-*` models that list `/responses` use the Responses bridge; Copilot rejects them on Chat Completions.
+- **OpenCode Muse Models in Codex** (#10432, closes #10431): Zen returns Muse namespace tool calls flattened (`mcp__x.y`), which Codex rejected. OpenCode `muse-*` models now get namespace flattening and restore without the xAI rewrites; DeepSeek models on the same route are unchanged.
+- **Empty Command Code Balance** (0c1f4d334, refs #10414): An account with no subscription and all credit buckets at 0 shows as used up instead of 100% left.
+- **Codex Plugin Listing Timeout** (03948786d, refs #10412): A cold remote catalog fetch takes about two minutes, past the 90-second limit, so Codex never cached it and every retry timed out again. Codex plugin listing gets 300 seconds.
+- **Ghostty Session Resume on macOS** (#5572, closes #5557): The resume command is sent through `--input=raw:` again, because Ghostty's `login` wrapper split `-e` arguments wrongly.
+- **Usage App Filter Order** (#10439, closes #10438): The app chips follow the same order as the sidebar.
+- **Deep Link Generator Labels** (#10443, closes #10442): The Base64 inputs have accessible names.
+
 ## [4.0.51] - 2026-12-08
 
 Mostly a fix release. Codex command session snapshots no longer break the upstream prompt cache in format conversion, official quota protection stays engaged once a threshold is reached, and Antigravity works with Google's own Gemini API keys and keeps its aggregation models when the default provider's list fails. Codex models can choose their tool mode, Claude Desktop providers gain User-Agent and request overrides, usage tables sort by column, and Settings → App config has a quick-jump bar. Other fixes cover WSL plugin commands, app names cut off in narrow windows, the minimum window height on scaled Windows screens, tray icons on Linux Mint 22, shell aliases in provider terminals, and Antigravity usage from before October 10.
