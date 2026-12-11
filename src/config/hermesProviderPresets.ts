@@ -962,6 +962,30 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
+    name: "Wylon",
+    websiteUrl: "https://wylon.cn",
+    apiKeyUrl: "https://dashboard.wylon.cn/account/api-keys",
+    settingsConfig: {
+      name: "wylon",
+      base_url: "https://api.wylon.cn/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        {
+          id: "deepseek-ai/DeepSeek-V4.1-Flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1048576,
+          supports_vision: true,
+        },
+      ],
+    },
+    category: "cn_official",
+    icon: "wylon",
+    suggestedDefaults: {
+      model: { default: "deepseek-ai/DeepSeek-V4.1-Flash", provider: "wylon" },
+    },
+  },
+  {
     name: "PPIO",
     websiteUrl: "https://ppio.com",
     apiKeyUrl: "https://ppio.com/activity/ccswitch",

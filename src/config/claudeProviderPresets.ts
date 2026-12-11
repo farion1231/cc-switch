@@ -732,6 +732,26 @@ export const providerPresets: ProviderPreset[] = [
     icon: "teamorouter",
   },
   {
+    name: "Wylon",
+    websiteUrl: "https://wylon.cn",
+    apiKeyUrl: "https://dashboard.wylon.cn/account/api-keys",
+    // https://wylon.cn/zh/api/messages — the SDK appends /v1/messages.
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.wylon.cn",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash[1m]",
+      },
+    },
+    category: "cn_official",
+    endpointCandidates: ["https://api.wylon.cn"],
+    modelsUrl: "https://api.wylon.cn/v1/models",
+    icon: "wylon",
+  },
+  {
     name: "PPIO",
     websiteUrl: "https://ppio.com",
     apiKeyUrl: "https://ppio.com/activity/ccswitch",
