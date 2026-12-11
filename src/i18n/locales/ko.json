@@ -4157,6 +4157,15 @@
         "unverifiedHint": "CC Switch는 데스크톱 앱이나 편집기 확장 프로그램이 실행 중인지 확인할 수 없습니다. 실행 중이 아니라면 이 알림을 닫아도 됩니다.",
         "daemon": "CLI: codex를 다시 여는 것만으로는 부족합니다. 백그라운드 데몬을 다시 시작해야 합니다.",
         "others": "데스크톱 앱은 완전히 종료한 후 다시 여세요(macOS에서는 ⌘Q를 누르세요. 창만 닫아서는 앱이 완전히 종료되지 않습니다). 편집기 확장 프로그램을 사용하는 경우에는 편집기 창을 닫았다가 다시 여세요.",
+        "restartDesktops": "Codex 데스크톱 다시 시작",
+        "confirmAllTitle": "영향을 받는 모든 Codex 데스크톱을 다시 시작할까요?",
+        "confirmAllMessage": "감지된 대상 데스크톱을 모두 다시 시작합니다. 진행 중인 작업이 중단될 수 있습니다.",
+        "restartDesktop": "Codex 데스크톱 다시 시작",
+        "restartDesktopBeta": "Codex 데스크톱(베타) 다시 시작",
+        "confirmDesktopMessage": "선택한 데스크톱 앱을 종료한 뒤 다시 엽니다. 실행 중인 작업이 중단될 수 있습니다.",
+        "desktopRestarted": "Codex 데스크톱을 다시 시작했습니다.",
+        "desktopNotRunning": "선택한 Codex 데스크톱 인스턴스가 이미 종료되었습니다.",
+        "desktopFailed": "Codex 데스크톱을 다시 시작하지 못했습니다: {{error}}",
         "restart": "Codex 데몬 다시 시작",
         "confirmTitle": "Codex 데몬을 다시 시작하시겠습니까?",
         "confirmMessage": "모든 터미널의 codex 세션이 이 데몬을 공유하므로 실행 중인 작업이 중단됩니다. 이후 codex를 다시 열어 현재 계정과 모델 목록을 불러오세요.",
@@ -5770,6 +5779,13 @@
       "editDisabled": "DeepSeek Harness가 이 계정으로 사용할 수 있는 모델을 자동으로 제공하므로 편집할 필요가 없습니다.",
       "managedHint": "이 계정은 인증 센터에서 관리합니다. 로그아웃하면 이 카드가 사라집니다."
     }
+  },
+  "desktopRestart": {
+    "title": "{{app}}을(를) 다시 시작할까요?",
+    "confirm": "데스크톱 앱이 종료된 후 다시 열립니다. 진행 중인 작업이 중단될 수 있습니다.",
+    "notRunning": "실행 중인 {{app}} 데스크톱 앱이 감지되지 않았습니다.",
+    "done": "{{app}}이(가) 다시 시작되었습니다.",
+    "failed": "{{app}}을(를) 다시 시작할 수 없습니다."
   },
   "autoUpdate": {
     "toggle": "업데이트 자동 다운로드",

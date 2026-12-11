@@ -4070,6 +4070,15 @@
         "unverifiedHint": "CC Switch, masaüstü uygulamasının veya düzenleyici uzantılarının çalışıp çalışmadığını anlayamıyor. Açık değillerse bu bildirimi kapatın.",
         "daemon": "CLI: kodeksi yeniden açmak yeterli değil; arka plan arka plan programının yeniden başlatılması gerekiyor.",
         "others": "Masaüstü uygulaması: tamamen çıkın ve yeniden açın (macOS'de ⌘Q; pencereyi kapatmak yeterli değildir). Editör uzantıları: editör penceresini yeniden açın.",
+        "restartDesktops": "Codex masaüstünü yeniden başlat",
+        "confirmAllTitle": "Etkilenen tüm Codex masaüstü örnekleri yeniden başlatılsın mı?",
+        "confirmAllMessage": "Algılanan ve etkilenen tüm masaüstü örnekleri yeniden başlatılacak. Çalışan görevler kesintiye uğrayabilir.",
+        "restartDesktop": "Codex masaüstünü yeniden başlat",
+        "restartDesktopBeta": "Codex masaüstünü yeniden başlat (Beta)",
+        "confirmDesktopMessage": "Seçilen masaüstü uygulaması kapatılıp yeniden açılır. Çalışan görevler kesintiye uğrayabilir.",
+        "desktopRestarted": "Codex masaüstü yeniden başlatıldı.",
+        "desktopNotRunning": "Seçilen Codex masaüstü örneği zaten kapandı.",
+        "desktopFailed": "Codex masaüstü yeniden başlatılamadı: {{error}}",
         "restart": "Codex arka plan programını yeniden başlatın",
         "confirmTitle": "Codex arka plan programı yeniden başlatılsın mı?",
         "confirmMessage": "Terminallerinizdeki her kodeks oturumu bu arka plan programını paylaşır, dolayısıyla yürütülen görevler kesintiye uğrayacaktır. Mevcut hesabı ve model listesini yüklemek için kodeksi daha sonra yeniden açın.",
@@ -5770,6 +5779,13 @@
     "globalEdition": "Global",
     "chinaEdition": "Çin",
     "editionHint": "{{app}} yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin."
+  },
+  "desktopRestart": {
+    "title": "{{app}} yeniden başlatılsın mı?",
+    "confirm": "Masaüstü uygulaması kapanıp yeniden açılacak. Çalışan görevler kesintiye uğrayabilir.",
+    "notRunning": "Çalışan bir {{app}} masaüstü uygulaması algılanmadı.",
+    "done": "{{app}} yeniden başlatıldı.",
+    "failed": "{{app}} yeniden başlatılamadı."
   },
   "autoUpdate": {
     "toggle": "Güncellemeleri otomatik indir",

@@ -31,6 +31,7 @@ import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import { desktopRestartAction } from "@/utils/desktopRestartAction";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -230,8 +231,10 @@ export function SwitchModePanel({
     try {
       const result = await proxyApi.setProxyRoute(app, provider.id);
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
+      const restart = desktopRestartAction(app, t, result);
       toast.success(routeSwitchNotification(result, app, provider.name, t), {
         closeButton: true,
+        ...(restart ? { action: restart } : {}),
       });
     } catch (error) {
       toast.error(
@@ -519,6 +522,7 @@ export function SwitchModePanel({
       <CodexStaleClientsNotice
         key="stale"
         staleClients={stack.staleClients}
+        desktopTargets={stack.codexDesktopRestartTargets}
         onDismiss={() => setStaleDismissed(staleRevision)}
       />,
     );

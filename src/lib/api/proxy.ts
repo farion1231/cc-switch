@@ -9,6 +9,7 @@ import type {
   ProxyStack,
   ProxyStackNotice,
   CodexDaemonRestartOutcome,
+  DesktopRestartOutcome,
   AppModeView,
   StartupAttachFailure,
 } from "@/types/proxy";
@@ -117,6 +118,16 @@ export const proxyApi = {
   // 不再提示
   async acknowledgeCodexStaleClients(): Promise<void> {
     return invoke("acknowledge_codex_stale_clients");
+  },
+
+  async restartCodexDesktop(clientId: string): Promise<DesktopRestartOutcome> {
+    return invoke("restart_codex_desktop", { clientId });
+  },
+
+  async restartProviderDesktop(
+    appType: "claude-desktop" | "agy",
+  ): Promise<DesktopRestartOutcome> {
+    return invoke("restart_provider_desktop", { appType });
   },
 
   // ========== v3+ 全局/应用级配置 API ==========

@@ -4157,6 +4157,15 @@
         "unverifiedHint": "CC Switch 看不到桌面版和編輯器擴充功能是否在執行；沒開著的話直接關掉這則提示即可。",
         "daemon": "命令列：重開 codex 不夠，要重新啟動背景的守護行程。",
         "others": "桌面版：要完全結束再重開（macOS 上按 ⌘Q，只關視窗不行）；編輯器擴充功能要重開編輯器視窗。",
+        "restartDesktops": "重新啟動 Codex 桌面端",
+        "confirmAllTitle": "重新啟動所有受影響的 Codex 桌面端？",
+        "confirmAllMessage": "將重新啟動偵測到的受影響桌面端，執行中的任務可能會中斷。",
+        "restartDesktop": "重新啟動 Codex 桌面端",
+        "restartDesktopBeta": "重新啟動 Codex 桌面端（Beta）",
+        "confirmDesktopMessage": "將結束並重開所選的桌面端，執行中的工作可能會中斷。",
+        "desktopRestarted": "Codex 桌面端已重新啟動。",
+        "desktopNotRunning": "所選的 Codex 桌面端已結束。",
+        "desktopFailed": "無法重新啟動 Codex 桌面端：{{error}}",
         "restart": "重新啟動 Codex 守護行程",
         "confirmTitle": "重新啟動 Codex 守護行程？",
         "confirmMessage": "所有終端機裡的 codex 共用這個守護行程，正在執行的任務會被中斷。重新啟動後重開 codex，以載入最新的帳號和模型清單。",
@@ -5770,6 +5779,13 @@
       "managedHint": "帳號在授權中心管理：登出後這張卡會自動消失。"
     },
     "deleteSessionHint": "請在 DeepSeek Harness 中刪除此工作階段，以保持原生歷史記錄一致。"
+  },
+  "desktopRestart": {
+    "title": "重新啟動 {{app}}？",
+    "confirm": "桌面應用程式會結束並重新開啟，執行中的任務可能會中斷。",
+    "notRunning": "未偵測到正在執行的 {{app}} 桌面端。",
+    "done": "{{app}} 已重新啟動。",
+    "failed": "無法重新啟動 {{app}}。"
   },
   "autoUpdate": {
     "toggle": "自動下載更新",

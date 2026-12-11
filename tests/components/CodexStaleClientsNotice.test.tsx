@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import { CodexStaleClientsNotice } from "@/components/providers/CodexStaleClientsNotice";
-import type { CodexStaleClients } from "@/types/proxy";
+import type { CodexDesktopClient, CodexStaleClients } from "@/types/proxy";
 import { server } from "../msw/server";
 
 vi.mock("sonner", () => ({
@@ -18,19 +18,32 @@ vi.mock("sonner", () => ({
 
 const TAURI_ENDPOINT = "http://tauri.local";
 const RESTART = `${TAURI_ENDPOINT}/restart_codex_app_server_daemon`;
-const ACKNOWLEDGE = `${TAURI_ENDPOINT}/acknowledge_codex_stale_clients`;
+const RESTART_DESKTOP = `${TAURI_ENDPOINT}/restart_codex_desktop`;
 
-function renderNotice(staleClients: CodexStaleClients) {
+function renderNotice(
+  staleClients: CodexStaleClients,
+  desktops?: CodexDesktopClient[],
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-  render(
+  const notice = (
+    clients: CodexStaleClients,
+    desktopTargets?: CodexDesktopClient[],
+  ) => (
     <QueryClientProvider client={queryClient}>
-      <CodexStaleClientsNotice staleClients={staleClients} />
-    </QueryClientProvider>,
+      <CodexStaleClientsNotice
+        staleClients={clients}
+        desktopTargets={desktopTargets}
+      />
+    </QueryClientProvider>
   );
-  return { invalidate };
+  const { rerender } = render(notice(staleClients, desktops));
+  return {
+    invalidate,
+    refresh: (clients: CodexStaleClients) => rerender(notice(clients)),
+  };
 }
 
 function clickRestartAndConfirm() {
@@ -57,56 +70,101 @@ describe("CodexStaleClientsNotice", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("says Codex may be stale when its processes cannot be seen and records the dismissal", async () => {
-    let acknowledged = 0;
+  it("shows one action for the detected desktops and restores the daemon action after refresh", async () => {
+    const calls: string[] = [];
     server.use(
-      http.post(ACKNOWLEDGE, () => {
-        acknowledged += 1;
-        return HttpResponse.json(null);
+      http.post(RESTART, () => {
+        calls.push("daemon");
+        return HttpResponse.json("restarted");
+      }),
+      http.post(RESTART_DESKTOP, async ({ request }) => {
+        const { clientId } = (await request.json()) as { clientId: string };
+        calls.push(clientId);
+        return clientId === "10:100"
+          ? HttpResponse.json("desktop busy", { status: 500 })
+          : HttpResponse.json("restarted");
       }),
     );
-    const { invalidate } = renderNotice({
-      daemon: false,
-      others: true,
-      auth: true,
-      unverified: true,
+    const { invalidate, refresh } = renderNotice(
+      { daemon: true, others: true },
+      [
+        { id: "10:100", edition: "stable" },
+        { id: "20:200", edition: "beta" },
+      ],
+    );
+    const restart = screen.getByRole("button", {
+      name: "proxy.stackMode.codexStale.restartDesktops",
     });
-    expect(
-      screen.getByText("proxy.stackMode.codexStale.unverifiedTitle"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("proxy.stackMode.codexStale.authTitle"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText("proxy.stackMode.codexStale.unverifiedHint"),
-    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", {
         name: "proxy.stackMode.codexStale.restart",
       }),
     ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
-    await waitFor(() => expect(acknowledged).toBe(1));
+    expect(screen.getAllByRole("button")).toEqual([restart]);
+    expect(
+      screen.getByText("proxy.stackMode.codexStale.others"),
+    ).toBeInTheDocument();
+    fireEvent.click(restart);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("proxy.stackMode.codexStale.confirmAllMessage"),
+    ).toBeInTheDocument();
+    expect(calls).toEqual([]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.confirm",
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "proxy.stackMode.codexStale.desktopRestarted",
+        expect.anything(),
+      ),
+    );
+    expect(calls).toEqual(["10:100", "20:200"]);
+    expect(toast.error).toHaveBeenCalledWith(
+      "proxy.stackMode.codexStale.desktopFailed",
+    );
+    expect(invalidate).toHaveBeenCalledTimes(1);
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["providers", "codex"],
     });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    refresh({ daemon: true, others: false });
+    expect(
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.restart",
+      }),
+    ).toBeInTheDocument();
+    expect(calls).not.toContain("daemon");
   });
 
-  it("does not record a dismissal for a notice backed by the process table", () => {
-    let acknowledged = 0;
-    server.use(
-      http.post(ACKNOWLEDGE, () => {
-        acknowledged += 1;
-        return HttpResponse.json(null);
-      }),
-    );
+  it("only exposes dismissal when the parent provides it", () => {
     renderNotice({ daemon: false, others: true });
-    // 没有 onDismiss 也不是「可能」：不给关闭按钮，也不记确认。
     expect(
       screen.queryByRole("button", { name: "common.close" }),
     ).not.toBeInTheDocument();
-    expect(acknowledged).toBe(0);
+  });
+
+  it("keeps the original unverified warning and acknowledges it when dismissed", async () => {
+    const acknowledge = vi.fn();
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/acknowledge_codex_stale_clients`, () => {
+        acknowledge();
+        return HttpResponse.json(null);
+      }),
+    );
+    renderNotice({ daemon: false, others: true, unverified: true });
+    expect(
+      screen.getByText("proxy.stackMode.codexStale.unverifiedTitle"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /codexStale\.restart/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(1));
   });
 
   it("restarts the daemon only after the user confirms", async () => {
@@ -188,14 +246,14 @@ describe("CodexStaleClientsNotice", () => {
     );
   });
 
-  it("only explains how to reopen the desktop app", () => {
+  it("gives other clients manual instructions without a restart action", () => {
     renderNotice({ daemon: false, others: true });
     expect(
       screen.getByText("proxy.stackMode.codexStale.others"),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", {
-        name: "proxy.stackMode.codexStale.restart",
+        name: /proxy\.stackMode\.codexStale\.restart/,
       }),
     ).not.toBeInTheDocument();
   });
