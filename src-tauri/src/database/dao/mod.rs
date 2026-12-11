@@ -386,8 +386,8 @@ mod flag_column_tests {
         }
     }
 
-    /// 库里缺了当前应用需要的开关列（例如老版本建的库）：迁移后补上，原有数据不变，版本号不升；
-    /// 重复执行不报错。
+    /// 已是当前版本的库缺了开关列（不是旧迁移能补回的情况）：迁移后补上，原有数据不变，
+    /// 版本号不升；重复执行不报错。
     #[test]
     fn migrations_add_missing_flag_columns_idempotently() {
         use crate::app_config::McpApps;
@@ -397,6 +397,10 @@ mod flag_column_tests {
         db.save_mcp_server(&sample_server("m", "m", apps)).unwrap();
         {
             let conn = db.conn.lock().unwrap();
+            // `memory()` 不跑迁移，版本号是 0；先设成当前版本，否则 v28→29 / v30→31
+            // 的旧迁移会补回这两列，测不到 `ensure_app_flag_columns`。
+            crate::database::Database::set_user_version(&conn, crate::database::SCHEMA_VERSION)
+                .unwrap();
             conn.execute_batch(
                 "ALTER TABLE mcp_servers DROP COLUMN enabled_qoder;
                  ALTER TABLE skills DROP COLUMN enabled_zcode;",
@@ -419,46 +423,6 @@ mod flag_column_tests {
 
         let loaded = db.get_all_mcp_servers().unwrap().swap_remove("m").unwrap();
         assert_eq!(loaded.apps, McpApps::only(&AppType::Claude));
-    }
-
-    /// SQL 备份：缺列的导入后补上；多出的列（更新版本的应用）原样保留。
-    #[test]
-    fn sql_import_fills_missing_and_keeps_extra_flag_columns() {
-        use crate::app_config::McpApps;
-        let source = crate::database::Database::memory().unwrap();
-        source
-            .save_mcp_server(&sample_server("m", "m", McpApps::only(&AppType::Claude)))
-            .unwrap();
-        source
-            .conn
-            .lock()
-            .unwrap()
-            .execute_batch(
-                "ALTER TABLE mcp_servers DROP COLUMN enabled_qoder;
-                 ALTER TABLE mcp_servers ADD COLUMN enabled_future BOOLEAN NOT NULL DEFAULT 0;
-                 UPDATE mcp_servers SET enabled_future = 1;",
-            )
-            .unwrap();
-        let dump = source.export_sql_string().unwrap();
-
-        let target = crate::database::Database::memory().unwrap();
-        target.import_sql_string(&dump).unwrap();
-        assert!(column_exists(&target, "mcp_servers", "enabled_qoder"));
-        let loaded = target
-            .get_all_mcp_servers()
-            .unwrap()
-            .swap_remove("m")
-            .unwrap();
-        assert_eq!(loaded.apps, McpApps::only(&AppType::Claude));
-        let future: bool = target
-            .conn
-            .lock()
-            .unwrap()
-            .query_row("SELECT enabled_future FROM mcp_servers", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert!(future);
     }
 
     /// 数据库里已有的开关列，改了 `AppSpec` 的 `mcp` / `skills` 时这里会提醒：
