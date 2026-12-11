@@ -2963,6 +2963,29 @@ fn codex_official_model_entry(
     entry
 }
 
+/// `copilot/<official slug>` 去掉一层命名空间后会命中官方 GPT 行。提示词和工具照搬，
+/// 但官方的 `multi_agent_version: "v2"` 会让 Codex 带上自己的 `collaboration.followup_task`。
+/// Copilot 保留了这个函数名，schema 不一致就在进模型前 400。这种行改写成经典子 agent（`v1`），
+/// 保存重生成时也不会写回 `v2`。`openai/` 和 `gpt-6-sol-high` 这种前缀别名仍用官方值。
+fn pin_copilot_namespaced_gpt_to_classic_subagents(model: &str, entry: &mut Value) {
+    let Some((namespace, _)) = model.split_once('/') else {
+        return;
+    };
+    if !namespace.eq_ignore_ascii_case("copilot") {
+        return;
+    }
+    let Some(obj) = entry.as_object_mut() else {
+        return;
+    };
+    if obj.get("multi_agent_version").and_then(Value::as_str) != Some("v2") {
+        return;
+    }
+    obj.insert(
+        "multi_agent_version".to_string(),
+        json!(CODEX_CLASSIC_SUBAGENTS),
+    );
+}
+
 /// 官方镜像在没有用户覆盖时的样子（反向解析拿它比对）。
 fn codex_official_mirror_baseline(official: &Value, model: &str) -> Value {
     codex_official_model_entry(
@@ -3079,6 +3102,7 @@ fn codex_catalog_from_specs_for_row(
                             spec,
                         );
                     }
+                    pin_copilot_namespaced_gpt_to_classic_subagents(&spec.model, &mut entry);
                     entry
                 }
                 None => {

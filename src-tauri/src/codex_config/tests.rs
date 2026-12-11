@@ -2839,6 +2839,56 @@ fn aliases_keep_their_own_name() {
 }
 
 #[test]
+fn copilot_namespaced_gpt_rows_keep_the_official_prompt_but_not_v2() {
+    let mut rows = official_gpt_rows();
+    for row in &mut rows {
+        row["multi_agent_version"] = json!("v2");
+    }
+    with_official_models(rows, || {
+        for profile in [
+            CodexCatalogToolProfile::NativeResponses,
+            CodexCatalogToolProfile::ProxyChat,
+        ] {
+            let models = catalog_for(
+                json!([
+                    { "model": "copilot/gpt-6-sol" },
+                    { "model": "Copilot/gpt-6-sol" },
+                    { "model": "openai/gpt-6-sol" },
+                    { "model": "gpt-6-sol" },
+                    { "model": "gpt-6-sol-high" },
+                    { "model": "my_relay-1/gpt-6-sol" }
+                ]),
+                "",
+                profile,
+            );
+            for index in [0, 1] {
+                assert_eq!(
+                    models[index]["multi_agent_version"], "v1",
+                    "{profile:?} {index}"
+                );
+                assert_eq!(
+                    models[index]["model_messages"]["instructions_template"],
+                    "GPT-6 Sol prompt"
+                );
+            }
+            for index in [2, 3, 4, 5] {
+                assert_eq!(
+                    models[index]["multi_agent_version"], "v2",
+                    "{profile:?} {index}"
+                );
+            }
+            let restored =
+                build_simplified_catalog_from_texts("", &json!({"models": models}).to_string())
+                    .unwrap();
+            assert_eq!(restored["models"][0]["model"], "copilot/gpt-6-sol");
+            assert!(restored["models"][0].get("multiAgentVersion").is_none());
+            let regenerated = catalog_for(restored["models"].clone(), "", profile);
+            assert_eq!(regenerated[0]["multi_agent_version"], "v1");
+        }
+    });
+}
+
+#[test]
 fn proxy_chat_gpt_rows_mirror_but_never_send_original_image_detail() {
     let models = with_official_models(official_gpt_rows(), || {
         catalog_for(
