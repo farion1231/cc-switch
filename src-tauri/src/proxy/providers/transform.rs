@@ -140,10 +140,36 @@ fn supports_max_reasoning_effort(model: &str) -> bool {
     }
 }
 
+/// Detect models whose OpenAI reasoning effort accepts an explicit `none` tier.
+///
+/// Keep this independent of `max` support: Astra and GPT-6.1 Sol require reasoning.
+fn supports_none_reasoning_effort(model: &str) -> bool {
+    matches!(
+        model.to_ascii_lowercase().as_str(),
+        "gpt-5.1"
+            | "gpt-5.2"
+            | "gpt-5.3-codex"
+            | "gpt-5.4"
+            | "gpt-5.4-mini"
+            | "gpt-5.5"
+            | "gpt-5.6-sol"
+            | "gpt-5.6-terra"
+            | "gpt-5.6-luna"
+            | "gpt-6-sol"
+            | "gpt-6-luna"
+    )
+}
+
 /// Resolve the appropriate OpenAI `reasoning_effort` from an Anthropic request body.
 ///
 /// Priority:
-/// 1. Explicit `output_config.effort` — preserves the user's intent directly.
+/// 1. Explicit `thinking.type = disabled` on a model that accepts `none`
+///    return `none`. This takes precedence over
+///    `output_config.effort` (Workflow subagents send both fields) and is what
+///    Claude Code's Auto-mode classifier needs to avoid spending its small
+///    output budget on reasoning. Older models do not accept `none`, so they
+///    keep the low/omitted behavior described below.
+/// 2. Explicit `output_config.effort` — preserves the user's intent directly.
 ///    `low`/`medium`/`high`/`xhigh` map 1:1 (`xhigh` is what Claude Code's
 ///    `/effort xhigh` sends); `max` stays `max` for models that support a
 ///    distinct max tier, otherwise it falls back to `xhigh`. Unknown values are ignored.
@@ -156,7 +182,7 @@ fn supports_max_reasoning_effort(model: &str) -> bool {
 ///    made explicit before the transform by
 ///    [`make_default_adaptive_thinking_explicit`], since the mapped model name no
 ///    longer carries that default.
-/// 2. Fallback: `thinking.type` + `budget_tokens`:
+/// 3. Fallback: `thinking.type` + `budget_tokens`:
 ///    - `adaptive` → `xhigh` (adaptive = maximum reasoning effort)
 ///    - `enabled` with budget → `low` (<4 000) / `medium` (4 000–15 999) / `high` (≥16 000)
 ///    - `enabled` without budget → `high` (conservative default)
@@ -165,16 +191,39 @@ fn supports_max_reasoning_effort(model: &str) -> bool {
 /// The result is finally clamped to the tiers the target model accepts
 /// (see [`clamp_reasoning_effort_for_model`]).
 pub fn resolve_reasoning_effort(body: &Value) -> Option<&'static str> {
+    resolve_reasoning_effort_with_none(body, true)
+}
+
+/// Resolve reasoning effort for the ChatGPT Codex OAuth Responses endpoint.
+/// That endpoint does not consistently accept `none`, even for models that
+/// support it through the standard OpenAI API.
+pub(crate) fn resolve_reasoning_effort_for_codex_oauth(body: &Value) -> Option<&'static str> {
+    resolve_reasoning_effort_with_none(body, false)
+}
+
+fn resolve_reasoning_effort_with_none(body: &Value, allow_none: bool) -> Option<&'static str> {
     let model = body
         .get("model")
         .and_then(|m| m.as_str())
         .unwrap_or_default();
-    resolve_requested_reasoning_effort(body, model)
+    resolve_requested_reasoning_effort(body, model, allow_none)
         .map(|effort| clamp_reasoning_effort_for_model(model, effort))
 }
 
-fn resolve_requested_reasoning_effort(body: &Value, model: &str) -> Option<&'static str> {
-    // --- Priority 1: explicit output_config.effort ---
+fn resolve_requested_reasoning_effort(
+    body: &Value,
+    model: &str,
+    allow_none: bool,
+) -> Option<&'static str> {
+    // --- Priority 1: explicitly disabled thinking on a `none`-capable model ---
+    if allow_none
+        && body.pointer("/thinking/type").and_then(|t| t.as_str()) == Some("disabled")
+        && supports_none_reasoning_effort(model)
+    {
+        return Some("none");
+    }
+
+    // --- Priority 2: explicit output_config.effort ---
     if let Some(effort) = body
         .pointer("/output_config/effort")
         .and_then(|v| v.as_str())
@@ -199,7 +248,7 @@ fn resolve_requested_reasoning_effort(body: &Value, model: &str) -> Option<&'sta
         };
     }
 
-    // --- Priority 2: thinking.type + budget_tokens fallback ---
+    // --- Priority 3: thinking.type + budget_tokens fallback ---
     effort_from_thinking(body)
 }
 
@@ -2445,14 +2494,85 @@ mod tests {
     }
 
     #[test]
-    fn test_output_config_with_thinking_disabled_clamps_to_low() {
+    fn test_output_config_with_thinking_disabled_maps_to_none_for_none_capable_models() {
         // Workflow subagents send `thinking: disabled` alongside an effort.
+        // `none` wins so the classifier does not spend its budget on reasoning.
         let body = json!({
             "model": "gpt-6-sol",
             "thinking": {"type": "disabled"},
             "output_config": {"effort": "max"}
         });
+        assert_eq!(resolve_reasoning_effort(&body), Some("none"));
+    }
+
+    #[test]
+    fn test_output_config_with_thinking_disabled_clamps_to_low_for_older_models() {
+        // GPT-5 does not accept `none`, so preserve the previous floor.
+        let body = json!({
+            "model": "gpt-5",
+            "thinking": {"type": "disabled"},
+            "output_config": {"effort": "max"}
+        });
         assert_eq!(resolve_reasoning_effort(&body), Some("low"));
+    }
+
+    #[test]
+    fn test_disabled_thinking_maps_to_none_for_explicitly_supported_models() {
+        for model in [
+            "gpt-5.1",
+            "gpt-5.2",
+            "gpt-5.3-codex",
+            "gpt-5.4",
+            "gpt-5.4-mini",
+            "gpt-5.5",
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "gpt-6-sol",
+            "gpt-6-luna",
+        ] {
+            let body = json!({"model": model, "thinking": {"type": "disabled"}});
+            assert_eq!(resolve_reasoning_effort(&body), Some("none"), "{model}");
+        }
+    }
+
+    #[test]
+    fn test_disabled_thinking_keeps_none_off_for_unsupported_models() {
+        for model in [
+            "gpt-5",
+            "gpt-5-mini",
+            "gpt-5.3-codex-spark",
+            "gpt-6-astra",
+            "gpt-6.1-sol",
+            "gpt-7-sol",
+            "o3",
+        ] {
+            let body = json!({"model": model, "thinking": {"type": "disabled"}});
+            assert_eq!(resolve_reasoning_effort(&body), None, "{model}");
+        }
+    }
+
+    #[test]
+    fn test_chat_completions_disabled_thinking_maps_none_for_supported_models() {
+        for model in ["gpt-5.1", "gpt-5.4", "gpt-5.5", "gpt-5.6-sol"] {
+            let input = json!({
+                "model": model,
+                "thinking": {"type": "disabled"},
+                "messages": [{"role": "user", "content": "Hello"}]
+            });
+            let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
+            assert_eq!(result["reasoning_effort"], "none", "{model}");
+        }
+    }
+
+    #[test]
+    fn test_disabled_thinking_does_not_disable_required_reasoning() {
+        for model in ["gpt-6-astra", "gpt-6.1-sol", "gpt-7-sol"] {
+            let mut body = json!({"model": model, "thinking": {"type": "disabled"}});
+            assert_eq!(resolve_reasoning_effort(&body), None);
+            body["output_config"] = json!({"effort": "high"});
+            assert_eq!(resolve_reasoning_effort(&body), Some("low"));
+        }
     }
 
     #[test]
@@ -2609,6 +2729,18 @@ mod tests {
     #[test]
     fn test_thinking_disabled_no_reasoning_effort() {
         let body = json!({"thinking": {"type": "disabled"}});
+        assert_eq!(resolve_reasoning_effort(&body), None);
+    }
+
+    #[test]
+    fn test_thinking_disabled_maps_to_none_for_none_capable_models() {
+        let body = json!({"model": "gpt-6-luna", "thinking": {"type": "disabled"}});
+        assert_eq!(resolve_reasoning_effort(&body), Some("none"));
+    }
+
+    #[test]
+    fn test_thinking_disabled_keeps_no_effort_for_older_models() {
+        let body = json!({"model": "gpt-5", "thinking": {"type": "disabled"}});
         assert_eq!(resolve_reasoning_effort(&body), None);
     }
 
