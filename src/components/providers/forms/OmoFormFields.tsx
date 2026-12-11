@@ -245,6 +245,10 @@ function getAdvancedStr(config: Record<string, unknown> | undefined): string {
   return Object.keys(adv).length > 0 ? JSON.stringify(adv, null, 2) : "";
 }
 
+function stringField(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 function collectCustomModels(
   store: Record<string, Record<string, unknown>>,
   builtinKeys: Set<string>,
@@ -254,7 +258,7 @@ function collectCustomModels(
     if (!builtinKeys.has(k) && typeof v === "object" && v !== null) {
       customs.push({
         key: k,
-        model: ((v as Record<string, unknown>).model as string) || "",
+        model: stringField(v.model),
         sourceKey: k,
       });
     }
@@ -594,8 +598,8 @@ export function OmoFormFields({
     store: Record<string, Record<string, unknown>>,
     setter: (v: Record<string, Record<string, unknown>>) => void,
   ): boolean => {
-    const currentModel = (store[key]?.model as string) || "";
-    const currentVariant = (store[key]?.variant as string) || "";
+    const currentModel = stringField(store[key]?.model);
+    const currentVariant = stringField(store[key]?.variant);
     if (!rawJson.trim()) {
       if (currentModel || currentVariant) {
         setter({
@@ -671,21 +675,14 @@ export function OmoFormFields({
   const toggleAdvancedEditor = (
     scope: AdvancedScope,
     key: string,
-    advStr: string,
     isExpanded: boolean,
   ) => {
     const willOpen = !isExpanded;
     if (scope === "agent") {
       setExpandedAgents((prev) => ({ ...prev, [key]: willOpen }));
-      if (willOpen && agentAdvancedDrafts[key] === undefined) {
-        setAdvancedDraft(scope, key, advStr);
-      }
       return;
     }
     setExpandedCategories((prev) => ({ ...prev, [key]: willOpen }));
-    if (willOpen && categoryAdvancedDrafts[key] === undefined) {
-      setAdvancedDraft(scope, key, advStr);
-    }
   };
 
   const renderAdvancedEditor = ({
@@ -710,7 +707,12 @@ export function OmoFormFields({
         value={draftValue}
         onChange={(e) => setAdvancedDraft(scope, draftKey, e.target.value)}
         onBlur={(e) => {
-          if (!handleAdvancedChange(configKey, e.target.value, store, setter)) {
+          const drafts =
+            scope === "agent" ? agentAdvancedDrafts : categoryAdvancedDrafts;
+          if (drafts[draftKey] === undefined) return;
+          if (handleAdvancedChange(configKey, e.target.value, store, setter)) {
+            removeAdvancedDraft(scope, draftKey);
+          } else {
             toast.error(
               t("omo.advancedJsonInvalid", {
                 defaultValue: "Advanced JSON is invalid",
@@ -911,8 +913,8 @@ export function OmoFormFields({
     const expanded = isAgent ? expandedAgents : expandedCategories;
 
     const key = def.key;
-    const currentModel = (store[key]?.model as string) || "";
-    const currentVariant = (store[key]?.variant as string) || "";
+    const currentModel = stringField(store[key]?.model);
+    const currentVariant = stringField(store[key]?.variant);
     const advStr = getAdvancedStr(store[key]);
     const draftValue = drafts[key] ?? advStr;
     const isExpanded = expanded[key] ?? false;
@@ -944,9 +946,7 @@ export function OmoFormFields({
               variant={isExpanded ? "secondary" : "ghost"}
               size="icon"
               className={cn("h-7 w-7 shrink-0", advStr && "text-primary")}
-              onClick={() =>
-                toggleAdvancedEditor(scope, key, advStr, isExpanded)
-              }
+              onClick={() => toggleAdvancedEditor(scope, key, isExpanded)}
             >
               <Settings className="h-3.5 w-3.5" />
             </Button>
@@ -1036,9 +1036,7 @@ export function OmoFormFields({
               variant={isExpanded ? "secondary" : "ghost"}
               size="icon"
               className={cn("h-7 w-7 shrink-0", advStr && "text-primary")}
-              onClick={() =>
-                toggleAdvancedEditor(scope, key, advStr, isExpanded)
-              }
+              onClick={() => toggleAdvancedEditor(scope, key, isExpanded)}
             >
               <Settings className="h-3.5 w-3.5" />
             </Button>
