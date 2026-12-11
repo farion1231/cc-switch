@@ -131,9 +131,19 @@ pub async fn agy_account_last_quota(
 /// 的号，在 agy 或桌面端登录后由用户在授权中心显式收录。
 #[tauri::command]
 pub async fn agy_account_import_current(
+    app: tauri::AppHandle,
+    app_state: tauri::State<'_, crate::store::AppState>,
     state: tauri::State<'_, AgyAccountState>,
 ) -> Result<crate::commands::auth::ManagedAuthAccount, String> {
     let account = state.0.import_current().await.map_err(|e| e.to_string())?;
+    super::official_cards_sync::sync_official_cards_and_emit(
+        &app,
+        &app_state,
+        &crate::app_config::AppType::Agy,
+        None,
+        true,
+    )
+    .await;
     Ok(map_agy_account(account.clone(), Some(&account.id)))
 }
 
@@ -496,6 +506,7 @@ mod tests {
                 utilization,
                 resets_at: None,
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             }],
             extra_usage: None,

@@ -107,7 +107,7 @@ pub enum CodexOAuthError {
     #[error("账号不存在: {0}")]
     AccountNotFound(String),
 
-    #[error("绑定的 ChatGPT 账号不可用，请在供应商卡片中点击“选择账号”并重新绑定: {0}")]
+    #[error("绑定的 ChatGPT 账号不可用，请切换到其他账号卡片，或前往授权中心重新登录: {0}")]
     AccountUnavailable(String),
 }
 

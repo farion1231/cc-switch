@@ -411,7 +411,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
     settingsConfig: {
       name: "aicodemirror",
-      base_url: "https://api.aicodemirror.ai/api/claudecode",
+      base_url: "https://api.aicodemirror.ai",
       api_key: "",
       api_mode: "anthropic_messages",
       models: [

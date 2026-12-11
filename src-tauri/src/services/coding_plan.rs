@@ -9,6 +9,7 @@ use super::subscription::{
 };
 use super::usage_http::{parse_f64, send_for_json, JsonReply};
 use crate::codex_config::codex_url_host_matches_any;
+use crate::provider::PaceWindow;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 // ── 供应商检测 ──────────────────────────────────────────────
@@ -136,6 +137,18 @@ fn extract_reset_time(value: &serde_json::Value) -> Option<String> {
     None
 }
 
+/// 账单周期跨短月或时区偏移变更时，以响应里的两个端点为准。
+fn billing_window(start: Option<&str>, end: Option<&str>) -> PaceWindow {
+    let parse = |s: &str| chrono::DateTime::parse_from_rfc3339(s).ok();
+    match (start.and_then(parse), end.and_then(parse)) {
+        (Some(start), Some(end)) if end > start => {
+            PaceWindow::Seconds((end - start).num_seconds() as u64)
+        }
+        (Some(_), Some(_)) => PaceWindow::Unknown,
+        _ => PaceWindow::ByTier,
+    }
+}
+
 fn make_error(msg: String) -> SubscriptionQuota {
     SubscriptionQuota {
         tool: "coding_plan".to_string(),
@@ -252,6 +265,7 @@ pub(crate) async fn query_kimi_at(
                     utilization,
                     resets_at,
                     used_value_usd: None,
+                    pace_window: Default::default(),
                     max_value_usd: None,
                 });
             }
@@ -275,6 +289,7 @@ pub(crate) async fn query_kimi_at(
             utilization,
             resets_at,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         });
     }
@@ -307,6 +322,7 @@ pub(crate) async fn query_kimi_at(
                 utilization,
                 resets_at: entry.get("reset_time").and_then(extract_reset_time),
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             });
         }
@@ -397,23 +413,21 @@ fn parse_zhipu_token_tiers(data: &serde_json::Value) -> Vec<QuotaTier> {
     }
 
     unclassified.sort_by_key(|(reset, _, _)| (reset.is_some(), reset.unwrap_or(i64::MIN)));
-    for entry in unclassified {
-        if five_hour.is_none() {
-            five_hour = Some(entry);
-        } else if weekly.is_none() {
-            weekly = Some(entry);
-        }
-        // 智谱当前最多两条 TOKENS_LIMIT，多余的忽略
-    }
-
+    let mut fallback = unclassified.into_iter();
     let mut tiers = Vec::new();
     for (name, slot) in [(TIER_FIVE_HOUR, five_hour), (TIER_WEEKLY_LIMIT, weekly)] {
-        if let Some((_, percentage, resets_at)) = slot {
+        let confirmed = slot.is_some();
+        if let Some((_, percentage, resets_at)) = slot.or_else(|| fallback.next()) {
             tiers.push(QuotaTier {
                 name: name.to_string(),
                 utilization: percentage,
                 resets_at,
                 used_value_usd: None,
+                pace_window: if confirmed {
+                    PaceWindow::ByTier
+                } else {
+                    PaceWindow::Unknown
+                },
                 max_value_usd: None,
             });
         }
@@ -654,6 +668,7 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
             utilization: usage_pct * 100.0,
             resets_at,
             used_value_usd: used_usd,
+            pace_window: Default::default(),
             max_value_usd: max_usd,
         });
     }
@@ -675,6 +690,7 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
             utilization: usage_pct * 100.0,
             resets_at,
             used_value_usd: used_usd,
+            pace_window: Default::default(),
             max_value_usd: max_usd,
         });
     }
@@ -754,6 +770,7 @@ fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
             utilization: 100.0 - remain_pct,
             resets_at,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         });
     }
@@ -776,6 +793,7 @@ fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
                 utilization: 100.0 - remain_pct,
                 resets_at,
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             });
         }
@@ -827,6 +845,7 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
             utilization: percent,
             resets_at,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         });
     }
@@ -892,14 +911,15 @@ fn parse_ollama_cloud_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
     let allowance = included.get("allowance_usd").and_then(parse_f64);
     if let (Some(balance), Some(allowance)) = (balance, allowance) {
         if allowance > 0.0 {
+            let period = &included["period"];
+            let start = period.get("from").and_then(extract_reset_time);
+            let end = period.get("until").and_then(extract_reset_time);
             let used = (allowance - balance).clamp(0.0, allowance);
             return vec![QuotaTier {
                 name: TIER_MONTHLY.to_string(),
                 utilization: used / allowance * 100.0,
-                resets_at: included
-                    .get("period")
-                    .and_then(|period| period.get("until"))
-                    .and_then(extract_reset_time),
+                pace_window: billing_window(start.as_deref(), end.as_deref()),
+                resets_at: end,
                 used_value_usd: None,
                 max_value_usd: None,
             }];
@@ -919,6 +939,7 @@ fn parse_ollama_cloud_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
             utilization: (100.0 - remaining).clamp(0.0, 100.0),
             resets_at: window.get("resets_at").and_then(extract_reset_time),
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         });
     }
@@ -1016,6 +1037,7 @@ fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
             .and_then(|period| period.get("end_at"))
             .and_then(mimo_period_time),
         used_value_usd: None,
+        pace_window: Default::default(),
         max_value_usd: None,
     }]
 }
@@ -1145,6 +1167,7 @@ fn command_code_window_tier(window: Option<&serde_json::Value>, name: &str) -> O
         utilization: used / cap * 100.0,
         resets_at: window.get("resetAt").and_then(extract_reset_time),
         used_value_usd: None,
+        pace_window: Default::default(),
         max_value_usd: None,
     })
 }
@@ -1188,6 +1211,9 @@ fn parse_command_code_quota(
     let period_end = subscription
         .and_then(|data| data.get("currentPeriodEnd"))
         .and_then(extract_reset_time);
+    let period_start = subscription
+        .and_then(|data| data.get("currentPeriodStart"))
+        .and_then(extract_reset_time);
     let plan_id = subscription
         .and_then(|data| data.get("planId"))
         .and_then(|value| value.as_str())
@@ -1221,11 +1247,14 @@ fn parse_command_code_quota(
 
     tiers.push(QuotaTier {
         name: TIER_MONTHLY.to_string(),
+        // 三类 credits 和本期花费都是 0（订阅到期、没有余额）时没有任何额度可用，
+        // 记作用完；记成 0 会被显示成「剩余 100%」（#10414）。
         utilization: if total_pool > 0.0 {
             total_spent / total_pool * 100.0
         } else {
-            0.0
+            100.0
         },
+        pace_window: billing_window(period_start.as_deref(), period_end.as_deref()),
         resets_at: period_end,
         used_value_usd: None,
         max_value_usd: None,
@@ -1642,6 +1671,7 @@ fn parse_afp_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
             utilization,
             resets_at,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         });
     }
@@ -1701,6 +1731,7 @@ fn parse_coding_plan_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
             utilization,
             resets_at,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         });
     }
@@ -2183,8 +2214,8 @@ mod tests {
             "data": {
                 "planId": "goat",
                 "status": "active",
-                "currentPeriodStart": "2026-09-01T00:00:00.000Z",
-                "currentPeriodEnd": "2026-10-01T00:00:00.000Z"
+                "currentPeriodStart": "2027-01-31T00:00:00.000Z",
+                "currentPeriodEnd": "2027-02-28T00:00:00.000Z"
             }
         });
         let summary = json!({ "totalCost": 7.0 });
@@ -2204,12 +2235,16 @@ mod tests {
         assert_eq!(quota.tiers[1].name, TIER_WEEKLY_LIMIT);
         assert!((quota.tiers[1].utilization - 30.0).abs() < 1e-9);
         assert_eq!(quota.tiers[2].name, TIER_MONTHLY);
+        assert_eq!(
+            quota.tiers[2].pace_window,
+            super::PaceWindow::Seconds(28 * 86400)
+        );
         assert!((quota.tiers[2].utilization - (7.0 / 23.0 * 100.0)).abs() < 1e-9);
         assert_eq!(quota.tiers[2].used_value_usd, None);
         assert_eq!(quota.tiers[2].max_value_usd, None);
         assert_eq!(
             quota.tiers[2].resets_at.as_deref(),
-            Some("2026-10-01T00:00:00.000Z")
+            Some("2027-02-28T00:00:00.000Z")
         );
     }
 
@@ -2300,8 +2335,43 @@ mod tests {
         assert_eq!(quota.credential_message.as_deref(), Some("provider"));
         assert_eq!(quota.tiers.len(), 1);
         assert_eq!(quota.tiers[0].name, TIER_MONTHLY);
+        assert!((quota.tiers[0].utilization - 0.0).abs() < 1e-9);
         assert_eq!(quota.tiers[0].used_value_usd, None);
         assert_eq!(quota.tiers[0].max_value_usd, None);
+        assert!(quota.tiers[0].resets_at.is_none());
+    }
+
+    #[test]
+    fn command_code_expired_subscription_without_credits_is_used_up() {
+        // #10414：订阅到期、三类 credits 全为 0、本期没有花费时，月度档不能显示成剩余 100%。
+        let credits = json!({
+            "credits": {
+                "creditThreshold": 0,
+                "belowThreshold": false,
+                "monthlyCredits": 0,
+                "purchasedCredits": 0,
+                "freeCredits": 0
+            },
+            "windowLimits": {
+                "limited": false,
+                "exceeded": null,
+                "fiveHour": null,
+                "weekly": null
+            }
+        });
+        let subscription = json!({ "success": true, "data": null });
+        let summary = json!({
+            "totalCount": 0,
+            "totalCost": 0,
+            "periodBasis": "last-30-days"
+        });
+
+        let quota = parse_command_code_quota(&credits, Some(&subscription), &summary);
+
+        assert!(quota.success);
+        assert_eq!(quota.tiers.len(), 1);
+        assert_eq!(quota.tiers[0].name, TIER_MONTHLY);
+        assert!((quota.tiers[0].utilization - 100.0).abs() < 1e-9);
         assert!(quota.tiers[0].resets_at.is_none());
     }
 
@@ -2671,6 +2741,7 @@ mod tests {
         assert_eq!(tiers.len(), 1);
         assert_eq!(tiers[0].name, TIER_MONTHLY);
         assert!((tiers[0].utilization - 27.5).abs() < 1e-9);
+        assert_eq!(tiers[0].pace_window, super::PaceWindow::Seconds(30 * 86400));
         assert_eq!(tiers[0].resets_at.as_deref(), Some("2026-12-01T00:00:00Z"));
     }
 
@@ -2903,6 +2974,8 @@ mod tests {
             ]
         });
         let tiers = parse_zhipu_token_tiers(&data);
+        assert_eq!(tiers[0].pace_window, super::PaceWindow::Unknown);
+        assert_eq!(tiers[1].pace_window, super::PaceWindow::ByTier);
         assert_eq!(tiers.len(), 2);
         assert_eq!(tiers[0].name, TIER_FIVE_HOUR);
         assert_eq!(tiers[0].utilization, 1.0);
@@ -2920,6 +2993,9 @@ mod tests {
             ]
         });
         let tiers = parse_zhipu_token_tiers(&data);
+        assert!(tiers
+            .iter()
+            .all(|tier| tier.pace_window == super::PaceWindow::Unknown));
         assert_eq!(tiers.len(), 2);
         assert_eq!(tiers[0].name, TIER_FIVE_HOUR);
         assert_eq!(tiers[0].utilization, 44.0);

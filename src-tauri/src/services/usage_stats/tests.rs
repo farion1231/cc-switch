@@ -5330,6 +5330,64 @@ fn app_and_pricing_filters_use_matching_indexes() -> Result<(), AppError> {
 }
 
 #[test]
+fn dotted_claude_pricing_rows_answer_to_dashed_models_without_overriding_matches(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    // #10433: models.dev aggregators import Claude rows with a dotted version.
+    conn.execute(
+        "DELETE FROM model_pricing WHERE model_id = 'claude-mythos-5-2'",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+         VALUES ('claude-mythos-5.2', 'kilo', '1', '2'),
+                ('claude-dual-5.2', 'dotted', '3', '4'),
+                ('claude-dual-5-2', 'dashed', '5', '6'),
+                ('claude-pref-5.2', 'dotted', '7', '8'),
+                ('claude-pref-5-2-fast', 'prefix', '9', '10'),
+                ('claude-pref-5-2-high', 'same as dotted', '7', '8'),
+                ('Claude-Case-5.2', 'dotted', '11', '12'),
+                ('claude-case-5.2', 'later dup', '13', '14'),
+                ('gpt-novel-9.1', 'dotted', '15', '16'),
+                ('claude-gpt-9.1', 'desktop', '17', '18')",
+        [],
+    )?;
+    let catalog = PricingCatalog::load(&conn)?;
+    let input_price = |model: &str| -> Result<Option<String>, AppError> {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+        Ok(sql.map(|row| row.0))
+    };
+
+    for (model, expected) in [
+        ("claude-mythos-5-2", Some("1")),
+        ("CLAUDE-MYTHOS-5-2", Some("1")),
+        ("claude-mythos-5-2-20261201", Some("1")),
+        ("anthropic/claude-mythos-5-2", Some("1")),
+        ("claude-mythos-5.2", Some("1")),
+        // A dashed row still wins over its dotted twin.
+        ("claude-dual-5-2", Some("5")),
+        // So does an existing prefix match.
+        ("claude-pref-5-2", Some("9")),
+        // Case variants keep the first row by rowid.
+        ("claude-case-5-2", Some("11")),
+        // Dots stay significant outside Anthropic's own models.
+        ("gpt-novel-9-1", None),
+        ("claude-gpt-9-1", None),
+    ] {
+        assert_eq!(input_price(model)?.as_deref(), expected, "{model}");
+    }
+    // The base is billed through its prefix row, so its dotted twin's price must not
+    // merge an effort tier into it.
+    assert_eq!(
+        statistics_model(&conn, "claude-pref-5-2-high")?,
+        "claude-pref-5-2-high"
+    );
+    Ok(())
+}
+
+#[test]
 fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);

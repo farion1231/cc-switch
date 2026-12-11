@@ -320,6 +320,7 @@
         "model": "모델",
         "oauthTitle": "OAuth 인증 모드",
         "oauthHint": "Google 공식은 OAuth 개인 인증을 사용하므로 API 키를 입력할 필요가 없습니다. 처음 사용할 때 로그인을 위해 브라우저가 자동으로 열립니다.",
+        "oauthHintGeminiCli": "2026년 6월 18일부터 Google은 개인 계정(무료, Google AI Pro, Google AI Ultra)에 Gemini CLI를 제공하지 않습니다. 이 카드는 Gemini Code Assist Standard 또는 Enterprise의 OAuth 로그인에서만 작동합니다. 개인 계정이라면 Antigravity를 사용하거나 다른 프리셋을 골라 API 키를 입력하세요.",
         "apiKeyPlaceholder": "Gemini API 키를 입력하세요"
       },
       "managedAccount": {
@@ -340,8 +341,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team 프리미엄 시트",
           "enterprise": "Enterprise"
@@ -353,6 +353,18 @@
         "manage": "xAI 계정 추가 또는 관리",
         "help": "이 카드로 전환하면 Grok CLI의 로그인(~/.grok/auth.json)이 선택한 계정으로 바뀝니다. 이전에 로그인된 계정은 먼저 인증 센터에 저장되며, \"Grok CLI 로그인 따르기\" 카드로 다시 전환하면 복원됩니다.",
         "xaiAccount": "xAI 계정"
+      },
+      "officialManaged": {
+        "addDescription": "공식 계정은 인증 센터에서 통합 설정 및 관리됩니다. 계정을 추가하면 공급자 페이지에 개별 카드로 자동 표시되어 간편하게 전환할 수 있습니다.",
+        "manageAccounts": "인증 센터에서 계정 관리",
+        "accountLabel": "공식 계정",
+        "unboundAccount": "연결된 공식 계정 없음",
+        "openAuthCenter": "인증 센터 열기",
+        "editBoundHelp": "이 카드는 해당 공식 계정에 고정되어 있어 카드 내에서 계정을 전환할 수 없습니다. 다른 계정을 사용하려면 해당 계정 카드로 직접 전환하거나 인증 센터에서 관리하세요.",
+        "editUnboundHelp": "각 공식 계정은 별도의 카드로 표시되며 카드 내 계정 전환을 지원하지 않습니다. 인증 센터에서 공식 계정에 로그인하거나 관리해 주세요.",
+        "bindOnce": "인증 센터 계정에 연결",
+        "bindOnceHelp": "이 카드는 업그레이드 이전에 만들어져 연결된 계정이 없습니다. 한 번 연결할 수 있으며 저장 후에는 변경할 수 없습니다. 계정 추가와 삭제는 인증 센터에서 처리하세요.",
+        "deleteHint": "공식 계정은 인증 센터에서 추가하고 삭제하세요"
       }
     },
     "duplicateLiveIdsLoadFailed": "설정에서 공급자 식별자를 읽지 못했습니다. 설정을 수정하고 다시 시도해 주세요.",
@@ -380,7 +392,6 @@
     "officialRouting": "공식 계정 라우팅",
     "nativeLogin": "Codex 로그인",
     "followCodexLogin": "Codex에 로그인된 계정 사용",
-    "followCodexLoginDescription": "Codex CLI에 로그인된 계정이 바뀌면 사용하는 계정도 함께 바뀝니다.",
     "openAiAccount": "OpenAI 계정",
     "accountNotSelected": "선택한 계정이 없습니다.",
     "chooseAccount": "계정 선택",
@@ -1390,7 +1401,19 @@
       "quitFirst": "계정을 전환하기 전에 WorkBuddy를 종료하세요",
       "quitFirstBody": "메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료한 다음 계정을 다시 전환하세요. 종료하지 않으면 WorkBuddy가 기존 로그인 정보를 다시 저장할 수 있습니다.",
       "switched": "\"{{name}}\"(으)로 전환했습니다. 다음에 WorkBuddy를 열면 이 계정을 사용합니다.",
-      "switchFailed": "WorkBuddy 계정을 전환할 수 없습니다"
+      "switchFailed": "WorkBuddy 계정을 전환할 수 없습니다",
+      "emptyBodyEdition": "‘다른 계정으로 로그인’을 클릭한 뒤 {{app}}에서 로그인하면 계정이 여기에 자동으로 추가됩니다.",
+      "notInstalledTitle": "{{app}} 클라이언트가 감지되지 않았습니다",
+      "notInstalledBody": "{{app}}({{dir}})의 설치 또는 로그인 기록을 찾을 수 없습니다. 데스크톱 앱을 설치하고 로그인한 뒤 여기로 돌아와 ‘계정 추가’를 클릭하거나 앱 페이지에서 에디션을 전환하세요.",
+      "addAnotherRunningEdition": "{{app}}이(가) 실행 중입니다. 메뉴 막대/트레이를 포함해 완전히 종료한 뒤 다른 계정으로 로그인을 클릭하세요.",
+      "preparedNewLoginEdition": "현재 계정을 저장했습니다. {{app}}가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
+      "quitFirstEdition": "계정을 전환하기 전에 {{app}}을(를) 종료하세요",
+      "quitFirstEditionBody": "메뉴 막대/트레이를 포함해 {{app}}을(를) 완전히 종료한 뒤 전환하세요. 그렇지 않으면 현재 로그인이 다시 덮어씌워집니다.",
+      "switchedEdition": "\"{{name}}\"(으)로 전환했습니다. 다음에 {{app}}을(를) 열면 이 계정이 사용됩니다.",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "이 계정은 {{app}} 전용입니다. 먼저 앱 페이지에서 WorkBuddy 에디션을 전환하세요.",
+      "accountRemoved": "이 계정은 인증 센터에서 제거되었습니다",
+      "unboundManaged": "연결된 공식 계정이 없습니다. 인증 센터에서 로그인해 주세요"
     },
     "quota": {
       "title": "할당량",
@@ -1415,7 +1438,11 @@
       "expiryTitle": "크레딧 만료일",
       "expiryShowAll": "크레딧별 만료일 보기",
       "inTime": "{{time}} 후"
-    }
+    },
+    "edition": "WorkBuddy 에디션",
+    "globalEdition": "글로벌판",
+    "chinaEdition": "중국판",
+    "editionHint": "{{app}}을(를) 관리 중입니다. 에디션은 앱 페이지에서 전환하세요."
   },
   "pi": {
     "empty": {
@@ -3886,6 +3913,7 @@
     "haikuModel": "Haiku 모델",
     "sonnetModel": "Sonnet 모델",
     "opusModel": "Opus 모델",
+    "fableModel": "Fable 모델",
     "multiModel": "멀티모달 모델",
     "notes": "메모",
     "import": "가져오기",
@@ -4577,7 +4605,7 @@
     "columnVisible": "표시",
     "visibleHelp": "끄면 앱이 사이드바, 트레이 메뉴, MCP / 스킬의 앱 열, 프롬프트 및 세션의 앱 선택기에 표시되지 않습니다. 화면에서만 숨겨지며, 공급자와 MCP 서버 등의 설정 및 앱 자체 설정 파일은 변경되지 않습니다.",
     "desktopHelp": "Claude Desktop은 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없습니다. CC Switch는 설정 파일을 통해 연결됩니다.",
-    "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.workbuddy/models.json)을 통해 WorkBuddy와 연동됩니다.",
+    "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며 자체적으로 업데이트됩니다. CC Switch는 선택한 에디션의 설정 파일(~/.workbuddy/models.json 또는 ~/.workbuddy-ai/models.json)을 통해 연결됩니다.",
     "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, 스킬, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 Antigravity CLI 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "zcodeHelp": "ZCode는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.zcode/v2/provider_config.json)을 통해 ZCode와 연동됩니다.",
     "omoNativeHelp": "OmO Native는 독립형 CLI입니다. CC Switch는 ~/.omo/agent/models.json의 공급자와 auth.json의 API 키를 관리하며, 기본 공급자는 OmO Native가 관리합니다.",
@@ -4651,7 +4679,7 @@
       "unavailableOption": "{{model}} (통합 목록에서 제외됨)",
       "unavailable": "선택한 모델이 통합 목록에서 제외되었습니다. 공급자가 제거되었거나 모델 제공을 중단했으므로 서브에이전트는 일시적으로 주 모델을 따릅니다. 다시 추가하면 기존 설정이 복원됩니다.",
       "noModels": "통합 목록에 제공되는 모델이 없습니다. 먼저 공급자를 통합에 추가하세요.",
-      "classicOff": "서브에이전트와 주 에이전트의 공급자가 다릅니다. Codex의 새 서브에이전트 도구는 주 에이전트의 공급자만 해독할 수 있게 작업을 암호화하므로 서브에이전트가 작업을 받지 못합니다. 아래의 ‘통합 모드에서 기존 서브에이전트 도구 사용’을 반드시 켜세요.",
+      "classicOff": "서브에이전트와 주 에이전트의 공급자가 다르면 Codex의 새 서브에이전트 도구가 주 에이전트의 공급자만 해독할 수 있게 작업을 암호화하므로 서브에이전트가 작업을 받지 못합니다. 아래의 ‘통합 모드에서 기존 서브에이전트 도구 사용’을 반드시 켜세요.",
       "autoReviewModel": "자동 승인 모델",
       "autoReviewDescription": "자동 승인(Approve for me)이 켜져 있을 때 Codex가 작업 허용 여부를 판단하는 데 사용할 모델입니다. 통합 목록에 있는 다른 공급자의 모델도 선택할 수 있습니다. 변경 후 Codex를 다시 시작하세요.",
       "autoReviewDefaultOfficial": "공식 Auto Review (기본값)",
@@ -4870,7 +4898,8 @@
     "failed": "할당량 조회 실패",
     "reason": {
       "loginExpired": "로그인이 만료되었습니다",
-      "tokenRefreshPending": "토큰 갱신 대기 중"
+      "tokenRefreshPending": "토큰 갱신 대기 중",
+      "geminiCliDiscontinued": "Google이 개인 계정용 Gemini CLI 제공을 종료했습니다. Antigravity 또는 API 키를 사용하세요"
     },
     "updatedAt": "{{time}} 업데이트됨",
     "clickToRefresh": "다시 확인하려면 클릭하세요",
@@ -4898,6 +4927,20 @@
     "windows": {
       "title": "모든 한도",
       "showAll": "모든 한도 표시"
+    },
+    "pace": {
+      "behind": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 여유)",
+      "ahead": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과)",
+      "fast": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과, 과속)",
+      "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)",
+      "badgeRoomy": "여유",
+      "badgeNormal": "적정",
+      "badgeAhead": "빠름",
+      "badgeFast": "과속",
+      "targetRoomy": "여유 · {{target}}%",
+      "targetNormal": "적정 · {{target}}%",
+      "targetAhead": "빠름 · {{target}}%",
+      "targetFast": "과속 · {{target}}%"
     }
   },
   "appMatrix": {
@@ -5005,7 +5048,8 @@
       "codebuddyNote": " (.mcp.json → mcp.json → ~/.codebuddy.json 순서로 확인해 처음 찾은 파일을 읽습니다.)",
       "ok": "확인",
       "dshNote": " (초기화된 모든 프로필에 기록: web, desktop, headless, acp. 홈 수준의 ~/.dsh/cordis.patch.yml은 읽거나 쓰지 않으므로, 그 안의 MCP는 해당 파일에서 관리하세요)",
-      "qoderNote": " (settings.json의 최상위 mcpServers, 중국판: ~/.qoder-cn/settings.json)"
+      "qoderNote": " (settings.json의 최상위 mcpServers, 중국판: ~/.qoder-cn/settings.json)",
+      "workbuddyNote": " (글로벌판: ~/.workbuddy-ai/mcp.json)"
     },
     "templateLabels": {
       "sequential-thinking": "순차적 사고"
@@ -5394,7 +5438,7 @@
       "xaiHelp": "Claude Code, Claude Desktop 및 Codex의 xAI 프리셋과 Grok Build의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "agyHelp": "Antigravity 데스크톱과 CLI(agy)가 공유하는 공식 로그인입니다. 한 번에 하나의 계정만 로그인할 수 있습니다. '전환'을 선택하면 선택한 계정이 기록되고 데스크톱 앱 상태가 정리되며, Antigravity를 다시 열면 적용됩니다. '계정 추가'는 agy로 로그인 링크를 받아 브라우저에서 인증을 완료합니다(구버전 agy는 터미널을 엽니다. agy가 설치되어 있지 않아도 데스크톱 앱이 설치되어 있다면 데스크톱 앱이 열리니 거기서 로그인하세요). 사용량은 agy 자체 /usage로 조회하므로 현재 로그인된 계정만 확인할 수 있고, 다른 계정은 캐시된 마지막 값을 표시합니다.",
       "codebuddyHelp": "CodeBuddy의 공식 로그인입니다(중국 사이트와 국제 사이트 모두). 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘CodeBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 \"CodeBuddy 공식 로그인\" 카드의 추가를 클릭하세요. \"계정 추가\"는 터미널에서 codebuddy를 열고, 로그인을 마치면 계정을 여기에 추가합니다. CodeBuddy가 이미 로그인되어 있으면 잠시 로그아웃되며, 중단하면 원래 로그인을 복원할 수 있습니다. 토큰은 CodeBuddy가 직접 갱신합니다.",
-      "workbuddyHelp": "WorkBuddy 데스크톱 앱의 공식 로그인입니다. CC Switch는 사용자를 대신해 WorkBuddy에 로그인할 수 없으며, 현재 로그인된 계정의 로그인 파일 전체를 스냅샷으로 저장합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘WorkBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 ‘WorkBuddy 공식 로그인’ 카드의 ‘추가’를 클릭하세요. ‘추가됨’ 상태인 공식 카드는 동시에 하나만 유지됩니다. 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다.",
+      "workbuddyHelp": "{{app}} 데스크톱 앱의 공식 로그인입니다. CC Switch는 사용자를 대신해 {{app}}에 로그인할 수 없으며, {{app}}에 현재 로그인된 계정의 로그인 파일 전체를 스냅샷으로 저장합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘{{app}}에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 ‘WorkBuddy 공식 로그인’ 카드의 ‘추가’를 클릭하세요. ‘추가됨’ 상태인 공식 카드는 동시에 하나만 유지됩니다. 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다.",
       "claudeHelpTerminal": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. 설정에서 Claude 설정 디렉터리를 별도로 지정한 경우, 카드를 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다. Claude 공식 공급자 카드에서 계정을 선택한 다음, 해당 카드의 ‘터미널 열기’를 이용하세요.",
       "claudeHelpWsl": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 설정 디렉터리가 WSL에 있는 경우는 아직 지원하지 않습니다. 추후 지원할 예정입니다.",
       "claudeHelp": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 공식 공급자 카드에서 계정을 선택하고 해당 카드로 전환하면 Claude Code의 로그인 계정이 즉시 해당 계정으로 바뀝니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요. 로그인 토큰은 이 컴퓨터에만 보관되며 업로드되거나 갱신되지 않고, 계정도 로그아웃되지 않습니다. 처음 전환할 때 Claude Code에 현재 로그인된 계정이 자동으로 추가됩니다. 계정을 전환하면 Remote Control 연결이 끊기며 프롬프트 캐시를 다시 생성해야 합니다."
@@ -5501,14 +5545,14 @@
     },
     "workbuddy": {
       "addedOn": "{{date}}에 추가됨",
-      "expiredNote": "로그인 정보가 만료되었습니다. ‘다시 로그인’을 클릭한 다음 WorkBuddy에서 이 계정으로 로그인하세요",
+      "expiredNote": "로그인 정보가 만료되었습니다. ‘다시 로그인’을 클릭한 다음 {{app}}에서 이 계정으로 로그인하세요",
       "reauthPrepared": "WorkBuddy가 실행되면 로그인 화면이 표시됩니다. {{login}} 계정으로 로그인하면 CC Switch가 해당 계정의 스냅샷을 최신 로그인 정보로 업데이트합니다.",
       "reauthRunningTitle": "WorkBuddy가 실행 중이므로 로그인 화면으로 전환할 수 없습니다",
       "reauthRunningBody": "메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료한 다음 ‘다시 로그인’을 클릭하세요. 또는 WorkBuddy에서 현재 계정을 로그아웃한 뒤 {{login}} 계정으로 다시 로그인하세요. CC Switch가 해당 계정의 스냅샷을 자동으로 업데이트합니다.",
       "reauthOtherAdded": "{{target}}이(가) 아닌 다른 계정으로 로그인했습니다. {{login}}이(가) 새 계정으로 추가되었습니다.",
       "reauthOtherUpdated": "{{target}}이(가) 아닌 다른 계정으로 로그인했습니다. {{login}}은(는) 이미 목록에 있어 사본을 업데이트했습니다.",
-      "statusLoadFailed": "WorkBuddy 계정을 불러올 수 없습니다. 다시 시도해 주세요.",
-      "empty": "아직 WorkBuddy 계정이 없습니다. WorkBuddy에서 로그인한 다음 로그인된 계정을 추가하세요.",
+      "statusLoadFailed": "{{app}} 계정을 불러올 수 없습니다. 다시 시도해 주세요.",
+      "empty": "아직 {{app}} 계정이 없습니다. {{app}}에서 로그인한 다음 로그인된 계정을 추가하세요.",
       "plan": {
         "free": "무료",
         "pro": "Pro",
@@ -5518,20 +5562,30 @@
         "_raw": "{{plan}}"
       },
       "importNow": "추가",
-      "removeNote": "CC Switch의 스냅샷만 삭제하며 WorkBuddy는 로그인 상태로 유지됩니다.",
+      "removeNote": "CC Switch의 스냅샷만 삭제하며 {{app}}는 로그인 상태로 유지됩니다.",
       "localOnly": "로그인 정보가 이 기기에 연결되어 있으므로 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다. 다른 컴퓨터에서는 계정을 다시 추가해야 합니다.",
       "runningTitle": "WorkBuddy가 실행 중입니다",
       "runningBody": "계정을 전환하거나 다른 계정으로 로그인하기 전에 메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료하세요. 종료하지 않으면 WorkBuddy가 기존 로그인 정보를 다시 저장할 수 있습니다.",
-      "unrecognizedTitle": "WorkBuddy의 현재 계정을 인식할 수 없습니다",
+      "unrecognizedTitle": "{{app}}의 현재 계정을 인식할 수 없습니다",
       "unrecognizedBody": "로그인 파일 형식이 변경되었을 수 있어 현재 계정을 아직 추가할 수 없습니다. 공급자 목록에서 다른 계정으로 전환하기 전에 현재 로그인 파일을 원본 그대로 임시 보관합니다.",
-      "notImportedTitle": "WorkBuddy가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 추가되지 않았습니다.",
+      "notImportedTitle": "{{app}}가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 추가되지 않았습니다.",
       "alreadyTitle": "현재 계정은 이미 목록에 있습니다(스냅샷 업데이트됨)",
-      "alreadyBody": "다른 계정을 추가하려면 WorkBuddy를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. CC Switch는 이 컴퓨터에서 WorkBuddy의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. WorkBuddy에서 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
-      "signedOutTitle": "WorkBuddy에 로그인되어 있지 않습니다",
-      "signedOutBody": "WorkBuddy에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
+      "alreadyBody": "다른 계정을 추가하려면 {{app}}를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. CC Switch는 이 컴퓨터에서 {{app}}의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. {{app}}에서 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
+      "signedOutTitle": "{{app}}에 로그인되어 있지 않습니다",
+      "signedOutBody": "{{app}}에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
       "prepareNewLogin": "다른 계정으로 로그인",
       "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
-      "openApp": "WorkBuddy 열기"
+      "openApp": "WorkBuddy 열기",
+      "reauthPreparedEdition": "{{app}}이(가) 로그인 화면으로 열립니다. {{login}}(으)로 로그인하면 CC Switch가 스냅샷을 새 로그인으로 교체합니다.",
+      "reauthRunningEditionTitle": "{{app}}이(가) 실행 중이어서 로그인 화면으로 보낼 수 없습니다",
+      "reauthRunningEditionBody": "{{app}}을(를) 완전히 종료(메뉴 막대/트레이 포함)한 뒤 다시 로그인을 클릭하거나, {{app}}에서 직접 로그아웃하고 {{login}}(으)로 다시 로그인하세요.",
+      "runningEditionTitle": "{{app}}이(가) 실행 중입니다",
+      "runningEditionBody": "계정을 전환하거나 다른 계정으로 로그인하기 전에 {{app}}을(를) 완전히 종료(메뉴 막대/트레이 포함)하세요.",
+      "notInstalledTitle": "{{app}} 클라이언트가 감지되지 않았습니다",
+      "notInstalledBody": "{{app}}({{dir}})의 설치 또는 로그인 기록을 찾을 수 없습니다. 데스크톱 앱을 설치하고 로그인한 뒤 여기로 돌아와 ‘계정 추가’를 클릭하거나 앱 페이지에서 에디션을 전환하세요.",
+      "preparedNewLoginEdition": "현재 계정을 저장했습니다. {{app}}가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
+      "openEdition": "{{app}} 열기",
+      "editionHint": "{{edition}} 계정을 관리하는 중입니다. 에디션은 앱 페이지에서 전환하세요."
     },
     "claude": {
       "pasteSubmitted": "제출되었습니다. 로그인을 완료하는 중…",
@@ -5681,7 +5735,9 @@
       "addFailed": "추가하지 못했습니다: {{error}}",
       "switched": "CodeBuddy를 {{name}}(으)로 전환했습니다. 실행 중인 CodeBuddy는 자동으로 전환되며 새 세션도 이 계정을 사용합니다.",
       "switchFailed": "전환하지 못했습니다: {{error}}",
-      "removeHint": "CodeBuddy는 한 번에 한 계정만 로그인할 수 있습니다. 전환하려면 다른 공식 카드를 추가하세요."
+      "removeHint": "CodeBuddy는 한 번에 한 계정만 로그인할 수 있습니다. 전환하려면 다른 공식 카드를 추가하세요.",
+      "accountRemoved": "이 계정은 인증 센터에서 제거되었습니다",
+      "unboundManaged": "연결된 공식 계정이 없습니다. 인증 센터에서 로그인해 주세요"
     },
     "login": {
       "confirmTitle": "다른 CodeBuddy 계정으로 로그인",
