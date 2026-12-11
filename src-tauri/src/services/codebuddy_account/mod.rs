@@ -281,6 +281,13 @@ struct StashFile {
     entries: Vec<Value>,
 }
 
+/// Saved IDs for the tray, without reading or updating the client's live login.
+pub(crate) fn account_ids_on_disk(data_dir: &Path) -> std::collections::HashSet<String> {
+    let store: StoreFile =
+        crate::config::read_json_file(&data_dir.join(STORE_FILENAME)).unwrap_or_default();
+    store.accounts.into_keys().collect()
+}
+
 impl CodebuddyAccountManager {
     pub fn new(data_dir: PathBuf) -> Self {
         Self::with_auth_dir(data_dir, default_auth_dir())
@@ -300,6 +307,10 @@ impl CodebuddyAccountManager {
 
     pub fn auth_dir(&self) -> &Path {
         &self.auth_dir
+    }
+
+    pub(crate) async fn list(&self) -> Vec<CodebuddyAccount> {
+        sorted_accounts(&*self.store.lock().await)
     }
 
     // ---------- 状态 ----------

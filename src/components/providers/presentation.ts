@@ -12,6 +12,7 @@ import {
 } from "@/components/providers/workbuddyOfficial";
 import {
   isOfficialAccount,
+  isManagedOfficialAccountCard,
   providerNeedsRouting,
   supportsFailover,
   supportsOfficialProxyTakeover,
@@ -242,7 +243,9 @@ export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   return buildSwitchSectionsByView(input).map((section) => ({
     ...section,
     items: section.items.map((item) => {
-      const reason = deleteBlockedReason(item.provider.id);
+      const reason = isManagedOfficialAccountCard(input.app, item.provider)
+        ? t("provider.form.officialManaged.deleteHint")
+        : deleteBlockedReason(item.provider.id);
       return reason
         ? {
             ...item,
@@ -875,8 +878,8 @@ function codebuddyOfficialItem(
   }
   let disabledReason: string | undefined;
   if (!accountId) {
-    disabledReason = t("codebuddy.official.unbound", {
-      defaultValue: "还没有选择账号，请编辑卡片选择一个",
+    disabledReason = t("codebuddy.official.unboundManaged", {
+      defaultValue: "未绑定官方账号，请前往授权中心登录",
     });
   } else if (!state || state.status === "loading") {
     disabledReason = t("codebuddy.official.statusLoading", {
@@ -887,8 +890,8 @@ function codebuddyOfficialItem(
       defaultValue: "无法读取 CodeBuddy 账号，请重试。",
     });
   } else if (!account) {
-    disabledReason = t("codebuddy.official.accountDeleted", {
-      defaultValue: "账号已删除，请重新选择",
+    disabledReason = t("codebuddy.official.accountRemoved", {
+      defaultValue: "该账号已从授权中心移除",
     });
     chips.push({
       key: "accountDeleted",
@@ -1189,8 +1192,8 @@ function workbuddyOfficialCard(
                 })
               : missing
                 ? bound
-                  ? t("workbuddy.official.accountDeleted")
-                  : t("workbuddy.official.accountUnset")
+                  ? t("workbuddy.official.accountRemoved")
+                  : t("workbuddy.official.unboundManaged")
                 : state?.running
                   ? quitFirstReason
                   : state?.switching
@@ -1505,6 +1508,14 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
         menuItems: menuItems.length ? menuItems : undefined,
       },
     });
+  }
+
+  for (const item of [...official, ...added, ...available]) {
+    if (isManagedOfficialAccountCard(app, item.provider)) {
+      item.presentation.deleteDisabledReason = t(
+        "provider.form.officialManaged.deleteHint",
+      );
+    }
   }
 
   return [

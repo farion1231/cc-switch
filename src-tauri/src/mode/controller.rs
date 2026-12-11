@@ -45,7 +45,7 @@ use super::contract;
 use super::current::{self, Purpose};
 use super::operation;
 use super::stack::{self, StackModel, StackView};
-use super::state::{op, Contract, Mode, ModeState, PendingTarget, StackState};
+use super::state::{self, op, Contract, Mode, ModeState, PendingTarget, StackState};
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前（含 Antigravity），Claude Desktop 在后（它经同一个路由服务转发，只是没有故障转移）。
@@ -1332,6 +1332,28 @@ pub async fn set_route(
         kind: RouteSwitchKind::Remembered,
         client_config_changed: false,
     })
+}
+
+/// Replace a removed account's route while holding the switch lock. Only Codex can
+/// route a native login. Older unsupported official routes must return to direct mode.
+pub(crate) async fn replace_removed_account_route_locked(
+    state: &AppState,
+    app: &AppType,
+    native: &Provider,
+) -> Result<(), String> {
+    let store = DeviceStore::for_device();
+    let mut mode = state::mode_state(&store, app.as_str()).map_err(err)?;
+    let routable =
+        crate::services::provider::official_provider_supports_proxy_takeover(app, native);
+    if mode.is_proxy() {
+        if routable {
+            return switch_route_locked(state, app, native).await.map(|_| ());
+        }
+        exit_locked(state, app, false)?;
+        mode = state::mode_state(&store, app.as_str()).map_err(err)?;
+    }
+    mode.proxy_route = routable.then(|| native.id.clone());
+    commit_state(state, app, &PendingTarget::mode(mode))
 }
 
 /// 代理模式下不能切到不支持代理的官方供应商（Codex 官方账号走客户端自己的登录，除外）。

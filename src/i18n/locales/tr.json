@@ -355,6 +355,18 @@
         "manage": "xAI hesaplarını ekle veya yönet",
         "help": "Bu karta geçtiğinizde Grok CLI'nin oturumu (~/.grok/auth.json) seçilen hesaba geçer. Önceden oturum açılmış hesap önce Kimlik Doğrulama Merkezi'ne kaydedilir ve \"Grok CLI oturumunu kullan\" kartına geri döndüğünüzde geri yüklenir.",
         "xaiAccount": "xAI hesabı"
+      },
+      "officialManaged": {
+        "addDescription": "Resmi hesaplar Auth Center üzerinden merkezi olarak yapılandırılır ve yönetilir. Eklenen her hesap hızlı geçiş için sağlayıcı sayfasında ayrı bir kart olarak otomatik görünür.",
+        "manageAccounts": "Hesapları yönetmek için Auth Center'a git",
+        "accountLabel": "Resmi hesap",
+        "unboundAccount": "Bağlı resmi hesap yok",
+        "openAuthCenter": "Auth Center'ı Aç",
+        "editBoundHelp": "Bu kart bu resmi hesaba sabitlenmiştir ve kart içinde hesap değişimini desteklemez. Başka bir hesap kullanmak için doğrudan onun kartına geçin veya Auth Center üzerinden yönetin.",
+        "editUnboundHelp": "Her resmi hesap ayrı bir kart olarak gösterilir ve kart içinde hesap değişimini desteklemez. Lütfen Auth Center üzerinden giriş yapın veya resmi hesapları yönetin.",
+        "bindOnce": "Yetkilendirme Merkezi hesabına bağla",
+        "bindOnceHelp": "Bu kart güncellemeden önce oluşturuldu ve bağlı bir hesabı yok. Bir kez bağlayabilirsiniz; kaydettikten sonra değiştirilemez. Hesapları Yetkilendirme Merkezi’nde ekleyin ve silin.",
+        "deleteHint": "Resmî hesapları Yetkilendirme Merkezi’nde ekleyin ve silin"
       }
     },
     "duplicateLiveIdsLoadFailed": "Sağlayıcı tanımlayıcıları yapılandırmadan okunamadı. Lütfen yapılandırmayı düzeltip tekrar deneyin.",
@@ -380,7 +392,6 @@
     "officialRouting": "Resmi Hesap Yönlendirme",
     "nativeLogin": "Codex Oturum aç",
     "followCodexLogin": "Codex girişini takip edin",
-    "followCodexLoginDescription": "Hesap mevcut Codex CLI giriş bilgileri ile değişir",
     "openAiAccount": "OpenAI hesabı",
     "accountNotSelected": "Hesap seçilmedi",
     "chooseAccount": "Hesap seçin",
@@ -5625,7 +5636,9 @@
       "addFailed": "Eklenemedi: {{error}}",
       "switched": "CodeBuddy artık {{name}} ile oturum açtı; çalışan CodeBuddy otomatik geçiş yapar, yeni oturumlar da bunu kullanır.",
       "switchFailed": "Geçiş yapılamadı: {{error}}",
-      "removeHint": "CodeBuddy aynı anda yalnızca bir hesapla oturum açabilir. Geçiş yapmak için başka bir resmi kart ekleyin."
+      "removeHint": "CodeBuddy aynı anda yalnızca bir hesapla oturum açabilir. Geçiş yapmak için başka bir resmi kart ekleyin.",
+      "accountRemoved": "Bu hesap Auth Center'dan kaldırıldı",
+      "unboundManaged": "Bağlı resmi hesap yok. Lütfen Auth Center üzerinden giriş yapın"
     },
     "login": {
       "confirmTitle": "Başka bir CodeBuddy hesabıyla oturum aç",
@@ -5724,7 +5737,9 @@
       "quitFirstEditionBody": "{{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil) ve tekrar deneyin, aksi halde mevcut oturum geri yazılır.",
       "switchedEdition": "\"{{name}}\" hesabına geçildi. {{app}} bir sonraki açılışta bu hesabı kullanacak.",
       "otherEditionChip": "{{app}}",
-      "otherEditionHint": "Bu hesap {{app}} içindir. Önce Uygulamalar sayfasından WorkBuddy sürümünü değiştirin."
+      "otherEditionHint": "Bu hesap {{app}} içindir. Önce Uygulamalar sayfasından WorkBuddy sürümünü değiştirin.",
+      "accountRemoved": "Bu hesap Auth Center'dan kaldırıldı",
+      "unboundManaged": "Bağlı resmi hesap yok. Lütfen Auth Center üzerinden giriş yapın"
     },
     "quota": {
       "title": "Kota",
