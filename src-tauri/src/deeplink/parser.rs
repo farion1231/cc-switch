@@ -3,7 +3,7 @@
 //! Parses ccswitch:// URLs into DeepLinkImportRequest structures.
 
 use super::utils::validate_url;
-use super::DeepLinkImportRequest;
+use super::{DeepLinkImportRequest, LinkModelMeta};
 use crate::error::AppError;
 use std::collections::HashMap;
 use url::Url;
@@ -205,6 +205,7 @@ fn parse_provider_deeplink(
     let usage_auto_interval = params
         .get("usageAutoInterval")
         .and_then(|v| v.parse::<u64>().ok());
+    let model_meta = parse_link_model_meta(params)?;
 
     let request = DeepLinkImportRequest {
         version,
@@ -240,6 +241,7 @@ fn parse_provider_deeplink(
         usage_access_token,
         usage_user_id,
         usage_auto_interval,
+        model_meta,
     };
     // 累加式应用会把某些写法当成命令、环境变量或文件引用，解析阶段就拒绝
     if let Ok(app_type) = request
@@ -251,6 +253,57 @@ fn parse_provider_deeplink(
         super::provider::check_link_values(&app_type, &request)?;
     }
     Ok(request)
+}
+
+/// Token counts above this are rejected as typos rather than written into a client config.
+const MAX_LINK_MODEL_TOKENS: u64 = 100_000_000;
+
+fn parse_link_model_tokens(
+    params: &HashMap<String, String>,
+    key: &str,
+) -> Result<Option<u64>, AppError> {
+    match params.get(key).map(|v| v.trim()) {
+        None | Some("") => Ok(None),
+        Some(value) => value
+            .parse::<u64>()
+            .ok()
+            .filter(|n| (1..=MAX_LINK_MODEL_TOKENS).contains(n))
+            .map(Some)
+            .ok_or_else(|| {
+                AppError::InvalidInput(format!("'{key}' must be a positive whole number"))
+            }),
+    }
+}
+
+/// `contextWindow`, `maxOutputTokens`, `inputModalities` and `reasoning`: what the linked model
+/// supports. Checked here so a bad value is reported in the confirmation dialog.
+fn parse_link_model_meta(params: &HashMap<String, String>) -> Result<LinkModelMeta, AppError> {
+    let mut image_input = false;
+    if let Some(raw) = params.get("inputModalities") {
+        for modality in raw.split(',').map(str::trim).filter(|m| !m.is_empty()) {
+            match modality {
+                "text" => {}
+                "image" => image_input = true,
+                other => {
+                    return Err(AppError::InvalidInput(format!(
+                        "Unsupported inputModalities value '{other}'; use text and/or image"
+                    )))
+                }
+            }
+        }
+    }
+    let reasoning = match params.get("reasoning").map(|v| v.trim()) {
+        None | Some("") => false,
+        Some(value) => value
+            .parse::<bool>()
+            .map_err(|_| AppError::InvalidInput("'reasoning' must be true or false".to_string()))?,
+    };
+    Ok(LinkModelMeta {
+        context_window: parse_link_model_tokens(params, "contextWindow")?,
+        max_output_tokens: parse_link_model_tokens(params, "maxOutputTokens")?,
+        image_input,
+        reasoning,
+    })
 }
 
 /// Parse prompt deep link parameters
@@ -333,6 +386,7 @@ fn parse_prompt_deeplink(
         usage_access_token: None,
         usage_user_id: None,
         usage_auto_interval: None,
+        model_meta: LinkModelMeta::default(),
     })
 }
 
@@ -422,6 +476,7 @@ fn parse_mcp_deeplink(
         usage_access_token: None,
         usage_user_id: None,
         usage_auto_interval: None,
+        model_meta: LinkModelMeta::default(),
     })
 }
 
@@ -480,6 +535,7 @@ fn parse_skill_deeplink(
         usage_access_token: None,
         usage_user_id: None,
         usage_auto_interval: None,
+        model_meta: LinkModelMeta::default(),
     })
 }
 

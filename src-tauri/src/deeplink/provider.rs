@@ -5,7 +5,7 @@
 use super::codex_link::{self, CodexLinkConfig};
 use super::grok_link::GrokLinkProfile;
 use super::utils::{decode_base64_param, infer_homepage_from_endpoint};
-use super::DeepLinkImportRequest;
+use super::{DeepLinkImportRequest, LinkModelMeta};
 use crate::claude_desktop_config::{is_claude_safe_model_id, DEFAULT_PROXY_ROUTES};
 use crate::error::AppError;
 use crate::provider::{
@@ -953,7 +953,14 @@ fn build_copilot_settings(
     }
     provider.insert(key.into(), json!(value));
 
-    let mut models = vec![json!({"id": model})];
+    let mut first = json_object(json!({ "id": model }));
+    if let Some(context) = request.model_meta.context_window {
+        first.insert("maxContextWindowTokens".to_string(), json!(context));
+    }
+    if let Some(output) = request.model_meta.max_output_tokens {
+        first.insert("maxOutputTokens".to_string(), json!(output));
+    }
+    let mut models = vec![serde_json::Value::Object(first)];
     if config
         .as_ref()
         .and_then(|value| value.get("provider"))
@@ -1176,7 +1183,9 @@ fn build_opencode_settings(
     // Build models object
     let mut models = serde_json::Map::new();
     if let Some(model) = &request.model {
-        models.insert(model.clone(), json!({ "name": model }));
+        let mut entry = json_object(json!({ "name": model }));
+        fill_limit_modalities(&mut entry, &request.model_meta, json!(true));
+        models.insert(model.clone(), entry.into());
     }
 
     // Default to openai-compatible npm package
@@ -1203,10 +1212,12 @@ fn build_zcode_settings(
         options.insert("apiKey".to_string(), json!(api_key));
     }
 
+    let mut entry = serde_json::Map::new();
+    fill_limit_modalities(&mut entry, &request.model_meta, json!({ "enabled": true }));
     let mut models = serde_json::Map::new();
     models.insert(
         required_link_model(&AppType::ZCode, request)?.to_string(),
-        json!({}),
+        entry.into(),
     );
 
     let mut config = serde_json::Map::new();
@@ -1247,10 +1258,9 @@ fn build_additive_app_settings(
     );
 
     if let Some(model) = &request.model {
-        config.insert(
-            "models".to_string(),
-            json!([{ "id": model, "name": model }]),
-        );
+        let mut entry = json_object(json!({ "id": model, "name": model }));
+        fill_input_reasoning_window(&mut entry, &request.model_meta);
+        config.insert("models".to_string(), json!([entry]));
     }
 
     json!(config)
@@ -1294,10 +1304,15 @@ fn build_hermes_settings(
     );
 
     if let Some(model) = &request.model {
-        config.insert(
-            "models".to_string(),
-            json!([{ "id": model, "name": model }]),
-        );
+        let meta = &request.model_meta;
+        let mut entry = json_object(json!({ "id": model, "name": model }));
+        if let Some(context) = meta.context_window {
+            entry.insert("context_length".to_string(), json!(context));
+        }
+        if meta.image_input {
+            entry.insert("supports_vision".to_string(), json!(true));
+        }
+        config.insert("models".to_string(), json!([entry]));
     }
 
     json!(config)
@@ -1328,10 +1343,9 @@ fn build_pi_settings(
         "api".to_string(),
         json!(native_protocol(&AppType::Pi, api_format)),
     );
-    config.insert(
-        "models".to_string(),
-        json!([{ "id": model, "name": model }]),
-    );
+    let mut entry = json_object(json!({ "id": model, "name": model }));
+    fill_input_reasoning_window(&mut entry, &request.model_meta);
+    config.insert("models".to_string(), json!([entry]));
     Ok(json!(config))
 }
 
@@ -1362,6 +1376,8 @@ fn build_custom_provider_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(app_type, request)?;
+    let mut entry = json_object(json!({ "name": model }));
+    fill_limit_modalities(&mut entry, &request.model_meta, json!(true));
     Ok(json!({
         "name": request.name.clone().unwrap_or_default(),
         "kind": "custom",
@@ -1371,7 +1387,7 @@ fn build_custom_provider_settings(
             "baseURL": get_primary_endpoint(request),
             "apiKey": request.api_key.clone().unwrap_or_default(),
         },
-        "models": { model: { "name": model } },
+        "models": { model: entry },
     }))
 }
 
@@ -1382,17 +1398,31 @@ fn build_workbuddy_settings(
     request: &DeepLinkImportRequest,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::WorkBuddy, request)?;
+    let meta = &request.model_meta;
+    let mut entry = json_object(json!({ "id": model, "supportsToolCall": true }));
+    if let Some(context) = meta.context_window {
+        entry.insert("maxInputTokens".to_string(), json!(context));
+    }
+    if let Some(output) = meta.max_output_tokens {
+        entry.insert("maxOutputTokens".to_string(), json!(output));
+    }
+    if meta.image_input {
+        entry.insert("supportsImages".to_string(), json!(true));
+    }
+    if meta.reasoning {
+        entry.insert("supportsReasoning".to_string(), json!(true));
+    }
     Ok(json!({
         "vendor": request.name.clone().unwrap_or_default(),
         "url": get_primary_endpoint(request),
         "apiKey": normalize_deeplink_api_key(request.api_key.as_deref().unwrap_or_default()),
-        "models": [{ "id": model, "supportsToolCall": true }],
+        "models": [entry],
     }))
 }
 
 /// 链接导入的 Kimi Code 模型的上下文窗口。Kimi 自己要求每个模型都带正数
-/// `max_context_size`（缺了拒绝运行），链接里没有这个字段。取偏小的 128K：Kimi 按它决定何时压缩，
-/// 报大了长会话会被上游拒绝，报小了只是早一点压缩。用户可在编辑器里改。
+/// `max_context_size`（缺了拒绝运行），链接没带 `contextWindow` 时取偏小的 128K：Kimi 按它决定
+/// 何时压缩，报大了长会话会被上游拒绝，报小了只是早一点压缩。用户可在编辑器里改。
 const KIMI_LINK_CONTEXT_SIZE: u64 = 131_072;
 
 fn build_kimi_settings(
@@ -1400,6 +1430,16 @@ fn build_kimi_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::Kimi, request)?;
+    let meta = &request.model_meta;
+    // Kimi 只给声明了 `image_in` 的模型发图片、只对声明了 `thinking` 的模型请求思考
+    // （与 Kimi 编辑器的能力勾选、`fillKimiModel` 同一取法）。
+    let mut capabilities = vec!["tool_use"];
+    if meta.image_input {
+        capabilities.push("image_in");
+    }
+    if meta.reasoning {
+        capabilities.push("thinking");
+    }
     // 模型键先用模型名，定下供应商 id 后由 `namespace_kimi_models` 加前缀。
     Ok(json!({
         "provider": {
@@ -1410,8 +1450,8 @@ fn build_kimi_settings(
         "models": {
             model: {
                 "model": model,
-                "max_context_size": KIMI_LINK_CONTEXT_SIZE,
-                "capabilities": ["tool_use"],
+                "max_context_size": meta.context_window.unwrap_or(KIMI_LINK_CONTEXT_SIZE),
+                "capabilities": capabilities,
             }
         },
     }))
@@ -1455,12 +1495,70 @@ fn build_omp_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::Omp, request)?;
+    let mut entry = json_object(json!({ "id": model, "name": model }));
+    fill_input_reasoning_window(&mut entry, &request.model_meta);
     Ok(json!({
         "baseUrl": get_primary_endpoint(request),
         "apiKey": request.api_key.clone().unwrap_or_default(),
         "api": native_protocol(&AppType::Omp, api_format),
-        "models": [{ "id": model, "name": model }],
+        "models": [entry],
     }))
+}
+
+fn json_object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// The link's model capabilities in OpenCode-shaped entries (OpenCode, ZCode, MiniMax Code,
+/// DeepSeek Harness): `limit`, `modalities`, `reasoning`. Same rules as `fillOpenCodeModel` /
+/// `fillZCodeModel`; ZCode's `reasoning` is an object, so the caller passes the value to write.
+fn fill_limit_modalities(
+    entry: &mut serde_json::Map<String, serde_json::Value>,
+    meta: &LinkModelMeta,
+    reasoning: serde_json::Value,
+) {
+    let mut limit = serde_json::Map::new();
+    if let Some(context) = meta.context_window {
+        limit.insert("context".to_string(), json!(context));
+    }
+    if let Some(output) = meta.max_output_tokens {
+        limit.insert("output".to_string(), json!(output));
+    }
+    if !limit.is_empty() {
+        entry.insert("limit".to_string(), limit.into());
+    }
+    if meta.image_input {
+        entry.insert(
+            "modalities".to_string(),
+            json!({ "input": ["text", "image"], "output": ["text"] }),
+        );
+    }
+    if meta.reasoning {
+        entry.insert("reasoning".to_string(), reasoning);
+    }
+}
+
+/// The link's model capabilities in Pi-shaped entries (OpenClaw, Pi, Oh My Pi): `input`,
+/// `reasoning`, `contextWindow`, `maxTokens`. Same rules as `fillOpenClawModel`.
+fn fill_input_reasoning_window(
+    entry: &mut serde_json::Map<String, serde_json::Value>,
+    meta: &LinkModelMeta,
+) {
+    if meta.image_input {
+        entry.insert("input".to_string(), json!(["text", "image"]));
+    }
+    if meta.reasoning {
+        entry.insert("reasoning".to_string(), json!(true));
+    }
+    if let Some(context) = meta.context_window {
+        entry.insert("contextWindow".to_string(), json!(context));
+    }
+    if let Some(output) = meta.max_output_tokens {
+        entry.insert("maxTokens".to_string(), json!(output));
+    }
 }
 
 // =============================================================================
