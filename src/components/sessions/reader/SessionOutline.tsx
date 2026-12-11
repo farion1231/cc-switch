@@ -107,7 +107,7 @@ export const SessionOutline = memo(function SessionOutline({
     } else if (bottom > list.scrollTop + list.clientHeight) {
       list.scrollTop = bottom - list.clientHeight;
     }
-  }, [activeTurn]);
+  }, [activeTurn, onlyChapters]);
 
   return (
     <nav
