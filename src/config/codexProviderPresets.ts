@@ -1131,8 +1131,8 @@ requires_openai_auth = true`,
       "https://api.wylon.cn/v1",
       "deepseek-ai/DeepSeek-V4.1-Flash",
     ),
-    // Wylon documents Chat Completions, so use CC Switch's Responses bridge.
-    // https://wylon.cn/zh/api/chat-completions
+    // Live check (2026-12-11): native Responses accepts high but rejects max.
+    // Keep the Chat bridge: Chat Completions accepts reasoning_effort=max.
     endpointCandidates: ["https://api.wylon.cn/v1"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
