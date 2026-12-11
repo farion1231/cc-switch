@@ -2159,7 +2159,11 @@
     "reasoningEffortOff": "전송하지 않음",
     "reasoningEffortPassthrough": "그대로 전송",
     "directModeFormatInUse": "이 카드는 현재 직접 연결로 사용 중입니다. 이 형식으로 저장하면 요청이 실패합니다. 먼저 라우팅 또는 통합 모드로 전환하세요.",
-    "directModeFormatSwitch": "이 형식은 직접 연결 모드에서 사용할 수 없습니다. 이 카드를 사용하려면 라우팅 또는 통합 모드로 전환하세요."
+    "directModeFormatSwitch": "이 형식은 직접 연결 모드에서 사용할 수 없습니다. 이 카드를 사용하려면 라우팅 또는 통합 모드로 전환하세요.",
+    "modelGenerationLabel": "세대",
+    "modelGenerationCustom": "사용자 지정",
+    "modelGenerationHint": "이 단계에 사용할 모델 세대를 선택하세요. 요청 모델이 해당 모델 ID로 바뀌며 게이트웨이 접두사와 명명 스타일은 유지됩니다.",
+    "modelGenerationEmpty": "일치하는 세대 없음"
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",

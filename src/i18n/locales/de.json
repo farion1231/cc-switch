@@ -2159,7 +2159,11 @@
     "reasoningEffortOff": "Nicht senden",
     "reasoningEffortPassthrough": "Unverändert senden",
     "directModeFormatInUse": "Diese Karte wird im Direktmodus verwendet: Wenn Sie sie mit diesem Format speichern, schlagen Anfragen fehl. Wechseln Sie zuerst zu Routing oder Aggregation.",
-    "directModeFormatSwitch": "Dieses Format funktioniert im Direktmodus nicht; wechseln Sie zu Routing oder Aggregation, um diese Karte zu verwenden."
+    "directModeFormatSwitch": "Dieses Format funktioniert im Direktmodus nicht; wechseln Sie zu Routing oder Aggregation, um diese Karte zu verwenden.",
+    "modelGenerationLabel": "Generation",
+    "modelGenerationCustom": "Benutzerdefiniert",
+    "modelGenerationHint": "Wählen Sie die Generation für diese Stufe. Das Anforderungsmodell wird auf diese Modell-ID umgeschrieben; Gateway-Präfix und Namensstil bleiben erhalten.",
+    "modelGenerationEmpty": "Keine passende Generation"
   },
   "copilot": {
     "automaticFormat": "Wird automatisch vom Routing gewählt",

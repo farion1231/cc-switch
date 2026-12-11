@@ -2072,7 +2072,11 @@
     "reasoningEffortOff": "Gönderme",
     "reasoningEffortPassthrough": "Olduğu gibi gönder",
     "directModeFormatInUse": "Bu kart doğrudan modda kullanılıyor: bu formatta kaydedilmesi isteklerin başarısız olmasına neden olur. Önce yönlendirmeye veya Birleştirme'ya geçin.",
-    "directModeFormatSwitch": "Bu biçim doğrudan modda çalışmaz; Bu kartı kullanmak için yönlendirmeye veya Birleştirme'ya geçin."
+    "directModeFormatSwitch": "Bu biçim doğrudan modda çalışmaz; Bu kartı kullanmak için yönlendirmeye veya Birleştirme'ya geçin.",
+    "modelGenerationLabel": "Sürüm",
+    "modelGenerationCustom": "Özel",
+    "modelGenerationHint": "Bu kademe için sürümü seçin. İstek modeli, ağ geçidi öneki ve adlandırma biçimi korunarak yeni kimliğe çevrilir.",
+    "modelGenerationEmpty": "Eşleşen sürüm yok"
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
