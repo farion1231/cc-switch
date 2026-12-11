@@ -5773,7 +5773,9 @@
   },
   "autoUpdate": {
     "toggle": "Güncellemeleri otomatik indir",
-    "toggleHelp": "Yeni sürümleri arka planda indirir ve kurmadan önce sorar. Onayınız olmadan hiçbir şey kurulmaz.",
+    "toggleHelp": "CC Switch yazılımının yeni sürümlerini arka planda indirir.",
+    "autoInstallToggle": "Otomatik yükleme",
+    "autoInstallHelp": "İndirilen güncellemeleri otomatik olarak yükler. Kurulumdan sonra CC Switch yeniden başlar. Devam eden yerel yönlendirme istekleri tamamlanana kadar kurulum bekler. Otomatik indirme açık olmalıdır.",
     "unsupported": "Taşınabilir sürümde ve Linux deb / rpm paketlerinde kullanılamaz",
     "readyTitle": "v{{version}} sürümü indirildi",
     "readyBody": "Şimdi kurulsun mu? CC Switch yeniden başlatılacak.",

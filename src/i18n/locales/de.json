@@ -5773,7 +5773,9 @@
   },
   "autoUpdate": {
     "toggle": "Updates automatisch herunterladen",
-    "toggleHelp": "Lädt neue Versionen im Hintergrund herunter und fragt vor der Installation nach. Ohne Ihre Bestätigung wird nichts installiert.",
+    "toggleHelp": "Lädt neue Versionen von CC Switch im Hintergrund herunter.",
+    "autoInstallToggle": "Updates automatisch installieren",
+    "autoInstallHelp": "Installiert heruntergeladene Updates automatisch. CC Switch startet danach neu. Die Installation wartet, bis laufende Anfragen über das lokale Routing abgeschlossen sind. Automatische Downloads müssen aktiviert sein.",
     "unsupported": "Nicht verfügbar für die portable Version und Linux-deb-/rpm-Pakete",
     "readyTitle": "v{{version}} wurde heruntergeladen",
     "readyBody": "Jetzt installieren? CC Switch wird neu gestartet.",

@@ -5773,7 +5773,9 @@
   },
   "autoUpdate": {
     "toggle": "自动下载更新",
-    "toggleHelp": "在后台下载新版本，下载完成后询问是否安装，不会未经确认就安装。",
+    "toggleHelp": "在后台下载 CC Switch 的新版本。",
+    "autoInstallToggle": "自动安装",
+    "autoInstallHelp": "下载后自动安装更新。安装完成后 CC Switch 会重启。如果有正在进行的本地路由请求，会等请求结束后再安装。需要开启自动下载更新。",
     "unsupported": "便携版和 Linux 的 deb / rpm 安装包不支持自动更新",
     "readyTitle": "新版本 v{{version}} 已下载完成",
     "readyBody": "现在安装吗？CC Switch 会重启。",
