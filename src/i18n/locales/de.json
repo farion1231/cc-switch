@@ -1195,6 +1195,20 @@
         "invalidResponse": "Der Dienst hat ungültige Daten zurückgegeben",
         "unavailable": "Der Dienst konnte keine Daten liefern"
       }
+    },
+    "features": {
+      "title": "Funktionen",
+      "help": "Funktionen, die du nicht brauchst, kannst du ausschalten: Der Eintrag verschwindet aus der Seitenleiste, und CC Switch liest und schreibt dafür keine Dateien deiner Apps mehr. Deine Daten bleiben erhalten, und du kannst die Funktion jederzeit wieder einschalten.",
+      "turnedOn": "{{name}} eingeschaltet",
+      "turnedOff": "{{name}} ausgeschaltet",
+      "offDesc": {
+        "mcp": "Bereits in deine Apps geschriebene MCP-Server bleiben unverändert. Nach dem Wiedereinschalten werden sie gemäß deiner Auswahl neu geschrieben.",
+        "skills": "Bereits in deinen Apps installierte Skills bleiben unverändert. Nach dem Wiedereinschalten werden sie neu synchronisiert.",
+        "prompts": "CC Switch liest und schreibt die Prompt-Dateien deiner Apps nicht mehr. Ihr Inhalt bleibt unverändert.",
+        "plugins": "Es wird nur der Eintrag ausgeblendet. In deinen Apps installierte Plugins sind nicht betroffen.",
+        "sessions": "CC Switch liest die Sitzungsaufzeichnungen deiner Apps nicht mehr. Die Sitzungsdateien sind nicht betroffen.",
+        "usage": "CC Switch importiert keine Nutzung mehr aus Sitzungsprotokollen. Anfragen über das Routing werden weiterhin erfasst."
+      }
     }
   },
   "apps": {

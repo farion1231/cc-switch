@@ -403,6 +403,25 @@ describe("OnboardingTour", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("skips the steps about features that are turned off", () => {
+    const onNavigatePage = vi.fn();
+    render(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onNavigatePage={onNavigatePage}
+        disabledFeatures={["usage", "mcp"]}
+      />,
+    );
+    // 用量统计那一步没了；「共用功能」那一步还有别的功能可讲，留着
+    const dots = screen.getByRole("group").querySelectorAll("button");
+    expect(dots).toHaveLength(TOUR_STEPS.length - 1);
+    for (let i = 1; i < dots.length; i++) next();
+    expect(screen.queryByText("tutorial.usage.title")).not.toBeInTheDocument();
+    expect(onNavigatePage).not.toHaveBeenCalledWith("usage");
+    expect(onNavigatePage).toHaveBeenCalledWith("auth");
+  });
+
   it("jumps directly to a step when clicking progress dots", () => {
     render(<OnboardingTour open onClose={vi.fn()} />);
     const dots = screen.getByRole("group").querySelectorAll("button");

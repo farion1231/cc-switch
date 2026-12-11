@@ -1195,6 +1195,20 @@
         "invalidResponse": "服务返回无效数据",
         "unavailable": "服务无法提供数据"
       }
+    },
+    "features": {
+      "title": "功能",
+      "help": "用不到的功能可以关掉：它的入口从侧栏消失，CC Switch 也不再为它读写各应用的文件。数据都留着，随时可以重新打开。",
+      "turnedOn": "已打开「{{name}}」",
+      "turnedOff": "已关闭「{{name}}」",
+      "offDesc": {
+        "mcp": "已经写进各应用的 MCP 保持原样；重新打开后按勾选重新写入。",
+        "skills": "已经装进各应用的 Skills 保持原样；重新打开后重新同步。",
+        "prompts": "CC Switch 不再读写各应用的提示词文件，文件内容保持原样。",
+        "plugins": "只是隐藏入口，各应用里已装的插件不受影响。",
+        "sessions": "CC Switch 不再读取各应用的会话记录，会话文件不受影响。",
+        "usage": "CC Switch 不再从会话日志导入用量；经路由的请求照常记账。"
+      }
     }
   },
   "apps": {

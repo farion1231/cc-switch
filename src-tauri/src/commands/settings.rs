@@ -66,6 +66,8 @@ fn merge_settings_for_save(
     incoming.lightweight_mode = existing.lightweight_mode;
     // 启用名单只经 set_app_managed 改（停用前要先退出路由）；全量保存带的是前端缓存里的旧值。
     incoming.managed_apps = existing.managed_apps.clone();
+    // 功能开关同理，只经 set_feature_enabled 改（重新打开时要补一次同步）。
+    incoming.disabled_features = existing.disabled_features.clone();
     incoming
 }
 
@@ -156,6 +158,70 @@ pub async fn set_app_managed(
     Ok(change)
 }
 
+/// 打开或关掉一项功能（MCP、Skills、提示词、插件、会话、用量统计）。返回名单有没有变。
+///
+/// 关掉只改设置：入口从界面消失，后端不再为它读写文件，已经写进各应用的内容原样留着。
+/// 重新打开时补上关着那段时间错过的：库里还空着就先导入；MCP、Skills 再按库里的开关写一遍
+/// （提示词不写，见下）。
+#[tauri::command]
+pub async fn set_feature_enabled(
+    state: tauri::State<'_, crate::store::AppState>,
+    feature: String,
+    enabled: bool,
+) -> Result<bool, AppError> {
+    use crate::scope::Feature;
+
+    let feature = <Feature as std::str::FromStr>::from_str(&feature)?;
+    let changed = crate::settings::set_feature_enabled(feature, enabled)?;
+    if !changed || !enabled {
+        return Ok(changed);
+    }
+    match feature {
+        Feature::Mcp => {
+            let task_state = state.inner().clone();
+            let imported = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::McpService::import_when_empty(&task_state)
+            })
+            .await;
+            if let Err(error) = imported {
+                log::warn!("打开 MCP 功能：导入任务失败: {error}");
+            }
+            // 和「立即重新同步」一样逐应用拿切换锁再写
+            for app in crate::services::McpService::live_sync_apps() {
+                let _guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+                if let Err(err) = crate::services::McpService::sync_enabled_for_app(&state, &app) {
+                    log::warn!("打开 MCP 功能：写入 {} 失败: {err}", app.as_str());
+                }
+            }
+        }
+        Feature::Skills => {
+            let db = state.db.clone();
+            let synced = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::SkillService::resync_all_apps(&db)
+            })
+            .await;
+            if let Err(error) = synced {
+                log::warn!("打开 Skills 功能：同步任务失败: {error}");
+            }
+        }
+        Feature::Prompts => {
+            // 不重写文件：启用的那条提示词以应用里的文件为准（`PromptService::get_prompts`
+            // 每次读列表都把文件里的改动回填进来），关着时手改的内容和开着时手改的一样读回来
+            let task_state = state.inner().clone();
+            let imported = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::PromptService::import_when_empty(&task_state)
+            })
+            .await;
+            if let Err(error) = imported {
+                log::warn!("打开提示词功能：导入任务失败: {error}");
+            }
+        }
+        // 插件没有后台；会话列表下次打开时现扫；用量由后台定时同步和用量页自己补上
+        Feature::Plugins | Feature::Sessions | Feature::Usage => {}
+    }
+    Ok(changed)
+}
+
 /// 应用刚启用：把客户端里已有的供应商导进数据库（和启动时一样，只读客户端文件）。
 fn import_existing_for_app(state: &crate::store::AppState, app: &AppType) {
     use crate::services::provider;
@@ -192,8 +258,11 @@ fn project_skills_and_prompts(state: &crate::store::AppState, app: &AppType) {
 
 /// 尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。
 fn reproject_qoder_edition(state: &crate::store::AppState) {
-    if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
-        log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+    // Skills、提示词的同步自己看功能开关和应用启用；MCP 这里直接调的是应用自己的写入，要先问一句
+    if crate::scope::Feature::Mcp.enabled_for(&AppType::Qoder) {
+        if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
+            log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+        }
     }
     if let Err(err) =
         crate::services::SkillService::sync_to_app(&state.db, &crate::app_config::AppType::Qoder)
@@ -209,8 +278,10 @@ fn reproject_qoder_edition(state: &crate::store::AppState) {
 
 /// 尽力而为：切换 WorkBuddy 版本后把已开启的 MCP、Skills、提示词重新写进选中版本的目录。
 fn reproject_workbuddy_edition(state: &crate::store::AppState) {
-    if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
-        log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+    if crate::scope::Feature::Mcp.enabled_for(&AppType::WorkBuddy) {
+        if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
+            log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+        }
     }
     if let Err(err) = crate::services::SkillService::sync_to_app(
         &state.db,
@@ -940,7 +1011,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn frontend_save_keeps_a_managed_apps_change_made_after_the_merge() {
+    fn frontend_save_keeps_app_and_feature_changes_made_after_the_merge() {
         use crate::app_config::AppType;
         use crate::settings;
 
@@ -949,11 +1020,32 @@ mod tests {
             settings::get_settings_for_frontend(),
             &settings::get_settings(),
         );
-        // 合并快照之后、落盘之前停用了 Codex
+        // 合并快照之后、落盘之前停用了 Codex、关掉了 MCP
         assert!(settings::set_app_managed(&AppType::Codex, false).unwrap());
+        assert!(settings::set_feature_enabled(crate::scope::Feature::Mcp, false).unwrap());
         settings::update_settings_from_frontend(merged).unwrap();
         assert!(!settings::get_settings().manages(&AppType::Codex));
         assert!(settings::get_settings().manages(&AppType::Claude));
+        assert!(settings::feature_disabled(crate::scope::Feature::Mcp));
+    }
+
+    #[test]
+    fn full_save_cannot_change_the_disabled_features_list() {
+        let existing = AppSettings {
+            disabled_features: Some(vec!["mcp".into()]),
+            ..AppSettings::default()
+        };
+        // 前端缓存里是旧名单：整份保存不改它，只有 set_feature_enabled 能改。
+        for stale in [None, Some(vec!["skills".to_string()])] {
+            let incoming = AppSettings {
+                disabled_features: stale,
+                ..AppSettings::default()
+            };
+            assert_eq!(
+                merge_settings_for_save(incoming, &existing).disabled_features,
+                existing.disabled_features
+            );
+        }
     }
 
     #[test]

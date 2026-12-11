@@ -123,12 +123,12 @@ fn scanners() -> [(&'static str, Scanner); 19] {
     ]
 }
 
-/// 停用的应用不扫：不读它的会话文件。它也不进 `complete_providers`，正文索引里已有的条目
+/// 停用的应用不扫、会话功能关着时全都不扫：不读它的会话文件。它也不进 `complete_providers`，正文索引里已有的条目
 /// 原样留着，重新启用后的下一次扫描再对账。
 fn provider_enabled(provider: &str) -> bool {
     provider
         .parse::<crate::app_config::AppType>()
-        .map(|app| crate::scope::app_enabled(&app))
+        .map(|app| crate::scope::Feature::Sessions.enabled_for(&app))
         .unwrap_or(true)
 }
 
@@ -246,7 +246,9 @@ pub fn delete_session(
     source_path: &str,
 ) -> Result<bool, String> {
     if let Ok(app) = provider_id.parse::<crate::app_config::AppType>() {
-        crate::scope::require_enabled(&app).map_err(|e| e.to_string())?;
+        crate::scope::Feature::Sessions
+            .require_for(&app)
+            .map_err(|e| e.to_string())?;
     }
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
@@ -450,6 +452,16 @@ mod tests {
         let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
         assert!(error.contains("Claude Code"), "{error}");
         assert!(error.contains("not enabled"), "{error}");
+    }
+
+    #[test]
+    fn nothing_is_scanned_or_deleted_while_the_sessions_feature_is_off() {
+        let _features = crate::scope::disable_features_for_test(&[crate::scope::Feature::Sessions]);
+        assert!(scanners()
+            .into_iter()
+            .all(|(provider, _)| !provider_enabled(provider)));
+        let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
+        assert!(error.contains("Sessions is turned off"), "{error}");
     }
 
     #[test]

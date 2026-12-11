@@ -6,6 +6,7 @@ import { DISPLAY_CURRENCIES } from "@/components/usage/format";
 import type { AppId } from "@/lib/api/types";
 import { isValidUserAgentHeader } from "@/lib/userAgent";
 import { orderAppIds } from "@/config/appConfig";
+import { FEATURE_IDS } from "@/config/features";
 import type { Provider } from "@/types";
 import {
   CUSTOM_ICON_PREFIX,
@@ -141,6 +142,10 @@ describe("frontend copies of backend constants", () => {
       }
     },
   );
+
+  it("lists the same switchable features as the backend", () => {
+    expect([...FEATURE_IDS]).toEqual(backend.features);
+  });
 
   it.each(backend.appOrder)(
     "resolves saved app order $saved the same way",

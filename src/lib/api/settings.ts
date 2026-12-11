@@ -74,6 +74,14 @@ export const settingsApi = {
     return await invoke("set_app_managed", { app, managed });
   },
 
+  /**
+   * 打开或关掉一项功能（设置 → 通用的功能开关）。关掉后入口从界面消失，CC Switch 不再为它
+   * 读写各应用的文件；重新打开时后端补上关着那段时间错过的同步。返回名单有没有变。
+   */
+  async setFeatureEnabled(feature: string, enabled: boolean): Promise<boolean> {
+    return await invoke("set_feature_enabled", { feature, enabled });
+  },
+
   /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
   async hasCodexUnifyHistoryBackup(): Promise<boolean> {
     return await invoke("has_codex_unify_history_backup");

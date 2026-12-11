@@ -82,6 +82,7 @@ export function FirstRunNoticeDialog({
       open={isOpen}
       onClose={handleClose}
       onNavigatePage={onNavigatePage}
+      disabledFeatures={settings?.disabledFeatures}
     />
   );
 }

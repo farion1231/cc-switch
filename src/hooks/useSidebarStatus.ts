@@ -29,7 +29,12 @@ const MANAGED_AUTH_PROVIDERS: ManagedAuthProvider[] = [
 /**
  * 侧栏需要的状态：每个应用的模式标签和提醒、今日花费与 Token、授权中心是否有账号要重新登录。
  */
-export function useSidebarStatus() {
+export function useSidebarStatus({
+  usage = true,
+}: {
+  /** 用量统计功能开着才查今日用量；关着时各项都是 0 */
+  usage?: boolean;
+} = {}) {
   const { data: settings } = useSettingsQuery();
   const { data: proxyStatus } = useProxyStatusQuery();
   const visibleAuthTargets = useMemo(() => {
@@ -56,9 +61,12 @@ export function useSidebarStatus() {
       staleTime: 30_000,
     })),
   });
-  const { data: todaySummary } = useUsageSummary(TODAY, undefined, {
+  const { data: cachedTodaySummary } = useUsageSummary(TODAY, undefined, {
+    enabled: usage,
     refetchInterval: 60_000,
   });
+  // 查询停了缓存还在：功能关着时不拿旧数显示
+  const todaySummary = usage ? cachedTodaySummary : undefined;
 
   const authStatuses = useQueries({
     queries: MANAGED_AUTH_PROVIDERS.map((provider) => ({

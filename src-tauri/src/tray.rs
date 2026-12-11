@@ -3085,6 +3085,8 @@ pub struct PanelModel {
     pub lightweight: bool,
     /// 有应用在用路由服务时「退出」的后果，写在退出按钮的提示里。
     pub quit_hint: Option<String>,
+    /// 用量统计功能开着（设置 → 通用）。关着时面板不显示「用量」页。
+    pub usage_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3377,6 +3379,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
         quit_hint: status
             .routing_in_use
             .then(|| texts.quit_stops_routing.to_string()),
+        usage_enabled: crate::scope::Feature::Usage.enabled(),
     })
 }
 

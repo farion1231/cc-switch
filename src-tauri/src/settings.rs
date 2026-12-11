@@ -715,6 +715,13 @@ pub struct AppSettings {
     /// 只经 [`set_app_managed`] 改：整份保存带来的是前端缓存里的旧值（`merge_settings_for_save`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed_apps: Option<Vec<String>>,
+    /// 关掉的功能（[`crate::scope::Feature`] 的 ID）。黑名单：没有这个字段＝全部开着，以后新增的
+    /// 功能默认可见。关掉的功能入口从界面消失，后端不为它读写任何应用的文件。判断一律经
+    /// [`crate::scope::Feature`]。
+    ///
+    /// 只经 [`set_feature_enabled`] 改，理由同 `managed_apps`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_features: Option<Vec<String>>,
 
     // ===== 设备级目录覆盖 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -923,6 +930,7 @@ impl Default for AppSettings {
             hidden_auth_sections: None,
             auth_section_order: None,
             managed_apps: None,
+            disabled_features: None,
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
@@ -977,6 +985,44 @@ impl AppSettings {
         self.managed_apps
             .as_ref()
             .is_none_or(|apps| apps.iter().any(|id| id == app.as_str()))
+    }
+
+    /// 这项功能是不是关着。不认识的 ID（新版本写的）不影响别的功能。
+    pub fn feature_disabled(&self, feature: crate::scope::Feature) -> bool {
+        self.disabled_features
+            .as_ref()
+            .is_some_and(|ids| ids.iter().any(|id| id == feature.as_str()))
+    }
+
+    /// 打开或关掉一项功能之后的黑名单；没变化返回 `None`。名单按固定顺序排，不认识的 ID
+    /// 原样留在后面（降级再升级不丢），空了就整个字段去掉。
+    pub(crate) fn disabled_features_after(
+        &self,
+        feature: crate::scope::Feature,
+        enabled: bool,
+    ) -> Option<Option<Vec<String>>> {
+        use crate::scope::Feature;
+        if self.feature_disabled(feature) != enabled {
+            return None;
+        }
+        let mut next: Vec<String> = Feature::ALL
+            .into_iter()
+            .filter(|candidate| {
+                if *candidate == feature {
+                    !enabled
+                } else {
+                    self.feature_disabled(*candidate)
+                }
+            })
+            .map(|candidate| candidate.as_str().to_string())
+            .collect();
+        let unknown = self.disabled_features.iter().flatten().filter(|id| {
+            !Feature::ALL
+                .iter()
+                .any(|feature| feature.as_str() == id.as_str())
+        });
+        next.extend(unknown.cloned());
+        Some((!next.is_empty()).then_some(next))
     }
 
     /// 启用或停用一个应用之后的名单，按默认顺序排好；没变化返回 `None`。
@@ -1381,8 +1427,9 @@ fn update_settings_inner(
     // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
     if from_frontend {
         keep_current_providers(&mut new_settings, &guard);
-        // 启用名单同理：只经 [`set_app_managed`] 改，这期间也可能变了。
+        // 启用名单和功能名单同理：只经 [`set_app_managed`] / [`set_feature_enabled`] 改，这期间也可能变了。
         new_settings.managed_apps = guard.managed_apps.clone();
+        new_settings.disabled_features = guard.disabled_features.clone();
     }
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
@@ -1616,6 +1663,27 @@ pub fn set_app_managed(app: &AppType, managed: bool) -> Result<bool, AppError> {
     };
     let mut next = guard.clone();
     next.managed_apps = Some(next_apps);
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(true)
+}
+
+/// 这项功能是不是关着。门控点一律经 [`crate::scope::Feature`]，不要直接调这里。
+pub(crate) fn feature_disabled(feature: crate::scope::Feature) -> bool {
+    read_settings().feature_disabled(feature)
+}
+
+/// 打开或关掉一项功能。返回名单有没有变。
+pub fn set_feature_enabled(
+    feature: crate::scope::Feature,
+    enabled: bool,
+) -> Result<bool, AppError> {
+    let mut guard = write_settings();
+    let Some(next_features) = guard.disabled_features_after(feature, enabled) else {
+        return Ok(false);
+    };
+    let mut next = guard.clone();
+    next.disabled_features = next_features;
     save_settings_file(&next)?;
     *guard = next;
     Ok(true)
@@ -2341,6 +2409,73 @@ mod tests {
         .expect("visible apps");
 
         assert!(visible.is_visible(&AppType::ClaudeDesktop));
+    }
+
+    #[test]
+    fn disabled_features_is_a_blocklist_that_disappears_when_empty() {
+        use crate::scope::Feature;
+
+        let settings: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(Feature::ALL
+            .into_iter()
+            .all(|feature| !settings.feature_disabled(feature)));
+        assert!(serde_json::to_value(&settings)
+            .expect("serialize")
+            .get("disabledFeatures")
+            .is_none());
+        // 本来就开着：没变化
+        assert_eq!(settings.disabled_features_after(Feature::Mcp, true), None);
+
+        // 按固定顺序排，和点的先后无关
+        let mut settings = settings;
+        for feature in [Feature::Usage, Feature::Mcp] {
+            settings.disabled_features = settings
+                .disabled_features_after(feature, false)
+                .expect("changed");
+        }
+        assert_eq!(
+            settings.disabled_features,
+            Some(vec!["mcp".to_string(), "usage".to_string()])
+        );
+        assert!(settings.feature_disabled(Feature::Mcp));
+        assert!(!settings.feature_disabled(Feature::Skills));
+        assert_eq!(settings.disabled_features_after(Feature::Mcp, false), None);
+        let saved = serde_json::to_value(&settings).expect("serialize");
+        assert_eq!(
+            saved["disabledFeatures"],
+            serde_json::json!(["mcp", "usage"])
+        );
+
+        // 全部打开后字段整个去掉，settings.json 回到没用过这个功能的样子
+        for feature in [Feature::Mcp, Feature::Usage] {
+            settings.disabled_features = settings
+                .disabled_features_after(feature, true)
+                .expect("changed");
+        }
+        assert_eq!(settings.disabled_features, None);
+    }
+
+    #[test]
+    fn disabled_features_keeps_ids_this_version_does_not_know() {
+        use crate::scope::Feature;
+
+        // 新版本写的 ID：不影响已知功能，改名单时原样留着
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"disabledFeatures":["someday","skills"]}"#).expect("parse");
+        assert!(settings.feature_disabled(Feature::Skills));
+        assert!(!settings.feature_disabled(Feature::Mcp));
+        assert_eq!(
+            settings.disabled_features_after(Feature::Skills, true),
+            Some(Some(vec!["someday".to_string()]))
+        );
+        assert_eq!(
+            settings.disabled_features_after(Feature::Mcp, false),
+            Some(Some(vec![
+                "mcp".to_string(),
+                "skills".to_string(),
+                "someday".to_string()
+            ]))
+        );
     }
 
     #[test]

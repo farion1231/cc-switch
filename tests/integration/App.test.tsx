@@ -1171,6 +1171,20 @@ describe("App integration with MSW", () => {
     );
   });
 
+  it("falls back to the provider page when the stored page's feature is turned off", async () => {
+    // 上次停在 Skills 页，之后把 Skills 功能关了（设置 → 通用）
+    localStorage.setItem("cc-switch-last-view", "skills");
+    setSettings({ disabledFeatures: ["skills", "sessions"] });
+    const { default: App } = await import("@/App");
+    renderApp(App);
+
+    expect(await screen.findByTestId("provider-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("unified-skills-panel")).toBeNull();
+    await waitFor(() =>
+      expect(localStorage.getItem("cc-switch-last-view")).toBe("providers"),
+    );
+  });
+
   it("navigates OpenClaw and Hermes pages with underline tabs", async () => {
     const { default: App } = await import("@/App");
     renderApp(App);

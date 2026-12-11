@@ -5,6 +5,7 @@ use crate::app_config::{AppType, McpApps, McpServer, MultiAppConfig};
 use crate::database::UnreadableEntry;
 use crate::error::AppError;
 use crate::mcp;
+use crate::scope::Feature;
 use crate::store::AppState;
 
 /// MCP 相关业务逻辑（v3.7.0 统一结构）
@@ -85,7 +86,7 @@ fn commits_with_db(app: &AppType) -> bool {
 fn live_flags(apps: &McpApps) -> McpApps {
     let mut live = apps.clone();
     for app in apps.enabled_apps() {
-        if !crate::scope::app_enabled(&app) {
+        if !Feature::Mcp.enabled_for(&app) {
             live.set_enabled_for(&app, false);
         }
     }
@@ -106,8 +107,8 @@ impl McpService {
         let mut found: IndexMap<String, Vec<String>> = IndexMap::new();
         let mut failed_apps = Vec::new();
         for app in MCP_IMPORT_APPS {
-            // 停用的应用导入也不收，扫出来只会是一条永远导不进去的提示
-            if !crate::scope::app_enabled(&app) {
+            // 应用停用或 MCP 功能关着时导入也不收，扫出来只会是一条永远导不进去的提示
+            if !Feature::Mcp.enabled_for(&app) {
                 continue;
             }
             match Self::discover_from_app(&app, &rows.readable) {
@@ -194,7 +195,7 @@ impl McpService {
         let live_apps = live_flags(&server.apps);
 
         // Keep our disabled OMP tombstone in step with edits while the checkbox is off.
-        let managed_omp = crate::scope::app_enabled(&AppType::Omp)
+        let managed_omp = Feature::Mcp.enabled_for(&AppType::Omp)
             && (live_apps.omp
                 || prev_apps.omp
                 || previous.as_ref().is_some_and(|saved| {
@@ -343,7 +344,7 @@ impl McpService {
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
-        for app in crate::scope::enabled_apps().filter(|app| !commits_with_db(app)) {
+        for app in Feature::Mcp.apps().filter(|app| !commits_with_db(app)) {
             if prev_apps.is_enabled_for(&app) && !live_apps.is_enabled_for(&app) {
                 Self::remove_server_from_app(&server.id, &app)?;
             }
@@ -467,14 +468,14 @@ impl McpService {
             }
             // A false agy flag carries no ownership history. Even an identical disabled
             // native entry may belong to the user; leave it intact without proof of ownership.
-            if !server.apps.pi && crate::scope::app_enabled(&AppType::Pi) {
+            if !server.apps.pi && Feature::Mcp.enabled_for(&AppType::Pi) {
                 // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）
                 if let Err(err) = mcp::pi::remove_disabled_if_managed(id, &server.server) {
                     log::warn!("清理 Pi 中已禁用的 MCP 条目 '{id}' 失败: {err}");
                 }
             }
 
-            if !server.apps.omp && crate::scope::app_enabled(&AppType::Omp) {
+            if !server.apps.omp && Feature::Mcp.enabled_for(&AppType::Omp) {
                 if let Err(err) = mcp::omp::remove_disabled_if_managed(id, &server.server) {
                     log::warn!("Cleaning disabled Oh My Pi MCP '{id}' failed: {err}");
                 }
@@ -509,7 +510,7 @@ impl McpService {
         app: AppType,
         enabled: bool,
     ) -> Result<(), AppError> {
-        if !crate::scope::app_enabled(&app) {
+        if !Feature::Mcp.enabled_for(&app) {
             // 应用停用着：只记标志，不碰它的文件，重新启用时再投影。
             state
                 .db
@@ -594,7 +595,7 @@ impl McpService {
 
     /// 将 MCP 服务器同步到指定应用
     fn sync_server_to_app(server: &McpServer, app: &AppType) -> Result<(), AppError> {
-        if !crate::scope::app_enabled(app) {
+        if !Feature::Mcp.enabled_for(app) {
             return Ok(());
         }
         match app {
@@ -660,7 +661,7 @@ impl McpService {
     }
 
     fn remove_server_from_app(id: &str, app: &AppType) -> Result<(), AppError> {
-        if !crate::scope::app_enabled(app) {
+        if !Feature::Mcp.enabled_for(app) {
             return Ok(());
         }
         match app {
@@ -712,7 +713,7 @@ impl McpService {
         let servers = Self::get_all_servers(state)?;
 
         let mut failures: Vec<String> = Vec::new();
-        for app in crate::scope::enabled_apps() {
+        for app in Feature::Mcp.apps() {
             if let Err(err) = Self::project_servers_to_app(&servers, &app) {
                 log::warn!("同步 MCP 到 {app:?} 失败: {err}");
                 failures.push(format!("{}: {err}", app.as_str()));
@@ -739,7 +740,8 @@ impl McpService {
 
     /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持；停用的应用不在内）
     pub fn live_sync_apps() -> Vec<AppType> {
-        crate::scope::enabled_apps()
+        Feature::Mcp
+            .apps()
             .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
             .collect()
     }
@@ -792,7 +794,7 @@ impl McpService {
         app: &AppType,
     ) -> Result<(), AppError> {
         if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop)
-            || !crate::scope::app_enabled(app)
+            || !Feature::Mcp.enabled_for(app)
         {
             return Ok(());
         }
@@ -834,6 +836,35 @@ impl McpService {
         )))
     }
 
+    /// 库里一条 MCP 都没有时，把这几个应用里已有的导进来。启动时调，重新打开 MCP 功能时也调
+    /// （功能关着的那段时间启动不会导入）。只读客户端文件；功能关着或应用停用的自动跳过。
+    pub fn import_when_empty(state: &AppState) {
+        if !state.db.is_mcp_table_empty().unwrap_or(false) {
+            return;
+        }
+        log::info!("MCP table empty, importing from live configurations...");
+        for app in [
+            AppType::Claude,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::OpenCode,
+            AppType::Hermes,
+        ] {
+            if !Feature::Mcp.enabled_for(&app) {
+                continue;
+            }
+            let label = app.display_name();
+            match Self::import_from_app(state, &app) {
+                Ok(count) if count > 0 => {
+                    log::info!("✓ Imported {count} MCP server(s) from {label}");
+                }
+                Ok(_) => log::debug!("○ No {label} MCP servers found to import"),
+                Err(e) => log::warn!("✗ Failed to import {label} MCP: {e}"),
+            }
+        }
+    }
+
     /// 从单个应用的 live 配置导入 MCP，返回新导入的数量。
     ///
     /// 已存在的服务器只启用该应用，不覆盖其他字段。导入只读 live 配置，
@@ -848,7 +879,7 @@ impl McpService {
         app: &AppType,
         selection: Option<&HashSet<String>>,
     ) -> Result<usize, AppError> {
-        if !crate::scope::app_enabled(app) {
+        if !Feature::Mcp.enabled_for(app) {
             return Ok(0);
         }
         let read_live: fn(&mut MultiAppConfig) -> Result<usize, AppError> = match app {
@@ -1089,6 +1120,100 @@ mod tests {
         McpService::toggle_app(&state, "filesrv", AppType::Agy, false).expect("toggle off");
         assert!(!codex().contains("filesrv"), "{}", codex());
         assert_ne!(agy(), agy_before);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn with_the_mcp_feature_off_flags_are_kept_and_no_app_file_is_touched() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", home.path())
+            .set("HOME", home.path());
+        crate::settings::reload_settings().unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        let codex =
+            || std::fs::read_to_string(home.path().join(".codex/config.toml")).unwrap_or_default();
+        let agy = || {
+            std::fs::read_to_string(home.path().join(".gemini/config/mcp_config.json"))
+                .unwrap_or_default()
+        };
+
+        let mut filesrv = server("filesrv");
+        filesrv.apps.codex = true;
+        filesrv.apps.agy = true;
+        McpService::upsert_server(&state, filesrv.clone()).expect("add while on");
+        let (codex_before, agy_before) = (codex(), agy());
+        assert!(codex_before.contains("filesrv") && agy_before.contains("\"filesrv\""));
+
+        {
+            let _features = crate::scope::disable_features_for_test(&[Feature::Mcp]);
+
+            // 关着时没有界面入口，但项目切换、云同步落库之类仍可能走到这些函数
+            let mut other = server("othersrv");
+            other.apps.codex = true;
+            McpService::upsert_server(&state, other).expect("add");
+            McpService::toggle_app(&state, "filesrv", AppType::Codex, false).expect("toggle");
+            McpService::sync_all_enabled(&state).expect("project");
+            McpService::sync_enabled_for_app(&state, &AppType::Agy).expect("project one");
+            assert!(McpService::live_sync_apps().is_empty());
+            assert_eq!(
+                McpService::import_from_app(&state, &AppType::Codex).expect("import"),
+                0
+            );
+            assert!(McpService::delete_server(&state, "othersrv").expect("delete"));
+
+            assert_eq!(codex(), codex_before);
+            assert_eq!(agy(), agy_before);
+            let listed = McpService::get_all_servers(&state).unwrap();
+            assert!(!listed["filesrv"].apps.codex && listed["filesrv"].apps.agy);
+        }
+
+        // 重新打开后按库里的标志补写：关着时取消的那个勾现在才从 Codex 里删掉
+        McpService::sync_all_enabled(&state).expect("project after turning on");
+        assert!(!codex().contains("filesrv"), "{}", codex());
+        assert!(agy().contains("\"filesrv\""), "{}", agy());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn unmanaged_scan_skips_disabled_apps_and_the_mcp_feature_switch() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", home.path())
+            .set("HOME", home.path());
+        crate::settings::reload_settings().unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        std::fs::write(
+            home.path().join(".claude.json"),
+            r#"{"mcpServers":{"from-claude":{"command":"npx"}}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(home.path().join(".gemini")).unwrap();
+        std::fs::write(
+            home.path().join(".gemini/settings.json"),
+            r#"{"mcpServers":{"from-gemini":{"command":"npx"}}}"#,
+        )
+        .unwrap();
+        let ids = |state: &AppState| -> Vec<String> {
+            McpService::scan_unmanaged(state)
+                .unwrap()
+                .servers
+                .into_iter()
+                .map(|server| server.id)
+                .collect()
+        };
+
+        assert_eq!(ids(&state), ["from-claude", "from-gemini"]);
+        {
+            // 停用的应用导入时也不收，扫描不该再提示它的条目
+            let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+            assert_eq!(ids(&state), ["from-claude"]);
+        }
+        {
+            let _features = crate::scope::disable_features_for_test(&[Feature::Mcp]);
+            assert!(ids(&state).is_empty());
+        }
     }
 
     #[test]
