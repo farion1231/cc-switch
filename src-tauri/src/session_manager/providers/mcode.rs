@@ -15,6 +15,7 @@ pub(crate) fn open_database() -> rusqlite::Result<Connection> {
     Connection::open_with_flags(database_path(), OpenFlags::SQLITE_OPEN_READ_ONLY)
 }
 
+#[cfg(test)]
 pub fn scan_sessions() -> Vec<SessionMeta> {
     scan_sessions_with_status(&mut ScanStatus::default())
 }

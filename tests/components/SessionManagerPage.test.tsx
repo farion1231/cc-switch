@@ -16,6 +16,7 @@ import { sessionsApi } from "@/lib/api/sessions";
 import { settingsApi } from "@/lib/api/settings";
 import type { SessionMessage, SessionMeta } from "@/types";
 import { setSessionFixtures, setSettings } from "../msw/state";
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -624,6 +625,74 @@ describe("SessionManagerPage", () => {
     expect(
       within(sessionList()).getByRole("heading", { name: "更早" }),
     ).toBeInTheDocument();
+  });
+
+  it("discards a closed reader's trace when its transcript finishes in the background", async () => {
+    window.localStorage.setItem("cc-switch:session-perf", "1");
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const stream = vi
+      .spyOn(sessionsApi, "streamMessages")
+      .mockImplementationOnce(async (_provider, _path, receive) => {
+        await pending;
+        receive({ type: "done", payloadBytes: 0 });
+      });
+    try {
+      const { client } = renderPage("codex");
+      await screen.findByText("Alpha Session");
+      openRow("Alpha Session");
+      await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
+      finish();
+      await waitFor(() =>
+        expect(
+          client.getQueryData([
+            "sessionTranscript",
+            "codex",
+            "/mock/codex/session-1.jsonl",
+          ]),
+        ).toMatchObject({ done: true }),
+      );
+      openRow("Alpha Session");
+      await new Promise(requestAnimationFrame);
+      expect(stream).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
+      openRow("Beta Session");
+      await waitFor(() =>
+        expect(debug).toHaveBeenCalledWith(
+          expect.stringMatching(/session-2\.jsonl:.*rendered=/),
+        ),
+      );
+      expect(debug.mock.calls.flat().join(" ")).not.toContain(
+        "transcript:/mock/codex/session-1.jsonl",
+      );
+    } finally {
+      finish();
+      stream.mockRestore();
+      debug.mockRestore();
+    }
+  });
+
+  it("keeps the search query while switching between visible apps", async () => {
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "Session" },
+    });
+    await openAppMenu();
+    await userEvent.click(
+      screen.getByRole("menuitemradio", { name: /^Claude Code/ }),
+    );
+    await screen.findByRole("button", { name: "Claude Session" });
+    await waitForOverlayTransition();
+    await openAppMenu();
+    await userEvent.click(
+      screen.getByRole("menuitemradio", { name: /^Codex/ }),
+    );
+    await screen.findByRole("button", { name: "Alpha Session" });
   });
 
   it("only offers apps that are shown in the sidebar", async () => {

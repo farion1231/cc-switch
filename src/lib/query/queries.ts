@@ -6,6 +6,7 @@ import { sessionsApi } from "@/lib/api/sessions";
 import type { AppId } from "@/lib/api/types";
 import type { Provider, UsageResult, SessionMeta } from "@/types";
 import { usageKeys } from "@/lib/query/usage";
+import { endSessionTrace, startSessionTrace } from "@/lib/sessionPerf";
 import { extractErrorMessage } from "@/utils/errorUtils";
 export { useSettingsQuery } from "./settings";
 
@@ -303,7 +304,12 @@ export const useUsageQuery = (
 export const useSessionsQuery = () => {
   return useQuery<SessionMeta[]>({
     queryKey: ["sessions"],
-    queryFn: async () => sessionsApi.list(),
+    queryFn: async () => {
+      startSessionTrace("list");
+      const sessions = await sessionsApi.list();
+      endSessionTrace("list", `fetched(${sessions.length})`);
+      return sessions;
+    },
     staleTime: 30 * 1000,
   });
 };

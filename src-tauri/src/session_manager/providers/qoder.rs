@@ -25,6 +25,7 @@ pub fn session_roots() -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(test)]
 pub fn scan_sessions() -> Vec<SessionMeta> {
     scan_sessions_with_status(&mut ScanStatus::default())
 }

@@ -2,6 +2,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,8 +16,15 @@ import { ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   clearSessionImageCache,
+  transcriptTraceId,
   type SessionTranscriptResult,
 } from "@/lib/query/sessions";
+import {
+  discardSessionTrace,
+  endSessionTrace,
+  markSessionTrace,
+  startSessionTrace,
+} from "@/lib/sessionPerf";
 import { toast } from "@/lib/toast";
 
 import { sessionsApi } from "@/lib/api";
@@ -227,6 +235,7 @@ export function SessionReader({
     [session.providerId],
   );
   const failed = transcript.isError;
+  const traceId = transcriptTraceId(session.sourcePath ?? undefined);
 
   // 流式数据每到一批就重建 turn；交给低优先级渲染，滚动和点击不被打断
   const messages = useDeferredValue(transcript.messages);
@@ -289,6 +298,30 @@ export function SessionReader({
   const activeKey = activeRowIndex >= 0 ? rows[activeRowIndex].key : null;
   // 高亮词跟命中计算用同一个低优先级值：长会话里每次按键都整页重新解析 Markdown 会卡输入
   const highlightQuery = deferredFind || listQuery;
+
+  // The trace belongs to this visit. The query can finish after the reader closes.
+  useLayoutEffect(() => {
+    if (transcript.isStreaming) startSessionTrace(traceId);
+  }, [traceId, transcript.isStreaming]);
+  useLayoutEffect(() => () => discardSessionTrace(traceId), [traceId]);
+
+  // 打点：第一批内容画出来、全部内容画出来
+  const hasRows = rows.length > 0;
+  const settled = !transcript.isStreaming && messages === transcript.messages;
+  useEffect(() => {
+    if (!hasRows) return;
+    const frame = requestAnimationFrame(() =>
+      markSessionTrace(traceId, "firstPaint"),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [hasRows, traceId]);
+  useEffect(() => {
+    if (!settled) return;
+    const frame = requestAnimationFrame(() =>
+      endSessionTrace(traceId, "rendered"),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [settled, traceId]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,

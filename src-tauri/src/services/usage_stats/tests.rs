@@ -5446,3 +5446,52 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
     );
     Ok(())
 }
+
+#[test]
+fn has_usage_data_matches_the_all_time_summary() {
+    let db = Database::memory().unwrap();
+    let summary_has_rows = |db: &Database| {
+        db.get_usage_summary(None, None, None, None, None)
+            .unwrap()
+            .total_requests
+            > 0
+    };
+    assert!(!db.has_usage_data().unwrap());
+    assert!(!summary_has_rows(&db));
+
+    // 只有按天汇总的行（明细已裁剪）也算有用量
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO usage_daily_rollups (date, app_type, provider_id, model, request_count, success_count)
+             VALUES ('2026-01-01', 'claude', 'p', 'm', 3, 3)",
+            [],
+        )
+        .unwrap();
+    assert!(db.has_usage_data().unwrap());
+    assert!(summary_has_rows(&db));
+
+    // 只有明细行，且会话行和代理行重复被去重：代理行仍然算数
+    db.conn
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM usage_daily_rollups", [])
+        .unwrap();
+    {
+        let conn = db.conn.lock().unwrap();
+        for (id, source, created_at) in
+            [("s1", "session_log", 1_000_000), ("p1", "proxy", 1_000_010)]
+        {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, latency_ms, status_code, created_at, data_source)
+                 VALUES (?1, 'p', 'claude', 'opus', 10, 2, 0, 200, ?2, ?3)",
+                params![id, created_at, source],
+            )
+            .unwrap();
+        }
+    }
+    assert!(db.has_usage_data().unwrap());
+    assert!(summary_has_rows(&db));
+}
