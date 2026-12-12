@@ -342,6 +342,91 @@ pub(crate) fn sync_app_cards(
     Ok(created)
 }
 
+/// The app's unbound official card (native login), created from the seed when none exists.
+fn native_login_card(
+    db: &Database,
+    app: &AppType,
+    providers: &mut indexmap::IndexMap<String, Provider>,
+) -> Result<Provider, AppError> {
+    let seed_id = official_seed_for_app(app)
+        .map(|seed| seed.id)
+        .unwrap_or("agy-official");
+    if let Some(card) = providers
+        .get(seed_id)
+        .into_iter()
+        .chain(providers.values())
+        .find(|card| {
+            is_official_for_app(app, card)
+                && bound_official_account_id(app, card).is_none()
+                && (*app != AppType::Codex
+                    || crate::proxy::providers::is_codex_official_provider(card))
+        })
+    {
+        return Ok(card.clone());
+    }
+    let id = if db.provider_exists(seed_id, app)? {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        seed_id.to_owned()
+    };
+    let card = build_official_card(
+        app,
+        id,
+        None,
+        db.next_sort_index_for_app(app)?,
+        chrono::Utc::now().timestamp_millis(),
+    );
+    db.save_provider(app, &card)?;
+    providers.insert(card.id.clone(), card.clone());
+    Ok(card)
+}
+
+/// Cards bound to an account that is not on this device are hidden. Before accounts and their
+/// cards were removed together, deleting an account left its card behind, and that card can still
+/// be the direct pointer: the page then shows nothing in use. The pointer is device-local, so the
+/// account was deleted here; point it at the native-login card instead. The client files are not
+/// rewritten — the hidden card was an official card too, so the client already uses the native
+/// login. `accounts` must be the complete local list. Returns whether the pointer moved.
+pub(crate) fn release_hidden_current(
+    db: &Database,
+    app: &AppType,
+    accounts: &[OfficialAccountEntry],
+) -> Result<bool, AppError> {
+    if app.spec().additive || auth_provider_for_app(app).is_none() {
+        return Ok(false);
+    }
+    use crate::mode::{current, operation, state as mode};
+    let Some(direct) = current::provider_for(db, app, current::Purpose::Direct)? else {
+        return Ok(false);
+    };
+    let mut providers = db.get_provider_rows(app)?.readable;
+    let Some(account_id) = providers
+        .get(&direct)
+        .and_then(|card| bound_official_account_id(app, card))
+    else {
+        return Ok(false);
+    };
+    if accounts
+        .iter()
+        .any(|account| account.id.trim() == account_id)
+    {
+        return Ok(false);
+    }
+    let native = native_login_card(db, app, &mut providers)?;
+    let store = crate::live::engine::DeviceStore::for_device();
+    operation::commit_target(
+        db,
+        &store,
+        app.as_str(),
+        &mode::PendingTarget::pointer(Some(native.id.clone())),
+    )?;
+    log::info!(
+        "[OfficialAccountCards] {app} 当前卡 {direct} 绑定的账号已不在本机，改指向 {}",
+        native.id
+    );
+    Ok(true)
+}
+
 /// Caller holds the app switch lock through credential removal and deletion of the returned rows.
 pub(crate) fn prepare_account_card_removal(
     state: &AppState,
@@ -369,38 +454,7 @@ pub(crate) fn prepare_account_card_removal(
         .as_ref()
         .is_some_and(|id| removed.contains(id));
     if replace_direct || replace_route {
-        let seed_id = official_seed_for_app(app)
-            .map(|seed| seed.id)
-            .unwrap_or("agy-official");
-        let native = match providers
-            .get(seed_id)
-            .into_iter()
-            .chain(providers.values())
-            .find(|card| {
-                is_official_for_app(app, card)
-                    && bound_official_account_id(app, card).is_none()
-                    && (*app != AppType::Codex
-                        || crate::proxy::providers::is_codex_official_provider(card))
-            }) {
-            Some(card) => card.clone(),
-            None => {
-                let id = if db.provider_exists(seed_id, app)? {
-                    uuid::Uuid::new_v4().to_string()
-                } else {
-                    seed_id.to_owned()
-                };
-                let card = build_official_card(
-                    app,
-                    id,
-                    None,
-                    db.next_sort_index_for_app(app)?,
-                    chrono::Utc::now().timestamp_millis(),
-                );
-                db.save_provider(app, &card)?;
-                providers.insert(card.id.clone(), card.clone());
-                card
-            }
-        };
+        let native = native_login_card(db, app, &mut providers)?;
         if replace_direct {
             if mode.is_proxy() && mode.attached {
                 // The client still belongs to the proxy. Only change its return-to-direct pointer.
@@ -635,6 +689,54 @@ mod tests {
             .provider_exists(&official_account_card_id(&app, "bob"), &app)
             .unwrap());
         assert!(!state.db.provider_exists(&alice, &app).unwrap());
+    }
+
+    #[test]
+    #[serial]
+    fn hidden_current_card_falls_back_to_native_login_without_touching_the_card() {
+        let (_home, _env, state) = test_state();
+        let accounts = [entry("kept", "Kept"), entry("gone", "Gone")];
+        for (app, _) in OFFICIAL_CARD_APPS {
+            sync_app_cards(&state.db, app, &accounts).unwrap();
+            let gone = official_account_card_id(app, "gone");
+            let mut card = state.db.get_provider_by_id(&gone, app).unwrap().unwrap();
+            card.notes = Some("left behind by an earlier account removal".into());
+            state.db.save_provider(app, &card).unwrap();
+            state.db.set_current_provider(app, &gone).unwrap();
+            crate::settings::set_current_provider(app, Some(&gone)).unwrap();
+
+            let moved = release_hidden_current(&state.db, app, &accounts[..1]).unwrap();
+            let current = crate::mode::current::direct_provider(&state.db, app)
+                .unwrap()
+                .unwrap();
+            if app.spec().additive {
+                assert!(!moved, "{app}: additive apps have no pointer to fix");
+                assert_eq!(current.id, gone);
+                continue;
+            }
+            assert!(moved, "{app}");
+            assert!(is_official_for_app(app, &current), "{app}");
+            assert_eq!(bound_official_account_id(app, &current), None, "{app}");
+            // The hidden card itself stays as it was (it may be another device's card too).
+            let kept = state.db.get_provider_by_id(&gone, app).unwrap().unwrap();
+            assert_eq!(kept.notes, card.notes);
+            assert_eq!(
+                bound_official_account_id(app, &kept).as_deref(),
+                Some("gone")
+            );
+            // Idempotent, and a current card whose account is local is left alone.
+            assert!(!release_hidden_current(&state.db, app, &accounts[..1]).unwrap());
+            let local = official_account_card_id(app, "kept");
+            crate::settings::set_current_provider(app, Some(&local)).unwrap();
+            assert!(!release_hidden_current(&state.db, app, &accounts[..1]).unwrap());
+            assert_eq!(
+                crate::mode::current::direct_provider(&state.db, app)
+                    .unwrap()
+                    .unwrap()
+                    .id,
+                local
+            );
+        }
     }
 
     #[test]

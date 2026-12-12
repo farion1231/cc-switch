@@ -286,8 +286,9 @@ impl CodexCatalogToolProfile {
 }
 
 /// Reserved built-in provider IDs from OpenAI Codex's config/model-provider
-/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` (0.149:
-/// exactly these five; 0.148 is the same minus `amazon-bedrock-runtime`).
+/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` in
+/// codex-rs/config/src/config_toml.rs (0.177.3: exactly these six; `gcp` is
+/// newer than 0.149, and 0.148 also lacks `amazon-bedrock-runtime`).
 /// `oss` / `ollama-chat` are NOT reserved on 0.148/0.149 — both load as
 /// ordinary custom tables — so listing them here would strand their bearer
 /// token in the ignored top level. The frontend copy in codexConfigUtils.ts
@@ -295,6 +296,7 @@ impl CodexCatalogToolProfile {
 pub(crate) const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
     "amazon-bedrock",
     "amazon-bedrock-runtime",
+    "gcp",
     "openai",
     "ollama",
     "lmstudio",
@@ -1771,6 +1773,11 @@ const CODEX_DESKTOP_CLI_IN_BUNDLE: &[&str] = &[
     "Contents/Resources/codex",
 ];
 
+/// Linux 桌面版自带的 Codex CLI（相对根目录）：ChatGPT 的 `.deb` 包装在
+/// `/usr/lib/chatgpt/resources/codex`（`dpkg -S` 归属 `chatgpt` 包，#10445）。
+#[cfg(any(target_os = "linux", test))]
+const CODEX_DESKTOP_CLI_LINUX: &[&str] = &["usr/lib/chatgpt/resources/codex"];
+
 /// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
 const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str = "Contents/Resources/codex-cli/codex-package.json";
 
@@ -2166,7 +2173,8 @@ fn codex_desktop_cli_in(home: &Path) -> Option<PathBuf> {
 ///   排在前面，不管装在哪个目录（别的系统上不存在，自然跳过）；
 /// - Windows：先取微软商店 MSIX 安装包（`OpenAI.Codex_*`，按包版本号从高到低）里的
 ///   `app\resources\codex.exe`，再兜底 `%LOCALAPPDATA%\OpenAI\Codex\bin\<版本>\codex.exe`
-///   （按修改时间从新到旧）。
+///   （按修改时间从新到旧）；
+/// - Linux：ChatGPT `.deb` 包里的 `/usr/lib/chatgpt/resources/codex`（见 [`CODEX_DESKTOP_CLI_LINUX`]）。
 fn push_desktop_codex_cli_candidates(
     candidates: &mut Vec<PathBuf>,
     seen: &mut HashSet<String>,
@@ -2202,6 +2210,21 @@ fn push_desktop_codex_cli_candidates(
                 "codex.exe",
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    push_linux_desktop_codex_cli_candidates(candidates, seen, Path::new("/"));
+}
+
+/// `root` 下 Linux 桌面版自带的 Codex CLI（存在的才加）。`root` 只为测试可换。
+#[cfg(any(target_os = "linux", test))]
+fn push_linux_desktop_codex_cli_candidates(
+    candidates: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+    root: &Path,
+) {
+    for relative in CODEX_DESKTOP_CLI_LINUX {
+        push_existing_codex_cli_candidate(candidates, seen, root.join(relative));
     }
 }
 

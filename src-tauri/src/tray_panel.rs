@@ -425,10 +425,18 @@ fn place(
 }
 
 /// 找出点（物理像素）所在的显示器，返回它的工作区（逻辑像素）和缩放。
-fn monitor_at(app: &AppHandle, px: f64, py: f64) -> Option<(Area, f64)> {
+fn monitor_at(app: &AppHandle, _window: &WebviewWindow, px: f64, py: f64) -> Option<(Area, f64)> {
     let monitors = app.available_monitors().ok()?;
+    #[cfg(target_os = "linux")]
+    let layout_scale = _window
+        .gtk_window()
+        .ok()
+        .map(|window| crate::linux_window_geometry::layout_scale(&window))
+        .unwrap_or(1.0);
+    #[cfg(not(target_os = "linux"))]
+    let layout_scale = 1.0;
     let to_area = |m: &tauri::Monitor| {
-        let scale = m.scale_factor();
+        let scale = m.scale_factor() * layout_scale;
         let work = m.work_area();
         let area = Area {
             left: work.position.x as f64 / scale,
@@ -478,11 +486,21 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let transparent = wayland_blur::supports_blur(app);
     #[cfg(not(target_os = "linux"))]
     let transparent = !cfg!(target_os = "linux");
+    // GTK/X11 can keep a mapped, non-resizable window at its old width even
+    // after gtk_window_resize. Detect the GTK backend so XWayland takes this
+    // path even when the desktop session itself is Wayland.
+    #[cfg(target_os = "linux")]
+    let resizable = gtk::gdk::Display::default().is_some_and(|display| {
+        use gtk::prelude::ObjectExt;
+        display.type_().name() == "GdkX11Display"
+    });
+    #[cfg(not(target_os = "linux"))]
+    let resizable = false;
     let window =
         WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("tray-panel.html".into()))
             .title("CC Switch")
             .inner_size(MAIN_WIDTH, 420.0)
-            .resizable(false)
+            .resizable(resizable)
             .maximizable(false)
             .minimizable(false)
             .decorations(false)
@@ -569,7 +587,7 @@ fn reveal(window: &WebviewWindow) {
 /// 在 `icon`（物理像素的图标矩形）旁弹出面板。
 fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) {
     let (px, py, pw, ph) = icon;
-    let Some((work, scale)) = monitor_at(app, px + pw / 2.0, py + ph / 2.0) else {
+    let Some((work, scale)) = monitor_at(app, window, px + pw / 2.0, py + ph / 2.0) else {
         log::warn!("[TrayPanel] 找不到图标所在的显示器");
         return;
     };
@@ -1228,7 +1246,23 @@ mod platform {
 
     pub fn apply(window: &WebviewWindow, frame: Option<Frame>, scale: f64, _cards: Vec<CardRect>) {
         #[cfg(target_os = "linux")]
-        super::wayland_blur::apply(window, &_cards);
+        {
+            let layout_scale = window
+                .gtk_window()
+                .ok()
+                .map(|window| crate::linux_window_geometry::layout_scale(&window))
+                .unwrap_or(1.0);
+            let blur_cards: Vec<_> = _cards
+                .iter()
+                .map(|card| CardRect {
+                    x: card.x * layout_scale,
+                    y: card.y * layout_scale,
+                    width: card.width * layout_scale,
+                    height: card.height * layout_scale,
+                })
+                .collect();
+            super::wayland_blur::apply(window, &blur_cards);
+        }
         let Some(frame) = frame else {
             return;
         };

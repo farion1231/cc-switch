@@ -218,9 +218,13 @@ export const RESET_EXPIRING_SOON_MS = 3 * 24 * 60 * 60 * 1000;
 const RESET_CREDITS_WINDOW = UNKNOWN_WINDOW + 1;
 
 /** 「11月30日」；不是今年时带年份 */
-export function shortDate(iso: string, locale: string): string {
+export function shortDate(
+  iso: string,
+  locale: string,
+  now = Date.now(),
+): string {
   const date = new Date(iso);
-  const sameYear = date.getFullYear() === new Date().getFullYear();
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
   try {
     return new Intl.DateTimeFormat(
       locale,
@@ -258,7 +262,7 @@ export function resetCreditsLine(
   const first = expiries[0];
   const firstMs = first ? Date.parse(first) : NaN;
   const date =
-    first && Number.isFinite(firstMs) ? shortDate(first, locale) : null;
+    first && Number.isFinite(firstMs) ? shortDate(first, locale, now) : null;
   const expiringSoon =
     Number.isFinite(firstMs) && firstMs - now < RESET_EXPIRING_SOON_MS;
 
@@ -360,7 +364,7 @@ function resetCreditGroups(
   const groups = new Map<string, { at: string | null; count: number }>();
   for (const at of expiries) {
     const known = at && Number.isFinite(Date.parse(at)) ? at : null;
-    const key = known ? shortDate(known, locale) : "no_expiry";
+    const key = known ? shortDate(known, locale, now) : "no_expiry";
     const group = groups.get(key);
     if (group) group.count += 1;
     else groups.set(key, { at: known, count: 1 });

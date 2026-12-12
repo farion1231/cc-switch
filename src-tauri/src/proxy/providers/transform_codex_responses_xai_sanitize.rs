@@ -41,6 +41,7 @@ use futures::stream::{Stream, StreamExt};
 use serde_json::{json, Map, Number, Value};
 
 use super::transform_codex_responses_namespace::{restore_sse_event_namespaces, NamespacedName};
+use super::transform_native_responses::{ensure_required_response_fields, SequenceNumbers};
 use crate::proxy::sse::{strip_sse_field, SseBuffer};
 
 /// Codex plugin-private fields removed recursively at any nesting depth.
@@ -1109,13 +1110,14 @@ pub(crate) fn create_xai_native_responses_sse_stream<E>(
     restore_map: HashMap<String, NamespacedName>,
     restore_namespaces: bool,
     xai_sanitize: bool,
-    add_output_text_annotations: bool,
+    grokbuild_compat: bool,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send
 where
     E: std::error::Error + Send + 'static,
 {
     async_stream::stream! {
         let mut sse = SseBuffer::new();
+        let mut sequence_numbers = grokbuild_compat.then(SequenceNumbers::default);
 
         tokio::pin!(stream);
 
@@ -1135,7 +1137,7 @@ where
                             &restore_map,
                             restore_namespaces,
                             xai_sanitize,
-                            add_output_text_annotations,
+                            sequence_numbers.as_mut(),
                         ));
                     }
                 }
@@ -1153,7 +1155,7 @@ where
                 &restore_map,
                 restore_namespaces,
                 xai_sanitize,
-                add_output_text_annotations,
+                sequence_numbers.as_mut(),
             ));
         }
     }
@@ -1164,7 +1166,7 @@ fn rewrite_xai_native_sse_block(
     restore_map: &HashMap<String, NamespacedName>,
     restore_namespaces: bool,
     xai_sanitize: bool,
-    add_output_text_annotations: bool,
+    grokbuild_compat: Option<&mut SequenceNumbers>,
 ) -> Bytes {
     let mut event_name: Option<&str> = None;
     let mut data_parts: Vec<&str> = Vec::new();
@@ -1198,8 +1200,10 @@ fn rewrite_xai_native_sse_block(
     if xai_sanitize {
         changed |= normalize_xai_function_call_integer_arguments(&mut event);
     }
-    if add_output_text_annotations {
-        changed |= super::transform_native_responses::ensure_output_text_annotations(&mut event);
+    // Grok Build: fill the fields Grok CLI deserializes as required (#8387).
+    if let Some(sequence_numbers) = grokbuild_compat {
+        changed |= ensure_required_response_fields(&mut event);
+        changed |= sequence_numbers.ensure(&mut event);
     }
     if !changed {
         return Bytes::from(format!("{block}\n\n"));
@@ -1710,7 +1714,7 @@ mod tests {
             "event: response.function_call_arguments.done\n",
             r#"data: {"type":"response.function_call_arguments.done","arguments":"{\"session_id\":92116.0,\"yield_time_ms\":120000.0}"}"#,
         );
-        let rewritten = rewrite_xai_native_sse_block(done, &HashMap::new(), true, true, false);
+        let rewritten = rewrite_xai_native_sse_block(done, &HashMap::new(), true, true, None);
         let rewritten = String::from_utf8(rewritten.to_vec()).unwrap();
         let data = rewritten
             .lines()
@@ -1727,7 +1731,7 @@ mod tests {
             "event: response.function_call_arguments.delta\n",
             r#"data: {"type":"response.function_call_arguments.delta","delta":"{\"session_id\":92116.0"}"#,
         );
-        let passed = rewrite_xai_native_sse_block(delta, &HashMap::new(), true, true, false);
+        let passed = rewrite_xai_native_sse_block(delta, &HashMap::new(), true, true, None);
         assert_eq!(
             String::from_utf8(passed.to_vec()).unwrap(),
             format!("{delta}\n\n")
@@ -1736,11 +1740,18 @@ mod tests {
 
     #[test]
     fn sse_content_part_adds_missing_annotations_for_grokbuild() {
+        let mut sequence_numbers = SequenceNumbers::default();
         let added = concat!(
             "event: response.content_part.added\n",
-            r#"data: {"type":"response.content_part.added","part":{"type":"output_text","text":""}}"#,
+            r#"data: {"type":"response.content_part.added","sequence_number":4,"part":{"type":"output_text","text":""}}"#,
         );
-        let rewritten = rewrite_xai_native_sse_block(added, &HashMap::new(), false, false, true);
+        let rewritten = rewrite_xai_native_sse_block(
+            added,
+            &HashMap::new(),
+            false,
+            false,
+            Some(&mut sequence_numbers),
+        );
         let rewritten = String::from_utf8(rewritten.to_vec()).unwrap();
         let data = rewritten
             .lines()
@@ -1748,15 +1759,57 @@ mod tests {
             .unwrap();
         let event: Value = serde_json::from_str(data).unwrap();
         assert_eq!(event["part"]["annotations"], json!([]));
+        assert_eq!(event["sequence_number"], 4);
 
+        // A complete event is passed through byte-for-byte.
         let delta = concat!(
             "event: response.output_text.delta\n",
-            r#"data: {"type":"response.output_text.delta","delta":"hi"}"#,
+            r#"data: {"type":"response.output_text.delta","sequence_number":5,"delta":"hi"}"#,
         );
-        let passed = rewrite_xai_native_sse_block(delta, &HashMap::new(), false, false, true);
+        let passed = rewrite_xai_native_sse_block(
+            delta,
+            &HashMap::new(),
+            false,
+            false,
+            Some(&mut sequence_numbers),
+        );
         assert_eq!(
             String::from_utf8(passed.to_vec()).unwrap(),
             format!("{delta}\n\n")
+        );
+
+        // A missing sequence number continues after the last upstream one.
+        let delta = concat!(
+            "event: response.output_text.delta\n",
+            r#"data: {"type":"response.output_text.delta","delta":"!"}"#,
+        );
+        let rewritten = rewrite_xai_native_sse_block(
+            delta,
+            &HashMap::new(),
+            false,
+            false,
+            Some(&mut sequence_numbers),
+        );
+        let rewritten = String::from_utf8(rewritten.to_vec()).unwrap();
+        assert!(rewritten.starts_with("event: response.output_text.delta\n"));
+        let data = rewritten
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap();
+        let event: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(event["sequence_number"], 6);
+    }
+
+    #[test]
+    fn sse_xai_only_does_not_add_grokbuild_fields() {
+        let added = concat!(
+            "event: response.output_item.added\n",
+            r#"data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","name":"ls"}}"#,
+        );
+        let passed = rewrite_xai_native_sse_block(added, &HashMap::new(), true, true, None);
+        assert_eq!(
+            String::from_utf8(passed.to_vec()).unwrap(),
+            format!("{added}\n\n")
         );
     }
 

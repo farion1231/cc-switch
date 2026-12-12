@@ -299,7 +299,7 @@ static TOOLS: [ToolSpec; 17] = [
     // 那份上，pnpm/bun 各用自己的命令，原生版走官方 installer），装完核对版本；失败或认不出
     // 安装方式（会提示手动 `npm install -g`）时 exit 1，由 `|| <npm fallback>` 兜底。
     // 依赖没有 install 脚本，npm 12 不需要 `--allow-scripts`。
-    ToolSpec::npm("codebuddy", "CodeBuddy", "@tencent-ai/codebuddy-code")
+    ToolSpec::npm("codebuddy", "CodeBuddy CLI", "@tencent-ai/codebuddy-code")
         .official_update("update"),
     // Qoder CLI 国际版 / 国内版是两个不同的 CLI（`qodercli` / `qoderclicn`），同一个应用按
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。

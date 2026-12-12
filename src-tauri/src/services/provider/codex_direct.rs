@@ -36,9 +36,9 @@ use crate::live::engine::{digest, read_current, DeviceStore, LiveFile};
 use crate::live::patch::toml::{value_text, TomlDocPatch, TomlSteps};
 use crate::live::patch::{Guarded, LivePatch, WholeFile};
 use crate::live::project::codex::{
-    official_mirror_table, proxy_route_table, requires_openai_auth, row_catalog_pointer,
-    without_row_catalog, CodexConfigPatch, CodexProjection, KnownTable, Route, RouteAuth,
-    RouteWrite, RowInput, ROUTE_ID, WEB_SEARCH_DISABLED,
+    is_cc_switch_route_id, official_mirror_table, proxy_route_table, requires_openai_auth,
+    row_catalog_pointer, without_row_catalog, CodexConfigPatch, CodexProjection, KnownTable, Route,
+    RouteAuth, RouteWrite, RowInput, ROUTE_ID, WEB_SEARCH_DISABLED,
 };
 use crate::mode::contract::CONTRACT_VERSION;
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
@@ -526,12 +526,14 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
                 .and_then(Item::as_str)
                 .map(|url| url.trim().to_string())
         };
-        // 旧版整份写入时，路由表用的是行自己的 id（custom 是 CC Switch 现在写的，不算）。
+        // 旧版整份写入时，路由表用的是行自己的 id。只收 CC Switch 自己用过的 id（旧版预设、
+        // 旧版归一的名字，见 `is_cc_switch_route_id`；记在这些 id 下的会话已经迁到 custom
+        // 组）；用户自己起的 id 原样写，那张表是用户的，删了记在它下面的会话就续不上。
         let selector = doc
             .get("model_provider")
             .and_then(Item::as_str)
             .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != ROUTE_ID);
+            .filter(|id| *id != ROUTE_ID && is_cc_switch_route_id(id));
         if let Some((id, base_url)) = selector.and_then(|id| Some((id, base_url_of(id)?))) {
             facts.retired.push(KnownTable {
                 id: id.to_string(),
@@ -588,8 +590,8 @@ pub(crate) struct Planned {
     /// 代理的第三方路由可以和官方路由一样写成内置 openai（不写选路，顶层 `openai_base_url`
     /// 指向本地代理）时的代理地址。写入时盘上有登录才这样写，否则仍写 custom 表：内置 openai
     /// 没有登录会卡在登录页。这样路由 / 聚合模式下换哪一家，新会话都记在 `openai` 组，
-    /// Codex 0.167 起不会因为 provider 不一致把另一组会话变成只读。代理负责把请求带着的
-    /// ChatGPT 身份剥掉、换上第三方的 Key。
+    /// 官方和第三方之间换路由时旧会话也都跟着走（Codex 续聊用线程自己记的 provider id）。
+    /// 代理负责把请求带着的 ChatGPT 身份剥掉、换上第三方的 Key。
     openai_route: Option<String>,
     /// 代理契约（直连时也算，没有用处）。
     pub contract: Contract,
@@ -647,9 +649,25 @@ pub(crate) fn plan(
                     None,
                     auth,
                 ),
-                Route::Custom { table, auth: kind } => {
-                    (RouteWrite::Custom(table.clone()), Some(*kind), auth)
-                }
+                Route::Custom {
+                    id,
+                    table,
+                    auth: kind,
+                } if id == ROUTE_ID => (RouteWrite::Custom(table.clone()), Some(*kind), auth),
+                // 用户自己起的 id：选路和表都用它，旧会话和新会话留在同一组。
+                Route::Custom {
+                    id,
+                    table,
+                    auth: kind,
+                } => (
+                    RouteWrite::Own {
+                        id: id.clone(),
+                        table: table.clone(),
+                        dormant_base_url: configured_proxy_base_url(db),
+                    },
+                    Some(*kind),
+                    auth,
+                ),
                 Route::BuiltIn { id, table } => (
                     RouteWrite::BuiltIn {
                         id: id.clone(),
@@ -1126,6 +1144,7 @@ fn contract_of(
     };
     let (selector, table) = match &config.route {
         RouteWrite::Custom(table) => (ROUTE_ID, table_text(table)),
+        RouteWrite::Own { id, table, .. } => (id.as_str(), table_text(table)),
         RouteWrite::OfficialProxy {
             base_url,
             unified: true,
@@ -1347,7 +1366,9 @@ pub(crate) fn run_with_edits(
             unified: false,
         };
     }
-    if let (Some(kind), RouteWrite::Custom(table)) = (planned.stamp, &mut config.route) {
+    if let (Some(kind), RouteWrite::Custom(table) | RouteWrite::Own { table, .. }) =
+        (planned.stamp, &mut config.route)
+    {
         if matches!(kind, RouteAuth::Bearer | RouteAuth::EnvKey) {
             table.insert(
                 "requires_openai_auth",

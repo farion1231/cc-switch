@@ -41,6 +41,12 @@ import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import {
+  UpstreamStreamModeField,
+  toUpstreamStreamModeChoice,
+  upstreamStreamModeMeta,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
@@ -322,9 +328,18 @@ export function ClaudeDesktopProviderForm({
       initialData?.meta?.localProxyRequestOverrides?.body,
     ),
   );
+  const [upstreamStreamMode, setUpstreamStreamMode] =
+    useState<UpstreamStreamModeChoice>(() =>
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
   // 已经填过才默认展开
   const [advancedExpanded, setAdvancedExpanded] = useState(
-    Boolean(customUserAgent || headersOverride || bodyOverride),
+    Boolean(
+      customUserAgent ||
+        headersOverride ||
+        bodyOverride ||
+        upstreamStreamMode !== "auto",
+    ),
   );
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
     string | null
@@ -1036,6 +1051,7 @@ export function ClaudeDesktopProviderForm({
     if (supportsRequestOverrides) {
       meta.customUserAgent = customUserAgent.trim() || undefined;
       meta.localProxyRequestOverrides = overridesResult.overrides;
+      meta.upstreamStreamMode = upstreamStreamModeMeta(upstreamStreamMode);
     }
     if (
       effectiveMode === "proxy" &&
@@ -1295,7 +1311,12 @@ export function ClaudeDesktopProviderForm({
                           setApiFormat(value as ClaudeApiFormat)
                         }
                       >
-                        <SelectTrigger className="w-full">
+                        <SelectTrigger
+                          className="w-full"
+                          aria-label={t("providerForm.apiFormat", {
+                            defaultValue: "上游格式",
+                          })}
+                        >
                           <SelectValue
                             key={
                               usesAutomaticCopilotFormat
@@ -1620,7 +1641,12 @@ export function ClaudeDesktopProviderForm({
                       defaultValue: "替换转发到供应商的请求里的 User-Agent。",
                     })}
                   />
-                  <div className="border-t border-border pt-3">
+                  <div className="space-y-3 border-t border-border pt-3">
+                    <UpstreamStreamModeField
+                      id="claude-desktop-upstream-stream-mode"
+                      value={upstreamStreamMode}
+                      onChange={setUpstreamStreamMode}
+                    />
                     <LocalProxyRequestOverridesField
                       headersJson={headersOverride}
                       bodyJson={bodyOverride}

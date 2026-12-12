@@ -4488,6 +4488,81 @@ fn chat_response_length_maps_to_incomplete_response() {
 
     assert_eq!(result["status"], "incomplete");
     assert_eq!(result["incomplete_details"]["reason"], "max_output_tokens");
+    assert_eq!(result["output"][0].get("phase"), None);
+}
+
+#[test]
+fn only_stop_reason_assigns_final_answer_phase() {
+    let cases = [
+        ("stop", Some("final_answer")),
+        ("length", None),
+        ("content_filter", None),
+    ];
+    for (reason, expected) in cases {
+        let converted = chat_completion_to_response_with_context(
+            json!({
+                "id": format!("chatcmpl_phase_{reason}"),
+                "model": "gpt-5.4",
+                "choices": [{
+                    "message": {"role": "assistant", "content": "All finished."},
+                    "finish_reason": reason
+                }]
+            }),
+            &CodexToolContext::default(),
+        )
+        .unwrap();
+        assert_eq!(converted["output"][0]["type"], "message");
+        assert_eq!(
+            converted["output"][0].get("phase").and_then(Value::as_str),
+            expected,
+            "finish_reason={reason}"
+        );
+    }
+
+    let missing_reason = chat_completion_to_response_with_context(
+        json!({
+            "id": "chatcmpl_phase_missing",
+            "model": "gpt-5.4",
+            "choices": [{
+                "message": {"role": "assistant", "content": "All finished."}
+            }]
+        }),
+        &CodexToolContext::default(),
+    )
+    .unwrap();
+    assert_eq!(missing_reason["output"][0].get("phase"), None);
+}
+
+#[test]
+fn text_and_tool_calls_share_commentary_phase() {
+    let converted = chat_completion_to_response_with_context(
+        json!({
+            "id": "chatcmpl_text_and_tools",
+            "model": "gpt-5.4",
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "Opening the project tree.",
+                    "tool_calls": [{
+                        "id": "call_ls_1",
+                        "type": "function",
+                        "function": {
+                            "name": "list_dir",
+                            "arguments": "{\"path\":\"src\"}"
+                        }
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        }),
+        &CodexToolContext::default(),
+    )
+    .unwrap();
+    let items = converted["output"].as_array().unwrap();
+    assert_eq!(items[0]["content"][0]["text"], "Opening the project tree.");
+    assert_eq!(items[0]["phase"], "commentary");
+    assert_eq!(items[1]["name"], "list_dir");
+    assert_eq!(items[1].get("phase"), None);
 }
 
 #[test]
