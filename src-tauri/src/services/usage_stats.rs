@@ -778,6 +778,7 @@ fn session_proxy_model_match_sql(
                         AND {session_data_source} = 'session_log'
                         AND {proxy_request_id} NOT LIKE 'session:%'
                     )
+                    OR ({session_app_type} = 'dsh' AND {session_data_source} = 'dsh_session')
                 )
                 AND NULLIF({p_req_model}, '') IS NOT NULL
                 AND LOWER({p_req_model}) <> 'unknown'
@@ -785,6 +786,40 @@ fn session_proxy_model_match_sql(
                 AND LOWER({p_req_model}) = LOWER({s_model})
             )
         )"
+    )
+}
+
+/// DSH 会话行与任意应用代理行的跨源去重匹配条件。
+///
+/// DSH 没有自己的本地路由，用户将其自定义供应商指向 CC Switch 的本地代理
+/// （如 Codex / Claude / Gemini 路由）时，代理行记在被借用的 `app_type` 名下，
+/// 而 DSH 会话行记在 `app_type = 'dsh'` 名下；且 DSH 始终按 fresh-input 口径
+/// 存储 `input_tokens`，而 Codex/Gemini/Grok/AGY 代理行包含缓存，需通过
+/// [`fresh_input_sql`] 归一化后再比对。
+fn dsh_proxy_match_condition_sql(proxy_alias: &str, dsh_alias: &str) -> String {
+    let proxy_data_source = data_source_expr(proxy_alias);
+    let proxy_fresh_input = fresh_input_sql(proxy_alias);
+    let dsh_data_source = data_source_expr(dsh_alias);
+    let model_match = session_proxy_model_match_sql(
+        &format!("{proxy_alias}.request_id"),
+        &format!("{proxy_alias}.model"),
+        &format!("{proxy_alias}.request_model"),
+        &format!("{dsh_alias}.model"),
+        &format!("{dsh_alias}.app_type"),
+        &dsh_data_source,
+    );
+    format!(
+        "{proxy_data_source} = 'proxy'
+         AND {proxy_alias}.status_code >= 200
+         AND {proxy_alias}.status_code < 300
+         AND ({proxy_fresh_input}) = {dsh_alias}.input_tokens
+         AND {proxy_alias}.output_tokens = {dsh_alias}.output_tokens
+         AND {proxy_alias}.cache_read_tokens = {dsh_alias}.cache_read_tokens
+         AND {proxy_alias}.cache_creation_tokens = {dsh_alias}.cache_creation_tokens
+         AND {proxy_alias}.created_at BETWEEN
+             {dsh_alias}.created_at - {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
+             AND {dsh_alias}.created_at + {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
+         AND {model_match}"
     )
 }
 
@@ -801,41 +836,52 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
         &format!("{log_alias}.app_type"),
         &data_source,
     );
+    let dsh_proxy_match = dsh_proxy_match_condition_sql("proxy_dedup", log_alias);
     format!(
         "NOT (
-            {data_source} IN ('session_log', 'codex_session', 'gemini_session', 'opencode_session')
-            AND EXISTS (
-                SELECT 1
-                FROM proxy_request_logs proxy_dedup
-                WHERE {proxy_data_source} = 'proxy'
-                  AND {app_type_match}
-                  AND proxy_dedup.status_code >= 200
-                  AND proxy_dedup.status_code < 300
-                  AND proxy_dedup.input_tokens = {log_alias}.input_tokens
-                  AND proxy_dedup.output_tokens = {log_alias}.output_tokens
-                  AND proxy_dedup.cache_read_tokens = {log_alias}.cache_read_tokens
-                  AND (
-                      proxy_dedup.cache_creation_tokens = {log_alias}.cache_creation_tokens
-                      OR (
-                          {log_alias}.cache_creation_tokens = 0
-                          AND {data_source} IN ('codex_session', 'gemini_session', 'opencode_session')
+            (
+                {data_source} IN ({DEDUP_SESSION_SOURCES_SQL})
+                AND EXISTS (
+                    SELECT 1
+                    FROM proxy_request_logs proxy_dedup
+                    WHERE {proxy_data_source} = 'proxy'
+                      AND {app_type_match}
+                      AND proxy_dedup.status_code >= 200
+                      AND proxy_dedup.status_code < 300
+                      AND proxy_dedup.input_tokens = {log_alias}.input_tokens
+                      AND proxy_dedup.output_tokens = {log_alias}.output_tokens
+                      AND proxy_dedup.cache_read_tokens = {log_alias}.cache_read_tokens
+                      AND (
+                          proxy_dedup.cache_creation_tokens = {log_alias}.cache_creation_tokens
+                          OR (
+                              {log_alias}.cache_creation_tokens = 0
+                              AND {data_source} IN ('codex_session', 'gemini_session', 'opencode_session')
+                          )
+                          OR (
+                              proxy_dedup.cache_creation_tokens = 0
+                              AND proxy_dedup.input_token_semantics = {INPUT_TOKEN_SEMANTICS_LEGACY}
+                              AND {data_source} = 'codex_session'
+                          )
                       )
-                      OR (
-                          proxy_dedup.cache_creation_tokens = 0
-                          AND proxy_dedup.input_token_semantics = {INPUT_TOKEN_SEMANTICS_LEGACY}
-                          AND {data_source} = 'codex_session'
-                      )
-                  )
-                  AND proxy_dedup.created_at BETWEEN
-                      {log_alias}.created_at - {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
-                      AND {log_alias}.created_at + {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
-                  AND {model_match}
+                      AND proxy_dedup.created_at BETWEEN
+                          {log_alias}.created_at - {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
+                          AND {log_alias}.created_at + {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
+                      AND {model_match}
+                )
+            )
+            OR (
+                {data_source} = 'dsh_session'
+                AND EXISTS (
+                    SELECT 1
+                    FROM proxy_request_logs proxy_dedup
+                    WHERE {dsh_proxy_match}
+                )
             )
         )"
     )
 }
 
-/// 参与跨源去重的会话日志来源（和 [`effective_usage_log_filter`] 同口径）。
+/// 参与同应用跨源去重的会话日志来源（和 [`effective_usage_log_filter`] 同口径）。
 const DEDUP_SESSION_SOURCES_SQL: &str =
     "'session_log', 'codex_session', 'gemini_session', 'opencode_session'";
 
@@ -862,71 +908,91 @@ pub(crate) fn effective_usage_log_filter_for_range(
         .map(|v| v.saturating_add(SESSION_PROXY_DEDUP_WINDOW_SECONDS))
         .unwrap_or(i64::MAX / 2);
     let data_source = data_source_expr("c");
-    let (proxy_count, session_count): (i64, i64) = conn.query_row(
+    let (proxy_count, session_count, dsh_count): (i64, i64, i64) = conn.query_row(
         &format!(
             "SELECT
                 COALESCE(SUM(CASE WHEN {data_source} = 'proxy'
                     AND c.status_code >= 200 AND c.status_code < 300 THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN {data_source} IN ({DEDUP_SESSION_SOURCES_SQL})
+                    THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN {data_source} = 'dsh_session'
                     THEN 1 ELSE 0 END), 0)
              FROM proxy_request_logs c
              WHERE c.created_at BETWEEN ?1 AND ?2"
         ),
         rusqlite::params![lo, hi],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
 
-    if proxy_count == 0 || session_count == 0 {
+    if proxy_count == 0 || (session_count == 0 && dsh_count == 0) {
         return Ok("1 = 1".to_string());
     }
-    if proxy_count > session_count {
+    if proxy_count > session_count + dsh_count {
         return Ok(effective_usage_log_filter(log_alias));
     }
 
     let dp_source = data_source_expr("dedup_p");
-    let ds_source = data_source_expr("dedup_s");
-    let model_match = session_proxy_model_match_sql(
-        "dedup_p.request_id",
-        "dedup_p.model",
-        "dedup_p.request_model",
-        "dedup_s.model",
-        "dedup_s.app_type",
-        &ds_source,
-    );
+    let mut branches = Vec::with_capacity(2);
+    if session_count > 0 {
+        let ds_source = data_source_expr("dedup_s");
+        let model_match = session_proxy_model_match_sql(
+            "dedup_p.request_id",
+            "dedup_p.model",
+            "dedup_p.request_model",
+            "dedup_s.model",
+            "dedup_s.app_type",
+            &ds_source,
+        );
+        branches.push(format!(
+            "SELECT dedup_s.rowid
+             FROM proxy_request_logs dedup_p
+             JOIN proxy_request_logs dedup_s
+               ON dedup_s.app_type IN (
+                      dedup_p.app_type,
+                      CASE WHEN dedup_p.app_type = 'claude-desktop' THEN 'claude' ELSE dedup_p.app_type END
+                  )
+              AND {ds_source} IN ({DEDUP_SESSION_SOURCES_SQL})
+              AND dedup_s.input_tokens = dedup_p.input_tokens
+              AND dedup_s.output_tokens = dedup_p.output_tokens
+              AND dedup_s.cache_read_tokens = dedup_p.cache_read_tokens
+              AND dedup_s.created_at BETWEEN
+                  dedup_p.created_at - {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
+                  AND dedup_p.created_at + {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
+              AND (
+                  dedup_p.cache_creation_tokens = dedup_s.cache_creation_tokens
+                  OR (
+                      dedup_s.cache_creation_tokens = 0
+                      AND {ds_source} IN ('codex_session', 'gemini_session', 'opencode_session')
+                  )
+                  OR (
+                      dedup_p.cache_creation_tokens = 0
+                      AND dedup_p.input_token_semantics = {INPUT_TOKEN_SEMANTICS_LEGACY}
+                      AND {ds_source} = 'codex_session'
+                  )
+              )
+              AND {model_match}
+             WHERE {dp_source} = 'proxy'
+               AND dedup_p.status_code >= 200
+               AND dedup_p.status_code < 300
+               AND dedup_p.created_at BETWEEN {lo} AND {hi}"
+        ));
+    }
+    if dsh_count > 0 {
+        let dd_source = data_source_expr("dedup_dsh");
+        let dsh_match = dsh_proxy_match_condition_sql("dedup_p", "dedup_dsh");
+        branches.push(format!(
+            "SELECT dedup_dsh.rowid
+             FROM proxy_request_logs dedup_p
+             JOIN proxy_request_logs dedup_dsh
+               ON {dd_source} = 'dsh_session'
+              AND {dsh_match}
+             WHERE dedup_p.created_at BETWEEN {lo} AND {hi}"
+        ));
+    }
+
     Ok(format!(
-        "{log_alias}.rowid NOT IN (
-            SELECT dedup_s.rowid
-            FROM proxy_request_logs dedup_p
-            JOIN proxy_request_logs dedup_s
-              ON dedup_s.app_type IN (
-                     dedup_p.app_type,
-                     CASE WHEN dedup_p.app_type = 'claude-desktop' THEN 'claude' ELSE dedup_p.app_type END
-                 )
-             AND {ds_source} IN ({DEDUP_SESSION_SOURCES_SQL})
-             AND dedup_s.input_tokens = dedup_p.input_tokens
-             AND dedup_s.output_tokens = dedup_p.output_tokens
-             AND dedup_s.cache_read_tokens = dedup_p.cache_read_tokens
-             AND dedup_s.created_at BETWEEN
-                 dedup_p.created_at - {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
-                 AND dedup_p.created_at + {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
-             AND (
-                 dedup_p.cache_creation_tokens = dedup_s.cache_creation_tokens
-                 OR (
-                     dedup_s.cache_creation_tokens = 0
-                     AND {ds_source} IN ('codex_session', 'gemini_session', 'opencode_session')
-                 )
-                 OR (
-                     dedup_p.cache_creation_tokens = 0
-                     AND dedup_p.input_token_semantics = {INPUT_TOKEN_SEMANTICS_LEGACY}
-                     AND {ds_source} = 'codex_session'
-                 )
-             )
-             AND {model_match}
-            WHERE {dp_source} = 'proxy'
-              AND dedup_p.status_code >= 200
-              AND dedup_p.status_code < 300
-              AND dedup_p.created_at BETWEEN {lo} AND {hi}
-        )"
+        "{log_alias}.rowid NOT IN ({})",
+        branches.join(" UNION ALL ")
     ))
 }
 
@@ -1074,10 +1140,58 @@ static MATCHING_PROXY_USAGE_LOG_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+static MATCHING_PROXY_USAGE_LOG_FOR_DSH_SQL: LazyLock<String> = LazyLock::new(|| {
+    let l_data_source = data_source_expr("l");
+    let l_fresh_input = fresh_input_sql("l");
+    let model_match = session_proxy_model_match_sql(
+        "l.request_id",
+        "l.model",
+        "l.request_model",
+        "?1",
+        "'dsh'",
+        "'dsh_session'",
+    );
+    format!(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM proxy_request_logs l
+            WHERE {l_data_source} = 'proxy'
+              AND l.status_code >= 200
+              AND l.status_code < 300
+              AND ({l_fresh_input}) = ?2
+              AND l.output_tokens = ?3
+              AND l.cache_read_tokens = ?4
+              AND l.cache_creation_tokens = ?5
+              AND l.created_at BETWEEN ?6 - ?7 AND ?6 + ?7
+              AND {model_match}
+        )"
+    )
+});
+
 pub(crate) fn has_matching_proxy_usage_log(
     conn: &Connection,
     key: &DedupKey,
 ) -> Result<bool, AppError> {
+    if key.data_source == "dsh_session" {
+        return conn
+            .prepare_cached(&MATCHING_PROXY_USAGE_LOG_FOR_DSH_SQL)
+            .and_then(|mut stmt| {
+                stmt.query_row(
+                    params![
+                        key.model,
+                        key.input_tokens as i64,
+                        key.output_tokens as i64,
+                        key.cache_read_tokens as i64,
+                        key.cache_creation_tokens as i64,
+                        key.created_at,
+                        SESSION_PROXY_DEDUP_WINDOW_SECONDS,
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .map_err(|e| AppError::Database(format!("查询重复代理用量日志失败: {e}")));
+    }
+
     let allow_missing_cache_creation =
         matches!(key.app_type, "codex" | "gemini" | "opencode") && key.cache_creation_tokens == 0;
     let allow_legacy_proxy_cache_creation = key.app_type == "codex";
