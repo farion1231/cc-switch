@@ -2,8 +2,9 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { useCodebuddyAccountQuota } from "@/lib/query/subscription";
 import { codebuddyQuotaState } from "@/components/settings/auth/AccountQuota";
+import { hasPendingCreditExpiry } from "@/components/providers/workbuddyQuota";
 import { ManualQuotaIdle } from "@/components/SubscriptionQuotaFooter";
-import { QuotaLines } from "@/components/quota/QuotaLines";
+import { QuotaLines, useNow } from "@/components/quota/QuotaLines";
 import { failedLines } from "@/components/quota/quotaRules";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -31,6 +32,13 @@ const CodebuddyAccountQuotaFooter: React.FC<
     refresh,
     manualIdle,
   } = useCodebuddyAccountQuota(accountId, lang);
+  const now = useNow(
+    Boolean(
+      quota?.success &&
+        !quota.unlimited &&
+        hasPendingCreditExpiry(quota.expiries),
+    ),
+  );
   // 只手动查询、还没查过：写一句「点刷新查询额度」，首次手动加载期间也留着让 ↻ 转圈
   if (!quota && !isError && manualIdle) {
     return <ManualQuotaIdle inline loading={loading} refetch={refresh} />;
@@ -41,7 +49,7 @@ const CodebuddyAccountQuotaFooter: React.FC<
           kind: "failed" as const,
           reason: extractErrorMessage(error) || t("subscription.queryFailed"),
         }
-      : codebuddyQuotaState(t, quota, loading, i18n.language, display);
+      : codebuddyQuotaState(t, quota, loading, i18n.language, display, { now });
   if (!state || state.kind === "loading") return null;
   const lines =
     state.kind === "failed"

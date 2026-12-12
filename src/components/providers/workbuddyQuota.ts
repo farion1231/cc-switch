@@ -174,6 +174,21 @@ export function workbuddyCreditsLine(
   };
 }
 
+/** 是否有尚未到期的定时积分（有才需要定时刷新倒计时、警告态与过期过滤）。 */
+export function hasPendingCreditExpiry(
+  expiries: readonly WorkBuddyCreditExpiry[] | null | undefined,
+  now = Date.now(),
+): boolean {
+  return Boolean(
+    expiries?.some(
+      (entry) =>
+        entry.expiresAt !== null &&
+        Number.isFinite(entry.expiresAt) &&
+        entry.expiresAt > now,
+    ),
+  );
+}
+
 /** WorkBuddy 账号最早到期的积分，见 {@link creditExpiryLine}。 */
 export function workbuddyExpiryLine(
   t: TFunction,
@@ -205,11 +220,16 @@ export function creditExpiryLine(
   const groups: { key: string; at: number | null; credits: number }[] = [];
   // 后端已按到期先后排好，不会过期的在最后
   for (const { credits, expiresAt } of expiries ?? []) {
-    if (expiresAt !== null && expiresAt <= now) continue;
+    if (
+      expiresAt !== null &&
+      (!Number.isFinite(expiresAt) || expiresAt <= now)
+    ) {
+      continue;
+    }
     const key =
       expiresAt === null
         ? "no_expiry"
-        : shortDate(new Date(expiresAt).toISOString(), locale);
+        : shortDate(new Date(expiresAt).toISOString(), locale, now);
     const last = groups[groups.length - 1];
     if (last?.key === key) last.credits += credits;
     else groups.push({ key, at: expiresAt, credits });
