@@ -2316,6 +2316,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "Remove endpoint {{url}}",
     "title": "API Endpoint Management",
     "endpoints": "endpoints",
     "autoSelect": "Auto Select",

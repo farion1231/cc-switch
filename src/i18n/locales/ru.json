@@ -2316,6 +2316,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "Удалить эндпоинт {{url}}",
     "title": "Управление конечными точками API",
     "endpoints": "endpoint'ы",
     "autoSelect": "Автовыбор",
