@@ -127,6 +127,9 @@ pub fn rectify_thinking_budget(body: &mut Value) -> BudgetRectifyResult {
 /// Claude Code 的 auto mode 分类器请求固定带 disabled（Issue #8887），
 /// 例如 MiniMax-M3.1-Flash 返回：
 /// `model "MiniMax-M3.1-Flash" requires adaptive thinking; thinking.type="disabled" ... is not allowed (2013)`。
+/// OpenRouter 等网关的措辞不同，返回
+/// `Reasoning is mandatory for this endpoint and cannot be disabled.`，同样表示
+/// 关思考被拒，须一并识别（词面是 reasoning/mandatory/cannot，而非 thinking/not allowed）。
 /// 与 budget 整流共用 `request_thinking_budget` 子开关。
 pub fn should_rectify_thinking_disabled(
     error_message: Option<&str>,
@@ -139,9 +142,14 @@ pub fn should_rectify_thinking_disabled(
         return false;
     };
     let lower = msg.to_lowercase();
-    lower.contains("thinking")
+    let mentions_thinking = lower.contains("thinking") || lower.contains("reasoning");
+    mentions_thinking
         && lower.contains("disabled")
-        && (lower.contains("not allowed") || lower.contains("requires adaptive thinking"))
+        && (lower.contains("not allowed")
+            || lower.contains("requires adaptive thinking")
+            || lower.contains("mandatory")
+            || lower.contains("cannot be disabled")
+            || lower.contains("can not be disabled"))
 }
 
 /// 对请求体执行关思考整流：删掉 `thinking.type = "disabled"`，让上游按默认思考
@@ -351,11 +359,18 @@ mod tests {
     // Issue #8887: MiniMax-M3.1-Flash 等常开思考模型拒绝 thinking.type="disabled"
     const MINIMAX_DISABLED_ERROR: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"invalid params, model \"MiniMax-M3.1-Flash\" requires adaptive thinking; thinking.type=\"disabled\" (including reasoning.effort=none) is not allowed (2013)"},"request_id":"072e005c15d09825a8667dba1a975010"}"#;
 
+    // OpenRouter 措辞：reasoning/mandatory/cannot，与旧模式（thinking/not allowed）不重叠
+    const OPENROUTER_DISABLED_ERROR: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Reasoning is mandatory for this endpoint and cannot be disabled.","error_type":"invalid_request"}}"#;
+
     #[test]
     fn should_rectify_thinking_disabled_rules() {
         let cfg = enabled_config();
         assert!(should_rectify_thinking_disabled(
             Some(MINIMAX_DISABLED_ERROR),
+            &cfg
+        ));
+        assert!(should_rectify_thinking_disabled(
+            Some(OPENROUTER_DISABLED_ERROR),
             &cfg
         ));
         // 不该被 budget 整流误领
@@ -367,6 +382,7 @@ mod tests {
         for msg in [
             Some("Invalid `signature` in `thinking` block"),
             Some("thinking is disabled for this account"),
+            Some("reasoning is disabled for this account"),
             None,
         ] {
             assert!(!should_rectify_thinking_disabled(msg, &cfg), "{msg:?}");
