@@ -9,7 +9,7 @@ use crate::commands::copilot::CopilotAuthState;
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::services::provider::official_account_cards::{
-    sync_app_cards, OfficialAccountEntry, OFFICIAL_CARD_APPS,
+    release_hidden_current, sync_app_cards, OfficialAccountEntry, OFFICIAL_CARD_APPS,
 };
 use crate::store::AppState;
 
@@ -24,7 +24,8 @@ pub(crate) fn emit_official_cards_updated<R: tauri::Runtime>(
 }
 
 /// Read the account list under the same lock as explicit removal so an older snapshot
-/// cannot recreate a card after its account has been deleted.
+/// cannot recreate a card after its account has been deleted. The count covers created cards and
+/// a direct pointer moved off a hidden card.
 pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     state: &AppState,
@@ -39,16 +40,17 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
         .proxy_service
         .lock_switch_for_app(app_type.as_str())
         .await;
-    let accounts = collect_saved_official_accounts(app, app_type, edition).await;
-    if accounts.is_empty() {
-        return Ok((accounts, 0));
-    }
+    // Without a readable account list nothing is known about which accounts are gone.
+    let Some(accounts) = collect_saved_official_accounts(app, app_type, edition).await else {
+        return Ok((Vec::new(), 0));
+    };
     let db = state.db.clone();
     let app_type = app_type.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         let created = sync_app_cards(&db, &app_type, &accounts)?;
-        Ok((accounts, created))
+        let released = release_hidden_current(&db, &app_type, &accounts)?;
+        Ok((accounts, created + usize::from(released)))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -60,28 +62,30 @@ pub(crate) async fn sync_official_cards_and_emit<R: tauri::Runtime>(
     app_type: &AppType,
     edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
     notify_account_change: bool,
-) {
+) -> bool {
     match sync_saved_accounts(app, state, app_type, edition).await {
-        Ok((_, created)) if created > 0 || notify_account_change => {
-            emit_official_cards_updated(app, app_type)
+        Ok((_, changed)) => {
+            if changed > 0 || notify_account_change {
+                emit_official_cards_updated(app, app_type);
+            }
+            changed > 0
         }
         Err(error) => {
-            log::warn!("[OfficialAccountCards] 同步 {app_type} 官方账号卡片失败: {error}")
+            log::warn!("[OfficialAccountCards] 同步 {app_type} 官方账号卡片失败: {error}");
+            false
         }
-        _ => {}
     }
 }
 
+/// `None` when the account list cannot be read, which says nothing about removed accounts.
 pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
     app_handle: &tauri::AppHandle<R>,
     app_type: &AppType,
     edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
-) -> Vec<OfficialAccountEntry> {
-    match app_type {
+) -> Option<Vec<OfficialAccountEntry>> {
+    let accounts = match app_type {
         AppType::Claude => {
-            let Some(state) = app_handle.try_state::<ClaudeAccountState>() else {
-                return Vec::new();
-            };
+            let state = app_handle.try_state::<ClaudeAccountState>()?;
             state
                 .0
                 .list()
@@ -94,9 +98,7 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                 .collect()
         }
         AppType::Codex => {
-            let Some(state) = app_handle.try_state::<CodexOAuthState>() else {
-                return Vec::new();
-            };
+            let state = app_handle.try_state::<CodexOAuthState>()?;
             state
                 .0
                 .list_accounts()
@@ -109,9 +111,7 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                 .collect()
         }
         AppType::GrokBuild => {
-            let Some(state) = app_handle.try_state::<XaiOAuthState>() else {
-                return Vec::new();
-            };
+            let state = app_handle.try_state::<XaiOAuthState>()?;
             let manager = state.0.read().await;
             manager
                 .list_accounts()
@@ -124,9 +124,7 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                 .collect()
         }
         AppType::Agy => {
-            let Some(state) = app_handle.try_state::<AgyAccountState>() else {
-                return Vec::new();
-            };
+            let state = app_handle.try_state::<AgyAccountState>()?;
             state
                 .0
                 .list()
@@ -139,9 +137,7 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                 .collect()
         }
         AppType::Copilot => {
-            let Some(state) = app_handle.try_state::<CopilotAuthState>() else {
-                return Vec::new();
-            };
+            let state = app_handle.try_state::<CopilotAuthState>()?;
             let manager = state.0.read().await;
             manager
                 .list_accounts()
@@ -154,9 +150,7 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                 .collect()
         }
         AppType::WorkBuddy => {
-            let Some(state) = app_handle.try_state::<WorkBuddyAccountState>() else {
-                return Vec::new();
-            };
+            let state = app_handle.try_state::<WorkBuddyAccountState>()?;
             let edition = edition.unwrap_or_else(crate::workbuddy_config::current_edition);
             run_workbuddy(&state.0, move |manager| Ok(manager.list_for(edition)))
                 .await
@@ -169,12 +163,10 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                         })
                         .collect()
                 })
-                .unwrap_or_default()
+                .ok()?
         }
         AppType::Codebuddy => {
-            let Some(state) = app_handle.try_state::<CodebuddyAccountState>() else {
-                return Vec::new();
-            };
+            let state = app_handle.try_state::<CodebuddyAccountState>()?;
             state
                 .0
                 .list()
@@ -187,18 +179,23 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                 .collect()
         }
         _ => Vec::new(),
-    }
+    };
+    Some(accounts)
 }
 
 /// Adds missing cards for the local accounts at startup, preserving synced cards and metadata.
-pub(crate) async fn sync_all_official_account_cards_on_startup<R: tauri::Runtime>(
-    app_handle: &tauri::AppHandle<R>,
-) {
+pub(crate) async fn sync_all_official_account_cards_on_startup(app_handle: &tauri::AppHandle) {
     let Some(app_state) = app_handle.try_state::<AppState>() else {
         return;
     };
+    let mut changed = false;
     for (app_type, _) in OFFICIAL_CARD_APPS {
-        sync_official_cards_and_emit(app_handle, app_state.inner(), app_type, None, false).await;
+        changed |=
+            sync_official_cards_and_emit(app_handle, app_state.inner(), app_type, None, false)
+                .await;
+    }
+    if changed {
+        crate::tray::refresh_tray_menu(app_handle);
     }
 }
 

@@ -2347,17 +2347,26 @@ pub(crate) fn chat_completion_to_response_with_context(
     let finish_reason = choice.get("finish_reason").and_then(|v| v.as_str());
 
     let reasoning = chat_reasoning_text(message);
+    let projected_tools =
+        chat_tool_calls_to_response_output_items(message, reasoning.as_deref(), tool_context);
+    let message_phase = if !projected_tools.items.is_empty() {
+        Some("commentary")
+    } else if finish_reason == Some("stop") {
+        Some("final_answer")
+    } else {
+        None
+    };
     let mut output = Vec::new();
     if let Some(reasoning_item) =
         chat_reasoning_to_response_output_item(reasoning.as_deref(), &response_id)
     {
         output.push(reasoning_item);
     }
-    if let Some(message_item) = chat_message_to_response_output_item(message, &response_id) {
+    if let Some(message_item) =
+        chat_message_to_response_output_item(message, &response_id, message_phase)
+    {
         output.push(message_item);
     }
-    let tool_calls =
-        chat_tool_calls_to_response_output_items(message, reasoning.as_deref(), tool_context);
 
     // 丢弃过工具调用、且最终一个工具调用都没剩下时，Codex 会收到一个
     // "status=completed 但 output 里没有任何工具调用" 的回合，agent loop 必然静默
@@ -2368,14 +2377,17 @@ pub(crate) fn chat_completion_to_response_with_context(
     // 是截断，工具调用缺 name 是截断的后果而非上游发了畸形数据，报成
     // tool_call_dropped 会给出错误的归因。
     let (status, incomplete_reason) = chat_response_status(finish_reason);
-    if incomplete_reason.is_none() && tool_calls.dropped > 0 && tool_calls.items.is_empty() {
+    if incomplete_reason.is_none()
+        && projected_tools.dropped > 0
+        && projected_tools.items.is_empty()
+    {
         return Err(ProxyError::TransformError(format!(
             "Upstream returned {} tool call(s) without a function name, \
              leaving no usable tool call in this turn",
-            tool_calls.dropped
+            projected_tools.dropped
         )));
     }
-    output.extend(tool_calls.items);
+    output.extend(projected_tools.items);
 
     if incomplete_reason.is_none()
         && reasoning.is_some()
@@ -2461,7 +2473,11 @@ fn chat_reasoning_text(message: &Value) -> Option<String> {
     None
 }
 
-fn chat_message_to_response_output_item(message: &Value, response_id: &str) -> Option<Value> {
+fn chat_message_to_response_output_item(
+    message: &Value,
+    response_id: &str,
+    phase: Option<&str>,
+) -> Option<Value> {
     let mut content = Vec::new();
 
     if let Some(text) = message.get("content").and_then(|v| v.as_str()) {
@@ -2518,13 +2534,17 @@ fn chat_message_to_response_output_item(message: &Value, response_id: &str) -> O
         return None;
     }
 
-    Some(json!({
+    let mut item = json!({
         "id": response_message_item_id(response_id),
         "type": "message",
         "status": "completed",
         "role": "assistant",
         "content": content
-    }))
+    });
+    if let Some(phase) = phase {
+        item["phase"] = Value::String(phase.to_string());
+    }
+    Some(item)
 }
 
 /// 非流式工具调用转换结果。`dropped` 记录因缺少合法函数名而被丢弃的条数，

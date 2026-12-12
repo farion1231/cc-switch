@@ -4071,6 +4071,19 @@ fn desktop_cli_is_the_first_existing_bundled_candidate() {
 }
 
 #[test]
+fn linux_desktop_cli_comes_from_the_chatgpt_deb_layout() {
+    let root = tempfile::tempdir().expect("create temp root");
+    let mut candidates = Vec::new();
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root.path());
+    assert!(candidates.is_empty(), "没装桌面版时不加候选");
+
+    let bundled = root.path().join("usr/lib/chatgpt/resources/codex");
+    create_cli_candidate(&bundled);
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root.path());
+    assert_eq!(candidates, vec![bundled]);
+}
+
+#[test]
 #[serial]
 fn codex_cli_candidates_try_the_desktop_app_cli_after_standalone_installs() {
     let test_home = TestHome::new();

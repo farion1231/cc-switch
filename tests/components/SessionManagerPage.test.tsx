@@ -626,6 +626,40 @@ describe("SessionManagerPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not report empty apps while the session list is still loading", async () => {
+    let resolveList: (sessions: SessionMeta[]) => void = () => undefined;
+    const list = vi.spyOn(sessionsApi, "list").mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    try {
+      renderPage("codex");
+
+      expect(
+        await screen.findByText("加载会话中...", { selector: "[role=status]" }),
+      ).toBeInTheDocument();
+      const trigger = screen.getByRole("button", { name: /^应用：/ });
+      expect(trigger).not.toHaveTextContent("无会话");
+      await openAppMenu();
+      const menu = await screen.findByRole("menu");
+      expect(menu).not.toHaveTextContent("无会话");
+      expect(
+        within(menu).getAllByRole("menuitemradio")[0],
+      ).not.toHaveTextContent("全部应用0");
+
+      // 加载完确实没有会话的，才标成「无会话」
+      resolveList([]);
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("menu")).getAllByRole("menuitemradio")[1],
+        ).toHaveTextContent("无会话"),
+      );
+    } finally {
+      list.mockRestore();
+    }
+  });
+
   it("only offers apps that are shown in the sidebar", async () => {
     setSettings({
       visibleApps: {

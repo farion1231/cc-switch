@@ -108,9 +108,7 @@ pub fn detect_opaque_state_rejection(
             return Some(OpaqueStateRejection {
                 reasoning: true,
                 compaction: codex_third_party
-                    || messages
-                        .iter()
-                        .any(|message| message.contains("compaction")),
+                    || messages.iter().any(|message| names_compaction(message)),
                 item_ids: messages
                     .iter()
                     .any(|message| is_foreign_resource_rejection(message)),
@@ -292,6 +290,13 @@ fn is_rejection_message(message: &str) -> bool {
         || is_foreign_resource_rejection(message)
         // Bedrock："invalid encrypted reasoning"（LiteLLM 转述时原话在包装文本里，按包含认）
         || message.contains(INVALID_ENCRYPTED_REASONING)
+}
+
+/// 错误点名了压缩：直接提到 compaction，或按 id 点名一个压缩条目（`cmp_…`）。官方验不了
+/// 别家转来的压缩条目时只说 "The encrypted content for item cmp_… could not be verified.
+/// Reason: Encrypted content item_id did not match the target item id."（#10459）
+fn names_compaction(message: &str) -> bool {
+    message.contains("compaction") || message.contains("item cmp_")
 }
 
 /// Azure 的条目（含推理密文）属于签发它的资源，换了资源就不认：
@@ -714,6 +719,38 @@ mod tests {
             None
         );
         assert_eq!(detect(&ProxyError::Timeout("slow".to_string())), None);
+    }
+
+    /// 官方按 id 点名一个验不了的压缩条目（#10459）：不提 compaction 这个词，也要换掉压缩条目，
+    /// 否则只去掉推理条目的重试还是同一个错。
+    #[test]
+    fn official_rejection_naming_a_compaction_item_replaces_compaction() {
+        let named = upstream(
+            400,
+            json!({ "error": { "type": "invalid_request_error", "code": null,
+                               "message": "The encrypted content for item cmp_0b7a29ad463f84d9016b1a6dd17a9887d08f94a9e705348116 could not be verified. Reason: Encrypted content item_id did not match the target item id." } }),
+        );
+        assert_eq!(detect(&named), Some(ALL_STATE));
+
+        let mut body = json!({ "input": [
+            { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "hi" }] },
+            { "type": "compaction", "id": "cmp_0b7a29ad463f84d9016b1a6dd17a9887d08f94a9e705348116",
+              "encrypted_content": "gAAAA-elsewhere" },
+            { "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "gAAAA" }
+        ] });
+        let result = rectify_opaque_state(&mut body, detect(&named).unwrap());
+        assert_eq!(result.replaced_compaction_items, 1);
+        assert_eq!(result.removed_reasoning_items, 1);
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[1]["content"][0]["text"], OPAQUE_COMPACTION_NOTE);
+
+        // 点名的是推理条目时照旧只去推理。
+        let reasoning = upstream(
+            400,
+            json!({ "error": { "message": "The encrypted content for item rs_0b7a could not be verified. Reason: Encrypted content could not be decrypted or parsed." } }),
+        );
+        assert_eq!(detect(&reasoning), Some(REASONING_ONLY));
     }
 
     #[test]

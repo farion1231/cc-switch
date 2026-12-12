@@ -18,6 +18,7 @@ import {
   ChevronDown,
   History,
   LayoutGrid,
+  Loader2,
   MoreHorizontal,
 } from "lucide-react";
 import { useSessionSearch } from "@/hooks/useSessionSearch";
@@ -767,6 +768,20 @@ export function SessionManagerPage({
   const noSessionsLabel = t("sessionManager.noSessionsCount", {
     defaultValue: "无会话",
   });
+  const loadingSessionsLabel = t("sessionManager.loadingSessions", {
+    defaultValue: "加载会话中...",
+  });
+  // 首次加载时还不知道各应用有几条会话，计数位先转圈，别显示「0 / 无会话」
+  const countSpinner = (
+    <>
+      <Loader2
+        aria-hidden="true"
+        className="h-3 w-3 animate-spin motion-reduce:animate-none"
+        strokeWidth={2}
+      />
+      <span className="sr-only">{loadingSessionsLabel}</span>
+    </>
+  );
 
   // ─── 列表行 ────────────────────────────────────────────────────────────
   const renderRow = (session: SessionMeta, bordered: boolean) => {
@@ -1318,9 +1333,11 @@ export function SessionManagerPage({
                       : appName(appFilter)}
                   </span>
                   <span className="text-caption font-normal tabular-nums text-fg-2">
-                    {currentCount || appFilter === "all"
-                      ? currentCount
-                      : noSessionsLabel}
+                    {isLoading
+                      ? countSpinner
+                      : currentCount || appFilter === "all"
+                        ? currentCount
+                        : noSessionsLabel}
                   </span>
                   <ChevronDown
                     aria-hidden="true"
@@ -1347,27 +1364,34 @@ export function SessionManagerPage({
                   label={t("sessionManager.allApps", {
                     defaultValue: "全部应用",
                   })}
-                  count={String(totalCount)}
+                  count={isLoading ? countSpinner : String(totalCount)}
                   onSelect={() => setAppFilter("all")}
                 />
                 <DropdownMenuSeparator />
                 {menuApps.map((app) => {
                   const count = counts.get(app) ?? 0;
+                  const empty = !isLoading && count === 0;
                   return (
                     <AppMenuItem
                       key={app}
                       pressed={appFilter === app}
-                      dimmed={count === 0}
+                      dimmed={empty}
                       icon={
                         <AppGlyph
                           app={app}
                           size={16}
                           badgeClassName="bg-popover"
-                          className={count === 0 ? "opacity-60" : undefined}
+                          className={empty ? "opacity-60" : undefined}
                         />
                       }
                       label={APP_DISPLAY_NAME[app]}
-                      count={count ? String(count) : noSessionsLabel}
+                      count={
+                        isLoading
+                          ? countSpinner
+                          : count
+                            ? String(count)
+                            : noSessionsLabel
+                      }
                       onSelect={() => setAppFilter(app)}
                     />
                   );
@@ -1611,10 +1635,16 @@ export function SessionManagerPage({
           )}
 
           {isLoading ? (
-            <div className="flex flex-1 items-center justify-center text-body text-fg-2">
-              {t("sessionManager.loadingSessions", {
-                defaultValue: "加载会话中...",
-              })}
+            <div
+              role="status"
+              className="flex flex-1 items-center justify-center gap-2 text-body text-fg-2"
+            >
+              <Loader2
+                aria-hidden="true"
+                className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                strokeWidth={2}
+              />
+              {loadingSessionsLabel}
             </div>
           ) : matches.length === 0 ? (
             renderEmpty()
@@ -1730,7 +1760,7 @@ function AppMenuItem({
   dimmed?: boolean;
   icon: React.ReactNode;
   label: string;
-  count: string;
+  count: React.ReactNode;
   onSelect: () => void;
 }) {
   return (
