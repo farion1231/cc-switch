@@ -108,6 +108,7 @@ fn parse_provider_deeplink(
             | "omp"
             | "workbuddy"
             | "zcode"
+            | "joycode"
     ) {
         return Err(AppError::InvalidInput(format!(
             "Invalid provider app type: '{app}'"
@@ -146,7 +147,7 @@ fn parse_provider_deeplink(
     // WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落
     if matches!(
         app.as_str(),
-        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode"
+        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode" | "joycode"
     ) && model.as_deref().is_none_or(|model| model.trim().is_empty())
     {
         return Err(AppError::InvalidInput(format!(
@@ -374,9 +375,10 @@ fn parse_mcp_deeplink(
                 | "codebuddy"
                 | "zcode"
                 | "qoder"
+                | "joycode"
         ) {
             return Err(AppError::InvalidInput(format!(
-                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', 'zcode', or 'qoder', got '{trimmed}'"
+                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', 'zcode', 'qoder', or 'joycode', got '{trimmed}'"
             )));
         }
     }

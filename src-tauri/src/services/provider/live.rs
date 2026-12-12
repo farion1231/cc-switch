@@ -45,6 +45,7 @@ pub(crate) fn provider_exists_in_live_config(
             .map(|providers| providers.contains_key(provider_id)),
         AppType::WorkBuddy => crate::workbuddy_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
+        AppType::JoyCode => Ok(crate::joycode_config::live_ids()?.contains(provider_id)),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
         // 切换式应用的 live 只有当前那一家，没有按标识存的条目。
@@ -72,6 +73,7 @@ pub(crate) fn remove_provider_from_live(
         AppType::Mcode => crate::mcode_config::remove_provider(provider_id),
         AppType::Codebuddy => crate::codebuddy_config::remove_provider(provider_id),
         AppType::WorkBuddy => crate::workbuddy_config::remove_provider(provider_id),
+        AppType::JoyCode => crate::joycode_config::remove(provider_id),
         AppType::ZCode => crate::zcode_config::remove_provider(provider_id),
         AppType::Claude
         | AppType::ClaudeDesktop
@@ -363,6 +365,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
+        | AppType::JoyCode
         | AppType::ZCode
         | AppType::Qoder
         | AppType::ClaudeDesktop => false,
@@ -449,6 +452,7 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
+        | AppType::JoyCode
         | AppType::ZCode
         | AppType::Qoder => Ok(settings.clone()),
     }
@@ -794,6 +798,7 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
         AppType::Mcode => {
             crate::mcode_config::set_provider(&provider.id, provider.settings_config.clone())?
         }
+        AppType::JoyCode => crate::joycode_config::Card::parse(provider)?.publish(provider)?,
         AppType::ZCode => {
             use crate::provider::ZCodeProviderConfig;
             match serde_json::from_value::<ZCodeProviderConfig>(provider.settings_config.clone()) {
@@ -859,6 +864,9 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
 /// Writes all providers from the database to the live configuration file.
 /// Used for OpenCode and other additive mode applications.
 fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<(), AppError> {
+    // Bulk sync reads and rewrites the same JoyCode registry as card edits.
+    let _joycode_guard = (*app_type == AppType::JoyCode)
+        .then(|| super::lock_native_provider_operations(state, app_type));
     let providers = state.db.get_all_providers(app_type)?;
     // WorkBuddy 两个版本共用卡片，库里的「已添加」标记不分版本：只刷新当前版本 models.json
     // 里已有的卡，否则只在另一版添加过的卡会连 Key 一起写进当前版本。
@@ -1220,6 +1228,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
             Ok(config)
         }
         AppType::Mcode => Ok(json!(crate::mcode_config::get_providers()?)),
+        AppType::JoyCode => crate::joycode_config::read_registry(),
         AppType::ZCode => Ok(json!(crate::zcode_config::get_providers()?)),
         AppType::Qoder => Ok(json!(crate::qoder_models::providers(
             crate::qoder_config::current_edition()
@@ -1381,6 +1390,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
+        | AppType::JoyCode
         | AppType::ZCode
         | AppType::Qoder => {
             unreachable!("additive mode apps and Qoder are handled by early return")

@@ -69,6 +69,7 @@ pub fn import_from_gemini(config: &mut MultiAppConfig) -> Result<usize, AppError
                         omp: false,
                         zcode: false,
                         qoder: false,
+                        joycode: false,
                     },
                     description: None,
                     homepage: None,

@@ -9,7 +9,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
-import { UNKNOWN_PROJECT_DIR_KEY } from "@/components/sessions/utils";
+import {
+  SESSION_APP_IDS,
+  UNKNOWN_PROJECT_DIR_KEY,
+} from "@/components/sessions/utils";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { piApi } from "@/lib/api/pi";
 import { sessionsApi } from "@/lib/api/sessions";
@@ -607,8 +610,8 @@ describe("SessionManagerPage", () => {
     await openAppMenu();
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitemradio");
-    // 全部应用 + 18 个来源，按会话数从多到少
-    expect(items).toHaveLength(19);
+    // 全部应用 + 各会话来源，按会话数从多到少
+    expect(items).toHaveLength(1 + SESSION_APP_IDS.length);
     expect(items[0]).toHaveTextContent("全部应用5");
     expect(items[1]).toHaveTextContent("Codex3");
     expect(items[items.length - 1]).toHaveTextContent("无会话");
@@ -624,6 +627,53 @@ describe("SessionManagerPage", () => {
     expect(
       within(sessionList()).getByRole("heading", { name: "更早" }),
     ).toBeInTheDocument();
+  });
+
+  it("opens JoyCode from the app menu and filters its archived sessions", async () => {
+    setSessionFixtures(
+      [
+        {
+          providerId: "codex",
+          sessionId: "same",
+          title: "Codex Thread",
+          sourcePath: "/mock/codex/sessions/active.jsonl",
+        },
+        {
+          providerId: "joycode",
+          sessionId: "same",
+          title: "JoyCode Active",
+          sourcePath: "/mock/joycode/sessions/active.jsonl",
+        },
+        {
+          providerId: "joycode",
+          sessionId: "archived",
+          title: "JoyCode Archived",
+          sourcePath: "/mock/joycode/archived_sessions/archived.jsonl",
+        },
+      ],
+      {},
+    );
+    renderPage("codex");
+    await screen.findByText("Codex Thread");
+    await openAppMenu();
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: /JoyCode/ }),
+    );
+    expect(await screen.findByText("JoyCode Active")).toBeInTheDocument();
+    expect(screen.queryByText("Codex Thread")).not.toBeInTheDocument();
+    const originalScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView ??= vi.fn();
+    try {
+      await userEvent.click(screen.getByRole("combobox", { name: "归档状态" }));
+      await userEvent.click(
+        await screen.findByRole("option", { name: "已归档" }),
+      );
+    } finally {
+      if (!originalScroll)
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+    expect(screen.getByText("JoyCode Archived")).toBeInTheDocument();
+    expect(screen.queryByText("JoyCode Active")).not.toBeInTheDocument();
   });
 
   it("only offers apps that are shown in the sidebar", async () => {
@@ -648,6 +698,7 @@ describe("SessionManagerPage", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        joycode: false,
       },
     });
     renderPage("codex");

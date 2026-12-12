@@ -97,6 +97,7 @@ const IMPORT_SOURCE_FILES: Record<
 > = {
   claude: { file: "~/.claude.json", noteKey: "mcpPage.import.claudeNote" },
   codex: { file: "~/.codex/config.toml" },
+  joycode: { file: "~/.joycode/config.toml" },
   gemini: { file: "~/.gemini/settings.json" },
   grokbuild: { file: "~/.grok/config.toml" },
   opencode: { file: "~/.config/opencode/opencode.json" },

@@ -109,7 +109,8 @@ impl Database {
             enabled_pi BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
-            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_joycode BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -147,6 +148,7 @@ impl Database {
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_joycode BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
@@ -795,6 +797,17 @@ impl Database {
                     }
                 }
                 version = Self::get_user_version(conn)?;
+            }
+            // 旧版迁移可能重建 skills 表，因此在历史迁移结束后补列。
+            for table in ["mcp_servers", "skills"] {
+                if Self::table_exists(conn, table)? {
+                    Self::add_column_if_missing(
+                        conn,
+                        table,
+                        "enabled_joycode",
+                        "BOOLEAN NOT NULL DEFAULT 0",
+                    )?;
+                }
             }
             Ok(())
         })();
@@ -4257,6 +4270,50 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joycode_flags_preserve_v31_rows_and_version_across_reopen() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cc-switch.db");
+        let conn = Connection::open(&path)?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "ALTER TABLE mcp_servers DROP COLUMN enabled_joycode;
+             ALTER TABLE skills DROP COLUMN enabled_joycode;
+             INSERT INTO mcp_servers (id, name, server_config, enabled_qoder) VALUES ('m', 'm', '{}', 1);
+             INSERT INTO skills (id, name, directory, enabled_qoder) VALUES ('s', 's', 's', 1);",
+        )?;
+        Database::set_user_version(&conn, 31)?;
+        drop(conn);
+        for expected in [false, true] {
+            let conn = Connection::open(&path)?;
+            Database::create_tables_on_conn(&conn)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            assert_eq!(Database::get_user_version(&conn)?, 31);
+            for table in ["mcp_servers", "skills"] {
+                let flags = conn.query_row(
+                    &format!("SELECT enabled_qoder, enabled_joycode FROM {table}"),
+                    [],
+                    |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?)),
+                )?;
+                assert_eq!(flags, (true, expected));
+                conn.execute(&format!("UPDATE {table} SET enabled_joycode = 1"), [])?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn joycode_flags_leave_a_newer_database_version_intact() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("CREATE TABLE skills (id TEXT PRIMARY KEY)")?;
+        let newer = SCHEMA_VERSION + 1;
+        Database::set_user_version(&conn, newer)?;
+        assert!(Database::apply_schema_migrations_on_conn(&conn).is_err());
+        assert_eq!(Database::get_user_version(&conn)?, newer);
+        assert!(!Database::has_column(&conn, "skills", "enabled_joycode")?);
+        Ok(())
+    }
 
     #[test]
     fn migrate_v23_to_v24_preserves_existing_session_cursors() -> Result<(), AppError> {

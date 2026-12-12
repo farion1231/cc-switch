@@ -20,7 +20,8 @@
 /// （usage_stats 成本重算）与展示侧（本文件的 SQL 归一）都必须引用这里，
 /// 防止同一语义散落多处后新增 app 时漏改（grokbuild 曾在回填侧漏掉）。
 /// agy 的代理行同 Gemini / OpenAI 的口径（含缓存）；它的会话导入行逐行标成 fresh，不受影响。
-pub(crate) const CACHE_INCLUSIVE_APP_TYPES: &[&str] = &["codex", "gemini", "grokbuild", "agy"];
+pub(crate) const CACHE_INCLUSIVE_APP_TYPES: &[&str] =
+    &["codex", "gemini", "grokbuild", "agy", "joycode"];
 
 /// `app_type` 的存储 `input_tokens` 是否已包含 cache read/write。
 pub(crate) fn is_cache_inclusive_app(app_type: &str) -> bool {

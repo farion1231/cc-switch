@@ -814,6 +814,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "secret-service",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml",

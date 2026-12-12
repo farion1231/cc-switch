@@ -10,6 +10,7 @@ import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
+import { JoyCodeAccountSection } from "./auth/JoyCodeAccountSection";
 import { canSwitchAgyAccount } from "@/lib/authBinding";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
@@ -128,6 +129,11 @@ const AUTH_CARDS: readonly AuthCard[] = [
     target: "codebuddy_oauth",
     apps: ["codebuddy"],
     render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
+  },
+  {
+    target: "joycode_account",
+    apps: ["joycode"],
+    render: (helpSide) => <JoyCodeAccountSection helpSide={helpSide} />,
   },
   {
     target: "qoder_oauth",

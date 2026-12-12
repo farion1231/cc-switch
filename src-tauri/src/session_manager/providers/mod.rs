@@ -7,6 +7,7 @@ pub mod copilot;
 pub mod gemini;
 pub mod grokbuild;
 pub mod hermes;
+pub mod joycode;
 pub mod omp;
 pub mod openclaw;
 pub mod opencode;

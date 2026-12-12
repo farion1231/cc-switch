@@ -136,6 +136,13 @@ export const DIRECTORY_APPS = [
     syncsLive: true,
   },
   {
+    app: "joycode",
+    field: "joycodeConfigDir",
+    defaultFolder: ".joycode",
+    placeholderKey: "settings.browsePlaceholderJoycode",
+    syncsLive: false,
+  },
+  {
     app: "qoder",
     field: "qoderConfigDir",
     defaultFolder: ".qoder",

@@ -32,6 +32,8 @@ macro_rules! app_flags {
             #[serde(default)]
             pub qoder: bool,
             #[serde(default)]
+            pub joycode: bool,
+            #[serde(default)]
             pub claude: bool,
             #[serde(default)]
             pub codex: bool,
@@ -51,7 +53,7 @@ macro_rules! app_flags {
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 17] = [
+            const ORDER: [AppType; 18] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -69,6 +71,7 @@ macro_rules! app_flags {
                 AppType::Omp,
                 AppType::ZCode,
                 AppType::Qoder,
+                AppType::JoyCode,
             ];
 
             fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
@@ -90,13 +93,14 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
+                    AppType::JoyCode => Some(&mut self.joycode),
                     AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
 
             /// 检查指定应用是否启用
             pub fn is_enabled_for(&self, app: &AppType) -> bool {
-                // 只维护一张 `slot` 映射表；读取时复制 17 个 bool 换取不写第二张表
+                // 只维护一张 `slot` 映射表；读取时复制 18 个 bool 换取不写第二张表
                 self.clone().slot(app).is_some_and(|enabled| *enabled)
             }
 
@@ -341,6 +345,7 @@ pub enum AppType {
     Codebuddy,
     ZCode,
     Qoder,
+    JoyCode,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -488,6 +493,13 @@ impl AppType {
                 route_mode: false,
                 stack: false,
             },
+            AppType::JoyCode => AppSpec {
+                id: "joycode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
             AppType::ZCode => AppSpec {
                 id: "zcode",
                 additive: true,
@@ -533,12 +545,13 @@ impl AppType {
             AppType::Copilot => "Copilot CLI",
             AppType::Codebuddy => "CodeBuddy",
             AppType::ZCode => "ZCode",
+            AppType::JoyCode => "JoyCode",
             AppType::Qoder => "Qoder CLI",
         }
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -558,6 +571,7 @@ impl AppType {
         AppType::Codebuddy,
         AppType::ZCode,
         AppType::Qoder,
+        AppType::JoyCode,
     ];
 
     pub fn all() -> impl Iterator<Item = AppType> {
@@ -622,12 +636,13 @@ impl FromStr for AppType {
             }
             "workbuddy" | "work-buddy" | "work_buddy" => Ok(AppType::WorkBuddy),
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
+            "joycode" => Ok(AppType::JoyCode),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, joycode。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, joycode."),
             )),
         }
     }
@@ -982,6 +997,7 @@ impl MultiAppConfig {
             | AppType::Mcode
             | AppType::Kimi
             | AppType::Dsh
+            | AppType::JoyCode
             | AppType::ZCode
             | AppType::Qoder
             | AppType::Agy
@@ -1036,6 +1052,7 @@ impl MultiAppConfig {
                 | AppType::Mcode
                 | AppType::Kimi
                 | AppType::Dsh
+                | AppType::JoyCode
                 | AppType::ZCode
                 | AppType::Qoder
                 | AppType::Agy

@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ManagedAuthStatus } from "@/lib/api/auth";
+import { joyCodeAccountQuery } from "@/lib/api/joycode";
 import {
   DSH_ACCOUNT_STATUS_KEY,
   markDshForceRefresh,
@@ -65,6 +66,11 @@ function isNonCurrentAgyQuotaQuery(
 
 function isAccountQuotaQuery({ queryKey }: Query): boolean {
   const [service, kind] = queryKey;
+  if (
+    service === joyCodeAccountQuery.queryKey[0] &&
+    kind === joyCodeAccountQuery.queryKey[1]
+  )
+    return true;
   if (service === DSH_ACCOUNT_STATUS_KEY[0]) return true;
   if (service === WORKBUDDY_QUOTA_KEY[0]) return true;
   return (

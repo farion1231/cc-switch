@@ -33,6 +33,7 @@ tauri-build = { version = "2.4.0", features = [] }
 [dependencies]
 serde_json = { version = "1.0", features = ["preserve_order"] }
 serde = { version = "1.0", features = ["derive"] }
+semver = { version = "1", features = ["serde"] }
 log = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
 tauri = { version = "2.8.2", features = ["tray-icon", "protocol-asset", "image-png", "macos-private-api"] }
@@ -53,7 +54,7 @@ arboard = "3.6"
 flate2 = "1"
 brotli = "7"
 zstd = "0.13"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process", "fs", "io-util"] }
 futures = "0.3"
 # Keep legacy SSE support alongside Streamable HTTP; newer SDKs removed SSE.
 rmcp = { version = "0.8.5", features = ["client", "transport-async-rw", "transport-sse-client-reqwest", "transport-streamable-http-client-reqwest"] }

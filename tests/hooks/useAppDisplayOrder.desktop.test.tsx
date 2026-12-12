@@ -66,7 +66,51 @@ describe("desktop application display order", () => {
       ).toEqual({
         connected: false,
         installed: true,
+        appDetectionSupported: true,
       });
     },
   );
+
+  it("does not treat JoyCode's leftover config as an installed desktop app", async () => {
+    api.getConfigStatus.mockImplementation(async (id: string) => ({
+      exists: id === "joycode",
+      path: "",
+    }));
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+    });
+    expect(view.result.current.installedApps).not.toContain("joycode");
+    expect(client.getQueryData(["config-status", "joycode"])).toEqual({
+      connected: true,
+      installed: false,
+      appDetectionSupported: true,
+    });
+  });
+
+  it("falls back to JoyCode's config when the platform cannot detect the app", async () => {
+    api.getConfigStatus.mockResolvedValue({ exists: true, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(null);
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+    });
+    expect(view.result.current.installedApps).toContain("joycode");
+    expect(client.getQueryData(["config-status", "joycode"])).toEqual({
+      connected: true,
+      installed: true,
+      appDetectionSupported: false,
+    });
+  });
 });

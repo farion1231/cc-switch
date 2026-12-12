@@ -339,6 +339,16 @@ describe("plugin list helpers", () => {
   });
 });
 
+it("selects JoyCode as a plugin client", async () => {
+  m.listInstalled.mockReset();
+  m.listCatalog.mockReset();
+  m.listInstalled.mockResolvedValue([]);
+  m.listCatalog.mockResolvedValue([]);
+  renderPage({ apps: ["claude", "joycode"] });
+  await userEvent.click(screen.getByRole("button", { name: /JoyCode/ }));
+  await waitFor(() => expect(m.listInstalled).toHaveBeenCalledWith("joycode"));
+});
+
 describe("PluginsPage", () => {
   beforeEach(() => {
     resetPluginWriteState();

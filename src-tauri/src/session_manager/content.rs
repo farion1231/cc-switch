@@ -131,7 +131,7 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
 /// 前端拿到 `sourcePath` 后 Codex 可能把它压成 `.jsonl.zst`（或在恢复对话时解压回去），
 /// 原路径不在了就换另一种形态；内容相同，按行偏移的引用照样有效。
 pub(super) fn codex_source_or_sibling<'a>(provider_id: &str, source: &'a Path) -> Cow<'a, Path> {
-    if provider_id != "codex" || source.exists() {
+    if !matches!(provider_id, "codex" | "joycode") || source.exists() {
         return Cow::Borrowed(source);
     }
     match crate::codex_rollout_file::sibling(source) {
@@ -683,10 +683,11 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
     }
 
     use super::providers::{
-        claude, codex, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw, opencode, pi,
+        claude, codex, gemini, grokbuild, hermes, joycode, kimi, mcode, omp, openclaw, opencode, pi,
     };
     let sessions = match source.provider_id.as_str() {
         "codex" => codex::scan_sessions(),
+        "joycode" => joycode::scan_sessions(),
         "claude" => claude::scan_sessions(),
         "opencode" => opencode::scan_sessions(),
         "openclaw" => openclaw::scan_sessions(),

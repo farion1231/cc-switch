@@ -73,6 +73,14 @@ export const PLUGIN_APP_FEATURES: Record<PluginApp, PluginAppFeatures> = {
     confirmInstall: false,
     restartNote: "session",
   },
+  // 官方状态文件由 CC Switch 直接维护；JoyCode 没有独立的插件市场管理命令
+  joycode: {
+    marketplaces: false,
+    refresh: false,
+    update: true,
+    confirmInstall: false,
+    restartNote: "session",
+  },
 };
 
 /** 工具没装时后端返回的错误码。 */
@@ -99,6 +107,7 @@ export const PLUGIN_CLI_NAME: Record<PluginApp, string> = {
   openclaw: "openclaw",
   pi: "pi",
   agy: "agy",
+  joycode: "joycode",
 };
 
 /** 各 CLI 的登录命令，提示用户去终端登录时用。 */

@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
 use providers::{
-    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
-    openclaw, opencode, pi, qoder, workbuddy, zcode,
+    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, joycode, kimi, mcode,
+    omp, openclaw, opencode, pi, qoder, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,8 +97,9 @@ pub(crate) struct SessionScan {
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 18] = [
+    let scanners: [(&str, Scanner); 19] = [
         ("codex", codex::scan_sessions_with_status),
+        ("joycode", joycode::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
         ("openclaw", openclaw::scan_sessions_with_status),
@@ -174,6 +175,7 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     let path = Path::new(source_path);
     match provider_id {
         "codex" => codex::load_messages(path),
+        "joycode" => joycode::load_messages(path),
         "claude" => claude::load_messages(path),
         "opencode" => opencode::load_messages(path),
         "openclaw" => openclaw::load_messages(path),
@@ -267,6 +269,12 @@ fn delete_session_source(
                 .into(),
         );
     }
+    if provider_id == "joycode" {
+        return Err(
+            "Manage this session in JoyCode to keep its thread state and transcript together"
+                .into(),
+        );
+    }
     if provider_id == "qoder" {
         return Err(
             "Delete this session in Qoder CLI so its session state and history stay consistent"
@@ -328,6 +336,7 @@ fn delete_session_with_roots(
 fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
     let roots = match provider_id {
         "codex" => codex::session_roots(),
+        "joycode" => joycode::session_roots(),
         "claude" => vec![crate::config::get_claude_config_dir().join("projects")],
         "opencode" => vec![opencode::get_opencode_data_dir()],
         "openclaw" => vec![crate::openclaw_config::get_openclaw_dir().join("agents")],

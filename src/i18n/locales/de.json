@@ -1140,6 +1140,7 @@
     "browsePlaceholderWorkbuddy": "z. B. /home/<your-username>/.workbuddy",
     "browsePlaceholderCodebuddy": "z. B. /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "z. B. /home/<your-username>/.zcode",
+    "browsePlaceholderJoycode": "z. B. /home/<your-username>/.joycode",
     "browsePlaceholderQoder": "z. B. /home/<your-username>/.qoder",
     "browseDirectory": "Verzeichnis auswählen",
     "resetDefault": "Auf Standardverzeichnis zurücksetzen (wirkt nach dem Speichern)",
@@ -1331,6 +1332,7 @@
     }
   },
   "apps": {
+    "joycode": "JoyCode",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -1686,6 +1688,7 @@
     "agyDeleteHint": "Löschen Sie diese Sitzung in Antigravity, um auch ihren Laufzeitstatus zu entfernen",
     "mcodeDeleteHint": "In MiniMax Code löschen",
     "codebuddyDeleteHint": "Verwalten Sie diese Sitzung in CodeBuddy: Hintergrundaufgaben, Teammitglieder und der Dateiverlauf verweisen auf ihr Transkript",
+    "joycodeDeleteHint": "Lösche diese Sitzung in JoyCode, damit Thread-Index und Verlauf synchron bleiben.",
     "zcodeDeleteHint": "Löschen Sie diese Sitzung in ZCode, damit Verlauf und Nutzungsdaten konsistent bleiben",
     "groupMeta": "{{count}} Sitzungen · {{time}}",
     "bucketToday": "Heute",
@@ -4602,6 +4605,9 @@
     "desktopHelp": "Claude Desktop ist eine Desktop-App und kann hier weder installiert noch aktualisiert werden; CC Switch verbindet sich über deren Konfigurationsdatei damit.",
     "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über die Konfigurationsdatei der gewählten Edition (~/.workbuddy/models.json oder ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste, den der Schalter in der Zeile „Antigravity CLI“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
+    "joycodeHelp": "JoyCode lädt Anbieter und Modelle aus · ~/.joycode/model-providers.json",
+    "joycodeInstallerOpened": "JoyCode-Installer geöffnet. Folge den Anweisungen, um v{{version}} zu installieren.",
+    "joycodeInstallFailed": "JoyCode-Installer konnte nicht geöffnet werden",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Auf diesem System nicht unterstützt",
     "desktopConnected": "Verbunden",
@@ -5806,6 +5812,22 @@
     "hint": "Möglicherweise von einer neueren CC-Switch-Version gespeichert. Die Daten bleiben unverändert erhalten und können nicht bearbeitet oder aktiviert werden; ein Update stellt sie wieder her, oder du löschst den Eintrag.",
     "confirmTitle": "Unlesbaren Eintrag löschen",
     "confirmMessage": "„{{name}}“ löschen? Nur dieser CC-Switch-Eintrag wird entfernt; die Konfigurationsdateien der Apps bleiben unverändert."
+  },
+  "joycode": {
+    "accountHelp": "Zeigt das lokale Konto aus dem konfigurierten JoyCode-Verzeichnis. Anmeldung, Kontowechsel und Abmeldung erfolgen in JoyCode Desktop.",
+    "accountSignIn": "Bei JoyCode anmelden",
+    "accountManage": "In JoyCode verwalten",
+    "accountSignedIn": "Bei JoyCode angemeldet",
+    "accountSignedOut": "Kein lokales JoyCode-Konto angemeldet.",
+    "accountReadFailed": "Der lokale JoyCode-Anmeldestatus konnte nicht gelesen werden.",
+    "accountOpenFailed": "JoyCode konnte nicht geöffnet werden. Prüfe, ob JoyCode Desktop installiert ist.",
+    "nativeModels": "Modelle aus JoyCode · {{count}}",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert",
+    "protocol": "Protokoll",
+    "requestUrl": "Vollständige Anfrage-URL",
+    "models": "Modell-IDs (eine pro Zeile)",
+    "invalidConfig": "Die gespeicherte JoyCode-Konfiguration konnte nicht gelesen werden."
   },
   "zcode": {
     "addModel": "Modell hinzufügen",

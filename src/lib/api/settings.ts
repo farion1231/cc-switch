@@ -128,9 +128,16 @@ export const settingsApi = {
     return await invoke("get_config_status", { app: appId });
   },
 
-  /** 只查应用本体在不在，不看配置文件；Linux 上查不到，恒为 false */
-  async isDesktopAppInstalled(appId: "workbuddy" | "zcode"): Promise<boolean> {
+  /** 只查应用本体在不在，不看配置文件；Linux 返回 null，表示没有可靠的检测方式 */
+  async isDesktopAppInstalled(
+    appId: "workbuddy" | "zcode" | "joycode",
+  ): Promise<boolean | null> {
     return await invoke("is_desktop_app_installed", { app: appId });
+  },
+
+  /** 下载并打开 JoyCode 桌面端官方安装器（返回安装器路径，不代表已经装完） */
+  async installJoycodeDesktop(): Promise<{ version: string; path: string }> {
+    return await invoke("install_joycode_desktop");
   },
 
   async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {

@@ -186,6 +186,13 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     badgeClass:
       "bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 border-0 gap-1.5",
   },
+  joycode: {
+    label: "JoyCode",
+    icon: <ProviderIcon icon="joycode" name="JoyCode" size={14} />,
+    activeClass:
+      "bg-red-500/10 ring-1 ring-red-500/20 text-red-600 dark:text-red-400",
+    badgeClass: "bg-red-500/10 text-red-700 dark:text-red-300 border-0 gap-1.5",
+  },
   zcode: {
     label: "ZCode",
     icon: <ProviderIcon icon="zcode" name="ZCode" size={14} />,

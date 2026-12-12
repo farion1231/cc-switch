@@ -638,6 +638,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::JoyCode
             )
         {
             for entry in fs::read_dir(&app_dir)? {

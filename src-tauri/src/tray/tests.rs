@@ -185,6 +185,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "CodeBuddy",
             "ZCode",
             "Qoder CLI",
+            "JoyCode",
         ]
     );
     // 新应用接进来时别再漏掉托盘。
@@ -3242,6 +3243,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::Codebuddy,
             AppType::ZCode,
             AppType::Qoder,
+            AppType::JoyCode,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,

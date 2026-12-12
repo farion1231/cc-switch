@@ -1772,6 +1772,17 @@ fn mcode_unmanaged_copy_survives_sync_migration_and_uninstall() {
 
 #[test]
 #[serial_test::serial]
+fn joycode_skills_live_in_its_configured_home() {
+    let home = tempdir().unwrap();
+    let _env = crate::test_support::EnvVars::new().set("JOYCODE_HOME", home.path());
+    assert_eq!(
+        SkillService::get_app_skills_dir(&AppType::JoyCode).unwrap(),
+        home.path().join("skills")
+    );
+}
+
+#[test]
+#[serial_test::serial]
 fn kimi_workbuddy_and_codebuddy_unmanaged_copy_survives_resync_migration_and_uninstall() {
     for (app, native_content) in [
         (AppType::Kimi, "same-content"),

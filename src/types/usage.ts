@@ -210,6 +210,7 @@ export interface UsageRangeSelection {
 export type AppType =
   | "claude"
   | "codex"
+  | "joycode"
   | "gemini"
   | "grokbuild"
   | "opencode"
@@ -244,6 +245,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "codebuddy",
   "zcode",
   "qoder",
+  "joycode",
 ];
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([

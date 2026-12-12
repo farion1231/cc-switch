@@ -564,6 +564,7 @@ export interface Settings {
   codebuddyConfigDir?: string;
   // 覆盖 ZCode 配置目录（可选）
   zcodeConfigDir?: string;
+  joycodeConfigDir?: string;
   // 覆盖 Qoder CLI（国际版）配置目录（可选）
   qoderConfigDir?: string;
   // 覆盖 Qoder CLI（国内版）配置目录（可选）
@@ -911,6 +912,7 @@ export interface McpApps {
   omp?: boolean;
   zcode?: boolean;
   qoder?: boolean;
+  joycode?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）

@@ -32,3 +32,11 @@ it("orders route-mode apps with local-proxy apps first", () => {
     "claude-desktop",
   ]);
 });
+
+it("exposes JoyCode in the MCP, Skills and plugin panels", () => {
+  expect(APP_SPECS.joycode).toMatchObject({
+    mcp: true,
+    skills: true,
+    plugins: true,
+  });
+});

@@ -7,6 +7,7 @@
 //! - `validation` - 服务器配置验证
 //! - `claude` - Claude MCP 同步和导入
 //! - `codex` - Codex MCP 同步和导入（含 TOML 转换）
+//! - `joycode` - JoyCode MCP 同步和导入（复用 Codex TOML 转换）
 //! - `gemini` - Gemini MCP 同步和导入
 //! - `opencode` - OpenCode MCP 同步和导入（含 local/remote 格式转换）
 //! - `hermes` - Hermes MCP 同步和导入
@@ -20,6 +21,7 @@ pub(crate) mod dsh;
 mod gemini;
 mod grokbuild;
 mod hermes;
+mod joycode;
 mod json_file;
 pub(crate) mod omp;
 mod opencode;
@@ -33,6 +35,7 @@ pub use grokbuild::{
     import_from_grokbuild, remove_server_from_grokbuild, sync_single_server_to_grokbuild,
 };
 pub use hermes::{import_from_hermes, remove_server_from_hermes, sync_single_server_to_hermes};
+pub use joycode::{import_from_joycode, remove_server_from_joycode, sync_single_server_to_joycode};
 pub use omp::{remove_server_from_omp, sync_single_server_to_omp};
 pub use opencode::{
     import_from_opencode, remove_server_from_opencode, sync_single_server_to_opencode,

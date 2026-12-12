@@ -8,7 +8,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::app_config::{McpApps, McpServer, MultiAppConfig};
+use crate::app_config::{AppType, McpApps, McpServer, MultiAppConfig};
 use crate::error::AppError;
 
 use super::validation::{spec_transport_type, validate_server_spec};
@@ -45,11 +45,19 @@ fn codex_entry_transport_type(entry_tbl: &toml::value::Table) -> &str {
 /// 已存在的服务器将启用 Codex 应用，不覆盖其他字段和应用状态
 pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError> {
     let text = crate::codex_config::read_and_validate_codex_config_text()?;
+    import_from_config_text(config, &text, AppType::Codex)
+}
+
+pub(super) fn import_from_config_text(
+    config: &mut MultiAppConfig,
+    text: &str,
+    app: AppType,
+) -> Result<usize, AppError> {
     if text.trim().is_empty() {
         return Ok(0);
     }
 
-    let root: toml::Table = toml::from_str(&text)
+    let root: toml::Table = toml::from_str(text)
         .map_err(|e| AppError::McpValidation(format!("解析 ~/.codex/config.toml 失败: {e}")))?;
 
     // 确保新结构存在
@@ -214,39 +222,21 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
             }
 
             if let Some(existing) = servers.get_mut(id) {
-                // 已存在：仅启用 Codex 应用
-                if !existing.apps.codex {
-                    existing.apps.codex = true;
+                // 已存在：只启用当前来源应用
+                if !existing.apps.is_enabled_for(&app) {
+                    existing.apps.set_enabled_for(&app, true);
                     changed += 1;
-                    log::info!("MCP 服务器 '{id}' 已启用 Codex 应用");
+                    log::info!("MCP 服务器 '{id}' 已启用 {} 应用", app.as_str());
                 }
             } else {
-                // 新建服务器：默认仅启用 Codex
+                // 新建服务器：默认只启用当前来源应用
                 servers.insert(
                     id.clone(),
                     McpServer {
                         id: id.clone(),
                         name: id.clone(),
                         server: spec_v,
-                        apps: McpApps {
-                            agy: false,
-                            claude: false,
-                            codex: true,
-                            gemini: false,
-                            grokbuild: false,
-                            opencode: false,
-                            hermes: false,
-                            mcode: false,
-                            kimi: false,
-                            copilot: false,
-                            codebuddy: false,
-                            dsh: false,
-                            workbuddy: false,
-                            pi: false,
-                            omp: false,
-                            zcode: false,
-                            qoder: false,
-                        },
+                        apps: McpApps::only(&app),
                         description: None,
                         homepage: None,
                         docs: None,
@@ -355,11 +345,23 @@ pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), 
     if crate::codex_config::is_codex_unmanaged_mcp_server(id) || !should_sync_codex_mcp() {
         return Ok(());
     }
+    sync_single_server_to_config(
+        &crate::codex_config::get_codex_config_path(),
+        id,
+        server_spec,
+        true,
+    )
+}
 
+pub(super) fn sync_single_server_to_config(
+    config_path: &std::path::Path,
+    id: &str,
+    server_spec: &Value,
+    preserve_codex_unmanaged: bool,
+) -> Result<(), AppError> {
     // 读取现有的 config.toml
-    let config_path = crate::codex_config::get_codex_config_path();
     let live_text = if config_path.exists() {
-        std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?
+        std::fs::read_to_string(config_path).map_err(|e| AppError::io(config_path, e))?
     } else {
         String::new()
     };
@@ -388,11 +390,15 @@ pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), 
     let toml_table = json_server_to_codex_toml_table(server_spec)?;
     upsert_mcp_server_table(&mut doc, id, toml_table)?;
 
-    // 写回文件。普通 MCP 同步会清理旧格式 [mcp.servers]，因此这里再次按
-    // live 状态恢复 Codex 自管条目，避免兼容格式中的自管条目被连带删除。
-    let new_text =
-        crate::codex_config::preserve_codex_unmanaged_mcp_servers(&live_text, &doc.to_string())?;
-    crate::config::write_text_file(&config_path, &new_text)?;
+    // 写回文件。普通 MCP 同步会清理旧格式 [mcp.servers]，因此 Codex 需要按
+    // live 状态恢复自管条目，避免兼容格式中的自管条目被连带删除；JoyCode
+    // 没有自管条目，直接写入即可。
+    let new_text = if preserve_codex_unmanaged {
+        crate::codex_config::preserve_codex_unmanaged_mcp_servers(&live_text, &doc.to_string())?
+    } else {
+        doc.to_string()
+    };
+    crate::config::write_text_file(config_path, &new_text)?;
 
     Ok(())
 }
@@ -403,14 +409,19 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
     if crate::codex_config::is_codex_unmanaged_mcp_server(id) || !should_sync_codex_mcp() {
         return Ok(());
     }
-    let config_path = crate::codex_config::get_codex_config_path();
+    remove_server_from_config(&crate::codex_config::get_codex_config_path(), id, true)
+}
 
+pub(super) fn remove_server_from_config(
+    config_path: &std::path::Path,
+    id: &str,
+    preserve_codex_unmanaged: bool,
+) -> Result<(), AppError> {
     if !config_path.exists() {
         return Ok(()); // 文件不存在，无需删除
     }
 
-    let content =
-        std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
+    let content = std::fs::read_to_string(config_path).map_err(|e| AppError::io(config_path, e))?;
 
     // 尝试解析现有配置，如果失败则直接返回（无法删除不存在的内容）
     let mut doc = match content.parse::<toml_edit::DocumentMut>() {
@@ -424,9 +435,12 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
     remove_mcp_server_from_doc(&mut doc, id);
 
     // 与同步路径一致：清理旧格式时也不能误删 Codex 自管条目。
-    let new_text =
-        crate::codex_config::preserve_codex_unmanaged_mcp_servers(&content, &doc.to_string())?;
-    crate::config::write_text_file(&config_path, &new_text)?;
+    let new_text = if preserve_codex_unmanaged {
+        crate::codex_config::preserve_codex_unmanaged_mcp_servers(&content, &doc.to_string())?
+    } else {
+        doc.to_string()
+    };
+    crate::config::write_text_file(config_path, &new_text)?;
 
     Ok(())
 }

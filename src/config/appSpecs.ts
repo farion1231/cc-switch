@@ -316,6 +316,20 @@ export const APP_SPECS = {
     editorView: false,
     officialSubscription: false,
   },
+  joycode: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: true,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */

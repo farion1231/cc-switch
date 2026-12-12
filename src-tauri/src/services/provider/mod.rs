@@ -193,6 +193,7 @@ fn uses_native_lock(app_type: &AppType) -> bool {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::Agy
+            | AppType::JoyCode
     )
 }
 
@@ -5980,7 +5981,7 @@ impl ProviderService {
         provider_id: &str,
         live_config_managed: Option<bool>,
     ) -> Result<bool, AppError> {
-        if live_config_managed == Some(false) {
+        if live_config_managed == Some(false) && *app_type != AppType::JoyCode {
             Ok(provider_exists_in_live_config(app_type, provider_id).unwrap_or(false))
         } else {
             provider_exists_in_live_config(app_type, provider_id)
@@ -5999,6 +6000,27 @@ impl ProviderService {
             .meta
             .get_or_insert_with(Default::default)
             .live_config_managed = Some(managed);
+    }
+
+    fn save_joycode(
+        state: &AppState,
+        provider: &Provider,
+        previous: Option<&Provider>,
+        write_live: bool,
+    ) -> Result<bool, AppError> {
+        let card = crate::joycode_config::Card::parse(provider)?;
+        state.db.save_provider(&AppType::JoyCode, provider)?;
+        if write_live {
+            Self::keep_row_if_written(
+                state,
+                &AppType::JoyCode,
+                &provider.id,
+                previous,
+                card.publish(provider),
+            )
+        } else {
+            Ok(true)
+        }
     }
 
     fn normalize_usage_script_credential_overrides(app_type: &AppType, provider: &mut Provider) {
@@ -6139,6 +6161,14 @@ impl ProviderService {
                     );
                 }
                 state.db.save_provider(&app_type, provider)?;
+            }
+            return Ok(saved);
+        }
+        if app_type == AppType::JoyCode {
+            let live = crate::joycode_config::live_ids()?;
+            let mut saved = state.db.get_provider_rows(&app_type)?.readable;
+            for (id, provider) in &mut saved {
+                Self::set_provider_live_config_managed(provider, live.contains(id));
             }
             return Ok(saved);
         }
@@ -6420,6 +6450,15 @@ impl ProviderService {
             Self::set_provider_live_config_managed(&mut provider, add_to_live);
         }
 
+        if app_type == AppType::JoyCode {
+            let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
+            if existing.is_some() {
+                return Err(AppError::InvalidInput(
+                    "JoyCode provider ID already exists".into(),
+                ));
+            }
+            return Self::save_joycode(state, &provider, None, add_to_live);
+        }
         if matches!(app_type, AppType::Codex) {
             return Self::add_codex(state, provider);
         }
@@ -7085,6 +7124,11 @@ impl ProviderService {
         Self::normalize_usage_script_credential_overrides(&app_type, &mut provider);
 
         if provider_id_changed {
+            if app_type == AppType::JoyCode {
+                return Err(AppError::InvalidInput(
+                    "JoyCode provider IDs are fixed".into(),
+                ));
+            }
             if !app_type.spec().additive {
                 return Err(AppError::Message(
                     "Only additive-mode providers support changing provider key".to_string(),
@@ -7229,6 +7273,15 @@ impl ProviderService {
                     &provider,
                     live_config_managed,
                     false,
+                );
+            }
+
+            if app_type == AppType::JoyCode {
+                return Self::save_joycode(
+                    state,
+                    &provider,
+                    existing_provider.as_ref(),
+                    live_config_managed,
                 );
             }
 
@@ -8415,7 +8468,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::JoyCode => Ok(String::new()),
         }
     }
 
@@ -8442,7 +8495,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::JoyCode => Ok(String::new()),
         }
     }
 
@@ -9246,6 +9299,7 @@ impl ProviderService {
             AppType::Omp => {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
             }
+            AppType::JoyCode => {} // save_joycode validates the card and publishes the typed value.
             AppType::ZCode => {
                 if !provider.settings_config.is_object() {
                     return Err(AppError::InvalidInput(

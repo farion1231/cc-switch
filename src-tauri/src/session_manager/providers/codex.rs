@@ -60,7 +60,7 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let roots = session_roots();
-    scan_sessions_in_roots_with_titles_and_status(&roots, &load_thread_titles(), status)
+    scan_rollout_sessions(&roots, &load_thread_titles(), &PARSE_CACHE, status)
 }
 
 pub fn session_roots() -> Vec<PathBuf> {
@@ -82,12 +82,20 @@ fn scan_sessions_in_roots_with_titles(
     roots: &[PathBuf],
     thread_titles: &HashMap<String, String>,
 ) -> Vec<SessionMeta> {
-    scan_sessions_in_roots_with_titles_and_status(roots, thread_titles, &mut ScanStatus::default())
+    scan_rollout_sessions(
+        roots,
+        thread_titles,
+        &PARSE_CACHE,
+        &mut ScanStatus::default(),
+    )
 }
 
-fn scan_sessions_in_roots_with_titles_and_status(
+/// 从 rollout 根目录扫描会话。解析缓存由调用方传入：复用同一文件格式的
+/// 应用各自持有缓存，避免把对方的 provider 身份写进自己的缓存。
+pub(crate) fn scan_rollout_sessions(
     roots: &[PathBuf],
     thread_titles: &HashMap<String, String>,
+    cache: &FileParseCache,
     status: &mut ScanStatus,
 ) -> Vec<SessionMeta> {
     let mut files = Vec::new();
@@ -98,7 +106,7 @@ fn scan_sessions_in_roots_with_titles_and_status(
 
     // 缓存里只放文件本身解析出的结果；线程标题来自外部索引 / 数据库，
     // 每轮重新读取后再覆盖上去，和逐个调用 parse_session_with_titles 等价。
-    let mut sessions = PARSE_CACHE.scan_with_status(files, scan_session_file, status);
+    let mut sessions = cache.scan_with_status(files, scan_session_file, status);
     for meta in &mut sessions {
         if let Some(title) = thread_titles.get(&meta.session_id) {
             meta.title = Some(truncate_summary(title, TITLE_MAX_CHARS));
@@ -120,7 +128,7 @@ fn load_thread_titles() -> HashMap<String, String> {
     load_thread_titles_from_paths(&config_dir.join(CODEX_SESSION_INDEX_FILENAME), &db_paths)
 }
 
-fn load_thread_titles_from_paths(
+pub(crate) fn load_thread_titles_from_paths(
     session_index_path: &Path,
     db_paths: &[PathBuf],
 ) -> HashMap<String, String> {
@@ -2328,9 +2336,10 @@ mod tests {
         std::fs::write(&compressed, b"not a zstd stream").unwrap();
         assert!(scan_session_file(&compressed).is_err());
         let mut failed = ScanStatus::default();
-        let sessions = scan_sessions_in_roots_with_titles_and_status(
+        let sessions = scan_rollout_sessions(
             &[temp.path().to_path_buf()],
             &HashMap::new(),
+            &PARSE_CACHE,
             &mut failed,
         );
         assert!(sessions.is_empty());
@@ -2342,9 +2351,10 @@ mod tests {
         write_codex_session(&plain, "recovered", "searchable body");
         compress_like_codex(&plain);
         let mut recovered = ScanStatus::default();
-        let sessions = scan_sessions_in_roots_with_titles_and_status(
+        let sessions = scan_rollout_sessions(
             &[temp.path().to_path_buf()],
             &HashMap::new(),
+            &PARSE_CACHE,
             &mut recovered,
         );
         assert!(!recovered.incomplete);

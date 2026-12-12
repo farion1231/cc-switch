@@ -1140,6 +1140,7 @@
     "browsePlaceholderWorkbuddy": "örn. /home/<kullanıcı-adınız>/.workbuddy",
     "browsePlaceholderCodebuddy": "örn. /home/<kullanıcı-adınız>/.codebuddy",
     "browsePlaceholderZcode": "örn. /home/<kullanıcı-adınız>/.zcode",
+    "browsePlaceholderJoycode": "örn. /home/<kullanıcı-adınız>/.joycode",
     "browsePlaceholderQoder": "örn. /home/<kullanıcı-adınız>/.qoder",
     "browseDirectory": "Dizine Göz Atın",
     "resetDefault": "Varsayılan dizine sıfırla (kaydettikten sonra etkili olur)",
@@ -1331,6 +1332,7 @@
     }
   },
   "apps": {
+    "joycode": "JoyCode",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -1599,6 +1601,7 @@
     "agyDeleteHint": "Çalışma zamanı durumunu da kaldırmak için bu oturumu Antigravity'de silin.",
     "mcodeDeleteHint": "MiniMax Code'de silin",
     "codebuddyDeleteHint": "Bu oturumu CodeBuddy'da yönetin: arka plan işleri, ekip üyeleri ve dosya geçmişi bu kayda başvurur",
+    "joycodeDeleteHint": "Oturum dizinini ve geçmişini birlikte güncellemek için bu oturumu JoyCode içinde silin.",
     "zcodeDeleteHint": "Geçmişin ve kullanım kayıtlarının tutarlı kalması için bu oturumu ZCode içinde silin",
     "groupMeta": "{{count}} oturumları · {{time}}",
     "bucketToday": "Bugün",
@@ -4541,6 +4544,9 @@
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
+    "joycodeHelp": "JoyCode sağlayıcıları ve modelleri bu dosyadan yükler · ~/.joycode/model-providers.json",
+    "joycodeInstallerOpened": "JoyCode yükleyicisi açıldı. v{{version}} kurulumunu tamamlamak için yönergeleri izleyin.",
+    "joycodeInstallFailed": "JoyCode yükleyicisi açılamadı",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
   },
   "appPage": {
@@ -5806,6 +5812,22 @@
     "hint": "CC Switch'in daha yeni bir sürümüyle kaydedilmiş olabilir. Veriler olduğu gibi korunur, düzenlenemez veya etkinleştirilemez; güncelleme verileri geri getirir ya da kaydı silebilirsiniz.",
     "confirmTitle": "Okunamayan kaydı sil",
     "confirmMessage": "“{{name}}” silinsin mi? Yalnızca bu CC Switch kaydı silinir; uygulamaların kendi yapılandırma dosyaları değişmez."
+  },
+  "joycode": {
+    "accountHelp": "Yapılandırılmış JoyCode dizinindeki yerel hesabı gösterir. Oturum açma, hesap değiştirme ve çıkış işlemleri JoyCode masaüstü uygulamasından yapılır.",
+    "accountSignIn": "JoyCode’da oturum aç",
+    "accountManage": "JoyCode’da yönet",
+    "accountSignedIn": "JoyCode oturumu açık",
+    "accountSignedOut": "Açık JoyCode oturumu yok.",
+    "accountReadFailed": "Yerel JoyCode oturum durumu okunamadı.",
+    "accountOpenFailed": "JoyCode açılamadı. JoyCode masaüstü uygulamasının yüklü olduğunu kontrol edin.",
+    "nativeModels": "JoyCode modelleri · {{count}}",
+    "enabled": "Etkin",
+    "disabled": "Devre dışı",
+    "protocol": "Protokol",
+    "requestUrl": "Tam istek URL’si",
+    "models": "Model kimlikleri (her satıra bir tane)",
+    "invalidConfig": "Kaydedilen JoyCode yapılandırması okunamadı."
   },
   "zcode": {
     "addModel": "Model ekle",

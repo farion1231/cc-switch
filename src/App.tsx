@@ -1366,6 +1366,8 @@ function App() {
         );
         duplicatedProvider.addToLive = false;
       }
+    } else if (activeApp === "joycode") {
+      duplicatedProvider.addToLive = false;
     } else if (activeApp === "workbuddy") {
       // WorkBuddy model IDs are unique across models.json, so a copy that kept
       // the same models would collide; keep it out of the file until edited.

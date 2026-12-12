@@ -39,7 +39,7 @@ pub struct McpDiscoveryResult {
 /// 从应用导入 MCP 的范围和顺序，导入和发现共用这一张表。
 /// 新应用支持 MCP 时加在这里，再在 `import_from_app` / `discover_from_app` 的 match 里各补一支
 /// （两处都不写兜底分支，漏写编译不过）。
-const MCP_IMPORT_APPS: [AppType; 17] = [
+const MCP_IMPORT_APPS: [AppType; 18] = [
     AppType::Claude,
     AppType::Codex,
     AppType::Gemini,
@@ -57,6 +57,7 @@ const MCP_IMPORT_APPS: [AppType; 17] = [
     AppType::Copilot,
     AppType::ZCode,
     AppType::Qoder,
+    AppType::JoyCode,
 ];
 
 /// 这些应用的 live 写入和数据库提交在同一步完成（各自的 `sync_and_commit`），
@@ -130,6 +131,7 @@ impl McpService {
             AppType::OpenCode => mcp::import_from_opencode,
             AppType::Hermes => mcp::import_from_hermes,
             AppType::ZCode => mcp::import_from_zcode,
+            AppType::JoyCode => mcp::import_from_joycode,
             AppType::Mcode => return mcp::mcode::discover_ids(),
             AppType::Kimi => return mcp::kimi::discover_ids(),
             AppType::Dsh => return mcp::dsh::discover_ids(),
@@ -560,6 +562,9 @@ impl McpService {
             AppType::OpenCode => {
                 mcp::sync_single_server_to_opencode(&server.id, &server.server)?;
             }
+            AppType::JoyCode => {
+                mcp::sync_single_server_to_joycode(&server.id, &server.server)?;
+            }
             AppType::OpenClaw => {
                 // OpenClaw MCP support is still in development (Issue #4834)
                 // Skip for now
@@ -612,6 +617,7 @@ impl McpService {
             AppType::OpenCode => {
                 mcp::remove_server_from_opencode(id)?;
             }
+            AppType::JoyCode => mcp::remove_server_from_joycode(id)?,
             AppType::OpenClaw => {
                 // OpenClaw MCP support is still in development
                 log::debug!("OpenClaw MCP support is still in development, skipping remove");
@@ -786,6 +792,7 @@ impl McpService {
             AppType::OpenCode => mcp::import_from_opencode,
             AppType::Hermes => mcp::import_from_hermes,
             AppType::ZCode => mcp::import_from_zcode,
+            AppType::JoyCode => mcp::import_from_joycode,
             AppType::Mcode => return mcp::mcode::import(state, selection),
             AppType::Kimi => return mcp::kimi::import(state, selection),
             AppType::Dsh => return mcp::dsh::import(state, selection),

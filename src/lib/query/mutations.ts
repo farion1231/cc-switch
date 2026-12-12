@@ -84,6 +84,8 @@ export const useAddProviderMutation = (appId: AppId) => {
         // 没有 provider 节点，用随机 id，也从不写进 providers.json
         id = providerInput.providerKey || generateUUID();
         if (!providerInput.providerKey) liveTarget = false;
+      } else if (appId === "joycode") {
+        id = generateUUID();
       } else if (appHas(appId, "additive")) {
         if (
           providerInput.category === "omo" ||

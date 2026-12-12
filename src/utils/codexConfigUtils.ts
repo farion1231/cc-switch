@@ -936,6 +936,7 @@ export const extractProviderBaseUrl = (
       : undefined) ||
     object.baseUrl ||
     object.base_url ||
+    object.requestUrl ||
     object.options?.baseURL ||
     // WorkBuddy models.json: full endpoint URL shared by the provider's models
     object.url ||

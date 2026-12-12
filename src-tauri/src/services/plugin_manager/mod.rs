@@ -21,6 +21,7 @@ mod agy;
 #[cfg(test)]
 mod cli_fixtures;
 mod grok;
+mod joycode;
 mod mcode;
 mod openclaw;
 mod pi;
@@ -75,6 +76,7 @@ pub enum PluginApp {
     Openclaw,
     Pi,
     Agy,
+    JoyCode,
 }
 
 impl PluginApp {
@@ -87,6 +89,7 @@ impl PluginApp {
             PluginApp::Openclaw => "openclaw",
             PluginApp::Pi => "pi",
             PluginApp::Agy => "agy",
+            PluginApp::JoyCode => "joycode",
         }
     }
 
@@ -100,6 +103,7 @@ impl PluginApp {
             PluginApp::Openclaw => AppType::OpenClaw,
             PluginApp::Pi => AppType::Pi,
             PluginApp::Agy => AppType::Agy,
+            PluginApp::JoyCode => AppType::JoyCode,
         }
     }
 }
@@ -204,7 +208,7 @@ fn is_package_name(id: &str) -> bool {
 /// 按应用校验交给 CLI 的插件 id（已安装条目的启停、卸载、更新）。
 fn validate_app_plugin_id(app: PluginApp, id: &str) -> Result<(), String> {
     let ok = match app {
-        PluginApp::Claude | PluginApp::Codex | PluginApp::Mcode => {
+        PluginApp::Claude | PluginApp::Codex | PluginApp::Mcode | PluginApp::JoyCode => {
             return validate_plugin_id(id);
         }
         PluginApp::Grok => is_name_segment(id),
@@ -316,6 +320,11 @@ fn cli_context(app: PluginApp) -> (Vec<(&'static str, String)>, PathBuf) {
                     config.to_string_lossy().into_owned(),
                 ),
             ];
+            (dir, env)
+        }
+        PluginApp::JoyCode => {
+            let dir = crate::joycode_config::config_dir();
+            let env = vec![("JOYCODE_HOME", dir.to_string_lossy().into_owned())];
             (dir, env)
         }
         PluginApp::Pi => {
@@ -936,6 +945,7 @@ fn run_list(app: PluginApp, with_catalog: bool) -> Result<PluginListing, String>
         PluginApp::Claude => parse_claude_listing(&value, wsl_root.as_deref()),
         PluginApp::Codex => parse_codex_listing(&value, wsl_root.as_deref()),
         PluginApp::Mcode => mcode::parse_listing(&value),
+        PluginApp::JoyCode => return Err(unsupported(app, "CLI plugin list")),
         PluginApp::Grok => {
             grok::parse_listing(&value, &grok::read_config_text(), wsl_root.as_deref())
         }
@@ -950,6 +960,7 @@ fn run_list(app: PluginApp, with_catalog: bool) -> Result<PluginListing, String>
 /// 几千项），每次启停、安装后的刷新都走这条便宜的路。
 pub fn list_installed(app: PluginApp) -> Result<Vec<PluginEntry>, String> {
     match app {
+        PluginApp::JoyCode => joycode::list_installed(),
         PluginApp::Openclaw => openclaw::list_installed(),
         PluginApp::Pi => pi::list_installed(),
         PluginApp::Agy => agy::list_installed(),
@@ -961,6 +972,7 @@ pub fn list_installed(app: PluginApp) -> Result<Vec<PluginEntry>, String> {
 /// 目录只在市场增删、刷新时变，前端用「目录 − 已安装」得到「发现」，装、卸都不用重读它。
 pub fn list_catalog(app: PluginApp) -> Result<Vec<PluginEntry>, String> {
     match app {
+        PluginApp::JoyCode => joycode::list_catalog(),
         PluginApp::Openclaw => openclaw::list_catalog(),
         PluginApp::Pi => pi::list_catalog(),
         PluginApp::Agy => agy::list_catalog(),
@@ -996,6 +1008,9 @@ fn catalog_from_listing(listing: PluginListing) -> Vec<PluginEntry> {
 }
 
 pub fn list_marketplaces(app: PluginApp) -> Result<Vec<PluginMarketplace>, String> {
+    if app == PluginApp::JoyCode {
+        return Ok(joycode::list_marketplaces());
+    }
     // MiniMax Code 正式版禁用了市场管理；OpenClaw、Pi、Antigravity 没有可增删的市场。
     if matches!(
         app,
@@ -1014,6 +1029,7 @@ pub fn list_marketplaces(app: PluginApp) -> Result<Vec<PluginMarketplace>, Strin
             let config = crate::codex_config::read_codex_config_text().unwrap_or_default();
             parse_codex_marketplaces(&value, &config)
         }
+        PluginApp::JoyCode => Vec::new(),
         PluginApp::Grok => grok::parse_marketplaces(&value),
         PluginApp::Mcode | PluginApp::Openclaw | PluginApp::Pi | PluginApp::Agy => Vec::new(),
     })
@@ -1048,6 +1064,7 @@ fn run_action(
 pub fn install_plugin(app: PluginApp, id: &str) -> Result<PluginActionOutcome, String> {
     validate_install_plugin_id(app, id)?;
     match app {
+        PluginApp::JoyCode => joycode::install(id),
         // 不传 -y：市场声明了安装命令的插件要用户在终端里亲自确认，CC Switch 不代为同意。
         // CLI 的 stdin 是 null，这种插件会立刻失败（`NEEDS_TERMINAL_CONFIRM`），不会等到超时。
         PluginApp::Claude => run_cli(
@@ -1090,6 +1107,7 @@ pub fn uninstall_plugin(
 ) -> Result<PluginActionOutcome, String> {
     validate_app_plugin_id(app, id)?;
     match app {
+        PluginApp::JoyCode => joycode::uninstall(id),
         PluginApp::Claude => run_cli(
             app,
             &[
@@ -1145,6 +1163,12 @@ pub fn set_plugin_enabled(
     validate_app_plugin_id(app, id)?;
     let verb = if enabled { "enable" } else { "disable" };
     match app {
+        PluginApp::JoyCode => {
+            joycode::set_enabled(id, enabled).map(|changed| PluginActionOutcome {
+                changed,
+                ..Default::default()
+            })
+        }
         PluginApp::Claude => run_cli(
             app,
             &["plugin", verb, id, "--scope", "user", "--json"],
@@ -1271,6 +1295,7 @@ pub fn update_plugin(
 ) -> Result<PluginActionOutcome, String> {
     validate_app_plugin_id(app, id)?;
     match app {
+        PluginApp::JoyCode => joycode::update(id),
         PluginApp::Claude => {
             let out = run_cli(
                 app,
@@ -1351,6 +1376,7 @@ pub fn update_plugin(
 pub fn add_marketplace(app: PluginApp, source: &str) -> Result<PluginActionOutcome, String> {
     let source = validate_marketplace_source(source)?;
     match app {
+        PluginApp::JoyCode => Err(unsupported(app, "marketplace management")),
         PluginApp::Claude | PluginApp::Codex => {
             let out = run_cli(
                 app,
@@ -1378,6 +1404,7 @@ pub fn add_marketplace(app: PluginApp, source: &str) -> Result<PluginActionOutco
 pub fn remove_marketplace(app: PluginApp, name: &str) -> Result<PluginActionOutcome, String> {
     validate_marketplace_name(name)?;
     match app {
+        PluginApp::JoyCode => Err(unsupported(app, "marketplace management")),
         PluginApp::Claude | PluginApp::Codex => {
             let out = run_cli(
                 app,
@@ -1429,6 +1456,7 @@ fn refresh_each(
 /// 从来源重新拉取所有市场的目录。
 pub fn refresh_marketplaces(app: PluginApp) -> Result<PluginActionOutcome, String> {
     match app {
+        PluginApp::JoyCode => Err(unsupported(app, "marketplace refresh")),
         // `claude plugin marketplace update --json` 必须点名
         PluginApp::Claude => refresh_each(app, |name| {
             run_cli(
@@ -1511,6 +1539,7 @@ mod tests {
             (PluginApp::Openclaw, "openclaw"),
             (PluginApp::Pi, "pi"),
             (PluginApp::Agy, "agy"),
+            (PluginApp::JoyCode, "joycode"),
         ] {
             assert_eq!(serde_json::to_value(app).unwrap(), json!(id));
             assert_eq!(serde_json::from_value::<PluginApp>(json!(id)).unwrap(), app);
@@ -2146,12 +2175,14 @@ exec /bin/cat "$root/config/plugins.json"
     #[serial_test::serial]
     fn cli_context_does_not_create_app_dirs() {
         let home = HomeGuard::new();
+        let _env = crate::test_support::EnvVars::new().remove("JOYCODE_HOME");
         for app in [
             PluginApp::Codex,
             PluginApp::Grok,
             PluginApp::Openclaw,
             PluginApp::Pi,
             PluginApp::Agy,
+            PluginApp::JoyCode,
         ] {
             let (_, dir) = cli_context(app);
             assert!(!dir.exists(), "{app:?} dir {dir:?} must not be created");

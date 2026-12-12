@@ -1140,6 +1140,7 @@
     "browsePlaceholderWorkbuddy": "例: /home/<your-username>/.workbuddy",
     "browsePlaceholderCodebuddy": "例: /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "例: /home/<your-username>/.zcode",
+    "browsePlaceholderJoycode": "例: /home/<your-username>/.joycode",
     "browsePlaceholderQoder": "例: /home/<your-username>/.qoder",
     "browseDirectory": "ディレクトリを選択",
     "resetDefault": "デフォルトに戻す（保存後に反映）",
@@ -1331,6 +1332,7 @@
     }
   },
   "apps": {
+    "joycode": "JoyCode",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -1686,6 +1688,7 @@
     "agyDeleteHint": "実行状態も削除するには Antigravity でセッションを削除してください",
     "mcodeDeleteHint": "MiniMax Code で削除してください",
     "codebuddyDeleteHint": "このセッションは CodeBuddy で管理してください。バックグラウンドジョブ、チームメンバー、ファイル履歴がその記録を参照しています",
+    "joycodeDeleteHint": "スレッドの索引と履歴を一緒に更新するには、JoyCode でこのセッションを削除してください。",
     "zcodeDeleteHint": "履歴と使用量の記録の整合性を保つため、このセッションは ZCode で削除してください",
     "groupMeta": "{{count}} 件 · {{time}}",
     "bucketToday": "今日",
@@ -4602,6 +4605,9 @@
     "desktopHelp": "Claude Desktop はデスクトップアプリのため、ここではインストールやアップグレードはできません。CC Switch は設定ファイル経由で接続します。",
     "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここからインストールや更新はできません（アプリ自身が更新します）。CC Switch は選択したエディションの設定ファイル（~/.workbuddy/models.json または ~/.workbuddy-ai/models.json）経由で連携します。",
     "agyDesktopHelp": "Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
+    "joycodeHelp": "JoyCode がプロバイダーとモデルを読み込むファイル · ~/.joycode/model-providers.json",
+    "joycodeInstallerOpened": "JoyCode インストーラーを開きました。画面の指示に従って v{{version}} をインストールしてください。",
+    "joycodeInstallFailed": "JoyCode インストーラーを開けませんでした",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
     "desktopUnsupported": "このシステムには対応していません",
     "desktopConnected": "接続済み",
@@ -5806,6 +5812,22 @@
     "hint": "新しいバージョンの CC Switch で保存された可能性があります。データはそのまま保持され、編集や有効化はできません。アップグレードすると復元されます。削除することもできます。",
     "confirmTitle": "読み取れない項目を削除",
     "confirmMessage": "「{{name}}」を削除しますか？CC Switch のこの記録だけを削除し、各アプリの設定ファイルは変更しません。"
+  },
+  "joycode": {
+    "accountHelp": "設定された JoyCode ディレクトリのローカルアカウントを表示します。ログイン、アカウント切り替え、ログアウトは JoyCode デスクトップで行います。",
+    "accountSignIn": "JoyCode でログイン",
+    "accountManage": "JoyCode で管理",
+    "accountSignedIn": "JoyCode にログイン済み",
+    "accountSignedOut": "JoyCode にログインしていません。",
+    "accountReadFailed": "JoyCode のログイン状態を読み込めませんでした。",
+    "accountOpenFailed": "JoyCode を開けませんでした。デスクトップ版がインストールされているか確認してください。",
+    "nativeModels": "JoyCode のモデル · {{count}}",
+    "enabled": "有効",
+    "disabled": "無効",
+    "protocol": "プロトコル",
+    "requestUrl": "完全なリクエスト URL",
+    "models": "モデル ID（1 行に 1 件）",
+    "invalidConfig": "保存した JoyCode 設定を読み込めません。"
   },
   "zcode": {
     "addModel": "モデルを追加",
