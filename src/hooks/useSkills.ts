@@ -98,8 +98,11 @@ export function useDeleteSkillBackup() {
  */
 const DISCOVER_CACHE_KEY = "skills.discoverable.v1";
 const DISCOVERABLE_QUERY_KEY = ["skills", "discoverable"];
-const DEFAULT_REPO_HOST = "github.com";
-type CachedSkillDiscovery = SkillDiscoveryResult & { repoConfig?: string };
+export const DISCOVERY_SCAN_VERSION = 2;
+type CachedSkillDiscovery = SkillDiscoveryResult & {
+  repoConfig?: string;
+  scanVersion?: number;
+};
 // 导入本地 Skill 或增删仓库令牌后置位：下一次挂载发现列表时拉一次最新结果
 let discoverNeedsRefresh = false;
 // 下一次发现绕过后端按仓库的缓存（只有手动刷新会置位）
@@ -132,14 +135,19 @@ function useDiscoverableQuery<T>(select: (result: SkillDiscoveryResult) => T) {
       if (
         !force &&
         !discoverNeedsRefresh &&
-        cached?.repoConfig === repoConfig
+        cached?.scanVersion === DISCOVERY_SCAN_VERSION &&
+        cached.repoConfig === repoConfig
       ) {
         return cached;
       }
       const result = await skillsApi.discoverAvailable(force);
       if (!signal.aborted && generation === discoverGeneration) {
         discoverNeedsRefresh = false;
-        writeLocalCache(DISCOVER_CACHE_KEY, { ...result, repoConfig });
+        writeLocalCache(DISCOVER_CACHE_KEY, {
+          ...result,
+          repoConfig,
+          scanVersion: DISCOVERY_SCAN_VERSION,
+        });
       }
       syncSentinelRepoBranches(queryClient);
       return result;
@@ -541,7 +549,7 @@ export function useSkillRepoTokens() {
  */
 export function useSkillRepoTokenActions() {
   const queryClient = useQueryClient();
-  const onSuccess = async (host: string) => {
+  const onSuccess = async () => {
     discoverNeedsRefresh = true;
     discoverGeneration += 1;
     discoverTokenEpoch += 1;
@@ -549,22 +557,10 @@ export function useSkillRepoTokenActions() {
       queryKey: DISCOVERABLE_QUERY_KEY,
       exact: true,
     });
-    const dropHost = (result: SkillDiscoveryResult): SkillDiscoveryResult => ({
-      skills: result.skills.filter(
-        (skill) => (skill.repoHost || DEFAULT_REPO_HOST) !== host,
-      ),
-      failures: result.failures,
-    });
-    const scrubbed = queryClient.setQueryData<SkillDiscoveryResult>(
-      DISCOVERABLE_QUERY_KEY,
-      (old) => (old ? dropHost(old) : old),
-    );
-    if (scrubbed) {
-      writeLocalCache(DISCOVER_CACHE_KEY, scrubbed);
-    } else {
-      const stored = readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY);
-      if (stored) writeLocalCache(DISCOVER_CACHE_KEY, dropHost(stored));
-    }
+    // Only the backend knows every transitive submodule host for each catalog.
+    const empty: SkillDiscoveryResult = { skills: [], failures: [] };
+    queryClient.setQueryData(DISCOVERABLE_QUERY_KEY, empty);
+    writeLocalCache(DISCOVER_CACHE_KEY, empty);
     void queryClient.invalidateQueries({ queryKey: REPO_TOKENS_QUERY_KEY });
     void queryClient.invalidateQueries({
       queryKey: DISCOVERABLE_QUERY_KEY,

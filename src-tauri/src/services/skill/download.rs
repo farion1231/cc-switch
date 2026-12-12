@@ -1,6 +1,54 @@
 //! 下载仓库归档并在预算内解压；在解压出的仓库里定位技能目录。
 
+use super::submodules::SubmoduleBudget;
 use super::*;
+
+pub(super) struct RepoArchive {
+    pub(super) zip: zip::ZipArchive<fs::File>,
+    downloaded_bytes: u64,
+}
+
+pub(super) type ArchiveSymlinks = Vec<(PathBuf, String)>;
+
+impl RepoArchive {
+    pub(super) async fn open(file: fs::File) -> Result<Self> {
+        tokio::task::spawn_blocking(move || {
+            Ok(Self {
+                downloaded_bytes: file.metadata()?.len(),
+                zip: SkillService::open_downloaded_archive(file)?,
+            })
+        })
+        .await?
+    }
+
+    pub(super) fn has_submodules(&self) -> bool {
+        self.zip
+            .name_for_index(0)
+            .and_then(|name| name.split('/').next())
+            .is_some_and(|root| {
+                self.zip
+                    .index_for_name(&format!("{root}/.gitmodules"))
+                    .is_some()
+            })
+    }
+
+    pub(super) fn extract(
+        self,
+        budget: &SubmoduleBudget,
+    ) -> Result<(tempfile::TempDir, ArchiveSymlinks)> {
+        let snapshot = tempfile::tempdir()?;
+        anyhow::ensure!(
+            budget.charge_download(self.downloaded_bytes),
+            "Archive download budget exceeded"
+        );
+        let links = SkillService::extract_repo_entries_with_budget(
+            self.zip,
+            snapshot.path(),
+            &mut budget.expanded.lock_recover(),
+        )?;
+        Ok((snapshot, links))
+    }
+}
 
 impl SkillService {
     /// 在目录树中查找名称匹配且包含 SKILL.md 的子目录
@@ -39,43 +87,138 @@ impl SkillService {
         walk(root, target_name, 0, false).or_else(|| walk(root, target_name, 0, true))
     }
 
-    /// 在仓库扫描结果中定位已安装的技能：已保存的源路径优先，其次目录名，
-    /// metadata name 仅作唯一兜底。
+    /// Prefer the saved source, but disambiguate repeated mounts by install name.
+    /// Fall back to the directory name, then to a unique metadata name.
     pub(super) fn find_remote_skill_for_install<'a>(
+        &self,
         remote_skills: &'a [DiscoverableSkill],
-        install_name: &str,
+        install_directory: &str,
+        installed_display_name: &str,
         stored_readme_url: Option<&str>,
     ) -> Option<&'a DiscoverableSkill> {
-        let stored_doc_path = stored_readme_url.and_then(Self::extract_doc_path_from_url);
-        stored_doc_path
-            .as_deref()
-            .and_then(|doc_path| {
-                remote_skills.iter().find(|skill| {
+        let stored_doc_path = stored_readme_url.and_then(|url| self.extract_doc_path_from_url(url));
+        let stored_repo = stored_readme_url.and_then(|url| self.doc_url_repository(url));
+        let same_repo = remote_skills.iter().filter(|skill| {
+            stored_repo.as_ref().is_none_or(|repository| {
+                skill
+                    .readme_url
+                    .as_deref()
+                    .and_then(|url| self.doc_url_repository(url))
+                    .as_ref()
+                    == Some(repository)
+            })
+        });
+        let has_install_name = |skill: &&DiscoverableSkill| {
+            skill
+                .directory
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(install_directory))
+        };
+        if let Some(doc_path) = stored_doc_path.as_deref() {
+            let matches: Vec<_> = same_repo
+                .clone()
+                .filter(|skill| {
                     skill
                         .readme_url
                         .as_deref()
-                        .and_then(Self::extract_doc_path_from_url)
+                        .and_then(|url| self.extract_doc_path_from_url(url))
                         .as_deref()
                         == Some(doc_path)
                 })
+                .collect();
+            match matches.as_slice() {
+                [only] => return Some(only),
+                [] => {}
+                _ => {
+                    let mut named = matches.into_iter().filter(has_install_name);
+                    let found = named.next()?;
+                    return named.next().is_none().then_some(found);
+                }
+            }
+        }
+        // A root skill borrows the repository name for installation. A missing
+        // child with that basename can move to the root only if its metadata matches.
+        let was_child = stored_doc_path
+            .as_deref()
+            .is_some_and(|path| path != "SKILL.md");
+        let mut named = same_repo
+            .clone()
+            .filter(has_install_name)
+            .filter(|skill| !was_child || !Self::is_repo_root_skill(skill));
+        if let Some(found) = named.next() {
+            return named.next().is_none().then_some(found);
+        }
+        let mut matches = same_repo.filter(|skill| {
+            let expected = if was_child && Self::is_repo_root_skill(skill) {
+                installed_display_name.trim()
+            } else {
+                install_directory
+            };
+            !expected.is_empty() && skill.name.trim().eq_ignore_ascii_case(expected)
+        });
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
+    }
+
+    /// A root skill uses the repository name as its install alias, not its source path.
+    pub(super) fn is_repo_root_skill(skill: &DiscoverableSkill) -> bool {
+        let Some(readme_url) = skill.readme_url.as_deref() else {
+            return false;
+        };
+        skill.directory == skill.repo_name
+            && [
+                RepoPlatform::GitHub,
+                RepoPlatform::GitLab,
+                RepoPlatform::Gitea,
+            ]
+            .into_iter()
+            .any(|platform| {
+                Self::build_skill_doc_url(
+                    platform,
+                    &skill.repo_host,
+                    &skill.repo_owner,
+                    &skill.repo_name,
+                    &skill.repo_branch,
+                    "SKILL.md",
+                )
+                .as_deref()
+                    == Some(readme_url)
             })
-            .or_else(|| {
-                remote_skills.iter().find(|skill| {
-                    skill
-                        .directory
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&skill.directory)
-                        .eq_ignore_ascii_case(install_name)
-                })
-            })
-            .or_else(|| {
-                let mut matches = remote_skills
-                    .iter()
-                    .filter(|skill| skill.name.trim().eq_ignore_ascii_case(install_name));
-                let found = matches.next()?;
-                matches.next().is_none().then_some(found)
-            })
+    }
+
+    pub(super) fn resolve_discoverable_skill_source_dir(
+        root: &Path,
+        skill: &DiscoverableSkill,
+    ) -> Option<PathBuf> {
+        if Self::is_repo_root_skill(skill) && root.join("SKILL.md").is_file() {
+            return Some(root.to_path_buf());
+        }
+        let source = Self::resolve_skill_source_dir(root, &skill.directory)?;
+        // skills.sh supplies a skill ID and the repository homepage, so a matching
+        // directory name alone can identify the wrong skill in a submodule catalog.
+        if source != root
+            && skill.repo_host == GITHUB_HOST
+            && Self::sanitize_install_name(&skill.directory).is_some()
+            && skill.readme_url.as_deref()
+                == Some(Self::skills_sh_repo_homepage(&skill.repo_owner, &skill.repo_name).as_str())
+        {
+            let matches_search_result = |dir: &Path| {
+                Self::read_bounded_skill_metadata(&dir.join("SKILL.md"), &mut 0)
+                    .ok()
+                    .and_then(|metadata| metadata.name)
+                    .is_some_and(|name| {
+                        let name = name.trim();
+                        !name.is_empty()
+                            && (name.eq_ignore_ascii_case(skill.name.trim())
+                                || name.eq_ignore_ascii_case(skill.directory.trim()))
+                    })
+            };
+            if matches_search_result(root) && !matches_search_result(&source) {
+                return Some(root.to_path_buf());
+            }
+        }
+        Some(source)
     }
 
     /// 将 discoverable skill 的目录信息重新解析为解压目录中的真实源目录。
@@ -166,6 +309,7 @@ impl SkillService {
     /// `directory` 只是 skillId（末级目录名），嵌套目录场景直接拼接会丢路径、
     /// 文档链接 404（#6111），所以真实源目录必须排第一优先级。
     pub(super) fn choose_doc_path(
+        &self,
         resolved_source_doc_path: Option<String>,
         readme_url: Option<&str>,
         directory: &str,
@@ -173,7 +317,7 @@ impl SkillService {
         if let Some(path) = resolved_source_doc_path {
             return path;
         }
-        if let Some(path) = readme_url.and_then(Self::extract_doc_path_from_url) {
+        if let Some(path) = readme_url.and_then(|url| self.extract_doc_path_from_url(url)) {
             if path.ends_with("/SKILL.md") || path == "SKILL.md" {
                 return path;
             }
@@ -206,7 +350,11 @@ impl SkillService {
     pub(super) async fn download_repo(
         &self,
         repo: &SkillRepo,
-    ) -> Result<(tempfile::TempDir, String)> {
+    ) -> Result<(
+        tempfile::TempDir,
+        String,
+        super::submodules::SubmoduleSources,
+    )> {
         Self::validate_repo(repo)?;
 
         // Exercise the real install/update flow without network access in unit tests.
@@ -214,17 +362,86 @@ impl SkillService {
         if let Some(fixture) = &self.repo_fixture {
             let temp_dir = tempfile::tempdir()?;
             Self::copy_dir_recursive(fixture, temp_dir.path())?;
-            return Ok((temp_dir, repo.branch.clone()));
+            return Ok((temp_dir, repo.branch.clone(), Default::default()));
         }
 
         let epoch = self.credential_epoch.load(Ordering::SeqCst);
         let token = self.repo_token(&repo.host).await?;
         let token = token.as_deref();
         let platform = self.resolve_platform(&repo.host, token, epoch).await;
-        Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
-            self.download_and_extract_temp(&url, token).await
-        })
-        .await
+        let probed = self.probe_repo_ref(repo, platform, token).await;
+        let (archive, branch, revision, _) = self
+            .download_resolved_archive(repo, platform, token, probed.as_ref())
+            .await?;
+        let (snapshot, mounts) = if archive.has_submodules() {
+            let mut resolved = repo.clone();
+            resolved.branch = branch.clone();
+            self.unpack_with_submodules(&resolved, platform, token, archive, revision.as_deref())
+                .await
+                .map_err(Self::submodule_load_error)?
+        } else {
+            let snapshot = tokio::task::spawn_blocking(move || {
+                let budget = SubmoduleBudget::default();
+                let (snapshot, links) = archive.extract(&budget)?;
+                Self::resolve_symlinks_in_dir(
+                    snapshot.path(),
+                    &links,
+                    &mut budget.expanded.lock_recover(),
+                )?;
+                Ok::<_, anyhow::Error>(snapshot)
+            })
+            .await??;
+            (snapshot, Default::default())
+        };
+        Ok((snapshot, branch, mounts))
+    }
+
+    pub(super) async fn download_resolved_archive(
+        &self,
+        repo: &SkillRepo,
+        platform: RepoPlatform,
+        token: Option<&str>,
+        probed: Option<&ProbedGitRef>,
+    ) -> Result<(RepoArchive, String, Option<String>, bool)> {
+        // 优先按探测到的不可变 commit SHA 下载归档，确保扫描结果与缓存 SHA 严格对应；
+        // 仅当 commit 归档 404（如探测与下载间隙被 force-push）或未探测到时才回退分支下载，
+        // 且分支回退结果不绑定未校验的 SHA。
+        let (archive_file, resolved_branch, verified_sha, from_head_symref) = match probed {
+            Some(probed) => match self
+                .download_commit_archive_bounded(repo, platform, &probed.commit_sha, token)
+                .await
+            {
+                Ok(file) => (
+                    file,
+                    probed.branch.clone(),
+                    Some(probed.commit_sha.clone()),
+                    probed.from_head_symref,
+                ),
+                Err(e) if Self::is_branch_not_found(&e) => {
+                    let mut fallback_repo = repo.clone();
+                    fallback_repo.branch = probed.branch.clone();
+                    let (file, branch) = self
+                        .download_repo_archive_bounded(&fallback_repo, platform, token)
+                        .await?;
+                    let trusted_symref = probed.from_head_symref && branch == probed.branch;
+                    (file, branch, None, trusted_symref)
+                }
+                Err(e) => return Err(e),
+            },
+            None => {
+                let (file, branch) = self
+                    .download_repo_archive_bounded(repo, platform, token)
+                    .await?;
+                (file, branch, None, false)
+            }
+        };
+
+        Ok((
+            RepoArchive::open(archive_file).await?,
+            resolved_branch,
+            verified_sha,
+            from_head_symref,
+        ))
     }
 
     /// 这台主机的访问令牌。读钥匙串在 macOS 上会起子进程，放到阻塞线程里做。
@@ -269,7 +486,7 @@ impl SkillService {
         let removed = {
             let mut cache = self.discovery_cache.lock_recover();
             let before = cache.len();
-            cache.retain(|key, _| key.0 != host);
+            cache.retain(|key, entry| key.0 != host && !entry.submodule_hosts.contains(host));
             cache.len() != before
         };
         if had_disk_cache && removed {
@@ -338,6 +555,13 @@ impl SkillService {
         token: Option<&str>,
     ) -> Option<ProbedGitRef> {
         let url = Self::build_git_info_refs_url(repo).ok()?;
+        #[cfg(test)]
+        if let Some(responses) = &self.submodule_http_fixture {
+            return match Self::parse_git_info_refs(responses.get(&url)?, &repo.branch, true) {
+                repo::GitRefParseOutcome::Complete(result) => result,
+                _ => None,
+            };
+        }
         let client = Self::http_client(token.is_some()).ok()?;
         let mut request = client
             .get(&url)
@@ -400,7 +624,7 @@ impl SkillService {
         let url = Self::build_commit_archive_url(repo, platform, commit_sha, token.is_some())?;
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
-            self.download_archive_file(&url, token),
+            self.download_archive_file(repo, &url, token, None),
         )
         .await
         .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
@@ -418,7 +642,7 @@ impl SkillService {
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
             Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
-                self.download_archive_file(&url, token).await
+                self.download_archive_file(repo, &url, token, None).await
             }),
         )
         .await
@@ -457,9 +681,23 @@ impl SkillService {
     /// 流式下载归档到匿名临时文件，按实际字节数卡住上限。
     pub(super) async fn download_archive_file(
         &self,
+        repo: &SkillRepo,
         url: &str,
         token: Option<&str>,
+        budget: Option<&super::submodules::SubmoduleBudget>,
     ) -> Result<fs::File> {
+        #[cfg(test)]
+        if let Some(responses) = &self.submodule_http_fixture {
+            let bytes = responses
+                .get(url)
+                .ok_or_else(|| anyhow!("Missing archive fixture: {url}"))?;
+            if budget.is_some_and(|budget| !budget.charge_download(bytes.len() as u64)) {
+                return Err(anyhow!("Archive download budget exceeded"));
+            }
+            let mut file = tempfile::tempfile()?;
+            std::io::Write::write_all(&mut file, bytes)?;
+            return Ok(file);
+        }
         let client = Self::http_client(token.is_some())?;
         // 共享客户端不带默认 User-Agent；GitHub 归档下载对无 UA 请求更容易被限流成 429（#8813）
         let mut request = client
@@ -470,7 +708,7 @@ impl SkillService {
         }
         let response = timeout(DOWNLOAD_STALL_TIMEOUT, request.send())
             .await
-            .map_err(|_| Self::download_stalled_error())??;
+            .map_err(|_| Self::download_stalled_error(repo))??;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let github = url::Url::parse(url)
@@ -496,10 +734,12 @@ impl SkillService {
         let mut received: u64 = 0;
         while let Some(chunk) = timeout(DOWNLOAD_STALL_TIMEOUT, response.chunk())
             .await
-            .map_err(|_| Self::download_stalled_error())??
+            .map_err(|_| Self::download_stalled_error(repo))??
         {
             received = received.saturating_add(chunk.len() as u64);
-            if received > MAX_ARCHIVE_DOWNLOAD_BYTES {
+            if received > MAX_ARCHIVE_DOWNLOAD_BYTES
+                || budget.is_some_and(|budget| !budget.charge_download(chunk.len() as u64))
+            {
                 let limit_mb = (MAX_ARCHIVE_DOWNLOAD_BYTES / 1024 / 1024).to_string();
                 return Err(anyhow::anyhow!(format_skill_error(
                     "ARCHIVE_DOWNLOAD_TOO_LARGE",
@@ -512,24 +752,6 @@ impl SkillService {
 
         body.into_inner()
             .map_err(|e| anyhow::Error::from(e.into_error()))
-    }
-
-    /// 下载并解压到独占临时目录。`TempDir` 守卫由阻塞任务全程持有，超时取消时由任务结束自动清理，
-    /// 避免外层先 drop 守卫后阻塞解压继续重建目录留下残留。
-    pub(super) async fn download_and_extract_temp(
-        &self,
-        url: &str,
-        token: Option<&str>,
-    ) -> Result<tempfile::TempDir> {
-        let file = self.download_archive_file(url, token).await?;
-        tokio::task::spawn_blocking(move || -> Result<tempfile::TempDir> {
-            let temp_dir = tempfile::tempdir()?;
-            let archive = Self::open_downloaded_archive(file)?;
-            Self::extract_repo_archive(archive, temp_dir.path())?;
-            Ok(temp_dir)
-        })
-        .await
-        .map_err(|e| anyhow!("解压归档任务异常中止: {e}"))?
     }
 
     /// 打开下载到的归档。不兼容 GitHub / GitLab / Gitea 接口的站点（如 cnb.cool，#9812）
@@ -548,12 +770,16 @@ impl SkillService {
         })
     }
 
-    /// 下载停滞的结构化错误。owner / name 由分支回落那一层的 `with_repo_context` 补上。
-    pub(super) fn download_stalled_error() -> anyhow::Error {
+    /// Report the repository whose archive or API request stalled, including nested submodules.
+    pub(super) fn download_stalled_error(repo: &SkillRepo) -> anyhow::Error {
         let seconds = DOWNLOAD_STALL_TIMEOUT.as_secs().to_string();
         anyhow!(format_skill_error(
             "DOWNLOAD_STALLED",
-            &[("timeout", &seconds)],
+            &[
+                ("owner", &repo.owner),
+                ("name", &repo.name),
+                ("timeout", &seconds)
+            ],
             Some("checkNetwork"),
         ))
     }
@@ -681,10 +907,21 @@ impl SkillService {
     /// 把 GitHub 仓库归档解压到 `dest`（剥掉归档自带的一层根目录）。
     ///
     /// 与 `download_and_extract` 分离，使 zip-slip 防护可在不联网的情况下被单测覆盖。
+    #[cfg(test)]
     pub(super) fn extract_repo_archive<R: std::io::Read + std::io::Seek>(
-        mut archive: zip::ZipArchive<R>,
+        archive: zip::ZipArchive<R>,
         dest: &Path,
     ) -> Result<()> {
+        let mut bytes = 0;
+        let links = Self::extract_repo_entries_with_budget(archive, dest, &mut bytes)?;
+        Self::resolve_symlinks_in_dir(dest, &links, &mut bytes)
+    }
+
+    pub(super) fn extract_repo_entries_with_budget<R: std::io::Read + std::io::Seek>(
+        mut archive: zip::ZipArchive<R>,
+        dest: &Path,
+        total_bytes: &mut u64,
+    ) -> Result<ArchiveSymlinks> {
         let root_name = if !archive.is_empty() {
             let first_file = archive.by_index(0)?;
             let name = first_file.name();
@@ -709,8 +946,6 @@ impl SkillService {
                 Some("checkZipContent"),
             )));
         }
-        let mut total_bytes: u64 = 0;
-
         // 第一遍：解压普通文件和目录，收集 symlink 条目
         let mut symlinks: Vec<(PathBuf, String)> = Vec::new();
 
@@ -749,27 +984,32 @@ impl SkillService {
             let outpath = dest.join(relative_path);
 
             if file.is_symlink() {
-                let Some(target) = Self::read_symlink_target(&mut file, &mut total_bytes)? else {
+                let Some(target) = Self::read_symlink_target(&mut file, total_bytes)? else {
                     log::warn!("跳过目标不合法的 symlink 条目: {}", file.name());
                     continue;
                 };
+                if let Some(parent) = outpath.parent() {
+                    Self::create_dir_all_within_budget(parent, total_bytes)?;
+                }
+                // Pending paths can span several archives until nested mounts are ready.
+                Self::charge_archive_budget(
+                    total_bytes,
+                    (outpath.as_os_str().len() + std::mem::size_of::<(PathBuf, String)>()) as u64,
+                )?;
                 symlinks.push((outpath, target));
             } else if file.is_dir() {
-                Self::create_dir_all_within_budget(&outpath, &mut total_bytes)?;
+                Self::create_dir_all_within_budget(&outpath, total_bytes)?;
             } else {
                 if let Some(parent) = outpath.parent() {
-                    Self::create_dir_all_within_budget(parent, &mut total_bytes)?;
+                    Self::create_dir_all_within_budget(parent, total_bytes)?;
                 }
                 // 按实际写入的字节累计，而不是信任归档头里声明的 size——
                 // 压缩炸弹的声明值可以是假的。
-                Self::write_file_within_budget(&mut file, &outpath, &mut total_bytes)?;
+                Self::write_file_within_budget(&mut file, &outpath, total_bytes)?;
             }
         }
 
-        // 第二遍：解析 symlink，将目标内容复制到 symlink 位置
-        Self::resolve_symlinks_in_dir(dest, &symlinks, &mut total_bytes)?;
-
-        Ok(())
+        Ok(symlinks)
     }
 
     /// 与 `copy_dir_recursive` 同语义，但把写出的字节计入归档总预算。
