@@ -19,6 +19,7 @@ use crate::codex_rollout_file;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
+use crate::proxy::usage::codex_pricing;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
     cost_columns, estimated_first_token_ms, estimated_latency_ms, metadata_modified_nanos,
@@ -910,28 +911,6 @@ fn normalize_codex_model(raw: &str) -> String {
     name
 }
 
-/// Desktop 的 turn_context 常省略档位，沿用最近一次明确设置。
-/// 显式 null、default 或其它档位则结束 Fast 计价。
-fn codex_fast_tier(settings: &serde_json::Value) -> Option<bool> {
-    settings
-        .get("service_tier")
-        .map(|tier| matches!(tier.as_str(), Some("priority" | "fast")))
-}
-
-/// 仅对已公布 Fast 费率的 GPT-6 型号按基础价的两倍估算，避免影响自定义模型。
-/// https://openai.com/api-fast-mode/
-fn codex_cost_multiplier(model: &str, fast: bool) -> Decimal {
-    match model {
-        "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-sol" | "gpt-6.1-terra"
-        | "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna"
-            if fast =>
-        {
-            Decimal::TWO
-        }
-        _ => Decimal::ONE,
-    }
-}
-
 /// 计算两次累计值之间的 delta
 fn compute_delta(prev: &Option<CumulativeTokens>, current: &CumulativeTokens) -> DeltaTokens {
     match prev {
@@ -1475,7 +1454,7 @@ fn parse_codex_file_with_index(
             }
             "turn_context" => {
                 if let Some(payload) = value.get("payload") {
-                    if let Some(fast) = codex_fast_tier(payload) {
+                    if let Some(fast) = codex_pricing::fast_tier(payload) {
                         current_fast = fast;
                     }
                     if let Some(model) = payload
@@ -1497,7 +1476,10 @@ fn parse_codex_file_with_index(
                     // Resumed/Desktop threads may change models without another
                     // turn_context. Only update attribution: the cumulative token
                     // baseline and duplicate snapshots still belong to the session.
-                    if let Some(fast) = payload.get("thread_settings").and_then(codex_fast_tier) {
+                    if let Some(fast) = payload
+                        .get("thread_settings")
+                        .and_then(codex_pricing::fast_tier)
+                    {
                         current_fast = fast;
                     }
                     if let Some(model) = payload
@@ -2932,7 +2914,7 @@ fn sync_single_codex_file(
                 &request_id,
                 &event.delta,
                 &event.model,
-                codex_cost_multiplier(&event.model, event.fast),
+                codex_pricing::multiplier(&event.model, event.fast),
                 Some(session_thread_id),
                 event.timestamp.as_deref(),
                 event.timing,
@@ -3048,22 +3030,11 @@ fn insert_codex_session_entry_on_conn(
         );
     }
 
-    // 计算费用
-    let usage = TokenUsage {
-        input_tokens: delta.input,
-        output_tokens: delta.output,
-        cache_read_tokens: delta.cached_input,
-        cache_creation_tokens: delta.cache_write_input,
-        cache_creation_1h_tokens: 0,
-        model: Some(model.to_string()),
-        message_id: None,
-    };
-
     let pricing = pricing_cache
         .entry(model.to_string())
         .or_insert_with(|| find_codex_pricing(conn, model));
     let [input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost] =
-        cost_columns("codex", &usage, pricing.as_ref(), multiplier);
+        codex_costs(&codex_usage(delta, model), model, pricing, multiplier);
 
     let inserted_rows = conn
         .prepare_cached(
@@ -3106,6 +3077,31 @@ fn insert_codex_session_entry_on_conn(
         .map_err(|e| AppError::Database(format!("插入 Codex 会话日志失败: {e}")))?;
 
     Ok(inserted_rows > 0)
+}
+
+fn codex_usage(delta: &DeltaTokens, model: &str) -> TokenUsage {
+    TokenUsage {
+        input_tokens: delta.input,
+        output_tokens: delta.output,
+        cache_read_tokens: delta.cached_input,
+        cache_creation_tokens: delta.cache_write_input,
+        cache_creation_1h_tokens: 0,
+        model: Some(model.to_string()),
+        message_id: None,
+    }
+}
+
+fn codex_costs(
+    usage: &TokenUsage,
+    model: &str,
+    pricing: &Option<ModelPricing>,
+    multiplier: Decimal,
+) -> [String; 5] {
+    let mut pricing = pricing.clone();
+    if let Some(price) = pricing.as_mut() {
+        codex_pricing::adjust_context(price, "codex", model, usage.input_tokens);
+    }
+    cost_columns("codex", usage, pricing.as_ref(), multiplier)
 }
 
 /// 查找 Codex 模型定价（带归一化）

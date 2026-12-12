@@ -70,6 +70,7 @@ struct ChatToResponsesState {
     next_tool_index_to_add: usize,
     output_items: Vec<(u32, Value)>,
     latest_usage: Option<Value>,
+    service_tier: Option<String>,
     finish_reason: Option<String>,
     tool_context: CodexToolContext,
     /// 本回合因缺少合法函数名而被丢弃的工具调用数（见 `finalize_tools`）。
@@ -92,6 +93,7 @@ impl Default for ChatToResponsesState {
             next_tool_index_to_add: 0,
             output_items: Vec::new(),
             latest_usage: None,
+            service_tier: None,
             finish_reason: None,
             tool_context: CodexToolContext::default(),
             dropped_tool_calls: 0,
@@ -124,6 +126,13 @@ impl ChatToResponsesState {
 
         events.extend(self.ensure_response_started());
 
+        if let Some(tier) = chunk
+            .get("service_tier")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.service_tier = Some(tier.to_owned());
+        }
         if let Some(usage) = chunk.get("usage").filter(|v| !v.is_null()) {
             self.latest_usage = Some(chat_usage_to_responses_usage(Some(usage)));
         }
@@ -738,7 +747,7 @@ impl ChatToResponsesState {
     }
 
     fn base_response(&self, status: &str, output: Vec<Value>) -> Value {
-        json!({
+        let mut response = json!({
             "id": self.response_id,
             "object": "response",
             "created_at": self.created_at,
@@ -749,7 +758,11 @@ impl ChatToResponsesState {
                 .latest_usage
                 .clone()
                 .unwrap_or_else(|| chat_usage_to_responses_usage(None))
-        })
+        });
+        if let Some(tier) = &self.service_tier {
+            response["service_tier"] = json!(tier);
+        }
+        response
     }
 
     fn next_output_index(&mut self) -> u32 {
@@ -944,7 +957,7 @@ mod tests {
     #[tokio::test]
     async fn converts_text_chat_sse_to_responses_sse() {
         let output = collect(vec![
-            "data: {\"id\":\"chatcmpl_1\",\"created\":123,\"model\":\"gpt-5.4\",\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n",
+            "data: {\"service_tier\":\"priority\",\"id\":\"chatcmpl_1\",\"created\":123,\"model\":\"gpt-5.4\",\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_1\",\"created\":123,\"model\":\"gpt-5.4\",\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6,\"prompt_tokens_details\":{\"cached_tokens\":0},\"cache_read_input_tokens\":2}}\n\n",
             "data: [DONE]\n\n",
         ])
@@ -955,6 +968,7 @@ mod tests {
             .find(|event| event["type"] == "response.completed")
             .unwrap();
 
+        assert_eq!(completed["response"]["service_tier"], "priority");
         assert!(output.contains("event: response.created"));
         assert!(output.contains("event: response.output_text.delta"));
         assert!(output.contains("\"text\":\"Hello\""));
