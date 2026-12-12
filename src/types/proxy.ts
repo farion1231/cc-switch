@@ -34,6 +34,7 @@ export interface ProxyTakeoverStatus {
   codex: boolean;
   gemini: boolean;
   grokbuild: boolean;
+  agy?: boolean;
 }
 
 /** Applied under the backend switch lock, not inferred from a possibly stale UI mode. */
@@ -71,6 +72,8 @@ export interface ProxyStackMember {
   route: boolean;
   /** 这家不做默认、只做成员时发布几个模型（换默认的预览用；默认那家的 `modelIds` 可能为空）。 */
   memberModels: number;
+  /** Antigravity：这家作为成员发布不了模型的原因（默认那家没有）。 */
+  unpublished?: "cannotRoute" | "wireProtocol" | "noModels";
 }
 
 /**
@@ -118,7 +121,7 @@ export interface CodexStaleClients {
 
 /** Codex 聚合设置里「子代理模型」下拉的一项：发布的模型和它在合并目录里的推理强度档位。 */
 export interface ProxyStackSubagentModel {
-  /** 发布给客户端的模型 id（`ccs-<key>/<model>`），也是写进 `[agents]` 的值。 */
+  /** 发布给客户端的模型 id（第三方为 `ccs-<key>/<model>`，官方为原生 ID），也是写进 `[agents]` 的值。 */
   id: string;
   providerId: string;
   /** `<模型显示名>（<供应商名>）`，和 Codex 模型选择器里一样。 */

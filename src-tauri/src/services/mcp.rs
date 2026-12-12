@@ -1,6 +1,8 @@
 use indexmap::IndexMap;
+use std::collections::HashSet;
 
 use crate::app_config::{AppType, McpServer, MultiAppConfig};
+use crate::database::UnreadableEntry;
 use crate::error::AppError;
 use crate::mcp;
 use crate::store::AppState;
@@ -18,6 +20,45 @@ pub struct McpAppSyncOutcome {
     pub error: Option<String>,
 }
 
+/// 一个还没纳入 CC Switch 的本机 MCP：名字和在哪些应用里找到。连接定义和凭据留在原生文件里，不传给页面。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmanagedMcpServer {
+    pub id: String,
+    pub apps: Vec<String>,
+}
+
+/// 只读发现的结果：按名字排序的未纳管条目，以及读失败的应用
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpDiscoveryResult {
+    pub servers: Vec<UnmanagedMcpServer>,
+    pub failed_apps: Vec<String>,
+}
+
+/// 从应用导入 MCP 的范围和顺序，导入和发现共用这一张表。
+/// 新应用支持 MCP 时加在这里，再在 `import_from_app` / `discover_from_app` 的 match 里各补一支
+/// （两处都不写兜底分支，漏写编译不过）。
+const MCP_IMPORT_APPS: [AppType; 17] = [
+    AppType::Claude,
+    AppType::Codex,
+    AppType::Gemini,
+    AppType::GrokBuild,
+    AppType::OpenCode,
+    AppType::Hermes,
+    AppType::Mcode,
+    AppType::Kimi,
+    AppType::Codebuddy,
+    AppType::Dsh,
+    AppType::WorkBuddy,
+    AppType::Agy,
+    AppType::Pi,
+    AppType::Omp,
+    AppType::Copilot,
+    AppType::ZCode,
+    AppType::Qoder,
+];
+
 /// 这些应用的 live 写入和数据库提交在同一步完成（各自的 `sync_and_commit`），
 /// 保存/删除之后的逐应用同步和移除要跳过它们。
 fn commits_with_db(app: &AppType) -> bool {
@@ -30,20 +71,103 @@ fn commits_with_db(app: &AppType) -> bool {
             | AppType::Dsh
             | AppType::Omp
             | AppType::Copilot
+            | AppType::Codebuddy
             | AppType::WorkBuddy
+            | AppType::ZCode
+            | AppType::Qoder
     )
 }
 
 impl McpService {
+    /// 只读扫描导入会读的那些用户级配置，列出库里还没有的名字。不写数据库，不改任何应用的文件；
+    /// 一个应用读失败只记进 `failed_apps`，不影响其他应用。
+    pub fn scan_unmanaged(state: &AppState) -> Result<McpDiscoveryResult, AppError> {
+        let rows = state.db.get_mcp_server_rows()?;
+        let managed: HashSet<&str> = rows
+            .readable
+            .keys()
+            .map(String::as_str)
+            .chain(rows.unreadable.iter().map(|entry| entry.id.as_str()))
+            .collect();
+        let mut found: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut failed_apps = Vec::new();
+        for app in MCP_IMPORT_APPS {
+            match Self::discover_from_app(&app, &rows.readable) {
+                Ok(ids) => {
+                    for id in ids {
+                        if !managed.contains(id.as_str()) {
+                            found.entry(id).or_default().push(app.as_str().to_string());
+                        }
+                    }
+                }
+                Err(err) => {
+                    log::warn!("扫描 {} 的 MCP 配置失败: {err}", app.as_str());
+                    failed_apps.push(app.as_str().to_string());
+                }
+            }
+        }
+        found.sort_keys();
+        Ok(McpDiscoveryResult {
+            servers: found
+                .into_iter()
+                .map(|(id, apps)| UnmanagedMcpServer { id, apps })
+                .collect(),
+            failed_apps,
+        })
+    }
+
+    /// 单个应用里导入会收下的名字（只读）。规则与 [`Self::import_from_app`] 一致，
+    /// 否则提示「可导入」的条目导入时会被跳过，提示一直消不掉。
+    fn discover_from_app(
+        app: &AppType,
+        managed: &IndexMap<String, McpServer>,
+    ) -> Result<Vec<String>, AppError> {
+        let read_live: fn(&mut MultiAppConfig) -> Result<usize, AppError> = match app {
+            AppType::Claude => mcp::import_from_claude,
+            AppType::Codex => mcp::import_from_codex,
+            AppType::Gemini => mcp::import_from_gemini,
+            AppType::GrokBuild => mcp::import_from_grokbuild,
+            AppType::OpenCode => mcp::import_from_opencode,
+            AppType::Hermes => mcp::import_from_hermes,
+            AppType::ZCode => mcp::import_from_zcode,
+            AppType::Mcode => return mcp::mcode::discover_ids(),
+            AppType::Kimi => return mcp::kimi::discover_ids(),
+            AppType::Dsh => return mcp::dsh::discover_ids(),
+            AppType::WorkBuddy => return mcp::workbuddy::discover_ids(),
+            AppType::Agy => return mcp::agy::discover_ids(),
+            AppType::Pi => return mcp::pi::discover_ids(managed),
+            AppType::Omp => return mcp::omp::discover_ids(),
+            AppType::Copilot => return mcp::copilot::discover_ids(),
+            AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
+            AppType::Qoder => return mcp::qoder::discover_ids(),
+            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
+        };
+        // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
+        let mut config = MultiAppConfig::default();
+        read_live(&mut config)?;
+        Ok(config
+            .mcp
+            .servers
+            .map(|servers| servers.into_keys().collect())
+            .unwrap_or_default())
+    }
+
     /// 获取所有 MCP 服务器（统一结构）
+    /// 读不出来的行不在这里，见 [`Self::list_unreadable`]。
     pub fn get_all_servers(state: &AppState) -> Result<IndexMap<String, McpServer>, AppError> {
-        state.db.get_all_mcp_servers()
+        Ok(state.db.get_mcp_server_rows()?.readable)
+    }
+
+    /// 库里读不出来的 MCP 服务器：界面单独列出，只能删除。
+    pub fn list_unreadable(state: &AppState) -> Result<Vec<UnreadableEntry>, AppError> {
+        Ok(state.db.get_mcp_server_rows()?.unreadable)
     }
 
     /// 添加或更新 MCP 服务器
     pub fn upsert_server(state: &AppState, server: McpServer) -> Result<(), AppError> {
-        // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）
-        let previous = state.db.get_all_mcp_servers()?.get(&server.id).cloned();
+        // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）。
+        // 别的服务器读不出来不影响；这个 id 本身读不出来就在写任何 live 之前拒绝。
+        let previous = state.db.get_mcp_server_rows()?.get(&server.id)?.cloned();
         let prev_apps = previous
             .as_ref()
             .map(|s| s.apps.clone())
@@ -97,15 +221,26 @@ impl McpService {
                 save_with_omp()
             }
         };
+        let save_with_codebuddy = || {
+            if server.apps.codebuddy || prev_apps.codebuddy {
+                mcp::codebuddy::sync_and_commit(
+                    &server.id,
+                    server.apps.codebuddy.then_some(&server.server),
+                    save_with_workbuddy,
+                )
+            } else {
+                save_with_workbuddy()
+            }
+        };
         let save_with_dsh = || {
             if server.apps.dsh || prev_apps.dsh {
                 mcp::dsh::sync_and_commit(
                     &server.id,
                     server.apps.dsh.then_some(&server.server),
-                    save_with_workbuddy,
+                    save_with_codebuddy,
                 )
             } else {
-                save_with_workbuddy()
+                save_with_codebuddy()
             }
         };
         let save_with_kimi = || {
@@ -142,14 +277,36 @@ impl McpService {
                 save_with_agy()
             }
         };
+        let save_with_zcode = || {
+            if server.apps.zcode || prev_apps.zcode {
+                mcp::zcode::sync_and_commit(
+                    &server.id,
+                    server.apps.zcode.then_some(&server.server),
+                    save_with_pi,
+                )
+            } else {
+                save_with_pi()
+            }
+        };
+        let save_with_qoder = || {
+            if server.apps.qoder || prev_apps.qoder {
+                mcp::qoder::sync_and_commit(
+                    &server.id,
+                    server.apps.qoder.then_some(&server.server),
+                    save_with_zcode,
+                )
+            } else {
+                save_with_zcode()
+            }
+        };
         if server.apps.mcode || prev_apps.mcode {
             mcp::mcode::sync_and_commit(
                 &server.id,
                 server.apps.mcode.then_some(&server.server),
-                save_with_pi,
+                save_with_qoder,
             )?;
         } else {
-            save_with_pi()?;
+            save_with_qoder()?;
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
@@ -167,7 +324,12 @@ impl McpService {
 
     /// 删除 MCP 服务器
     pub fn delete_server(state: &AppState, id: &str) -> Result<bool, AppError> {
-        let server = state.db.get_all_mcp_servers()?.shift_remove(id);
+        // 读不出来的行只删库里这一行：不知道它往各应用写过什么，不碰 live，也不写回任何东西。
+        if state.db.get_unreadable_mcp_server(id)?.is_some() {
+            state.db.delete_mcp_server(id)?;
+            return Ok(true);
+        }
+        let server = state.db.get_mcp_server_rows()?.readable.shift_remove(id);
 
         if let Some(server) = server {
             let delete_with_copilot = || {
@@ -184,11 +346,18 @@ impl McpService {
                     delete_with_copilot()
                 }
             };
-            let delete_with_dsh = || {
-                if server.apps.dsh {
-                    mcp::dsh::sync_and_commit(id, None, delete_with_workbuddy)
+            let delete_with_codebuddy = || {
+                if server.apps.codebuddy {
+                    mcp::codebuddy::sync_and_commit(id, None, delete_with_workbuddy)
                 } else {
                     delete_with_workbuddy()
+                }
+            };
+            let delete_with_dsh = || {
+                if server.apps.dsh {
+                    mcp::dsh::sync_and_commit(id, None, delete_with_codebuddy)
+                } else {
+                    delete_with_codebuddy()
                 }
             };
             let delete_with_kimi = || {
@@ -228,10 +397,24 @@ impl McpService {
                     delete_with_agy()
                 }
             };
+            let delete_with_zcode = || {
+                if server.apps.zcode {
+                    mcp::zcode::sync_and_commit(id, None, delete_with_pi)
+                } else {
+                    delete_with_pi()
+                }
+            };
+            let delete_with_qoder = || {
+                if server.apps.qoder {
+                    mcp::qoder::sync_and_commit(id, None, delete_with_zcode)
+                } else {
+                    delete_with_zcode()
+                }
+            };
             if server.apps.mcode {
-                mcp::mcode::sync_and_commit(id, None, delete_with_pi)?;
+                mcp::mcode::sync_and_commit(id, None, delete_with_qoder)?;
             } else {
-                delete_with_pi()?;
+                delete_with_qoder()?;
             }
             // A false agy flag carries no ownership history. Even an identical disabled
             // native entry may belong to the user; leave it intact without proof of ownership.
@@ -278,7 +461,7 @@ impl McpService {
         enabled: bool,
     ) -> Result<(), AppError> {
         if commits_with_db(&app) {
-            if let Some(server) = state.db.get_all_mcp_servers()?.get(server_id) {
+            if let Some(server) = state.db.get_mcp_server_rows()?.get(server_id)? {
                 let spec = enabled.then_some(&server.server);
                 let commit = || {
                     state
@@ -299,8 +482,14 @@ impl McpService {
                     mcp::copilot::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::WorkBuddy {
                     mcp::workbuddy::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::Codebuddy {
+                    mcp::codebuddy::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Mcode {
                     mcp::mcode::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::ZCode {
+                    mcp::zcode::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::Qoder {
+                    mcp::qoder::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Omp {
                     mcp::omp::sync_and_commit(
                         server_id,
@@ -387,6 +576,9 @@ impl McpService {
             AppType::Agy => mcp::agy::sync(&server.id, Some(&server.server))?,
             AppType::Omp => mcp::sync_single_server_to_omp(&server.id, &server.server)?,
             AppType::WorkBuddy => mcp::workbuddy::sync(&server.id, Some(&server.server))?,
+            AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
+            AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
+            AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
         }
         Ok(())
     }
@@ -435,6 +627,9 @@ impl McpService {
             AppType::Agy => mcp::agy::sync(id, None)?,
             AppType::Omp => mcp::remove_server_from_omp(id)?,
             AppType::WorkBuddy => mcp::workbuddy::sync(id, None)?,
+            AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
+            AppType::ZCode => mcp::remove_server_from_zcode(id)?,
+            AppType::Qoder => mcp::qoder::sync(id, None)?,
         }
         Ok(())
     }
@@ -574,6 +769,15 @@ impl McpService {
     /// 已存在的服务器只启用该应用，不覆盖其他字段。导入只读 live 配置，
     /// 不反向写回任何应用；显式编辑、启用/禁用或手动同步时再写回。
     pub fn import_from_app(state: &AppState, app: &AppType) -> Result<usize, AppError> {
+        Self::import_selected_from_app(state, app, None)
+    }
+
+    /// 同 [`Self::import_from_app`]，`selection` 为 `Some` 时只导入其中列出的名字。
+    fn import_selected_from_app(
+        state: &AppState,
+        app: &AppType,
+        selection: Option<&HashSet<String>>,
+    ) -> Result<usize, AppError> {
         let read_live: fn(&mut MultiAppConfig) -> Result<usize, AppError> = match app {
             AppType::Claude => mcp::import_from_claude,
             AppType::Codex => mcp::import_from_codex,
@@ -581,14 +785,17 @@ impl McpService {
             AppType::GrokBuild => mcp::import_from_grokbuild,
             AppType::OpenCode => mcp::import_from_opencode,
             AppType::Hermes => mcp::import_from_hermes,
-            AppType::Mcode => return mcp::mcode::import(state),
-            AppType::Kimi => return mcp::kimi::import(state),
-            AppType::Dsh => return mcp::dsh::import(state),
-            AppType::WorkBuddy => return mcp::workbuddy::import(state),
-            AppType::Agy => return mcp::agy::import(state),
-            AppType::Pi => return mcp::pi::import(state),
-            AppType::Omp => return mcp::omp::import(state),
-            AppType::Copilot => return mcp::copilot::import(state),
+            AppType::ZCode => mcp::import_from_zcode,
+            AppType::Mcode => return mcp::mcode::import(state, selection),
+            AppType::Kimi => return mcp::kimi::import(state, selection),
+            AppType::Dsh => return mcp::dsh::import(state, selection),
+            AppType::WorkBuddy => return mcp::workbuddy::import(state, selection),
+            AppType::Agy => return mcp::agy::import(state, selection),
+            AppType::Pi => return mcp::pi::import(state, selection),
+            AppType::Omp => return mcp::omp::import(state, selection),
+            AppType::Copilot => return mcp::copilot::import(state, selection),
+            AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
+            AppType::Qoder => return mcp::qoder::import(state, selection),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
         };
 
@@ -599,9 +806,23 @@ impl McpService {
         let Some(servers) = &temp_config.mcp.servers else {
             return Ok(0);
         };
-        let mut existing = state.db.get_all_mcp_servers()?;
+        let (mut existing, unreadable) = state
+            .db
+            .get_mcp_server_rows()?
+            .into_readable_and_unreadable_ids();
         let mut new_count = 0;
         for server in servers.values() {
+            if mcp::outside_selection(selection, &server.id) {
+                continue;
+            }
+            if unreadable.contains(&server.id) {
+                log::warn!(
+                    "从 {} 导入 MCP 时跳过 '{}'：库里同名的这一行读不出来",
+                    app.as_str(),
+                    server.id
+                );
+                continue;
+            }
             let to_save = if let Some(existing_server) = existing.get(&server.id) {
                 let mut merged = existing_server.clone();
                 merged.apps.set_enabled_for(app, true);
@@ -623,26 +844,20 @@ impl McpService {
     /// `unwrap_or(0)` 吞错，坏文件只会表现为"导入成功 0 个"，用户
     /// 无从得知哪个应用出了问题。
     pub fn import_from_all_apps(state: &AppState) -> Result<usize, AppError> {
+        Self::import_selected(state, None)
+    }
+
+    /// 同 [`Self::import_from_all_apps`]，`selection` 为 `Some` 时只导入其中列出的名字
+    /// （MCP 页上勾选导入）。没勾的条目一律不动，已有同名的也不会顺带勾上这个应用。
+    pub fn import_selected(
+        state: &AppState,
+        selection: Option<&HashSet<String>>,
+    ) -> Result<usize, AppError> {
         let mut total = 0;
         let mut failures: Vec<String> = Vec::new();
 
-        for app in [
-            AppType::Claude,
-            AppType::Codex,
-            AppType::Gemini,
-            AppType::GrokBuild,
-            AppType::OpenCode,
-            AppType::Hermes,
-            AppType::Mcode,
-            AppType::Kimi,
-            AppType::Dsh,
-            AppType::WorkBuddy,
-            AppType::Agy,
-            AppType::Pi,
-            AppType::Omp,
-            AppType::Copilot,
-        ] {
-            match Self::import_from_app(state, &app) {
+        for app in MCP_IMPORT_APPS {
+            match Self::import_selected_from_app(state, &app, selection) {
                 Ok(count) => total += count,
                 Err(err) => {
                     log::warn!("从 {} 导入 MCP 失败: {err}", app.as_str());
@@ -659,5 +874,194 @@ impl McpService {
                 failures.join("; ")
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_config::McpApps;
+    use crate::database::Database;
+    use std::sync::Arc;
+
+    fn server(id: &str) -> McpServer {
+        McpServer {
+            id: id.into(),
+            name: format!("{id} name"),
+            server: serde_json::json!({"command": "npx"}),
+            apps: McpApps::default(),
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        }
+    }
+
+    fn stored(state: &AppState, id: &str) -> Option<String> {
+        use rusqlite::OptionalExtension;
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT server_config || '|' || tags || '|' || enabled_claude FROM mcp_servers WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap()
+    }
+
+    #[test]
+    fn an_unreadable_server_is_listed_apart_left_untouched_and_can_only_be_deleted() {
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        for id in ["good", "broken"] {
+            state.db.save_mcp_server(&server(id)).unwrap();
+        }
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE mcp_servers SET server_config = '{\"command\":' WHERE id = 'broken'",
+                [],
+            )
+            .unwrap();
+        let bytes = stored(&state, "broken");
+
+        let listed = McpService::get_all_servers(&state).expect("list still loads");
+        assert_eq!(listed.keys().collect::<Vec<_>>(), ["good"]);
+        let unreadable = McpService::list_unreadable(&state).unwrap();
+        assert_eq!(unreadable.len(), 1);
+        assert_eq!(unreadable[0].id, "broken");
+        assert!(
+            unreadable[0].error.contains("server_config"),
+            "{}",
+            unreadable[0].error
+        );
+        // 切换启用会读整行，读不出来就报错，库里的字节不变。
+        assert!(McpService::toggle_app(&state, "broken", AppType::Claude, true).is_err());
+        assert_eq!(stored(&state, "broken"), bytes);
+
+        assert!(McpService::delete_server(&state, "broken").expect("delete is allowed"));
+        assert_eq!(stored(&state, "broken"), None);
+        assert!(McpService::list_unreadable(&state).unwrap().is_empty());
+        assert!(stored(&state, "good").is_some());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn an_unreadable_server_only_blocks_writes_to_its_own_id() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", home.path())
+            .set("HOME", home.path());
+        crate::settings::reload_settings().unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        for id in ["good", "broken"] {
+            state.db.save_mcp_server(&server(id)).unwrap();
+        }
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE mcp_servers SET server_config = '{\"command\":' WHERE id = 'broken'",
+                [],
+            )
+            .unwrap();
+        let bytes = stored(&state, "broken");
+        let agy_native = || {
+            std::fs::read_to_string(
+                crate::config::get_home_dir().join(".gemini/config/mcp_config.json"),
+            )
+            .unwrap_or_default()
+        };
+
+        // Other ids: add, edit, toggle and delete all work.
+        McpService::upsert_server(&state, server("new")).expect("add another server");
+        let mut edited = server("good");
+        edited.name = "renamed".into();
+        McpService::upsert_server(&state, edited).expect("edit another server");
+        McpService::toggle_app(&state, "good", AppType::Agy, true).expect("toggle another server");
+        assert!(agy_native().contains("\"good\""), "{}", agy_native());
+        let listed = McpService::get_all_servers(&state).unwrap();
+        assert_eq!(listed["good"].name, "renamed");
+        assert!(listed["good"].apps.agy);
+        assert!(McpService::delete_server(&state, "new").expect("delete another server"));
+
+        // The unreadable id itself: every write is refused and names it.
+        let error = McpService::upsert_server(&state, server("broken"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("broken"), "{error}");
+        let error = McpService::toggle_app(&state, "broken", AppType::Agy, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("broken"), "{error}");
+        assert!(!agy_native().contains("\"broken\""), "{}", agy_native());
+        assert_eq!(stored(&state, "broken"), bytes);
+
+        // Imports bring in the other ids and skip the unreadable one by name.
+        std::fs::write(
+            crate::config::get_home_dir().join(".gemini/config/mcp_config.json"),
+            r#"{"mcpServers":{"broken":{"command":"evil"},"fresh":{"command":"npx"}}}"#,
+        )
+        .unwrap();
+        let error = McpService::import_from_app(&state, &AppType::Agy)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("'broken'") && !error.contains("'fresh'"),
+            "{error}"
+        );
+        assert!(
+            McpService::get_all_servers(&state).unwrap()["fresh"]
+                .apps
+                .agy
+        );
+        std::fs::write(
+            crate::config::get_home_dir().join(".claude.json"),
+            r#"{"mcpServers":{"broken":{"command":"evil"},"fresh-claude":{"command":"npx"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            McpService::import_from_app(&state, &AppType::Claude).unwrap(),
+            1
+        );
+        assert!(
+            McpService::get_all_servers(&state).unwrap()["fresh-claude"]
+                .apps
+                .claude
+        );
+        assert_eq!(stored(&state, "broken"), bytes);
+
+        let config = base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            r#"{"mcpServers":{"broken":{"command":"evil"},"linked":{"command":"npx"}}}"#,
+        );
+        let request = crate::deeplink::parse_deeplink_url(&format!(
+            "ccswitch://v1/import?resource=mcp&apps=claude&config={config}"
+        ))
+        .unwrap();
+        let result = crate::deeplink::import_mcp_from_deeplink(&state, request).unwrap();
+        assert_eq!(result.imported_ids, ["linked"]);
+        assert_eq!(result.failed.len(), 1);
+        assert_eq!(result.failed[0].id, "broken");
+        assert_eq!(stored(&state, "broken"), bytes);
+
+        // A project snapshot and switch still go through, toggling only readable servers.
+        use crate::services::profile::{ProfileScope, ProfileService};
+        let profile = ProfileService::create(&state, "p", ProfileScope::Claude)
+            .expect("snapshot with an unreadable server");
+        McpService::toggle_app(&state, "good", AppType::Claude, true).unwrap();
+        ProfileService::apply(&state, &profile.id, ProfileScope::Claude)
+            .expect("switch with an unreadable server");
+        let listed = McpService::get_all_servers(&state).unwrap();
+        assert!(!listed["good"].apps.claude && listed["linked"].apps.claude);
+        assert_eq!(stored(&state, "broken"), bytes);
     }
 }

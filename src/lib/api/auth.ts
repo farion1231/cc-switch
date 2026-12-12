@@ -1,4 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
+
+export type { WorkBuddyEdition };
+import type { CredentialStatus } from "@/types/subscription";
 
 export type ManagedAuthProvider =
   | "github_copilot"
@@ -6,6 +10,7 @@ export type ManagedAuthProvider =
   | "xai_oauth"
   | "agy_oauth"
   | "workbuddy_account"
+  | "codebuddy_oauth"
   | "claude_official";
 
 export type CodexLoginMethod = "browser" | "device_code";
@@ -17,7 +22,8 @@ export type ManagedLoginMethod = CodexLoginMethod | "copy_link";
 export type AuthCenterTarget =
   | ManagedAuthProvider
   | "kimi_oauth"
-  | "dsh_account";
+  | "dsh_account"
+  | "qoder_oauth";
 
 export const CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR =
   "codex_oauth_duplicate_account";
@@ -40,7 +46,7 @@ export interface ManagedAuthAccount {
   login_expires_at?: number | null;
   /** Claude official only: plan (`pro` / `max` / `team` / `enterprise`) from the account's sign-in. */
   plan?: string | null;
-  /** Claude official only: `rateLimitTier` (e.g. `default_claude_max_20x`), tells Max 5x from 20x. */
+  /** Claude official only: `rateLimitTier` (e.g. `default_claude_max_20x`), tells Max from Ultra (formerly Max 5x / 20x). */
   rate_limit_tier?: string | null;
 }
 
@@ -50,6 +56,8 @@ export interface ManagedAuthStatus {
   default_account_id: string | null;
   migration_error?: string | null;
   accounts: ManagedAuthAccount[];
+  /** agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它提示用户点「收录当前账号」 */
+  uncollected_login?: string | null;
 }
 
 export interface ManagedAuthDeviceCodeResponse {
@@ -61,6 +69,8 @@ export interface ManagedAuthDeviceCodeResponse {
   interval: number;
   /** 后端已经把登录页交给系统浏览器了（Claude 官方账号在 Windows 上由 Claude Code 自己打开），前端不要再开一次 */
   browser_opened?: boolean;
+  /** agy 专用：这次登录的入口——acp（应用内 agy acp --login）、terminal（终端里跑 agy）或 desktop（Antigravity 桌面端登录），前端按它切换提示与操作按钮 */
+  login_surface?: "acp" | "terminal" | "desktop" | null;
 }
 
 export async function authStartLogin(
@@ -135,17 +145,39 @@ export async function authLogout(
   });
 }
 
-/** 有没有正在运行的 agy：在跑的 agy 还用切换前的账号，续期时可能把旧登录写回去。 */
-export async function agyAccountIsRunning(): Promise<boolean> {
-  return invoke<boolean>("agy_account_is_running");
+/** 「添加账号」等待中再开一个跑 `agy` 的终端（不重置这次登录）。 */
+export async function agyAccountOpenLoginTerminal(): Promise<void> {
+  return invoke("agy_account_open_login_terminal");
 }
 
-/** WorkBuddy 桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
+/** 「添加账号」桌面端登录等待中打开 Antigravity 桌面端（不重置这次登录）。 */
+export async function agyAccountOpenDesktop(): Promise<void> {
+  return invoke("agy_account_open_desktop");
+}
+
+/** Antigravity ACP 登录：把用户粘贴的授权码或回调地址交给正在等待的 `agy acp --login`。 */
+export async function agyAccountSubmitPaste(
+  flowId: string,
+  value: string,
+): Promise<void> {
+  return invoke("agy_account_submit_paste", { flowId, value });
+}
+
+/** 收录 Antigravity 当前登录的账号（已收录的就更新副本）。 */
+export async function agyAccountImportCurrent(): Promise<ManagedAuthAccount> {
+  return invoke<ManagedAuthAccount>("agy_account_import_current");
+}
+
+/** WorkBuddy / WorkBuddy AI 当前选中版本桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
 export interface WorkBuddyLiveState {
+  edition?: WorkBuddyEdition;
+  installed?: boolean;
   running: boolean;
   signedIn: boolean;
   recognized: boolean;
   imported: boolean;
+  /** 当前登录还没收录时给出它的显示名；状态读取不自动收录，界面凭它提示用户点「收录」 */
+  uncollectedLogin?: string | null;
   /** 最近一次「重新登录」的结果（后端会留一会儿，按 id 只提示一次） */
   reauth?: WorkBuddyReauthOutcome | null;
 }
@@ -154,6 +186,7 @@ export interface WorkBuddyLiveState {
 export interface WorkBuddyReauthOutcome {
   /** 这次结果的标识（完成时刻，毫秒） */
   id: number;
+  edition?: WorkBuddyEdition;
   targetId: string;
   targetLogin: string;
   accountId: string;
@@ -174,29 +207,41 @@ export async function workbuddyAccountLiveState(): Promise<WorkBuddyLiveState> {
   return invoke<WorkBuddyLiveState>("workbuddy_account_live_state");
 }
 
-/** 收录 WorkBuddy 当前登录的账号（已收录的就更新副本）。 */
-export async function workbuddyAccountImportCurrent(): Promise<WorkBuddyImportResult> {
-  return invoke<WorkBuddyImportResult>("workbuddy_account_import_current");
+/** 收录 WorkBuddy / WorkBuddy AI 当前登录的账号（已收录的就更新副本）。 */
+export async function workbuddyAccountImportCurrent(
+  edition?: WorkBuddyEdition,
+): Promise<WorkBuddyImportResult> {
+  return invoke<WorkBuddyImportResult>("workbuddy_account_import_current", {
+    edition: edition ?? null,
+  });
 }
 
 /**
- * 先收录当前账号，再在本机写登出标记，让 WorkBuddy 下次打开停在登录页
- * （不调用服务端登出）。要求 WorkBuddy 已退出。
+ * 先收录当前账号，再在本机写登出标记，让客户端下次打开停在登录页
+ * （不调用服务端登出）。要求对应版本已退出。
  *
  * 传 `reauthAccountId` 是「重新登录」这个账号：之后登回它时替换它的旧快照，结果经
- * `workbuddyAccountLiveState` 的 `reauth` 告诉界面。WorkBuddy 运行中时照样报错，但目标已记下。
+ * `workbuddyAccountLiveState` 的 `reauth` 告诉界面。运行中时照样报错，但目标已记下。
  */
 export async function workbuddyAccountPrepareNewLogin(
   reauthAccountId?: string,
+  edition?: WorkBuddyEdition,
 ): Promise<ManagedAuthAccount | null> {
   return invoke<ManagedAuthAccount | null>(
     "workbuddy_account_prepare_new_login",
-    { reauthAccountId: reauthAccountId ?? null },
+    {
+      reauthAccountId: reauthAccountId ?? null,
+      edition: edition ?? null,
+    },
   );
 }
 
-export async function workbuddyAccountOpenApp(): Promise<void> {
-  return invoke("workbuddy_account_open_app");
+export async function workbuddyAccountOpenApp(
+  edition?: WorkBuddyEdition,
+): Promise<void> {
+  return invoke("workbuddy_account_open_app", {
+    edition: edition ?? null,
+  });
 }
 
 /** 一次经 WorkBuddy 查到的套餐与积分（缓存在 CC Switch 的账号表里）。 */
@@ -208,6 +253,8 @@ export interface WorkBuddyQuotaSnapshot {
   total: number;
   remaining: number;
   used: number;
+  /** 企业号限额为「不限」：这时 total / remaining 没有意义，只看 used */
+  unlimited?: boolean;
   /** 查询时刻（毫秒） */
   queriedAt: number;
   /** 还有剩余的各个资源包各自什么时候到期，按到期先后排；缺省表示这次没查到明细 */
@@ -249,6 +296,67 @@ export async function workbuddyAccountQuota(
     accountId,
     force,
   });
+}
+/** CodeBuddy 凭据文件现在的状态（授权中心顶部的「收录当前账号」提示用）。 */
+export interface CodebuddyLiveSummary {
+  state: "none" | "logged_out" | "collected" | "uncollected" | "unrecognized";
+  account_id: string | null;
+  label: string | null;
+  domain: string | null;
+}
+
+export async function codebuddyAccountLive(): Promise<CodebuddyLiveSummary> {
+  return invoke<CodebuddyLiveSummary>("codebuddy_account_live");
+}
+
+/** 收录 CodeBuddy 当前登录的账号（已收录就更新副本）。 */
+export async function codebuddyAccountImportCurrent(): Promise<ManagedAuthAccount> {
+  return invoke<ManagedAuthAccount>("codebuddy_account_import_current");
+}
+
+/** 登录等待中再开一个跑 `codebuddy` 的终端（不重置这次登录）。 */
+export async function codebuddyAccountOpenLoginTerminal(): Promise<void> {
+  return invoke("codebuddy_account_open_login_terminal");
+}
+
+/** CodeBuddy 账号的套餐与积分（用该账号副本里的令牌只读查询，不切号、不续期）。 */
+export interface CodebuddyQuota {
+  credentialStatus: CredentialStatus;
+  success: boolean;
+  /** 套餐名（后端按语言给的）；企业账号为 null */
+  planName: string | null;
+  isPaid: boolean;
+  enterprise: boolean;
+  /** 企业额度不限量 */
+  unlimited: boolean;
+  /** 本周期积分：总量 / 剩余 / 已用 */
+  total: number;
+  remaining: number;
+  used: number;
+  /** 还有剩余的各资源包各自什么时候到期，按到期先后排；null 表示这次没查到套餐明细 */
+  expiries: WorkBuddyCreditExpiry[] | null;
+  error: string | null;
+  queriedAt: number | null;
+}
+
+/** 5 分钟内重复查询走后端缓存；`force` 跳过缓存（手动刷新）。 */
+export async function codebuddyAccountQuota(
+  accountId: string,
+  lang: string,
+  force = false,
+): Promise<CodebuddyQuota> {
+  return invoke<CodebuddyQuota>("codebuddy_account_quota", {
+    accountId,
+    lang,
+    force,
+  });
+}
+
+/** 供应商列表里 CodeBuddy 官方登录卡的「切换」：把 CodeBuddy 的登录换成卡片绑定的账号，返回账号 ID。 */
+export async function codebuddyAccountSwitchProvider(
+  providerId: string,
+): Promise<string> {
+  return invoke<string>("codebuddy_account_switch_provider", { providerId });
 }
 
 /** Claude 官方账号登录：浏览器回不到本机时，把落地页地址或页面上的代码交给正在等待的登录。 */

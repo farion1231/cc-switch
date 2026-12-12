@@ -1,10 +1,11 @@
+use super::{Rows, UnreadableEntry};
 use crate::app_config::AppType;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::provider::{Provider, ProviderMeta};
 use indexmap::IndexMap;
-use rusqlite::params;
-use std::collections::HashSet;
+use rusqlite::{params, OptionalExtension};
+use std::{collections::HashSet, sync::LazyLock};
 
 #[cfg(test)]
 #[path = "providers_tests.rs"]
@@ -21,8 +22,32 @@ type OmoProviderRow = (
     String,
 );
 
+const PROVIDER_SELECT: &str = "SELECT id, name, settings_config, website_url, category, created_at, sort_index, notes, icon, icon_color, meta, in_failover_queue FROM providers";
+
+/// 按 [`PROVIDER_SELECT`] 的列序（`id, name, settings_config, website_url, category, created_at, sort_index, notes, icon,
+/// icon_color, meta, in_failover_queue`）读一行供应商。
+fn row_to_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
+    let id: String = row.get(0)?;
+    let entry = format!("供应商 {id}");
+    Ok(Provider {
+        settings_config: super::json_column(row, 2, &entry)?,
+        meta: Some(super::json_column::<ProviderMeta>(row, 10, &entry)?),
+        id,
+        name: row.get(1)?,
+        website_url: row.get(3)?,
+        category: row.get(4)?,
+        created_at: row.get(5)?,
+        sort_index: row.get(6)?,
+        notes: row.get(7)?,
+        icon: row.get(8)?,
+        icon_color: row.get(9)?,
+        in_failover_queue: row.get(11)?,
+    })
+}
+
 impl Database {
-    /// Detach Codex providers bound to these deleted local accounts, atomically.
+    /// Detach non-official Codex providers bound to deleted local accounts, atomically.
+    /// Logout keeps official cards bound. Explicit removal deletes them separately.
     /// Only this device's account IDs are passed in: provider rows sync across
     /// devices, and a row bound to another device's account must stay bound.
     /// Keep raw JSON so unrelated and future metadata survives the update.
@@ -77,10 +102,10 @@ impl Database {
             let mut provider = Provider::with_id(id.clone(), String::new(), settings.clone(), None);
             provider.category = category;
             provider.meta = Some(serde_json::from_value(meta.clone()).map_err(parse_error)?);
-            if provider.category.is_none()
-                && crate::proxy::providers::is_codex_official_provider(&provider)
-            {
-                provider.category = Some("official".to_string());
+            // Official account cards are never converted to unbound cards.
+            // Otherwise they would become native-login cards and appear on every device.
+            if crate::services::provider::codex_direct::is_official(&provider) {
+                continue;
             }
             meta.as_object_mut()
                 .ok_or_else(|| AppError::Config(format!("供应商 {id} 的 meta 必须是对象")))?
@@ -108,11 +133,101 @@ impl Database {
         Ok(affected)
     }
 
+    /// 一行读不出来就整体报错（见 [`super::Rows::into_strict`]）。只展示、不写的地方用
+    /// [`Self::get_provider_rows`]。
     pub fn get_all_providers(
         &self,
         app_type: &AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        self.load_providers(app_type, false)?.into_strict()
+    }
+
+    /// 能读的供应商照常返回，读不出来的单独列出，不让一行坏数据拖垮整个列表。
+    pub fn get_provider_rows(&self, app_type: &AppType) -> Result<Rows<Provider>, AppError> {
         self.load_providers(app_type, false)
+    }
+
+    /// 这一行在库里、但存的 JSON 读不出来。
+    pub fn get_unreadable_provider(
+        &self,
+        app_type: &AppType,
+        id: &str,
+    ) -> Result<Option<UnreadableEntry>, AppError> {
+        Ok(self.read_provider(app_type, id)?.and_then(Result::err))
+    }
+
+    /// 按 id 读一行，读不出来时放在内层的 `Err` 里：调用方可以把它当成跳过的一项，
+    /// 不必让整个操作失败。
+    pub fn read_provider(
+        &self,
+        app_type: &AppType,
+        id: &str,
+    ) -> Result<Option<Result<Provider, UnreadableEntry>>, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row(
+            &format!("{PROVIDER_SELECT} WHERE id = ?1 AND app_type = ?2"),
+            params![id, app_type],
+            |row| super::read_row(row, row_to_provider),
+        )
+        .optional()
+        .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    /// 库里有没有这一行，不解析它存的 JSON：只问「在不在」的地方（指针校验、种子、
+    /// 起名查重）不该因为这一行读不出来就失败。
+    pub fn provider_exists(&self, id: &str, app_type: &AppType) -> Result<bool, AppError> {
+        self.read_cache
+            .provider_exists
+            .get_or_load(&format!("{app_type}:{id}"), || {
+                self.provider_exists_uncached(id, app_type)
+            })
+    }
+
+    fn provider_exists_uncached(&self, id: &str, app_type: &AppType) -> Result<bool, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1 AND app_type = ?2)",
+            params![id, app_type],
+            |row| row.get(0),
+        )
+        .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    pub(super) fn routing_current_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        proxy_id: Option<&str>,
+        local_id: Option<&str>,
+    ) -> Result<Option<Provider>, AppError> {
+        // Match mode::current's pointer precedence within the routing snapshot.
+        static QUERY: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{PROVIDER_SELECT}
+                 WHERE app_type = ?1 AND id = COALESCE(
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?2),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?3),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1)
+                 )"
+            )
+        });
+        let current = conn
+            .prepare_cached(&QUERY)?
+            .query_row(params![app_type, proxy_id, local_id], |row| {
+                super::read_row(row, row_to_provider)
+            })
+            .optional()?;
+        match current {
+            Some(Ok(provider)) => Ok(Some(provider)),
+            Some(Err(entry)) => {
+                log::warn!(
+                    "故障转移: 跳过读不出来的当前供应商 {}: {}",
+                    entry.id,
+                    entry.error
+                );
+                Ok(None)
+            }
+            None => Ok(None),
+        }
     }
 
     /// 路由只加载故障转移队列；端点一次批量读取，避免每张卡再查一次。
@@ -120,73 +235,59 @@ impl Database {
         &self,
         app_type: &AppType,
         failover_only: bool,
-    ) -> Result<IndexMap<String, Provider>, AppError> {
+    ) -> Result<Rows<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
+        Self::load_providers_on_conn(&conn, app_type, failover_only)
+    }
+
+    pub(super) fn load_providers_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        failover_only: bool,
+    ) -> Result<Rows<Provider>, AppError> {
         let query = if failover_only {
-            "SELECT id, name, settings_config, website_url, category, created_at, sort_index, notes, icon, icon_color, meta, in_failover_queue
-             FROM providers WHERE app_type = ?1 AND in_failover_queue = 1
-             ORDER BY COALESCE(sort_index, 999999), id ASC"
+            format!(
+                "{PROVIDER_SELECT} WHERE app_type = ?1 AND in_failover_queue = 1
+                 ORDER BY COALESCE(sort_index, 999999), id ASC"
+            )
         } else {
-            "SELECT id, name, settings_config, website_url, category, created_at, sort_index, notes, icon, icon_color, meta, in_failover_queue
-             FROM providers WHERE app_type = ?1
-             ORDER BY COALESCE(sort_index, 999999), created_at ASC, id ASC"
+            format!(
+                "{PROVIDER_SELECT} WHERE app_type = ?1
+                 ORDER BY COALESCE(sort_index, 999999), created_at ASC, id ASC"
+            )
         };
         let mut stmt = conn
-            .prepare_cached(query)
+            .prepare_cached(&query)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let provider_iter = stmt
             .query_map(params![app_type], |row| {
-                let id: String = row.get(0)?;
-                let name: String = row.get(1)?;
-                let settings_config_str: String = row.get(2)?;
-                let website_url: Option<String> = row.get(3)?;
-                let category: Option<String> = row.get(4)?;
-                let created_at: Option<i64> = row.get(5)?;
-                let sort_index: Option<usize> = row.get(6)?;
-                let notes: Option<String> = row.get(7)?;
-                let icon: Option<String> = row.get(8)?;
-                let icon_color: Option<String> = row.get(9)?;
-                let meta_str: String = row.get(10)?;
-                let in_failover_queue: bool = row.get(11)?;
-
-                let settings_config =
-                    serde_json::from_str(&settings_config_str).unwrap_or(serde_json::Value::Null);
-                let meta: ProviderMeta = serde_json::from_str(&meta_str).unwrap_or_default();
-
-                Ok((
-                    id,
-                    Provider {
-                        id: "".to_string(), // Placeholder, set below
-                        name,
-                        settings_config,
-                        website_url,
-                        category,
-                        created_at,
-                        sort_index,
-                        notes,
-                        meta: Some(meta),
-                        icon,
-                        icon_color,
-                        in_failover_queue,
-                    },
-                ))
+                super::read_row(row, row_to_provider)
             })
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let mut providers = IndexMap::new();
+        let mut unreadable = Vec::new();
         for provider_res in provider_iter {
-            let (id, mut provider) = provider_res.map_err(|e| AppError::Database(e.to_string()))?;
-            provider.id = id.clone();
+            let mut provider = match provider_res.map_err(|e| AppError::Database(e.to_string()))? {
+                Ok(provider) => provider,
+                Err(entry) => {
+                    unreadable.push(entry);
+                    continue;
+                }
+            };
             if let Some(meta) = &mut provider.meta {
                 // The endpoint table is authoritative, including when it is empty.
                 meta.custom_endpoints.clear();
             }
-            providers.insert(id, provider);
+            providers.insert(provider.id.clone(), provider);
         }
 
         if providers.is_empty() {
-            return Ok(providers);
+            return Ok(Rows {
+                readable: providers,
+                unreadable,
+            });
         }
 
         let mut stmt_endpoints = conn
@@ -226,10 +327,24 @@ impl Database {
             }
         }
 
-        Ok(providers)
+        Ok(Rows {
+            readable: providers,
+            unreadable,
+        })
     }
 
     pub fn get_current_provider(&self, app_type: &AppType) -> Result<Option<String>, AppError> {
+        self.read_cache
+            .current_provider
+            .get_or_load(app_type.as_str(), || {
+                self.get_current_provider_uncached(app_type)
+            })
+    }
+
+    fn get_current_provider_uncached(
+        &self,
+        app_type: &AppType,
+    ) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare("SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1")
@@ -253,42 +368,23 @@ impl Database {
         id: &str,
         app_type: &AppType,
     ) -> Result<Option<Provider>, AppError> {
+        self.read_cache
+            .providers
+            .get_or_load(&format!("{app_type}:{id}"), || {
+                self.get_provider_by_id_uncached(id, app_type)
+            })
+    }
+
+    fn get_provider_by_id_uncached(
+        &self,
+        id: &str,
+        app_type: &AppType,
+    ) -> Result<Option<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
         let result = conn.query_row(
-            "SELECT name, settings_config, website_url, category, created_at, sort_index, notes, icon, icon_color, meta, in_failover_queue
-             FROM providers WHERE id = ?1 AND app_type = ?2",
+            &format!("{PROVIDER_SELECT} WHERE id = ?1 AND app_type = ?2"),
             params![id, app_type],
-            |row| {
-                let name: String = row.get(0)?;
-                let settings_config_str: String = row.get(1)?;
-                let website_url: Option<String> = row.get(2)?;
-                let category: Option<String> = row.get(3)?;
-                let created_at: Option<i64> = row.get(4)?;
-                let sort_index: Option<usize> = row.get(5)?;
-                let notes: Option<String> = row.get(6)?;
-                let icon: Option<String> = row.get(7)?;
-                let icon_color: Option<String> = row.get(8)?;
-                let meta_str: String = row.get(9)?;
-                let in_failover_queue: bool = row.get(10)?;
-
-                let settings_config = serde_json::from_str(&settings_config_str).unwrap_or(serde_json::Value::Null);
-                let meta: ProviderMeta = serde_json::from_str(&meta_str).unwrap_or_default();
-
-                Ok(Provider {
-                    id: id.to_string(),
-                    name,
-                    settings_config,
-                    website_url,
-                    category,
-                    created_at,
-                    sort_index,
-                    notes,
-                    meta: Some(meta),
-                    icon,
-                    icon_color,
-                    in_failover_queue,
-                })
-            },
+            row_to_provider,
         );
 
         match result {
@@ -442,6 +538,23 @@ impl Database {
         }
 
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Delete all cards for one removed account in a single statement, including their endpoints.
+    pub(crate) fn delete_provider_rows(
+        &self,
+        app_type: &AppType,
+        ids: &[String],
+    ) -> Result<(), AppError> {
+        if !ids.is_empty() {
+            let ids =
+                serde_json::to_string(ids).map_err(|source| AppError::JsonSerialize { source })?;
+            lock_conn!(self.conn).execute(
+                "DELETE FROM providers WHERE app_type = ?1 AND id IN (SELECT value FROM json_each(?2))",
+                params![app_type, ids],
+            )?;
+        }
         Ok(())
     }
 
@@ -606,6 +719,41 @@ impl Database {
         Ok(())
     }
 
+    /// 这一类（`omo` / `omo-slim`）全部取消启用。只改 `is_current`，不读各行存的 JSON。
+    pub fn clear_omo_category_current(
+        &self,
+        app_type: &AppType,
+        category: &str,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE providers SET is_current = 0 WHERE app_type = ?1 AND category = ?2",
+            params![app_type, category],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// 这一类（`omo` / `omo-slim`）当前项的 id。只读 id，不解析各行存的 JSON。
+    pub fn get_current_omo_provider_id(
+        &self,
+        app_type: &AppType,
+        category: &str,
+    ) -> Result<Option<String>, AppError> {
+        let conn = lock_conn!(self.conn);
+        match conn.query_row(
+            "SELECT id FROM providers
+             WHERE app_type = ?1 AND category = ?2 AND is_current = 1
+             LIMIT 1",
+            params![app_type, category],
+            |row| row.get(0),
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(AppError::Database(e.to_string())),
+        }
+    }
+
     pub fn get_current_omo_provider(
         &self,
         app_type: &AppType,
@@ -724,7 +872,9 @@ impl Database {
     /// 比 `get_all_providers` 轻量得多：只读 id 列、无 endpoint 子查询、首条命中即返回。
     /// 用于 `import_default_config` 决定是否跳过 live 导入。
     pub fn has_non_official_seed_provider(&self, app_type: &AppType) -> Result<bool, AppError> {
-        use crate::database::dao::providers_seed::is_official_seed_id;
+        use crate::database::dao::providers_seed::{
+            is_official_account_card_id, is_official_seed_id,
+        };
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare("SELECT id FROM providers WHERE app_type = ?1")
@@ -734,7 +884,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         while let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
             let id: String = row.get(0).map_err(|e| AppError::Database(e.to_string()))?;
-            if !is_official_seed_id(&id) {
+            if !is_official_seed_id(&id) && !is_official_account_card_id(&id) {
                 return Ok(true);
             }
         }
@@ -742,7 +892,7 @@ impl Database {
     }
 
     /// 计算指定 app 下一个可用的 sort_index（追加到末尾）。
-    fn next_sort_index_for_app(&self, app_type: &AppType) -> Result<usize, AppError> {
+    pub(crate) fn next_sort_index_for_app(&self, app_type: &AppType) -> Result<usize, AppError> {
         let conn = lock_conn!(self.conn);
         let max: Option<i64> = conn
             .query_row(
@@ -780,7 +930,7 @@ impl Database {
             let app_type = &seed.app_type;
 
             // 若该 id 已存在（极端情况：用户曾手动用过同 id），跳过
-            if self.get_provider_by_id(seed.id, app_type)?.is_some() {
+            if self.provider_exists(seed.id, app_type)? {
                 continue;
             }
 
@@ -838,7 +988,7 @@ impl Database {
                 ))
             })?;
 
-        if self.get_provider_by_id(seed_id, &app_type)?.is_some() {
+        if self.provider_exists(seed_id, &app_type)? {
             return Ok(false);
         }
 

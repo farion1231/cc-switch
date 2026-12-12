@@ -1,6 +1,6 @@
 //! 供应商余额查询服务
 //!
-//! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI 的账户余额查询；
+//! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI、小米 MiMo、88API 的账户余额查询；
 //! 智谱 GLM 的余额只作为套餐查询的回落（见 `query_zhipu_balance`），不参与自动检测。
 //! 返回 UsageResult 格式，与现有用量系统无缝对接。
 //!
@@ -11,6 +11,7 @@
 //!   立即透出错误文案。判定按 reqwest 错误种类在折叠点完成，不依赖错误文案匹配。
 
 use super::usage_http::{parse_f64, send_for_json, JsonReply};
+use crate::codex_config::codex_url_host_matches_any;
 use crate::provider::{UsageData, UsageResult};
 use std::time::Duration;
 
@@ -23,25 +24,65 @@ enum BalanceProvider {
     SiliconFlowEn,
     OpenRouter,
     NovitaAI,
+    /// 小米 MiMo 按量付费（`api.xiaomimimo.com`，`sk-` Key）。Token Plan 是另一套
+    /// 地址和 `tp-` Key，走套餐额度查询。
+    Mimo,
+    /// 88API（New API 部署）。保存请求地址的 origin：88api.ai 和大陆直连域名
+    /// 88api.net（及其子域名）都提供同一个余额接口，Codex 等应用的地址还带 `/v1`；
+    /// 查询沿用用户填的域名，用 .net 的大陆用户就查 .net。
+    Api88(String),
 }
 
 fn detect_provider(base_url: &str) -> Option<BalanceProvider> {
-    let url = base_url.to_lowercase();
-    if url.contains("api.deepseek.com") {
+    let host_is = |hosts: &[&str]| codex_url_host_matches_any(base_url, hosts);
+    if host_is(&["api.deepseek.com"]) {
         Some(BalanceProvider::DeepSeek)
-    } else if url.contains("api.stepfun.ai") || url.contains("api.stepfun.com") {
+    } else if host_is(&["api.stepfun.ai", "api.stepfun.com"]) {
         Some(BalanceProvider::StepFun)
-    } else if url.contains("api.siliconflow.cn") {
+    } else if host_is(&["api.siliconflow.cn"]) {
         Some(BalanceProvider::SiliconFlow)
-    } else if url.contains("api.siliconflow.com") {
+    } else if host_is(&["api.siliconflow.com"]) {
         Some(BalanceProvider::SiliconFlowEn)
-    } else if url.contains("openrouter.ai") {
+    } else if host_is(&["openrouter.ai"]) {
         Some(BalanceProvider::OpenRouter)
-    } else if url.contains("api.novita.ai") {
+    } else if host_is(&["api.novita.ai"]) {
         Some(BalanceProvider::NovitaAI)
+    } else if host_is(&["api.xiaomimimo.com"]) {
+        Some(BalanceProvider::Mimo)
     } else {
-        None
+        api88_origin(base_url).map(BalanceProvider::Api88)
     }
+}
+
+/// 只认 HTTPS 下的 88api.ai、88api.net 及其子域名（按 host 标签边界匹配），不认
+/// 88api.ai.example.com 这类伪造后缀或出现在路径里的域名，避免把 Key 发给别的站。
+fn api88_origin(base_url: &str) -> Option<String> {
+    let url = url::Url::parse(base_url.trim()).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if !codex_url_host_matches_any(&host, &["88api.ai", "88api.net"]) {
+        return None;
+    }
+    Some(match url.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    })
+}
+
+/// 按地址认出的余额供应商 id，取值与前端 `BALANCE_PROVIDERS` 的 `id` 一致（两站点的硅基流动同为 `siliconflow`）。
+#[cfg(test)]
+pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
+    Some(match detect_provider(base_url)? {
+        BalanceProvider::DeepSeek => "deepseek",
+        BalanceProvider::StepFun => "stepfun",
+        BalanceProvider::SiliconFlow | BalanceProvider::SiliconFlowEn => "siliconflow",
+        BalanceProvider::OpenRouter => "openrouter",
+        BalanceProvider::NovitaAI => "novita",
+        BalanceProvider::Mimo => "mimo",
+        BalanceProvider::Api88(_) => "88api",
+    })
 }
 
 fn make_error(msg: String) -> UsageResult {
@@ -62,6 +103,7 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
             used: None,
             unit: None,
             is_valid: Some(false),
+            pace_window: Default::default(),
             invalid_message: Some(format!("Authentication failed (HTTP {status})")),
             extra: None,
         }]),
@@ -110,6 +152,7 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
                 used: None,
                 unit: Some(currency.to_string()),
                 is_valid: Some(true),
+                pace_window: Default::default(),
                 invalid_message: None,
                 extra: None,
             });
@@ -158,6 +201,7 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
             used: None,
             unit: Some("CNY".to_string()),
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -213,6 +257,7 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, St
             used: None,
             unit: Some(unit.to_string()),
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -267,6 +312,7 @@ fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
             // account can have no credits and still use free models; let the
             // UI show the balance without marking the key as expired.
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -316,9 +362,99 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
             // 余额为 0 或负数不代表 key 失效：交给 UI 按余额红字显示，
             // 而不是标成套餐已过期（同 OpenRouter，#8175）
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
+        error: None,
+    }
+}
+
+// ── 88API ───────────────────────────────────────────────────
+// GET {origin}/api/usage/token/，用推理用的 API Key（Bearer）认证。
+// Response: { code: true, message, data: { unlimited_quota, total_available, total_used,
+//   total_granted, user_quota?: { total_available, total_used } } }
+// - user_quota 是 Key 所属账户的钱包，只有在 88API 控制台给这个 Key 打开
+//   「允许查询用户额度」后才返回（88API 的「填入 CC Switch」默认会打开）
+// - 其余字段是 Key 自己的额度，只有设了上限（unlimited_quota=false）才有意义
+// 额度单位：500000 = ¥1，站点按人民币结算。
+
+const API88_QUOTA_PER_CNY: f64 = 500000.0;
+
+async fn query_88api(origin: &str, api_key: &str) -> Result<UsageResult, String> {
+    let client = crate::proxy::http_client::get();
+
+    let request = client
+        .get(format!("{origin}/api/usage/token/"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        JsonReply::Denied(status) => return Ok(make_auth_error(status)),
+        JsonReply::Failed(message) => return Ok(make_error(message)),
+    };
+
+    Ok(parse_88api_balance(&body))
+}
+
+fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
+    let ok = body.get("code").and_then(|v| v.as_bool()) == Some(true);
+    let Some(data) = body.get("data").filter(|d| ok && d.is_object()) else {
+        let message = body
+            .get("message")
+            .and_then(|v| v.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or("Invalid 88API balance response");
+        return make_error(message.to_string());
+    };
+    let amount = |obj: &serde_json::Value, field: &str| {
+        parse_f64_field(obj, field)
+            .map(|v| v / API88_QUOTA_PER_CNY)
+            .filter(|v| v.is_finite())
+    };
+
+    let mut rows = Vec::new();
+    if let Some(wallet) = data.get("user_quota").filter(|v| v.is_object()) {
+        let Some(remaining) = amount(wallet, "total_available") else {
+            return make_error("Missing or invalid 88API wallet balance".to_string());
+        };
+        rows.push(UsageData {
+            plan_name: Some("88API".to_string()),
+            pace_window: Default::default(),
+            remaining: Some(remaining),
+            total: None,
+            used: None,
+            unit: Some("CNY".to_string()),
+            // 余额用完不代表 Key 失效（同 OpenRouter，#8175）
+            is_valid: Some(true),
+            invalid_message: None,
+            extra: None,
+        });
+    }
+    if data.get("unlimited_quota").and_then(|v| v.as_bool()) == Some(false) {
+        rows.push(UsageData {
+            plan_name: Some("88API Key".to_string()),
+            pace_window: Default::default(),
+            remaining: amount(data, "total_available"),
+            total: amount(data, "total_granted"),
+            used: amount(data, "total_used"),
+            unit: Some("CNY".to_string()),
+            is_valid: Some(true),
+            invalid_message: None,
+            extra: None,
+        });
+    }
+    if rows.is_empty() {
+        // 不限额的 Key 又没开「允许查询用户额度」：没有可显示的数字，说明原因
+        return make_error(
+            "Turn on \"Allow querying user quota\" for this key in the 88API console to show the wallet balance"
+                .to_string(),
+        );
+    }
+    UsageResult {
+        success: true,
+        data: Some(rows),
         error: None,
     }
 }
@@ -338,7 +474,7 @@ pub(crate) async fn query_zhipu_balance(
     base_url: &str,
     api_key: &str,
 ) -> Result<UsageResult, String> {
-    let is_cn = base_url.to_lowercase().contains("bigmodel.cn");
+    let is_cn = codex_url_host_matches_any(base_url, &["bigmodel.cn"]);
     let host = if is_cn {
         "https://open.bigmodel.cn"
     } else {
@@ -390,9 +526,71 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
             unit: Some(if is_cn { "CNY" } else { "USD" }.to_string()),
             // 余额为 0 不代表 Key 失效，交给 UI 按余额红字显示（同 OpenRouter，#8175）
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
+        error: None,
+    }
+}
+
+// ── 小米 MiMo ───────────────────────────────────────────────
+// GET https://api.xiaomimimo.com/v1/platform/balance（mimo.mi.com/docs/zh-CN/api/asset/balance-get）
+// Response: { object, is_available, balance_infos: [{ currency, cash_balance, gift_balance,
+//   frozen_balance, credit_limit, credit_available, total_available }] }，金额都是两位小数的字符串
+
+async fn query_mimo(api_key: &str) -> Result<UsageResult, String> {
+    let client = crate::proxy::http_client::get();
+
+    let request = client
+        .get("https://api.xiaomimimo.com/v1/platform/balance")
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        JsonReply::Denied(status) => return Ok(make_auth_error(status)),
+        JsonReply::Failed(message) => return Ok(make_error(message)),
+    };
+
+    Ok(parse_mimo_balance(&body))
+}
+
+// 可用余额按文档里 `is_available` 的口径算：`total_available`（现金 + 赠金 + 可用授信，
+// 已加回冻结部分）减去 `frozen_balance`。和 DeepSeek 一样不拿 `is_available` 判 Key 失效。
+fn parse_mimo_balance(body: &serde_json::Value) -> UsageResult {
+    let data: Vec<UsageData> = body
+        .get("balance_infos")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|info| {
+            let total = parse_f64_field(info, "total_available")?;
+            let frozen = parse_f64_field(info, "frozen_balance").unwrap_or(0.0);
+            let currency = info
+                .get("currency")
+                .and_then(|v| v.as_str())
+                .unwrap_or("CNY");
+            Some(UsageData {
+                plan_name: Some("Xiaomi MiMo".to_string()),
+                remaining: Some(total - frozen),
+                total: None,
+                used: None,
+                unit: Some(currency.to_string()),
+                is_valid: Some(true),
+                pace_window: Default::default(),
+                invalid_message: None,
+                extra: None,
+            })
+        })
+        .collect();
+
+    if data.is_empty() {
+        return make_error("Unexpected balance response shape".to_string());
+    }
+    UsageResult {
+        success: true,
+        data: Some(data),
         error: None,
     }
 }
@@ -435,6 +633,8 @@ pub async fn get_balance(base_url: &str, api_key: &str) -> Result<UsageResult, S
         BalanceProvider::SiliconFlowEn => query_siliconflow(api_key, false).await,
         BalanceProvider::OpenRouter => query_openrouter(api_key).await,
         BalanceProvider::NovitaAI => query_novita(api_key).await,
+        BalanceProvider::Mimo => query_mimo(api_key).await,
+        BalanceProvider::Api88(origin) => query_88api(&origin, api_key).await,
     }
 }
 
@@ -634,5 +834,199 @@ mod tests {
         .error
         .unwrap();
         assert!(msg.contains("令牌已过期"), "{msg}");
+    }
+
+    /// 官方文档示例原文（mimo.mi.com/docs/zh-CN/api/asset/balance-get，2026-11-03）。
+    #[test]
+    fn mimo_balance_shows_total_available_minus_frozen() {
+        let result = parse_mimo_balance(&json!({
+            "object": "balance",
+            "is_available": true,
+            "balance_infos": [{
+                "currency": "CNY",
+                "cash_balance": "100.50",
+                "gift_balance": "20.00",
+                "frozen_balance": "0.00",
+                "credit_limit": "500.00",
+                "credit_available": "380.00",
+                "total_available": "500.50"
+            }]
+        }));
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.remaining, Some(500.5));
+        assert_eq!(balance.unit.as_deref(), Some("CNY"));
+        assert_eq!(balance.is_valid, Some(true));
+
+        let result = parse_mimo_balance(&json!({
+            "is_available": false,
+            "balance_infos": [{ "currency": "CNY", "frozen_balance": "12.00", "total_available": "12.00" }]
+        }));
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.remaining, Some(0.0));
+        // 用完不算 Key 失效
+        assert_eq!(balance.is_valid, Some(true));
+
+        for body in [
+            json!({}),
+            json!({ "balance_infos": [] }),
+            json!({ "balance_infos": [{}] }),
+        ] {
+            let result = parse_mimo_balance(&body);
+            assert!(!result.success, "{body}");
+            assert!(result.error.is_some());
+        }
+    }
+
+    /// 余额接口只认供应商自己的域名（含子域、端口、大小写、末尾的点）；中转站地址里
+    /// 带着这些域名不算，否则会拿中转站的 Key 去查供应商余额。
+    #[test]
+    fn balance_provider_is_detected_by_host_not_substring() {
+        for url in [
+            "https://api.deepseek.com/anthropic",
+            "HTTPS://API.DEEPSEEK.COM",
+            "https://eu.api.deepseek.com:8443/v1",
+            "https://api.deepseek.com./v1",
+            "api.deepseek.com/v1",
+        ] {
+            assert!(
+                matches!(detect_provider(url), Some(BalanceProvider::DeepSeek)),
+                "{url}"
+            );
+        }
+        assert!(matches!(
+            detect_provider("https://openrouter.ai/api/v1"),
+            Some(BalanceProvider::OpenRouter)
+        ));
+        assert!(matches!(
+            detect_provider("https://api.xiaomimimo.com/anthropic"),
+            Some(BalanceProvider::Mimo)
+        ));
+        // Token Plan 地址是另一套 Key，不能拿去查按量余额
+        assert!(detect_provider("https://token-plan-cn.xiaomimimo.com/anthropic").is_none());
+        for url in [
+            "https://relay.example.com/api.deepseek.com/v1",
+            "https://relay.example.com/v1?upstream=https://api.deepseek.com",
+            "https://api.deepseek.com.relay.example.com/v1",
+            "https://xapi.deepseek.com/v1",
+            "https://relay.example.com/openrouter.ai/api/v1",
+            "https://openrouter.ai.cn/api",
+        ] {
+            assert!(detect_provider(url).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn api88_detection_uses_the_https_origin_of_88api_hosts_only() {
+        for (base_url, origin) in [
+            ("https://api.88api.ai", "https://api.88api.ai"),
+            ("https://api.88api.ai/v1", "https://api.88api.ai"),
+            ("https://88api.ai/v1/", "https://88api.ai"),
+            ("HTTPS://API.88API.AI", "https://api.88api.ai"),
+            ("https://api.88api.net", "https://api.88api.net"),
+            ("https://api.88api.net/v1", "https://api.88api.net"),
+            ("https://88api.net./v1", "https://88api.net"),
+            ("https://api.88api.net:443/v1", "https://api.88api.net"),
+        ] {
+            assert_eq!(
+                api88_origin(base_url).as_deref(),
+                Some(origin),
+                "{base_url}"
+            );
+        }
+        for base_url in [
+            "http://api.88api.ai",
+            "https://88api.ai.example.com",
+            "https://example.com/88api.ai",
+            "https://not88api.ai",
+            "http://api.88api.net/v1",
+            "https://88api.net.example.com/v1",
+            "https://example.com/88api.net/v1",
+            "api.88api.net/v1",
+            "",
+        ] {
+            assert!(api88_origin(base_url).is_none(), "{base_url}");
+        }
+        assert!(matches!(
+            detect_provider("https://api.88api.ai/v1"),
+            Some(BalanceProvider::Api88(_))
+        ));
+        assert!(matches!(
+            detect_provider("https://api.88api.net/v1"),
+            Some(BalanceProvider::Api88(origin)) if origin == "https://api.88api.net"
+        ));
+    }
+
+    /// 2026-10-23 线上实测原文（Key 开了「允许查询用户额度」，不限额）。
+    const API88_WALLET_BODY: &str = r#"{"code":true,"data":{"expires_at":0,"model_limits":{},"model_limits_enabled":false,"name":"test","object":"token_usage","total_available":-14386383,"total_granted":0,"total_used":14386383,"unlimited_quota":true,"user_quota":{"total_available":392024117933,"total_used":2702615323}},"message":"ok"}"#;
+
+    #[test]
+    fn api88_unlimited_key_shows_the_account_wallet_in_cny() {
+        let body: serde_json::Value = serde_json::from_str(API88_WALLET_BODY).unwrap();
+        let result = parse_88api_balance(&body);
+        assert!(result.success);
+        let data = result.data.unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].plan_name.as_deref(), Some("88API"));
+        assert_eq!(data[0].remaining, Some(784048.235866));
+        assert_eq!(data[0].unit.as_deref(), Some("CNY"));
+        assert_eq!(data[0].is_valid, Some(true));
+    }
+
+    #[test]
+    fn api88_limited_key_adds_its_own_quota_after_the_wallet() {
+        let result = parse_88api_balance(&json!({
+            "code": true,
+            "data": {
+                "unlimited_quota": false,
+                "total_available": 2500000,
+                "total_used": "2500000",
+                "total_granted": 5000000,
+                "user_quota": { "total_available": 500000, "total_used": 0 }
+            }
+        }));
+        let data = result.data.unwrap();
+        assert_eq!(data.len(), 2);
+        assert_eq!(data[0].remaining, Some(1.0));
+        assert_eq!(data[1].plan_name.as_deref(), Some("88API Key"));
+        assert_eq!(data[1].remaining, Some(5.0));
+        assert_eq!(data[1].used, Some(5.0));
+        assert_eq!(data[1].total, Some(10.0));
+
+        // 没开「允许查询用户额度」时只剩 Key 自己的额度
+        let result = parse_88api_balance(&json!({
+            "code": true,
+            "data": { "unlimited_quota": false, "total_available": 500000, "total_used": 0, "total_granted": 500000 }
+        }));
+        let data = result.data.unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].plan_name.as_deref(), Some("88API Key"));
+        assert_eq!(data[0].remaining, Some(1.0));
+    }
+
+    #[test]
+    fn api88_reports_why_no_balance_can_be_shown() {
+        let result = parse_88api_balance(&json!({
+            "code": true,
+            "data": { "unlimited_quota": true, "total_available": -100 }
+        }));
+        assert!(!result.success);
+        assert!(result.data.is_none());
+        assert!(result.error.unwrap().contains("Allow querying user quota"));
+
+        for body in [
+            json!({ "success": false, "message": "无效的令牌" }),
+            json!({ "code": true, "data": null }),
+            json!({ "code": true, "data": { "user_quota": { "total_available": "inf" } } }),
+            json!({}),
+        ] {
+            let result = parse_88api_balance(&body);
+            assert!(!result.success, "unexpected success for {body}");
+            assert!(result.error.is_some());
+        }
+        let msg = parse_88api_balance(&json!({ "success": false, "message": "无效的令牌" }))
+            .error
+            .unwrap();
+        assert_eq!(msg, "无效的令牌");
     }
 }

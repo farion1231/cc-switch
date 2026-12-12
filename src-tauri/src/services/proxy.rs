@@ -6,11 +6,13 @@ use crate::app_config::AppType;
 use crate::config::{get_claude_settings_path, read_json_file};
 use crate::database::Database;
 use crate::provider::Provider;
+use crate::proxy::failover_switch::HeadlessAppStateHandle;
 use crate::proxy::server::ProxyServer;
 use crate::proxy::switch_lock::SwitchLockManager;
 use crate::proxy::types::*;
+use crate::store::{AppState, WeakAppState};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use tauri::Emitter;
 use tokio::sync::RwLock;
 
@@ -22,7 +24,30 @@ pub struct ProxyService {
     server: Arc<RwLock<Option<ProxyServer>>>,
     /// AppHandle，用于传递给 ProxyServer 以支持故障转移时的 UI 更新
     app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
+    /// AppState 弱引用：让故障转移路由写回在无桌面 AppHandle 时也能执行，且不形成强引用环
+    app_state: Arc<OnceLock<WeakAppState>>,
     switch_locks: SwitchLockManager,
+}
+
+#[derive(Clone)]
+pub(crate) struct WeakProxyService {
+    db: Weak<Database>,
+    server: Weak<RwLock<Option<ProxyServer>>>,
+    app_handle: Weak<RwLock<Option<tauri::AppHandle>>>,
+    app_state: Weak<OnceLock<WeakAppState>>,
+    switch_locks: SwitchLockManager,
+}
+
+impl WeakProxyService {
+    pub(crate) fn upgrade(&self) -> Option<ProxyService> {
+        Some(ProxyService {
+            db: self.db.upgrade()?,
+            server: self.server.upgrade()?,
+            app_handle: self.app_handle.upgrade()?,
+            app_state: self.app_state.upgrade()?,
+            switch_locks: self.switch_locks.clone(),
+        })
+    }
 }
 
 /// 客户端连接代理用的地址。`host` 是设置里的客户端地址，没设时是监听地址，后者可能是
@@ -46,8 +71,25 @@ impl ProxyService {
             db,
             server: Arc::new(RwLock::new(None)),
             app_handle: Arc::new(RwLock::new(None)),
+            app_state: Arc::new(OnceLock::new()),
             switch_locks: SwitchLockManager::new(),
         }
+    }
+
+    pub(crate) fn bind_app_state(&self, state: &AppState) {
+        let _ = self.app_state.set(WeakAppState::from_state(state));
+    }
+
+    fn headless_app_state_handle(&self) -> Option<HeadlessAppStateHandle> {
+        let weak_state = self.app_state.get()?.clone();
+        let weak_proxy = WeakProxyService {
+            db: Arc::downgrade(&self.db),
+            server: Arc::downgrade(&self.server),
+            app_handle: Arc::downgrade(&self.app_handle),
+            app_state: Arc::downgrade(&self.app_state),
+            switch_locks: self.switch_locks.clone(),
+        };
+        Some(HeadlessAppStateHandle::new(weak_state, weak_proxy))
     }
 
     /// 设置 AppHandle（在应用初始化时调用）
@@ -121,7 +163,12 @@ impl ProxyService {
 
         // 4. 创建并启动服务器
         let app_handle = self.app_handle.read().await.clone();
-        let server = ProxyServer::new(config.clone(), self.db.clone(), app_handle);
+        let server = ProxyServer::new_with_failover_state(
+            config.clone(),
+            self.db.clone(),
+            app_handle,
+            self.headless_app_state_handle(),
+        );
         let info = server
             .start()
             .await
@@ -166,13 +213,14 @@ impl ProxyService {
     /// 各应用是否处于代理模式（读设备本地的模式状态，不读会随云同步的
     /// `proxy_config.enabled`）。
     pub async fn get_takeover_status(&self) -> Result<ProxyTakeoverStatus, String> {
-        let [claude, codex, gemini, grokbuild, claude_desktop] =
+        let [claude, codex, gemini, grokbuild, claude_desktop, agy] =
             crate::mode::current::proxy_flags([
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
                 AppType::GrokBuild,
                 AppType::ClaudeDesktop,
+                AppType::Agy,
             ]);
         Ok(ProxyTakeoverStatus {
             claude,
@@ -180,6 +228,7 @@ impl ProxyService {
             gemini,
             grokbuild,
             claude_desktop,
+            agy,
         })
     }
 
@@ -283,6 +332,10 @@ impl ProxyService {
                 Ok(config) => Self::is_grok_live_taken_over(&config),
                 Err(_) => false,
             },
+            AppType::Agy => Self::read_agy_live().is_some_and(|config| {
+                config.pointer("/gateway/apiKey").and_then(Value::as_str)
+                    == Some(PROXY_TOKEN_PLACEHOLDER)
+            }),
             _ => false,
         }
     }
@@ -295,6 +348,8 @@ impl ProxyService {
             AppType::Codex => Self::is_codex_live_taken_over(config),
             AppType::Gemini => Self::is_gemini_live_taken_over(config),
             AppType::GrokBuild => Self::is_grok_live_taken_over(config),
+            // agy 的行和 Gemini CLI 同形（`env.GEMINI_API_KEY`）
+            AppType::Agy => Self::is_gemini_live_taken_over(config),
             _ => false,
         }
     }
@@ -413,6 +468,12 @@ impl ProxyService {
         Ok(env_to_json(&env_map))
     }
 
+    /// `~/.gemini/config/config.json`；没有或读不出来都当作没有。
+    fn read_agy_live() -> Option<Value> {
+        let text = std::fs::read_to_string(crate::agy_config::gateway_config_path()).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
     fn read_grok_live(&self) -> Result<Value, String> {
         crate::grok_config::read_grok_live_settings()
             .map_err(|e| format!("读取 Grok Build 配置失败: {e}"))
@@ -509,7 +570,12 @@ impl ProxyService {
     /// 按 `config` 起一个新服务，动态端口回写进库。
     async fn start_with(&self, config: &ProxyConfig) -> Result<ProxyServer, String> {
         let app_handle = self.app_handle.read().await.clone();
-        let server = ProxyServer::new(config.clone(), self.db.clone(), app_handle);
+        let server = ProxyServer::new_with_failover_state(
+            config.clone(),
+            self.db.clone(),
+            app_handle,
+            self.headless_app_state_handle(),
+        );
         let info = server.start().await.map_err(|e| e.to_string())?;
         if let Err(e) = self
             .persist_ephemeral_listen_port_if_needed(config, info.port)
@@ -548,7 +614,7 @@ impl ProxyService {
     /// 热更新指定应用的熔断器配置
     pub async fn update_circuit_breaker_config_for_app(
         &self,
-        app_type: &crate::app_config::AppType,
+        app_type: &AppType,
         config: crate::proxy::CircuitBreakerConfig,
     ) -> Result<(), String> {
         if let Some(server) = self.server.read().await.as_ref() {
@@ -560,6 +626,46 @@ impl ProxyService {
             log::debug!("{app_type} 熔断器配置将在下次代理启动时生效");
         }
         Ok(())
+    }
+
+    /// 移出故障转移队列：DB 清掉它的健康状态，运行中的路由也丢掉它的熔断器，
+    /// 再加回队列时路由和卡片显示的一样是健康的。
+    pub async fn remove_from_failover_queue(
+        &self,
+        app_type: &AppType,
+        provider_id: &str,
+    ) -> Result<(), crate::error::AppError> {
+        self.db.remove_from_failover_queue(app_type, provider_id)?;
+        self.forget_circuit_breakers(app_type, Some(provider_id))
+            .await;
+        Ok(())
+    }
+
+    /// 清掉一个应用的健康状态，DB 和运行中路由的熔断器一起清。
+    pub async fn clear_provider_health_for_app(
+        &self,
+        app_type: &AppType,
+    ) -> Result<(), crate::error::AppError> {
+        self.db.clear_provider_health_for_app(app_type).await?;
+        self.forget_circuit_breakers(app_type, None).await;
+        Ok(())
+    }
+
+    async fn forget_circuit_breakers(&self, app_type: &AppType, provider_id: Option<&str>) {
+        if let Some(server) = self.server.read().await.as_ref() {
+            server.forget_circuit_breakers(app_type, provider_id).await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn provider_router(
+        &self,
+    ) -> Option<Arc<crate::proxy::provider_router::ProviderRouter>> {
+        self.server
+            .read()
+            .await
+            .as_ref()
+            .map(|server| server.provider_router())
     }
 }
 
@@ -594,6 +700,74 @@ mod tests {
             let actual = db.get_proxy_config_for_app(&app).await.unwrap();
             assert_eq!(serde_json::to_value(actual).unwrap(), *expected, "{app}");
         }
+    }
+
+    async fn routed(
+        router: &crate::proxy::provider_router::ProviderRouter,
+        app: &AppType,
+    ) -> Vec<String> {
+        match router.select_providers(app).await {
+            Ok(providers) => providers.into_iter().map(|p| p.id).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    async fn trip(
+        router: &crate::proxy::provider_router::ProviderRouter,
+        app: &AppType,
+        id: &str,
+        threshold: u32,
+    ) {
+        for _ in 0..threshold {
+            router
+                .record_result(id, app, false, false, None)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// 卡片读 DB 里的健康状态；DB 被清掉后，运行中的路由也必须当这家是健康的。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn clearing_health_makes_a_tripped_provider_routable_again() {
+        let _home = crate::test_support::TempUserHome::new();
+        crate::settings::reload_settings().expect("reload settings");
+        let db = Arc::new(Database::memory().unwrap());
+        let app = AppType::Claude;
+        for id in ["a", "b"] {
+            db.save_provider(
+                &app,
+                &Provider::with_id(id.into(), id.into(), json!({}), None),
+            )
+            .unwrap();
+            db.add_to_failover_queue(&app, id).unwrap();
+        }
+        let mut config = db.get_proxy_config_for_app(&app).await.unwrap();
+        config.auto_failover_enabled = true;
+        let threshold = config.circuit_failure_threshold;
+        db.update_proxy_config_for_app(config).await.unwrap();
+        let mut global = db.get_global_proxy_config().await.unwrap();
+        global.listen_port = 0;
+        db.update_global_proxy_config(global).await.unwrap();
+
+        let service = ProxyService::new(db.clone());
+        service.start().await.expect("start proxy");
+        let router = service.provider_router().await.expect("running router");
+        // 移出队列再加回来：卡片是健康的，路由也要能选到它。
+        trip(&router, &app, "b", threshold).await;
+        assert_eq!(routed(&router, &app).await, vec!["a"]);
+        service.remove_from_failover_queue(&app, "b").await.unwrap();
+        db.add_to_failover_queue(&app, "b").unwrap();
+        assert_eq!(routed(&router, &app).await, vec!["a", "b"]);
+
+        // 退出路由时整个应用的健康状态清零，熔断器也一起清。
+        trip(&router, &app, "a", threshold).await;
+        trip(&router, &app, "b", threshold).await;
+        assert!(routed(&router, &app).await.is_empty());
+        service.clear_provider_health_for_app(&app).await.unwrap();
+        assert_eq!(routed(&router, &app).await, vec!["a", "b"]);
+
+        service.stop().await.expect("stop proxy");
     }
 
     #[tokio::test]

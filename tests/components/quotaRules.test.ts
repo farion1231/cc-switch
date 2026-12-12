@@ -266,8 +266,8 @@ describe("saved limit resets", () => {
     expect(
       breakdown?.items.map(({ hint, value, tone }) => [hint, value, tone]),
     ).toEqual([
-      ["2d0h后", "2 次", "warning"],
-      ["20d0h后", "1 次", "normal"],
+      ["2d00h后", "2 次", "warning"],
+      ["20d00h后", "1 次", "normal"],
       [undefined, "1 次", "normal"],
     ]);
     expect(breakdown?.items[2].label).toBe("不会过期");

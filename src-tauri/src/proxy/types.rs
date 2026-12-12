@@ -82,6 +82,8 @@ pub struct ProxyTakeoverStatus {
     pub grokbuild: bool,
     #[serde(rename = "claude-desktop", default)]
     pub claude_desktop: bool,
+    #[serde(default)]
+    pub agy: bool,
 }
 
 /// Provider健康状态
