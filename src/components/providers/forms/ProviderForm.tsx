@@ -896,11 +896,13 @@ function ProviderFormFull({
     codexMultiAgentV2Total,
     codexCatalogModels,
     codexAutoReviewModel,
+    codexUseRemoteCatalogUrl,
     codexAuthError,
     setCodexAuth,
     setCodexConfig,
     setCodexCatalogModels,
     setCodexAutoReviewModel,
+    setCodexUseRemoteCatalogUrl,
     handleCodexApiKeyChange,
     handleCodexBaseUrlChange,
     handleCodexModelChange,
@@ -2022,16 +2024,26 @@ function ProviderFormFull({
         const authJson = shouldStripCodexOfficialAuth
           ? {}
           : JSON.parse(codexAuth);
+        if (
+          category !== "official" &&
+          codexUseRemoteCatalogUrl &&
+          codexApiKey.trim()
+        ) {
+          authJson.auth_mode = "apikey";
+          authJson.OPENAI_API_KEY = codexApiKey.trim();
+        }
         const codexConfigForSave = codexConfig ?? "";
         let normalizedCodexConfig =
           category !== "official" && codexConfigForSave.trim()
             ? setCodexWireApi(codexConfigForSave, "responses")
             : codexConfigForSave;
+        const useRemoteCatalog =
+          category !== "official" && codexUseRemoteCatalogUrl;
         // 模型映射与「路由接管」解耦：对所有非官方供应商，填了就持久化
         //（Chat 生成兼容路由、原生 Responses 生成 model-catalogs.json），
         // 留空归一化为 [] 即不写。后端只看 modelCatalog.models 是否非空。
         const normalizedCatalogModels =
-          category !== "official"
+          category !== "official" && !useRemoteCatalog
             ? normalizeCodexCatalogModelsForSave(codexCatalogModels)
             : [];
         // The default-model field writes the top-level `model` into the TOML
@@ -2054,11 +2066,14 @@ function ProviderFormFull({
           auth: unknown;
           config: string;
           modelCatalog?: {
-            models: CodexCatalogModel[];
+            models?: CodexCatalogModel[];
             autoReviewModel?: string;
+            useRemoteCatalogUrl?: boolean;
           };
         };
-        if (normalizedCatalogModels.length > 0) {
+        if (useRemoteCatalog) {
+          configObj.modelCatalog = { useRemoteCatalogUrl: true };
+        } else if (normalizedCatalogModels.length > 0) {
           configObj.modelCatalog = { models: normalizedCatalogModels };
           // 自动审批模型只能是列表里的（列表里删掉了就不再存，后端也只认列表里的）
           const autoReviewModel = codexAutoReviewModel.trim();
@@ -3261,6 +3276,8 @@ function ProviderFormFull({
                 onCodexChatReasoningChange={setCodexChatReasoning}
                 promptCacheRouting={promptCacheRouting}
                 onPromptCacheRoutingChange={setPromptCacheRouting}
+                useRemoteCatalogUrl={codexUseRemoteCatalogUrl}
+                onUseRemoteCatalogUrlChange={setCodexUseRemoteCatalogUrl}
                 catalogModels={codexCatalogModels}
                 onCatalogModelsChange={setCodexCatalogModels}
                 autoReviewModel={codexAutoReviewModel}

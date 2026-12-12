@@ -15,6 +15,9 @@ use std::path::Path;
 use serde_json::Value;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value as TomlValue};
 
+use crate::codex_config::{
+    codex_remote_model_catalog_url_for_base, codex_uses_remote_model_catalog,
+};
 use crate::error::AppError;
 use crate::live::floor;
 use crate::live::patch::toml::{same_value, shape_error, TomlDocPatch};
@@ -436,6 +439,15 @@ fn custom_route(
     };
     if matches!(auth, RouteAuth::Headers | RouteAuth::None) {
         table.remove("requires_openai_auth");
+    }
+    if codex_uses_remote_model_catalog(input.settings) {
+        table.remove("model_catalog_json");
+        if let Some(base) = non_empty_str(table.get("base_url")) {
+            let catalog_url = codex_remote_model_catalog_url_for_base(&base)?;
+            table.insert("model_catalog_url", toml_edit::value(catalog_url));
+        }
+    } else {
+        table.remove("model_catalog_url");
     }
     Ok(Route::Custom { id, table, auth })
 }

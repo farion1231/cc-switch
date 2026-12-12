@@ -136,9 +136,11 @@ function readCodexInitialState(
   const rawCatalogModels = Array.isArray(modelCatalog?.models)
     ? modelCatalog.models
     : [];
+  const useRemoteCatalogUrl = modelCatalog?.useRemoteCatalogUrl === true;
   return {
     config: configStr as string,
     auth: JSON.stringify(auth, null, 2),
+    useRemoteCatalogUrl,
     catalogModels: migrateLegacyOfficialSpeedTiers(
       rawCatalogModels
         .map(mapCodexCatalogModelForForm)
@@ -178,6 +180,9 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
   const [codexAutoReviewModel, setCodexAutoReviewModel] = useState(
     initial?.autoReviewModel ?? "",
   );
+  const [codexUseRemoteCatalogUrl, setCodexUseRemoteCatalogUrl] = useState(
+    initial?.useRemoteCatalogUrl ?? false,
+  );
   const [codexAuthError, setCodexAuthError] = useState("");
 
   const isUpdatingCodexBaseUrlRef = useRef(false);
@@ -194,6 +199,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     setCodexAuthState(next.auth);
     setCodexCatalogModels(next.catalogModels);
     setCodexAutoReviewModel(next.autoReviewModel);
+    setCodexUseRemoteCatalogUrl(next.useRemoteCatalogUrl);
     if (next.baseUrl) {
       setCodexBaseUrl(next.baseUrl);
     }
@@ -410,6 +416,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
       setCodexConfig(config);
       setCodexCatalogModels(modelCatalogModels);
       setCodexAutoReviewModel("");
+      setCodexUseRemoteCatalogUrl(false);
 
       const baseUrl = extractCodexBaseUrl(config);
       setCodexBaseUrl(baseUrl || "");
@@ -431,11 +438,13 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     codexMultiAgentV2Total,
     codexCatalogModels,
     codexAutoReviewModel,
+    codexUseRemoteCatalogUrl,
     codexAuthError,
     setCodexAuth,
     setCodexConfig,
     setCodexCatalogModels,
     setCodexAutoReviewModel,
+    setCodexUseRemoteCatalogUrl,
     handleCodexApiKeyChange,
     handleCodexBaseUrlChange,
     handleCodexModelChange,

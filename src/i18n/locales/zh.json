@@ -2414,6 +2414,8 @@
     "modelListDefaultHelp": "这些模型会出现在 Codex 的 /model 里，第一行是默认模型。名字是官方 GPT 模型的行按官方条目生成，行里的显示名、窗口和思考等级不生效。",
     "addCatalogModel": "手动添加",
     "modelListTitle": "模型列表",
+    "useRemoteCatalogUrlLabel": "从上游地址拉取模型列表",
+    "useRemoteCatalogUrlHint": "开启后写入 model_catalog_url 与 experimental_bearer_token，并同步 auth.json（apikey）；不再生成本地的 cc-switch-model-catalog.json。修改后需要重启 Codex。",
     "stackModelDefaultHelp": "这些模型会出现在 Codex 的 /model 里，选中后请求直达这家。第一行是默认模型：这家被设为默认时，Codex 默认用它。",
     "defaultModelNotInList": "默认模型 {{model}} 不在列表里：Codex 默认仍请求它，但 /model 里没有这一项。",
     "addToModelList": "加入列表",

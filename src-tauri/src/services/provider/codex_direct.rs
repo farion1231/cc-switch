@@ -25,9 +25,10 @@ use crate::codex_config::{
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
     codex_disables_web_search, codex_live_auth_is_managed_chatgpt_login,
-    codex_managed_oauth_marker_bytes, extract_codex_auth_api_key, get_codex_auth_path,
-    get_codex_config_path, get_codex_managed_oauth_live_auth_marker_path,
-    get_codex_model_catalog_path, plan_codex_model_catalog, CodexAuthStoreMode,
+    codex_managed_oauth_marker_bytes, codex_uses_remote_model_catalog,
+    extract_codex_auth_api_key, get_codex_auth_path, get_codex_config_path,
+    get_codex_managed_oauth_live_auth_marker_path, get_codex_model_catalog_path,
+    plan_codex_model_catalog, CodexAuthStoreMode,
 };
 use crate::config::sorted_json_bytes;
 use crate::database::Database;
@@ -398,6 +399,10 @@ fn auth_target<'a>(goal: &'a AuthGoal, op_name: &str) -> AuthTarget<'a> {
         AuthGoal::ThirdParty => AuthTarget::ThirdParty {
             preserve: preserve_login(op_name),
         },
+        AuthGoal::ThirdPartyApiKey(key) => AuthTarget::ThirdPartyApiKey {
+            api_key: key,
+            preserve: preserve_login(op_name),
+        },
         AuthGoal::KeepNative => AuthTarget::ProxyThirdParty {
             restore_last: op_name == op::ENTER || op_name == op::ATTACH,
         },
@@ -559,6 +564,8 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
 #[derive(Debug, Clone)]
 enum AuthGoal {
     ThirdParty,
+    /// 第三方 + 远程模型目录：live 写 `auth_mode: apikey` 的 `auth.json`（合并盘上字段）。
+    ThirdPartyApiKey(String),
     /// 代理的第三方路由，或者没有直连供应商：不动原生登录，只清托管账号的登录。
     KeepNative,
     Official(Value),
@@ -636,6 +643,12 @@ pub(crate) fn plan(
             let auth = match &managed_login {
                 Some(login) => AuthGoal::Managed(login.clone()),
                 None if official => AuthGoal::Official(row_auth(provider)),
+                None if codex_uses_remote_model_catalog(&provider.settings_config) => {
+                    extract_codex_auth_api_key(&row_auth(provider)).map_or(
+                        AuthGoal::ThirdParty,
+                        AuthGoal::ThirdPartyApiKey,
+                    )
+                }
                 None => AuthGoal::ThirdParty,
             };
             match &projection.route {
@@ -747,6 +760,14 @@ pub(crate) fn plan(
                             proxy_table.insert(key, value.clone());
                         }
                     }
+                }
+                if codex_uses_remote_model_catalog(&route.settings_config) {
+                    if let Ok(catalog_url) =
+                        crate::codex_config::codex_remote_model_catalog_url_for_base(base_url)
+                    {
+                        proxy_table.insert("model_catalog_url", toml_edit::value(catalog_url));
+                    }
+                    proxy_table.remove("model_catalog_json");
                 }
                 (
                     RouteWrite::Custom(proxy_table),
@@ -1356,7 +1377,10 @@ pub(crate) fn run_with_edits(
         CodexAuthStoreMode::File => auth_plan.login_on_disk,
         CodexAuthStoreMode::Ephemeral => false,
         CodexAuthStoreMode::Keyring | CodexAuthStoreMode::Auto | CodexAuthStoreMode::Unknown => {
-            !matches!(planned.auth, AuthGoal::ThirdParty) || preserve
+            !matches!(
+                planned.auth,
+                AuthGoal::ThirdParty | AuthGoal::ThirdPartyApiKey(_)
+            ) || preserve
         }
     };
     let mut config = planned.config;

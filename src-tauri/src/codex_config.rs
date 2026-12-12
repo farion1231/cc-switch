@@ -3287,6 +3287,56 @@ pub(crate) fn codex_disables_web_search(
     }
 }
 
+/// 供应商是否改用上游 `model_catalog_url` 拉模型列表，而不是生成 `cc-switch-model-catalog.json`。
+pub(crate) fn codex_uses_remote_model_catalog(settings: &Value) -> bool {
+    settings
+        .get("modelCatalog")
+        .and_then(|catalog| catalog.get("useRemoteCatalogUrl"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// 从供应商 `base_url` 推导 Codex 兼容的模型目录 URL（与 Deep Link / 上游示例一致）。
+pub(crate) fn codex_remote_model_catalog_url_for_base(base_url: &str) -> Result<String, AppError> {
+    use url::Url;
+
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Config(
+            "Codex 远程模型目录需要有效的 base_url".to_string(),
+        ));
+    }
+    let mut url = Url::parse(trimmed).map_err(|error| {
+        AppError::Config(format!("无法从 base_url 推导 model_catalog_url：{error}"))
+    })?;
+    let path = url.path().trim_end_matches('/');
+    let models_path = if path.is_empty() {
+        "/models".to_string()
+    } else {
+        format!("{path}/models")
+    };
+    url.set_path(&models_path);
+    url.set_query(Some("format=codex"));
+    Ok(url.to_string())
+}
+
+/// 写入 live `auth.json` 的 API Key 形态：显式 `auth_mode`，并与盘上已有字段合并。
+pub(crate) fn codex_merged_apikey_auth(live: Option<&Value>, api_key: &str) -> Value {
+    let mut map = live
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    map.insert(
+        "auth_mode".to_string(),
+        Value::String("apikey".to_string()),
+    );
+    map.insert(
+        "OPENAI_API_KEY".to_string(),
+        Value::String(api_key.to_string()),
+    );
+    Value::Object(map)
+}
+
 /// 在内存里算出模型目录，不写盘。`config_text` 是归一化后的配置（选路、路由表地址、
 /// 模型名、窗口），见 `CodexProjection::catalog_input_text`。
 pub(crate) fn plan_codex_model_catalog(
@@ -3294,6 +3344,9 @@ pub(crate) fn plan_codex_model_catalog(
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<CodexCatalogPlan, AppError> {
+    if codex_uses_remote_model_catalog(settings) {
+        return Ok(CodexCatalogPlan { catalog: None });
+    }
     Ok(CodexCatalogPlan {
         catalog: codex_model_catalog_from_settings(settings, config_text, profile)?,
     })

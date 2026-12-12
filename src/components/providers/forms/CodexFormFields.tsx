@@ -225,6 +225,9 @@ interface CodexFormFieldsProps {
   onPromptCacheRoutingChange: (value: PromptCacheRoutingMode) => void;
 
   // Model Catalog
+  /** 用上游 model_catalog_url 拉模型列表，不生成 cc-switch-model-catalog.json */
+  useRemoteCatalogUrl?: boolean;
+  onUseRemoteCatalogUrlChange?: (enabled: boolean) => void;
   catalogModels?: CodexCatalogModel[];
   onCatalogModelsChange?: (models: CodexCatalogModel[]) => void;
   // Auto Review (approval reviewer) model: `modelCatalog.autoReviewModel`, one of
@@ -483,6 +486,8 @@ export function CodexFormFields({
   onCodexChatReasoningChange,
   promptCacheRouting,
   onPromptCacheRoutingChange,
+  useRemoteCatalogUrl = false,
+  onUseRemoteCatalogUrlChange,
   catalogModels = [],
   autoReviewModel = "",
   onAutoReviewModelChange,
@@ -2245,9 +2250,34 @@ export function CodexFormFields({
       {apiKeySection}
       {endpointSection}
 
+      {firstRowIsDefault && onUseRemoteCatalogUrlChange && (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
+          <div className="space-y-1 pr-2">
+            <FormLabel>
+              {t("codexConfig.useRemoteCatalogUrlLabel", {
+                defaultValue: "从上游地址拉取模型列表",
+              })}
+            </FormLabel>
+            <p className="text-xs leading-relaxed text-fg-2">
+              {t("codexConfig.useRemoteCatalogUrlHint", {
+                defaultValue:
+                  "开启后写入 model_catalog_url 与 experimental_bearer_token，并同步 auth.json（apikey）；不再生成本地的 cc-switch-model-catalog.json。修改后需要重启 Codex。",
+              })}
+            </p>
+          </div>
+          <Switch
+            checked={useRemoteCatalogUrl}
+            onCheckedChange={onUseRemoteCatalogUrlChange}
+            aria-label={t("codexConfig.useRemoteCatalogUrlLabel", {
+              defaultValue: "从上游地址拉取模型列表",
+            })}
+          />
+        </div>
+      )}
+
       {/* 模型列表 —— 生成 Codex 的模型目录（model_catalog_json）：/model 菜单列哪些模型，
           各自的窗口和思考等级。留空不生成。第一行是默认模型，子代理也从这里选。 */}
-      {firstRowIsDefault && (
+      {firstRowIsDefault && !useRemoteCatalogUrl && (
         <div className="space-y-3">
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-3">

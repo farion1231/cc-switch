@@ -706,6 +706,88 @@ requires_openai_auth = true
 }
 
 #[test]
+fn provider_service_switch_codex_remote_catalog_writes_url_auth_and_skips_json_catalog() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let third_party_config = r#"model_provider = "custom"
+model = "gpt-5.4"
+
+[model_providers.custom]
+name = "Relay"
+base_url = "https://api.relay.example/v1"
+wire_api = "responses"
+requires_openai_auth = false
+"#;
+
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.providers.insert(
+            "third-party".to_string(),
+            Provider::with_id(
+                "third-party".to_string(),
+                "Relay".to_string(),
+                json!({
+                    "auth": {"OPENAI_API_KEY": "third-party-key"},
+                    "config": third_party_config,
+                    "modelCatalog": { "useRemoteCatalogUrl": true }
+                }),
+                None,
+            ),
+        );
+    }
+
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+
+    ProviderService::switch(&state, AppType::Codex, "third-party")
+        .expect("switch to third-party with remote catalog should succeed");
+
+    assert!(
+        cc_switch_lib::get_codex_auth_path().exists(),
+        "remote catalog mode must write auth.json"
+    );
+    let auth_value: serde_json::Value =
+        read_json_file(&cc_switch_lib::get_codex_auth_path()).expect("read auth.json");
+    assert_eq!(
+        auth_value.get("auth_mode").and_then(|v| v.as_str()),
+        Some("apikey")
+    );
+    assert_eq!(
+        auth_value.get("OPENAI_API_KEY").and_then(|v| v.as_str()),
+        Some("third-party-key")
+    );
+
+    let live_config =
+        std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml");
+    assert!(
+        live_config.contains(
+            "model_catalog_url = \"https://api.relay.example/v1/models?format=codex\""
+        ),
+        "model_catalog_url must be written; got:\n{live_config}"
+    );
+    assert!(
+        live_config.contains("experimental_bearer_token = \"third-party-key\""),
+        "experimental_bearer_token must be set; got:\n{live_config}"
+    );
+    let catalog_path = cc_switch_lib::get_codex_config_path()
+        .parent()
+        .expect("codex config dir")
+        .join("cc-switch-model-catalog.json");
+    assert!(
+        !catalog_path.exists(),
+        "remote catalog mode must not write cc-switch-model-catalog.json"
+    );
+    assert!(
+        !live_config.contains("model_catalog_json"),
+        "live must not point at a local catalog file; got:\n{live_config}"
+    );
+}
+
+#[test]
 fn provider_service_switch_codex_default_injects_bearer_token_into_config() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
