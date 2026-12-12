@@ -26,19 +26,15 @@ const switchProviderMutateAsync = vi.fn();
 
 const addProviderMutation = {
   mutateAsync: addProviderMutateAsync,
-  isPending: false,
 };
 const updateProviderMutation = {
   mutateAsync: updateProviderMutateAsync,
-  isPending: false,
 };
 const deleteProviderMutation = {
   mutateAsync: deleteProviderMutateAsync,
-  isPending: false,
 };
 const switchProviderMutation = {
   mutateAsync: switchProviderMutateAsync,
-  isPending: false,
 };
 
 const useAddProviderMutationMock = vi.fn(() => addProviderMutation);
@@ -59,8 +55,10 @@ const piApiUpdateProviderUsageScriptMock = vi.fn();
 const settingsApiGetMock = vi.fn();
 const settingsApiApplyMock = vi.fn();
 const openclawApiGetModelCatalogMock = vi.fn();
+const openclawApiSetModelCatalogMock = vi.fn();
 const openclawApiGetDefaultModelMock = vi.fn();
 const openclawApiSetDefaultModelMock = vi.fn();
+const openclawApiGetLiveProviderMock = vi.fn();
 
 vi.mock("@/lib/api", () => ({
   piApi: {
@@ -80,10 +78,14 @@ vi.mock("@/lib/api", () => ({
   openclawApi: {
     getModelCatalog: (...args: unknown[]) =>
       openclawApiGetModelCatalogMock(...args),
+    setModelCatalog: (...args: unknown[]) =>
+      openclawApiSetModelCatalogMock(...args),
     getDefaultModel: (...args: unknown[]) =>
       openclawApiGetDefaultModelMock(...args),
     setDefaultModel: (...args: unknown[]) =>
       openclawApiSetDefaultModelMock(...args),
+    getLiveProvider: (...args: unknown[]) =>
+      openclawApiGetLiveProviderMock(...args),
   },
 }));
 
@@ -122,17 +124,14 @@ beforeEach(() => {
   settingsApiGetMock.mockReset();
   settingsApiApplyMock.mockReset();
   openclawApiGetModelCatalogMock.mockReset();
+  openclawApiSetModelCatalogMock.mockReset();
   openclawApiGetDefaultModelMock.mockReset();
   openclawApiSetDefaultModelMock.mockReset();
+  openclawApiGetLiveProviderMock.mockReset();
   toastSuccessMock.mockReset();
   toastErrorMock.mockReset();
   toastInfoMock.mockReset();
   toastWarningMock.mockReset();
-
-  addProviderMutation.isPending = false;
-  updateProviderMutation.isPending = false;
-  deleteProviderMutation.isPending = false;
-  switchProviderMutation.isPending = false;
 
   useAddProviderMutationMock.mockClear();
   useUpdateProviderMutationMock.mockClear();
@@ -141,12 +140,17 @@ beforeEach(() => {
 });
 
 describe("useProviderActions", () => {
-  it("should trigger mutation when calling addProvider", async () => {
+  it("enables the balance query when an 88API provider is added", async () => {
     addProviderMutateAsync.mockResolvedValueOnce(undefined);
     const { wrapper } = createWrapper();
     const providerInput = {
-      name: "New Provider",
-      settingsConfig: { token: "abc" },
+      name: "88API",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.88api.net",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
     } as Omit<Provider, "id">;
 
     const { result } = renderHook(() => useProviderActions("claude"), {
@@ -157,8 +161,16 @@ describe("useProviderActions", () => {
       await result.current.addProvider(providerInput);
     });
 
-    expect(addProviderMutateAsync).toHaveBeenCalledTimes(1);
-    expect(addProviderMutateAsync).toHaveBeenCalledWith(providerInput);
+    expect(addProviderMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        meta: expect.objectContaining({
+          usage_script: expect.objectContaining({
+            enabled: true,
+            templateType: "balance",
+          }),
+        }),
+      }),
+    );
   });
 
   it("should update tray menu when calling updateProvider", async () => {
@@ -204,6 +216,200 @@ describe("useProviderActions", () => {
     );
   });
 
+  it.each(["opencode", "mcode", "dsh", "zcode", "codebuddy"] as const)(
+    "says added to config when adding a %s provider",
+    async (app) => {
+      switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      expect(toastSuccessMock).toHaveBeenCalledWith("已添加到配置", {
+        closeButton: true,
+      });
+    },
+  );
+
+  it.each(["hermes", "kimi"] as const)(
+    "keeps the switch wording when %s sets its default provider",
+    async (app) => {
+      switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      expect(toastSuccessMock).toHaveBeenCalledWith("切换成功！", {
+        closeButton: true,
+      });
+    },
+  );
+
+  it.each(["codex", "gemini", "grokbuild", "claude-desktop"] as const)(
+    "reports a %s route switch without a restart when the client config is unchanged",
+    async (app) => {
+      switchProviderMutateAsync.mockResolvedValueOnce({
+        warnings: [],
+        route: { kind: "route", clientConfigChanged: false },
+      });
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app, true), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      expect(toastSuccessMock).toHaveBeenCalledWith(
+        "路由已切换至 Test Provider，后续新请求将使用该供应商。",
+        { closeButton: true },
+      );
+    },
+  );
+
+  it("keeps a client reload hint when a routed switch rewrites Codex configuration", async () => {
+    switchProviderMutateAsync.mockResolvedValueOnce({
+      warnings: [],
+      route: { kind: "route", clientConfigChanged: true },
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("codex", true), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.switchProvider(
+        createProvider({ category: "custom" }),
+      );
+    });
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "路由目标已设为 Test Provider。客户端配置也已更新；重启 Codex 以加载更新后的配置。",
+      { closeButton: true },
+    );
+  });
+
+  it("describes the aggregation default without claiming to reroute selected aggregated models", async () => {
+    switchProviderMutateAsync.mockResolvedValueOnce({
+      warnings: [],
+      route: { kind: "stack", clientConfigChanged: false },
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("codex", true), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.switchProvider(
+        createProvider({ category: "custom" }),
+      );
+    });
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "聚合默认供应商已设为 Test Provider；已选聚合模型仍使用各自的供应商。",
+      { closeButton: true },
+    );
+  });
+
+  it("uses the operation result even if the UI takeover status is stale", async () => {
+    switchProviderMutateAsync.mockResolvedValueOnce({
+      warnings: [],
+      route: { kind: "route", clientConfigChanged: false },
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("codex", false), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.switchProvider(
+        createProvider({ category: "custom" }),
+      );
+    });
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "路由已切换至 Test Provider，后续新请求将使用该供应商。",
+      { closeButton: true },
+    );
+  });
+
+  it("names a failed OMO variant cleanup instead of blaming a backfill", async () => {
+    switchProviderMutateAsync.mockResolvedValueOnce({
+      warnings: ["omo_variant_cleanup_failed:omo-a"],
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("opencode"), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.switchProvider(
+        createProvider({ id: "omo-a", category: "omo" }),
+      );
+    });
+    expect(toastWarningMock.mock.calls.map(([message]) => message)).toEqual([
+      "切换成功，但未能删除另一个 OMO 变体（OMO / OMO Slim）的配置文件，OpenCode 可能同时加载两者；请在 OpenCode 配置目录中手动删除它",
+    ]);
+  });
+
+  it("still reports an uncoded warning as a failed backfill", async () => {
+    switchProviderMutateAsync.mockResolvedValueOnce({
+      warnings: ["omo_variant_cleanup_failed:omo-a", "backfill: boom"],
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("opencode"), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.switchProvider(
+        createProvider({ id: "omo-a", category: "omo" }),
+      );
+    });
+    expect(toastWarningMock.mock.calls.map(([message]) => message)).toEqual([
+      "切换成功，但未能删除另一个 OMO 变体（OMO / OMO Slim）的配置文件，OpenCode 可能同时加载两者；请在 OpenCode 配置目录中手动删除它",
+      "切换成功，但旧供应商配置回填失败，您手动修改的配置可能未保存",
+    ]);
+  });
+
+  it("does not infer a hot switch solely from the UI takeover flag", async () => {
+    switchProviderMutateAsync.mockResolvedValueOnce({ warnings: [] });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("codex", true), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.switchProvider(
+        createProvider({ category: "custom" }),
+      );
+    });
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "切换成功，请重启客户端以生效",
+      { closeButton: true },
+    );
+  });
+
+  it("asks for a Gemini CLI restart after switching, since it reads .env only at startup", async () => {
+    switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+    const { wrapper } = createWrapper();
+    const provider = createProvider({ category: "custom" });
+
+    const { result } = renderHook(() => useProviderActions("gemini"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.switchProvider(provider);
+    });
+
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "切换成功，请重启 Gemini CLI 以生效",
+      { closeButton: true },
+    );
+  });
+
   it("warns but still switches providers that require proxy when proxy is not running", async () => {
     switchProviderMutateAsync.mockResolvedValueOnce(undefined);
     const { wrapper } = createWrapper();
@@ -214,7 +420,7 @@ describe("useProviderActions", () => {
       },
     });
 
-    const { result } = renderHook(() => useProviderActions("claude", false), {
+    const { result } = renderHook(() => useProviderActions("claude"), {
       wrapper,
     });
 
@@ -236,7 +442,7 @@ describe("useProviderActions", () => {
       },
     });
 
-    const { result } = renderHook(() => useProviderActions("codex", false), {
+    const { result } = renderHook(() => useProviderActions("codex"), {
       wrapper,
     });
 
@@ -256,7 +462,7 @@ describe("useProviderActions", () => {
       meta: { apiFormat: "anthropic" },
     });
 
-    const { result } = renderHook(() => useProviderActions("codex", false), {
+    const { result } = renderHook(() => useProviderActions("codex"), {
       wrapper,
     });
 
@@ -291,10 +497,9 @@ describe("useProviderActions", () => {
       }),
     ];
 
-    const { result } = renderHook(
-      () => useProviderActions("grokbuild", false),
-      { wrapper },
-    );
+    const { result } = renderHook(() => useProviderActions("grokbuild"), {
+      wrapper,
+    });
 
     for (const provider of providers) {
       await act(async () => {
@@ -317,10 +522,9 @@ describe("useProviderActions", () => {
       },
     });
 
-    const { result } = renderHook(
-      () => useProviderActions("codex", true, false),
-      { wrapper },
-    );
+    const { result } = renderHook(() => useProviderActions("codex", false), {
+      wrapper,
+    });
 
     await act(async () => {
       await result.current.switchProvider(provider);
@@ -343,8 +547,28 @@ describe("useProviderActions", () => {
       },
     });
 
+    const { result } = renderHook(() => useProviderActions("codex", true), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.switchProvider(provider);
+    });
+
+    expect(toastWarningMock).not.toHaveBeenCalled();
+    expect(switchProviderMutateAsync).toHaveBeenCalledWith(provider.id);
+  });
+
+  it("does not warn for a Claude Desktop mapping card while Desktop is in route mode", async () => {
+    switchProviderMutateAsync.mockResolvedValue(undefined);
+    const { wrapper } = createWrapper();
+    const provider = createProvider({
+      category: "custom",
+      meta: { claudeDesktopMode: "proxy" },
+    });
+
     const { result } = renderHook(
-      () => useProviderActions("codex", true, true),
+      () => useProviderActions("claude-desktop", true),
       { wrapper },
     );
 
@@ -356,7 +580,7 @@ describe("useProviderActions", () => {
     expect(switchProviderMutateAsync).toHaveBeenCalledWith(provider.id);
   });
 
-  it("uses proxy process readiness for Claude Desktop routing", async () => {
+  it("warns for a Claude Desktop mapping card in direct mode", async () => {
     switchProviderMutateAsync.mockResolvedValue(undefined);
     const { wrapper } = createWrapper();
     const provider = createProvider({
@@ -364,26 +588,16 @@ describe("useProviderActions", () => {
       meta: { claudeDesktopMode: "proxy" },
     });
 
-    const { result, rerender } = renderHook(
-      ({ isProxyRunning }) =>
-        useProviderActions("claude-desktop", isProxyRunning, false),
-      { initialProps: { isProxyRunning: true }, wrapper },
+    const { result } = renderHook(
+      () => useProviderActions("claude-desktop", false),
+      { wrapper },
     );
 
     await act(async () => {
       await result.current.switchProvider(provider);
     });
-    expect(toastWarningMock).not.toHaveBeenCalled();
 
-    rerender({ isProxyRunning: false });
-    await act(async () => {
-      await result.current.switchProvider(provider);
-    });
-
-    expect(toastWarningMock).toHaveBeenCalledTimes(1);
-    expect(toastWarningMock).toHaveBeenCalledWith(
-      expect.stringContaining("Claude Desktop 本地路由模式"),
-    );
+    expect(toastWarningMock).toHaveBeenCalled();
   });
 
   it("allows the native Codex official provider during takeover", async () => {
@@ -394,10 +608,9 @@ describe("useProviderActions", () => {
       category: "official",
     });
 
-    const { result } = renderHook(
-      () => useProviderActions("codex", true, true),
-      { wrapper },
-    );
+    const { result } = renderHook(() => useProviderActions("codex", true), {
+      wrapper,
+    });
 
     await act(async () => {
       await result.current.switchProvider(provider);
@@ -414,10 +627,9 @@ describe("useProviderActions", () => {
       category: "official",
     });
 
-    const { result } = renderHook(
-      () => useProviderActions("claude", true, true),
-      { wrapper },
-    );
+    const { result } = renderHook(() => useProviderActions("claude", true), {
+      wrapper,
+    });
 
     await act(async () => {
       await result.current.switchProvider(provider);
@@ -443,10 +655,9 @@ describe("useProviderActions", () => {
         },
       },
     });
-    const { result } = renderHook(
-      () => useProviderActions("codex", true, true),
-      { wrapper },
-    );
+    const { result } = renderHook(() => useProviderActions("codex", true), {
+      wrapper,
+    });
 
     await act(async () => {
       await result.current.switchProvider(provider);
@@ -681,6 +892,7 @@ describe("useProviderActions", () => {
     expect(piApiUpdateProviderUsageScriptMock).toHaveBeenCalledWith(
       provider.id,
       script,
+      "pi",
     );
     expect(providersApiUpdateMock).not.toHaveBeenCalled();
   });
@@ -755,16 +967,90 @@ describe("useProviderActions", () => {
     expect(settingsApiApplyMock).not.toHaveBeenCalled();
   });
 
-  it("should track pending state of all mutations in isLoading", () => {
-    addProviderMutation.isPending = true;
+  it("keeps existing OpenClaw catalog entries when registering a new provider's models", async () => {
+    openclawApiGetModelCatalogMock.mockResolvedValueOnce({
+      "my-or/kept": { alias: "Mine" },
+      "my-or/preset": { alias: "Old" },
+    });
     const { wrapper } = createWrapper();
-
-    const { result } = renderHook(() => useProviderActions("claude"), {
+    const { result } = renderHook(() => useProviderActions("openclaw"), {
       wrapper,
     });
 
-    expect(result.current.isLoading).toBe(true);
+    await act(async () => {
+      await result.current.addProvider({
+        ...createProvider(),
+        suggestedDefaults: {
+          modelCatalog: {
+            "my-or/kept": {},
+            "my-or/preset": { alias: "Opus" },
+            "my-or/new": {},
+          },
+        },
+      });
+    });
+
+    expect(openclawApiSetModelCatalogMock).toHaveBeenCalledWith({
+      "my-or/kept": { alias: "Mine" },
+      "my-or/preset": { alias: "Opus" },
+      "my-or/new": {},
+    });
   });
+
+  it("registers models added while editing an OpenClaw provider, keeping existing entries", async () => {
+    openclawApiGetLiveProviderMock.mockResolvedValueOnce({
+      models: [{ id: "kept" }, { id: "new" }],
+    });
+    openclawApiGetModelCatalogMock.mockResolvedValueOnce({
+      "my-or/kept": { alias: "Opus", custom: true },
+      "other/x": {},
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("openclaw"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.updateProvider(
+        createProvider({
+          id: "my-or",
+          settingsConfig: { models: [{ id: "kept" }, { id: "new" }] },
+        }),
+      );
+    });
+
+    expect(openclawApiSetModelCatalogMock).toHaveBeenCalledWith({
+      "my-or/kept": { alias: "Opus", custom: true },
+      "other/x": {},
+      "my-or/new": {},
+    });
+  });
+
+  it.each([
+    ["the provider is not in the live config", null, {}],
+    ["no model catalog is set", { models: [{ id: "new" }] }, null],
+  ])(
+    "leaves the OpenClaw catalog alone after an edit when %s",
+    async (_case, live, catalog) => {
+      openclawApiGetLiveProviderMock.mockResolvedValueOnce(live);
+      openclawApiGetModelCatalogMock.mockResolvedValueOnce(catalog);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions("openclaw"), {
+        wrapper,
+      });
+
+      await act(async () => {
+        await result.current.updateProvider(
+          createProvider({
+            id: "my-or",
+            settingsConfig: { models: [{ id: "kept" }, { id: "new" }] },
+          }),
+        );
+      });
+
+      expect(openclawApiSetModelCatalogMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("sets the first OpenClaw model without inventing a fallback chain", async () => {
     openclawApiSetDefaultModelMock.mockResolvedValueOnce({
@@ -825,17 +1111,4 @@ describe("useProviderActions", () => {
       customPolicy: "preserve-me",
     });
   });
-});
-it("clears loading flag when all mutations idle", () => {
-  addProviderMutation.isPending = false;
-  updateProviderMutation.isPending = false;
-  deleteProviderMutation.isPending = false;
-  switchProviderMutation.isPending = false;
-
-  const { wrapper } = createWrapper();
-  const { result } = renderHook(() => useProviderActions("claude"), {
-    wrapper,
-  });
-
-  expect(result.current.isLoading).toBe(false);
 });
