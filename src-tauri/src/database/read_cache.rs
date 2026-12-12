@@ -387,7 +387,14 @@ mod tests {
         };
         let (_, result) = tokio::join!(
             heartbeat,
-            db.update_provider_health_with_threshold("fixture", &AppType::Claude, true, None, 3)
+            db.update_provider_health_with_threshold(
+                "fixture",
+                &AppType::Claude,
+                true,
+                None,
+                3,
+                false,
+            )
         );
         holder.join().unwrap();
         result.unwrap();
