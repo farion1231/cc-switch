@@ -774,6 +774,25 @@ impl ChatToResponsesState {
         {
             *code = json!(code.to_string());
         }
+        // Grok Build 的 Responses 错误解析器要求 code 是字符串：缺失报
+        // "missing field `code`"，null 报 "invalid type: null"。上游自带 code 时
+        // 原样保留，否则按 type 补一个。
+        let has_code = error
+            .get("code")
+            .and_then(Value::as_str)
+            .is_some_and(|code| !code.is_empty());
+        if !has_code {
+            if let Some(object) = error.as_object_mut() {
+                let code = sse::error_code_for(
+                    object
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty()),
+                    None,
+                );
+                object.insert("code".to_string(), json!(code));
+            }
+        }
 
         self.completed = true;
 
@@ -906,6 +925,8 @@ mod tests {
             .collect();
         let upstream = stream::iter(chunks);
         let converted = create_responses_sse_stream_from_chat_with_context(upstream, tool_context);
+        // 与 handlers 的 Chat 出口一致：转换器之上再套序号盖章，测试路径贴近生产。
+        let converted = sse::stamp_sequence_numbers(converted);
         let bytes: Vec<Bytes> = converted.map(|item| item.unwrap()).collect().await;
         String::from_utf8(bytes.concat()).unwrap()
     }
@@ -2007,5 +2028,91 @@ mod tests {
         let expected = terminal_special_output(false, prefix, false).await;
         assert_eq!(expected.matches("event: response.failed").count(), 1);
         assert_eq!(terminal_special_output(false, prefix, true).await, expected);
+    }
+
+    #[tokio::test]
+    async fn events_carry_monotonic_sequence_number() {
+        // 回归保护：Grok Build 新版解析器要求每个 SSE 事件带顶层
+        // sequence_number，且从 0 开始连续递增。
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_1\",\"created\":123,\"model\":\"gpt-5.4\",\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_1\",\"created\":123,\"model\":\"gpt-5.4\",\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        let events = parse_sse_events(&output);
+        let seqs: Vec<u64> = events
+            .iter()
+            .map(|e| {
+                e["sequence_number"]
+                    .as_u64()
+                    .expect("event missing sequence_number")
+            })
+            .collect();
+        let expected: Vec<u64> = (0..events.len() as u64).collect();
+        assert_eq!(seqs, expected);
+    }
+
+    fn failed_error(output: &str) -> Value {
+        parse_sse_events(output)
+            .into_iter()
+            .find(|event| event["type"] == "response.failed")
+            .expect("response.failed event missing")["response"]["error"]
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn failed_event_includes_error_code_field() {
+        // 回归保护：上游错误只带 type 不带 code 时，代理也必须补 code，
+        // 否则 Grok Build 报 "missing field `code`"。
+        let output = collect(vec![
+            "data: {\"error\":{\"message\":\"boom\",\"type\":\"rate_limit_error\"}}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        let error = failed_error(&output);
+        assert_eq!(error["code"], "rate_limit_exceeded");
+        assert_eq!(error["type"], "rate_limit_error");
+        assert!(!output.contains("event: response.completed"));
+    }
+
+    #[tokio::test]
+    async fn failed_event_replaces_null_error_code() {
+        // 上游显式给 code: null 时 Grok Build 报 "invalid type: null"，同样要补。
+        let output = collect(vec![
+            "data: {\"error\":{\"message\":\"boom\",\"type\":\"server_error\",\"code\":null}}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        assert_eq!(failed_error(&output)["code"], "server_error");
+    }
+
+    #[tokio::test]
+    async fn failed_event_preserves_upstream_error_code() {
+        // 上游错误自带具体 code 时必须原样保留，不能被 type 映射覆盖
+        //（与非流式转换的行为一致）。
+        let output = collect(vec![
+            "data: {\"error\":{\"message\":\"boom\",\"type\":\"invalid_request_error\",\"code\":\"model_not_found\"}}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        let error = failed_error(&output);
+        assert_eq!(error["code"], "model_not_found");
+        assert_eq!(error["type"], "invalid_request_error");
+    }
+
+    #[tokio::test]
+    async fn proxy_generated_failure_carries_error_code() {
+        // 代理自己产生的失败（上游没出任何内容、也没发 finish_reason 就断流）也要带 code。
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_1\",\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n",
+        ])
+        .await;
+
+        assert_eq!(failed_error(&output)["code"], "stream_truncated");
     }
 }
