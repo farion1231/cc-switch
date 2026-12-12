@@ -2062,7 +2062,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        // 2026-12-11：第一个 key 是默认。日常用 Sol，Astra 留给最难的任务。
+        // API 窗口 1,050,000；这里不写 limit，交给 models.dev 元数据。
+        "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+        "gpt-6.3-astra": { name: "GPT-6.3 Astra", reasoning: true },
         "gpt-6-luna": { name: "GPT-6 Luna", reasoning: true },
       },
     },

@@ -325,7 +325,12 @@ const CHAT_PRESETS: ChatPreset[] = [
     providerKey: "cc-switch-openai-api",
     baseUrl: "https://api.openai.com/v1",
     models: [
-      piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol", reasoning: false }),
+      // 2026-12-11。WorkBuddy 会对 api.openai.com 去掉思考参数，所以仍关闭思考。
+      piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol", reasoning: false }),
+      piModel("openai/gpt-6.3-astra", {
+        id: "gpt-6.3-astra",
+        reasoning: false,
+      }),
       piModel("openai/gpt-6-luna", { id: "gpt-6-luna", reasoning: false }),
     ],
   },

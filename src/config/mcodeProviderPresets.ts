@@ -115,7 +115,9 @@ export const mcodeOnlyPiPresets: PiProviderPreset[] = [
       api: "openai-responses",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        // 2026-12-11：第一项是默认。日常 Sol，Astra 是最难任务，Luna 是轻量档。
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
+        piModel("openai/gpt-6.3-astra", { id: "gpt-6.3-astra" }),
         piModel("openai/gpt-6-luna", { id: "gpt-6-luna" }),
       ],
     },
