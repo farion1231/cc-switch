@@ -15,6 +15,7 @@ export const OFFICIAL_AUTH_TARGET_BY_APP: Partial<
   codebuddy: "codebuddy_oauth",
   kimi: "kimi_oauth",
   dsh: "dsh_account",
+  vibe: "vibe_account",
 };
 
 const APP_ID_BY_AUTH_TARGET: Record<AuthCenterTarget, AppId> = {
@@ -28,6 +29,7 @@ const APP_ID_BY_AUTH_TARGET: Record<AuthCenterTarget, AppId> = {
   kimi_oauth: "kimi",
   dsh_account: "dsh",
   qoder_oauth: "qoder",
+  vibe_account: "vibe",
 };
 
 export function appIdForAuthTarget(target: AuthCenterTarget): AppId {

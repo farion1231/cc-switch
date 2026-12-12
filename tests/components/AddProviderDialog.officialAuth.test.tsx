@@ -92,6 +92,11 @@ describe("AddProviderDialog official presets route directly to Auth Center", () 
       presetButton: /dsh\.account\.presetName/,
       expectedTarget: "dsh_account",
     },
+    {
+      appId: "vibe",
+      presetButton: /vibe\.officialPreset|Mistral Vibe/,
+      expectedTarget: "vibe_account",
+    },
   ])(
     "navigates directly to Auth Center ($expectedTarget) when clicking official preset on $appId",
     async ({ appId, presetButton, expectedTarget }) => {

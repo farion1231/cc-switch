@@ -1019,6 +1019,7 @@ describe("UnifiedSkillsPanel", () => {
           copilot: false,
           zcode: true,
           qoder: false,
+          vibe: false,
         },
       },
     ]);

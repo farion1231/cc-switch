@@ -1254,6 +1254,25 @@ fn windows_path_lookup_ignores_same_named_file_in_current_directory() {
 
 #[cfg(target_os = "windows")]
 #[test]
+fn windows_vibe_discovery_skips_the_electron_app_and_uses_the_cli() {
+    let root = tempfile::tempdir().unwrap();
+    let desktop = root.path().join("Desktop/Vibe.exe");
+    let cli = root.path().join("uv/vibe.exe");
+    std::fs::create_dir_all(root.path().join("Desktop/resources")).unwrap();
+    std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    std::fs::write(&desktop, []).unwrap();
+    std::fs::write(&cli, []).unwrap();
+    std::fs::write(root.path().join("Desktop/resources/app.asar"), []).unwrap();
+    let candidates = format!("{}\r\n{}", desktop.display(), cli.display());
+    assert_eq!(
+        windows_preferred_path_default("vibe", &candidates, None),
+        Some(cli)
+    );
+    assert!(!tool_executable_candidates("vibe", desktop.parent().unwrap()).contains(&desktop));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
 fn windows_opencode_desktop_sidecar_resolution() {
     // 1. Sibling sidecar replaces desktop GUI executable.
     let dir = tempfile::tempdir().unwrap();

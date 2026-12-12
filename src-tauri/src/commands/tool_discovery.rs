@@ -490,6 +490,12 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     // 常见的安装路径（原生安装优先）
     // Preserve search priority without scanning all previous paths for every insertion.
     let mut search_paths = IndexSet::new();
+    if tool == "vibe" {
+        if let Some(dir) = std::env::var_os("UV_TOOL_BIN_DIR").filter(|dir| !dir.is_empty()) {
+            push_unique_path(&mut search_paths, PathBuf::from(dir));
+        }
+        push_unique_path(&mut search_paths, home.join(".local/bin"));
+    }
     if tool == "kimi" {
         let install_dir = std::env::var_os("KIMI_INSTALL_DIR")
             .filter(|value| !value.is_empty())
@@ -798,6 +804,14 @@ fn is_vscode_copilot_shim_launcher(tool: &str, path: &Path) -> bool {
 #[cfg(target_os = "windows")]
 fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::path::PathBuf> {
     if is_foreign_pip_launcher(tool, path) || is_vscode_copilot_shim(tool, path) {
+        return None;
+    }
+    // Vibe Desktop and the Python CLI both install a Vibe.exe on Windows.
+    if tool == "vibe"
+        && path
+            .parent()
+            .is_some_and(|dir| dir.join("resources/app.asar").is_file())
+    {
         return None;
     }
     if tool == "opencode"

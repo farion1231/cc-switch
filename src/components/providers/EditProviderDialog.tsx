@@ -242,7 +242,9 @@ export function EditProviderDialog({
 
       // OpenCode uses additive mode, while Pi's (and Oh My Pi's) native models
       // file is owned by its provider service. Neither has a per-provider generic
-      // live snapshot that may replace the DB aggregate in this form.
+      // live snapshot that may replace the DB aggregate in this form. Vibe's
+      // card is the source of truth here: its `settingsConfig` is the provider's
+      // own block in the Vibe config.
       if (
         appId === "opencode" ||
         appId === "pi" ||
@@ -254,7 +256,8 @@ export function EditProviderDialog({
         appId === "copilot" ||
         appId === "workbuddy" ||
         appId === "codebuddy" ||
-        appId === "zcode"
+        appId === "zcode" ||
+        appId === "vibe"
       ) {
         commitLiveState(true, null, null);
         return;

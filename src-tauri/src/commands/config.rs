@@ -160,6 +160,13 @@ pub async fn get_config_status(
                     .into_owned(),
             })
         }
+        AppType::Vibe => {
+            let directory = crate::vibe_config::config_dir();
+            Ok(ConfigStatus {
+                exists: directory.join("config.toml").exists(),
+                path: directory.to_string_lossy().into_owned(),
+            })
+        }
     }
 }
 
@@ -246,6 +253,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        AppType::Vibe => crate::vibe_config::config_dir(),
     };
 
     Ok(dir)

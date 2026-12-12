@@ -402,6 +402,7 @@ describe("UsageDashboard", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        vibe: false,
       },
     });
     renderDashboard({ initialAppType: "gemini" });
@@ -921,6 +922,22 @@ describe("UsageDashboard", () => {
     );
     await waitFor(() =>
       expect(syncButton()).toHaveTextContent("usage.syncStatus.justNow"),
+    );
+  });
+
+  it("syncs Vibe usage through the unified session sync button", async () => {
+    const user = userEvent.setup();
+    renderDashboard({ initialAppType: "vibe" });
+
+    await waitFor(() =>
+      expect(usageApiMock.syncSessionUsage).toHaveBeenCalledTimes(1),
+    );
+    expect(
+      screen.getByRole("tab", { name: /usage.requestLogs/ }),
+    ).toBeVisible();
+    await user.click(syncButton());
+    await waitFor(() =>
+      expect(usageApiMock.syncSessionUsage).toHaveBeenCalledTimes(2),
     );
   });
 

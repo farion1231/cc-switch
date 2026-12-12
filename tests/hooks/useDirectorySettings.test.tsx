@@ -84,6 +84,7 @@ describe("useDirectorySettings", () => {
       if (app === "codebuddy") return "/remote/codebuddy";
       if (app === "zcode") return "/remote/zcode";
       if (app === "qoder") return "/remote/qoder";
+      if (app === "vibe") return "/remote/vibe";
       return "/remote/hermes";
     });
     selectConfigDirectoryMock.mockReset();
@@ -120,6 +121,7 @@ describe("useDirectorySettings", () => {
       codebuddy: "/remote/codebuddy",
       zcode: "/remote/zcode",
       qoder: "/remote/qoder",
+      vibe: "/remote/vibe",
     });
   });
 

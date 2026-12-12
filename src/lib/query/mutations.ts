@@ -15,6 +15,7 @@ import { generateUUID } from "@/utils/uuid";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { invalidateHermesProviderCaches } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
+import { invalidateVibeProviderCaches } from "@/hooks/useVibe";
 import { proxyKeys } from "@/lib/query/proxy";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { usageKeys } from "@/lib/query/usage";
@@ -141,6 +142,9 @@ export const useAddProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
+      if (appId === "vibe") {
+        await invalidateVibeProviderCaches(queryClient);
+      }
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -253,6 +257,9 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
+      if (appId === "vibe") {
+        await invalidateVibeProviderCaches(queryClient);
+      }
       toast.success(
         t("notifications.updateSuccess", {
           defaultValue: "供应商更新成功",
@@ -290,6 +297,9 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         await queryClient.invalidateQueries({
           queryKey: ["providers", appId],
         });
+      } else if (appId === "vibe") {
+        // Vibe 的「已添加 / 默认」现读配置文件：写失败时也可能已经动过，成功失败都重读
+        await invalidateVibeProviderCaches(queryClient);
       } else if (appId === "grokbuild") {
         // 保存当前绑号的 Grok 官方卡会把原 CLI 登录收进授权中心再写入绑定的号；
         // 写入失败前也可能已经收过：成功失败都重读
@@ -344,6 +354,9 @@ export const useDeleteProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
+      if (appId === "vibe") {
+        await invalidateVibeProviderCaches(queryClient);
+      }
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -387,6 +400,9 @@ export const useDeleteProviderMutation = (appId: AppId) => {
         await queryClient.invalidateQueries({
           queryKey: ["providers", appId],
         });
+      } else if (appId === "vibe") {
+        // Vibe 的「已添加 / 默认」现读配置文件：写失败时也可能已经动过，成功失败都重读
+        await invalidateVibeProviderCaches(queryClient);
       }
     },
   });
@@ -444,6 +460,9 @@ export const useSwitchProviderMutation = (appId: AppId) => {
       }
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
+      }
+      if (appId === "vibe") {
+        await invalidateVibeProviderCaches(queryClient);
       }
       try {
         await providersApi.updateTrayMenu();

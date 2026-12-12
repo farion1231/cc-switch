@@ -64,6 +64,9 @@ vi.mock("@/components/providers/DshAccount", () => ({
     <div data-testid="dsh" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/settings/auth/VibeAccountSection", () => ({
+  VibeAccountSection: () => <div data-testid="vibe" />,
+}));
 vi.mock("@/components/providers/QoderAuthSection", () => ({
   QoderAuthSection: () => <div data-testid="qoder" />,
 }));
@@ -181,7 +184,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
+  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder|vibe)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -218,6 +221,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "vibe",
     ]);
   });
 
@@ -244,6 +248,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "dsh",
       "codebuddy",
       "qoder",
+      "vibe",
       "claude",
     ]);
   });
@@ -268,6 +273,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "vibe",
     ]);
   });
 
@@ -289,6 +295,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "vibe",
     ]);
 
     // 只保留 Grok Build 一个应用时，xAI 卡仍然可见且只有这一张
@@ -321,6 +328,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["codebuddy", "bottom"],
       // Qoder 的账号区没有帮助气泡，不接 helpSide
       ["qoder", undefined],
+      ["vibe", undefined],
     ]);
 
     // 拖拽排序后：WorkBuddy 排在最前改为向下弹，Claude 排在最后改为向上弹

@@ -56,3 +56,4 @@ pub(crate) mod workbuddy;
 pub(crate) mod zcode;
 
 pub mod qoder;
+pub mod vibe;

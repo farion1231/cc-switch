@@ -351,6 +351,25 @@ impl Provider {
                 crate::omp_config::provider_base_url(settings).unwrap_or_default(),
                 crate::omp_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
             ),
+            // Mistral Vibe custom providers nest the endpoint under `provider` (snake_case,
+            // 同 config.toml)；`apiKey` 在顶层，没存时按 `api_key_env_var` 指向的变量取。
+            // 官方卡（id `mistral`）走 Vibe 自己的登录，没有凭据。
+            AppType::Vibe => {
+                let provider = settings.get("provider");
+                let base_url = str_at(provider.and_then(|p| p.get("api_base")));
+                let stored = str_at(settings.get("apiKey"));
+                let api_key = if stored.is_empty() {
+                    provider
+                        .and_then(|p| p.get("api_key_env_var"))
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.trim().is_empty())
+                        .and_then(|name| std::env::var(name).ok())
+                        .unwrap_or_default()
+                } else {
+                    stored
+                };
+                (base_url, api_key)
+            }
         };
 
         // Normalize like the JS-script path (extract_base_url_from_provider) so a

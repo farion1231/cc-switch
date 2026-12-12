@@ -807,7 +807,8 @@ impl SkillService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
-            | AppType::Qoder => {}
+            | AppType::Qoder
+            | AppType::Vibe => {}
             AppType::ZCode => {}
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
@@ -836,6 +837,7 @@ impl SkillService {
             AppType::Qoder => {
                 crate::qoder_config::data_dir(crate::qoder_config::current_edition()).join("skills")
             }
+            AppType::Vibe => crate::vibe_config::config_dir().join("skills"),
             AppType::Claude => home.join(".claude").join("skills"),
             AppType::ClaudeDesktop => home.join(".claude-desktop").join("skills"),
             AppType::Codex => home.join(".codex").join("skills"),
@@ -1204,6 +1206,7 @@ impl SkillService {
                         AppType::WorkBuddy,
                         AppType::Codebuddy,
                         AppType::Qoder,
+                        AppType::Vibe,
                     ] {
                         if skill.apps.is_enabled_for(&app) {
                             let destination = Self::get_distinct_app_skills_dir(&ssot_dir, &app)?
@@ -1313,6 +1316,7 @@ impl SkillService {
                                 | AppType::Omp
                                 | AppType::Copilot
                                 | AppType::Qoder
+                                | AppType::Vibe
                         ) {
                             continue;
                         }
@@ -1449,6 +1453,7 @@ impl SkillService {
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
                 AppType::Qoder,
+                AppType::Vibe,
             ] {
                 if skill.apps.is_enabled_for(&app) {
                     let destination = Self::get_app_skills_dir(&app)?.join(&directory);
@@ -1581,6 +1586,7 @@ impl SkillService {
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
                 | AppType::Qoder
+                | AppType::Vibe
         ) {
             if !enabled && !skill.apps.is_enabled_for(app) {
                 return Ok(());
@@ -1815,6 +1821,7 @@ impl SkillService {
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
                 AppType::Qoder,
+                AppType::Vibe,
             ] {
                 if apps.is_enabled_for(&app) {
                     let projection = (|| -> Result<()> {
@@ -1872,6 +1879,7 @@ impl SkillService {
                         | AppType::Copilot
                         | AppType::WorkBuddy
                         | AppType::Qoder
+                        | AppType::Vibe
                 ) || !apps.is_enabled_for(&app)
                     || Self::skill_exists_in_app(&dir_name, &app)
                 {

@@ -169,6 +169,11 @@ impl Database {
 
         conn.execute(&aggregation_sql, [cutoff])
             .map_err(|e| AppError::Database(format!("Rollup aggregation failed: {e}")))?;
+        crate::services::session_usage_vibe::remember_archived_estimates(
+            conn,
+            cutoff,
+            &effective_filter,
+        )?;
 
         // Ensure legacy session rows created before durable dedup tombstones
         // cannot be re-imported if an archived session file is touched later.

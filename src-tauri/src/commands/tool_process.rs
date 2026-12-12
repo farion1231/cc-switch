@@ -396,7 +396,7 @@ fn run_windows_tool_command_capture(
 
 /// Convert `\\wsl$\Distro\home\user\...` / `\\wsl.localhost\...` to a Linux path.
 #[cfg(target_os = "windows")]
-fn wsl_unc_path_to_linux(path: &Path) -> Option<String> {
+pub(crate) fn wsl_unc_path_to_linux(path: &Path) -> Option<String> {
     use std::path::{Component, Prefix};
 
     let mut components = path.components();

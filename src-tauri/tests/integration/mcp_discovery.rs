@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::support::{create_test_state, ensure_test_home, reset_test_fs, test_mutex};
 
-const SOURCES: [&str; 17] = [
+const SOURCES: [&str; 18] = [
     ".claude.json",
     ".codex/config.toml",
     ".gemini/settings.json",
@@ -28,6 +28,7 @@ const SOURCES: [&str; 17] = [
     ".codebuddy/.mcp.json",
     ".zcode/cli/config.json",
     ".qoder/settings.json",
+    ".vibe/config.toml",
 ];
 
 struct SourceFixture;
@@ -113,7 +114,7 @@ fn snapshots(home: &Path) -> BTreeMap<&'static str, Option<Vec<u8>>> {
 }
 
 #[test]
-fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids() {
+fn discovery_deduplicates_apps_is_read_only_and_import_keeps_flat_ids() {
     let _guard = test_mutex().lock().unwrap();
     let _sources = reset_sources();
     let state = create_test_state().unwrap();
@@ -179,6 +180,10 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
         SOURCES[16],
         r#"{"mcpServers":{"shared":{"command":"node"},"qoder-disabled":{"command":"node","disabled":true}}}"#,
     );
+    write_source(
+        SOURCES[17],
+        "[[mcp_servers]]\nname='shared'\ntransport='stdio'\ncommand='node'\n",
+    );
     let before = snapshots(ensure_test_home());
     let rows_before = serde_json::to_value(state.db.get_all_mcp_servers().unwrap()).unwrap();
 
@@ -213,7 +218,8 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
                 "hermes",
                 "mcode",
                 "pi",
-                "qoder"
+                "qoder",
+                "vibe"
             ]
         );
         assert!(
@@ -245,7 +251,7 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
     assert!(servers["shared"].apps.gemini && servers["shared"].apps.grokbuild);
     assert!(servers["shared"].apps.opencode && servers["shared"].apps.hermes);
     assert!(servers["shared"].apps.pi && servers["shared"].apps.mcode);
-    assert!(servers["shared"].apps.qoder);
+    assert!(servers["shared"].apps.qoder && servers["shared"].apps.vibe);
     assert!(McpService::scan_unmanaged(&state)
         .unwrap()
         .servers
@@ -323,6 +329,10 @@ fn discovery_skips_unreadable_managed_ids_without_hiding_new_native_entries() {
         SOURCES[16],
         r#"{"mcpServers":{"broken":{"command":"node"},"qoder-only":{"command":"node"}}}"#,
     );
+    write_source(
+        SOURCES[17],
+        "[[mcp_servers]]\nname='broken'\ntransport='stdio'\ncommand='node'\n",
+    );
     let before = snapshots(ensure_test_home());
     let result = McpService::scan_unmanaged(&state).unwrap();
     assert_eq!(ids(&result), ["new", "qoder-only"]);
@@ -395,6 +405,16 @@ fn selected_import_only_touches_chosen_ids() {
         SOURCES[16],
         r#"{"mcpServers":{"keep":{"type":"stdio","command":"node"},"qoder-skip":{"command":"node"}}}"#,
     );
+    write_source(
+        SOURCES[17],
+        r#"mcp_servers = [
+            {name='keep', transport='stdio', command='node'},
+            {name='managed', transport='stdio', command='node'},
+            {name='vibe-skip', transport='http', url='https://example.test', headers={Key='SECRET'}},
+            {name='disabled', transport='stdio', command='node', disabled=true},
+            {name='native', transport='http', url='https://example.test', auth={type='oauth'}}
+        ]"#,
+    );
     let before = snapshots(ensure_test_home());
 
     let selection: HashSet<String> = ["keep".to_string()].into();
@@ -405,13 +425,14 @@ fn selected_import_only_touches_chosen_ids() {
     let servers = state.db.get_all_mcp_servers().unwrap();
     assert_eq!(servers.len(), 2);
     assert!(servers["keep"].apps.claude && servers["keep"].apps.codex);
-    assert!(servers["keep"].apps.qoder);
+    assert!(servers["keep"].apps.qoder && servers["keep"].apps.vibe);
     assert!(!servers.contains_key("skip"));
     assert!(!servers.contains_key("qoder-skip"));
-    assert!(!servers["managed"].apps.claude);
-    assert_eq!(
-        ids(&McpService::scan_unmanaged(&state).unwrap()),
-        ["qoder-skip", "skip"]
-    );
+    assert!(!servers["managed"].apps.claude && !servers["managed"].apps.vibe);
+    let remaining = McpService::scan_unmanaged(&state).unwrap();
+    assert_eq!(ids(&remaining), ["qoder-skip", "skip", "vibe-skip"]);
+    assert!(!serde_json::to_string(&remaining)
+        .unwrap()
+        .contains("SECRET"));
     assert_eq!(snapshots(ensure_test_home()), before);
 }

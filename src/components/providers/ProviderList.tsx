@@ -38,6 +38,7 @@ import {
   useHermesModelConfig,
 } from "@/hooks/useHermes";
 import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
+import { useVibeLiveState } from "@/hooks/useVibe";
 import { useStreamCheck } from "@/hooks/useStreamCheck";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
@@ -170,6 +171,11 @@ export function ProviderList({
     isPending: isZcodeLiveIdsPending,
     error: zcodeLiveIdsError,
   } = useZcodeLiveProviderIds(appId === "zcode");
+  const {
+    data: vibeLiveState,
+    isPending: isVibeLiveStatePending,
+    error: vibeLiveStateError,
+  } = useVibeLiveState(appId === "vibe");
   const { data: hermesModelConfig } = useHermesModelConfig(appId === "hermes");
   const { data: openclawDefaultModel } = useOpenClawDefaultModel(
     appId === "openclaw",
@@ -218,6 +224,7 @@ export function ProviderList({
     (appId === "openclaw" && isOpenclawLiveIdsPending) ||
     (appId === "hermes" && isHermesLiveIdsPending) ||
     (appId === "zcode" && isZcodeLiveIdsPending) ||
+    (appId === "vibe" && isVibeLiveStatePending) ||
     (appHas(appId, "piFamily") && isPiCurrentStatePending);
 
   const isInConfig = useCallback(
@@ -239,6 +246,8 @@ export function ProviderList({
           return hermesLiveIds?.includes(provider.id) ?? false;
         case "zcode":
           return zcodeLiveIds?.includes(provider.id) ?? false;
+        case "vibe":
+          return vibeLiveState?.providerIds.includes(provider.id) ?? false;
         case "pi":
         case "omp":
           return isPiStateReady
@@ -255,6 +264,7 @@ export function ProviderList({
       openclawLiveIds,
       hermesLiveIds,
       zcodeLiveIds,
+      vibeLiveState,
       isPiStateReady,
       piCurrentState,
     ],
@@ -481,6 +491,14 @@ export function ProviderList({
           .map((model) => ({ id: model.id, name: model.name }));
       },
       hermesCurrentId: hermesModelConfig?.provider ?? null,
+      // Vibe 的默认那家现读配置：默认模型属于谁，谁就是「默认」
+      vibeDefault:
+        appId === "vibe"
+          ? {
+              providerId: vibeLiveState?.activeProviderId ?? null,
+              model: vibeLiveState?.activeModel ?? "",
+            }
+          : null,
       // Hermes 删掉的 dict 条目不再归它管（导入不会清理，只读就删不掉）；
       // 读不到 Hermes 配置时无从判断，仍按托管处理
       isHermesManaged: (provider) =>
@@ -532,6 +550,7 @@ export function ProviderList({
     hermesLiveIds,
     hermesLiveIdsError,
     hermesModelConfig?.provider,
+    vibeLiveState,
     isPiStateReady,
     currentProviderId,
     codebuddyAccounts,
@@ -578,7 +597,9 @@ export function ProviderList({
           ? hermesLiveIdsError
           : appId === "zcode"
             ? zcodeLiveIdsError
-            : null;
+            : appId === "vibe"
+              ? vibeLiveStateError
+              : null;
   const liveIdsErrorMessage = liveIdsError
     ? extractErrorMessage(liveIdsError)
     : "";
@@ -636,7 +657,8 @@ export function ProviderList({
             appId === "qoder" ||
             appId === "dsh" ||
             appId === "workbuddy" ||
-            appId === "codebuddy"
+            appId === "codebuddy" ||
+            appId === "vibe"
               ? undefined
               : () => importMutation.mutate()
           }
@@ -654,6 +676,8 @@ export function ProviderList({
     if (provider.category === "omo-slim")
       return provider.id === currentOmoSlimId;
     if (appId === "hermes") return provider.id === hermesModelConfig?.provider;
+    if (appId === "vibe")
+      return provider.id === vibeLiveState?.activeProviderId;
     return provider.id === currentProviderId;
   };
 

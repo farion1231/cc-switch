@@ -47,6 +47,9 @@ pub(crate) fn provider_exists_in_live_config(
             .map(|providers| providers.contains_key(provider_id)),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
+        AppType::Vibe => {
+            crate::vibe_config::read_live_state().map(|state| state.contains(provider_id))
+        }
         // 切换式应用的 live 只有当前那一家，没有按标识存的条目。
         AppType::Claude
         | AppType::ClaudeDesktop
@@ -84,7 +87,8 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Agy
         | AppType::Omp
         | AppType::Qoder
-        | AppType::Copilot => Err(AppError::Message(format!(
+        | AppType::Copilot
+        | AppType::Vibe => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
         ))),
@@ -365,6 +369,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
+        | AppType::Vibe
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -450,7 +455,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::Vibe => Ok(settings.clone()),
     }
 }
 
@@ -619,6 +625,12 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
         AppType::Qoder => {
             return Err(AppError::InvalidInput(
                 "Qoder providers are written by the Qoder provider service".into(),
+            ));
+        }
+        // Vibe 的条目和库由 `services::provider::vibe` 经 `vibe_config::apply` 提交
+        AppType::Vibe => {
+            return Err(AppError::InvalidInput(
+                "Mistral Vibe providers are written by the Vibe provider service".into(),
             ));
         }
         AppType::Claude => {
@@ -1064,6 +1076,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Codebuddy
                 | AppType::Copilot
                 | AppType::Qoder
+                | AppType::Vibe
         ) {
             continue;
         }
@@ -1236,6 +1249,9 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
             "Oh My Pi providers are read from Oh My Pi's native models file".to_string(),
         )),
         AppType::Copilot => crate::copilot_config::read_live_settings(),
+        AppType::Vibe => Err(AppError::InvalidInput(
+            "Mistral Vibe providers are read from its own config.toml".to_string(),
+        )),
     }
 }
 
@@ -1272,6 +1288,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
     }
 
     let settings_config = match app_type {
+        // 累加式应用走各自的服务（Vibe 见 `vibe_config::live_state`）
+        AppType::Vibe => return Ok(false),
         AppType::Codex => crate::codex_config::read_codex_live_settings()?,
         AppType::GrokBuild => {
             let mut settings = crate::grok_config::read_grok_live_settings()?;

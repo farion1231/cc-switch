@@ -930,9 +930,12 @@ export const extractProviderBaseUrl = (
   }
 
   const directBaseUrl =
-    // Kimi 的 provider.base_url；Copilot CLI 自带模型卡的 provider.baseUrl
+    // Kimi 的 provider.base_url；Copilot CLI 自带模型卡的 provider.baseUrl；
+    // Mistral Vibe 的 provider.api_base
     (isPlainObject(object.provider)
-      ? object.provider.base_url || object.provider.baseUrl
+      ? object.provider.base_url ||
+        object.provider.baseUrl ||
+        object.provider.api_base
       : undefined) ||
     object.baseUrl ||
     object.base_url ||

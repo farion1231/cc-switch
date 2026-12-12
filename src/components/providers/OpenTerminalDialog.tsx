@@ -123,6 +123,7 @@ const TERMINAL_APP_NAMES: Partial<Record<AppId, string>> = {
   agy: "Antigravity CLI",
   grokbuild: "Grok Build",
   copilot: "GitHub Copilot CLI",
+  vibe: "Mistral Vibe",
 };
 
 /** 跳过权限确认的参数：Claude Code 和 agy 同名，Codex 同时关掉沙箱，Grok Build 用自己的，Copilot CLI 用 `--allow-all` */
@@ -472,20 +473,22 @@ export function OpenTerminalDialog({
             </div>
           )}
 
-          <label className="flex cursor-pointer select-none items-start gap-2">
-            <Checkbox
-              checked={skipPermissions}
-              disabled={opening}
-              onCheckedChange={(value) => setSkipPermissions(value === true)}
-              className="mt-0.5"
-            />
-            <span className="min-w-0 text-body text-fg-1">
-              {t("provider.openTerminalDialog.skipPermissions")}
-              <code className="ms-1.5 break-all font-mono text-caption text-fg-3">
-                {skipPermissionsFlag(appId)}
-              </code>
-            </span>
-          </label>
+          {appId !== "vibe" && (
+            <label className="flex cursor-pointer select-none items-start gap-2">
+              <Checkbox
+                checked={skipPermissions}
+                disabled={opening}
+                onCheckedChange={(value) => setSkipPermissions(value === true)}
+                className="mt-0.5"
+              />
+              <span className="min-w-0 text-body text-fg-1">
+                {t("provider.openTerminalDialog.skipPermissions")}
+                <code className="ms-1.5 break-all font-mono text-caption text-fg-3">
+                  {skipPermissionsFlag(appId)}
+                </code>
+              </span>
+            </label>
+          )}
 
           <div className="space-y-1">
             <label

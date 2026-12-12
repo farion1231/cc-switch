@@ -16,6 +16,7 @@ export type AppType =
   | "kimi"
   | "dsh"
   | "qoder"
+  | "vibe"
   | "agy"
   | "omp"
   | "copilot"
@@ -25,6 +26,7 @@ export type AppType =
 export interface SkillApps {
   claude: boolean;
   "claude-desktop"?: boolean;
+  vibe?: boolean;
   codex: boolean;
   gemini: boolean;
   grokbuild?: boolean;

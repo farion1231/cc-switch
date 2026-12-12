@@ -506,6 +506,9 @@ export function loginAccountKey(
       return "codebuddy";
     case "qoder":
       return "qoder";
+    case "vibe":
+      // Vibe 的官方卡登在 Vibe 自己那里，CC Switch 只挑模型
+      return "vibe";
     default:
       return "claude";
   }

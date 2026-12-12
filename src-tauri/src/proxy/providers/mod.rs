@@ -145,6 +145,8 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         | AppType::WorkBuddy
         | AppType::Codebuddy => return None,
         AppType::ZCode | AppType::Qoder => return None,
+        // Vibe 没有本地路由（spec.local_proxy = false）
+        AppType::Vibe => return None,
     })
 }
 

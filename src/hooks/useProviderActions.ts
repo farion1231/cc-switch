@@ -327,6 +327,10 @@ export function useProviderActions(
             messageKey = "notifications.agyRestartRequired";
             defaultMessage =
               "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效";
+          } else if (activeApp === "vibe") {
+            // Vibe 的「添加」走 add_provider_to_live_config，走到这里是「设为默认」
+            messageKey = "notifications.vibeDefaultSet";
+            defaultMessage = "已设为默认";
           } else if (
             // 共存式应用走到这里是「添加」；Hermes、Kimi 用同一个动作设默认，仍算「切换」
             appHas(activeApp, "additive") &&

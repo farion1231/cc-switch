@@ -469,6 +469,7 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_pi_session' THEN 'Pi (Session)' \
          WHEN '_zcode_session' THEN 'ZCode (Session)' \
          WHEN '_omp_session' THEN 'Oh My Pi (Session)' \
+         WHEN '_vibe_session' THEN 'Mistral Vibe (Session)' \
          ELSE {log_alias}.provider_id END)"
     )
 }
@@ -2673,6 +2674,7 @@ fn find_direct_model_pricing_row(
         if let Some(stripped) = strip_model_date_suffix(&candidate) {
             queue.push_back(stripped);
         }
+        queue.extend(vibe_pricing_aliases(&candidate));
     }
 
     for candidate in &candidates {
@@ -3043,6 +3045,12 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         if let Some(stripped) = strip_claude_thinking_suffix(&candidate) {
             push_derived(&mut queue, stripped);
         }
+        for model_id in vibe_pricing_aliases(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id,
+                allow_prefix_match: false,
+            });
+        }
     }
 
     candidates
@@ -3275,6 +3283,71 @@ fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {
     }
     let base = model_id.strip_suffix("-thinking")?;
     (base.len() > "claude-".len()).then(|| base.to_string())
+}
+
+/// Vibe catalogue aliases are exact-only fallbacks. Keep the original ID
+/// first so an explicit price always takes precedence over a derived one.
+fn vibe_pricing_aliases(model_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(glm) = model_id.strip_prefix("zai-glm-") {
+        out.push(format!("glm-{glm}"));
+    }
+    // Only rewrite an isolated pair of digits in a known version position.
+    let version = model_id
+        .strip_prefix("deepseek-v")
+        .filter(|v| v.len() > 3)
+        .or_else(|| model_id.strip_prefix("glm-"))
+        .or_else(|| {
+            model_id
+                .strip_prefix("mistral-")?
+                .split_once('-')
+                .map(|(_, v)| v)
+        });
+    if let Some(version) = version {
+        if let [b'0'..=b'9', b'-', b'0'..=b'9', tail @ ..] = version.as_bytes() {
+            if tail.is_empty() || tail.starts_with(b"-") {
+                let mut dotted = model_id.to_owned();
+                let sep = model_id.len() - version.len() + 1;
+                dotted.replace_range(sep..=sep, ".");
+                out.push(dotted);
+                if model_id.starts_with("mistral-") && version.ends_with("-0") && tail.is_empty() {
+                    out.push(model_id[..sep].to_owned());
+                }
+            }
+        }
+    }
+    if let Some(base) = strip_model_mmdd_suffix(model_id) {
+        out.push(base);
+    }
+    let latest = match model_id {
+        "mistral-medium-latest" | "mistral-vibe-cli-latest" | "mistral-medium" => {
+            "mistral-medium-3.5"
+        }
+        "mistral-small-latest" => "mistral-small-4",
+        "mistral-large-latest" => "mistral-large-3-2512",
+        "devstral-latest" => "devstral-2-2512",
+        "codestral-latest" => "codestral-2508",
+        _ => return out,
+    };
+    out.push(latest.to_owned());
+    out
+}
+
+/// Strip a 4-digit `-MMDD` release suffix (e.g. `deepseek-v4.1-flash-1017`)
+/// for known families. Leaves YYMM suffixes like `devstral-2-2512` untouched
+/// because the first two digits (> 12) fail the month check.
+fn strip_model_mmdd_suffix(model_id: &str) -> Option<String> {
+    const FAMILIES: &[&str] = &["deepseek-", "glm-", "qwen-", "mistral-"];
+    if !FAMILIES.iter().any(|prefix| model_id.starts_with(prefix)) {
+        return None;
+    }
+    let (base, suffix) = model_id.rsplit_once('-')?;
+    if !base.contains('-') || suffix.len() != 4 || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let month: u32 = suffix[..2].parse().ok()?;
+    let day: u32 = suffix[2..].parse().ok()?;
+    chrono::NaiveDate::from_ymd_opt(2000, month, day).map(|_| base.to_string())
 }
 
 fn should_try_pricing_prefix_match(model_id: &str) -> bool {
