@@ -841,7 +841,11 @@ impl SkillService {
     /// Identify the source repository independently of its branch or commit.
     fn doc_url_repository(&self, url: &str) -> Option<String> {
         let url = url::Url::parse(url).ok()?;
-        Some(self.https_doc_path(&url, |_| true)?.repository_url(&url))
+        let mut repository = self.https_doc_path(&url, |_| true)?.repository_url(&url);
+        if url.host_str() == Some(GITHUB_HOST) && url.port().is_none() {
+            repository.make_ascii_lowercase();
+        }
+        Some(repository)
     }
 
     // ========== 路径管理 ==========

@@ -1076,9 +1076,12 @@ mod tests {
 
         let next_parent = "3333333333333333333333333333333333333333";
         let next_child = "4444444444444444444444444444444444444444";
+        // GitHub treats the new spelling as the same repository.
+        let updated_modules =
+            modules.replace("../child.git", "https://github.com/Example/Child.git");
         let updated_parent = archive(
             &[
-                ("catalog/.gitmodules", modules),
+                ("catalog/.gitmodules", &updated_modules),
                 ("catalog/skills/local/SKILL.md", "---\nname: local\n---\n"),
             ],
             &["catalog/skills/child/"],
@@ -1104,7 +1107,7 @@ mod tests {
         );
         fixtures.insert(format!("https://api.github.com/repos/example/catalog/git/trees/{next_parent}?recursive=1"), serde_json::json!({"truncated": false,"tree":[{"path":"skills/child","mode":"160000","type":"commit","sha":next_child}]}).to_string().into_bytes());
         fixtures.insert(
-            format!("https://github.com/example/child/archive/{next_child}.zip"),
+            format!("https://github.com/Example/Child/archive/{next_child}.zip"),
             updated_child,
         );
 
@@ -1114,7 +1117,7 @@ mod tests {
         let updated = service.update_skill(&db, &installed.id).await.unwrap();
         assert_eq!(
             updated.readme_url.as_deref(),
-            Some(format!("https://github.com/example/child/blob/{next_child}/SKILL.md").as_str())
+            Some(format!("https://github.com/Example/Child/blob/{next_child}/SKILL.md").as_str())
         );
         assert_eq!(
             fs::read_to_string(installed_dir.join("scripts/check.txt")).unwrap(),
@@ -1934,6 +1937,25 @@ ld.git # comment
         assert_eq!(
             SkillService::submodule_doc_url(&root, &sources).unwrap(),
             format!("https://git.example.test/team/sub/child/-/blob/{CHILD_SHA}/SKILL.md")
+        );
+    }
+
+    #[test]
+    fn only_github_repository_coordinates_ignore_case() {
+        let service = SkillService::new();
+        let url = format!("https://github.com/Acme/Tool/blob/{CHILD_SHA}/Docs/SKILL.md");
+        assert_eq!(
+            service.doc_url_repository(&url).as_deref(),
+            Some("https://github.com/acme/tool")
+        );
+        assert_eq!(
+            service.extract_doc_path_from_url(&url).as_deref(),
+            Some("Docs/SKILL.md")
+        );
+        let gitlab = format!("https://gitlab.com/Acme/Tool/-/blob/{CHILD_SHA}/Docs/SKILL.md");
+        assert_eq!(
+            service.doc_url_repository(&gitlab).as_deref(),
+            Some("https://gitlab.com/Acme/Tool")
         );
     }
 
