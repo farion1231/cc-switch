@@ -51,6 +51,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
 };
 
+mod reprice;
+
 const CODEX_THREAD_REQUEST_ID_PREFIX: &str = "codex_session:thread-v1";
 
 /// 累计 token 用量（跟踪 total_token_usage 字段）
@@ -2246,8 +2248,8 @@ fn update_codex_sync_state_on_conn(
 ) -> Result<(), AppError> {
     update_sync_state_on_conn(conn, file_path, modified, parsed.line_offset)?;
     conn.execute(
-        "UPDATE session_log_sync SET last_byte_offset = ?1 WHERE file_path = ?2",
-        rusqlite::params![parsed.observed_bytes, file_path],
+        "UPDATE session_log_sync SET last_byte_offset = ?1, parser_state = ?3 WHERE file_path = ?2",
+        rusqlite::params![parsed.observed_bytes, file_path, reprice::VERSION],
     )?;
     Ok(())
 }
@@ -2682,7 +2684,14 @@ fn sync_single_codex_file(
         .cursors
         .get(&file_path_str)
         .and_then(|c| c.last_byte_offset);
-    if file_modified == last_modified && last_byte_offset == i64::try_from(file_size).ok() {
+    let legacy = last_offset > 0
+        && pass
+            .cursors
+            .get(&file_path_str)
+            .is_none_or(|cursor| cursor.parser_state.is_none());
+    let unchanged =
+        file_modified == last_modified && last_byte_offset == i64::try_from(file_size).ok();
+    if unchanged && (!legacy || !reprice::has_retained_usage(db, file_path)?) {
         return Ok(CodexFileSyncResult::default());
     }
 
@@ -2860,6 +2869,20 @@ fn sync_single_codex_file(
     }
 
     let mut result = CodexFileSyncResult::default();
+    if legacy {
+        reprice::repair(
+            db,
+            &parsed,
+            root_thread_id,
+            replay_prefix,
+            last_offset,
+            &mut pass.pricing,
+        )?;
+        if unchanged {
+            reprice::mark_checked(db, &file_path_str)?;
+            return Ok(result);
+        }
+    }
     let mut to_insert: Vec<(&ParsedTokenEvent, String)> = Vec::new();
     for (token_offset, event) in parsed.token_events.iter().enumerate() {
         let Some(event_index) = event.event_index else {
