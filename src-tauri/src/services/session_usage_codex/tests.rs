@@ -2731,6 +2731,72 @@ fn codex_fast_pricing_matches_request_before_tier_change_and_skips_other_models(
 }
 
 #[test]
+fn codex_fast_pricing_ends_when_a_snapshot_omits_the_tier() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    // ThreadSettingsSnapshot is complete and skips `service_tier` once cleared.
+    let cleared = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+            cleared,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_continuation_page_inherits_the_previous_page_tier() -> Result<(), AppError> {
+    clear_codex_replay_caches();
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let model = "gpt-6.3-astra";
+    let first = rollout_path(dir.path(), PARENT_ID);
+    let page = dir.path().join(format!(
+        "rollout-2026-07-10T03-00-20-{PARENT_ID}_{PARENT_PAGE_ID}.jsonl"
+    ));
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &first,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+        ],
+    );
+    write_jsonl(
+        &page,
+        &[
+            paginated_session_meta_at(
+                PARENT_ID,
+                None,
+                None,
+                Some(PARENT_ID),
+                "2026-07-10T03:00:20Z",
+            ),
+            // turn_context does not carry the tier, so the page has no tier signal of its own.
+            turn_context_for_model_at(model, "2026-07-10T03:00:21Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:22Z"),
+        ],
+    );
+    let files = [first.as_path(), page.as_path()];
+    assert_eq!(sync_test_file(&db, &first, &files)?.imported, 1);
+    assert_eq!(sync_test_file(&db, &page, &files)?.imported, 1);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 2, "0.00164")])
+}
+
+#[test]
 fn test_thread_settings_model_without_turn_context() -> Result<(), AppError> {
     let dir = tempdir().unwrap();
     let file = rollout_path(dir.path(), PARENT_ID);

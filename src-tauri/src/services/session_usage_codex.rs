@@ -1250,6 +1250,78 @@ fn resolve_continuation_baseline(
     Ok(None)
 }
 
+/// Gives a continuation page the tier its predecessor ended with, if the page
+/// records usage before any tier signal of its own. Runs at most once per parse.
+#[allow(clippy::too_many_arguments)]
+fn inherit_continuation_tier(
+    tier_known: &mut bool,
+    current_fast: &mut bool,
+    is_continuation: bool,
+    file_path: &Path,
+    meta_thread_id: Option<&str>,
+    history_base_id: Option<&str>,
+    rollout_index: Option<&RolloutIndex>,
+) {
+    if *tier_known || !is_continuation {
+        return;
+    }
+    *tier_known = true;
+    if let Some(fast) = continuation_tier(file_path, meta_thread_id, history_base_id, rollout_index)
+    {
+        *current_fast = fast;
+    }
+}
+
+/// Same predecessor search as `resolve_continuation_baseline`. Unlike the token
+/// baseline, an unreadable predecessor only costs the Fast estimate, so it is
+/// skipped instead of deferring the import.
+fn continuation_tier(
+    file_path: &Path,
+    meta_thread_id: Option<&str>,
+    history_base_id: Option<&str>,
+    rollout_index: Option<&RolloutIndex>,
+) -> Option<bool> {
+    let rollout_index = rollout_index?;
+    let current_file_name = file_path.file_name();
+    let ids = meta_thread_id
+        .into_iter()
+        .chain(history_base_id.filter(|id| Some(*id) != meta_thread_id));
+    ids.filter_map(|id| rollout_index.get(id))
+        .flat_map(|candidates| candidates.iter().rev())
+        .filter(|prev| prev.file_name() < current_file_name)
+        .find_map(|prev| last_tier_in_file(prev))
+}
+
+fn last_tier_in_file(path: &Path) -> Option<bool> {
+    let file = fs::File::open(path).ok()?;
+    let mut reader = codex_rollout_file::reader_from_file(path, file).ok()?;
+    let mut bytes = Vec::new();
+    let mut tier = None;
+    while reader.read_until(b'\n', &mut bytes).ok()? > 0 {
+        let line = std::str::from_utf8(&bytes).unwrap_or_default();
+        if line.contains("\"thread_settings_applied\"") || line.contains("\"turn_context\"") {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+                let payload = value.get("payload");
+                if value.get("type").and_then(serde_json::Value::as_str) == Some("turn_context") {
+                    if let Some(fast) = payload.and_then(codex_pricing::fast_tier) {
+                        tier = Some(fast);
+                    }
+                } else if let Some(settings) = payload
+                    .filter(|p| {
+                        p.get("type").and_then(serde_json::Value::as_str)
+                            == Some("thread_settings_applied")
+                    })
+                    .and_then(|p| p.get("thread_settings"))
+                {
+                    tier = Some(codex_pricing::snapshot_fast(settings));
+                }
+            }
+        }
+        bytes.clear();
+    }
+    tier
+}
+
 #[cfg(test)]
 fn parse_codex_file(
     file_path: &Path,
@@ -1289,6 +1361,9 @@ fn parse_codex_file_with_index(
     let mut parent = ParentResolution::None;
     let mut current_model = "unknown".to_string();
     let mut current_fast = false;
+    // A continuation page may record usage before its own tier signal; it then
+    // inherits the tier the previous page ended with (looked up at most once).
+    let mut tier_known = false;
     // `total_token_usage` is session-cumulative, including across model and
     // rate-limit bucket changes. Divergent snapshots are handled by preferring
     // exact `last_token_usage`, not by splitting the cumulative baseline.
@@ -1458,6 +1533,7 @@ fn parse_codex_file_with_index(
                 if let Some(payload) = value.get("payload") {
                     if let Some(fast) = codex_pricing::fast_tier(payload) {
                         current_fast = fast;
+                        tier_known = true;
                     }
                     if let Some(model) = payload
                         .get("model")
@@ -1478,11 +1554,9 @@ fn parse_codex_file_with_index(
                     // Resumed/Desktop threads may change models without another
                     // turn_context. Only update attribution: the cumulative token
                     // baseline and duplicate snapshots still belong to the session.
-                    if let Some(fast) = payload
-                        .get("thread_settings")
-                        .and_then(codex_pricing::fast_tier)
-                    {
-                        current_fast = fast;
+                    if let Some(settings) = payload.get("thread_settings") {
+                        current_fast = codex_pricing::snapshot_fast(settings);
+                        tier_known = true;
                     }
                     if let Some(model) = payload
                         .get("thread_settings")
@@ -1521,6 +1595,15 @@ fn parse_codex_file_with_index(
                 let last = info
                     .get("last_token_usage")
                     .and_then(parse_cumulative_tokens);
+                inherit_continuation_tier(
+                    &mut tier_known,
+                    &mut current_fast,
+                    is_continuation,
+                    file_path,
+                    meta_thread_id.as_deref(),
+                    history_base_thread_id.as_deref(),
+                    rollout_index,
+                );
                 let mut request_model = None;
                 let mut request_fast = current_fast;
                 if let Some(pending) = pending_usage.take() {
@@ -1679,6 +1762,15 @@ fn parse_codex_file_with_index(
                 } else {
                     response_id.to_string()
                 };
+                inherit_continuation_tier(
+                    &mut tier_known,
+                    &mut current_fast,
+                    is_continuation,
+                    file_path,
+                    meta_thread_id.as_deref(),
+                    history_base_thread_id.as_deref(),
+                    rollout_index,
+                );
                 pending_usage = Some(PendingUsageRecord {
                     key,
                     usage,

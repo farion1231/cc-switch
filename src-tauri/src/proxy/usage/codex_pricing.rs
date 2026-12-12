@@ -12,6 +12,13 @@ pub(crate) fn fast_tier(settings: &Value) -> Option<bool> {
         .map(|tier| matches!(tier.as_str(), Some("priority" | "fast")))
 }
 
+/// `thread_settings_applied` carries a complete `ThreadSettingsSnapshot`, which
+/// skips `service_tier` once it is cleared: a missing tier means Standard here,
+/// unlike a partial `turn_context`, where it means "unchanged".
+pub(crate) fn snapshot_fast(thread_settings: &Value) -> bool {
+    fast_tier(thread_settings).unwrap_or(false)
+}
+
 pub(crate) fn response_tier(value: &Value) -> Option<bool> {
     // An absent/null response tier gives us no evidence of a server override.
     let reported = |v: &Value| {
