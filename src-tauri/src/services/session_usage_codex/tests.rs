@@ -2529,6 +2529,273 @@ fn test_thread_settings_model_switch_imports_correct_usage_and_cost() -> Result<
     Ok(())
 }
 
+fn assert_codex_costs(db: &Database, expected: &[(&str, i64, &str)]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let mut stmt = conn.prepare(
+        "SELECT model, cost_multiplier, total_cost_usd FROM proxy_request_logs ORDER BY created_at",
+    )?;
+    let mut rows = stmt.query([])?;
+    for &(model, multiplier, cost) in expected {
+        let row = rows.next()?.unwrap();
+        assert_eq!(row.get::<_, String>(0)?, model);
+        assert_eq!(
+            row.get::<_, String>(1)?.parse::<Decimal>().unwrap(),
+            Decimal::from(multiplier)
+        );
+        assert_eq!(
+            row.get::<_, String>(2)?.parse::<Decimal>().unwrap(),
+            cost.parse::<Decimal>().unwrap()
+        );
+    }
+    assert!(rows.next()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    let mut reset = turn_context_for_model_at(model, "2026-07-10T03:00:06Z");
+    reset["payload"]["service_tier"] = serde_json::Value::Null;
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn_context_for_model_at(model, "2026-07-10T03:00:01Z"),
+            token_count(100, 50, 10),
+            fast,
+            // Desktop emits turn_context without repeating the thread's service tier.
+            turn_context_for_model_at(model, "2026-07-10T03:00:04Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            reset,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_unchanged_codex_file_is_skipped(&db, &file)?;
+
+    // 50 fresh input, 50 cached input and 10 output tokens cost $0.00082.
+    let expected = [
+        (model, 1, "0.00082"),
+        (model, 2, "0.00164"),
+        (model, 1, "0.00082"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn codex_long_context_uses_total_input_and_does_not_mutate_cached_prices() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(272_000, 272_000, 10),
+            token_count_at(544_001, 544_000, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(544_101, 544_050, 30, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    let expected = [
+        (model, 2, "0.2184"),
+        (model, 2, "0.436432"),
+        (model, 2, "0.00164"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd='0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(100, 50, 10),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(300, 150, 30, "2026-07-10T03:00:04Z"),
+            token_count_at(400, 200, 40, "2026-07-10T03:00:05Z"),
+            token_count_at(272_401, 272_200, 50, "2026-07-10T03:00:06Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    lock_conn!(db.conn).execute_batch(
+        "UPDATE session_log_sync SET parser_state=NULL;
+         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082';
+         UPDATE proxy_request_logs SET total_cost_usd='0.109208' WHERE input_tokens=272001;
+         UPDATE proxy_request_logs SET output_tokens=11 WHERE created_at=strftime('%s','2026-07-10T03:00:03Z');
+         UPDATE proxy_request_logs SET total_cost_usd='77' WHERE created_at=strftime('%s','2026-07-10T03:00:04Z');
+         DELETE FROM proxy_request_logs WHERE created_at=strftime('%s','2026-07-10T03:00:05Z');"
+    )?;
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00164"),
+            (model, 1, "0.00082"),
+            (model, 1, "77"),
+            (model, 2, "0.436432"),
+        ],
+    )?;
+    assert_unchanged_codex_file_is_skipped(&db, &file)
+}
+
+#[test]
+fn codex_fast_pricing_keeps_the_tier_of_pending_compaction() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.2-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("fast");
+    let mut reset = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("default");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_usage_record_at("resp_compact", 100, 50, 10, "2026-07-10T03:00:02Z"),
+            reset,
+            token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:04Z"),
+            token_count_at(100, 50, 10, "2026-07-10T03:00:05Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+fn codex_fast_pricing_matches_request_before_tier_change_and_skips_other_models(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    let mut usage = token_usage_record_at("resp_turn", 100, 50, 10, "2026-07-10T03:00:02Z");
+    usage["payload"]["usage"]["cache_write_input_tokens"] = serde_json::json!(20);
+    let mut count =
+        token_count_with_last_at(100, 50, 10, 100, 50, 10, "default", "2026-07-10T03:00:04Z");
+    count["payload"]["info"]["last_token_usage"] = usage["payload"]["usage"].clone();
+    let next_model = "gpt-6.2-sol";
+    let mut reset = thread_settings_at(serde_json::json!(next_model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("auto");
+    let mut custom = turn_context_for_model_at("gpt-6-custom", "2026-07-10T03:00:06Z");
+    custom["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            usage,
+            reset,
+            count,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            custom,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00172"),
+            (next_model, 1, "0.000205"),
+            ("gpt-6-custom", 1, "0"),
+        ],
+    )
+}
+
+#[test]
+fn codex_fast_pricing_ends_when_a_snapshot_omits_the_tier() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    // ThreadSettingsSnapshot is complete and skips `service_tier` once cleared.
+    let cleared = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+            cleared,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_continuation_page_inherits_the_previous_page_tier() -> Result<(), AppError> {
+    clear_codex_replay_caches();
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let model = "gpt-6.3-astra";
+    let first = rollout_path(dir.path(), PARENT_ID);
+    let page = dir.path().join(format!(
+        "rollout-2026-07-10T03-00-20-{PARENT_ID}_{PARENT_PAGE_ID}.jsonl"
+    ));
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &first,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+        ],
+    );
+    write_jsonl(
+        &page,
+        &[
+            paginated_session_meta_at(
+                PARENT_ID,
+                None,
+                None,
+                Some(PARENT_ID),
+                "2026-07-10T03:00:20Z",
+            ),
+            // turn_context does not carry the tier, so the page has no tier signal of its own.
+            turn_context_for_model_at(model, "2026-07-10T03:00:21Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:22Z"),
+        ],
+    );
+    let files = [first.as_path(), page.as_path()];
+    assert_eq!(sync_test_file(&db, &first, &files)?.imported, 1);
+    assert_eq!(sync_test_file(&db, &page, &files)?.imported, 1);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 2, "0.00164")])
+}
+
 #[test]
 fn test_thread_settings_model_without_turn_context() -> Result<(), AppError> {
     let dir = tempdir().unwrap();
