@@ -464,6 +464,7 @@ pub(crate) fn outgoing_exclusive(owner: &Owner<'_>) -> Vec<(String, TomlValue)> 
 /// 登录（登录暂存第一次建立时用）。
 struct RowFacts {
     retired: Vec<KnownTable>,
+    unverified_retired: Vec<String>,
     third_party_keys: Vec<String>,
     official_logins: Vec<Value>,
 }
@@ -471,6 +472,7 @@ struct RowFacts {
 fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
     let mut facts = RowFacts {
         retired: Vec::new(),
+        unverified_retired: crate::codex_history_migration::remembered_legacy_codex_route_ids(),
         third_party_keys: Vec::new(),
         official_logins: Vec::new(),
     };
@@ -490,6 +492,20 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
                 }
             }
             continue;
+        }
+        facts
+            .unverified_retired
+            .extend(crate::codex_history_migration::unverified_legacy_codex_route_ids(provider));
+        for route in
+            crate::codex_history_migration::legacy_codex_route_evidence(&provider.settings_config)?
+        {
+            // The id remains managed even when its live endpoint no longer
+            // matches the saved evidence (e.g. a renamed card or edited URL).
+            facts.unverified_retired.push(route.id.clone());
+            facts.retired.push(KnownTable {
+                id: route.id,
+                base_url: route.base_url,
+            });
         }
         // 只收真的指向第三方上游的行的 Key（路由表，或旧版顶层的 `openai_base_url`）。首启从
         // `codex login --with-api-key` 导入的 default 行也是非官方，但它的 config 没有路由，
@@ -803,6 +819,9 @@ pub(crate) fn plan(
         route,
         catalog: catalog.is_some(),
         retired: facts.retired,
+        unverified_retired: facts.unverified_retired,
+        preserve_retired_routes:
+            crate::codex_history_migration::history_may_reference_legacy_routes(),
     };
     let official_login = match &auth {
         AuthGoal::Official(row_auth) => codex_login::official_login_requirement(row_auth),
@@ -1523,6 +1542,48 @@ mod tests {
         assert!(written(Some("ccs-gone/v4"), Some("high")).is_empty());
         assert!(written(Some("ccs-ds/off"), None).is_empty());
         assert!(written(None, Some("high")).is_empty());
+    }
+
+    #[test]
+    fn imported_api_key_login_is_kept_while_legacy_route_evidence_is_collected() {
+        let _home = crate::test_support::TestHome::new();
+        let db = crate::database::Database::memory().unwrap();
+        let own = crate::provider::Provider::with_id(
+            "default".into(),
+            "Imported login".into(),
+            json!({"auth":{"OPENAI_API_KEY":"synthetic-user-login"},"config":"model = \"test-model\"\n"}),
+            None,
+        );
+        assert!(!super::is_official(&own));
+        db.save_provider(&crate::app_config::AppType::Codex, &own)
+            .unwrap();
+        let evidence = crate::codex_history_migration::LegacyCodexRoute {
+            id: "retired-relay".into(),
+            base_url: "https://retired.example/v1".into(),
+        };
+        let relay = crate::provider::Provider::with_id(
+            "relay-row".into(),
+            "Relay".into(),
+            json!({
+                "auth":{"OPENAI_API_KEY":"synthetic-relay-key"},
+                "config":"model_provider = \"custom\"\n[model_providers.custom]\nname = \"Relay\"\nbase_url = \"https://relay.example/v1\"\n",
+                "ccSwitchLegacyRoutes":[serde_json::to_value(evidence).unwrap()],
+            }),
+            None,
+        );
+        db.save_provider(&crate::app_config::AppType::Codex, &relay)
+            .unwrap();
+        let facts = super::row_facts(&db).unwrap();
+        assert_eq!(facts.third_party_keys, vec!["synthetic-relay-key"]);
+        assert!(facts
+            .unverified_retired
+            .iter()
+            .any(|id| id == "retired-relay"));
+        assert!(facts
+            .retired
+            .iter()
+            .any(|route| route.id == "retired-relay"
+                && route.base_url == "https://retired.example/v1"));
     }
 
     #[test]
