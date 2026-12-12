@@ -10,6 +10,7 @@ import {
   lineHint,
   pickLines,
   resetCreditsLine,
+  shortDate,
   tierLine,
   toneForLeft,
 } from "@/components/quota/quotaRules";
@@ -366,5 +367,24 @@ describe("Codex Credits balance", () => {
 
   it("says under a dollar instead of rounding a small balance to zero", () => {
     expect(creditsLine(t, 10, { locale: "en" })!.short).toBe("<$1");
+  });
+});
+
+describe("shortDate", () => {
+  it("compares the year against explicit now instead of wall-clock time", () => {
+    const target = new Date(2026, 10, 30, 12).toISOString();
+    const sameYearNow = new Date(2026, 10, 12, 12).getTime();
+    const nextYearNow = new Date(2027, 0, 2, 12).getTime();
+
+    expect(shortDate(target, "en", sameYearNow)).toBe("Nov 30");
+    expect(shortDate(target, "en", nextYearNow)).toBe("Nov 30, 2026");
+
+    const crossYearTarget = new Date(2027, 0, 15, 12).toISOString();
+    const resets = resetCreditsLine(
+      t,
+      { expiresAt: [crossYearTarget] },
+      { now: new Date(2026, 11, 20, 12).getTime(), locale: "en" },
+    );
+    expect(resets?.caption).toBe("Jan 15, 2027到期");
   });
 });
