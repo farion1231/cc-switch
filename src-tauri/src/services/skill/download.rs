@@ -90,15 +90,15 @@ impl SkillService {
         stored_readme_url: Option<&str>,
     ) -> Option<&'a DiscoverableSkill> {
         let stored_doc_path = stored_readme_url.and_then(|url| self.extract_doc_path_from_url(url));
-        let stored_repo = stored_readme_url.and_then(|url| self.doc_url_repository(url));
+        let branch = &remote_skills.first()?.repo_branch;
+        let stored_source = stored_readme_url.and_then(|url| self.document_source(url, branch));
         let same_repo = remote_skills.iter().filter(|skill| {
-            stored_repo.as_ref().is_none_or(|repository| {
+            stored_source.as_ref().is_none_or(|stored| {
                 skill
                     .readme_url
                     .as_deref()
-                    .and_then(|url| self.doc_url_repository(url))
-                    .as_ref()
-                    == Some(repository)
+                    .and_then(|url| self.document_source(url, &skill.repo_branch))
+                    .is_some_and(|source| source.same_repository(stored))
             })
         });
         let has_install_name = |skill: &&DiscoverableSkill| {
@@ -126,7 +126,11 @@ impl SkillService {
                 _ => {
                     let mut named = matches.into_iter().filter(has_install_name);
                     let found = named.next()?;
-                    return named.next().is_none().then_some(found);
+                    // Search installs lack a catalog path. Directory aliases of
+                    // the same pinned document still identify identical content.
+                    return named
+                        .all(|other| other.readme_url == found.readme_url)
+                        .then_some(found);
                 }
             }
         }
