@@ -76,6 +76,36 @@ pub(super) fn rewrite_codex_responses_endpoint_to_anthropic(
     (rewritten, passthrough_query)
 }
 
+/// Rewrite Codex's `/responses` (and variants) to Gemini Native's
+/// `/v1beta/models/{model}:generateContent` or `:streamGenerateContent?alt=sse`.
+pub(super) fn rewrite_codex_responses_endpoint_to_gemini_native(
+    endpoint: &str,
+    body: &Value,
+) -> (String, Option<String>) {
+    let (_path, query) = split_endpoint_and_query(endpoint);
+    let passthrough_query = query.map(ToString::to_string);
+    let model =
+        crate::proxy::providers::transform_gemini::extract_gemini_model(body).unwrap_or("unknown");
+    let model = crate::proxy::gemini_url::normalize_gemini_model_id(model);
+    let is_stream = body
+        .get("stream")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let target_path = if is_stream {
+        format!("/v1beta/models/{model}:streamGenerateContent")
+    } else {
+        format!("/v1beta/models/{model}:generateContent")
+    };
+    let rewritten_query =
+        merge_query_params(passthrough_query.as_deref(), is_stream.then_some("alt=sse"));
+    let rewritten = match rewritten_query.as_deref() {
+        Some(query) if !query.is_empty() => format!("{target_path}?{query}"),
+        _ => target_path,
+    };
+
+    (rewritten, rewritten_query)
+}
+
 pub(super) fn rewrite_codex_endpoint_for_copilot(
     inbound_endpoint: &str,
     supported_endpoint: &str,

@@ -1608,7 +1608,10 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
         AppType::Codex | AppType::GrokBuild => {
             managed_oauth
                 || full_url
-                || matches!(api_format, Some("openai_chat" | "anthropic"))
+                || matches!(
+                    api_format,
+                    Some("openai_chat" | "anthropic" | "gemini_native")
+                )
                 || provider
                     .settings_config
                     .get("config")
@@ -1617,6 +1620,7 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
                     .is_some_and(|wire_api| {
                         crate::codex_config::is_chat_wire_api(&wire_api)
                             || crate::codex_config::is_anthropic_wire_api(&wire_api)
+                            || crate::codex_config::is_gemini_native_wire_api(&wire_api)
                     })
         }
         _ => false,

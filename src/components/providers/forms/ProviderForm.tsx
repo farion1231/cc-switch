@@ -906,15 +906,17 @@ function ProviderFormFull({
         ? "openai_chat"
         : initialData?.meta?.apiFormat === "anthropic"
           ? "anthropic"
-          : initialData?.meta?.apiFormat === "openai_responses"
-            ? "openai_responses"
-            : (codexApiFormatFromWireApi(
-                extractCodexWireApi(
-                  typeof initialData?.settingsConfig?.config === "string"
-                    ? initialData.settingsConfig.config
-                    : "",
-                ),
-              ) ?? "openai_responses");
+          : initialData?.meta?.apiFormat === "gemini_native"
+            ? "gemini_native"
+            : initialData?.meta?.apiFormat === "openai_responses"
+              ? "openai_responses"
+              : (codexApiFormatFromWireApi(
+                  extractCodexWireApi(
+                    typeof initialData?.settingsConfig?.config === "string"
+                      ? initialData.settingsConfig.config
+                      : "",
+                  ),
+                ) ?? "openai_responses");
 
   const initialCodexCopilotApiFormat =
     initialData?.meta?.codexCopilotApiFormat ?? "auto";

@@ -3940,11 +3940,13 @@ mod codex_stack {
             &AppType::Codex,
             &third_party,
             false,
+            false,
             false
         ));
         assert!(!should_strip_codex_openai_only_fields(
             &AppType::Codex,
             &official,
+            false,
             false,
             false
         ));
@@ -3958,12 +3960,21 @@ mod codex_stack {
             &AppType::Codex,
             &managed,
             false,
+            false,
             false
         ));
-        // 转 Chat / 转 Anthropic 的路径不带原生 Responses 字段。
+        // 转 Chat / 转 Anthropic / 转 Gemini Native 的路径不带原生 Responses 字段。
         assert!(!should_strip_codex_openai_only_fields(
             &AppType::Codex,
             &third_party,
+            true,
+            false,
+            false
+        ));
+        assert!(!should_strip_codex_openai_only_fields(
+            &AppType::Codex,
+            &third_party,
+            false,
             true,
             false
         ));
@@ -3971,12 +3982,14 @@ mod codex_stack {
             &AppType::Codex,
             &third_party,
             false,
+            false,
             true
         ));
         // Grok Build 走 xAI 自己的清洗，不归这里管。
         assert!(!should_strip_codex_openai_only_fields(
             &AppType::GrokBuild,
             &third_party,
+            false,
             false,
             false
         ));

@@ -1146,7 +1146,9 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
         ("claude", "gemini_native"),
         ("codex", "openai_chat"),
         ("codex", "anthropic"),
+        ("codex", "gemini_native"),
         ("grokbuild", "openai_chat"),
+        ("grokbuild", "gemini_native"),
     ] {
         let provider = build_from_link(app, Some(format));
         assert_eq!(
@@ -1161,8 +1163,6 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
 fn test_api_format_rejects_unknown_values_and_unsupported_apps() {
     for (app, format) in [
         ("claude", "openai"),
-        ("codex", "gemini_native"),
-        ("grokbuild", "gemini_native"),
         ("gemini", "openai_chat"),
         ("hermes", "gemini_native"),
         ("mcode", "gemini_native"),

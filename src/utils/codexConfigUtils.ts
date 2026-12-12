@@ -483,6 +483,14 @@ export const CODEX_ANTHROPIC_WIRE_API_VALUES: readonly string[] = [
   "claude",
 ];
 
+export const CODEX_GEMINI_NATIVE_WIRE_API_VALUES: readonly string[] = [
+  "gemini_native",
+  "gemini-native",
+  "gemini",
+  "google_generative_ai",
+  "google-generative-ai",
+];
+
 // 判断给定的 wire_api 字符串是否表示 Codex 的 Chat Completions 协议
 export const isCodexChatWireApi = (
   wireApi: string | undefined | null,
@@ -496,11 +504,19 @@ export const isCodexAnthropicWireApi = (
     (wireApi ?? "").trim().toLowerCase(),
   );
 
+export const isCodexGeminiNativeWireApi = (
+  wireApi: string | undefined | null,
+): boolean =>
+  CODEX_GEMINI_NATIVE_WIRE_API_VALUES.includes(
+    (wireApi ?? "").trim().toLowerCase(),
+  );
+
 export const codexApiFormatFromWireApi = (
   wireApi: string | undefined | null,
 ): CodexApiFormat | undefined => {
   if (isCodexChatWireApi(wireApi)) return "openai_chat";
   if (isCodexAnthropicWireApi(wireApi)) return "anthropic";
+  if (isCodexGeminiNativeWireApi(wireApi)) return "gemini_native";
   switch ((wireApi ?? "").trim().toLowerCase()) {
     case "responses":
     case "openai_responses":
