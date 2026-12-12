@@ -76,6 +76,42 @@ describe("per-model capabilities", () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
+  it("keeps Persistent independent of the selected efforts and default", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [
+            {
+              model: "model-1",
+              reasoningLevels: ["high"],
+              defaultReasoningLevel: "high",
+            },
+          ],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    const toggle = screen.getByRole("switch", { name: /Persistent/ });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    const expectLevels = (...reasoningLevels: string[]) =>
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          reasoningLevels,
+          defaultReasoningLevel: "high",
+        }),
+      ]);
+    expectLevels("high", "persistent");
+    await user.click(screen.getByText("high"));
+    await user.click(await screen.findByRole("option", { name: "ultra" }));
+    await user.keyboard("{Escape}");
+    expectLevels("high", "ultra", "persistent");
+    await user.click(toggle);
+    expectLevels("high", "ultra");
+  });
+
   it.each(["auto", "openai_chat", "openai_responses"] as const)(
     "hides unsupported Fast and Lite for Copilot %s",
     (copilotApiFormat) => {
@@ -91,6 +127,7 @@ describe("per-model capabilities", () => {
       );
       expect(screen.queryByRole("combobox", { name: "Fast" })).toBeNull();
       expect(screen.queryByRole("combobox", { name: "Lite" })).toBeNull();
+      expect(screen.queryByRole("switch", { name: /Persistent/ })).toBeNull();
     },
   );
   it("shows stored Fast and Lite and updates the selected row", async () => {
@@ -157,6 +194,7 @@ describe("per-model capabilities", () => {
       />,
     );
     expect(screen.queryByRole("combobox", { name: "工具模式" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: /Persistent/ })).toBeNull();
   });
 
   it("says the default is off and resets overrides", async () => {

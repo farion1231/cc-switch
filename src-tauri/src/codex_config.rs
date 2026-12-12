@@ -1378,8 +1378,8 @@ fn codex_catalog_input_modalities(
     modalities.iter().map(|item| (*item).to_string()).collect()
 }
 
-/// Canonical reasoning effort levels Codex understands, with the same
-/// descriptions the official gpt-5.5 template uses. `none` disables thinking.
+/// Ordered reasoning depths. Persistent is a separate mode, not a candidate
+/// for the highest-effort fallback; see `apply_codex_per_model_tiers`.
 const CODEX_REASONING_LEVEL_DESCRIPTIONS: &[(&str, &str)] = &[
     ("none", "Disable Thinking"),
     ("minimal", "Minimal reasoning"),
@@ -2836,6 +2836,25 @@ fn apply_codex_per_model_tiers(
         if let Some(mode) = &spec.tool_mode {
             obj.insert("cc_switch_tool_mode".into(), json!(mode));
         }
+        // A third-party relay may mirror an official model without supporting
+        // Persistent. Opt in per row, after resolving the ordinary efforts.
+        let persistent = native
+            && spec
+                .reasoning_levels
+                .as_ref()
+                .is_some_and(|levels| levels.iter().any(|level| level == "persistent"));
+        if let Some(levels) = obj
+            .get_mut("supported_reasoning_levels")
+            .and_then(Value::as_array_mut)
+        {
+            if !persistent {
+                levels.retain(|level| level["effort"] != "persistent");
+            } else if !levels.iter().any(|level| level["effort"] == "persistent") {
+                levels.push(json!({
+                    "effort": "persistent", "description": "Keep working on long-running tasks"
+                }));
+            }
+        }
         if !native {
             continue;
         }
@@ -3740,6 +3759,44 @@ pub(crate) fn resolve_cc_switch_catalog_path(
     Some(resolved)
 }
 
+// Compare ordinary effort IDs, not descriptions. Enabling Persistent alone
+// must not turn the model's inherited depths or default into sticky overrides.
+fn restore_codex_reasoning_levels(entry: &Value, baseline: &Value, restored: &mut Value) {
+    fn depths(row: &Value) -> Vec<&str> {
+        row.get("supported_reasoning_levels")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|level| level.get("effort").and_then(Value::as_str))
+            .filter(|level| *level != "persistent")
+            .collect()
+    }
+    let mut levels = depths(entry);
+    if !levels.is_empty()
+        && (levels != depths(baseline)
+            || entry.get("default_reasoning_level") != baseline.get("default_reasoning_level"))
+    {
+        if let Some(default) = entry.get("default_reasoning_level").and_then(Value::as_str) {
+            restored["defaultReasoningLevel"] = json!(default);
+        }
+    } else {
+        levels.clear();
+    }
+    if codex_has_persistent_mode(entry) {
+        levels.push("persistent");
+    }
+    if !levels.is_empty() {
+        restored["reasoningLevels"] = json!(levels);
+    }
+}
+
+fn codex_has_persistent_mode(entry: &Value) -> bool {
+    entry
+        .get("supported_reasoning_levels")
+        .and_then(Value::as_array)
+        .is_some_and(|levels| levels.iter().any(|level| level["effort"] == "persistent"))
+}
+
 /// Pure reverse-parsing core: convert Codex catalog JSON text back into the
 /// frontend's simplified model-mapping shape. Returns `None` when the catalog
 /// is unparseable, has no `models` array, or yields zero valid entries.
@@ -3812,30 +3869,7 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                         .get("additional_speed_tiers")
                         .and_then(Value::as_array)
                         .is_some_and(|tiers| !tiers.is_empty());
-                // Compare effort IDs, not descriptions: wording changes in the official
-                // catalog must not become sticky user overrides on recovery.
-                let efforts = |row: &Value| {
-                    row.get("supported_reasoning_levels")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|level| level.get("effort").and_then(Value::as_str))
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                };
-                let levels = efforts(entry);
-                if !levels.is_empty()
-                    && (levels != efforts(found)
-                        || entry.get("default_reasoning_level")
-                            != found.get("default_reasoning_level"))
-                {
-                    restored["reasoningLevels"] = json!(levels);
-                    if let Some(default) =
-                        entry.get("default_reasoning_level").and_then(Value::as_str)
-                    {
-                        restored["defaultReasoningLevel"] = json!(default);
-                    }
-                }
+                restore_codex_reasoning_levels(entry, found, &mut restored);
                 if let Some(lite) = entry.get("cc_switch_lite").and_then(Value::as_bool) {
                     restored["lite"] = json!(lite);
                 }
@@ -3899,7 +3933,15 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
             }
         }
 
-        entries.push(Value::Object(obj));
+        let mut restored = Value::Object(obj);
+        if codex_has_persistent_mode(entry) {
+            restore_codex_reasoning_levels(
+                entry,
+                &load_codex_native_responses_template(),
+                &mut restored,
+            );
+        }
+        entries.push(restored);
     }
 
     if entries.is_empty() {

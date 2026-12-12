@@ -2394,6 +2394,8 @@
     "autoReviewModelNoList": "이 카드에는 모델 목록이 없습니다. Codex는 공식 codex-auto-review로 승인 여부를 판단하며, ChatGPT 계정으로 전달하는 일부 중계 서비스만 이 모델을 지원합니다. 지원하지 않으면 404 오류가 발생합니다. 위 모델 목록에 모델을 추가하면 선택할 수 있습니다.",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
+    "catalogPersistentLabel": "Persistent",
+    "catalogPersistentHint": "기본 추론 수준을 변경하지 않고 Codex에서 이 모델의 지속 모드(∞)를 표시합니다. 클라이언트와 업스트림이 모두 지원하는 경우에만 켜세요. 변경 후 Codex를 다시 시작하세요.",
     "catalogFastHint": "켜면 Codex에서 이 모델에 Fast 속도 단계를 선택할 수 있고 요청에 service_tier=priority가 포함됩니다. 공식 GPT 모델은 공식 속도 단계를 그대로 사용합니다. 공식 ChatGPT 계정으로 요청을 전달하는 중계 서비스(예: CPA)만 이를 지원하며, 할당량이 더 빠르게 소모됩니다. 다른 업스트림에서는 오류가 발생하거나 더 높은 요금이 청구될 수 있습니다. Codex 데스크톱 앱은 ChatGPT에 로그인한 경우에만 Fast를 표시합니다. 데스크톱 앱에서 로그인한 뒤 설정의 '직접 연결 전환 시 공식 로그인 유지'를 켜면(또는 라우팅 모드를 사용하면) 사용할 수 있으며, 요청은 계속 이 카드로 전송됩니다. 로그인하지 않으면 Codex CLI(/fast)에서만 사용할 수 있습니다. 이전에 공식 공급자 카드에서 선택한 Fast가 이 공급자에도 즉시 적용됩니다. 통합 모드에서도 적용됩니다. 변경 후 Codex를 다시 시작하세요.",
     "catalogLiteHint": "켜면 Codex가 이 모델에 Responses Lite 형식으로 요청합니다. 도구 정의는 입력에 들어가고 모든 턴의 추론이 포함되며, 사용량은 이전 추론을 포함한 것으로 계산되므로 추론을 중복 추정해 컨텍스트가 일찍 압축되지 않습니다. 이 형식은 공식 ChatGPT 계정으로 전달하는 중계 서비스만 지원합니다. 다른 업스트림에서는 도구가 누락되거나 오류가 발생할 수 있으니 기본값을 유지하세요. 변경 후 Codex를 다시 시작하세요.",
     "tierDefaultOff": "기본값(끔)",
