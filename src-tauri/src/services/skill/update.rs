@@ -1,5 +1,6 @@
 //! 更新检测：目录哈希、检查与执行更新、本地元数据刷新。
 
+use super::discovery::SkillScan;
 use super::*;
 
 impl SkillService {
@@ -208,6 +209,49 @@ impl SkillService {
         Self::compute_legacy_dir_hash(remote_dir).is_ok_and(|legacy| legacy == cached_hash)
     }
 
+    fn find_update_source<'a, 'b>(
+        &self,
+        remote_skills: &'a [DiscoverableSkill],
+        skill: &InstalledSkill,
+        mut installed: impl Iterator<Item = &'b InstalledSkill>,
+    ) -> Option<&'a DiscoverableSkill> {
+        let candidate = self.find_remote_skill_for_install(
+            remote_skills,
+            &skill.directory,
+            &skill.name,
+            skill.readme_url.as_deref(),
+        )?;
+        let candidate_name = candidate.directory.rsplit('/').next()?;
+        if candidate_name.eq_ignore_ascii_case(&skill.directory) {
+            return Some(candidate);
+        }
+        // Repeated mounts point at the same child document. A surviving mount
+        // can be a relocation only if no installed sibling still claims it.
+        let document = |url: &str| {
+            Some((
+                self.doc_url_repository(url)?,
+                self.extract_doc_path_from_url(url)?,
+            ))
+        };
+        let Some(source_doc) = candidate.readme_url.as_deref().and_then(document) else {
+            return Some(candidate);
+        };
+        if skill.readme_url.as_deref().and_then(document).as_ref() != Some(&source_doc) {
+            return Some(candidate);
+        }
+        let claimed = installed.any(|other| {
+            other.directory.eq_ignore_ascii_case(candidate_name)
+                && other.repo_host.as_deref().unwrap_or(GITHUB_HOST)
+                    == skill.repo_host.as_deref().unwrap_or(GITHUB_HOST)
+                && other.repo_owner == skill.repo_owner
+                && other.repo_name == skill.repo_name
+                && other.repo_branch.as_deref().unwrap_or("main")
+                    == skill.repo_branch.as_deref().unwrap_or("main")
+                && other.readme_url.as_deref().and_then(document).as_ref() == Some(&source_doc)
+        });
+        (!claimed).then_some(candidate)
+    }
+
     /// 检查所有已安装 Skill 的更新
     ///
     /// 仅检查有 repo_owner 的 Skill（本地 Skill 跳过），
@@ -265,7 +309,9 @@ impl SkillService {
 
             // 扫描仓库中的所有 Skill 目录
             let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
-            if let Err(e) = self.scan_dir_recursive(temp_dir, temp_dir, &repo, &mut remote_skills) {
+            if let Err(e) =
+                self.scan_dir_recursive(temp_dir, SkillScan::Update, &repo, &mut remote_skills)
+            {
                 // 扫到一半失败：已扫到的照常比对，但如实报告这个仓库可能不完整
                 log::warn!("检查更新时扫描 {}/{} 失败: {e}", owner, name);
                 failures.push(Self::repo_failure(&repo, e.to_string()));
@@ -277,11 +323,8 @@ impl SkillService {
             let _state_guard = skill_state_read_guard();
 
             for skill in group_skills {
-                let remote_match = Self::find_remote_skill_for_install(
-                    &remote_skills,
-                    &skill.directory,
-                    skill.readme_url.as_deref(),
-                );
+                let remote_match =
+                    self.find_update_source(&remote_skills, skill, group_skills.iter());
                 let remote_skill_dir = match remote_match {
                     Some(rs) => match Self::resolve_discoverable_skill_source_dir(temp_dir, rs) {
                         Some(path) => path,
@@ -366,7 +409,7 @@ impl SkillService {
     ) -> Result<(
         tempfile::TempDir,
         String,
-        Vec<super::submodules::SubmoduleMount>,
+        super::submodules::SubmoduleSources,
     )> {
         timeout(DOWNLOAD_TOTAL_TIMEOUT, self.download_repo(repo))
             .await
@@ -438,21 +481,41 @@ impl SkillService {
 
         // 在解压的仓库中查找 Skill 源目录
         let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
-        let _ = self.scan_dir_recursive(temp_dir, temp_dir, &repo, &mut remote_skills);
+        let _ = self.scan_dir_recursive(temp_dir, SkillScan::Update, &repo, &mut remote_skills);
         Self::apply_submodule_doc_urls(temp_dir, &mut remote_skills, &mounts);
 
-        let remote_match = Self::find_remote_skill_for_install(
-            &remote_skills,
-            &skill.directory,
-            skill.readme_url.as_deref(),
-        )
-        .ok_or_else(|| {
-            anyhow!(format_skill_error(
-                "SKILL_DIR_NOT_FOUND",
-                &[("path", &skill.directory)],
-                Some("checkRepoUrl"),
-            ))
-        })?;
+        let _state_guard = skill_state_write_guard();
+        let installed = db.get_all_installed_skills()?;
+        // 下载和扫描期间用户可能已经卸载了该 Skill。必须在任何备份、删除或
+        // 复制之前重新确认记录仍存在；否则即使最终的 metadata UPDATE 能发现
+        // 缺行，这里也会先把已卸载的 SSOT 目录重新创建出来。
+        let mut current_skill = installed
+            .get(&skill.id)
+            .cloned()
+            .ok_or_else(|| anyhow!("Skill no longer installed: {}", skill.id))?;
+        if current_skill.directory != skill.directory
+            || current_skill.repo_host != skill.repo_host
+            || current_skill.repo_owner != skill.repo_owner
+            || current_skill.repo_name != skill.repo_name
+            || current_skill.repo_branch != skill.repo_branch
+            || current_skill.installed_at != skill.installed_at
+        {
+            return Err(anyhow!("Skill changed during update: {}", skill.id));
+        }
+        Self::require_valid_directory(&current_skill.directory)?;
+        current_skill.apps.pi = Self::skill_exists_in_app(&current_skill.directory, &AppType::Pi);
+        current_skill.apps.omp = Self::skill_exists_in_app(&current_skill.directory, &AppType::Omp);
+        let skill = current_skill;
+
+        let remote_match = self
+            .find_update_source(&remote_skills, &skill, installed.values())
+            .ok_or_else(|| {
+                anyhow!(format_skill_error(
+                    "SKILL_DIR_NOT_FOUND",
+                    &[("path", &skill.directory)],
+                    Some("checkRepoUrl"),
+                ))
+            })?;
 
         let source = Self::resolve_discoverable_skill_source_dir(temp_dir, remote_match)
             .ok_or_else(|| {
@@ -471,30 +534,6 @@ impl SkillService {
             .canonicalize()
             .ok()
             .and_then(|source| Self::doc_path_for_source(&canonical_temp, &source));
-
-        // Downloads do not mutate local state, so acquire only now and hold the
-        // guard through the SSOT replacement, DB metadata update, and app sync.
-        let _state_guard = skill_state_write_guard();
-
-        // 下载和扫描期间用户可能已经卸载了该 Skill。必须在任何备份、删除或
-        // 复制之前重新确认记录仍存在；否则即使最终的 metadata UPDATE 能发现
-        // 缺行，这里也会先把已卸载的 SSOT 目录重新创建出来。
-        let mut current_skill = db
-            .get_installed_skill(&skill.id)?
-            .ok_or_else(|| anyhow!("Skill no longer installed: {}", skill.id))?;
-        if current_skill.directory != skill.directory
-            || current_skill.repo_host != skill.repo_host
-            || current_skill.repo_owner != skill.repo_owner
-            || current_skill.repo_name != skill.repo_name
-            || current_skill.repo_branch != skill.repo_branch
-            || current_skill.installed_at != skill.installed_at
-        {
-            return Err(anyhow!("Skill changed during update: {}", skill.id));
-        }
-        Self::require_valid_directory(&current_skill.directory)?;
-        current_skill.apps.pi = Self::skill_exists_in_app(&current_skill.directory, &AppType::Pi);
-        current_skill.apps.omp = Self::skill_exists_in_app(&current_skill.directory, &AppType::Omp);
-        let skill = current_skill;
 
         let dest = ssot_dir.join(&skill.directory);
         let mut deployments = Vec::new();
@@ -554,7 +593,7 @@ impl SkillService {
         let (new_name, new_description) = Self::read_skill_name_desc(&skill_md, &skill.directory);
 
         // 更新 readme_url
-        let doc_path = Self::choose_doc_path(
+        let doc_path = self.choose_doc_path(
             resolved_doc_path,
             skill.readme_url.as_deref(),
             &skill.directory,

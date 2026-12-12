@@ -1,3 +1,4 @@
+use super::discovery::SkillScan;
 use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
@@ -398,12 +399,12 @@ async fn branch_fallback_keeps_non_404_error_from_main() {
 #[tokio::test]
 async fn stalled_download_stops_branch_fallback_and_carries_repo_coordinates() {
     // 下载停滞换个分支也不会好：不去试 master，停滞原因原样报出并补上坐标
-    let (result, attempted) =
-        run_branch_fallback(&branch_fallback_repo("main"), |branch| match branch {
-            "main" => Err(SkillService::download_stalled_error()),
-            _ => Err(http404_error()),
-        })
-        .await;
+    let repo = branch_fallback_repo("main");
+    let (result, attempted) = run_branch_fallback(&repo, |branch| match branch {
+        "main" => Err(SkillService::download_stalled_error(&repo)),
+        _ => Err(http404_error()),
+    })
+    .await;
     assert_eq!(attempted, ["main"]);
     let err = error_json(&result.unwrap_err());
     assert_eq!(err["code"], "DOWNLOAD_STALLED");
@@ -764,7 +765,9 @@ fn gitlab_doc_url_round_trips_through_extract_doc_path() {
         "https://gitlab.example.com/blob/tools/skills/-/blob/main/demo/SKILL.md"
     );
     assert_eq!(
-        SkillService::extract_doc_path_from_url(&url).as_deref(),
+        SkillService::new()
+            .extract_doc_path_from_url(&url)
+            .as_deref(),
         Some("demo/SKILL.md")
     );
     assert!(SkillService::build_skill_doc_url(
@@ -927,7 +930,9 @@ fn gitea_doc_url_round_trips_through_extract_doc_path() {
         "https://git.example.com:3000/team/skills/src/branch/main/tools/blob/demo/SKILL.md"
     );
     assert_eq!(
-        SkillService::extract_doc_path_from_url(&url).as_deref(),
+        SkillService::new()
+            .extract_doc_path_from_url(&url)
+            .as_deref(),
         Some("tools/blob/demo/SKILL.md")
     );
     // 标记按位置认，不在整条地址里搜：GitHub 仓库里有 src/branch 目录、
@@ -956,13 +961,15 @@ fn gitea_doc_url_round_trips_through_extract_doc_path() {
         ),
     ] {
         assert_eq!(
-            SkillService::extract_doc_path_from_url(url).as_deref(),
+            SkillService::new()
+                .extract_doc_path_from_url(url)
+                .as_deref(),
             Some(expected),
             "{url}"
         );
     }
     assert_eq!(
-        SkillService::extract_doc_path_from_url("https://github.com/o/r"),
+        SkillService::new().extract_doc_path_from_url("https://github.com/o/r"),
         None
     );
 }
@@ -1314,6 +1321,31 @@ fn reverse_order_link_chain_resolves_through_a_directory_alias() {
         fs::read_to_string(base.join("link00")).unwrap(),
         "shared content"
     );
+}
+
+#[test]
+fn skill_document_can_read_a_file_through_its_own_directory_alias() {
+    for alias in ["alias", "z-alias"] {
+        let root = tempdir().unwrap();
+        let base = root.path().join("base");
+        fs::create_dir_all(base.join("content")).unwrap();
+        fs::write(base.join("content/template.md"), "shared skill").unwrap();
+        let links = [
+            (root.path().join(alias), "base".into()),
+            (base.join("inner"), format!("../{alias}/content")),
+            (
+                base.join("SKILL.md"),
+                format!("../{alias}/inner/template.md"),
+            ),
+        ];
+        SkillService::resolve_symlinks_in_dir(root.path(), &links, &mut 0).unwrap();
+        for dir in [&base, &root.path().join(alias)] {
+            assert_eq!(
+                fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+                "shared skill"
+            );
+        }
+    }
 }
 
 #[test]
@@ -3641,27 +3673,31 @@ fn update_lookup_uses_unique_metadata_name_without_overriding_directory_match() 
     let scan = || {
         let mut skills = Vec::new();
         SkillService::new()
-            .scan_dir_recursive(temp.path(), temp.path(), &repo, &mut skills)
+            .scan_dir_recursive(temp.path(), SkillScan::Update, &repo, &mut skills)
             .expect("scan skills");
         skills
     };
 
     let skills = scan();
     assert_eq!(
-        SkillService::find_remote_skill_for_install(&skills, "weread-skills", None)
+        SkillService::new()
+            .find_remote_skill_for_install(&skills, "weread-skills", "weread-skills", None)
             .map(|skill| skill.directory.as_str()),
         Some("skills")
     );
 
     write_skill(&temp.path().join("other"), "weread-skills");
     assert!(
-        SkillService::find_remote_skill_for_install(&scan(), "weread-skills", None).is_none(),
+        SkillService::new()
+            .find_remote_skill_for_install(&scan(), "weread-skills", "weread-skills", None)
+            .is_none(),
         "duplicate metadata names must remain ambiguous during updates"
     );
 
     write_skill(&temp.path().join("weread-skills"), "Other Skill");
     assert_eq!(
-        SkillService::find_remote_skill_for_install(&scan(), "weread-skills", None)
+        SkillService::new()
+            .find_remote_skill_for_install(&scan(), "weread-skills", "weread-skills", None)
             .map(|skill| skill.directory.as_str()),
         Some("weread-skills"),
         "an exact directory match must keep its original priority"
@@ -3671,10 +3707,12 @@ fn update_lookup_uses_unique_metadata_name_without_overriding_directory_match() 
     write_skill(root_only.path(), "Root Skill");
     let mut root_skills = Vec::new();
     SkillService::new()
-        .scan_dir_recursive(root_only.path(), root_only.path(), &repo, &mut root_skills)
+        .scan_dir_recursive(root_only.path(), SkillScan::Update, &repo, &mut root_skills)
         .expect("scan root skill");
     assert!(
-        SkillService::find_remote_skill_for_install(&root_skills, "removed-child", None).is_none(),
+        SkillService::new()
+            .find_remote_skill_for_install(&root_skills, "removed-child", "removed-child", None)
+            .is_none(),
         "a removed child skill must not fall back to an unrelated root skill"
     );
 }
@@ -3688,7 +3726,7 @@ fn directory_named_skill_md_does_not_hide_catalog_skills() {
     SkillService::new()
         .scan_dir_recursive(
             catalog.path(),
-            catalog.path(),
+            SkillScan::Discovery,
             &repo("example", "catalog", true),
             &mut skills,
         )
@@ -3716,7 +3754,7 @@ fn discovery_lists_one_copy_per_install_name_like_waza_layout() {
     };
     let mut skills = Vec::new();
     SkillService::new()
-        .scan_dir_recursive(temp.path(), temp.path(), &repo, &mut skills)
+        .scan_dir_recursive(temp.path(), SkillScan::Update, &repo, &mut skills)
         .expect("scan skills");
     assert_eq!(skills.len(), 6, "检查更新要看到每一份，扫描本身不去重");
 
@@ -3740,12 +3778,18 @@ fn update_lookup_prefers_persisted_source_path_after_metadata_rename() {
     };
     let mut skills = Vec::new();
     SkillService::new()
-        .scan_dir_recursive(temp.path(), temp.path(), &repo, &mut skills)
+        .scan_dir_recursive(temp.path(), SkillScan::Update, &repo, &mut skills)
         .expect("scan skills");
 
     let stored_url = "https://github.com/owner/repo/blob/main/skills/SKILL.md";
     assert_eq!(
-        SkillService::find_remote_skill_for_install(&skills, "weread-skills", Some(stored_url),)
+        SkillService::new()
+            .find_remote_skill_for_install(
+                &skills,
+                "weread-skills",
+                "weread-skills",
+                Some(stored_url),
+            )
             .map(|skill| skill.directory.as_str()),
         Some("skills"),
         "persisted source path should survive metadata changes and competing matches"
@@ -4010,7 +4054,7 @@ fn choose_doc_path_prefers_resolved_source_over_stale_readme_url() {
     // （末级目录名），readme_url 是仓库根 URL，真实嵌套路径只能来自
     // 解析出的源目录。若退回"readme_url 提取优先、directory 拼接兜底"，
     // 本断言即失败（旧逻辑产出 alibabacloud-cli-guidance/SKILL.md → 404）。
-    let doc_path = SkillService::choose_doc_path(
+    let doc_path = SkillService::new().choose_doc_path(
         Some("skills/developertools/solutions/alibabacloud-cli-guidance/SKILL.md".to_string()),
         Some("https://github.com/aliyun/alibabacloud-aiops-skills"),
         "alibabacloud-cli-guidance",
@@ -4052,8 +4096,97 @@ async fn install_existing_skill_directory_preserves_pinned_submodule_document() 
         .unwrap();
     assert_eq!(installed.readme_url, skill.readme_url);
     assert_eq!(installed.repo_name.as_deref(), Some("catalog"));
+    for (repository, marker, document) in [
+        (
+            "https://github.com/acme/child",
+            "blob",
+            "examples/-/blob/demo/SKILL.md",
+        ),
+        (
+            "https://gitlab.com/acme/blob/child",
+            "-/blob",
+            "examples/SKILL.md",
+        ),
+        (
+            "https://git.example/team/child",
+            "src/commit",
+            "examples/-/blob/demo/SKILL.md",
+        ),
+    ] {
+        let url = format!("{repository}/{marker}/{sha}/{document}");
+        let source = SkillRepo {
+            host: url::Url::parse(repository)
+                .unwrap()
+                .host_str()
+                .unwrap()
+                .into(),
+            ..parent.clone()
+        };
+        assert_eq!(
+            SkillService::new().doc_url_repository(&url).as_deref(),
+            Some(repository)
+        );
+        assert_eq!(
+            SkillService::new()
+                .extract_doc_path_from_url(&url)
+                .as_deref(),
+            Some(document)
+        );
+        assert_eq!(
+            service
+                .pinned_discovery_doc_url(&source, Some(&url))
+                .as_deref(),
+            Some(url.as_str())
+        );
+    }
+    // The same path can name a GitLab project inside a namespace called src/commit.
+    let ambiguous =
+        format!("https://git.example/team/child/src/commit/{sha}/examples/-/blob/{sha}/SKILL.md");
+    let source = SkillRepo {
+        host: "git.example".into(),
+        ..parent.clone()
+    };
+    let nested_gitlab =
+        format!("https://git.example/team/child/src/commit/tools/-/blob/{sha}/SKILL.md");
+    assert_eq!(
+        service
+            .pinned_discovery_doc_url(&source, Some(&nested_gitlab))
+            .as_deref(),
+        Some(nested_gitlab.as_str())
+    );
+    for (platform, repository, document) in [
+        (
+            RepoPlatform::Gitea,
+            "https://git.example/team/child".to_owned(),
+            format!("examples/-/blob/{sha}/SKILL.md"),
+        ),
+        (
+            RepoPlatform::GitLab,
+            format!("https://git.example/team/child/src/commit/{sha}/examples"),
+            "SKILL.md".into(),
+        ),
+    ] {
+        service
+            .platform_cache
+            .lock_recover()
+            .insert(source.host.clone(), platform);
+        assert_eq!(service.doc_url_repository(&ambiguous), Some(repository));
+        assert_eq!(
+            service.extract_doc_path_from_url(&ambiguous),
+            Some(document)
+        );
+        assert_eq!(
+            service
+                .pinned_discovery_doc_url(&source, Some(&ambiguous))
+                .as_deref(),
+            Some(ambiguous.as_str())
+        );
+    }
     for candidate in [
         format!("https://unconfigured.example/team/child/-/blob/{sha}/SKILL.md"),
+        format!("https://gitlab.com/team/child/-/tree/{sha}/SKILL.md"),
+        format!("https://github.com/team/child/tree/{sha}/SKILL.md"),
+        format!("https://gitlab.com/team/child/src/branch/{sha}/SKILL.md"),
         "https://gitlab.com/team/child/-/blob/main/SKILL.md".into(),
     ] {
         assert!(service
@@ -4066,7 +4199,7 @@ async fn install_existing_skill_directory_preserves_pinned_submodule_document() 
 fn choose_doc_path_falls_back_to_readme_url_path_then_directory() {
     // 无解析结果（SSOT 目录已存在、未重新下载）时沿用旧 readme_url 的仓库内
     // 路径，兼容 blob/tree 两种格式并补 SKILL.md 后缀
-    let doc_path = SkillService::choose_doc_path(
+    let doc_path = SkillService::new().choose_doc_path(
         None,
         Some("https://github.com/o/r/tree/main/skills/foo"),
         "foo",
@@ -4074,7 +4207,7 @@ fn choose_doc_path_falls_back_to_readme_url_path_then_directory() {
     assert_eq!(doc_path, "skills/foo/SKILL.md");
 
     // 旧 readme_url 已是完整文档路径时原样保留
-    let doc_path = SkillService::choose_doc_path(
+    let doc_path = SkillService::new().choose_doc_path(
         None,
         Some("https://github.com/o/r/blob/main/skills/foo/SKILL.md"),
         "foo",
@@ -4082,7 +4215,7 @@ fn choose_doc_path_falls_back_to_readme_url_path_then_directory() {
     assert_eq!(doc_path, "skills/foo/SKILL.md");
 
     // 两者都没有时按 directory 拼接
-    let doc_path = SkillService::choose_doc_path(None, None, "skills/foo");
+    let doc_path = SkillService::new().choose_doc_path(None, None, "skills/foo");
     assert_eq!(doc_path, "skills/foo/SKILL.md");
 }
 
@@ -4461,13 +4594,20 @@ fn scan_skills_from_archive_preserves_chained_file_and_directory_links() {
     {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
         let opts = SimpleFileOptions::default();
-        zip.start_file("repo-main/docs/template.md", opts).unwrap();
+        zip.start_file("repo-main/skills/base/content/template.md", opts)
+            .unwrap();
         zip.write_all(b"---\nname: Shared\ndescription: linked\n---\n")
             .unwrap();
         zip.start_file("repo-main/skills/base/script.py", opts)
             .unwrap();
         zip.write_all(b"pass\n").unwrap();
-        zip.add_symlink("repo-main/docs/shared.md", "template.md", opts)
+        zip.add_symlink(
+            "repo-main/docs/shared.md",
+            "../skills/alias/inner/template.md",
+            opts,
+        )
+        .unwrap();
+        zip.add_symlink("repo-main/skills/base/inner", "../alias/content", opts)
             .unwrap();
         zip.add_symlink(
             "repo-main/skills/base/SKILL.md",
@@ -4482,6 +4622,36 @@ fn scan_skills_from_archive_preserves_chained_file_and_directory_links() {
         zip.finish().unwrap();
     }
 
+    assert_archive_discovery_matches_extraction(
+        &buf,
+        &["skills/alias", "skills/another", "skills/base"],
+    );
+}
+
+#[test]
+fn scan_skills_from_archive_projects_directory_aliases_to_their_physical_targets() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/base/content/SKILL.md", opts)
+            .unwrap();
+        zip.write_all(b"---\nname: Shared\n---\n").unwrap();
+        zip.add_symlink("repo-main/alias", "base", opts).unwrap();
+        zip.add_symlink("repo-main/base/inner", "../alias/content", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/visible", "alias/inner", opts)
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    assert_archive_discovery_matches_extraction(&buf, &["visible", "alias/content", "alias/inner"]);
+}
+
+fn assert_archive_discovery_matches_extraction(buf: &[u8], expected: &[&str]) {
     let repo = branch_fallback_repo("main");
     let skills = SkillService::scan_skills_from_archive(
         SkillService::open_downloaded_archive(std::io::Cursor::new(&buf)).unwrap(),
@@ -4493,7 +4663,7 @@ fn scan_skills_from_archive_preserves_chained_file_and_directory_links() {
         .iter()
         .map(|skill| skill.directory.as_str())
         .collect();
-    assert_eq!(dirs, ["skills/alias", "skills/another", "skills/base"]);
+    assert_eq!(dirs, expected);
     assert!(skills.iter().all(|skill| skill.name == "Shared"));
 
     // 与安装时实际解压并物化链接的结果对照，避免发现列表遗漏可安装的技能。
@@ -4505,7 +4675,7 @@ fn scan_skills_from_archive_preserves_chained_file_and_directory_links() {
     .unwrap();
     let mut extracted = Vec::new();
     SkillService::new()
-        .scan_dir_recursive(unpacked.path(), unpacked.path(), &repo, &mut extracted)
+        .scan_dir_recursive(unpacked.path(), SkillScan::Discovery, &repo, &mut extracted)
         .unwrap();
     SkillService::keep_one_per_install_name(&mut extracted);
     assert_eq!(
@@ -4531,9 +4701,18 @@ fn scan_skills_from_archive_skips_link_cycles_without_losing_valid_skills() {
         zip.add_symlink("repo-main/b/back", "../a", opts).unwrap();
         zip.add_symlink("repo-main/a/forward", "../b", opts)
             .unwrap();
+        zip.add_symlink("repo-main/shortcut", "a", opts).unwrap();
+        zip.add_symlink("repo-main/a/up", "../shortcut", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/via-up", "a/up/valid", opts)
+            .unwrap();
         zip.add_symlink("repo-main/cycle/SKILL.md", "loop.md", opts)
             .unwrap();
         zip.add_symlink("repo-main/cycle/loop.md", "SKILL.md", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/growing/SKILL.md", "loop/file", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/growing/loop", "loop/child", opts)
             .unwrap();
         zip.add_symlink("repo-main/escape/SKILL.md", "../outside.md", opts)
             .unwrap();

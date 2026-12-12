@@ -3,6 +3,12 @@
 use super::*;
 use std::ffi::OsStr;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SkillScan {
+    Discovery,
+    Update,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DiskDiscoveryCacheEntry {
     #[serde(default)]
@@ -299,7 +305,7 @@ impl SkillService {
             };
             let mut resolved_repo = repo.clone();
             resolved_repo.branch = resolved_branch.clone();
-            self.scan_dir_recursive(fixture, fixture, &resolved_repo, &mut skills)?;
+            self.scan_dir_recursive(fixture, SkillScan::Discovery, &resolved_repo, &mut skills)?;
             Self::keep_one_per_install_name(&mut skills);
             self.store_discovery_cache(
                 repo,
@@ -366,7 +372,7 @@ impl SkillService {
         let mut resolved_repo = repo.clone();
         resolved_repo.branch = resolved_branch.clone();
         let (skills, submodule_hosts) = if archive.has_submodules() {
-            let (snapshot, mounts) = timeout(
+            let (snapshot, sources) = timeout(
                 DOWNLOAD_TOTAL_TIMEOUT,
                 self.unpack_with_submodules(
                     &resolved_repo,
@@ -379,14 +385,18 @@ impl SkillService {
             .await
             .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
             .map_err(Self::submodule_load_error)?;
-            let hosts = mounts.iter().map(|mount| mount.repo.host.clone()).collect();
+            let hosts = sources
+                .mounts
+                .iter()
+                .map(|mount| mount.repo.host.clone())
+                .collect();
             let skills = tokio::task::spawn_blocking(move || {
                 let mut skills = Vec::new();
                 let mut scan_bytes = 0;
                 let mut metadata_bytes = 0;
                 Self::scan_skill_tree(
                     snapshot.path(),
-                    snapshot.path(),
+                    SkillScan::Discovery,
                     &resolved_repo,
                     platform,
                     &mut skills,
@@ -396,7 +406,7 @@ impl SkillService {
                         Ok(Some(meta))
                     },
                 )?;
-                Self::apply_submodule_doc_urls(snapshot.path(), &mut skills, &mounts);
+                Self::apply_submodule_doc_urls(snapshot.path(), &mut skills, &sources);
                 Self::keep_one_per_install_name(&mut skills);
                 Ok::<_, anyhow::Error>(skills)
             })
@@ -567,35 +577,76 @@ impl SkillService {
 
         let symlink_targets: HashMap<String, String> = symlinks.iter().cloned().collect();
         let mut candidates = regular_candidates;
+        let root = format!("{root_name}/");
 
-        for (link_rel, _) in &symlinks {
-            let is_skill_md_link = link_rel == "SKILL.md" || link_rel.ends_with("/SKILL.md");
-            if is_skill_md_link {
-                let Some(resolved_target) = Self::resolve_archive_path(link_rel, &symlink_targets)
+        let mut doc_links = symlinks
+            .iter()
+            .map(|(link, _)| link)
+            .filter(|link| link.as_str() == "SKILL.md" || link.ends_with("/SKILL.md"))
+            .peekable();
+        let linked_documents = if doc_links.peek().is_none() {
+            Vec::new()
+        } else {
+            let entries = Self::archive_entry_paths(&archive, &root);
+            let mut resolved = HashMap::new();
+            let mut documents = Vec::new();
+            for link in doc_links {
+                let Some(target) =
+                    Self::resolve_archive_path(link, &symlink_targets, &entries, &mut resolved)
                 else {
                     continue;
                 };
-                let full_name = format!("{root_name}/{resolved_target}");
-                let Ok(mut target_file) = archive.by_name(&full_name) else {
+                if let Some(index) = archive.index_for_name(&format!("{root}{target}")) {
+                    documents.push((link, index));
+                }
+            }
+            documents
+        };
+        for (link, index) in linked_documents {
+            let Ok(mut file) = archive.by_index(index) else {
+                continue;
+            };
+            if file.is_dir() || file.is_symlink() {
+                continue;
+            }
+            let parent_rel = link
+                .rsplit_once('/')
+                .map(|(head, _)| head.to_owned())
+                .unwrap_or_default();
+            let content = Self::read_limited_utf8(&mut file, MAX_SKILL_MD_BYTES, &mut scan_bytes)?;
+            let meta = Self::parse_skill_metadata_str(&content);
+            Self::charge_metadata_budget(&mut metadata_bytes, &meta, &parent_rel)?;
+            candidates.push((parent_rel, link.clone(), meta));
+        }
+
+        let mut directory_links = symlinks
+            .iter()
+            .map(|(link, _)| link.as_str())
+            .filter(|link| *link != "SKILL.md" && !link.ends_with("/SKILL.md"))
+            .peekable();
+        let mut directories = HashMap::new();
+        if directory_links.peek().is_some() {
+            let entries = Self::archive_entry_paths(&archive, &root);
+            let mut resolved = HashMap::new();
+            for link in directory_links {
+                let Some(target) =
+                    Self::resolve_archive_path(link, &symlink_targets, &entries, &mut resolved)
+                else {
                     continue;
                 };
-                if target_file.is_dir() || target_file.is_symlink() {
-                    continue;
+                let prefix = format!("{target}/");
+                let index = entries.partition_point(|entry| *entry < prefix.as_str());
+                if entries
+                    .get(index)
+                    .is_some_and(|entry| entry.starts_with(&prefix))
+                {
+                    directories.insert(link, target);
                 }
-                let parent_rel = link_rel
-                    .rsplit_once('/')
-                    .map(|(head, _)| head.to_string())
-                    .unwrap_or_default();
-                let content =
-                    Self::read_limited_utf8(&mut target_file, MAX_SKILL_MD_BYTES, &mut scan_bytes)?;
-                let meta = Self::parse_skill_metadata_str(&content);
-                Self::charge_metadata_budget(&mut metadata_bytes, &meta, &parent_rel)?;
-                candidates.push((parent_rel, link_rel.clone(), meta));
             }
         }
 
-        // 目录别名也要看到文件链接和其它目录别名解析出的 SKILL.md。
-        // 工作队列传播这些候选；完整路径解析拒绝循环，去重和元数据预算限制展开量。
+        // Project through physical directory targets so intermediate aliases
+        // only count once when checking a candidate for recursive expansion.
         let mut seen_docs: HashSet<String> = candidates
             .iter()
             .map(|(_, doc_path, _)| doc_path.clone())
@@ -604,21 +655,20 @@ impl SkillService {
         while next_candidate < candidates.len() {
             let (parent_rel, _, meta) = candidates[next_candidate].clone();
             next_candidate += 1;
-            for (link_rel, resolved_target) in &symlinks {
-                if link_rel == "SKILL.md" || link_rel.ends_with("/SKILL.md") {
-                    continue;
-                }
+            for (&link_rel, &resolved_target) in &directories {
                 let target_prefix = format!("{resolved_target}/");
-                let mapped_parent = if &parent_rel == resolved_target {
-                    link_rel.clone()
+                let mapped_parent = if parent_rel == resolved_target {
+                    link_rel.to_owned()
                 } else if let Some(rest) = parent_rel.strip_prefix(&target_prefix) {
                     format!("{link_rel}/{rest}")
                 } else {
                     continue;
                 };
                 let mapped_doc = format!("{mapped_parent}/SKILL.md");
+                // The source document was already resolved. Check the directory path
+                // for cycles independently: the document can refer back through this alias.
                 if seen_docs.contains(&mapped_doc)
-                    || Self::resolve_archive_path(&mapped_doc, &symlink_targets).is_none()
+                    || !Self::is_acyclic_archive_directory(&mapped_parent, &directories)
                 {
                     continue;
                 }
@@ -653,7 +703,12 @@ impl SkillService {
             };
             accepted_dirs.insert(parent_rel);
             skills.push(Self::build_skill_from_parsed_metadata(
-                meta, &directory, &doc_path, repo, platform,
+                meta,
+                &directory,
+                &doc_path,
+                repo,
+                platform,
+                SkillScan::Discovery,
             ));
         }
 
@@ -767,8 +822,69 @@ impl SkillService {
         (!parts.is_empty()).then(|| parts.join("/"))
     }
 
-    /// 解析路径中任意一段的符号链接（包括目录前缀），重复经过同一链接即为循环。
-    fn resolve_archive_path(path: &str, symlinks: &HashMap<String, String>) -> Option<String> {
+    fn archive_entry_paths<'a, R: std::io::Read + std::io::Seek>(
+        archive: &'a zip::ZipArchive<R>,
+        root: &str,
+    ) -> Vec<&'a str> {
+        let mut entries: Vec<_> = archive
+            .file_names()
+            .filter_map(|name| name.strip_prefix(root))
+            .collect();
+        entries.sort_unstable();
+        entries
+    }
+
+    // Resolve each link target before walking the rest of its caller's path.
+    // An unfinished target is a cycle. A finished target can be used again.
+    fn resolve_archive_path<'a>(
+        path: &'a str,
+        symlinks: &'a HashMap<String, String>,
+        entries: &[&'a str],
+        resolved: &mut HashMap<&'a str, Option<&'a str>>,
+    ) -> Option<&'a str> {
+        let mut parts = path.split('/');
+        let mut callers = Vec::new();
+        let mut prefix = String::new();
+        loop {
+            if let Some(part) = parts.next() {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
+                if let Some((link, target)) = symlinks.get_key_value(&prefix) {
+                    if let Some(done) = resolved.get(link.as_str()) {
+                        (*done)?.clone_into(&mut prefix);
+                    } else {
+                        resolved.insert(link, None);
+                        callers.push((link.as_str(), parts));
+                        parts = target.split('/');
+                        prefix.clear();
+                    }
+                }
+            } else {
+                // Borrow the prefix from an archive entry. This also covers implicit
+                // directories and bounds the cache to the names already in the ZIP.
+                let index = entries.partition_point(|entry| *entry < prefix.as_str());
+                let entry = *entries.get(index)?;
+                if !entry.starts_with(&prefix) {
+                    return None;
+                }
+                let target = &entry[..prefix.len()];
+                let Some((link, remaining)) = callers.pop() else {
+                    return Some(target);
+                };
+                // A materialized directory cannot contain a copy of itself.
+                if Path::new(link).starts_with(target) {
+                    return None;
+                }
+                resolved.insert(link, Some(target));
+                parts = remaining;
+            }
+        }
+    }
+
+    // Project directory aliases only along paths that follow each link once.
+    fn is_acyclic_archive_directory(path: &str, symlinks: &HashMap<&str, &str>) -> bool {
         let mut path = path.to_string();
         let mut followed = HashSet::new();
         loop {
@@ -780,7 +896,7 @@ impl SkillService {
             {
                 if let Some((link, target)) = symlinks.get_key_value(&path[..end]) {
                     if !followed.insert(link) {
-                        return None;
+                        return false;
                     }
                     replacement = Some(format!("{target}{}", &path[end..]));
                     break;
@@ -788,7 +904,7 @@ impl SkillService {
             }
             match replacement {
                 Some(resolved) => path = resolved,
-                None => return Some(path),
+                None => return true,
             }
         }
     }
@@ -837,14 +953,14 @@ impl SkillService {
     /// 递归扫描目录查找 SKILL.md
     pub(super) fn scan_dir_recursive(
         &self,
-        current_dir: &Path,
         base_dir: &Path,
+        purpose: SkillScan,
         repo: &SkillRepo,
         skills: &mut Vec<DiscoverableSkill>,
     ) -> Result<()> {
         Self::scan_skill_tree(
-            current_dir,
             base_dir,
+            purpose,
             repo,
             self.known_platform(&repo.host),
             skills,
@@ -853,14 +969,14 @@ impl SkillService {
     }
 
     fn scan_skill_tree(
-        current_dir: &Path,
         base_dir: &Path,
+        purpose: SkillScan,
         repo: &SkillRepo,
         platform: RepoPlatform,
         skills: &mut Vec<DiscoverableSkill>,
         mut read_metadata: impl FnMut(&Path, &str) -> Result<Option<SkillMetadata>>,
     ) -> Result<()> {
-        let mut pending = vec![current_dir.to_owned()];
+        let mut pending = vec![base_dir.to_owned()];
         while let Some(dir) = pending.pop() {
             let skill_md = dir.join("SKILL.md");
             if skill_md.is_file() {
@@ -871,22 +987,24 @@ impl SkillService {
                         .to_string_lossy()
                         .replace('\\', "/")
                 };
-                let Some(meta) = read_metadata(&skill_md, &directory)? else {
+                if let Some(meta) = read_metadata(&skill_md, &directory)? {
+                    let doc_path = skill_md
+                        .strip_prefix(base_dir)?
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    skills.push(Self::build_skill_from_parsed_metadata(
+                        meta, &directory, &doc_path, repo, platform, purpose,
+                    ));
+                }
+                // A skills.sh result may have installed a child that discovery hides.
+                if purpose == SkillScan::Discovery {
                     continue;
-                };
-                let doc_path = skill_md
-                    .strip_prefix(base_dir)?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                skills.push(Self::build_skill_from_parsed_metadata(
-                    meta, &directory, &doc_path, repo, platform,
-                ));
-            } else {
-                for entry in fs::read_dir(dir)? {
-                    let entry = entry?;
-                    if entry.file_type()?.is_dir() {
-                        pending.push(entry.path());
-                    }
+                }
+            }
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    pending.push(entry.path());
                 }
             }
         }
@@ -899,10 +1017,16 @@ impl SkillService {
         doc_path: &str,
         repo: &SkillRepo,
         platform: RepoPlatform,
+        purpose: SkillScan,
     ) -> DiscoverableSkill {
         DiscoverableSkill {
             key: format!("{}/{}:{}", repo.owner, repo.name, directory),
-            name: meta.name.unwrap_or_else(|| directory.to_string()),
+            // Only discovery needs a display fallback. Updates use the declared
+            // name to establish identity when a document has moved.
+            name: match purpose {
+                SkillScan::Discovery => meta.name.unwrap_or_else(|| directory.to_string()),
+                SkillScan::Update => meta.name.unwrap_or_default(),
+            },
             description: meta.description.unwrap_or_default(),
             directory: directory.to_string(),
             readme_url: Self::build_skill_doc_url(
