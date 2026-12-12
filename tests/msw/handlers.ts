@@ -44,6 +44,10 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
+  // Codex 表单打开时探测上游目录。默认当作支持，避免没写这条的用例被未处理请求拖失败。
+  http.post("http://tauri.local/probe_codex_remote_model_catalog", () =>
+    HttpResponse.json("supported"),
+  ),
   http.post("http://tauri.local/get_qoder_auth_status", () =>
     HttpResponse.json({ installed: true, loggedIn: false }),
   ),

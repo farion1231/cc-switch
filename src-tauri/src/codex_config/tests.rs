@@ -4487,6 +4487,11 @@ fn remote_model_catalog_url_derives_from_base_url() {
         url,
         "https://api.relay.example/v1/models?format=codex"
     );
+    assert_eq!(
+        codex_models_probe_url_for_base("https://api.relay.example/v1", "0.177.3")
+            .expect("probe url"),
+        "https://api.relay.example/v1/models?client_version=0.177.3"
+    );
 }
 
 #[test]

@@ -20,6 +20,7 @@ import {
 import {
   fetchModelsForConfig,
   fetchXaiOauthModels,
+  probeCodexRemoteModelCatalog,
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
@@ -32,6 +33,7 @@ vi.mock("@/lib/api/model-fetch", () => ({
   fetchModelsForConfig: vi.fn(),
   fetchXaiOauthModels: vi.fn(),
   modelFetchRequestHeaders: vi.fn(),
+  probeCodexRemoteModelCatalog: vi.fn(),
   showFetchModelsError: vi.fn(),
 }));
 vi.mock("sonner", () => ({
@@ -163,6 +165,70 @@ const fetchButton = () =>
     hidden: true,
   })[0];
 const providerKinds: ProviderKind[] = ["copilot", "xai", "config"];
+
+const remoteCatalogSwitch = () =>
+  screen.getByRole("switch", { name: "从上游地址拉取模型列表" });
+
+describe("Codex remote catalog support", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it("probes the upstream when the Codex form opens and blocks the switch if unsupported", async () => {
+    vi.mocked(probeCodexRemoteModelCatalog).mockResolvedValue("unsupported");
+    const onUseRemoteCatalogUrlChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps("config")}
+        onUseRemoteCatalogUrlChange={onUseRemoteCatalogUrlChange}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(probeCodexRemoteModelCatalog).toHaveBeenCalledWith(
+        "https://example.com/v1",
+        "test-key",
+      ),
+    );
+    expect(fetchModelsForConfig).not.toHaveBeenCalled();
+    expect(remoteCatalogSwitch()).toBeDisabled();
+    expect(
+      screen.getByRole("status"),
+    ).toHaveTextContent("该上游不支持 Codex 的模型列表");
+    fireEvent.click(remoteCatalogSwitch());
+    expect(onUseRemoteCatalogUrlChange).not.toHaveBeenCalled();
+  });
+
+  it("lets the switch turn on after the upstream catalog is supported", async () => {
+    vi.mocked(probeCodexRemoteModelCatalog).mockResolvedValue("supported");
+    const onUseRemoteCatalogUrlChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps("config")}
+        onUseRemoteCatalogUrlChange={onUseRemoteCatalogUrlChange}
+      />,
+    );
+
+    await waitFor(() => expect(remoteCatalogSwitch()).toBeEnabled());
+    fireEvent.click(remoteCatalogSwitch());
+    expect(onUseRemoteCatalogUrlChange).toHaveBeenCalledWith(true);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("does not probe Copilot or xAI accounts", () => {
+    vi.mocked(probeCodexRemoteModelCatalog).mockResolvedValue("supported");
+    const { rerender } = render(
+      <Harness
+        {...makeProps("copilot")}
+        onUseRemoteCatalogUrlChange={vi.fn()}
+      />,
+    );
+    rerender(
+      <Harness {...makeProps("xai")} onUseRemoteCatalogUrlChange={vi.fn()} />,
+    );
+    expect(probeCodexRemoteModelCatalog).not.toHaveBeenCalled();
+  });
+});
 
 describe("Codex model-fetch lifecycle", () => {
   beforeEach(() => {

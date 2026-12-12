@@ -3296,17 +3296,15 @@ pub(crate) fn codex_uses_remote_model_catalog(settings: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// 从供应商 `base_url` 推导 Codex 兼容的模型目录 URL（与 Deep Link / 上游示例一致）。
-pub(crate) fn codex_remote_model_catalog_url_for_base(base_url: &str) -> Result<String, AppError> {
-    use url::Url;
-
+/// `{base}/models`，保留 base 上原有的查询参数。
+fn codex_models_list_url(base_url: &str) -> Result<url::Url, AppError> {
     let trimmed = base_url.trim();
     if trimmed.is_empty() {
         return Err(AppError::Config(
             "Codex 远程模型目录需要有效的 base_url".to_string(),
         ));
     }
-    let mut url = Url::parse(trimmed).map_err(|error| {
+    let mut url = url::Url::parse(trimmed).map_err(|error| {
         AppError::Config(format!("无法从 base_url 推导 model_catalog_url：{error}"))
     })?;
     let path = url.path().trim_end_matches('/');
@@ -3316,7 +3314,25 @@ pub(crate) fn codex_remote_model_catalog_url_for_base(base_url: &str) -> Result<
         format!("{path}/models")
     };
     url.set_path(&models_path);
+    Ok(url)
+}
+
+/// 从供应商 `base_url` 推导 Codex 兼容的模型目录 URL（与 Deep Link / 上游示例一致）。
+pub(crate) fn codex_remote_model_catalog_url_for_base(base_url: &str) -> Result<String, AppError> {
+    let mut url = codex_models_list_url(base_url)?;
     url.set_query(Some("format=codex"));
+    Ok(url.to_string())
+}
+
+/// 打开表单时探测的地址。Codex 拉 `{base}/models` 时会带上本机 CLI 的 `client_version`，
+/// 不写 `format=codex`。
+pub(crate) fn codex_models_probe_url_for_base(
+    base_url: &str,
+    client_version: &str,
+) -> Result<String, AppError> {
+    let mut url = codex_models_list_url(base_url)?;
+    url.query_pairs_mut()
+        .append_pair("client_version", client_version);
     Ok(url.to_string())
 }
 
