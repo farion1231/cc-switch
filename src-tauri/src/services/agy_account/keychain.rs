@@ -1,4 +1,4 @@
-//! agy 官方登录在系统钥匙串里的那一条：service `gemini`、account `antigravity`。
+//! agy 官方登录。使用系统钥匙串时，service 为 `gemini`、account 为 `antigravity`。
 //!
 //! agy 用 zalando/go-keyring 读写它；macOS 上 go-keyring 自己就是调 `/usr/bin/security`，
 //! 条目的访问控制里信任的也是这个程序，所以这里同样经它读写，不会弹授权框（10-21 真机实测）。
@@ -6,14 +6,15 @@
 //! `{token{access_token,token_type,refresh_token,expiry,expires_in},auth_method,id_token}`。
 //! Windows 上 go-keyring 存在「凭据管理器」里：普通凭据，目标名 `gemini:antigravity`，
 //! 用户名 `antigravity`，值是裸 JSON 的 UTF-8 字节，最长 2560 字节（系统上限，go-keyring 也这么拦）。
-//! Linux 用 D-Bus Secret Service，条目按 `service` 和 `username` 匹配，值是裸 JSON。
+//! Linux 默认用 D-Bus Secret Service，条目按 `service` 和 `username` 匹配，值是裸 JSON。
+//! 在 WSL 或没有 Secret Service 时，agy 将同样的 JSON 存在
+//! `<gemini_dir>/antigravity-cli/antigravity-oauth-token`。
 //! agy 1.5 起自己写入时不再带 `id_token`，改成 `id_token_email`（可能带 `writer_id`，1.5.2 有、1.5.3 已去掉），
 //! 认账号的办法见 `AgyAccountManager::read_live`。旧格式 agy 1.5 照样能读（切过去的号 agy
 //! 续期后会改写成新格式），这里不转换，原样读写。
 //!
 //! 只做切换要用的事：读出整条、整条写入，以及「添加账号」时临时删除条目（取消时写回）。
-//! 不碰 `~/.gemini` 下的 Gemini CLI 文件（`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
-//! 读只认系统钥匙串里的整条凭据（agy CLI 也只认它）：钥匙串为空就是没登录，不读别处。
+//! 不碰 Gemini CLI 的 `oauth_creds.json`。当前存储为空就是没登录，不读别处。
 //! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`
 //! 只在已经存在时、切号核验成功后跟着同步，从不当成 agy 的当前登录。
 
@@ -32,7 +33,7 @@ const GO_KEYRING_PREFIX: &str = "go-keyring-base64:";
 pub const STANDALONE_TOKEN_FILENAME: &str = "jetski-standalone-oauth-token";
 pub const DESKTOP_CREDENTIAL_SCOPE_FILENAME: &str = "credential-user-scope";
 
-/// 钥匙串里那一条的读写。测试换成内存实现，别碰真实钥匙串。
+/// agy 当前登录的读写。测试可换成内存实现。
 pub trait AgyLoginStore: Send + Sync {
     /// 当前登录的原始值；没登录（条目不存在）时为 `None`。
     fn read(&self) -> Result<Option<String>, AppError>;
@@ -54,7 +55,7 @@ pub trait AgyLoginStore: Send + Sync {
     }
 }
 
-/// Antigravity 原生登录存储：读写系统钥匙串；已存在的
+/// Antigravity 原生登录存储：读写 agy 当前凭据；已存在的
 /// `~/.gemini/jetski-standalone-oauth-token`（Desktop standalone language server 的凭据文件）
 /// 只在写入核验成功后同步，不参与读取。
 pub(crate) struct AgyLogin {
@@ -82,7 +83,7 @@ fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
 
 impl AgyLoginStore for AgyLogin {
     // 回退文件可能残留别的号（agy 里 /logout 不清它）：拿它当当前登录，会把「已是这个号」的切换
-    // 跳过写钥匙串，也会让「添加账号」把残留的号当成新登录提前收进来。
+    // 跳过写入，也会让「添加账号」把残留的号当成新登录提前收进来。
     fn read(&self) -> Result<Option<String>, AppError> {
         self.keychain.read()
     }
@@ -100,7 +101,7 @@ impl AgyLoginStore for AgyLogin {
     }
 
     fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
-        // agy CLI 只读钥匙串：写入失败必须报错，回退文件在核验成功后才同步。
+        // 当前登录写入失败必须报错，Desktop 文件在核验成功后才同步。
         self.keychain.write(&encode(credential)?)
     }
 
@@ -116,8 +117,8 @@ impl AgyLoginStore for AgyLogin {
         };
         sync().map_err(|error| AppError::localized(
             "agy.account.fallback_sync_failed",
-            format!("登录已写入钥匙串，但 Antigravity 桌面端回退凭据同步失败，请修复文件访问问题后重试切换：{error}"),
-            format!("The sign-in was saved to the keychain, but Antigravity Desktop's fallback credentials could not be synced. Fix file access and retry switching: {error}"),
+            format!("登录已保存，但 Antigravity 桌面端回退凭据同步失败，请修复文件访问问题后重试切换：{error}"),
+            format!("The sign-in was saved, but Antigravity Desktop's fallback credentials could not be synced. Fix file access and retry switching: {error}"),
         ))
     }
 }
@@ -168,8 +169,8 @@ pub fn clear_desktop_user_scope_in(dir: &Path) -> Result<(), AppError> {
             let error = AppError::io(&path, error);
             return Err(AppError::localized(
                 "agy.account.desktop_scope_cleanup_failed",
-                format!("登录已写入钥匙串，但 Antigravity 桌面端登录缓存清理失败，请修复文件访问问题后重试切换：{error}"),
-                format!("The sign-in was saved to the keychain, but Antigravity Desktop's credential cache could not be cleared. Fix file access and retry switching: {error}"),
+                format!("登录已保存，但 Antigravity 桌面端登录缓存清理失败，请修复文件访问问题后重试切换：{error}"),
+                format!("The sign-in was saved, but Antigravity Desktop's credential cache could not be cleared. Fix file access and retry switching: {error}"),
             ));
         }
     }
@@ -262,7 +263,7 @@ fn encode_bare(credential: &Value) -> Result<String, AppError> {
     ))
 }
 
-/// 本机钥匙串：macOS Keychain、Windows Credential Manager 或 Linux Secret Service。
+/// 本机登录存储：macOS Keychain、Windows Credential Manager 或 Linux Secret Service / CLI 文件。
 #[cfg_attr(
     not(any(target_os = "macos", windows, target_os = "linux")),
     allow(dead_code)
@@ -723,7 +724,7 @@ mod tests {
         let bob = json!({"token": {"refresh_token": "r-bob"}, "id_token_email": "bob@example.com"});
 
         // A leftover standalone file is never taken as agy's current sign-in (agy only reads
-        // the keychain; `/logout` leaves the file behind).
+        // its own login; `/logout` leaves the file behind).
         std::fs::write(&file, serde_json::to_vec(&alice).unwrap()).unwrap();
         assert!(login.read().unwrap().is_none());
         assert!(login.read_for_switch().unwrap().is_none());

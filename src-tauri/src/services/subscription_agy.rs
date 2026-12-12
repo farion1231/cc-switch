@@ -246,7 +246,7 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
             return Some(SubscriptionQuota::error(
                 TOOL,
                 CredentialStatus::Valid,
-                "Could not read the Antigravity sign-in. Check keychain access and try again."
+                "Could not read the Antigravity sign-in. Check access to the local credentials and try again."
                     .to_string(),
             ));
         }
@@ -291,8 +291,8 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
         return Ok(SubscriptionQuota::not_found(TOOL));
     };
-    // 查额度是后台操作，缺少可用的钥匙串凭据时别让 agy 回退到交互式登录。
-    // ADC 和文件凭据模式不依赖这个钥匙串条目。
+    // 查额度是后台操作，缺少可用的本机登录凭据时别让 agy 回退到交互式登录。
+    // ADC、SSH 和显式指定文件存储的环境沿用 agy 自己的检查。
     if keychain::supported()
         && !std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
         && !uses_file_token_storage(|name| std::env::var_os(name).is_some())

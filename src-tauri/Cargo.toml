@@ -105,6 +105,8 @@ tauri-plugin-single-instance = "2"
 webkit2gtk = { version = "2.0.1", features = ["v2_16"] }
 gtk = "0.18"
 secret-service = { version = "~5.1.0", features = ["rt-async-io-crypto-rust"] }
+# Match D-Bus service absence separately from access and keyring errors.
+zbus = { version = "5", default-features = false }
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 libc = "0.2"

@@ -5,7 +5,7 @@
 //! `services/provider/agy_direct.rs`。这里管路径、live 导入和卡片的「打开终端」：
 //!
 //! - **官方登录卡**：在用户自己的 `~/.gemini` 下执行 `agy --model=<显示名>`（没设模型就是
-//!   `agy`），模型只对这次会话生效。登录凭据由 agy 自己保管（不在 `~/.gemini` 里）。
+//!   `agy`），模型只对这次会话生效。登录凭据由 agy 自己保管。
 //! - **第三方 Key 卡**：`agy --gemini_dir=<私有目录>`，私有目录在 `~/.cc-switch/agy/<供应商>/`。
 //!   它的 `config/` 是真目录，共享的 `~/.gemini/config` 里除 `config.json` 外每一项都链回去
 //!   （MCP、Skills、插件照常共享），`config/config.json` 是共享那份加上这张卡的网关，所以
@@ -1125,7 +1125,7 @@ pub fn resume_command(gemini_dir: Option<&Path>, conversation: &str) -> String {
 }
 
 /// shell 里的一个词：只含安全字符时原样写，否则加单引号。
-fn shell_word(value: &str) -> String {
+pub(crate) fn shell_word(value: &str) -> String {
     let plain = !value.is_empty()
         && value
             .chars()

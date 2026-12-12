@@ -2054,6 +2054,70 @@ exit 2
 
         #[tokio::test]
         #[serial_test::serial]
+        #[cfg(target_os = "linux")]
+        async fn acp_login_without_secret_service_uses_the_cli_token_for_switch_and_restore() {
+            let home = crate::test_support::TestHome::new();
+            let _env = crate::test_support::EnvVars::new()
+                .set(
+                    "DBUS_SESSION_BUS_ADDRESS",
+                    format!("unix:path={}/missing", home.path().display()),
+                )
+                .set("XDG_CONFIG_HOME", home.path().join(".config"));
+            let root = home.path().join("custom root");
+            let mut settings = crate::settings::get_settings();
+            settings.agy_config_dir = Some(root.to_string_lossy().into_owned());
+            crate::settings::update_settings(settings).unwrap();
+            let path = root.join("antigravity-cli/antigravity-oauth-token");
+            let bob = super::super::switching::agy15_credential("bob", "b1");
+            let bin = mock_agy(
+                home.path(),
+                &format!(
+                    r#"
+set -e
+printf '%s\n' '{VALID_URL}'
+IFS= read -r line
+root="${{3#--gemini_dir=}}"
+[ "$root" = '{}' ]
+mkdir -p "$root/antigravity-cli"
+printf '%s' '{bob}' > "$root/antigravity-cli/antigravity-oauth-token"
+exit 0
+"#,
+                    root.display(),
+                ),
+                true,
+            );
+            let manager = AgyAccountManager::new(home.path().join("accounts"));
+            let start = manager.start_login_acp(&bin).await.unwrap();
+            assert_eq!(start.auth_url.as_deref(), Some(VALID_URL));
+            assert!(!path.exists());
+            manager
+                .submit_paste(&start.flow_id, "4/0AeanS0_test")
+                .await
+                .unwrap();
+            let account = wait_poll(&manager, &start.flow_id).await.unwrap().unwrap();
+            assert_eq!(account.email.as_deref(), Some("bob@example.com"));
+            assert_eq!(
+                manager.current_account_id().await.as_deref(),
+                Some(account.id.as_str())
+            );
+
+            let terminal = manager.start_login().await.unwrap();
+            assert!(!path.exists());
+            assert!(manager.cancel_login(&terminal.flow_id).await);
+            let read = || keychain::decode(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(read(), bob);
+            add(&manager, "alice").await;
+            manager.switch_to("alice").await.unwrap();
+            assert_eq!(read(), credential("alice", "fresh"));
+            assert!(!home
+                .path()
+                .join(".gemini")
+                .join(keychain::STANDALONE_TOKEN_FILENAME)
+                .exists());
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
         async fn happy_path_submit_paste_writes_stdin_absorbs_account_and_syncs_desktop() {
             let dir = tempfile::tempdir().unwrap();
             let desktop_dir = tempfile::tempdir().unwrap();

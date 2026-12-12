@@ -434,6 +434,13 @@ fn format_unix_login_command(bin: Option<&Path>, proxy_vars: &[(&str, String)]) 
         parts.push(format!("{key}='{escaped}'"));
     }
     parts.push(invocation);
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = crate::agy_config::override_root_dir() {
+        parts.push(crate::agy_config::shell_word(&format!(
+            "--gemini_dir={}",
+            dir.display()
+        )));
+    }
     parts.join(" ")
 }
 
@@ -1398,7 +1405,10 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn login_command_escapes_special_chars() {
+        #[cfg(target_os = "linux")]
+        let _home = crate::test_support::TestHome::new();
         assert_eq!(
             format_unix_login_command(None, &[]),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL agy"
@@ -1417,6 +1427,15 @@ mod tests {
             format_unix_login_command(None, &proxy),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL HTTPS_PROXY='socks5://u:p'\\''w@127.0.0.1:1080' NO_PROXY='localhost,127.0.0.1' agy"
         );
+
+        #[cfg(target_os = "linux")]
+        {
+            let mut settings = crate::settings::get_settings();
+            settings.agy_config_dir = Some("/home/o'neil/custom root/antigravity-cli".into());
+            crate::settings::update_settings(settings).unwrap();
+            assert!(format_unix_login_command(None, &[])
+                .ends_with(" agy '--gemini_dir=/home/o'\\''neil/custom root'"));
+        }
     }
 
     #[cfg(windows)]
