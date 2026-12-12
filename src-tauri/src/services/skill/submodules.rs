@@ -1139,6 +1139,32 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
+    async fn catalog_branch_starting_with_an_object_id_keeps_its_root_skill() {
+        let _home = crate::test_support::TestHome::new();
+        let db = Arc::new(Database::memory().unwrap());
+        let fixture = tempfile::tempdir().unwrap();
+        fs::write(fixture.path().join("SKILL.md"), "---\nname: root\n---\n").unwrap();
+        let service = SkillService {
+            repo_fixture: Some(fixture.path().to_owned()),
+            ..SkillService::new()
+        };
+        let mut catalog = repo();
+        catalog.branch = format!("{CHILD_SHA}/release");
+        let root = service.discover_repo(&catalog).await.skills.remove(0);
+        let installed = service.install(&db, &root, &AppType::Claude).await.unwrap();
+        assert_eq!(installed.readme_url, root.readme_url);
+        let child_url =
+            format!("https://github.com/example/child/blob/{CHILD_SHA}/release/SKILL.md");
+        assert!(
+            service
+                .document_source(&child_url, &catalog)
+                .unwrap()
+                .pinned
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
     async fn stale_submodule_selection_cannot_install_another_source() {
         let _home = crate::test_support::TestHome::new();
         let db = Arc::new(Database::memory().unwrap());
@@ -1258,6 +1284,53 @@ mod tests {
 
         let db = Arc::new(Database::memory().unwrap());
         let installed = service.install(&db, skill, &AppType::Claude).await.unwrap();
+        let child = DiscoverableSkill {
+            name: "child".into(),
+            readme_url: Some(format!(
+                "https://github.com/example/child/blob/{CHILD_SHA}/SKILL.md"
+            )),
+            ..skill.clone()
+        };
+        let conflict = service
+            .install(&db, &child, &AppType::Gemini)
+            .await
+            .unwrap_err();
+        assert!(conflict.to_string().contains("SKILL_DIRECTORY_CONFLICT"));
+        // A search result has only a homepage until its download finishes.
+        // Check the second install guard with the child that download resolved.
+        let search_child = DiscoverableSkill {
+            key: "example/catalog/catalog".into(),
+            readme_url: Some("https://github.com/example/catalog".into()),
+            ..child.clone()
+        };
+        let conflict = service
+            .install(&db, &search_child, &AppType::Gemini)
+            .await
+            .unwrap_err();
+        assert!(conflict.to_string().contains("SKILL_DIRECTORY_CONFLICT"));
+        let source = service
+            .document_source(child.readme_url.as_deref().unwrap(), &repo())
+            .unwrap();
+        {
+            let _guard = skill_state_write_guard();
+            let conflict = service
+                .reuse_existing_install(
+                    &db,
+                    &search_child,
+                    Some(&source),
+                    "catalog",
+                    &AppType::Gemini,
+                )
+                .unwrap_err();
+            assert!(conflict.to_string().contains("SKILL_DIRECTORY_CONFLICT"));
+        }
+        assert!(
+            !db.get_installed_skill(&installed.id)
+                .unwrap()
+                .unwrap()
+                .apps
+                .gemini
+        );
         let installed_dir = SkillService::get_installed_skill_dir(&installed.directory).unwrap();
         assert!(installed_dir.starts_with(test_home.path()));
         assert_eq!(
@@ -2013,7 +2086,7 @@ ld.git # comment
         let service = SkillService::new();
         let url = format!("https://github.com/Acme/Tool/blob/{CHILD_SHA}/Docs/SKILL.md");
         assert_eq!(
-            service.document_source(&url, "main").unwrap().repository,
+            service.document_source(&url, &repo()).unwrap().repository,
             "https://github.com/acme/tool"
         );
         assert_eq!(
@@ -2022,7 +2095,10 @@ ld.git # comment
         );
         let gitlab = format!("https://gitlab.com/Acme/Tool/-/blob/{CHILD_SHA}/Docs/SKILL.md");
         assert_eq!(
-            service.document_source(&gitlab, "main").unwrap().repository,
+            service
+                .document_source(&gitlab, &repo())
+                .unwrap()
+                .repository,
             "https://gitlab.com/Acme/Tool"
         );
     }
