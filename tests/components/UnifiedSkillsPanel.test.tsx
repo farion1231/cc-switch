@@ -710,6 +710,26 @@ describe("UnifiedSkillsPanel", () => {
     openDir.mockRestore();
   });
 
+  it("shows the localized submodule error when a row update fails", async () => {
+    m.installed = [makeSkill({ id: "a", name: "Alpha" })];
+    m.updates = [{ id: "a", name: "Alpha", remoteHash: "x" }];
+    m.updateSkill.mockRejectedValueOnce(
+      JSON.stringify({
+        code: "SUBMODULE_HOST_UNCONFIGURED",
+        context: { host: "git.example.org" },
+      }),
+    );
+    renderPanel();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.rowUpdateAria" }),
+    );
+    await waitFor(() =>
+      expect(m.toastError).toHaveBeenCalledWith("skills.updateFailed", {
+        description: "Alpha: skills.error.submoduleHostUnconfigured",
+      }),
+    );
+  });
+
   it("switches Installed / Discover with page tabs", async () => {
     m.installed = [makeSkill()];
     renderPanel();
