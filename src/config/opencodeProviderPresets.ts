@@ -1696,6 +1696,45 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
+    name: "Wylon",
+    websiteUrl: "https://wylon.cn",
+    apiKeyUrl: "https://dashboard.wylon.cn/account/api-keys",
+    // https://wylon.cn/zh/docs/agents/opencode
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "Wylon",
+      options: {
+        baseURL: "https://api.wylon.cn/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-ai/DeepSeek-V4.1-Flash": {
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          limit: { context: 1048576, output: 393216 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          options: {
+            thinking: { type: "enabled" },
+            reasoningEffort: "high",
+          },
+          // Do not inherit OpenAI-compatible medium or send effort="none".
+          // Wylon disables reasoning with thinking.type, not an effort label.
+          variants: {
+            none: { thinking: { type: "disabled" } },
+            minimal: { disabled: true },
+            low: { reasoningEffort: "low" },
+            medium: { disabled: true },
+            high: { reasoningEffort: "high" },
+            xhigh: { disabled: true },
+            max: { reasoningEffort: "max" },
+          },
+        },
+      },
+    },
+    category: "cn_official",
+    icon: "wylon",
+  },
+  {
     name: "PPIO",
     websiteUrl: "https://ppio.com",
     apiKeyUrl: "https://ppio.com/activity/ccswitch",

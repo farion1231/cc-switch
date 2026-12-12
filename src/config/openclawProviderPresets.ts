@@ -2016,6 +2016,42 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
+    name: "Wylon",
+    websiteUrl: "https://wylon.cn",
+    apiKeyUrl: "https://dashboard.wylon.cn/account/api-keys",
+    settingsConfig: {
+      baseUrl: "https://api.wylon.cn/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "deepseek-ai/DeepSeek-V4.1-Flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1048576,
+          maxTokens: 393216,
+          compat: {
+            maxTokensField: "max_completion_tokens",
+            supportsReasoningEffort: true,
+            supportedReasoningEfforts: ["low", "high", "max"],
+          },
+        },
+      ],
+    },
+    category: "cn_official",
+    icon: "wylon",
+    suggestedDefaults: {
+      model: { primary: "wylon/deepseek-ai/DeepSeek-V4.1-Flash" },
+      modelCatalog: {
+        "wylon/deepseek-ai/DeepSeek-V4.1-Flash": {
+          alias: "DeepSeek V4.1 Flash",
+          params: { thinking: "high" },
+        },
+      },
+    },
+  },
+  {
     name: "PPIO",
     websiteUrl: "https://ppio.com",
     apiKeyUrl: "https://ppio.com/activity/ccswitch",

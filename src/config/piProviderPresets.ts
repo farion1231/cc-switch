@@ -960,6 +960,37 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "teamorouter",
   },
   {
+    name: "Wylon",
+    providerKey: "cc-switch-wylon",
+    websiteUrl: "https://wylon.cn",
+    apiKeyUrl: "https://dashboard.wylon.cn/account/api-keys",
+    settingsConfig: {
+      name: "Wylon",
+      baseUrl: "https://api.wylon.cn/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          // Wylon's served alias and limits: anomalyco/models.dev#13739.
+          ...piModel("deepseek/deepseek-v4.1-flash-1017", {
+            id: "deepseek-ai/DeepSeek-V4.1-Flash",
+            name: "DeepSeek V4.1 Flash",
+            maxTokens: 393216,
+            thinkingProfile: "wylonDeepseekV41",
+          }),
+          compat: {
+            supportsStore: false,
+            supportsDeveloperRole: false,
+            maxTokensField: "max_completion_tokens",
+            thinkingFormat: "deepseek",
+          },
+        },
+      ],
+    },
+    category: "cn_official",
+    icon: "wylon",
+  },
+  {
     name: "PPIO",
     providerKey: "cc-switch-ppio",
     websiteUrl: "https://ppio.com",

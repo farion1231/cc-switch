@@ -751,6 +751,23 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     icon: "teamorouter",
   },
   {
+    name: "Wylon",
+    websiteUrl: "https://wylon.cn",
+    apiKeyUrl: "https://dashboard.wylon.cn/account/api-keys",
+    category: "cn_official",
+    baseUrl: "https://api.wylon.cn",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "deepseek-ai/DeepSeek-V4.1-Flash",
+      "deepseek-ai/DeepSeek-V4.1-Flash",
+      "deepseek-ai/DeepSeek-V4.1-Flash",
+      true,
+    ),
+    endpointCandidates: ["https://api.wylon.cn"],
+    icon: "wylon",
+  },
+  {
     name: "PPIO",
     websiteUrl: "https://ppio.com",
     apiKeyUrl: "https://ppio.com/activity/ccswitch",

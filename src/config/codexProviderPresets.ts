@@ -1122,6 +1122,44 @@ requires_openai_auth = true`,
     icon: "teamorouter",
   },
   {
+    name: "Wylon",
+    websiteUrl: "https://wylon.cn",
+    apiKeyUrl: "https://dashboard.wylon.cn/account/api-keys",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "wylon",
+      "https://api.wylon.cn/v1",
+      "deepseek-ai/DeepSeek-V4.1-Flash",
+    ),
+    // Live check (2026-12-11): native Responses accepts high but rejects max.
+    // Keep the Chat bridge: Chat Completions accepts reasoning_effort=max.
+    endpointCandidates: ["https://api.wylon.cn/v1"],
+    apiFormat: "openai_chat",
+    modelCatalog: modelCatalog([
+      {
+        model: "deepseek-ai/DeepSeek-V4.1-Flash",
+        displayName: "DeepSeek V4.1 Flash",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["none", "low", "high", "max"],
+        defaultReasoningLevel: "high",
+      },
+    ]),
+    // Host-specific behavior verified in anomalyco/models.dev#13739:
+    // thinking.type toggles reasoning; reasoning_effort accepts low/high/max;
+    // reasoning is returned in message.reasoning / delta.reasoning.
+    codexChatReasoning: {
+      supportsThinking: true,
+      supportsEffort: true,
+      thinkingParam: "thinking",
+      effortParam: "reasoning_effort",
+      effortValueMode: "deepseek",
+      outputFormat: "reasoning",
+    },
+    category: "cn_official",
+    icon: "wylon",
+  },
+  {
     name: "PPIO",
     websiteUrl: "https://ppio.com",
     apiKeyUrl: "https://ppio.com/activity/ccswitch",

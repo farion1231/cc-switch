@@ -2,6 +2,13 @@
 import { IconMetadata } from "@/types/icon";
 
 export const iconMetadata: Record<string, IconMetadata> = {
+  wylon: {
+    name: "wylon",
+    displayName: "Wylon",
+    category: "ai-provider",
+    keywords: ["wylon", "新云", "wylon.cn"],
+    defaultColor: "currentColor",
+  },
   tokenplus: {
     name: "tokenplus",
     displayName: "TokenPlus",
