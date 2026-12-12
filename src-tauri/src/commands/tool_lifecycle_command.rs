@@ -3614,6 +3614,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn opencode_desktop_cli_is_unmanaged_only_when_default() {
         let install = |path: &str, source: &str, is_path_default: bool| ToolInstallation {
             path: path.to_string(),

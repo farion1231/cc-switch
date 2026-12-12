@@ -2196,6 +2196,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn rejects_uninstall_of_agy_desktop_bundled_cli() {
         let home = crate::test_support::TempUserHome::new();
         let agy_bin = home
