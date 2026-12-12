@@ -600,9 +600,6 @@ impl UsageFilter<'_> {
             // Keep the indexed column bare; CASE remains only in grouping.
             if app_type == "claude" {
                 conditions.push_condition(format!("{column} IN ('claude', 'claude-desktop')"));
-            } else if app_type == "claude-desktop" {
-                // This UI filter names folded apps; Desktop is part of Claude.
-                conditions.push_condition("0");
             } else {
                 conditions.push(format!("{column} = ?"), app_type.to_string());
             }

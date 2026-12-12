@@ -1065,6 +1065,8 @@ fn test_claude_desktop_folds_into_claude_for_display() -> Result<(), AppError> {
     // ② 选中 claude 过滤：汇总应同时覆盖 desktop 行。
     let claude_summary = db.get_usage_summary(None, None, Some("claude"), None, None)?;
     assert_eq!(claude_summary.total_requests, 2);
+    let desktop = db.get_usage_summary(None, None, Some("claude-desktop"), None, None)?;
+    assert_eq!(desktop.total_requests, 1);
 
     // ③ 请求日志按 claude 过滤返回两行，且 desktop 行投影仍是原始 app_type。
     let logs = db.get_request_logs(

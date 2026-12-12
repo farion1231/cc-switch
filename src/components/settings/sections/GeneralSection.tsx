@@ -231,6 +231,25 @@ export function GeneralSection({
 
       <SettingsBlock title={t("settings.general.windowAndTerminal")}>
         <SettingsCard>
+          {/Windows/i.test(navigator.userAgent) &&
+            (["Claude Desktop", "Codex"] as const).map((name) => {
+              const key =
+                name === "Codex"
+                  ? "askRestartCodexDesktop"
+                  : "askRestartClaudeDesktop";
+              return (
+                <SettingsSwitchRow
+                  key={key}
+                  label={
+                    navigator.language.startsWith("es")
+                      ? `Preguntar si reiniciar ${name} al cambiar de ruta`
+                      : `Ask to restart ${name} when the route changes`
+                  }
+                  checked={!!settings[key]}
+                  onCheckedChange={(value) => void onAutoSave({ [key]: value })}
+                />
+              );
+            })}
           <SettingsSwitchRow
             label={t("settings.launchOnStartup")}
             checked={!!settings.launchOnStartup}

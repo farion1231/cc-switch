@@ -39,6 +39,8 @@ function normalizeSettings(
     useAppWindowControls: data.useAppWindowControls ?? false,
     enableClaudePluginIntegration: data.enableClaudePluginIntegration ?? false,
     silentStartup: data.silentStartup ?? false,
+    askRestartClaudeDesktop: data.askRestartClaudeDesktop ?? false,
+    askRestartCodexDesktop: data.askRestartCodexDesktop ?? false,
     skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
     preserveCodexOfficialAuthOnSwitch:
       data.preserveCodexOfficialAuthOnSwitch ?? false,

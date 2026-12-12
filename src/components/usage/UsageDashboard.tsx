@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
+import { useDesktopProfiles } from "@/components/DesktopProfiles";
 import {
   Check,
   ChartColumn,
@@ -279,6 +280,7 @@ export function UsageDashboard({
     }
   };
   const [appType, setAppType] = useState<AppTypeFilter>(initialAppType);
+  const profiles = useDesktopProfiles();
   const [providerName, setProviderName] = useState<string | undefined>(
     undefined,
   );
@@ -577,7 +579,9 @@ export function UsageDashboard({
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
     return KNOWN_APP_TYPES.flatMap((app) => {
       const sourceApps: readonly AppId[] =
-        app === "claude" ? ["claude", "claude-desktop"] : [app];
+        app === "claude" && !profiles.length
+          ? ["claude", "claude-desktop"]
+          : [app];
       const shownApps = sourceApps.filter((id) => visible[id]);
       if (shownApps.length === 0 && app !== appType) return [];
       return [
@@ -589,7 +593,7 @@ export function UsageDashboard({
     })
       .sort((a, b) => a.position - b.position)
       .map(({ app }) => app);
-  }, [settings?.visibleApps, orderedApps, appType]);
+  }, [settings?.visibleApps, orderedApps, appType, profiles.length]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
     `${appType}:${filterApps.join(",")}`,
@@ -636,6 +640,34 @@ export function UsageDashboard({
           {t("usage.appFilter.all")}
         </button>
         {/* 应用只露图标，名字放悬停提示和 aria-label */}
+        {profiles.length > 0 &&
+          [
+            { source: "claude-desktop" as const, name: "Desktop · Router" },
+            ...profiles.map((p) => ({
+              source: `desktop-profile-${p.id}` as const,
+              name: p.name,
+            })),
+          ].map(({ source, name }) => (
+            <button
+              key={source}
+              type="button"
+              aria-label={name}
+              title={
+                source === "claude-desktop"
+                  ? "Desktop gateway requests"
+                  : "Recorded Code sessions only"
+              }
+              aria-pressed={appType === source}
+              className={cn(
+                chipClass(appType === source),
+                "whitespace-nowrap gap-1 px-2",
+              )}
+              onClick={() => changeAppType(source)}
+            >
+              <AppGlyph app="claude-desktop" size={15} />
+              {name}
+            </button>
+          ))}
         {filterApps.map((app) => (
           <HoverTip key={app} content={APP_DISPLAY_NAME[app]}>
             <button

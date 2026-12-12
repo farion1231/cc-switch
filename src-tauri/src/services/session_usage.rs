@@ -524,7 +524,8 @@ pub(crate) fn sync_claude_session_logs(
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
     let projects_dir = get_claude_config_dir().join("projects");
-    if !projects_dir.exists() {
+    let extra_dirs = crate::desktop_profiles::sources();
+    if !projects_dir.exists() && !extra_dirs.iter().any(|(p, _)| p.is_dir()) {
         return Ok(SessionSyncResult {
             imported: 0,
             skipped: 0,
@@ -545,7 +546,13 @@ pub(crate) fn sync_claude_session_logs(
     };
 
     // 收集所有 .jsonl 文件
-    let jsonl_files = collect_jsonl_files(&projects_dir);
+    let mut jsonl_files = collect_jsonl_files(&projects_dir);
+    for (extra, _) in extra_dirs
+        .iter()
+        .filter(|(dir, _)| dir.is_dir() && dir != &projects_dir)
+    {
+        jsonl_files.extend(collect_jsonl_files(&extra));
+    }
 
     for file_path in &jsonl_files {
         result.files_scanned += 1;
@@ -1056,6 +1063,12 @@ fn sync_single_file(
     // 下一文件/下一轮新建缓存，事务之间的定价更新或新增立即可见。
     let mut pricing_cache = SessionPricingCache::default();
 
+    let sources = crate::desktop_profiles::sources();
+    let source = sources
+        .iter()
+        .find(|(dir, _)| file_path.starts_with(dir))
+        .map(|(_, name)| name.as_str())
+        .unwrap_or("claude");
     for (msg, timing) in messages.values() {
         let request_id = format!(
             "{}{}",
@@ -1063,7 +1076,7 @@ fn sync_single_file(
             msg.message_id
         );
 
-        match upsert_session_log_entry_on_conn(&tx, &request_id, msg, *timing, &mut pricing_cache) {
+        match upsert_sourced_entry(&tx, &request_id, msg, *timing, &mut pricing_cache, source) {
             // 补全已有的行也算进 imported：数据变了，界面要跟着刷新
             Ok(SessionRowOutcome::Inserted | SessionRowOutcome::Updated) => imported += 1,
             Ok(SessionRowOutcome::Skipped) => skipped += 1,
@@ -1440,12 +1453,24 @@ fn refresh_session_log_entry_on_conn(
 ///
 /// 调用方持有连接锁（通常在事务内）。`timing` 是按日志时间戳估出来的
 /// 请求耗时（含首字等待）和首字时间，估不出来传 None。
+#[cfg(test)]
 fn upsert_session_log_entry_on_conn(
     conn: &rusqlite::Connection,
     request_id: &str,
     msg: &ParsedAssistantUsage,
     timing: Option<EstimatedTiming>,
     pricing_cache: &mut SessionPricingCache,
+) -> Result<SessionRowOutcome, AppError> {
+    upsert_sourced_entry(conn, request_id, msg, timing, pricing_cache, "claude")
+}
+
+fn upsert_sourced_entry(
+    conn: &rusqlite::Connection,
+    request_id: &str,
+    msg: &ParsedAssistantUsage,
+    timing: Option<EstimatedTiming>,
+    pricing_cache: &mut SessionPricingCache,
+    source: &str,
 ) -> Result<SessionRowOutcome, AppError> {
     let created_at = msg
         .timestamp
@@ -1463,7 +1488,7 @@ fn upsert_session_log_entry_on_conn(
         });
 
     let dedup_key = DedupKey {
-        app_type: "claude",
+        app_type: source,
         data_source: "session_log",
         model: &msg.model,
         input_tokens: msg.input_tokens,
@@ -1502,7 +1527,7 @@ fn upsert_session_log_entry_on_conn(
             rusqlite::params![
                 request_id,
                 "_session",         // provider_id: 标记为会话来源
-                "claude",           // app_type
+                source,             // app_type
                 msg.model,
                 msg.model,          // request_model = model
                 msg.input_tokens,
