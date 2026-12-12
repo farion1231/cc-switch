@@ -2369,6 +2369,8 @@ mod tests {
             // #9122: GPT-6.1 Sol / Terra accept max (OpenAI model pages, Codex catalog).
             "gpt-6.1-sol",
             "GPT-6.1-Terra",
+            // 2026-12-11：gpt-6.3-astra 的 effort 含 max。
+            "gpt-6.3-astra",
         ] {
             let body = json!({
                 "model": model,

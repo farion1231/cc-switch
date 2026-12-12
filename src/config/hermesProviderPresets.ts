@@ -3327,8 +3327,14 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_mode: "chat_completions",
       models: [
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          context_length: 1050000,
+        },
+        {
+          // 2026-12-11。API 窗口 1,050,000，与 Sol / Luna 相同。
+          id: "openai/gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
           context_length: 1050000,
         },
         {
@@ -3346,7 +3352,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "cloud_provider",
     icon: "cloudflare",
     suggestedDefaults: {
-      model: { default: "openai/gpt-6.1-sol", provider: "cloudflare" },
+      model: { default: "openai/gpt-6.2-sol", provider: "cloudflare" },
     },
   },
   {

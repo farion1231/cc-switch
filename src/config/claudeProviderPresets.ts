@@ -2840,18 +2840,21 @@ export const providerPresets: ProviderPreset[] = [
         // base_url 由代理后端强制重写为 chatgpt.com/backend-api/codex
         // 用户无需配置
         ANTHROPIC_BASE_URL: "https://chatgpt.com/backend-api/codex",
-        ANTHROPIC_MODEL: "gpt-5.6-sol",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-5.6-luna",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-5.6-sol",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-5.6-sol",
-        // Claude Code falls back to a 200K context window for unrecognized
-        // non-Claude model ids. The ChatGPT Codex backend catalogs gpt-5.6-sol
-        // at a 272K window (Codex budgets 95% of it), not the 1.05M API window;
-        // it was 372K until mid-2026 (openai/codex#31860). Same cap as every
-        // GPT window CC Switch fills (GPT_CONTEXT_WINDOW_CAP). Pin both knobs:
-        // the compact window equals min(model window, value), and the routing
-        // alias gets a 1M model window, so the compact window is what keeps the
-        // trigger under the backend's limit.
+        // 2026-12-02 Codex removed gpt-5.6-sol from the ChatGPT picker; the
+        // replacement is gpt-6.2-sol. GPT-6.3 Astra (2026-12-11) is the
+        // flagship for the hardest work and takes the Fable role. Haiku stays
+        // on gpt-6-luna.
+        // https://developers.openai.com/codex/models
+        ANTHROPIC_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "gpt-6.3-astra",
+        // Claude Code has one compact window for every role. Codex defaults
+        // are Sol 500K and Astra 272K (either can be raised to 872K); the API
+        // capacity is 1,050,000. Luna's Codex-sized window is the 272K cap
+        // this repo already uses (GPT_CONTEXT_WINDOW_CAP), so the shared pin
+        // stays there instead of advertising Sol's 500K to the Luna role.
         // Tweak these directly in the JSON editor; no form fields on purpose.
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "272000",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "272000",
@@ -2897,12 +2900,16 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.openai.com",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "gpt-6.1-sol",
+        // 2026-12-11：日常档 gpt-6.2-sol，最难任务的 Fable 档 gpt-6.3-astra，
+        // Haiku 仍是 gpt-6-luna。三款 API 窗口都是 1,050,000、最大输出 128,000。
+        // 272K 是长上下文计价门槛，不是窗口。Claude Code 只有一个压缩窗口，
+        // 钉 272K（GPT_CONTEXT_WINDOW_CAP）避免整段请求掉进长上下文价。
+        // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+        ANTHROPIC_MODEL: "gpt-6.2-sol",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.1-sol",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-6.1-sol",
-        // 非 Claude 模型名 Claude Code 按 200K 算；272K 以上 OpenAI 按长上下文档加价，
-        // 同「Codex」卡钉两个值（GPT_CONTEXT_WINDOW_CAP）。
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "gpt-6.3-astra",
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "272000",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "272000",
       },

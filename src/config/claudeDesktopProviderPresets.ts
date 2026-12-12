@@ -119,18 +119,28 @@ const mappedRoutes = (
 /**
  * 非 Claude 上游模型用此工厂：route ID 使用 Claude Desktop 能通过校验的
  * Sonnet/Opus/Haiku 路由，真实品牌名只写入 labelOverride 和 upstreamModel。
+ * 传入 fable 时再加一条 Fable 路由；与前三档上游模型相同的会被去重。
  */
 const brandedRoutes = (
   sonnet: string,
   opus: string,
   haiku: string,
   supports1m = false,
+  fable?: string,
 ): ClaudeDesktopRoutePreset[] => {
   const seenUpstream = new Set<string>();
   return [
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.sonnet, upstreamModel: sonnet },
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.opus, upstreamModel: opus },
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.haiku, upstreamModel: haiku },
+    ...(fable
+      ? [
+          {
+            routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.fable,
+            upstreamModel: fable,
+          },
+        ]
+      : []),
   ]
     .map(({ routeId, upstreamModel }) => ({
       routeId,
@@ -1289,7 +1299,17 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     apiFormat: "openai_responses",
     providerType: "codex_oauth",
     requiresOAuth: true,
-    modelRoutes: brandedRoutes("gpt-5.6-sol", "gpt-5.6-sol", "gpt-5.6-luna"),
+    // 2026-12-11：ChatGPT Codex 已于 12-02 从选择器撤下 gpt-5.6-sol，
+    // 日常档换 gpt-6.2-sol，最难任务的 Fable 档用 gpt-6.3-astra，Haiku 用
+    // gpt-6-luna。不标 supports1m：Codex 默认为 Sol 500K / Astra 272K，
+    // 可配上限 872K，不是 API 的 1.05M。
+    modelRoutes: brandedRoutes(
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      false,
+      "gpt-6.3-astra",
+    ),
     icon: "openai",
     iconColor: "#000000",
   },
@@ -1315,7 +1335,16 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.openai.com",
     mode: "proxy",
     apiFormat: "openai_responses",
-    modelRoutes: brandedRoutes("gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-luna"),
+    // 2026-12-11：日常档 gpt-6.2-sol，Fable 档 gpt-6.3-astra，Haiku 仍是
+    // gpt-6-luna。三款 API 窗口都是 1,050,000；不标 supports1m，避免 Desktop
+    // 按 1M 攒上下文后整段请求掉进 272K 以上的长上下文价。
+    modelRoutes: brandedRoutes(
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      false,
+      "gpt-6.3-astra",
+    ),
     endpointCandidates: ["https://api.openai.com"],
     icon: "openai",
     iconColor: "#00A67E",

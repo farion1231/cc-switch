@@ -910,6 +910,17 @@ export const piModelCatalog = {
       maxTokens: 128000,
     },
   },
+  // 2026-12-11。API 窗口 1,050,000、最大输出 128,000，输入含音频；Codex 默认
+  // 窗口 272K。这里跟其它 openai/* 行一样按订阅封顶记，不把 API 容量写进目录。
+  "openai/gpt-6.3-astra": {
+    capabilities: {
+      name: "GPT-6.3 Astra",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: 128000,
+    },
+  },
   "google/gemini-3.8-flash": {
     capabilities: {
       name: "Gemini 3.8 Flash",
