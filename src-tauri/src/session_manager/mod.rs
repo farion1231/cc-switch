@@ -17,12 +17,13 @@ use std::time::{Duration, Instant};
 
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
+use providers::utils::ScanStatus;
 use providers::{
     agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
     openclaw, opencode, pi, qoder, workbuddy, zcode,
 };
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     pub provider_id: String,
@@ -94,54 +95,64 @@ pub(crate) struct SessionScan {
     pub complete_providers: HashSet<String>,
 }
 
+type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
+
+// The stable sort preserves provider order for sessions with the same timestamp.
+const SCANNERS: [(&str, Scanner); 18] = [
+    ("codex", codex::scan_sessions_with_status),
+    ("claude", claude::scan_sessions_with_status),
+    ("opencode", opencode::scan_sessions_with_status),
+    ("openclaw", openclaw::scan_sessions_with_status),
+    ("gemini", gemini::scan_sessions_with_status),
+    ("hermes", hermes::scan_sessions_with_status),
+    ("grokbuild", grokbuild::scan_sessions_with_status),
+    ("pi", pi::scan_sessions_with_status),
+    ("omp", omp::scan_sessions_with_status),
+    ("mcode", mcode::scan_sessions_with_status),
+    ("copilot", copilot::scan_sessions_with_status),
+    // 国际版和国内版的会话都归在 qoder 下
+    ("qoder", qoder::scan_sessions_with_status),
+    ("kimi", |_| kimi::scan_sessions()),
+    ("dsh", dsh::scan_sessions_with_status),
+    // 以下来源的扫描还不报告读取失败，按完整处理
+    ("agy", |_| agy::scan_sessions()),
+    ("workbuddy", |_| workbuddy::scan_sessions()),
+    ("codebuddy", |_| codebuddy::scan_sessions()),
+    ("zcode", |_| zcode::scan_sessions()),
+];
+
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
-    use providers::utils::ScanStatus;
-    type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 18] = [
-        ("codex", codex::scan_sessions_with_status),
-        ("claude", claude::scan_sessions_with_status),
-        ("opencode", opencode::scan_sessions_with_status),
-        ("openclaw", openclaw::scan_sessions_with_status),
-        ("gemini", gemini::scan_sessions_with_status),
-        ("hermes", hermes::scan_sessions_with_status),
-        ("grokbuild", grokbuild::scan_sessions_with_status),
-        ("pi", pi::scan_sessions_with_status),
-        ("omp", omp::scan_sessions_with_status),
-        ("mcode", mcode::scan_sessions_with_status),
-        ("copilot", copilot::scan_sessions_with_status),
-        // 国际版和国内版的会话都归在 qoder 下
-        ("qoder", qoder::scan_sessions_with_status),
-        // 以下来源的扫描还不报告读取失败，按完整处理
-        ("kimi", |_| kimi::scan_sessions()),
-        ("dsh", |_| dsh::scan_sessions()),
-        ("agy", |_| agy::scan_sessions()),
-        ("workbuddy", |_| workbuddy::scan_sessions()),
-        ("codebuddy", |_| codebuddy::scan_sessions()),
-        ("zcode", |_| zcode::scan_sessions()),
-    ];
+    let started = Instant::now();
+    let limit = crate::settings::effective_session_scan_concurrency();
     let mut scan = SessionScan {
         sessions: Vec::new(),
         complete_providers: HashSet::new(),
     };
     std::thread::scope(|scope| {
-        let handles: Vec<_> = scanners
+        let handles: Vec<_> = SCANNERS
             .into_iter()
             .map(|(provider, scanner)| {
                 (
                     provider,
                     scope.spawn(move || {
-                        let mut status = ScanStatus::default();
+                        let started = Instant::now();
+                        let mut status = ScanStatus::for_provider(limit);
                         let sessions = scanner(&mut status);
-                        (sessions, status)
+                        log::debug!(
+                            "[sessions] scan {provider}: {} sessions in {}ms",
+                            sessions.len(),
+                            started.elapsed().as_millis()
+                        );
+                        (sessions, !status.incomplete)
                     }),
                 )
             })
             .collect();
         for (provider, handle) in handles {
             // A failed worker is not evidence that all its sessions were deleted.
-            if let Ok((sessions, status)) = handle.join() {
+            if let Ok((sessions, complete)) = handle.join() {
                 scan.sessions.extend(sessions);
-                if !status.incomplete {
+                if complete {
                     scan.complete_providers.insert(provider.to_string());
                 }
             }
@@ -152,6 +163,12 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         let b_ts = b.last_active_at.or(b.created_at).unwrap_or(0);
         b_ts.cmp(&a_ts)
     });
+
+    log::info!(
+        "[sessions] scanned {} sessions in {}ms",
+        scan.sessions.len(),
+        started.elapsed().as_millis()
+    );
     scan
 }
 
@@ -211,10 +228,16 @@ pub fn load_transcript(provider_id: &str, source_path: &str) -> Result<LoadedTra
     let (transcript, cached) = cache::global().get_or_load(key, fingerprint, || {
         load_messages(&source.provider_id, &source.load_path()).map(cache::Transcript::new)
     })?;
+    let parse_ms = started.elapsed().as_millis() as u64;
+    log::debug!(
+        "[sessions] load {provider_id}: {} messages, {} bytes in {parse_ms}ms (cached={cached})",
+        transcript.messages.len(),
+        transcript.approx_bytes,
+    );
     Ok(LoadedTranscript {
         transcript,
         cached,
-        parse_ms: started.elapsed().as_millis() as u64,
+        parse_ms,
     })
 }
 

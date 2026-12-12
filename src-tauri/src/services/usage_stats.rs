@@ -1333,6 +1333,21 @@ impl Database {
         Ok(result)
     }
 
+    /// 有没有任何用量记录（用量页据此显示空状态）。
+    ///
+    /// 和「全时段汇总的请求数大于 0」等价：去重只会去掉和代理行重复的会话行，
+    /// 代理行本身留着，所以只要明细或按天汇总里有行，汇总请求数就不为 0。
+    /// 用 `EXISTS` 找到第一行就停，不用为一个布尔值把两张表全扫一遍再求和。
+    pub fn has_usage_data(&self) -> Result<bool, AppError> {
+        let conn = lock_conn!(self.conn);
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM proxy_request_logs)
+                 OR EXISTS(SELECT 1 FROM usage_daily_rollups WHERE request_count > 0)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     /// 单个会话的用量汇总（会话阅读页头部）：总 Token 和花费的口径同 Dashboard。
     ///
     /// 只数会话日志导入的行：它们带客户端自己的会话 ID，经不经过路由都会导入；

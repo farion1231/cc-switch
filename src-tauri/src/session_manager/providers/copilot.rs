@@ -19,10 +19,6 @@ pub(crate) fn session_roots() -> Vec<PathBuf> {
     vec![crate::copilot_config::session_state_dir()]
 }
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut utils::ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut utils::ScanStatus) -> Vec<SessionMeta> {
     let files = event_files(&crate::copilot_config::session_state_dir(), status);
     PARSE_CACHE.scan_with_status(files, |path| Ok(parse_session(path)), status)

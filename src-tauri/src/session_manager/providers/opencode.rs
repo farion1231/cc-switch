@@ -113,10 +113,6 @@ fn get_v2_migration_cutoff_ts_with_status(conn: &Connection, status: &mut ScanSt
 
 /// Scan sessions from both the legacy JSON files and the newer SQLite database,
 /// merging results with SQLite taking precedence on ID conflicts.
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let json_sessions = scan_sessions_json(status);
     let sqlite_sessions = scan_sessions_sqlite_with_status(status);

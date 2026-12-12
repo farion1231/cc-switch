@@ -682,29 +682,35 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
         return Some(dir.clone());
     }
 
-    use super::providers::{
-        claude, codex, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw, opencode, pi,
-    };
-    let sessions = match source.provider_id.as_str() {
-        "codex" => codex::scan_sessions(),
-        "claude" => claude::scan_sessions(),
-        "opencode" => opencode::scan_sessions(),
-        "openclaw" => openclaw::scan_sessions(),
-        "gemini" => gemini::scan_sessions(),
-        "grokbuild" => grokbuild::scan_sessions(),
-        "hermes" => hermes::scan_sessions(),
-        "pi" => pi::scan_sessions(),
-        "mcode" => mcode::scan_sessions(),
-        "kimi" => kimi::scan_sessions(),
-        "omp" => omp::scan_sessions(),
-        "codebuddy" => super::providers::codebuddy::scan_sessions(),
-        "dsh" => super::providers::dsh::scan_sessions(),
-        "workbuddy" => super::providers::workbuddy::scan_sessions(),
-        "agy" => super::providers::agy::scan_sessions(),
-        "copilot" => super::providers::copilot::scan_sessions(),
-        "qoder" => super::providers::qoder::scan_sessions(),
-        _ => return None,
-    };
+    // New session providers must explicitly opt in to project-relative image access.
+    if !matches!(
+        source.provider_id.as_str(),
+        "codex"
+            | "claude"
+            | "opencode"
+            | "openclaw"
+            | "gemini"
+            | "grokbuild"
+            | "hermes"
+            | "pi"
+            | "mcode"
+            | "kimi"
+            | "omp"
+            | "codebuddy"
+            | "dsh"
+            | "workbuddy"
+            | "agy"
+            | "copilot"
+            | "qoder"
+    ) {
+        return None;
+    }
+    let (_, scanner) = super::SCANNERS
+        .iter()
+        .find(|(id, _)| *id == source.provider_id)?;
+    let sessions = scanner(&mut super::ScanStatus::for_provider(
+        crate::settings::effective_session_scan_concurrency(),
+    ));
     let project = sessions
         .into_iter()
         .find(|meta| meta.source_path.as_deref() == Some(source.raw.as_str()))?
