@@ -271,6 +271,20 @@ fn write_entry(
         return Ok(());
     }
     let source = document.validated_source()?;
+    if path.exists() && path == config_path() {
+        if let Err(err) = crate::services::config_backup::ensure_import_backup(
+            &crate::app_config::AppType::Codebuddy,
+            Some("first-write"),
+        ) {
+            log::warn!("Failed to create initial CodeBuddy config backup: {err}");
+        }
+        if let Err(err) = crate::services::config_backup::backup_before_edit(
+            &crate::app_config::AppType::Codebuddy,
+            Some("save_codebuddy_config"),
+        ) {
+            log::warn!("Failed to back up CodeBuddy models.json before write: {err}");
+        }
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| AppError::io(parent, error))?;
     }

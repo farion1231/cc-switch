@@ -22,6 +22,11 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
 
 pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
+    if let Err(err) =
+        crate::services::config_backup::ensure_import_backup(&AppType::Omp, Some("import_omp_live"))
+    {
+        log::warn!("Failed to create initial Oh My Pi config backup: {err}");
+    }
     if let Err(error) = sync_native(state) {
         log::warn!("Failed to read Oh My Pi providers; showing saved catalog: {error}");
     }
@@ -53,13 +58,18 @@ fn sync_native(state: &AppState) -> Result<usize, AppError> {
 }
 pub(super) fn import_from_live(state: &AppState) -> Result<usize, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
+    if let Err(err) =
+        crate::services::config_backup::ensure_import_backup(&AppType::Omp, Some("import_omp_live"))
+    {
+        log::warn!("Failed to create initial Oh My Pi config backup: {err}");
+    }
     sync_native(state)
 }
 pub(super) fn add(
     state: &AppState,
     mut provider: Provider,
     add_to_live: bool,
-) -> Result<bool, AppError> {
+) -> Result<super::SaveOutcome, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
     prepare(&mut provider)?;
     if state
@@ -71,7 +81,7 @@ pub(super) fn add(
     }
     let commit = |_| {
         state.db.save_provider(&AppType::Omp, &provider)?;
-        Ok(true)
+        Ok(())
     };
     if add_to_live {
         omp_config::change_and_commit(
@@ -79,19 +89,23 @@ pub(super) fn add(
             Some(&provider.settings_config),
             Change::Insert,
             commit,
-        )
+        )?;
     } else {
         if omp_config::get_providers()?.contains_key(&provider.id) {
             return Err(AppError::Config("omp.errors.duplicateProvider".into()));
         }
-        commit(None)
+        commit(None)?;
     }
+    Ok(super::SaveOutcome {
+        saved: true,
+        wrote_live: add_to_live,
+    })
 }
 pub(super) fn update(
     state: &AppState,
     original_id: Option<&str>,
     mut provider: Provider,
-) -> Result<bool, AppError> {
+) -> Result<super::SaveOutcome, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
     if original_id.is_some_and(|id| id != provider.id) {
         return Err(AppError::Config("omp.errors.renameProvider".into()));
@@ -101,15 +115,19 @@ pub(super) fn update(
         .get_provider_by_id(&provider.id, &AppType::Omp)?
         .ok_or_else(|| AppError::Config("omp.errors.providerMissing".into()))?;
     prepare(&mut provider)?;
-    omp_config::change_and_commit(
+    let wrote_live = omp_config::change_and_commit(
         &provider.id,
         Some(&provider.settings_config),
         Change::ReplaceIfPresent,
-        |_| {
+        |old| {
             state.db.save_provider(&AppType::Omp, &provider)?;
-            Ok(true)
+            Ok(old.is_some())
         },
-    )
+    )?;
+    Ok(super::SaveOutcome {
+        saved: true,
+        wrote_live,
+    })
 }
 pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));

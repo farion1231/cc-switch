@@ -275,7 +275,7 @@ pub(super) fn add(
     state: &AppState,
     mut provider: Provider,
     add_to_live: bool,
-) -> Result<bool, AppError> {
+) -> Result<super::SaveOutcome, AppError> {
     let _guard = lock(state);
     if is_official(&provider) {
         return Err(official_managed_in_auth_center());
@@ -285,18 +285,21 @@ pub(super) fn add(
     let edition = qoder_config::current_edition();
     ensure_unused(state, edition, &provider.id)?;
     ProviderService::set_provider_live_config_managed(&mut provider, add_to_live);
-    let commit = || {
+    let commit = |wrote_live| {
         state.db.save_provider(&APP, &provider)?;
-        Ok(true)
+        Ok(super::SaveOutcome {
+            saved: true,
+            wrote_live,
+        })
     };
     if !add_to_live {
-        return commit();
+        return commit(false);
     }
     let (id, config) = (provider.id.clone(), provider.settings_config.clone());
     qoder_models::change_and_commit(
         edition,
         |document| qoder_models::put_provider_in(document, &id, config),
-        commit,
+        || commit(true),
     )
 }
 
@@ -304,7 +307,7 @@ pub(super) fn update(
     state: &AppState,
     original_id: Option<&str>,
     mut provider: Provider,
-) -> Result<bool, AppError> {
+) -> Result<super::SaveOutcome, AppError> {
     let _guard = lock(state);
     let id = original_id.unwrap_or(&provider.id).to_string();
     let existing = state
@@ -325,7 +328,10 @@ pub(super) fn update(
         meta.auth_binding = existing_meta.auth_binding;
         meta.live_config_managed = existing_meta.live_config_managed;
         state.db.save_provider(&APP, &provider)?;
-        return Ok(true);
+        return Ok(super::SaveOutcome {
+            saved: true,
+            wrote_live: false,
+        });
     }
     prepare(&mut provider)?;
     ProviderService::validate_provider_settings(&APP, &provider)?;
@@ -336,7 +342,10 @@ pub(super) fn update(
     // 只改了名字以外的卡片信息（如用量脚本）时不碰文件
     if !live || native.get(&id) == Some(&provider.settings_config) {
         state.db.save_provider(&APP, &provider)?;
-        return Ok(true);
+        return Ok(super::SaveOutcome {
+            saved: true,
+            wrote_live: false,
+        });
     }
     let config = provider.settings_config.clone();
     qoder_models::change_and_commit(
@@ -344,7 +353,10 @@ pub(super) fn update(
         |document| qoder_models::put_provider_in(document, &id, config),
         || {
             state.db.save_provider(&APP, &provider)?;
-            Ok(true)
+            Ok(super::SaveOutcome {
+                saved: true,
+                wrote_live: true,
+            })
         },
     )
 }

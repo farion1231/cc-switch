@@ -1036,6 +1036,12 @@ pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> 
         .filter(|(_, server)| server.apps.dsh)
         .map(|(id, server)| (id, server.server))
         .collect();
+    if let Err(err) = crate::services::config_backup::ensure_import_backup(
+        &AppType::Dsh,
+        Some("initialize_dsh_profiles"),
+    ) {
+        log::warn!("Failed to create initial DSH config backup: {err}");
+    }
     crate::dsh_config::initialize_profiles(&providers, &servers)
 }
 
@@ -1387,6 +1393,16 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         }
     };
 
+    if let Err(err) = crate::services::config_backup::ensure_import_backup(
+        &app_type,
+        Some("import_default_config"),
+    ) {
+        log::warn!(
+            "Failed to create initial config backup for {}: {err}",
+            app_type.as_str()
+        );
+    }
+
     let mut provider = Provider::with_id(
         "default".to_string(),
         "default".to_string(),
@@ -1479,6 +1495,16 @@ pub fn should_import_default_config_on_startup(
     if !imports_default_config(app_type) {
         return Ok(false);
     }
+    if app_type.spec().route_mode {
+        let device = crate::live::engine::DeviceStore::for_device();
+        if crate::mode::state::load(&device)?
+            .apps
+            .get(app_type.as_str())
+            .is_some_and(|a| a.skip_startup_import)
+        {
+            return Ok(false);
+        }
+    }
 
     Ok(!state.db.has_any_provider_for_app(app_type)?)
 }
@@ -1511,6 +1537,13 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
     use crate::opencode_config;
     use crate::provider::{OpenCodeConfigFormat, OpenCodeProviderConfig};
     use serde::Deserialize;
+
+    if let Err(err) = crate::services::config_backup::ensure_import_backup(
+        &AppType::OpenCode,
+        Some("import_opencode_live"),
+    ) {
+        log::warn!("Failed to create initial OpenCode config backup: {err}");
+    }
 
     let providers = opencode_config::get_providers_with_format()?;
     if providers.is_empty() {
@@ -1607,6 +1640,13 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
     let providers = crate::zcode_config::get_providers()?;
     if providers.is_empty() {
         return Ok(0);
+    }
+
+    if let Err(err) = crate::services::config_backup::ensure_import_backup(
+        &AppType::ZCode,
+        Some("import_zcode_live"),
+    ) {
+        log::warn!("Failed to create initial ZCode config backup: {err}");
     }
 
     let mut imported = 0;
@@ -1731,6 +1771,13 @@ fn merge_zcode_settings(current: &Value, live: &Value) -> Value {
 pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, AppError> {
     use crate::openclaw_config;
 
+    if let Err(err) = crate::services::config_backup::ensure_import_backup(
+        &AppType::OpenClaw,
+        Some("import_openclaw_live"),
+    ) {
+        log::warn!("Failed to create initial OpenClaw config backup: {err}");
+    }
+
     let providers = openclaw_config::get_typed_providers()?;
     if providers.is_empty() {
         return Ok(0);
@@ -1819,6 +1866,13 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
 pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppError> {
     use crate::hermes_config;
 
+    if let Err(err) = crate::services::config_backup::ensure_import_backup(
+        &AppType::Hermes,
+        Some("import_hermes_live"),
+    ) {
+        log::warn!("Failed to create initial Hermes config backup: {err}");
+    }
+
     let providers = hermes_config::get_providers()?;
     if providers.is_empty() {
         return Ok(0);
@@ -1877,6 +1931,73 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
     }
 
     Ok(imported + updated)
+}
+
+/// Sync WorkBuddy providers in SQLite from the current `~/.workbuddy/models.json` after a config restore.
+pub(crate) fn sync_workbuddy_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("workbuddy"));
+    let native = crate::workbuddy_config::get_providers()?;
+    let saved = state.db.get_all_providers(&AppType::WorkBuddy)?;
+    let mut updated = 0;
+
+    for (id, mut provider) in saved {
+        if crate::workbuddy_config::is_official_provider(&provider) {
+            continue;
+        }
+        let was_managed = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.live_config_managed);
+        match native.get(&id) {
+            Some(config) => {
+                if provider.settings_config != *config || was_managed != Some(true) {
+                    provider.settings_config = config.clone();
+                    provider
+                        .meta
+                        .get_or_insert_with(Default::default)
+                        .live_config_managed = Some(true);
+                    state.db.save_provider(&AppType::WorkBuddy, &provider)?;
+                    updated += 1;
+                }
+            }
+            None => {
+                if was_managed == Some(true) {
+                    provider
+                        .meta
+                        .get_or_insert_with(Default::default)
+                        .live_config_managed = Some(false);
+                    state.db.save_provider(&AppType::WorkBuddy, &provider)?;
+                    updated += 1;
+                }
+            }
+        }
+    }
+
+    for (id, config) in native {
+        if state
+            .db
+            .get_provider_by_id(&id, &AppType::WorkBuddy)?
+            .is_some()
+        {
+            continue;
+        }
+        let display_name = config
+            .get("vendor")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&id)
+            .to_string();
+        let mut provider = Provider::with_id(id, display_name, config, None);
+        provider.meta = Some(crate::provider::ProviderMeta {
+            live_config_managed: Some(true),
+            ..Default::default()
+        });
+        state.db.save_provider(&AppType::WorkBuddy, &provider)?;
+        updated += 1;
+    }
+
+    Ok(updated)
 }
 
 /// Remove a Hermes provider from live config
