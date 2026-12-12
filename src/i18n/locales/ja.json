@@ -4609,6 +4609,8 @@
     "newVersion": "新しいバージョン {{version}}",
     "notDetected": "検出されませんでした",
     "notRunnable": "実行できません",
+    "detectionFailed": "検出に失敗しました",
+    "detectionFailedHint": "インストール状態を確認できません。再試行するか、アプリを完全に終了してから開き直してください。",
     "updateNeedsNode": "{{version}} には Node {{required}} が必要ですが、このインストールは Node {{current}} で動いています。先に Node を更新してください。",
     "otherInstalls": "ほかに {{count}} 件のインストール",
     "toolQueued": "順番待ち中（前のアプリの完了待ち）",

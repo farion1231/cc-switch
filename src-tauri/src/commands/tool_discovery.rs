@@ -932,7 +932,8 @@ fn run_windows_tool_version_command(
 pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
     let path_default = match resolve_path_default(tool, None) {
         Ok(Some(p)) => p,
-        _ => return ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        Ok(None) => return ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        Err(error) => return ShellProbe::Failed(error),
     };
     let current_path = effective_path_string();
     match run_windows_tool_version_command(&path_default, &current_path) {
@@ -958,8 +959,33 @@ pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
         // 启动不了不一定是装坏了：`where` 会列出 npm 留下的无扩展名 sh shim，同目录
         // 没有 .cmd 时它可能排在最前，而终端会跳过它、去跑后面那份。交给目录扫描判断：
         // 别处有能跑的就以它为准，都跑不起来扫描也会报「装了但跑不起来」。
-        Err(_) => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        Err(error) => ShellProbe::Failed(launch_failure_detail(&path_default, &error)),
     }
+}
+
+// A failed metadata lookup is not evidence that a tool is absent (#8362).
+// In particular, Windows error 448 can reject a parent junction before the
+// executable is opened. Keep the path and OS error for the UI and native log.
+fn tool_path_is_file(path: &Path) -> Result<bool, String> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if path_is_missing(&error) => Ok(false),
+        Err(error) => Err(format!("Failed to inspect {}: {error}", path.display())),
+    }
+}
+
+fn path_is_missing(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+fn log_tool_discovery_error(tool: &str, error: &str) {
+    log::warn!(
+        "[tool-discovery] pid={} tool={tool}: {error}",
+        std::process::id()
+    );
 }
 
 /// 扫描常见路径查找 CLI（PATH 主命令未命中时的兜底单探）。
@@ -983,6 +1009,7 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
     // 文件在、却启动失败或没有任何输出时的首个诊断。没有更具体的报错时才用它：
     // 文件在就不算没装（安装位置列表也会列出它）。
     let mut silent_diagnostic: Option<String> = None;
+    let mut discovery_error = None;
 
     for path in search_paths {
         #[cfg(target_os = "windows")]
@@ -993,8 +1020,13 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
 
         for tool_path in tool_executable_candidates(tool, path) {
             // 只认文件：与工具同名的目录不是安装，否则启动失败会被当成「装了跑不起来」
-            if !tool_path.is_file() {
-                continue;
+            match tool_path_is_file(&tool_path) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    discovery_error.get_or_insert(error);
+                    continue;
+                }
             }
 
             #[cfg(target_os = "windows")]
@@ -1036,10 +1068,16 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
         }
     }
 
-    // 有诊断 = 找到了可执行文件但拿不到版本（装了跑不起来），具体报错优先；否则视作未安装。
+    // 执行诊断说明文件存在但跑不起来；路径访问失败则仍未知，不能视作未安装。
     match exec_diagnostic.or(silent_diagnostic) {
         Some(detail) => ShellProbe::FoundButFailed(detail),
-        None => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        None => match discovery_error {
+            Some(error) => {
+                log_tool_discovery_error(tool, &error);
+                ShellProbe::Failed(error)
+            }
+            None => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        },
     }
 }
 
@@ -1402,7 +1440,16 @@ pub(super) fn resolve_path_default_entry(
         .map_err(|e| format!("Failed to locate {tool}: {e}"))?;
     let out = wait_child_output(child, deadline)?;
     if !out.status.success() {
-        return Ok(None);
+        // where.exe uses exit 1 for no match; other failures are not absence.
+        return if out.status.code() == Some(1) {
+            Ok(None)
+        } else {
+            Err(format!(
+                "Failed to locate {tool}: where.exe exited with {}: {}",
+                out.status,
+                decode_command_output(&out.stderr).trim()
+            ))
+        };
     }
     let raw = decode_command_output(&out.stdout);
     // `where` lists every match on PATH in order. Skip entries that cannot be
@@ -1412,8 +1459,15 @@ pub(super) fn resolve_path_default_entry(
     let Some(preferred) = windows_preferred_path_default(tool, &raw, pathext.as_deref()) else {
         return Ok(None);
     };
-    let Some(real) = std::fs::canonicalize(&preferred).ok() else {
-        return Ok(None);
+    let real = match std::fs::canonicalize(&preferred) {
+        Ok(real) => real,
+        Err(error) if path_is_missing(&error) => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Failed to resolve {}: {error}",
+                preferred.display()
+            ));
+        }
     };
     Ok(Some(ResolvedPathDefault {
         launcher: preferred,
@@ -1521,31 +1575,50 @@ pub(super) struct LocatedInstall {
 /// 那处（登录 shell `command -v` / Windows `where`）标出来并排最前。
 ///
 /// 第二个返回值是解析到的命令行默认入口真身（可能不在搜索目录里，例如只在登录 shell
-/// PATH 里的 asdf、pnpm 全局安装）。
+/// PATH 里的 asdf、pnpm 全局安装）；第三个返回值保留首个扫描错误。
 pub(super) fn locate_tool_installations(
     tool: &str,
-) -> (Vec<LocatedInstall>, Option<std::path::PathBuf>) {
+) -> (
+    Vec<LocatedInstall>,
+    Option<std::path::PathBuf>,
+    Option<String>,
+) {
     let search_paths = build_tool_search_paths(tool);
     // 必须带超时：deadline 传 None 时 wait_child_output 无限等，登录 shell 一挂
-    // 整个预检就永久卡死（且前端此阶段无任何反馈）。定位失败仅丢失 is_path_default
-    // 标记，非致命。
-    let mut path_default = resolve_path_default(
+    // 整个预检就永久卡死（且前端此阶段无任何反馈）。定位失败时仍扫描可读路径，
+    // 同时保留错误，供展示和操作预检判断清单是否完整。
+    let path_default = resolve_path_default(
         tool,
         CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
-    )
-    .ok()
-    .flatten();
+    );
+    locate_tool_installations_in(tool, &search_paths, path_default)
+}
+
+fn locate_tool_installations_in(
+    tool: &str,
+    search_paths: &[PathBuf],
+    path_default: Result<Option<PathBuf>, String>,
+) -> (Vec<LocatedInstall>, Option<PathBuf>, Option<String>) {
+    let (mut path_default, mut discovery_error) = match path_default {
+        Ok(path) => (path, None),
+        Err(error) => (None, Some(error)),
+    };
 
     let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
     let mut installs: Vec<LocatedInstall> = Vec::new();
     #[cfg(target_os = "windows")]
     let pathext = std::env::var("PATHEXT").ok();
 
-    for dir in &search_paths {
+    for dir in search_paths {
         for tool_path in tool_executable_candidates(tool, dir) {
             // 与 scan_cli_version 一致，只认文件，同名目录不算一处安装
-            if !tool_path.is_file() {
-                continue;
+            match tool_path_is_file(&tool_path) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    discovery_error.get_or_insert(error);
+                    continue;
+                }
             }
             // Hermes 发布启动器时换成 .exe 不会删掉旧的 .cmd，两者同在它自己的 bin 目录，
             // 只算命令行实际命中的那个（#8839）。其他工具同目录并存可能是两处真实安装
@@ -1556,7 +1629,12 @@ pub(super) fn locate_tool_installations(
             }
             // canonicalize 解析软链后去重：/opt/homebrew/bin/x → Cellar/...、nvm shim 等
             // 多个入口可能指向同一真实文件，只算一处安装。
-            let real = std::fs::canonicalize(&tool_path).unwrap_or_else(|_| tool_path.clone());
+            let real = std::fs::canonicalize(&tool_path).unwrap_or_else(|error| {
+                discovery_error.get_or_insert_with(|| {
+                    format!("Failed to resolve {}: {error}", tool_path.display())
+                });
+                tool_path.clone()
+            });
             let (tool_path, real) = resolve_mise_shim_install(
                 tool,
                 tool_path,
@@ -1583,16 +1661,22 @@ pub(super) fn locate_tool_installations(
     }
     // PATH 默认那处排最前，UI 一眼看到"命令行默认用的是哪处"。
     installs.sort_by_key(|i| std::cmp::Reverse(i.is_path_default));
-    (installs, path_default)
+    if let Some(error) = &discovery_error {
+        log_tool_discovery_error(tool, error);
+    }
+    (installs, path_default, discovery_error)
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次
 /// `--version`，从而能发现"升级写入 A 处、PATH 实际用 B 处"。定位见
 /// [`locate_tool_installations`]。
-pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
-    let (located, _) = locate_tool_installations(tool);
+pub(super) fn enumerate_tool_installations(tool: &str) -> Result<Vec<ToolInstallation>, String> {
+    let (located, _, error) = locate_tool_installations(tool);
+    if let Some(error) = error {
+        return Err(error);
+    }
     if located.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     #[cfg(target_os = "windows")]
     let current_path = effective_path_string();
@@ -1602,7 +1686,7 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
         &effective_path_os().unwrap_or_default(),
     );
 
-    located
+    Ok(located
         .into_iter()
         .map(|install| {
             // 探测时把入口所在目录前置到 PATH（mise shim 换成真身后就是真身的 bin 目录：
@@ -1651,7 +1735,7 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
                 real: install.real,
             }
         })
-        .collect()
+        .collect())
 }
 
 /// 「应用」页安装概览里的一处安装：只有路径和来源，不跑命令。
@@ -1665,12 +1749,19 @@ pub(super) struct ToolInstallLocation {
 /// 「应用」页打开时的安装概览：和诊断 / 升级预检同一份定位（同样的去重与默认判定），
 /// 但不对每处安装跑 `--version`。命令行默认入口不在搜索目录里时（只在登录 shell PATH
 /// 里的 asdf、pnpm 全局、自定义 npm prefix 等）也列出来，免得装了的工具先被归进「未安装」。
-pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation> {
-    let (located, path_default) = locate_tool_installations(tool);
+pub(super) fn list_tool_install_locations(
+    tool: &str,
+) -> (Vec<ToolInstallLocation>, Option<String>) {
+    let (located, path_default, mut discovery_error) = locate_tool_installations(tool);
     let mut locations: Vec<ToolInstallLocation> = Vec::with_capacity(located.len() + 1);
-    if let Some(default) = path_default
-        .filter(|path| path.is_file() && !located.iter().any(|install| &install.real == path))
-    {
+    if let Some(default) = path_default.filter(|path| match tool_path_is_file(path) {
+        Ok(is_file) => is_file && !located.iter().any(|install| &install.real == path),
+        Err(error) => {
+            log_tool_discovery_error(tool, &error);
+            discovery_error.get_or_insert(error);
+            false
+        }
+    }) {
         // 默认入口是 canonicalize 过的真身，Windows 上带 `\\?\` 前缀，展示时去掉。
         #[cfg(target_os = "windows")]
         let shown = windows_shell_compatible_path(&default);
@@ -1687,7 +1778,7 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
         source: install.source,
         is_path_default: install.is_path_default,
     }));
-    locations
+    (locations, discovery_error)
 }
 
 /// mise 的 shim 是指向 mise 本体的软链，canonicalize 只能解析到 mise（Homebrew 装的 mise

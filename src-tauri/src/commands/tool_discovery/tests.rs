@@ -1,5 +1,62 @@
 use super::*;
 
+#[test]
+fn inaccessible_candidates_are_not_reported_as_absent() {
+    let bad_dir = PathBuf::from("inaccessible\0directory");
+    let probe = scan_cli_version_in("grok", std::slice::from_ref(&bad_dir));
+    assert!(matches!(probe, ShellProbe::Failed(error) if error.contains("Failed to inspect")));
+    let (installs, _, error) = locate_tool_installations_in("grok", &[bad_dir], Ok(None));
+    assert!(installs.is_empty());
+    assert!(error.unwrap().contains("Failed to inspect"));
+
+    // ERROR_UNTRUSTED_MOUNT_POINT must never take the missing-file branch.
+    assert!(!path_is_missing(&std::io::Error::from_raw_os_error(448)));
+}
+
+#[test]
+fn installation_scan_keeps_access_errors_and_readable_candidates() {
+    let root = tempfile::tempdir().unwrap();
+    let executable = root
+        .path()
+        .join(if cfg!(windows) { "grok.exe" } else { "grok" });
+    std::fs::write(&executable, "").unwrap();
+    let (installs, _, error) = locate_tool_installations_in(
+        "grok",
+        &[
+            PathBuf::from("inaccessible\0directory"),
+            root.path().to_path_buf(),
+        ],
+        Ok(None),
+    );
+    assert_eq!(installs.len(), 1);
+    assert_eq!(installs[0].path, executable);
+    assert!(error.unwrap().contains("Failed to inspect"));
+
+    let (_, _, error) = locate_tool_installations_in(
+        "grok",
+        &[root.path().to_path_buf()],
+        Err("Failed to resolve junction: os error 448".into()),
+    );
+    assert!(error.unwrap().contains("448"));
+}
+
+#[test]
+fn absent_files_and_same_name_directories_remain_absent() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(!tool_path_is_file(&root.path().join("missing")).unwrap());
+    for candidate in tool_executable_candidates("grok", root.path()) {
+        std::fs::create_dir_all(candidate).unwrap();
+    }
+    assert!(matches!(
+        scan_cli_version_in("grok", &[root.path().to_path_buf()]),
+        ShellProbe::NotFound(_)
+    ));
+    let (installs, _, error) =
+        locate_tool_installations_in("grok", &[root.path().to_path_buf()], Ok(None));
+    assert!(installs.is_empty());
+    assert!(error.is_none());
+}
+
 /// 探测 helper 正常路径：spawn（含 pre_exec setsid）能启动、输出能捕获。
 #[cfg(not(target_os = "windows"))]
 #[test]

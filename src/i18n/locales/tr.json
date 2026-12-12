@@ -4519,6 +4519,8 @@
     "newVersion": "{{version}} mevcut",
     "notDetected": "Algılanamadı",
     "notRunnable": "Çalıştırılamıyor",
+    "detectionFailed": "Algılama başarısız",
+    "detectionFailedHint": "Kurulum durumu belirlenemedi. Yeniden deneyin veya uygulamayı tamamen kapatıp tekrar açın.",
     "updateNeedsNode": "{{version}} sürümü Node {{required}} gerektiriyor; bu kurulumda Node {{current}} çalışıyor. Önce Node'u yükseltin.",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "toolQueued": "Sırada, başka bir uygulamanın bitmesi bekleniyor",

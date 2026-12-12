@@ -27,6 +27,10 @@ fn probe_local_version(
             //    it never `cmd /C tool` into a protocol handler.
             match probe_path_default_version(tool) {
                 ShellProbe::NotFound(_) => scan_cli_version(tool),
+                ShellProbe::Failed(error) => match scan_cli_version(tool) {
+                    ShellProbe::NotFound(_) => ShellProbe::Failed(error),
+                    found => found,
+                },
                 found => found,
             }
         }
@@ -108,6 +112,7 @@ pub(super) async fn get_single_tool_version_impl(
         // WSL 的 shell 参数非法、执行失败等其它原因仍照常上报。
         ShellProbe::NotFound(e) if e.ends_with(NOT_INSTALLED) => (None, None, false),
         ShellProbe::NotFound(e) => (None, Some(e), false),
+        ShellProbe::Failed(e) => (None, Some(e), false),
     };
 
     // 2. 远程最新版本：网络部分已与本地探测并发拉回，这里只按本地版本做挑选 / 兜底
@@ -610,7 +615,7 @@ pub(super) fn launch_failure_detail(tool_path: &Path, err: &std::io::Error) -> S
     format!("failed to launch {}: {err}", tool_path.display())
 }
 
-/// CLI 版本探测的三态结果，跨平台统一各 probe（`try_get_version` /
+/// CLI 版本探测结果，跨平台统一各 probe（`try_get_version` /
 /// `try_get_version_wsl` / `scan_cli_version`）的返回，进而在 `ToolVersion` 上给出
 /// 结构化的 `installed_but_broken` 信号——避免前端靠匹配错误文案反推语义。
 ///
@@ -624,6 +629,8 @@ pub(super) enum ShellProbe {
     FoundButFailed(String),
     /// 没找到该命令（携带描述性消息，供 UI 展示）
     NotFound(String),
+    /// 路径无法访问等探测错误；不能据此断言已安装或未安装。
+    Failed(String),
 }
 
 /// 在非 Windows 平台用用户 shell 执行 `{tool} --version` 探测版本。
@@ -1049,6 +1056,7 @@ mod tests {
             ShellProbe::FoundButFailed(detail) => detail,
             ShellProbe::Found(v) => panic!("expected broken, got version {v}"),
             ShellProbe::NotFound(e) => panic!("expected broken, got not found: {e}"),
+            ShellProbe::Failed(e) => panic!("expected broken, got probe failure: {e}"),
         };
 
         assert!(broken_detail(std::slice::from_ref(&silent)).contains("printed nothing"));

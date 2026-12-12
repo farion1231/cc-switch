@@ -4609,6 +4609,8 @@
     "newVersion": "{{version}} available",
     "notDetected": "Not detected",
     "notRunnable": "Can't run",
+    "detectionFailed": "Detection failed",
+    "detectionFailedHint": "Could not determine installation status. Retry, or quit the app completely and reopen it.",
     "updateNeedsNode": "{{version}} requires Node {{required}}, but this installation runs on Node {{current}}. Upgrade Node first.",
     "otherInstalls": "{{count}} more install(s)",
     "toolQueued": "Queued, waiting for another app to finish",

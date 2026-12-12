@@ -52,6 +52,7 @@ import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
+  toolDetectionError,
   useAppDisplayOrder,
 } from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
@@ -981,6 +982,7 @@ function ToolRow({
   // OpenCode Desktop 自带的命令行随 Desktop 更新，这里不给升级，只说明一句
   const desktopManaged = isDesktopManagedTool(tool, tools.installReports);
   const broken = Boolean(info?.installed_but_broken);
+  const detectionError = toolDetectionError(info, report);
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const canUninstall = isToolPresent(info, report);
@@ -988,7 +990,10 @@ function ToolRow({
   const hasLocalInstall = Boolean(defaultInstall) && info?.env_type !== "wsl";
   const action: Exclude<ToolLifecycleAction, "uninstall"> | null =
     (busyAction !== "uninstall" ? busyAction : undefined) ??
-    (isVersionLoading || broken || (!info?.version && hasLocalInstall)
+    (isVersionLoading ||
+    broken ||
+    detectionError ||
+    (!info?.version && hasLocalInstall)
       ? null
       : !info?.version
         ? "install"
@@ -1026,6 +1031,10 @@ function ToolRow({
     <span className="inline-flex items-center gap-1 text-caption font-medium text-warning-text">
       <AlertTriangle className="h-3.5 w-3.5" />
       {t("appsPage.notRunnable")}
+    </span>
+  ) : detectionError ? (
+    <span className="text-caption text-warning-text">
+      {t("appsPage.detectionFailed")}
     </span>
   ) : (
     <span className="text-caption text-fg-2">{t("appsPage.notDetected")}</span>
@@ -1092,6 +1101,10 @@ function ToolRow({
         </button>
       )}
     </>
+  ) : detectionError && !isVersionLoading ? (
+    <span className="text-caption text-fg-2">
+      {t("appsPage.detectionFailedHint")}
+    </span>
   ) : !info?.version && !isVersionLoading ? (
     <span className="truncate" title={installHint}>
       {installHint}
@@ -1145,8 +1158,8 @@ function ToolRow({
     ) : null;
 
   const errorLine =
-    !isVersionLoading && !info?.version && info?.error ? (
-      <ToolErrorMessage message={info.error} />
+    !isVersionLoading && !info?.version && (info?.error || detectionError) ? (
+      <ToolErrorMessage message={(info?.error || detectionError)!} />
     ) : null;
 
   const nodeLine =

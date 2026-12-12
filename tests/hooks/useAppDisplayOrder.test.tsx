@@ -52,9 +52,14 @@ beforeEach(() => {
 });
 
 describe("useAppDisplayOrder during asynchronous probes", () => {
-  it.each([true, false])(
-    "preserves unknown WSL status after another tool returns (cached: %s)",
-    async (cached) => {
+  it.each([
+    { cached: true, tool: "codex", app: "codex" },
+    { cached: false, tool: "codex", app: "codex" },
+    { cached: true, tool: "grok", app: "grokbuild" },
+    { cached: false, tool: "grok", app: "grokbuild" },
+  ] as const)(
+    "preserves pending $tool status after an empty scan (cached: $cached)",
+    async ({ cached, tool, app }) => {
       const { useAppDisplayOrder, writeInstalledAppsCache } = await import(
         "@/hooks/useAppDisplayOrder"
       );
@@ -63,7 +68,7 @@ describe("useAppDisplayOrder during asynchronous probes", () => {
       );
       if (cached) {
         writeInstalledAppsCache(
-          Object.fromEntries(APP_IDS.map((app) => [app, app === "codex"])),
+          Object.fromEntries(APP_IDS.map((id) => [id, id === app])),
         );
       }
       const replies = new Map<string, (data: ToolVersion[]) => void>();
@@ -75,8 +80,7 @@ describe("useAppDisplayOrder during asynchronous probes", () => {
       );
       const client = createTestQueryClient();
       const view = renderHook(
-        () =>
-          useAppDisplayOrder({ appOrder: ["claude", "codex"], language: "en" }),
+        () => useAppDisplayOrder({ appOrder: ["claude", app], language: "en" }),
         {
           wrapper: ({ children }) => (
             <QueryClientProvider client={client}>
@@ -91,7 +95,10 @@ describe("useAppDisplayOrder during asynchronous probes", () => {
       const originalCache = localStorage.getItem(
         "cc-switch-cache:installed-apps",
       );
-      const done = checkToolUpdatesInBackground();
+      let done!: Promise<void>;
+      act(() => {
+        done = checkToolUpdatesInBackground();
+      });
       await act(async () => replies.get("claude")!([version("claude")]));
       const pendingOrder = view.result.current;
       const pendingCache = localStorage.getItem(
@@ -106,14 +113,72 @@ describe("useAppDisplayOrder during asynchronous probes", () => {
 
       expect(pendingCache).toBe(originalCache);
       expect(pendingOrder.hasInstalledGrouping).toBe(cached);
-      if (cached) expect(pendingOrder.installedApps).toEqual(["codex"]);
+      if (cached) expect(pendingOrder.installedApps).toEqual([app]);
       // A completed negative probe is authoritative, even when the old cache says installed.
       expect(view.result.current.hasInstalledGrouping).toBe(true);
-      expect(view.result.current.notInstalledApps).toContain("codex");
+      expect(view.result.current.notInstalledApps).toContain(app);
       expect(
-        JSON.parse(localStorage.getItem("cc-switch-cache:installed-apps")!)
-          .codex,
+        JSON.parse(localStorage.getItem("cc-switch-cache:installed-apps")!)[
+          app
+        ],
       ).toBe(false);
+      expect(replies.has(tool)).toBe(true);
     },
   );
+
+  it("preserves the last known installation on access errors and clears it only after a complete negative probe", async () => {
+    const { useAppDisplayOrder, writeInstalledAppsCache } = await import(
+      "@/hooks/useAppDisplayOrder"
+    );
+    const { checkToolUpdatesInBackground } = await import(
+      "@/components/apps/useToolManagement"
+    );
+    writeInstalledAppsCache(
+      Object.fromEntries(APP_IDS.map((app) => [app, app === "grokbuild"])),
+    );
+    let blocked = true;
+    const error = "Failed to inspect .grok/bin/grok.exe: os error 448";
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) => ({
+        tool,
+        installs: [],
+        is_wsl: tool === "codex",
+        error: blocked && tool === "grok" ? error : null,
+      })),
+    );
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) => ({
+        ...version(tool),
+        error: blocked && tool === "grok" ? error : null,
+      })),
+    );
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder({ language: "en" }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => checkToolUpdatesInBackground());
+    await waitFor(() =>
+      expect(view.result.current.installedApps).toContain("grokbuild"),
+    );
+    expect(
+      JSON.parse(localStorage.getItem("cc-switch-cache:installed-apps")!)
+        .grokbuild,
+    ).toBe(true);
+    blocked = false;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+    try {
+      await act(async () => checkToolUpdatesInBackground());
+      await waitFor(() =>
+        expect(view.result.current.notInstalledApps).toContain("grokbuild"),
+      );
+      expect(
+        JSON.parse(localStorage.getItem("cc-switch-cache:installed-apps")!)
+          .grokbuild,
+      ).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });
