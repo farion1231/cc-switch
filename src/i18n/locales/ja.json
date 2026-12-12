@@ -631,6 +631,17 @@
         "filterToolResults": "ツールの実行結果もフィルタする",
         "filterToolResultsDescription": "ファイル内容やコマンド出力などのツール実行結果も置き換えます。モデルにはプレースホルダーしか見えないため、Edit / apply_patch が元のテキストと一致せず失敗したり、ファイル全体の書き直しでプレースホルダーが実際のファイルに書き込まれたりすることがあります。これを許容できる場合のみオンにしてください。"
       },
+      "usageApi": {
+        "title": "使用量取得 API",
+        "help": "ステータスバーやエディタ拡張、統計パネルなど、本機の他のプログラムがアプリ内の使用量を読むための API です。ルーティングモードではすべてのリクエストがローカルプロキシを通るため、実測値はここにしかありません。",
+        "description": "エンドポイントはローカルプロキシのポートにあり、下の Bearer トークンが必要です。Claude Desktop gateway と同じトークンで、再起動しても変わりません。",
+        "snapshotUrl": "スナップショット",
+        "logsUrl": "リクエストログ",
+        "token": "Bearer トークン",
+        "copy": "コピー",
+        "copied": "{{label}} をコピーしました",
+        "authHint": "Authorization: Bearer <token> を付けてください。クエリは startDate / endDate（ミリ秒）、appType、providerName、model に対応しています。"
+      },
       "optimizer": {
         "title": "Bedrock リクエストオプティマイザー",
         "description": "リクエスト送信前に Thinking と Cache の設定を自動最適化（Bedrock プロバイダーのみ有効）",

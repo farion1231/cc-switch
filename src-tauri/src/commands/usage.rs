@@ -384,6 +384,35 @@ pub async fn fetch_exchange_rates(
     crate::services::exchange_rates::fetch_usd_rates().await
 }
 
+/// 本机用量拉取接口的连接信息（给本机其他程序读取用量时配置用）。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageApiInfo {
+    /// 代理监听地址（回环地址，端口跟随代理设置）
+    pub base_url: String,
+    /// Bearer 令牌，与 Claude Desktop gateway 共用
+    pub token: String,
+    /// 快照端点完整 URL
+    pub snapshot_url: String,
+    /// 请求日志端点完整 URL
+    pub logs_url: String,
+}
+
+/// 获取用量拉取接口的连接信息；首次调用会生成并持久化令牌。
+#[tauri::command]
+pub async fn get_usage_api_info(state: State<'_, AppState>) -> Result<UsageApiInfo, AppError> {
+    let (host, port) = state.db.get_proxy_client_endpoint_sync();
+    let token = crate::claude_desktop_config::get_or_create_gateway_token(state.db.as_ref())?;
+    let base_url = crate::services::proxy::proxy_origin(&host, port);
+
+    Ok(UsageApiInfo {
+        snapshot_url: format!("{base_url}/api/usage/snapshot"),
+        logs_url: format!("{base_url}/api/usage/logs"),
+        base_url,
+        token,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

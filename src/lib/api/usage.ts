@@ -17,10 +17,22 @@ import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
 import type { TemplateType } from "@/config/constants";
 
+export interface UsageApiInfo {
+  baseUrl: string;
+  token: string;
+  snapshotUrl: string;
+  logsUrl: string;
+}
+
 export const usageApi = {
   // Provider usage script methods
   query: async (providerId: string, appId: AppId): Promise<UsageResult> => {
     return invoke("queryProviderUsage", { providerId, app: appId });
+  },
+
+  /** 本机用量拉取接口的连接信息（给 vibe-usage 等外部工具配置用）。 */
+  getUsageApiInfo: async (): Promise<UsageApiInfo> => {
+    return invoke("get_usage_api_info");
   },
 
   testScript: async (

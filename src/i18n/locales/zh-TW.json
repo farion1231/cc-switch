@@ -631,6 +631,17 @@
         "filterToolResults": "同時過濾工具結果",
         "filterToolResultsDescription": "檔案內容、命令輸出等工具結果也會被替換。模型只能看到佔位符：Edit / apply_patch 可能因對不上原文而失敗，整檔重寫時佔位符可能被寫回你的真實檔案。請確認能接受後再開啟。"
       },
+      "usageApi": {
+        "title": "用量拉取介面",
+        "help": "給本機其他程式（狀態列、編輯器外掛、統計面板等）讀取應用內用量。路由模式下請求都經過本地代理，只有這裡的資料是真實用量。",
+        "description": "介面掛在本地代理埠上，需要下面這枚 Bearer 權杖；權杖與 Claude Desktop gateway 共用，不會隨重啟變化。",
+        "snapshotUrl": "快照端點",
+        "logsUrl": "請求日誌端點",
+        "token": "Bearer 權杖",
+        "copy": "複製",
+        "copied": "已複製{{label}}",
+        "authHint": "請求時帶上 Authorization: Bearer <權杖>。支援 startDate / endDate（毫秒時間戳）、appType、providerName、model 四個查詢參數。"
+      },
       "optimizer": {
         "title": "Bedrock 請求最佳化工具",
         "description": "在請求發送前自動最佳化 Thinking 和 Cache 設定（僅 Bedrock 供應商生效）",

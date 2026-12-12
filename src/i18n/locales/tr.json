@@ -631,6 +631,17 @@
         "filterToolResults": "Araç sonuçlarını da filtrele",
         "filterToolResultsDescription": "Dosya içerikleri ve komut çıktıları gibi araç sonuçları da değiştirilir. Model yalnızca yer tutucuları görür: Edit / apply_patch özgün metinle eşleşmediği için başarısız olabilir, dosyanın tamamı yeniden yazılırken yer tutucular gerçek dosyalarınıza yazılabilir. Yalnızca bunu kabul ediyorsanız açın."
       },
+      "usageApi": {
+        "title": "Kullanım API'si",
+        "help": "Durum çubuğu, editör eklentisi veya istatistik paneli gibi yerel programların uygulama içi kullanım verilerini okumasını sağlar. Yönlendirme modunda tüm istekler yerel proxy'den geçtiği için gerçek toplamlar yalnızca burada bulunur.",
+        "description": "Uç noktalar yerel proxy portundadır ve aşağıdaki Bearer belirtecini gerektirir. Claude Desktop gateway ile aynı belirteçtir ve yeniden başlatmada değişmez.",
+        "snapshotUrl": "Anlık görüntü uç noktası",
+        "logsUrl": "İstek günlüğü uç noktası",
+        "token": "Bearer belirteci",
+        "copy": "Kopyala",
+        "copied": "{{label}} kopyalandı",
+        "authHint": "Authorization: Bearer <belirteç> gönderin. Desteklenen sorgu parametreleri: startDate / endDate (milisaniye), appType, providerName, model."
+      },
       "optimizer": {
         "title": "Bedrock istek iyileştirici",
         "description": "İstekleri göndermeden önce Thinking ve Cache yapılandırmasını otomatik olarak optimize edin (yalnızca Bedrock sağlayıcıları için geçerlidir)",
