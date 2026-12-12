@@ -57,6 +57,8 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
         let mut upstream_error = None;
         let is_compaction = tool_context.is_compaction_request();
 
+        // Flush a final JSON event even if the relay omitted its blank line at EOF.
+        let stream = stream.chain(futures::stream::once(async { Ok(Bytes::from_static(b"\n\n")) }));
         tokio::pin!(stream);
 
         'upstream: while let Some(chunk) = stream.next().await {
@@ -548,7 +550,7 @@ mod tests {
             "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"foo\"}]}}]}\n\n",
             "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"foobar\"}]}}]}\n\n",
             "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a.txt\"}},\"thoughtSignature\":\"sig-a\"}]}}]}\n\n",
-            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"b.txt\"}}}]},\"finishReason\":\"STOP\"}]}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"b.txt\"}}}]},\"finishReason\":\"STOP\"}]}",
         ];
         let store = Arc::new(GeminiShadowStore::new());
         let context = CodexToolContext::default();

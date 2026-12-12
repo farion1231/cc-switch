@@ -330,13 +330,26 @@ pub fn gemini_response_to_responses_with_shadow(
         ));
     }
 
-    let candidate = body
+    let Some(candidate) = body
         .get("candidates")
         .and_then(Value::as_array)
         .and_then(|arr| arr.first())
-        .ok_or_else(|| {
-            ProxyError::TransformError("No candidates in Gemini response".to_string())
-        })?;
+    else {
+        // Keep billable usage on failed summaries even when Gemini returned no candidate.
+        if tool_context.is_compaction_request() {
+            return Ok(build_responses_envelope(
+                &response_id,
+                &model,
+                "failed",
+                Some("empty_compaction"),
+                Vec::new(),
+                usage,
+            ));
+        }
+        return Err(ProxyError::TransformError(
+            "No candidates in Gemini response".to_string(),
+        ));
+    };
 
     let mut parts = candidate
         .pointer("/content/parts")
@@ -488,7 +501,8 @@ pub fn gemini_sse_to_response_value(body_str: &str) -> Result<Value, ProxyError>
     let mut tool_calls = Vec::new();
     let mut saw_any_chunk = false;
 
-    for block in SseBlocks::new(body_str) {
+    let mut blocks = SseBlocks::new(body_str);
+    while let Some(block) = blocks.next_including_remainder() {
         let mut data_lines = Vec::new();
         for line in block.lines() {
             if let Some(data) = strip_sse_field(line, "data") {
@@ -1129,12 +1143,21 @@ fn convert_responses_items_to_contents(
                     .filter(|index| *index < effective_shadow_turns.len())
                     .filter(|index| !used_shadow_indices.contains(index))
                     .filter(|index| {
-                        !has_tools
-                            && effective_shadow_turns[*index].tool_calls.is_empty()
-                            && !stored_parts(&effective_shadow_turns[*index].assistant_content)
-                                .is_some_and(|parts| {
-                                    parts.iter().any(|part| part.get("functionCall").is_some())
-                                })
+                        // Positions drift after edits, model switches or shared-session turns.
+                        let shadow = &effective_shadow_turns[*index];
+                        if has_tools || !shadow.tool_calls.is_empty() {
+                            return false;
+                        }
+                        let Some(parts) = stored_parts(&shadow.assistant_content) else {
+                            return false;
+                        };
+                        let history_text = model_items
+                            .iter()
+                            .flat_map(extract_responses_text_fragments)
+                            .collect::<String>();
+                        !history_text.is_empty()
+                            && !parts.iter().any(|part| part.get("functionCall").is_some())
+                            && super::streaming_gemini::extract_visible_text(parts) == history_text
                     });
                 let tool_match = find_matching_shadow_turn(
                     &tool_call_ids,
@@ -1444,6 +1467,32 @@ mod tests {
             g2["contents"][2]["parts"][0]["text"],
             "<turn_budget>12000</turn_budget>"
         );
+    }
+
+    #[test]
+    fn replays_text_shadow_only_when_visible_history_matches() {
+        let store = GeminiShadowStore::new();
+        let parts = json!([
+            { "thought": true, "text": "private" },
+            { "text": "original reply", "thoughtSignature": "sig" }
+        ]);
+        store.record_assistant_turn("p", "s", json!({ "parts": parts }), vec![]);
+
+        let replay = |text: &str| {
+            let request = json!({
+                "model": "gemini-3-pro",
+                "input": [
+                    { "role": "user", "content": "hello" },
+                    { "role": "assistant", "content": [{ "type": "output_text", "text": text }] },
+                    { "role": "user", "content": "continue" }
+                ]
+            });
+            responses_request_to_gemini_with_shadow(request, Some(&store), Some("p"), Some("s"))
+                .unwrap()["contents"][1]["parts"]
+                .clone()
+        };
+        assert_eq!(replay("original reply"), parts);
+        assert_eq!(replay("edited reply"), json!([{ "text": "edited reply" }]));
     }
 
     #[test]
