@@ -167,6 +167,7 @@ pub(crate) fn build_responses_usage_from_anthropic(usage: Option<&Value>) -> Val
         _ => {
             return json!({
                 "input_tokens": 0,
+                "input_tokens_details": { "cached_tokens": 0 },
                 "output_tokens": 0,
                 "total_tokens": 0,
                 "output_tokens_details": { "reasoning_tokens": 0 }
@@ -200,12 +201,17 @@ pub(crate) fn build_responses_usage_from_anthropic(usage: Option<&Value>) -> Val
         "total_tokens": total_tokens,
         "output_tokens_details": { "reasoning_tokens": reasoning }
     });
-    if cache_read > 0 || cache_creation > 0 {
-        result["input_tokens_details"] = json!({
+    // Grok Build 的 Responses 解析器要求 usage 必带 input_tokens_details（缺了报
+    // "missing field `input_tokens_details`"），没有缓存时也写 cached_tokens: 0，
+    // 与 Chat 路径一致。
+    result["input_tokens_details"] = if cache_read > 0 || cache_creation > 0 {
+        json!({
             "cached_tokens": cache_read,
             "cache_write_tokens": cache_creation
-        });
-    }
+        })
+    } else {
+        json!({ "cached_tokens": 0 })
+    };
     // Keep the legacy top-level alias for one compatibility window. New code reads
     // the official nested cache_write_tokens field first.
     if cache_creation > 0 {

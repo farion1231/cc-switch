@@ -2343,14 +2343,6 @@ impl Database {
     }
 }
 
-#[derive(Clone)]
-struct PricingInfo {
-    input: rust_decimal::Decimal,
-    output: rust_decimal::Decimal,
-    cache_read: rust_decimal::Decimal,
-    cache_creation: rust_decimal::Decimal,
-}
-
 impl Database {
     /// Recalculate stored zero-cost usage rows once pricing becomes available.
     pub(crate) fn backfill_missing_usage_costs(&self) -> Result<u64, AppError> {
@@ -2431,7 +2423,7 @@ impl Database {
     fn maybe_backfill_log_costs(
         conn: &Connection,
         log: &mut RequestLogDetail,
-        pricing_cache: &mut HashMap<String, PricingInfo>,
+        pricing_cache: &mut HashMap<String, ModelPricing>,
     ) -> Result<bool, AppError> {
         let existing_cost = rust_decimal::Decimal::from_str(&log.total_cost_usd)
             .unwrap_or(rust_decimal::Decimal::ZERO);
@@ -2459,12 +2451,30 @@ impl Database {
             return Ok(false);
         }
 
-        let pricing = match Self::get_log_model_pricing_cached(conn, pricing_cache, log)? {
+        let mut pricing = match Self::get_log_model_pricing_cached(conn, pricing_cache, log)? {
             Some(info) => info,
             None => return Ok(false),
         };
 
         let million = rust_decimal::Decimal::from(1_000_000u64);
+
+        let model = log
+            .pricing_model
+            .as_deref()
+            .filter(|m| !is_placeholder_pricing_model(m))
+            .unwrap_or_else(|| {
+                if is_placeholder_pricing_model(&log.model) {
+                    log.request_model.as_deref().unwrap_or(&log.model)
+                } else {
+                    &log.model
+                }
+            });
+        crate::proxy::usage::codex_pricing::adjust_context(
+            &mut pricing,
+            &log.app_type,
+            model,
+            log.input_tokens,
+        );
 
         // 与 CostCalculator::calculate_for_app 保持一致的计算逻辑：
         // 1. 历史 cache-inclusive 行只包含 cache read；新 total 行还包含 cache write。
@@ -2483,15 +2493,17 @@ impl Database {
                 // v12 and earlier: input included cache reads but excluded cache writes.
                 (log.input_tokens as u64).saturating_sub(log.cache_read_tokens as u64)
             };
-        let input_cost =
-            rust_decimal::Decimal::from(billable_input_tokens) * pricing.input / million;
-        let output_cost =
-            rust_decimal::Decimal::from(log.output_tokens as u64) * pricing.output / million;
+        let input_cost = rust_decimal::Decimal::from(billable_input_tokens)
+            * pricing.input_cost_per_million
+            / million;
+        let output_cost = rust_decimal::Decimal::from(log.output_tokens as u64)
+            * pricing.output_cost_per_million
+            / million;
         let cache_read_cost = rust_decimal::Decimal::from(log.cache_read_tokens as u64)
-            * pricing.cache_read
+            * pricing.cache_read_cost_per_million
             / million;
         let cache_creation_cost = rust_decimal::Decimal::from(log.cache_creation_tokens as u64)
-            * pricing.cache_creation
+            * pricing.cache_creation_cost_per_million
             / million;
         // 总成本 = 基础成本之和 × 倍率
         let base_total = input_cost + output_cost + cache_read_cost + cache_creation_cost;
@@ -2541,9 +2553,9 @@ impl Database {
 
     fn get_model_pricing_cached(
         conn: &Connection,
-        cache: &mut HashMap<String, PricingInfo>,
+        cache: &mut HashMap<String, ModelPricing>,
         model: &str,
-    ) -> Result<Option<PricingInfo>, AppError> {
+    ) -> Result<Option<ModelPricing>, AppError> {
         if let Some(info) = cache.get(model) {
             return Ok(Some(info.clone()));
         }
@@ -2553,14 +2565,14 @@ impl Database {
             return Ok(None);
         };
 
-        let pricing = PricingInfo {
-            input: rust_decimal::Decimal::from_str(&input)
+        let pricing = ModelPricing {
+            input_cost_per_million: rust_decimal::Decimal::from_str(&input)
                 .map_err(|e| AppError::Database(format!("解析输入价格失败: {e}")))?,
-            output: rust_decimal::Decimal::from_str(&output)
+            output_cost_per_million: rust_decimal::Decimal::from_str(&output)
                 .map_err(|e| AppError::Database(format!("解析输出价格失败: {e}")))?,
-            cache_read: rust_decimal::Decimal::from_str(&cache_read)
+            cache_read_cost_per_million: rust_decimal::Decimal::from_str(&cache_read)
                 .map_err(|e| AppError::Database(format!("解析缓存读取价格失败: {e}")))?,
-            cache_creation: rust_decimal::Decimal::from_str(&cache_creation)
+            cache_creation_cost_per_million: rust_decimal::Decimal::from_str(&cache_creation)
                 .map_err(|e| AppError::Database(format!("解析缓存写入价格失败: {e}")))?,
         };
 
@@ -2570,9 +2582,9 @@ impl Database {
 
     fn get_log_model_pricing_cached(
         conn: &Connection,
-        cache: &mut HashMap<String, PricingInfo>,
+        cache: &mut HashMap<String, ModelPricing>,
         log: &RequestLogDetail,
-    ) -> Result<Option<PricingInfo>, AppError> {
+    ) -> Result<Option<ModelPricing>, AppError> {
         // 写入时的计价基准已落库（v11+）：回填只按它重算，找不到就保持 0 成本
         // 等补价。不能换用 model/request_model 猜——路由接管 + request 计价模式下
         // 三者可能各不相同（model=上游回显、request_model=客户端别名、
@@ -3035,6 +3047,12 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
     }
 
     candidates
+}
+
+pub(crate) fn codex_pricing_model(model: &str) -> String {
+    let model = clean_model_id_for_pricing(model);
+    let model = strip_reasoning_effort_suffix(&model).unwrap_or(model);
+    strip_model_date_suffix(&model).unwrap_or(model)
 }
 
 fn clean_model_id_for_pricing(model_id: &str) -> String {

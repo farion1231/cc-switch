@@ -22,7 +22,7 @@ pub fn sync_single_server_to_joycode(id: &str, server_spec: &Value) -> Result<()
     if !dir.exists() {
         return Ok(());
     }
-    codex::sync_single_server_to_config(&dir.join("config.toml"), id, server_spec)
+    codex::sync_single_server_to_config(&dir.join("config.toml"), id, server_spec, false)
 }
 
 pub fn remove_server_from_joycode(id: &str) -> Result<(), AppError> {
@@ -30,7 +30,7 @@ pub fn remove_server_from_joycode(id: &str) -> Result<(), AppError> {
     if !dir.exists() {
         return Ok(());
     }
-    codex::remove_server_from_config(&dir.join("config.toml"), id)
+    codex::remove_server_from_config(&dir.join("config.toml"), id, false)
 }
 
 #[cfg(test)]

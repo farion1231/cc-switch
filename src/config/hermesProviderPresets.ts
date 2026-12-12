@@ -369,11 +369,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       name: "packycode",
-      base_url: "https://www.packyapi.ai",
+      base_url: "https://www.packyapi.net",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),
@@ -388,11 +388,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       name: "apinebula",
-      base_url: "https://apinebula.ai/v1",
+      base_url: "https://apinebula.cc/v1",
       api_key: "",
       api_mode: "chat_completions",
       models: apiNebulaModels(),
@@ -407,11 +407,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       name: "aicodemirror",
-      base_url: "https://api.aicodemirror.ai",
+      base_url: "https://api.aicodemirror.net",
       api_key: "",
       api_mode: "anthropic_messages",
       models: [
@@ -511,11 +511,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       name: "runapi",
-      base_url: "https://runapi.host",
+      base_url: "https://runapi.site",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),
@@ -883,11 +883,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       name: "9527code",
-      base_url: "https://9527.codes",
+      base_url: "https://9527code.fun",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),

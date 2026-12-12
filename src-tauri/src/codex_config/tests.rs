@@ -6,6 +6,152 @@ use serial_test::serial;
 mod reasoning_overrides;
 
 #[test]
+fn preserving_codex_owned_mcp_keeps_the_live_entry_and_drops_stale_proposed_copy() {
+    let live = r#"
+[mcp_servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+    let proposed = r#"
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "C:/stale-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+command = "./stale/SkyComputerUseClient"
+enabled = true
+
+[mcp_servers.keep]
+command = "keep"
+
+[mcp_servers.added]
+command = "added"
+"#;
+
+    let preserved = preserve_codex_unmanaged_mcp_servers(live, proposed).expect("preserve");
+    let doc: toml::Table = toml::from_str(&preserved).expect("parse preserved");
+
+    assert_eq!(
+        doc["mcp_servers"]["node_repl"]["command"].as_str(),
+        Some("C:/current-runtime/node_repl.exe")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["command"].as_str(),
+        Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["enabled"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["cwd"].as_str(),
+        Some(".")
+    );
+    assert_eq!(doc["mcp_servers"]["keep"]["command"].as_str(), Some("keep"));
+    assert_eq!(
+        doc["mcp_servers"]["added"]["command"].as_str(),
+        Some("added")
+    );
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+}
+
+#[test]
+fn preserving_codex_owned_mcp_does_not_resurrect_a_removed_live_entry() {
+    let proposed = r#"
+[mcp_servers.node_repl]
+command = "C:/stale-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+
+    let preserved =
+        preserve_codex_unmanaged_mcp_servers("model = \"gpt-5\"\n", proposed).expect("preserve");
+    let doc: toml::Table = toml::from_str(&preserved).expect("parse preserved");
+
+    assert!(doc["mcp_servers"].get("node_repl").is_none());
+    assert!(doc["mcp_servers"].get("computer-use").is_none());
+    assert_eq!(doc["mcp_servers"]["keep"]["command"].as_str(), Some("keep"));
+}
+
+#[test]
+#[serial]
+fn atomic_codex_write_preserves_live_codex_owned_mcp_servers() {
+    let home = TestHome::new();
+    let codex_dir = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+    let config_path = codex_dir.join("config.toml");
+    std::fs::write(
+        &config_path,
+        concat!(
+            "[mcp_servers.node_repl]\n",
+            "command = \"C:/current-runtime/node_repl.exe\"\n\n",
+            "[mcp_servers.computer-use]\n",
+            "command = \"./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient\"\n",
+            "args = [\"mcp\"]\n",
+            "cwd = \".\"\n",
+            "enabled = false\n",
+        ),
+    )
+    .expect("write live config");
+
+    write_codex_live_atomic(
+        &json!({}),
+        Some(concat!(
+            "model = \"gpt-5\"\n",
+            "[mcp_servers.node_repl]\n",
+            "command = \"C:/stale-runtime/node_repl.exe\"\n",
+            "[mcp_servers.computer-use]\n",
+            "command = \"./stale/SkyComputerUseClient\"\n",
+        )),
+    )
+    .expect("atomic write");
+
+    let written = std::fs::read_to_string(&config_path).expect("read written config");
+    let doc: toml::Table = toml::from_str(&written).expect("parse written config");
+    assert_eq!(
+        doc["mcp_servers"]["node_repl"]["command"].as_str(),
+        Some("C:/current-runtime/node_repl.exe")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["command"].as_str(),
+        Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["enabled"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+}
+
+#[test]
+#[serial]
+fn atomic_codex_write_refuses_invalid_live_config_instead_of_overwriting_it() {
+    let home = TestHome::new();
+    let codex_dir = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+    let config_path = codex_dir.join("config.toml");
+    let invalid = "[mcp_servers.node_repl\ncommand = \"broken\"\n";
+    std::fs::write(&config_path, invalid).expect("write invalid live config");
+
+    assert!(write_codex_live_atomic(&json!({}), Some("model = \"gpt-5\"\n")).is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), invalid);
+}
+
+#[test]
 fn official_proxy_route_is_recognized_by_its_address() {
     let proxy = |url: &str| url == "http://127.0.0.1:15721/v1";
     for (config, expected) in [
