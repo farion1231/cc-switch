@@ -1,7 +1,9 @@
 import type {
   InstalledSkill,
+  SkillAppSyncOutcome,
   SkillDiscoveryResult,
   SkillRepo,
+  SkillUpdateOutcome,
 } from "@/lib/api/skills";
 
 /** 仓库配置也可能被数据库恢复或云同步替换，不能只靠本页的 mutation 使缓存失效。 */
@@ -16,6 +18,27 @@ export function skillRepoConfigKey(repos: SkillRepo[]): string {
         repo.enabled,
       ])
       .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  );
+}
+
+export function didResyncSkill(
+  outcome: SkillAppSyncOutcome,
+  directory: string,
+): boolean {
+  return (
+    outcome.ok ||
+    (outcome.error == null &&
+      outcome.failedSkills.length > 0 &&
+      !outcome.failedSkills.some((failure) => failure.directory === directory))
+  );
+}
+
+export function hasSkillUpdateSyncFailures(
+  outcome: Pick<SkillUpdateOutcome, "failedApps" | "syncWarnings">,
+): boolean {
+  return (
+    (outcome.failedApps?.length ?? 0) > 0 ||
+    (outcome.syncWarnings?.length ?? 0) > 0
   );
 }
 
