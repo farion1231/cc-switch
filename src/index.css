@@ -126,10 +126,18 @@
     --chart-usage: var(--chart-1);
     /* 热力图 1–4 档：前三档用 chart-usage 保住饱和度，最深档换同色相深一级的 #0e7490。
        chart-usage 是中等亮度，只按浓度混的话最深档不够深，整张图偏淡 */
+    --heat-strength-1: 32%;
+    --heat-strength-2: 62%;
+    --heat-strength-3: 84%;
+    --heat-strength-4: 100%;
     --heat-1: color-mix(in srgb, var(--chart-usage) 32%, transparent);
     --heat-2: color-mix(in srgb, var(--chart-usage) 62%, transparent);
     --heat-3: var(--chart-usage);
     --heat-4: #0e7490;
+    --usage-app-lightness: 55%;
+    --usage-app-chroma: 0.095;
+    --chart-model-amber: #97650c;
+    --chart-model-green: #487021;
     --chart-2: #db2777;
     --chart-grid: #ececf0;
     /* 额度条时间进度基准（闸刀）配色：正常余量区淡底纹、偏快（橙）/极快（红）超速消耗段与透支缺口 */
@@ -220,10 +228,18 @@
     --danger-soft: #3a1414;
     --chart-1: #38bdf8;
     /* 深色底上越亮越多，chart-usage 本身就是最亮档 */
+    --heat-strength-1: 30%;
+    --heat-strength-2: 50%;
+    --heat-strength-3: 75%;
+    --heat-strength-4: 100%;
     --heat-1: color-mix(in srgb, var(--chart-usage) 30%, transparent);
     --heat-2: color-mix(in srgb, var(--chart-usage) 50%, transparent);
     --heat-3: color-mix(in srgb, var(--chart-usage) 75%, transparent);
     --heat-4: var(--chart-usage);
+    --usage-app-lightness: 75%;
+    --usage-app-chroma: 0.12;
+    --chart-model-amber: #facc15;
+    --chart-model-green: #a3e635;
     --chart-2: #f472b6;
     --chart-grid: #2c2c31;
     --quota-pace-track: rgba(255, 255, 255, 0.14);
@@ -476,6 +492,10 @@ body {
 
 html.dark {
   color-scheme: dark;
+}
+
+.usage-heat-fill {
+  background-color: var(--heat-fill);
 }
 
 .status-heartbeat {
