@@ -579,29 +579,39 @@ impl SkillService {
         let mut candidates = regular_candidates;
         let root = format!("{root_name}/");
 
-        let mut doc_links = symlinks
-            .iter()
-            .map(|(link, _)| link)
-            .filter(|link| link.as_str() == "SKILL.md" || link.ends_with("/SKILL.md"))
-            .peekable();
-        let linked_documents = if doc_links.peek().is_none() {
-            Vec::new()
-        } else {
+        // Resolve both kinds of link against one sorted index. Keep ZIP indices
+        // while reading documents, since by_index needs a mutable archive.
+        let mut linked_documents = Vec::new();
+        let mut linked_directories = Vec::new();
+        if !symlinks.is_empty() {
             let entries = Self::archive_entry_paths(&archive, &root);
             let mut resolved = HashMap::new();
-            let mut documents = Vec::new();
-            for link in doc_links {
+            for (link, _) in &symlinks {
                 let Some(target) =
                     Self::resolve_archive_path(link, &symlink_targets, &entries, &mut resolved)
                 else {
                     continue;
                 };
-                if let Some(index) = archive.index_for_name(&format!("{root}{target}")) {
-                    documents.push((link, index));
+                if link == "SKILL.md" || link.ends_with("/SKILL.md") {
+                    if let Some(index) = archive.index_for_name(&format!("{root}{target}")) {
+                        linked_documents.push((link, index));
+                    }
+                    continue;
+                }
+                // An implicit directory has no entry of its own. Borrow its
+                // path from the first descendant instead of copying it per alias.
+                let prefix = format!("{target}/");
+                let index = entries.partition_point(|entry| *entry < prefix.as_str());
+                if let Some(entry) = entries
+                    .get(index)
+                    .filter(|entry| entry.starts_with(&prefix))
+                {
+                    if let Some(index) = archive.index_for_name(&format!("{root}{entry}")) {
+                        linked_directories.push((link.as_str(), index, target.len()));
+                    }
                 }
             }
-            documents
-        };
+        }
         for (link, index) in linked_documents {
             let Ok(mut file) = archive.by_index(index) else {
                 continue;
@@ -619,31 +629,13 @@ impl SkillService {
             candidates.push((parent_rel, link.clone(), meta));
         }
 
-        let mut directory_links = symlinks
-            .iter()
-            .map(|(link, _)| link.as_str())
-            .filter(|link| *link != "SKILL.md" && !link.ends_with("/SKILL.md"))
-            .peekable();
-        let mut directories = HashMap::new();
-        if directory_links.peek().is_some() {
-            let entries = Self::archive_entry_paths(&archive, &root);
-            let mut resolved = HashMap::new();
-            for link in directory_links {
-                let Some(target) =
-                    Self::resolve_archive_path(link, &symlink_targets, &entries, &mut resolved)
-                else {
-                    continue;
-                };
-                let prefix = format!("{target}/");
-                let index = entries.partition_point(|entry| *entry < prefix.as_str());
-                if entries
-                    .get(index)
-                    .is_some_and(|entry| entry.starts_with(&prefix))
-                {
-                    directories.insert(link, target);
-                }
-            }
-        }
+        let directories: HashMap<_, _> = linked_directories
+            .into_iter()
+            .filter_map(|(link, index, len)| {
+                let entry = archive.name_for_index(index)?.strip_prefix(&root)?;
+                Some((link, entry.get(..len)?))
+            })
+            .collect();
 
         // Project through physical directory targets so intermediate aliases
         // only count once when checking a candidate for recursive expansion.
