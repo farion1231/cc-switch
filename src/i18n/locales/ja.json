@@ -1906,6 +1906,7 @@
       "outlineAborted": "中断",
       "outlineNoReply": "返信なし",
       "chapter": "チャプター",
+      "pinnedChapter": "ピン留めしたチャプター",
       "outlineChaptersOnly": "チャプターのみ",
       "viewOptions": "表示オプション",
       "noChanges": "このセッションにはファイルの変更がありません",

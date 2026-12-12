@@ -1907,6 +1907,7 @@
       "outlineAborted": "Прервано",
       "outlineNoReply": "Нет ответа",
       "chapter": "Глава",
+      "pinnedChapter": "Закреплённая глава",
       "outlineChaptersOnly": "Только главы",
       "viewOptions": "Параметры отображения",
       "noChanges": "В этой сессии нет изменений файлов",
