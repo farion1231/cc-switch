@@ -12,7 +12,8 @@
 
 use super::codex_compaction;
 use super::transform_codex_chat::{
-    build_codex_tool_context_from_request, response_tool_call_item_from_chat_name,
+    build_codex_tool_context_from_request, is_command_sessions_snapshot,
+    response_message_item_id_indexed, response_tool_call_item_from_chat_name,
     response_tool_call_item_id_from_chat_name, CodexToolContext,
 };
 use super::transform_responses::{sanitize_anthropic_tool_use_input, TOOL_RESULT_ERROR_MARKER};
@@ -166,6 +167,7 @@ pub(crate) fn build_responses_usage_from_anthropic(usage: Option<&Value>) -> Val
         _ => {
             return json!({
                 "input_tokens": 0,
+                "input_tokens_details": { "cached_tokens": 0 },
                 "output_tokens": 0,
                 "total_tokens": 0,
                 "output_tokens_details": { "reasoning_tokens": 0 }
@@ -199,12 +201,17 @@ pub(crate) fn build_responses_usage_from_anthropic(usage: Option<&Value>) -> Val
         "total_tokens": total_tokens,
         "output_tokens_details": { "reasoning_tokens": reasoning }
     });
-    if cache_read > 0 || cache_creation > 0 {
-        result["input_tokens_details"] = json!({
+    // Grok Build 的 Responses 解析器要求 usage 必带 input_tokens_details（缺了报
+    // "missing field `input_tokens_details`"），没有缓存时也写 cached_tokens: 0，
+    // 与 Chat 路径一致。
+    result["input_tokens_details"] = if cache_read > 0 || cache_creation > 0 {
+        json!({
             "cached_tokens": cache_read,
             "cache_write_tokens": cache_creation
-        });
-    }
+        })
+    } else {
+        json!({ "cached_tokens": 0 })
+    };
     // Keep the legacy top-level alias for one compatibility window. New code reads
     // the official nested cache_write_tokens field first.
     if cache_creation > 0 {
@@ -257,36 +264,29 @@ pub fn responses_request_to_anthropic(
 
     // instructions and historical system/developer messages → Anthropic system.
     // Anthropic messages only accept user/assistant roles; degrading these items to
-    // user silently changes instruction precedence.
+    // user silently changes instruction precedence. Command session snapshots are the
+    // exception: they stay in the history (see `place_command_sessions_snapshot`).
     let mut system_parts = Vec::new();
     if let Some(instructions) = body.get("instructions").and_then(|v| v.as_str()) {
         if is_meaningful_text(instructions) {
             system_parts.push(instructions.trim().to_string());
         }
     }
-    if let Some(items) = body.get("input").and_then(Value::as_array) {
-        for item in items {
-            if matches!(
-                item.get("role").and_then(Value::as_str),
-                Some("system" | "developer")
-            ) {
-                system_parts.extend(responses_system_text(item));
-            }
-        }
-    }
-    if !system_parts.is_empty() {
-        result["system"] = json!(system_parts.join("\n\n"));
-    }
 
     // input → messages
     let mut messages = match body.get("input") {
-        Some(Value::Array(items)) => convert_input_to_messages(items, &tool_context)?,
+        Some(Value::Array(items)) => {
+            convert_input_to_messages(items, &tool_context, &mut system_parts)?
+        }
         Some(Value::String(text)) if is_meaningful_text(text) => vec![json!({
             "role": "user",
             "content": [{ "type": "text", "text": text }]
         })],
         _ => Vec::new(),
     };
+    if !system_parts.is_empty() {
+        result["system"] = json!(system_parts.join("\n\n"));
+    }
     // Anthropic /v1/messages requires messages to be non-empty and the first to be user.
     // Normalize the history (compacted/resumed sessions may start with
     // assistant/function_call, or input may be entirely reasoning and thus empty after being dropped).
@@ -316,6 +316,10 @@ pub fn responses_request_to_anthropic(
     let adaptive_by_default = crate::proxy::thinking_optimizer::adaptive_thinking_is_default(model);
     let cannot_disable_thinking =
         crate::proxy::thinking_optimizer::thinking_cannot_be_disabled(model);
+    // Opus 5.5 / Sonnet 5.5 / Fable 5.2 reject `disabled` but accept a tool turn the
+    // model answered without thinking, so unsigned tool history keeps adaptive thinking.
+    let thinking_history_is_valid = thinking_history_is_valid
+        || crate::proxy::thinking_optimizer::accepts_unsigned_tool_history(model);
 
     // max_output_tokens → max_tokens (required)
     let max_tokens = body
@@ -350,7 +354,7 @@ pub fn responses_request_to_anthropic(
         if let Some(effort) = reasoning_effort.and_then(codex_effort_to_anthropic) {
             result["output_config"] = json!({ "effort": effort });
         } else if explicitly_disabled && cannot_disable_thinking {
-            // Fable/Mythos cannot turn thinking off. `low` is the closest safe
+            // These models cannot turn thinking off. `low` is the closest safe
             // representation of Codex's explicit `none` request.
             result["output_config"] = json!({ "effort": "low" });
         }
@@ -478,9 +482,10 @@ fn chat_tool_to_anthropic_tool(chat_tool: &Value) -> Option<Value> {
     if let Some(description) = function.get("description").and_then(|value| value.as_str()) {
         tool["description"] = json!(description);
     }
-    if let Some(strict) = function.get("strict").and_then(|value| value.as_bool()) {
-        tool["strict"] = json!(strict);
-    }
+    // `strict` is an OpenAI function-tool flag with no Anthropic Messages
+    // equivalent on this path. Bedrock-hosted Claude validates tool definitions
+    // strictly and rejects it with `400 ... strict: Extra inputs are not permitted`,
+    // so it must not be forwarded.
     Some(tool)
 }
 
@@ -500,10 +505,14 @@ fn map_tool_choice_to_anthropic(tool_choice: &Value, tool_context: &CodexToolCon
                 let upstream_name = tool_context.chat_name_for_response_function(name, namespace);
                 json!({ "type": "tool", "name": upstream_name })
             }
-            Some("custom") => json!({
-                "type": "tool",
-                "name": obj.get("name").and_then(|value| value.as_str()).unwrap_or("")
-            }),
+            Some("custom") => {
+                let name = obj
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let upstream_name = tool_context.chat_name_for_response_function(name, None);
+                json!({ "type": "tool", "name": upstream_name })
+            }
             Some("tool_search") => {
                 json!({ "type": "tool", "name": TOOL_SEARCH_PROXY_NAME })
             }
@@ -523,13 +532,25 @@ fn map_tool_choice_to_anthropic(tool_choice: &Value, tool_context: &CodexToolCon
 /// - function_call → assistant's tool_use block (merged with the preceding assistant text into the same message)
 /// - function_call_output → user's tool_result block (consecutive ones merged into the same user message)
 /// - Anthropic-origin reasoning.encrypted_content → restored signed thinking block
+/// - system/developer message → appended to `system_parts`, except command session snapshots
 fn convert_input_to_messages(
     items: &[Value],
     tool_context: &CodexToolContext,
+    system_parts: &mut Vec<String>,
 ) -> Result<Vec<Value>, ProxyError> {
     let mut messages: Vec<Value> = Vec::new();
 
     for item in items {
+        if matches!(
+            item.get("role").and_then(Value::as_str),
+            Some("system" | "developer")
+        ) {
+            let texts = responses_system_text(item);
+            if !place_command_sessions_snapshot(&mut messages, &texts) {
+                system_parts.extend(texts);
+            }
+        }
+
         let item_type = item.get("type").and_then(|t| t.as_str());
         if matches!(
             item_type,
@@ -594,6 +615,7 @@ fn convert_input_to_messages(
                     .get("name")
                     .and_then(|value| value.as_str())
                     .unwrap_or("");
+                let upstream_name = tool_context.chat_name_for_response_function(name, None);
                 let input = item.get("input").cloned().unwrap_or_else(|| json!(""));
                 push_block(
                     &mut messages,
@@ -601,7 +623,7 @@ fn convert_input_to_messages(
                     json!({
                         "type": "tool_use",
                         "id": call_id,
-                        "name": name,
+                        "name": upstream_name,
                         "input": { "input": input }
                     }),
                 );
@@ -1194,6 +1216,48 @@ fn push_tool_result_block(messages: &mut Vec<Value>, block: Value) {
     }));
 }
 
+/// Keeps a Codex command session snapshot where it appeared and reports whether it
+/// was placed. Codex appends one every time a background command starts or ends;
+/// hoisting it into `system` rewrites the request head and invalidates the cached
+/// history behind it (#10394).
+///
+/// After a tool result it goes inside that result, not next to it: both are first
+/// sent in the same request, and the turn keeps its plain tool-result shape.
+/// Otherwise it becomes user text. A snapshot before any message, or between a tool
+/// call and its result, is left to the caller.
+fn place_command_sessions_snapshot(messages: &mut Vec<Value>, texts: &[String]) -> bool {
+    let [text] = texts else {
+        return false;
+    };
+    if !is_command_sessions_snapshot(text) {
+        return false;
+    }
+    let Some(last) = messages.last_mut() else {
+        return false;
+    };
+    if !message_block_ids(last, "tool_use", "id").is_empty() {
+        return false;
+    }
+    let last_tool_result = last
+        .get_mut("content")
+        .and_then(Value::as_array_mut)
+        .and_then(|blocks| blocks.last_mut())
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"));
+    if let Some(block) = last_tool_result {
+        match block.get_mut("content") {
+            Some(Value::String(content)) => {
+                content.push_str("\n\n");
+                content.push_str(text);
+            }
+            Some(Value::Array(content)) => content.push(json!({ "type": "text", "text": text })),
+            _ => return false,
+        }
+        return true;
+    }
+    push_block(messages, "user", json!({ "type": "text", "text": text }));
+    true
+}
+
 fn push_assistant_thinking_block(messages: &mut Vec<Value>, block: Value) {
     if let Some(last) = messages.last_mut() {
         if last.get("role").and_then(Value::as_str) == Some("assistant") {
@@ -1295,12 +1359,6 @@ fn document_block_from_input_file(part: &Value) -> Option<Value> {
     Some(block)
 }
 
-/// Anthropic Messages response → OpenAI Responses response (non-streaming)
-#[allow(dead_code)]
-pub fn anthropic_response_to_responses(body: Value) -> Result<Value, ProxyError> {
-    anthropic_response_to_responses_with_context(body, &CodexToolContext::default())
-}
-
 pub(crate) fn anthropic_response_to_responses_with_context(
     body: Value,
     tool_context: &CodexToolContext,
@@ -1335,7 +1393,7 @@ pub(crate) fn anthropic_response_to_responses_with_context(
         if !text_parts.is_empty() {
             let idx = output.len();
             output.push(json!({
-                "id": format!("{response_id}_msg_{idx}"),
+                "id": response_message_item_id_indexed(&response_id, idx),
                 "type": "message",
                 "status": "completed",
                 "role": "assistant",
@@ -1722,6 +1780,168 @@ mod tests {
     }
 
     #[test]
+    fn test_request_command_sessions_snapshots_keep_the_sent_prefix() {
+        // #10394: each entry is what one request adds to the history.
+        const RUNNING: &str = "<command_sessions>\n12345: running\n</command_sessions>";
+        const NONE: &str = "<command_sessions>\nNone.\n</command_sessions>";
+        let message = |role: &str, text: &str| json!({"type":"message","role":role,"content":[{"type":"input_text","text":text}]});
+        let call = |id: &str| json!({"type":"function_call","call_id":id,"name":"exec_command","arguments":"{}"});
+        let output = |id: &str, output: Value| json!({"type":"function_call_output","call_id":id,"output":output});
+        let steps = [
+            vec![
+                message("developer", "Permissions"),
+                message("user", "build"),
+            ],
+            vec![
+                call("c1"),
+                output("c1", json!("ok")),
+                message("developer", RUNNING),
+            ],
+            vec![
+                call("c2"),
+                output("c2", json!([{"type":"input_text","text":"ok"}])),
+                message("developer", NONE),
+            ],
+            vec![
+                call("c3"),
+                output("c3", json!("ok")),
+                message("user", "hurry"),
+                message("developer", RUNNING),
+            ],
+        ];
+
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model":"claude","instructions":"base","input":input});
+            let result = responses_request_to_anthropic(body, 4096).unwrap();
+            assert_eq!(result["system"], "base\n\nPermissions");
+            let messages = result["messages"].as_array().unwrap().clone();
+            assert_eq!(&messages[..previous.len()], &previous[..]);
+            previous = messages;
+        }
+
+        assert_eq!(
+            previous[2]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c1","content":format!("ok\n\n{RUNNING}")}])
+        );
+        assert_eq!(
+            previous[4]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c2","content":[
+                {"type":"text","text":"ok"},
+                {"type":"text","text":NONE}
+            ]}])
+        );
+        assert_eq!(
+            previous[6]["content"],
+            json!([
+                {"type":"tool_result","tool_use_id":"c3","content":"ok"},
+                {"type":"text","text":"hurry"},
+                {"type":"text","text":RUNNING}
+            ])
+        );
+    }
+
+    #[test]
+    fn test_request_command_sessions_merged_with_instructions_stays_in_system() {
+        const RUNNING: &str = "<command_sessions>\n12345: running\n</command_sessions>";
+        let result = responses_request_to_anthropic(
+            json!({"model":"claude","instructions":"base","input":[
+                {"type":"message","role":"user","content":[{"type":"input_text","text":"build"}]},
+                {"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{}"},
+                // Between a call and its result: must not split the pair.
+                {"type":"message","role":"developer","content":[{"type":"input_text","text":RUNNING}]},
+                {"type":"function_call_output","call_id":"c1","output":"ok"},
+                {"type":"message","role":"developer","content":[
+                    {"type":"input_text","text":RUNNING},
+                    {"type":"input_text","text":"Permissions: read-only"}
+                ]}
+            ]}),
+            4096,
+        )
+        .unwrap();
+        assert_eq!(
+            result["system"],
+            format!("base\n\n{RUNNING}\n\n{RUNNING}\n\nPermissions: read-only")
+        );
+        assert_eq!(
+            result["messages"][2]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c1","content":"ok"}])
+        );
+    }
+
+    #[test]
+    fn test_request_additional_tools_carrier_lifted_not_a_message() {
+        // Regression lock for the Anthropic converter (#7454): before the
+        // carrier lift, the Anthropic conversion silently dropped every
+        // carried tool. The replay passed at merge time but nothing locked it.
+        let input = json!({
+            "model": "claude",
+            "max_output_tokens": 100,
+            "input": [
+                {
+                    "type": "additional_tools",
+                    "id": "at_a8d5b9f5",
+                    "role": "developer",
+                    "tools": [
+                        {
+                            "type": "namespace",
+                            "name": "functions",
+                            "description": "",
+                            "tools": [
+                                {
+                                    "type": "function",
+                                    "name": "exec_command",
+                                    "description": "Run a shell command.",
+                                    "strict": false,
+                                    "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]}
+                                }
+                            ]
+                        },
+                        {
+                            "type": "function",
+                            "name": "wait",
+                            "description": "Waits on a yielded exec cell.",
+                            "strict": false,
+                            "parameters": {"type": "object", "properties": {"cell_id": {"type": "string"}}, "required": ["cell_id"]}
+                        }
+                    ]
+                },
+                {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "You are Codex, a coding agent."}]},
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+            ]
+        });
+
+        let result = responses_request_to_anthropic(input, 4096).unwrap();
+
+        // The carrier is not a message: only the user role is emitted with
+        // real content, and the developer instruction hoists to the system.
+        let messages = result["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1, "carrier must not become a message");
+        assert_eq!(messages[0]["role"], "user");
+        assert!(
+            messages[0].get("content").is_some_and(|c| !c.is_null()),
+            "message lost its content: {messages:?}"
+        );
+        assert_eq!(result["system"], "You are Codex, a coding agent.");
+
+        // The carried tools must reach the Anthropic upstream.
+        let tools = result["tools"]
+            .as_array()
+            .expect("carrier tools must be lifted");
+        let names: Vec<&str> = tools
+            .iter()
+            .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
+            .collect();
+        assert!(
+            names.contains(&"functions__exec_command"),
+            "namespace-flattened tool missing: {names:?}"
+        );
+        assert!(names.contains(&"wait"), "{names:?}");
+    }
+
+    #[test]
     fn test_request_no_instructions_no_system() {
         let input = json!({
             "model": "claude",
@@ -1751,6 +1971,27 @@ mod tests {
         assert_eq!(tools[0]["input_schema"]["type"], "object");
         assert!(tools[0].get("parameters").is_none());
         assert_eq!(tools[1]["name"], "apply_patch");
+    }
+
+    #[test]
+    fn test_request_tools_do_not_forward_openai_strict_flag() {
+        for strict in [json!(true), json!(false)] {
+            let input = json!({
+                "model": "claude",
+                "max_output_tokens": 100,
+                "input": [{ "role": "user", "content": "hi" }],
+                "tools": [{
+                    "type": "function",
+                    "name": "get_weather",
+                    "parameters": {"type": "object"},
+                    "strict": strict
+                }]
+            });
+            let result = responses_request_to_anthropic(input, 4096).unwrap();
+            let tool = &result["tools"][0];
+            assert_eq!(tool["name"], "get_weather");
+            assert!(tool.get("strict").is_none());
+        }
     }
 
     #[test]
@@ -2260,6 +2501,62 @@ mod tests {
     }
 
     #[test]
+    fn test_unsigned_tool_history_keeps_adaptive_thinking_on_models_that_cannot_disable_it() {
+        // #9943: Opus 5.5 / Sonnet 5.5 400 on `thinking: disabled`, and Codex tool turns
+        // replayed without a signed thinking block used to fall back to exactly that.
+        // #10070: Fable 5.2 was rejected locally instead of reaching the upstream.
+        for model in [
+            "claude-opus-5-5",
+            "claude-opus-5-5[1m]",
+            "claude-sonnet-5-5",
+            "claude-fable-5-2",
+        ] {
+            let input = json!({
+                "model": model,
+                "max_output_tokens": 4096,
+                "temperature": 0.5,
+                "reasoning": { "effort": "high" },
+                "tools": [{ "type": "function", "name": "Read", "parameters": {"type": "object"} }],
+                "input": [
+                    { "role": "user", "content": "read the file" },
+                    { "type": "function_call", "call_id": "c1", "name": "Read", "arguments": "{}" },
+                    { "type": "function_call_output", "call_id": "c1", "output": "ok" }
+                ]
+            });
+
+            let result = responses_request_to_anthropic(input, 4096).unwrap();
+
+            assert_eq!(
+                result["thinking"],
+                json!({ "type": "adaptive" }),
+                "model={model}"
+            );
+            assert_eq!(result["output_config"]["effort"], "high", "model={model}");
+            assert!(result.get("temperature").is_none(), "model={model}");
+            let messages = result["messages"].as_array().unwrap();
+            assert_eq!(
+                messages[messages.len() - 2]["content"][0]["type"],
+                "tool_use"
+            );
+        }
+    }
+
+    #[test]
+    fn test_explicit_none_effort_keeps_adaptive_thinking_on_opus_5_5() {
+        let input = json!({
+            "model": "claude-opus-5-5",
+            "max_output_tokens": 4096,
+            "reasoning": { "effort": "none" },
+            "input": [{ "role": "user", "content": "hi" }]
+        });
+
+        let result = responses_request_to_anthropic(input, 4096).unwrap();
+
+        assert_eq!(result["thinking"]["type"], "adaptive");
+        assert_eq!(result["output_config"]["effort"], "low");
+    }
+
+    #[test]
     fn test_thinking_requires_all_parallel_tool_results_to_match_paired_turn() {
         let paired = json!([
             {"role": "assistant", "content": [
@@ -2328,6 +2625,36 @@ mod tests {
         assert_eq!(result["tools"].as_array().unwrap().len(), 1);
         assert_eq!(result["tools"][0]["name"], "apply_patch");
         assert_eq!(result["tool_choice"], json!({ "type": "any" }));
+    }
+
+    #[test]
+    fn test_request_long_custom_tool_uses_the_same_name_in_choice_and_history() {
+        let name = format!("custom_{}", "a".repeat(64));
+        let request = json!({
+            "model": "claude",
+            "tools": [{ "type": "custom", "name": name }],
+            "tool_choice": { "type": "custom", "name": name },
+            "input": [
+                { "role": "user", "content": "Use the custom tool." },
+                { "type": "custom_tool_call", "call_id": "call_1", "name": name, "input": "text" },
+                { "type": "custom_tool_call_output", "call_id": "call_1", "output": "done" }
+            ]
+        });
+
+        let result = responses_request_to_anthropic(request, 4096).unwrap();
+        let upstream_name = result["tools"][0]["name"].as_str().unwrap();
+        assert_ne!(upstream_name, name);
+        assert!(upstream_name.len() <= 64);
+        assert_eq!(result["tool_choice"]["name"], upstream_name);
+        assert_eq!(
+            result["messages"][1]["content"][0],
+            json!({
+                "type": "tool_use",
+                "id": "call_1",
+                "name": upstream_name,
+                "input": { "input": "text" }
+            })
+        );
     }
 
     #[test]
@@ -2503,10 +2830,13 @@ mod tests {
             "stop_reason": "end_turn",
             "usage": { "input_tokens": 10, "output_tokens": 5 }
         });
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         assert_eq!(result["id"], "resp_msg_1");
         assert_eq!(result["status"], "completed");
         assert_eq!(result["output"][0]["type"], "message");
+        assert_eq!(result["output"][0]["id"], "msg_msg_1_0");
         assert_eq!(result["output"][0]["content"][0]["type"], "output_text");
         assert_eq!(result["output"][0]["content"][0]["text"], "Hello!");
         assert_eq!(result["usage"]["input_tokens"], 10);
@@ -2527,7 +2857,9 @@ mod tests {
             "stop_reason": "tool_use",
             "usage": { "input_tokens": 10, "output_tokens": 15 }
         });
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         assert_eq!(result["status"], "completed");
         assert_eq!(result["output"][0]["type"], "function_call");
         assert_eq!(result["output"][0]["call_id"], "call_1");
@@ -2546,7 +2878,9 @@ mod tests {
             "stop_reason": "end_turn",
             "usage": { "input_tokens": 1, "output_tokens": 2 }
         });
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         assert_eq!(result["output"][0]["type"], "reasoning");
         assert_eq!(result["output"][0]["summary"][0]["text"], "Let me think");
         assert_eq!(result["output"][1]["type"], "message");
@@ -2563,7 +2897,9 @@ mod tests {
             "stop_reason":"end_turn"
         });
 
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         assert_eq!(result["output"].as_array().unwrap().len(), 1);
         assert_eq!(result["output"][0]["type"], "message");
     }
@@ -2576,7 +2912,9 @@ mod tests {
             "stop_reason": "max_tokens",
             "usage": { "input_tokens": 1, "output_tokens": 2 }
         });
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         assert_eq!(result["status"], "incomplete");
         assert_eq!(result["incomplete_details"]["reason"], "max_output_tokens");
     }
@@ -2595,7 +2933,9 @@ mod tests {
                 "cache_creation_input_tokens": 20
             }
         });
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         // Responses input_tokens is the inclusive total: fresh + read + write.
         assert_eq!(result["usage"]["input_tokens"], 100);
         assert_eq!(result["usage"]["output_tokens"], 5);
@@ -2626,7 +2966,9 @@ mod tests {
             }],
             "stop_reason": "tool_use"
         });
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         let args = result["output"][0]["arguments"].as_str().unwrap();
         assert!(args.contains("/tmp/x"));
         assert!(!args.contains("pages"));
@@ -2640,22 +2982,27 @@ mod tests {
             "stop_reason": "refusal",
             "usage": { "input_tokens": 1, "output_tokens": 0 }
         });
-        let result = anthropic_response_to_responses(input).unwrap();
+        let result =
+            anthropic_response_to_responses_with_context(input, &CodexToolContext::default())
+                .unwrap();
         assert_eq!(result["status"], "incomplete");
         assert_eq!(result["incomplete_details"]["reason"], "content_filter");
     }
 
     #[test]
     fn test_signed_thinking_round_trips_through_responses_tool_loop() {
-        let converted = anthropic_response_to_responses(json!({
-            "id": "msg_signed",
-            "model": "claude-sonnet-5",
-            "stop_reason": "tool_use",
-            "content": [
-                {"type": "thinking", "thinking": "check", "signature": "sig_123"},
-                {"type": "tool_use", "id": "call_1", "name": "Read", "input": {"path": "/tmp/a"}}
-            ]
-        }))
+        let converted = anthropic_response_to_responses_with_context(
+            json!({
+                "id": "msg_signed",
+                "model": "claude-sonnet-5",
+                "stop_reason": "tool_use",
+                "content": [
+                    {"type": "thinking", "thinking": "check", "signature": "sig_123"},
+                    {"type": "tool_use", "id": "call_1", "name": "Read", "input": {"path": "/tmp/a"}}
+                ]
+            }),
+            &CodexToolContext::default(),
+        )
         .unwrap();
         let reasoning = converted["output"][0].clone();
         assert!(reasoning["encrypted_content"]
@@ -2684,10 +3031,13 @@ mod tests {
 
     #[test]
     fn test_redacted_thinking_is_preserved_without_visible_summary() {
-        let response = anthropic_response_to_responses(json!({
-            "id": "msg_redacted",
-            "content": [{"type": "redacted_thinking", "data": "opaque"}]
-        }))
+        let response = anthropic_response_to_responses_with_context(
+            json!({
+                "id": "msg_redacted",
+                "content": [{"type": "redacted_thinking", "data": "opaque"}]
+            }),
+            &CodexToolContext::default(),
+        )
         .unwrap();
         assert_eq!(response["output"][0]["summary"], json!([]));
         assert!(response["output"][0]["encrypted_content"].is_string());
@@ -2717,21 +3067,27 @@ mod tests {
 
     #[test]
     fn test_success_status_error_envelope_is_not_completed() {
-        let error = anthropic_response_to_responses(json!({
-            "type": "error",
-            "error": {"type": "overloaded_error", "message": "busy"}
-        }))
+        let error = anthropic_response_to_responses_with_context(
+            json!({
+                "type": "error",
+                "error": {"type": "overloaded_error", "message": "busy"}
+            }),
+            &CodexToolContext::default(),
+        )
         .unwrap_err();
         assert!(error.to_string().contains("overloaded_error"));
     }
 
     #[test]
     fn test_context_window_stop_reason_is_incomplete() {
-        let response = anthropic_response_to_responses(json!({
-            "id": "msg_ctx",
-            "stop_reason": "model_context_window_exceeded",
-            "content": [{"type": "text", "text": "partial"}]
-        }))
+        let response = anthropic_response_to_responses_with_context(
+            json!({
+                "id": "msg_ctx",
+                "stop_reason": "model_context_window_exceeded",
+                "content": [{"type": "text", "text": "partial"}]
+            }),
+            &CodexToolContext::default(),
+        )
         .unwrap();
         assert_eq!(response["status"], "incomplete");
         assert_eq!(
@@ -2989,7 +3345,8 @@ data: {\"type\":\"message_stop\"}\n\n";
         assert_eq!(msg["usage"]["server_tool_use"]["web_search_requests"], 1);
 
         // The aggregated result can be converted directly into Responses.
-        let resp = anthropic_response_to_responses(msg).unwrap();
+        let resp = anthropic_response_to_responses_with_context(msg, &CodexToolContext::default())
+            .unwrap();
         assert_eq!(resp["status"], "completed");
         assert_eq!(resp["output"][0]["content"][0]["text"], "Hello world");
     }
@@ -3028,15 +3385,16 @@ data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usa
     }
 
     #[test]
-    fn test_anthropic_sse_aggregation_missing_message_start_errors() {
-        let sse = "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n";
-        assert!(anthropic_sse_to_message_value(sse).is_err());
-    }
+    fn test_anthropic_sse_aggregation_errors() {
+        for (case, stream) in [
+            ("test_anthropic_sse_aggregation_missing_message_start_errors", "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"),
+            ("test_anthropic_sse_aggregation_error_event_errors", "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"overloaded\"}}\n\n"),
+            ("test_anthropic_sse_aggregation_truncated_without_output_errors", "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"content\":[]}}\n\n"),
+        ] {
+            let sse = stream;
+            assert!(anthropic_sse_to_message_value(sse).is_err(), "{case}");
 
-    #[test]
-    fn test_anthropic_sse_aggregation_error_event_errors() {
-        let sse = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"overloaded\"}}\n\n";
-        assert!(anthropic_sse_to_message_value(sse).is_err());
+        }
     }
 
     #[test]
@@ -3055,19 +3413,14 @@ data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usa
         let sse = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"content\":[]}}\n\n\
 data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"partial\"}}\n\n";
         let message = anthropic_sse_to_message_value(sse).unwrap();
-        let response = anthropic_response_to_responses(message).unwrap();
+        let response =
+            anthropic_response_to_responses_with_context(message, &CodexToolContext::default())
+                .unwrap();
         assert_eq!(response["status"], "incomplete");
         assert_eq!(
             response["incomplete_details"]["reason"],
             "max_output_tokens"
         );
-    }
-
-    #[test]
-    fn test_anthropic_sse_aggregation_truncated_without_output_errors() {
-        let sse =
-            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"content\":[]}}\n\n";
-        assert!(anthropic_sse_to_message_value(sse).is_err());
     }
 
     #[test]
@@ -3089,7 +3442,9 @@ data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":
         // anything it does not recognise. Asserting only on the intermediate value
         // would pass while the client receives a `completed` response with empty
         // output and no indication that the text was thrown away.
-        let response = anthropic_response_to_responses(msg).expect("final conversion must succeed");
+        let response =
+            anthropic_response_to_responses_with_context(msg, &CodexToolContext::default())
+                .expect("final conversion must succeed");
         assert_eq!(
             response["output"][0]["content"][0]["text"],
             json!("x"),

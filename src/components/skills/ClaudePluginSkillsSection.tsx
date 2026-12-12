@@ -44,7 +44,7 @@ export function ClaudePluginSkillsSection({
     <section
       data-testid="claude-plugin-skills"
       aria-labelledby="claude-plugin-skills-title"
-      className="mt-4 flex shrink-0 flex-col gap-2"
+      className="mt-4 flex min-h-0 max-h-[45%] shrink-0 flex-col gap-2"
     >
       <div className="flex items-center gap-1.5">
         <h3
@@ -61,7 +61,7 @@ export function ClaudePluginSkillsSection({
       <p className="m-0 text-caption text-fg-2">
         {t("skillsPage.pluginSkills.lead")}
       </p>
-      <ul className="m-0 flex max-h-[240px] list-none flex-col overflow-y-auto rounded-panel border border-border bg-surface p-0">
+      <ul className="m-0 flex min-h-0 max-h-[240px] list-none flex-col overflow-y-auto rounded-panel border border-border bg-surface p-0">
         {groups.map((group, index) => (
           <li
             key={group.plugin}
@@ -82,7 +82,7 @@ export function ClaudePluginSkillsSection({
                 <span
                   key={skill.directory}
                   title={skill.description ?? undefined}
-                  className="inline-flex h-[22px] items-center rounded-[6px] bg-subtle px-1.5 text-caption text-fg-1"
+                  className="inline-flex min-h-[22px] max-w-full items-center rounded-[6px] bg-subtle px-1.5 text-caption text-fg-1 [overflow-wrap:anywhere]"
                 >
                   {skill.name}
                 </span>

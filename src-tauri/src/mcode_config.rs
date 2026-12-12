@@ -11,6 +11,9 @@ use std::{
 };
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Mcode) {
+        return dir;
+    }
     explicit_data_dir(
         std::env::var("MINIMAX_DATA_DIR").ok().as_deref(),
         std::env::var("MAVIS_DATA_DIR").ok().as_deref(),
@@ -588,7 +591,11 @@ mod tests {
         let lock_path = config_path().with_extension("yaml.lock");
         fs::create_dir(&lock_path).unwrap();
         assert!(ProviderService::add(&state, AppType::Mcode, provider.clone(), true).is_err());
-        assert!(state.db.get_all_providers("mcode").unwrap().is_empty());
+        assert!(state
+            .db
+            .get_all_providers(&AppType::Mcode)
+            .unwrap()
+            .is_empty());
         fs::remove_dir(lock_path).unwrap();
         ProviderService::add(&state, AppType::Mcode, provider.clone(), false)
             .expect("Save catalog entry");
@@ -610,7 +617,7 @@ mod tests {
         fs::write(config_path(), serde_yaml::to_string(&document).unwrap()).unwrap();
         let previous = state
             .db
-            .get_provider_by_id(&provider.id, "mcode")
+            .get_provider_by_id(&provider.id, &AppType::Mcode)
             .unwrap()
             .unwrap();
         let mut rejected = provider.clone();
@@ -618,7 +625,7 @@ mod tests {
         assert!(ProviderService::update(&state, AppType::Mcode, None, rejected).is_err());
         let restored = state
             .db
-            .get_provider_by_id(&provider.id, "mcode")
+            .get_provider_by_id(&provider.id, &AppType::Mcode)
             .unwrap()
             .unwrap();
         assert!(restored.settings_config == previous.settings_config);
@@ -712,7 +719,7 @@ mod capability_tests {
             original
         );
         McpService::upsert_server(&state, server).unwrap();
-        crate::mcp::mcode::import(&state).unwrap();
+        crate::mcp::mcode::import(&state, None).unwrap();
         assert!(!db.get_all_mcp_servers().unwrap()["keep"].apps.mcode);
         let path = crate::prompt_files::prompt_file_path(&AppType::Mcode).unwrap();
         fs::write(
@@ -746,19 +753,19 @@ mod capability_tests {
             oversized.clone()
         )
         .is_err());
-        assert_eq!(db.get_prompts("mcode").unwrap().len(), 1);
+        assert_eq!(db.get_prompts(&AppType::Mcode).unwrap().len(), 1);
         oversized.enabled = false;
-        db.save_prompt("mcode", &oversized).unwrap();
+        db.save_prompt(&AppType::Mcode, &oversized).unwrap();
         assert!(PromptService::enable_prompt(&state, AppType::Mcode, "oversized").is_err());
-        assert!(db.get_prompts("mcode").unwrap()[id].enabled);
-        assert!(!db.get_prompts("mcode").unwrap()["oversized"].enabled);
-        db.delete_prompt("mcode", id).unwrap();
+        assert!(db.get_prompts(&AppType::Mcode).unwrap()[id].enabled);
+        assert!(!db.get_prompts(&AppType::Mcode).unwrap()["oversized"].enabled);
+        db.delete_prompt(&AppType::Mcode, id).unwrap();
         oversized.enabled = true;
-        db.save_prompt("mcode", &oversized).unwrap();
+        db.save_prompt(&AppType::Mcode, &oversized).unwrap();
         assert!(PromptService::sync_to_live(&state, AppType::Mcode).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), prompt.content);
-        db.delete_prompt("mcode", "oversized").unwrap();
-        db.save_prompt("mcode", prompt).unwrap();
+        db.delete_prompt(&AppType::Mcode, "oversized").unwrap();
+        db.save_prompt(&AppType::Mcode, prompt).unwrap();
         let mut disabled = prompt.clone();
         disabled.enabled = false;
         PromptService::upsert_prompt(&state, AppType::Mcode, id, disabled).unwrap();
@@ -777,5 +784,25 @@ mod capability_tests {
         SkillService::remove_from_app("cc-switch-validation", &AppType::Mcode).unwrap();
         assert!(!data_dir().join("skills/cc-switch-validation").exists());
         SkillService::sync_to_app_dir("cc-switch-validation", &AppType::Mcode).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("MINIMAX_DATA_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.mcode_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

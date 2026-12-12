@@ -1,13 +1,15 @@
+use crate::commands::{
+    agy_account::AgyAccountState, copilot::CopilotAuthState, xai_oauth::XaiOAuthState,
+};
 use indexmap::IndexMap;
 use tauri::{Emitter, Manager, State};
 
 use super::run_db_task;
 use crate::app_config::AppType;
-use crate::commands::copilot::CopilotAuthState;
-use crate::commands::xai_oauth::XaiOAuthState;
 use crate::error::AppError;
 use crate::provider::{ClaudeDesktopMode, Provider, ProviderMeta};
-use crate::services::provider::{EditorSave, EditorView};
+use crate::provider_kind::ProviderKind;
+use crate::services::provider::{agy_direct, EditorSave, EditorView};
 use crate::services::{
     EndpointLatency, ProviderService, ProviderSortUpdate, SpeedtestService, SwitchResult,
 };
@@ -22,18 +24,41 @@ const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 #[tauri::command]
-pub async fn get_providers(
+pub async fn get_providers<R: tauri::Runtime>(
+    app_handle: tauri::AppHandle<R>,
     state: State<'_, AppState>,
     app: String,
 ) -> Result<IndexMap<String, Provider>, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     // 启动会话同步也使用同一个数据库连接，等待它的锁不能占住 UI 线程。
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::list(&state, app_type).map_err(|e| e.to_string())
+    let (accounts, _) =
+        super::official_cards_sync::sync_saved_accounts(&app_handle, &state, &app_type, None)
+            .await?;
+    run_db_task(&state, move |state| {
+        use crate::services::provider::official_account_cards;
+        let mut providers = ProviderService::list(state, app_type.clone())?;
+        let local: std::collections::HashSet<_> = accounts.iter().map(|a| a.id.trim()).collect();
+        official_account_cards::retain_local_accounts(&mut providers, &app_type, |id| {
+            local.contains(id)
+        });
+        Ok::<_, AppError>(providers)
     })
     .await
-    .map_err(|e| format!("读取供应商列表任务失败: {e}"))?
+}
+
+/// 库里读不出来的供应商（只给界面展示、删除）。
+#[tauri::command]
+pub async fn get_unreadable_providers(
+    state: State<'_, AppState>,
+    app: String,
+) -> Result<Vec<crate::database::UnreadableEntry>, String> {
+    let app_type = AppType::from_str(&app)?;
+    let state = state.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        ProviderService::list_unreadable(&state, app_type)
+    })
+    .await
+    .map_err(|e| format!("读取供应商列表任务失败: {e}"))??)
 }
 
 #[tauri::command]
@@ -41,13 +66,13 @@ pub async fn get_current_provider(
     state: State<'_, AppState>,
     app: String,
 ) -> Result<String, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::current(&state, app_type).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("读取当前供应商任务失败: {e}"))?
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || ProviderService::current(&state, app_type))
+            .await
+            .map_err(|e| format!("读取当前供应商任务失败: {e}"))??,
+    )
 }
 
 #[tauri::command]
@@ -58,12 +83,21 @@ pub async fn add_provider(
     #[allow(non_snake_case)] addToLive: Option<bool>,
     #[allow(non_snake_case)] editorSave: Option<EditorSave>,
 ) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     let add_to_live = addToLive.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
+        if app_type == AppType::Agy && add_to_live {
+            return agy_direct::save_from_editor(
+                state.inner(),
+                &app_handle.state::<AgyAccountState>().0,
+                provider,
+                editorSave,
+            )
+            .map_err(|e| e.to_string());
+        }
         ProviderService::add_from_editor(state.inner(), app_type, provider, add_to_live, editorSave)
             .map_err(|e| e.to_string())
     })
@@ -72,18 +106,27 @@ pub async fn add_provider(
 }
 
 #[tauri::command]
-pub async fn update_provider(
-    app_handle: tauri::AppHandle,
+pub async fn update_provider<R: tauri::Runtime>(
+    app_handle: tauri::AppHandle<R>,
     app: String,
     provider: Provider,
     #[allow(non_snake_case)] originalId: Option<String>,
     #[allow(non_snake_case)] editorSave: Option<EditorSave>,
 ) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
+        if app_type == AppType::Agy && originalId.as_ref().is_none_or(|id| id == &provider.id) {
+            return agy_direct::save_from_editor(
+                state.inner(),
+                &app_handle.state::<AgyAccountState>().0,
+                provider,
+                editorSave,
+            )
+            .map_err(|e| e.to_string());
+        }
         ProviderService::update_from_editor(
             state.inner(),
             app_type,
@@ -109,7 +152,7 @@ pub async fn get_provider_editor_view(
     #[allow(non_snake_case)] providerId: Option<String>,
     meta: Option<ProviderMeta>,
 ) -> Result<EditorView, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle
             .try_state::<AppState>()
@@ -119,8 +162,7 @@ pub async fn get_provider_editor_view(
             &app_type,
             providerId.as_deref(),
             category,
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         ProviderService::editor_view_with_meta(
             state.inner(),
             app_type,
@@ -141,15 +183,11 @@ pub async fn delete_provider(
     app: String,
     id: String,
 ) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::delete(&state, app_type, &id)
-            .map(|_| true)
-            .map_err(|e| e.to_string())
+    let app_type = AppType::from_str(&app)?;
+    run_db_task(&state, move |state| {
+        ProviderService::delete(state, app_type, &id).map(|()| true)
     })
     .await
-    .map_err(|e| format!("供应商删除任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -158,15 +196,13 @@ pub async fn add_provider_to_live_config(
     app: String,
     id: String,
 ) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::add_to_live_config(&state, app_type, &id)
-            .map(|_| true)
-            .map_err(|e| e.to_string())
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        ProviderService::add_to_live_config(&state, app_type, &id).map(|_| true)
     })
     .await
-    .map_err(|e| format!("供应商添加到应用任务失败: {e}"))?
+    .map_err(|e| format!("供应商添加到应用任务失败: {e}"))??)
 }
 
 #[tauri::command]
@@ -175,15 +211,13 @@ pub async fn remove_provider_from_live_config(
     app: String,
     id: String,
 ) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::remove_from_live_config(&state, app_type, &id)
-            .map(|_| true)
-            .map_err(|e| e.to_string())
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        ProviderService::remove_from_live_config(&state, app_type, &id).map(|_| true)
     })
     .await
-    .map_err(|e| format!("供应商从应用移除任务失败: {e}"))?
+    .map_err(|e| format!("供应商从应用移除任务失败: {e}"))??)
 }
 
 fn switch_provider_internal(
@@ -219,12 +253,20 @@ pub async fn switch_provider(
     app: String,
     id: String,
 ) -> Result<SwitchResult, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     let handle = app_handle.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let state = handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
+        if app_type == AppType::Agy {
+            return agy_direct::switch_with_login(
+                state.inner(),
+                &handle.state::<AgyAccountState>().0,
+                &id,
+            )
+            .map_err(|e| e.to_string());
+        }
         switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())
     })
     .await
@@ -250,7 +292,7 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
                     AppType::GrokBuild,
                 )?;
                 state.db.set_current_provider(
-                    app_type.as_str(),
+                    &app_type,
                     crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID,
                 )?;
                 crate::settings::set_current_provider(
@@ -277,18 +319,11 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
 
     if imported {
         // Extract common config snippet (mirrors old startup logic in lib.rs)
-        if state
-            .db
-            .should_auto_extract_config_snippet(app_type.as_str())?
-        {
+        if state.db.should_auto_extract_config_snippet(&app_type)? {
             match ProviderService::extract_common_config_snippet(state, app_type.clone()) {
                 Ok(snippet) if !snippet.is_empty() && snippet != "{}" => {
-                    let _ = state
-                        .db
-                        .set_config_snippet(app_type.as_str(), Some(snippet));
-                    let _ = state
-                        .db
-                        .set_config_snippet_cleared(app_type.as_str(), false);
+                    let _ = state.db.set_config_snippet(&app_type, Some(snippet));
+                    let _ = state.db.set_config_snippet_cleared(&app_type, false);
                 }
                 _ => {}
             }
@@ -313,9 +348,9 @@ pub async fn import_default_config(
     state: State<'_, AppState>,
     app: String,
 ) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     run_db_task(&state, move |state| {
-        import_default_config_internal(state, app_type).map_err(Into::into)
+        import_default_config_internal(state, app_type)
     })
     .await
 }
@@ -323,10 +358,9 @@ pub async fn import_default_config(
 #[tauri::command]
 pub async fn get_claude_desktop_status(
     state: State<'_, AppState>,
-) -> Result<crate::claude_desktop_config::ClaudeDesktopStatus, String> {
+) -> Result<crate::claude_desktop_config::ClaudeDesktopStatus, AppError> {
     let proxy_running = state.proxy_service.is_running().await;
     crate::claude_desktop_config::get_status(state.db.as_ref(), proxy_running)
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -343,14 +377,12 @@ pub async fn import_claude_desktop_providers_from_claude(
 }
 
 fn import_claude_desktop_providers_from_claude_blocking(state: &AppState) -> Result<usize, String> {
+    // 读不出来的 Claude 供应商没法转换，跳过；它在 Claude 那边原样保留。
     let claude_providers = state
         .db
-        .get_all_providers(AppType::Claude.as_str())
-        .map_err(|e| e.to_string())?;
-    let existing_ids = state
-        .db
-        .get_provider_ids(AppType::ClaudeDesktop.as_str())
-        .map_err(|e| e.to_string())?;
+        .get_provider_rows(&AppType::Claude)?
+        .into_readable("从 Claude 导入 Claude Desktop 供应商");
+    let existing_ids = state.db.get_provider_ids(&AppType::ClaudeDesktop)?;
 
     let mut imported = 0usize;
     for provider in claude_providers.values() {
@@ -375,8 +407,7 @@ fn import_claude_desktop_providers_from_claude_blocking(state: &AppState) -> Res
 
         state
             .db
-            .save_provider(AppType::ClaudeDesktop.as_str(), &desktop_provider)
-            .map_err(|e| e.to_string())?;
+            .save_provider(&AppType::ClaudeDesktop, &desktop_provider)?;
         imported += 1;
     }
 
@@ -398,24 +429,10 @@ pub async fn ensure_claude_desktop_official_provider(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     run_db_task(&state, |state| {
-        state
-            .db
-            .ensure_official_seed_by_id(
-                crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID,
-                AppType::ClaudeDesktop,
-            )
-            .map_err(|e| e.to_string())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn ensure_codex_official_provider(state: State<'_, AppState>) -> Result<bool, String> {
-    run_db_task(&state, |state| {
-        state
-            .db
-            .ensure_official_seed_by_id(crate::database::CODEX_OFFICIAL_PROVIDER_ID, AppType::Codex)
-            .map_err(|e| e.to_string())
+        state.db.ensure_official_seed_by_id(
+            crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID,
+            AppType::ClaudeDesktop,
+        )
     })
     .await
 }
@@ -425,13 +442,10 @@ pub async fn ensure_grokbuild_official_provider(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     run_db_task(&state, |state| {
-        state
-            .db
-            .ensure_official_seed_by_id(
-                crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID,
-                AppType::GrokBuild,
-            )
-            .map_err(|e| e.to_string())
+        state.db.ensure_official_seed_by_id(
+            crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID,
+            AppType::GrokBuild,
+        )
     })
     .await
 }
@@ -466,13 +480,7 @@ pub(crate) fn suggested_claude_desktop_routes(
         .get("env")
         .and_then(|value| value.as_object())?;
     let mut routes = std::collections::HashMap::new();
-    let supports_1m_default = !matches!(
-        provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.provider_type.as_deref()),
-        Some("github_copilot") | Some("codex_oauth") | Some("xai_oauth")
-    );
+    let supports_1m_default = ProviderKind::declared(provider).is_none();
 
     fn add_route(
         routes: &mut std::collections::HashMap<String, crate::provider::ClaudeDesktopModelRoute>,
@@ -585,7 +593,7 @@ pub async fn queryProviderUsage(
     #[allow(non_snake_case)] providerId: String, // 使用 camelCase 匹配前端
     app: String,
 ) -> Result<crate::provider::UsageResult, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     // inner 可能以两种形式失败：
     //   1) 返回 Ok(UsageResult { success: false, .. }) —— 确定性失败（401、脚本
     //      报错、未知供应商等）。写进 UsageCache 并刷新托盘，让
@@ -674,9 +682,11 @@ async fn query_provider_usage_inner(
     // 从数据库读取供应商信息，检查特殊模板类型
     let providers = state
         .db
-        .get_all_providers(app_type.as_str())
+        .get_provider_rows(&app_type)
         .map_err(|e| format!("Failed to get providers: {e}"))?;
-    let provider = providers.get(provider_id);
+    let provider = providers
+        .get(provider_id)
+        .map_err(|e| format!("Failed to get providers: {e}"))?;
     let usage_script = provider
         .and_then(|p| p.meta.as_ref())
         .and_then(|m| m.usage_script.as_ref());
@@ -685,7 +695,10 @@ async fn query_provider_usage_inner(
         .unwrap_or("");
 
     // ── GitHub Copilot 专用路径 ──
-    if template_type == TEMPLATE_TYPE_GITHUB_COPILOT {
+    // 新建的 Copilot 反代卡不存用量配置（入口已隐藏），按卡认；托盘按同一规则查它（#10106）。
+    let copilot_proxy =
+        app_type != AppType::Copilot && provider.is_some_and(|p| p.is_github_copilot());
+    if template_type == TEMPLATE_TYPE_GITHUB_COPILOT || copilot_proxy {
         let copilot_account_id = provider
             .and_then(|p| p.meta.as_ref())
             .and_then(|m| m.managed_account_id_for(TEMPLATE_TYPE_GITHUB_COPILOT));
@@ -707,6 +720,7 @@ async fn query_provider_usage_inner(
         return Ok(crate::provider::UsageResult {
             success: true,
             data: Some(vec![crate::provider::UsageData {
+                pace_window: Default::default(),
                 plan_name: Some(usage.copilot_plan),
                 remaining: Some(premium.remaining as f64),
                 total: Some(premium.entitlement as f64),
@@ -808,6 +822,7 @@ async fn query_provider_usage_inner(
                     tier.resets_at.clone()
                 };
                 crate::provider::UsageData {
+                    pace_window: tier.pace_window,
                     plan_name: Some(tier.name.clone()),
                     remaining: Some(remaining),
                     total: Some(total),
@@ -850,12 +865,28 @@ async fn query_provider_usage_inner(
         // xAI OAuth 托管供应商的额度属绑定的 SuperGrok 账号，而非所在 app 的
         // CLI 凭据（对 codex/claude 而言 CLI 凭据是 ChatGPT/Claude 订阅，跨了
         // 订阅体系，查出来的数字张冠李戴）。
-        let quota = if provider.map(Provider::is_xai_oauth).unwrap_or(false) {
-            let account_id = provider
-                .and_then(|p| p.meta.as_ref())
-                .and_then(|m| m.managed_account_id_for("xai_oauth"));
+        // 绑了授权中心账号的 Grok 官方卡同理：额度就是这个号的。
+        let xai_account = match provider {
+            Some(p) if p.is_xai_oauth() => Some(
+                p.meta
+                    .as_ref()
+                    .and_then(|m| m.managed_account_id_for("xai_oauth")),
+            ),
+            Some(p) if matches!(app_type, AppType::GrokBuild) => {
+                crate::services::provider::grok_direct::bound_account(p).map(Some)
+            }
+            _ => None,
+        };
+        let quota = if let Some(account_id) = xai_account {
             crate::commands::xai_oauth::query_xai_oauth_quota_for(xai_state, account_id, false)
                 .await?
+        } else if matches!(app_type, AppType::GrokBuild) {
+            crate::commands::xai_oauth::query_grokbuild_quota_with_managed_fallback(
+                Some(xai_state),
+                false,
+            )
+            .await
+            .map_err(|e| format!("Failed to query subscription quota: {e}"))?
         } else {
             crate::services::subscription::get_subscription_quota(app_type.as_str())
                 .await
@@ -874,6 +905,7 @@ async fn query_provider_usage_inner(
             .tiers
             .iter()
             .map(|tier| crate::provider::UsageData {
+                pace_window: tier.pace_window,
                 plan_name: Some(tier.name.clone()),
                 remaining: Some(100.0 - tier.utilization),
                 total: Some(100.0),
@@ -893,9 +925,7 @@ async fn query_provider_usage_inner(
     }
 
     // ── 通用 JS 脚本路径 ──
-    ProviderService::query_usage(state, app_type, provider_id)
-        .await
-        .map_err(|e| e.to_string())
+    Ok(ProviderService::query_usage(state, app_type, provider_id).await?)
 }
 
 #[allow(non_snake_case)]
@@ -912,8 +942,8 @@ pub async fn testUsageScript(
     #[allow(non_snake_case)] accessToken: Option<String>,
     #[allow(non_snake_case)] userId: Option<String>,
     #[allow(non_snake_case)] templateType: Option<String>,
-) -> Result<crate::provider::UsageResult, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+) -> Result<crate::provider::UsageResult, AppError> {
+    let app_type = AppType::from_str(&app)?;
     ProviderService::test_usage_script(
         state.inner(),
         app_type,
@@ -927,23 +957,20 @@ pub async fn testUsageScript(
         templateType.as_deref(),
     )
     .await
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn read_live_provider_settings(app: String) -> Result<serde_json::Value, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    ProviderService::read_live_settings(app_type).map_err(|e| e.to_string())
+pub fn read_live_provider_settings(app: String) -> Result<serde_json::Value, AppError> {
+    let app_type = AppType::from_str(&app)?;
+    ProviderService::read_live_settings(app_type)
 }
 
 #[tauri::command]
 pub async fn test_api_endpoints(
     urls: Vec<String>,
     #[allow(non_snake_case)] timeoutSecs: Option<u64>,
-) -> Result<Vec<EndpointLatency>, String> {
-    SpeedtestService::test_endpoints(urls, timeoutSecs)
-        .await
-        .map_err(|e| e.to_string())
+) -> Result<Vec<EndpointLatency>, AppError> {
+    SpeedtestService::test_endpoints(urls, timeoutSecs).await
 }
 
 #[tauri::command]
@@ -952,10 +979,9 @@ pub async fn get_custom_endpoints(
     app: String,
     #[allow(non_snake_case)] providerId: String,
 ) -> Result<Vec<crate::settings::CustomEndpoint>, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     run_db_task(&state, move |state| {
         ProviderService::get_custom_endpoints(state, app_type, &providerId)
-            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -967,10 +993,9 @@ pub async fn add_custom_endpoint(
     #[allow(non_snake_case)] providerId: String,
     url: String,
 ) -> Result<(), String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     run_db_task(&state, move |state| {
         ProviderService::add_custom_endpoint(state, app_type, &providerId, url)
-            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -982,25 +1007,9 @@ pub async fn remove_custom_endpoint(
     #[allow(non_snake_case)] providerId: String,
     url: String,
 ) -> Result<(), String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     run_db_task(&state, move |state| {
         ProviderService::remove_custom_endpoint(state, app_type, &providerId, url)
-            .map_err(|e| e.to_string())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn update_endpoint_last_used(
-    state: State<'_, AppState>,
-    app: String,
-    #[allow(non_snake_case)] providerId: String,
-    url: String,
-) -> Result<(), String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    run_db_task(&state, move |state| {
-        ProviderService::update_endpoint_last_used(state, app_type, &providerId, url)
-            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -1018,10 +1027,9 @@ pub async fn update_providers_sort_order(
     updates: Vec<ProviderSortUpdate>,
 ) -> Result<bool, String> {
     static SORT_ORDER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    let app_type = AppType::from_str(&app)?;
     let _serial = SORT_ORDER_LOCK.lock().await;
-    let changed = ProviderService::update_sort_order(state.inner(), app_type.clone(), updates)
-        .map_err(|e| e.to_string())?;
+    let changed = ProviderService::update_sort_order(state.inner(), app_type.clone(), updates)?;
     let synced = crate::mode::controller::sync_stack_order(state.inner(), &app_type).await;
     crate::tray::refresh_tray_menu(&app_handle);
     synced.map_err(|error| {
@@ -1054,34 +1062,21 @@ fn emit_universal_provider_synced(app: &AppHandle, action: &str, id: &str) {
 pub async fn get_universal_providers(
     state: State<'_, AppState>,
 ) -> Result<HashMap<String, UniversalProvider>, String> {
-    run_db_task(&state, |state| {
-        ProviderService::list_universal(state).map_err(|e| e.to_string())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn get_universal_provider(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Option<UniversalProvider>, String> {
-    run_db_task(&state, move |state| {
-        ProviderService::get_universal(state, &id).map_err(|e| e.to_string())
-    })
-    .await
+    run_db_task(&state, ProviderService::list_universal).await
 }
 
 /// 保存 / 删除是读整份映射再写回，同步按映射重写子供应商：主线程不再替它们排队，
 /// 连点「复制」会读到同一份旧映射、后写者覆盖前者，同步与删除交错会留下孤儿子供应商。
 pub(super) static UNIVERSAL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(super) async fn universal_mutation<T, F>(
+pub(super) async fn universal_mutation<T, E, F>(
     state: &State<'_, AppState>,
     task: F,
 ) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(&AppState) -> Result<T, String> + Send + 'static,
+    E: Into<String> + Send + 'static,
+    F: FnOnce(&AppState) -> Result<T, E> + Send + 'static,
 {
     let _serial = UNIVERSAL_LOCK.lock().await;
     run_db_task(state, task).await
@@ -1095,7 +1090,7 @@ pub async fn upsert_universal_provider(
 ) -> Result<bool, String> {
     let id = provider.id.clone();
     let result = universal_mutation(&state, move |state| {
-        ProviderService::upsert_universal(state, provider).map_err(|e| e.to_string())
+        ProviderService::upsert_universal(state, provider)
     })
     .await?;
 
@@ -1112,7 +1107,7 @@ pub async fn delete_universal_provider(
 ) -> Result<bool, String> {
     let target = id.clone();
     let result = universal_mutation(&state, move |state| {
-        ProviderService::delete_universal(state, &target).map_err(|e| e.to_string())
+        ProviderService::delete_universal(state, &target)
     })
     .await?;
 
@@ -1129,7 +1124,7 @@ pub async fn sync_universal_provider(
 ) -> Result<bool, String> {
     let target = id.clone();
     let result = universal_mutation(&state, move |state| {
-        ProviderService::sync_universal_to_apps(state, &target).map_err(|e| e.to_string())
+        ProviderService::sync_universal_to_apps(state, &target)
     })
     .await?;
 
@@ -1144,27 +1139,24 @@ pub async fn import_opencode_providers_from_live(
 ) -> Result<usize, String> {
     run_db_task(&state, |state| {
         crate::services::provider::import_opencode_providers_from_live(state)
-            .map_err(|e| e.to_string())
     })
     .await
 }
 
 #[tauri::command]
-pub fn get_opencode_live_provider_ids() -> Result<Vec<String>, String> {
-    crate::opencode_config::get_providers()
-        .map(|providers| providers.keys().cloned().collect())
-        .map_err(|e| e.to_string())
+pub fn get_opencode_live_provider_ids() -> Result<Vec<String>, AppError> {
+    crate::opencode_config::get_providers().map(|providers| providers.keys().cloned().collect())
 }
 
 /// OpenCode 顶层 `model`（`<provider>/<model>`）
 #[tauri::command]
-pub fn get_opencode_default_model() -> Result<Option<String>, String> {
-    crate::opencode_config::get_default_model().map_err(|e| e.to_string())
+pub fn get_opencode_default_model() -> Result<Option<String>, AppError> {
+    crate::opencode_config::get_default_model()
 }
 
 #[tauri::command]
-pub fn set_opencode_default_model(model: String) -> Result<(), String> {
-    crate::opencode_config::set_default_model(&model).map_err(|e| e.to_string())
+pub fn set_opencode_default_model(model: String) -> Result<(), AppError> {
+    crate::opencode_config::set_default_model(&model)
 }
 
 // ============================================================================
@@ -1194,123 +1186,69 @@ mod import_claude_desktop_tests {
     }
 
     #[test]
-    fn route_strips_1m_suffix_and_sets_supports_1m() {
-        let p = make_provider(
-            json!({
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-5-20250929[1M]",
-            }),
+    fn route_resolution_handles_1m_suffix_labels_and_provider_defaults() {
+        // [1M] suffix is stripped, claude-* prefix isn't duplicated, label_override is omitted for claude-*
+        let claude = make_provider(
+            json!({ "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-5-20250929[1M]" }),
             None,
         );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
-        let r = routes.get("claude-sonnet-5").expect("sonnet route present");
+        let routes = suggested_claude_desktop_routes(&claude).unwrap();
+        assert!(!routes.contains_key("claude-claude-sonnet-4-5-20250929"));
+        let r = routes.get("claude-sonnet-5").unwrap();
         assert_eq!(r.model, "claude-sonnet-4-5-20250929");
-        assert!(
-            !r.model.to_ascii_lowercase().contains("[1m]"),
-            "model must not contain [1m] suffix"
-        );
         assert_eq!(r.label_override, None);
         assert_eq!(r.supports_1m, Some(true));
-    }
 
-    #[test]
-    fn route_preserves_model_without_suffix() {
-        let p = make_provider(
-            json!({
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": "kimi-k2",
-            }),
-            None,
-        );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
-        let r = routes.get("claude-sonnet-5").expect("sonnet route present");
-        assert_eq!(r.model, "kimi-k2");
-        assert_eq!(r.label_override.as_deref(), Some("kimi-k2"));
-        // 默认 provider_type 缺省 → supports_1m_default = true
-        assert_eq!(r.supports_1m, Some(true));
-    }
-
-    #[test]
-    fn route_uses_claude_code_model_name_as_label_override() {
-        let p = make_provider(
+        // Explicit model name overrides label; default provider_type defaults supports_1m to true
+        let named = make_provider(
             json!({
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "kimi-k2",
                 "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "Kimi K2",
             }),
             None,
         );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
-        let r = routes.get("claude-sonnet-5").expect("sonnet route present");
+        let r = &suggested_claude_desktop_routes(&named).unwrap()["claude-sonnet-5"];
         assert_eq!(r.model, "kimi-k2");
         assert_eq!(r.label_override.as_deref(), Some("Kimi K2"));
-    }
+        assert_eq!(r.supports_1m, Some(true));
 
-    #[test]
-    fn route_1m_suffix_overrides_provider_type_default() {
-        // github_copilot 默认 supports_1m_default = false，但 [1M] 后缀应强制 true
-        let p = make_provider(
-            json!({
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-5-codex[1M]",
-            }),
+        // github_copilot defaults supports_1m=false unless overridden by [1M] suffix
+        let copilot = make_provider(
+            json!({ "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-5-codex" }),
             Some("github_copilot"),
         );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
-        let r = routes.get("claude-sonnet-5").expect("sonnet route present");
+        assert_eq!(
+            suggested_claude_desktop_routes(&copilot).unwrap()["claude-sonnet-5"].supports_1m,
+            Some(false)
+        );
+        let copilot_1m = make_provider(
+            json!({ "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-5-codex[1M]" }),
+            Some("github_copilot"),
+        );
+        let r = &suggested_claude_desktop_routes(&copilot_1m).unwrap()["claude-sonnet-5"];
         assert_eq!(r.model, "gpt-5-codex");
-        assert_eq!(r.label_override.as_deref(), Some("gpt-5-codex"));
         assert_eq!(r.supports_1m, Some(true));
     }
 
     #[test]
-    fn route_github_copilot_without_suffix_keeps_false() {
-        let p = make_provider(
-            json!({
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-5-codex",
-            }),
-            Some("github_copilot"),
-        );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
-        let r = routes.get("claude-sonnet-5").expect("sonnet route present");
-        assert_eq!(r.model, "gpt-5-codex");
-        assert_eq!(r.label_override.as_deref(), Some("gpt-5-codex"));
-        assert_eq!(r.supports_1m, Some(false));
-    }
-
-    #[test]
-    fn same_upstream_across_three_aliases_merges_to_one_route() {
-        let p = make_provider(
-            json!({
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": "MiniMax-M2",
-                "ANTHROPIC_DEFAULT_OPUS_MODEL": "MiniMax-M2",
-                "ANTHROPIC_DEFAULT_HAIKU_MODEL": "MiniMax-M2",
-            }),
-            None,
-        );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
-        assert_eq!(routes.len(), 1, "three aliases → one merged route");
-        let r = routes.get("claude-sonnet-5").expect("merged route present");
-        assert_eq!(r.model, "MiniMax-M2");
-        assert_eq!(r.label_override.as_deref(), Some("MiniMax-M2"));
-    }
-
-    #[test]
-    fn same_upstream_with_partial_1m_marker_takes_or_aggregation() {
-        // sonnet 带 [1M]，opus/haiku 不带 → 合并后 supports_1m == Some(true)
-        let p = make_provider(
+    fn route_aggregation_merges_shared_upstream_and_falls_back_to_anthropic_model() {
+        // Shared upstream across aliases merges into one route with OR-aggregated supports_1m
+        let merged = make_provider(
             json!({
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "MiniMax-M2[1M]",
                 "ANTHROPIC_DEFAULT_OPUS_MODEL": "MiniMax-M2",
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL": "MiniMax-M2",
             }),
-            None,
+            Some("github_copilot"),
         );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
+        let routes = suggested_claude_desktop_routes(&merged).unwrap();
         assert_eq!(routes.len(), 1);
-        let r = routes.get("claude-sonnet-5").expect("merged route present");
+        let r = &routes["claude-sonnet-5"];
+        assert_eq!(r.model, "MiniMax-M2");
         assert_eq!(r.supports_1m, Some(true));
-    }
 
-    #[test]
-    fn different_upstream_models_produce_separate_routes() {
-        let p = make_provider(
+        // Distinct upstreams produce separate routes
+        let separate = make_provider(
             json!({
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "GLM-4.6",
                 "ANTHROPIC_DEFAULT_OPUS_MODEL": "GLM-4-Air",
@@ -1318,53 +1256,20 @@ mod import_claude_desktop_tests {
             }),
             None,
         );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
+        let routes = suggested_claude_desktop_routes(&separate).unwrap();
         assert_eq!(routes.len(), 3);
-        assert_eq!(routes.get("claude-sonnet-5").unwrap().model, "GLM-4.6");
-        assert_eq!(routes.get("claude-opus-5").unwrap().model, "GLM-4-Air");
-        assert_eq!(routes.get("claude-haiku-4-5").unwrap().model, "GLM-4-Flash");
-        assert_eq!(
-            routes
-                .get("claude-sonnet-5")
-                .unwrap()
-                .label_override
-                .as_deref(),
-            Some("GLM-4.6")
-        );
-    }
+        assert_eq!(routes["claude-sonnet-5"].model, "GLM-4.6");
+        assert_eq!(routes["claude-opus-5"].model, "GLM-4-Air");
+        assert_eq!(routes["claude-haiku-4-5"].model, "GLM-4-Flash");
 
-    #[test]
-    fn anthropic_model_fallback_only_triggers_when_empty() {
-        // 三个 default env_key 都不填，仅 ANTHROPIC_MODEL
-        let p = make_provider(
-            json!({
-                "ANTHROPIC_MODEL": "kimi-k2",
-            }),
-            None,
-        );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
+        // ANTHROPIC_MODEL fallback triggers when all tier defaults are absent
+        let fallback = make_provider(json!({ "ANTHROPIC_MODEL": "kimi-k2" }), None);
+        let routes = suggested_claude_desktop_routes(&fallback).unwrap();
         assert_eq!(routes.len(), 1);
-        let r = routes
-            .get("claude-sonnet-5")
-            .expect("fallback route present");
-        assert_eq!(r.model, "kimi-k2");
-        assert_eq!(r.label_override.as_deref(), Some("kimi-k2"));
-    }
-
-    #[test]
-    fn existing_claude_prefix_not_duplicated() {
-        let p = make_provider(
-            json!({
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-5-20250929",
-            }),
-            None,
-        );
-        let routes = suggested_claude_desktop_routes(&p).expect("routes built");
-        assert!(routes.contains_key("claude-sonnet-5"));
-        assert!(!routes.contains_key("claude-claude-sonnet-4-5-20250929"));
+        assert_eq!(routes["claude-sonnet-5"].model, "kimi-k2");
         assert_eq!(
-            routes.get("claude-sonnet-5").expect("route").label_override,
-            None
+            routes["claude-sonnet-5"].label_override.as_deref(),
+            Some("kimi-k2")
         );
     }
 }
@@ -1401,7 +1306,7 @@ mod native_query_credentials_tests {
     }
 
     #[test]
-    fn delegates_to_provider_for_codex() {
+    fn resolve_native_credentials_reads_codex_or_empty_when_missing() {
         let provider = Provider::with_id(
             "test".to_string(),
             "Test".to_string(),
@@ -1413,20 +1318,21 @@ mod native_query_credentials_tests {
             }),
             None,
         );
-        let (base_url, api_key) = resolve_native_credentials(&AppType::Codex, Some(&provider));
-        assert_eq!(base_url, "https://api.deepseek.com");
-        assert_eq!(api_key, "sk-codex");
+        assert_eq!(
+            resolve_native_credentials(&AppType::Codex, Some(&provider)),
+            (
+                "https://api.deepseek.com".to_string(),
+                "sk-codex".to_string()
+            )
+        );
+        assert_eq!(
+            resolve_native_credentials(&AppType::Codex, None),
+            (String::new(), String::new())
+        );
     }
 
     #[test]
-    fn missing_provider_yields_empty() {
-        let (base_url, api_key) = resolve_native_credentials(&AppType::Codex, None);
-        assert!(base_url.is_empty());
-        assert!(api_key.is_empty());
-    }
-
-    #[test]
-    fn zenmux_coding_plan_uses_script_credentials_first() {
+    fn resolve_coding_plan_credentials_prefers_script_and_falls_back_to_provider() {
         let provider = Provider::with_id(
             "test".to_string(),
             "Test".to_string(),
@@ -1438,38 +1344,244 @@ mod native_query_credentials_tests {
             }),
             None,
         );
-        let script = usage_script(
+        let with_script_key = usage_script(
             Some("zenmux"),
             Some("https://script.zenmux.example/api/usage/"),
             Some("sk-script"),
         );
+        assert_eq!(
+            resolve_coding_plan_credentials(
+                &AppType::Claude,
+                Some(&provider),
+                Some(&with_script_key)
+            ),
+            (
+                "https://script.zenmux.example/api/usage".to_string(),
+                "sk-script".to_string()
+            )
+        );
 
-        let (base_url, api_key) =
-            resolve_coding_plan_credentials(&AppType::Claude, Some(&provider), Some(&script));
+        let without_script_key =
+            usage_script(Some("zenmux"), Some("https://script.zenmux.example"), None);
+        assert_eq!(
+            resolve_coding_plan_credentials(
+                &AppType::Claude,
+                Some(&provider),
+                Some(&without_script_key)
+            ),
+            (
+                "https://provider.zenmux.example/v1".to_string(),
+                "sk-provider".to_string()
+            )
+        );
+    }
+}
 
-        assert_eq!(base_url, "https://script.zenmux.example/api/usage");
-        assert_eq!(api_key, "sk-script");
+#[cfg(test)]
+mod delete_official_account_tests {
+    use super::*;
+    use crate::commands::official_cards_sync::sync_official_cards_and_emit;
+    use crate::database::Database;
+    use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+    use crate::services::provider::official_account_cards::{
+        official_account_card_id, sync_app_cards, OfficialAccountEntry,
+    };
+    use crate::test_support::{EnvVars, TempUserHome};
+    use serial_test::serial;
+    use std::sync::Arc;
+
+    #[test]
+    #[serial]
+    fn delete_provider_rejects_auto_and_user_created_bound_account_cards() {
+        let home = TempUserHome::new();
+        let _env = EnvVars::new().set("CC_SWITCH_TEST_HOME", home.path());
+        let db = Arc::new(Database::memory().unwrap());
+        let app_state = AppState::new(db.clone());
+
+        let accounts = vec![
+            OfficialAccountEntry {
+                id: "acc-1".into(),
+                login: "alice@example.com".into(),
+            },
+            OfficialAccountEntry {
+                id: "acc-2".into(),
+                login: "bob@example.com".into(),
+            },
+        ];
+        sync_app_cards(&db, &AppType::Claude, &accounts).unwrap();
+
+        let card_1 = official_account_card_id(&AppType::Claude, "acc-1");
+        let card_2 = official_account_card_id(&AppType::Claude, "acc-2");
+
+        let mut shared_card = Provider::with_id(
+            "custom-shared-acc2".into(),
+            "Shared Bob".into(),
+            serde_json::json!({ "env": {} }),
+            None,
+        );
+        shared_card.category = Some("official".into());
+        shared_card.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("claude_official".into()),
+                account_id: Some("acc-2".into()),
+            }),
+            ..Default::default()
+        });
+        db.save_provider(&AppType::Claude, &shared_card).unwrap();
+
+        let app = tauri::test::mock_builder()
+            .manage(app_state)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        for id in [&card_1, &card_2, &shared_card.id] {
+            let error = tauri::async_runtime::block_on(super::delete_provider(
+                app.state(),
+                "claude".into(),
+                id.clone(),
+            ))
+            .unwrap_err();
+            assert!(error.contains("授权中心"));
+            assert!(db
+                .get_provider_by_id(id, &AppType::Claude)
+                .unwrap()
+                .is_some());
+        }
+        let state_ref = app.state::<AppState>();
+        tauri::async_runtime::block_on(sync_official_cards_and_emit(
+            app.handle(),
+            state_ref.inner(),
+            &AppType::Claude,
+            None,
+            false,
+        ));
+        assert_eq!(db.get_all_providers(&AppType::Claude).unwrap().len(), 3);
     }
 
     #[test]
-    fn zenmux_coding_plan_falls_back_to_provider_credentials() {
-        let provider = Provider::with_id(
-            "test".to_string(),
-            "Test".to_string(),
-            json!({
-                "env": {
-                    "ANTHROPIC_BASE_URL": "https://provider.zenmux.example/v1",
-                    "ANTHROPIC_AUTH_TOKEN": "sk-provider"
-                }
-            }),
+    #[serial]
+    fn get_providers_hides_unavailable_accounts_and_service_rejects_rebinding() {
+        let home = TempUserHome::new();
+        let _env = EnvVars::new().set("CC_SWITCH_TEST_HOME", home.path());
+        let db = Arc::new(Database::memory().unwrap());
+        let app_state = AppState::new(db.clone());
+
+        let mut unbound_official = Provider::with_id(
+            "claude-official".into(),
+            "Claude Official".into(),
+            serde_json::json!({ "env": {} }),
             None,
         );
-        let script = usage_script(Some("zenmux"), Some("https://script.zenmux.example"), None);
+        unbound_official.category = Some("official".into());
+        db.save_provider(&AppType::Claude, &unbound_official)
+            .unwrap();
 
-        let (base_url, api_key) =
-            resolve_coding_plan_credentials(&AppType::Claude, Some(&provider), Some(&script));
+        let accounts = vec![OfficialAccountEntry {
+            id: "acc-1".into(),
+            login: "alice@example.com".into(),
+        }];
+        sync_app_cards(&db, &AppType::Claude, &accounts).unwrap();
 
-        assert_eq!(base_url, "https://provider.zenmux.example/v1");
-        assert_eq!(api_key, "sk-provider");
+        let app = tauri::test::mock_builder()
+            .manage(app_state)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        // No local account manager: hide bound cards, retain native-login cards and stored rows.
+        let listed = tauri::async_runtime::block_on(super::get_providers(
+            app.handle().clone(),
+            app.state(),
+            "claude".into(),
+        ))
+        .unwrap();
+        let card_1_id = official_account_card_id(&AppType::Claude, "acc-1");
+        assert!(!listed.contains_key(&card_1_id));
+        assert!(listed.contains_key(&unbound_official.id));
+        let mut card_1 = db
+            .get_provider_by_id(&card_1_id, &AppType::Claude)
+            .unwrap()
+            .unwrap();
+
+        // Editing name/notes with the same account binding succeeds.
+        card_1.name = "Work Claude".into();
+        tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            card_1.clone(),
+            None,
+            None,
+        ))
+        .unwrap();
+
+        let switched_meta = |account: &str| {
+            Some(ProviderMeta {
+                auth_binding: Some(AuthBinding {
+                    source: AuthBindingSource::ManagedAccount,
+                    auth_provider: Some("claude_official".into()),
+                    account_id: Some(account.into()),
+                }),
+                ..Default::default()
+            })
+        };
+
+        // Switching the card's bound account is rejected by ProviderService::update directly too.
+        let mut switched = card_1.clone();
+        switched.meta = switched_meta("acc-2");
+        let err = ProviderService::update(
+            app.state::<AppState>().inner(),
+            AppType::Claude,
+            None,
+            switched.clone(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("不支持切换账号"));
+
+        let err = tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            switched,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(err.contains("不支持切换账号"));
+
+        // An unbound official card left from before the upgrade may be bound once...
+        let mut bind_unbound = unbound_official.clone();
+        bind_unbound.meta = switched_meta("acc-1");
+        tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            bind_unbound.clone(),
+            None,
+            None,
+        ))
+        .unwrap();
+
+        // ...after which it can neither be moved to another account nor unbound.
+        let mut rebind = bind_unbound.clone();
+        rebind.meta = switched_meta("acc-2");
+        let err = tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            rebind,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(err.contains("不支持切换账号"));
+        let mut unbind = bind_unbound;
+        unbind.meta = None;
+        let err = tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            unbind,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(err.contains("不支持切换账号"));
     }
 }

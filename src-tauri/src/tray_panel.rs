@@ -7,12 +7,16 @@
 //!   两块卡片各垫一块，中间留缝。
 //! - Windows：固定透明画布，网页只为卡片绘制不透明背景，两块卡片并成两栏；
 //!   原生窗口区域跟随卡片裁剪，画布其余部分透明且不拦截鼠标。
-//! - Linux：AppIndicator 不派发点击事件，点图标仍是原生菜单，菜单最上面一项打开面板；没有原生模糊，
-//!   使用不透明窗口和实色画布，避开 WebKitGTK 的透明合成问题。
+//! - Linux：从 AppIndicator 原生菜单打开面板。支持背景模糊的 Wayland 合成器使用原生模糊，
+//!   其余情况使用实色画布。
 //!
 //! 面板只换了外观：每一行沿用原生菜单的事件 id，点击走 `tray::handle_tray_menu_event`，
 //! 切换、路由、故障转移的行为和原生菜单一致。窗口懒创建，之后只隐藏不销毁；失焦即隐藏。
 
+use crate::sync_utils::MutexExt;
+
+#[cfg(target_os = "linux")]
+mod wayland_blur;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -33,6 +37,10 @@ pub fn uses_native_menu() -> bool {
 
 /// 弹出前发给面板：带上这次的方位，前端据此排版后回报尺寸（`tray_panel_layout`）。
 const SHOW_EVENT: &str = "tray-panel-show";
+#[cfg(target_os = "linux")]
+const GLASS_EVENT: &str = "tray-panel-glass";
+/// 收起时发给面板：让隐藏态下的用量页暂停定时轮询。
+const HIDE_EVENT: &str = "tray-panel-hide";
 /// 托盘状态变了（切换、额度、问题区），面板重新取数据。
 const CHANGED_EVENT: &str = "tray-panel-changed";
 
@@ -63,7 +71,6 @@ mod style {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod style {
     pub const LAYOUT: &str = "joined";
-    /// 没有原生模糊；面板用不透明窗口和实色画布（见 tray-panel.css），不画半透明毛玻璃
     pub const GLASS: &str = "frosted";
     pub const CARD_GAP: f64 = 0.0;
     pub const RADIUS: f64 = 12.0;
@@ -96,6 +103,11 @@ pub struct PanelTexts {
     pub duration_sep: &'static str,
     /// 可用的额度重置次数：`{count}`
     pub reset_credits: &'static str,
+    /// 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点
+    pub pace_behind: &'static str,
+    pub pace_ahead: &'static str,
+    pub pace_fast: &'static str,
+    pub pace_on_pace: &'static str,
 }
 
 impl PanelTexts {
@@ -119,6 +131,10 @@ impl PanelTexts {
                 duration_minutes: "{n}m",
                 duration_sep: " ",
                 reset_credits: "{count} resets available",
+                pace_behind: "{elapsed}% elapsed ({diff}% under pace)",
+                pace_ahead: "{elapsed}% elapsed ({diff}% over pace)",
+                pace_fast: "{elapsed}% elapsed ({diff}% over pace, rapid)",
+                pace_on_pace: "{elapsed}% elapsed (on pace)",
             },
             "tr" => Self {
                 switch_provider: "Sağlayıcı değiştir",
@@ -138,6 +154,10 @@ impl PanelTexts {
                 duration_minutes: "{n} dk",
                 duration_sep: " ",
                 reset_credits: "{count} sıfırlama hakkı var",
+                pace_behind: "Sürenin %{elapsed}'i geçti (temponun %{diff} altında)",
+                pace_ahead: "Sürenin %{elapsed}'i geçti (temponun %{diff} üstünde)",
+                pace_fast: "Sürenin %{elapsed}'i geçti (temponun %{diff} üstünde, çok hızlı)",
+                pace_on_pace: "Sürenin %{elapsed}'i geçti (tempoda)",
             },
             "de" => Self {
                 switch_provider: "Anbieter wechseln",
@@ -157,6 +177,10 @@ impl PanelTexts {
                 duration_minutes: "{n} Min.",
                 duration_sep: " ",
                 reset_credits: "{count} Zurücksetzungen verfügbar",
+                pace_behind: "{elapsed}% der Zeit vergangen ({diff}% unter Tempo)",
+                pace_ahead: "{elapsed}% der Zeit vergangen ({diff}% über Tempo)",
+                pace_fast: "{elapsed}% der Zeit vergangen ({diff}% über Tempo, sehr schnell)",
+                pace_on_pace: "{elapsed}% der Zeit vergangen (im Tempo)",
             },
             "ru" => Self {
                 switch_provider: "Сменить провайдера",
@@ -176,6 +200,10 @@ impl PanelTexts {
                 duration_minutes: "{n} мин",
                 duration_sep: " ",
                 reset_credits: "Доступно сбросов: {count}",
+                pace_behind: "Прошло {elapsed}% времени (ниже темпа на {diff}%)",
+                pace_ahead: "Прошло {elapsed}% времени (выше темпа на {diff}%)",
+                pace_fast: "Прошло {elapsed}% времени (выше темпа на {diff}%, очень быстро)",
+                pace_on_pace: "Прошло {elapsed}% времени (в темпе)",
             },
             "ko" => Self {
                 switch_provider: "공급자 전환",
@@ -195,6 +223,10 @@ impl PanelTexts {
                 duration_minutes: "{n}분",
                 duration_sep: " ",
                 reset_credits: "초기화 {count}회 가능",
+                pace_behind: "시간 경과 {elapsed}% (페이스보다 {diff}% 여유)",
+                pace_ahead: "시간 경과 {elapsed}% (페이스보다 {diff}% 초과)",
+                pace_fast: "시간 경과 {elapsed}% (페이스보다 {diff}% 초과, 과속)",
+                pace_on_pace: "시간 경과 {elapsed}% (페이스와 일치)",
             },
             "ja" => Self {
                 switch_provider: "プロバイダーを切り替え",
@@ -214,6 +246,10 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "リセット可能 {count} 回",
+                pace_behind: "時間経過 {elapsed}%（ペースより {diff}% 余裕）",
+                pace_ahead: "時間経過 {elapsed}%（ペースより {diff}% 超過）",
+                pace_fast: "時間経過 {elapsed}%（ペースより {diff}% 超過・急消費）",
+                pace_on_pace: "時間経過 {elapsed}%（ペース通り）",
             },
             "zh-TW" => Self {
                 switch_provider: "切換供應商",
@@ -233,6 +269,10 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "可重置 {count} 次",
+                pace_behind: "時間進度 {elapsed}%（低於進度 {diff}%）",
+                pace_ahead: "時間進度 {elapsed}%（超出進度 {diff}%）",
+                pace_fast: "時間進度 {elapsed}%（超出進度 {diff}%，消耗極快）",
+                pace_on_pace: "時間進度 {elapsed}%（與進度持平）",
             },
             _ => Self {
                 switch_provider: "切换供应商",
@@ -252,6 +292,10 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "可重置 {count} 次",
+                pace_behind: "时间进度 {elapsed}%（低于进度 {diff}%）",
+                pace_ahead: "时间进度 {elapsed}%（超出进度 {diff}%）",
+                pace_fast: "时间进度 {elapsed}%（超出进度 {diff}%，消耗极快）",
+                pace_on_pace: "时间进度 {elapsed}%（与进度持平）",
             },
         }
     }
@@ -320,10 +364,6 @@ static APPLIED_DARK: Mutex<Option<Option<bool>>> = Mutex::new(None);
 /// 这次弹出里上次摆的窗口位置和大小；没变就不动窗口，只挪玻璃（展开子面板不跳）。
 static APPLIED_FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// 主面板放在图标旁边：水平居中于图标、不出工作区；图标在屏幕下半（Windows 任务栏）时向上弹出。
 /// 子面板默认向右展开，右边放不下就向左。`icon` 和 `work` 是同一显示器上的逻辑坐标。
 fn place(
@@ -378,7 +418,7 @@ fn place(
         gap,
         radius: style::RADIUS,
         layout: style::LAYOUT,
-        glass: platform::glass(),
+        glass: style::GLASS,
         texts,
     };
     (x, y, placement)
@@ -433,7 +473,11 @@ fn ensure_window(app: &AppHandle) -> Option<WebviewWindow> {
 
 fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // 新窗口还没套过深浅色（轻量模式下面板收起即销毁，会反复新建）。
-    *lock(&APPLIED_DARK) = None;
+    *APPLIED_DARK.lock_recover() = None;
+    #[cfg(target_os = "linux")]
+    let transparent = wayland_blur::supports_blur(app);
+    #[cfg(not(target_os = "linux"))]
+    let transparent = !cfg!(target_os = "linux");
     let window =
         WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("tray-panel.html".into()))
             .title("CC Switch")
@@ -442,9 +486,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             .maximizable(false)
             .minimizable(false)
             .decorations(false)
-            // Linux uses a rectangular opaque canvas: transparent WebKitGTK
-            // surfaces can lose damaged regions after lightweight recreation (#9216).
-            .transparent(!cfg!(target_os = "linux"))
+            .transparent(transparent)
             // Windows 使用固定透明画布，整窗系统阴影会暴露画布的外框。
             .shadow(!cfg!(target_os = "windows"))
             .always_on_top(true)
@@ -454,11 +496,15 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             .focused(false)
             .build()?;
     platform::init(&window);
+    #[cfg(target_os = "linux")]
+    if transparent {
+        wayland_blur::attach(&window);
+    }
 
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Focused(false) if handle.is_visible().unwrap_or(false) => {
-            *lock(&LAST_BLUR_HIDE) = Some(Instant::now());
+            *LAST_BLUR_HIDE.lock_recover() = Some(Instant::now());
             hide_window(&handle);
         }
         tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -473,6 +519,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 fn hide_window(window: &WebviewWindow) {
     PENDING_REVEAL.store(false, Ordering::Release);
     let _ = window.hide();
+    let _ = window.emit_to(PANEL_LABEL, HIDE_EVENT, ());
     // 面板里已经显示过反馈行了，下次弹出不再显示。
     crate::tray::mark_feedback_seen();
     release_if_lightweight(window.app_handle());
@@ -534,14 +581,14 @@ fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) 
         scale,
         PanelTexts::current(),
     );
-    *lock(&ANCHOR) = Some(Anchor {
+    *ANCHOR.lock_recover() = Some(Anchor {
         x,
         y,
         scale,
         placement: placement.clone(),
     });
     PENDING_REVEAL.store(true, Ordering::Release);
-    *lock(&APPLIED_FRAME) = None;
+    *APPLIED_FRAME.lock_recover() = None;
     let _ = window.emit_to(PANEL_LABEL, SHOW_EVENT, placement);
 
     let fallback = window.clone();
@@ -567,6 +614,36 @@ fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) 
     });
 }
 
+#[cfg(target_os = "linux")]
+fn set_wayland_glass(app: &AppHandle, enabled: bool) {
+    #[derive(Clone, Serialize)]
+    struct GlassUpdate {
+        seq: u64,
+        glass: &'static str,
+    }
+
+    let glass = if enabled {
+        "wayland-blur"
+    } else {
+        style::GLASS
+    };
+    let update = {
+        let mut anchor = ANCHOR.lock_recover();
+        let Some(anchor) = anchor.as_mut() else {
+            return;
+        };
+        if anchor.placement.glass == glass {
+            return;
+        }
+        anchor.placement.glass = glass;
+        GlassUpdate {
+            seq: anchor.placement.seq,
+            glass,
+        }
+    };
+    let _ = app.emit_to(PANEL_LABEL, GLASS_EVENT, update);
+}
+
 /// 点托盘图标：开着就关，关着就在图标旁弹出。`rect` 是点击事件带的图标矩形。
 pub fn toggle(app: &AppHandle, rect: &tauri::Rect) {
     if let Some(window) = panel_window(app) {
@@ -575,7 +652,8 @@ pub fn toggle(app: &AppHandle, rect: &tauri::Rect) {
             return;
         }
     }
-    let just_blurred = lock(&LAST_BLUR_HIDE)
+    let just_blurred = LAST_BLUR_HIDE
+        .lock_recover()
         .take()
         .is_some_and(|at| at.elapsed() < BLUR_CLICK_GRACE);
     if just_blurred {
@@ -610,14 +688,22 @@ const CHANGED_THROTTLE: Duration = Duration::from_millis(250);
 /// 上次通知的时间，以及是否已经约好了一次补发。
 static CHANGED_STATE: Mutex<(Option<Instant>, bool)> = Mutex::new((None, false));
 
+fn is_panel_active(app: &AppHandle) -> bool {
+    let Some(window) = panel_window(app) else {
+        return false;
+    };
+    PENDING_REVEAL.load(Ordering::Acquire) || window.is_visible().unwrap_or(false)
+}
+
 /// 托盘状态变了：开着的面板重新取数据。隔得够久就立即通知（点了切换要马上看到勾），
 /// 否则约在窗口结束时补发一次，一串额度结果只让面板重取一两次。
+/// 面板收起时不发事件，避免唤醒隐藏的 WebView 并反复查询数据库（下次弹出时会主动重取）。
 pub fn notify_changed(app: &AppHandle) {
-    if panel_window(app).is_none() {
+    if !is_panel_active(app) {
         return;
     }
     let wait = {
-        let mut state = lock(&CHANGED_STATE);
+        let mut state = CHANGED_STATE.lock_recover();
         if state.1 {
             return;
         }
@@ -640,8 +726,10 @@ pub fn notify_changed(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(wait).await;
-        *lock(&CHANGED_STATE) = (Some(Instant::now()), false);
-        let _ = app.emit_to(PANEL_LABEL, CHANGED_EVENT, ());
+        *CHANGED_STATE.lock_recover() = (Some(Instant::now()), false);
+        if is_panel_active(&app) {
+            let _ = app.emit_to(PANEL_LABEL, CHANGED_EVENT, ());
+        }
     });
 }
 
@@ -650,8 +738,11 @@ pub fn notify_changed(app: &AppHandle) {
 /// 卡片在窗口里的位置（逻辑像素，左上角为原点）。
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-// macOS 按卡片位置垫玻璃，Windows 据此裁剪原生窗口区域。
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+// 各平台按卡片位置摆放模糊区域或裁剪窗口。
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+    allow(dead_code)
+)]
 pub struct CardRect {
     pub x: f64,
     pub y: f64,
@@ -672,23 +763,19 @@ struct Frame {
 mod platform {
     use std::cell::RefCell;
 
-    use objc2_06::rc::Retained;
-    use objc2_06::runtime::{AnyClass, AnyObject, NSObjectProtocol};
-    use objc2_06::{msg_send, sel, MainThreadMarker};
-    use objc2_app_kit_03::{
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol};
+    use objc2::{msg_send, sel, MainThreadMarker};
+    use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
         NSGlassEffectView, NSGlassEffectViewStyle, NSScreen, NSView, NSVisualEffectBlendingMode,
         NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
         NSWindowCollectionBehavior, NSWindowOrderingMode,
     };
-    use objc2_foundation_03::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
     use tauri::WebviewWindow;
 
     use super::{style, CardRect, Frame};
-
-    pub fn glass() -> &'static str {
-        style::GLASS
-    }
 
     thread_local! {
         /// 垫在网页下面的玻璃，一块卡片一块（只在主线程上碰）。
@@ -865,10 +952,6 @@ mod platform {
 
     /// 整窗 Acrylic 的合成背景不遵循 SetWindowRgn，会把预留画布涂成灰色；
     /// Windows 在网页卡片内绘制背景，画布本身保持透明。
-    pub fn glass() -> &'static str {
-        style::GLASS
-    }
-
     pub fn init(_window: &WebviewWindow) {}
 
     /// 前端回报的是客户区尺寸；带阴影的无边框窗口仍有非客户区，需补回四边，
@@ -1139,15 +1222,13 @@ mod platform {
 mod platform {
     use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
-    use super::{style, CardRect, Frame};
-
-    pub fn glass() -> &'static str {
-        style::GLASS
-    }
+    use super::{CardRect, Frame};
 
     pub fn init(_window: &WebviewWindow) {}
 
     pub fn apply(window: &WebviewWindow, frame: Option<Frame>, scale: f64, _cards: Vec<CardRect>) {
+        #[cfg(target_os = "linux")]
+        super::wayland_blur::apply(window, &_cards);
         let Some(frame) = frame else {
             return;
         };
@@ -1190,7 +1271,8 @@ pub fn tray_panel_placement(app: AppHandle) -> Option<PanelPlacement> {
     if !PENDING_REVEAL.load(Ordering::Acquire) && !visible {
         return None;
     }
-    lock(&ANCHOR)
+    ANCHOR
+        .lock_recover()
         .as_ref()
         .map(|anchor| anchor.placement.clone())
 }
@@ -1213,7 +1295,7 @@ pub struct PanelLayout {
 /// 前端排好版后回报尺寸：摆好窗口和玻璃；这次弹出还没显示的话随即显示。
 #[tauri::command]
 pub fn tray_panel_layout(app: AppHandle, layout: PanelLayout) {
-    let Some(anchor) = lock(&ANCHOR).clone() else {
+    let Some(anchor) = ANCHOR.lock_recover().clone() else {
         return;
     };
     if layout.seq != anchor.placement.seq || layout.width <= 0.0 || layout.height <= 0.0 {
@@ -1223,7 +1305,7 @@ pub fn tray_panel_layout(app: AppHandle, layout: PanelLayout) {
         return;
     };
     {
-        let mut applied = lock(&APPLIED_DARK);
+        let mut applied = APPLIED_DARK.lock_recover();
         if *applied != Some(layout.dark) {
             *applied = Some(layout.dark);
             platform::set_dark(&window, layout.dark);
@@ -1236,7 +1318,7 @@ pub fn tray_panel_layout(app: AppHandle, layout: PanelLayout) {
         height: layout.height,
     };
     let move_window = {
-        let mut applied = lock(&APPLIED_FRAME);
+        let mut applied = APPLIED_FRAME.lock_recover();
         let changed = *applied != Some(frame);
         *applied = Some(frame);
         changed

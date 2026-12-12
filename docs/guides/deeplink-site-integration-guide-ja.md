@@ -30,7 +30,7 @@ API サービス（中継サービス、集約プラットフォーム、自前�
 
 1. **リンクはユーザーごとに生成します**。プロバイダーのインポートでは API Key が必須で、Key のないリンクはインポートに失敗します。そのため「ワンクリックインポート」ボタンはユーザーがログインした後のコンソールに置き、バックエンドがそのユーザー自身の Key でリンクを組み立てるようにしてください。公開ページには置かないでください。ボタンの作り方は「リンクをボタンに載せる」を参照してください。
 2. **`apiFormat` で API の形式を宣言します**。値は `anthropic`、`openai_chat`、`openai_responses`、`gemini_native` のいずれかで、アプリごとの対応状況は後述します。省略するとアプリのデフォルト形式になります。Claude Code は Anthropic Messages、Codex と Grok Build は OpenAI Responses、OpenCode / OpenClaw / Hermes / Pi は OpenAI Chat Completions です。
-3. **モデル名は必要なときだけ書きます**。中継サービスが純正の Claude モデルを提供している場合、Claude Code のモデルはすべて空欄にしてください。Claude Code は内蔵のモデル一覧を使います。DeepSeek や Kimi のようなネイティブでないモデルの場合にだけ、`model`、`haikuModel`、`sonnetModel`、`opusModel` を書きます。OpenCode、OpenClaw、Hermes のモデル一覧は `model` から作られるため、書かないと選べるモデルがありません。Pi では必須です。
+3. **モデル名は必要なときだけ書きます**。中継サービスが純正の Claude モデルを提供している場合、Claude Code のモデルはすべて空欄にしてください。Claude Code は内蔵のモデル一覧を使います。DeepSeek や Kimi のようなネイティブでないモデルの場合にだけ、`model`、`haikuModel`、`sonnetModel`、`opusModel`、`fableModel` を書きます。OpenCode、OpenClaw、Hermes のモデル一覧は `model` から作られるため、書かないと選べるモデルがありません。Pi では必須です。
 4. **ユーザーに残高を見せたいなら、使用量クエリスクリプトを付けます**。v4.0.10 以降は `usageScript` を付けるだけでデフォルトで有効になります。旧バージョンとも互換にしたい場合は、あわせて `usageEnabled=true` を書いてください。スクリプトがリクエストできるのは、プロバイダーのエンドポイントと同一オリジンの HTTPS API だけです。詳しくは後述します。
 5. **「インポート後すぐに切り替えるか」はユーザーが決めます**。確認ダイアログにそのスイッチがあり、リンクの `enabled` はスイッチの初期値にすぎません。通常は書かなくて構いません。
 6. **Base64 のパラメーターはさらに URL エスケープします**。リンクは `URLSearchParams` などの同等の関数で組み立て、文字列を手で連結しないでください。
@@ -90,21 +90,22 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 | `app` | アプリ | デフォルト形式 | 指定できる `apiFormat` | `config` に含められるもの |
 |-------|------|---------|--------------------|-------------------|
 | `claude` | Claude Code | `anthropic` | 4 種類すべて | `{"env": {...}}`。`env` 内の変数はすべて保持 |
+| `claude-desktop` | Claude Desktop | `anthropic` | 4 種類すべて | Claude Code と同じ |
 | `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `config.toml` の全体または一部。後述 |
 | `gemini` | Gemini CLI | `gemini_native` | `gemini_native` のみ | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` の 3 キー。ほかは無視 |
-| `agy` | Antigravity CLI | `gemini_native` | `gemini_native` のみ | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。ほかのネイティブ設定は無視 |
+| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（エンドポイント必須） | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。`gateway` のモデル一覧も受け取る（下の「Antigravity：モデル一覧と思考レベルを同梱する」を参照）。ほかのネイティブ設定は無視 |
 | `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `[model."<名前>"]` テーブル 1 つ。後述 |
 | `opencode` | OpenCode | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 | `openclaw` | OpenClaw | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 | `hermes` | Hermes | `openai_chat` | `openai_chat`、`openai_responses`、`anthropic` | エンドポイントと Key のみ取得 |
 | `pi` | Pi | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 
-Claude Desktop、MiniMax Code のプロバイダーは現在ディープリンクでのインポートに対応しておらず、リンクは拒否されます。
-
 `apiFormat` が反映される場所はアプリによって異なります。
 
 - **Claude Code、Codex、Grok Build**：この 3 つのクライアントは自分のネイティブ形式しか話しません（Claude Code は Anthropic、残りの 2 つは Responses）。ネイティブでない形式を書くと、インポートされたカードに「ルーティングが必要」マークが付き、ユーザーが切り替えるときにはローカルルーティングを有効にして、CC Switch にリクエスト形式を変換させる必要があります。
+- **Claude Desktop**：Desktop は `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` のようなモデル名しか受け付けません。Anthropic 形式でモデル名がすべてこの形（またはモデル未指定）の場合は直接接続カードとしてインポートされ、指定したモデルはすべて Desktop のモデルメニューに入ります。それ以外のモデル名や Anthropic 以外の形式を含む場合はモデルマッピングカードになり、ローカルルーティング経由で転送されます。Sonnet、Opus、Haiku、Fable の 4 段階はそれぞれ `sonnetModel`、`opusModel`、`haikuModel`、`fableModel` を使い、指定のない段階は `model`（`model` がない場合は最初に指定された段階のモデル）を使います。
 - **OpenCode、OpenClaw、Hermes、Pi**：これらのクライアントは自身で複数の形式に対応しているため、CC Switch は `apiFormat` を各クライアントの設定のプロトコル欄（OpenCode の `npm`、OpenClaw / Pi の `api`、Hermes の `api_mode`）に換算します。クライアントはその形式で直接あなたの API にリクエストし、ローカルルーティングは経由しません。
+- **Antigravity CLI**：`apiFormat` は Enterprise Gateway のプロトコルを決めます。`gemini_native` は Gemini ネイティブ API、`openai_chat` は Chat Completions で、agy はその形式で直接あなたの API にリクエストします。`model` はゲートウェイのモデル一覧に書き込まれ、agy の既定モデルになります。Gemini 4 のモデルを書くと、思考レベルは自動で入力されます。エンドポイントに `/v1`・`/v1beta` を付けても付けなくても構いません（CC Switch が書き込み時に取り除きます）。
 
 エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。
 
@@ -117,7 +118,7 @@ Claude Desktop、MiniMax Code のプロバイダーは現在ディープリン�
 | `apiKey` | API Key。URL パラメーターと `config` の両方にある場合は URL パラメーターが優先 |
 | `apiFormat` | API の形式。上の表を参照。省略時はアプリのデフォルト形式 |
 | `model` | デフォルトモデル。Claude Code で純正の Claude モデルを使う場合は空欄。Codex は省略すると `gpt-5-codex`、Grok Build は省略すると `grok-4.5` を使用。Pi は必須 |
-| `haikuModel` / `sonnetModel` / `opusModel` | Claude Code のみ：3 段階のモデルエイリアスに対応する実際のモデル名。ネイティブでないモデルの場合にだけ必要 |
+| `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code と Claude Desktop のみ：4 段階のモデルエイリアスに対応する実際のモデル名。ネイティブでないモデルの場合にだけ必要（`fableModel` は v4.0.52 以降。旧バージョンでは無視されます） |
 | `homepage` | 公式サイト。省略時はエンドポイントから推定（`api.` の接頭辞を除く） |
 | `icon` | CC Switch 内蔵アイコンの名前。英小文字・数字と `. _ -` のみ使用でき、それ以外の書き方は捨てられます。知らない名前の場合は名前の頭文字を表示。自社ブランドの内蔵アイコンがなければ書く必要はありません |
 | `iconUrl` | 自社アイコン画像の URL。後述の「自社アイコンを付ける」を参照。ダウンロードに失敗した場合は `icon` に戻ります |
@@ -222,6 +223,51 @@ stream_idle_timeout_ms = 300000
 テーブルからは表示名、`description`、`api_backend`、`context_window`、`max_completion_tokens`、サンプリングとリトライのパラメーター、推論レベル関連のフィールドなどを保持します。エンドポイント、Key、モデル名にはリンクのパラメーターを使います（URL パラメーターが優先）。テーブルに `api_backend`、`context_window` がない場合はデフォルト値を補います。
 
 テーブルに `auth_provider`、`env_http_headers`、`mtls_cert_dir` を含むリンクは拒否されます。`env_key` の扱いは Codex と同じです。
+
+</details>
+
+### Antigravity：モデル一覧と思考レベルを同梱する
+
+v4.0.50 以降が必要です。
+
+Gemini 4 のモデルを 1 つだけ提供する場合、`config` は不要です。`model` に `gemini-4-hydrogen`、`gemini-4-neon`、`gemini-4-carbon`、`gemini-4-argon` のいずれかを書くと、CC Switch がコンテキストウィンドウ、出力上限、思考レベルを自動で入力し、ユーザーはインポート後すぐにレベルを切り替えられます。
+
+<details>
+<summary>複数のモデルをまとめてインポートしたい場合や、ほかのモデルに思考レベルを設定したい場合は展開してください</summary>
+
+`config` は Base64 エンコードした JSON で、モデル一覧は `gateway` に入れます。
+
+```json
+{
+  "gateway": {
+    "models": ["gemini-4-neon", "gemini-4-carbon", "example-chat"],
+    "defaultModel": "gemini-4-neon",
+    "modelOptions": {
+      "example-chat": {
+        "displayName": "Example Chat",
+        "maxTokens": 200000,
+        "maxOutputTokens": 65536,
+        "effortVariants": ["low", "high", "max"],
+        "defaultEffort": "high"
+      }
+    }
+  }
+}
+```
+
+| フィールド | 説明 |
+|------|------|
+| `models` | モデル ID の一覧。書くと、agy は一覧のモデルだけを表示し、あなたの API からは一覧を取得しなくなります |
+| `defaultModel` | デフォルトモデル。省略すると一覧の先頭になります。URL パラメーターの `model` が優先されます |
+| `modelOptions.<モデル ID>` | モデルごとのオプション。すべて省略できます：`displayName`（表示名）、`maxTokens`（コンテキストウィンドウ）、`maxOutputTokens`（出力上限）、`effortVariants`（思考レベル）、`defaultEffort`（デフォルトのレベル）、`supportsImages`（画像を読める） |
+
+- `effortVariants` には `low`、`medium`、`high`、`xhigh`、`max` を書けます。直接接続で切り替えられるのは上の 4 つの Gemini 4 モデルだけで、ほかのモデルにはルーティングモードか集約モードが必要です。
+- 4 つの Gemini 4 モデルでは、書かなかったオプションは自動で入力され、書いたものはリンクの値が使われます。
+- モデル ID に `gemini`、`gpt`、`claude` が含まれない場合は、必ず `maxTokens` を書いてください。書かないと agy は会話のたびにエラーになります。`maxTokens` は `maxOutputTokens` の 2 倍以上にしてください。
+- プロトコルは `apiFormat` だけで決まります。`gateway` のほかの設定（ヘッダー、証明書など）はインポートされません。
+- オプションに誤りがあるリンク（存在しないレベルなど）は拒否されます。
+
+それより前のバージョンは `gateway` を無視し、URL パラメーターの `model` だけをインポートします。デフォルトモデルは `model` にも書いておくのがおすすめです。
 
 </details>
 
@@ -454,7 +500,7 @@ function claudeImportLink(user) {
     endpoint: "https://api.example.com",
     apiKey: user.apiKey,
     // 純正の Claude モデルを提供する場合、モデルはすべて空欄。DeepSeek、Kimi などネイティブでないモデルのときだけ次を書く：
-    // model / haikuModel / sonnetModel / opusModel
+    // model / haikuModel / sonnetModel / opusModel / fableModel
     homepage: "https://example.com",
     // 内蔵アイコンに自社ブランドがない場合は自社アイコンの URL を指定する。「自社アイコンを付ける」を参照
     iconUrl: "https://example.com/static/logo.png",

@@ -1,0 +1,33 @@
+{
+  "version": "4.0.46",
+  "items": [
+    {
+      "type": "new",
+      "zh": "Antigravity 支持路由、故障转移和聚合模式",
+      "zh-TW": "Antigravity 支援路由、故障轉移和聚合模式",
+      "en": "Antigravity now supports route, failover and aggregation modes",
+      "ja": "Antigravity がルーティング・フェイルオーバー・集約モードに対応"
+    },
+    {
+      "type": "new",
+      "zh": "Antigravity 模型可设上下文、输出上限和思考等级",
+      "zh-TW": "Antigravity 模型可設上下文、輸出上限和思考等級",
+      "en": "Set context window, output limit and thinking levels for Antigravity models",
+      "ja": "Antigravity のモデルにコンテキスト・出力上限・思考レベルを設定可能に"
+    },
+    {
+      "type": "improve",
+      "zh": "全局代理覆盖打开终端、安装工具和 MCP 检查",
+      "zh-TW": "全域代理涵蓋開啟終端、安裝工具和 MCP 檢查",
+      "en": "The global proxy now covers Open terminal, tool installs and MCP checks",
+      "ja": "グローバルプロキシがターミナル起動・ツールのインストール・MCP チェックにも適用"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 每个模型可以单独设置 Fast 和 Lite",
+      "zh-TW": "Codex 每個模型可以單獨設定 Fast 和 Lite",
+      "en": "Codex models get their own Fast and Lite settings",
+      "ja": "Codex のモデルごとに Fast と Lite を設定可能に"
+    }
+  ]
+}

@@ -11,8 +11,7 @@ pub(crate) const ACCOUNT_AUTH_PROVIDER: &str = "github_copilot";
 
 /// 官方登录卡：分类标为官方，或者没有自带模型的 `provider` 节点。供应商名称可编辑，不参与判断。
 pub(crate) fn is_official(provider: &Provider) -> bool {
-    provider.category.as_deref() == Some("official")
-        || !copilot_config::is_byok_settings(&provider.settings_config)
+    provider.has_official_category() || !copilot_config::is_byok_settings(&provider.settings_config)
 }
 
 /// 在终端里启动这张卡要用的参数。自带模型卡必须已经添加进 `providers.json`：Copilot 只从
@@ -72,6 +71,7 @@ mod tests {
     use crate::database::Database;
     use crate::services::provider::ProviderService;
     use crate::store::AppState;
+    use crate::test_support::EnvVars;
     use serde_json::{json, Value};
     use serial_test::serial;
     use std::sync::Arc;
@@ -89,6 +89,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn provider_names_do_not_decide_the_login_mode() {
         let row = provider(byok_settings());
         assert!(!is_official(&row));
@@ -104,6 +105,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn model_only_cards_use_the_github_login() {
         let row = provider(json!({"env":{"COPILOT_MODEL":"claude-sonnet-4.6"}}));
         assert!(is_official(&row));
@@ -115,17 +117,13 @@ mod tests {
     /// 临时 home + 临时 `COPILOT_HOME` 下跑 Copilot 的供应商服务。
     fn with_copilot_home(test: impl FnOnce(&AppState, &std::path::Path)) {
         let dir = tempfile::tempdir().unwrap();
-        let old_test_home = std::env::var_os("CC_SWITCH_TEST_HOME");
-        std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
+        let env = EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
         let copilot_home = dir.path().join(".copilot");
         let guard = CopilotHomeGuard::new(&copilot_home);
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         test(&state, &copilot_home);
         drop(guard);
-        match old_test_home {
-            Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-            None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-        }
+        drop(env);
     }
 
     #[test]
@@ -251,14 +249,14 @@ mod tests {
                 json!({"provider":{"baseUrl":"https://old.test/v1"},"models":[{"id":"old"}],"reasoningEffort":"max"}),
                 None,
             );
-            state.db.save_provider("copilot", &mine).unwrap();
+            state.db.save_provider(&AppType::Copilot, &mine).unwrap();
             let legacy = Provider::with_id(
                 "legacy".into(),
                 "Legacy".into(),
                 json!({"env":{"COPILOT_PROVIDER_BASE_URL":"https://legacy.test/v1","COPILOT_PROVIDER_API_KEY":"k","COPILOT_MODEL":"lm"}}),
                 None,
             );
-            state.db.save_provider("copilot", &legacy).unwrap();
+            state.db.save_provider(&AppType::Copilot, &legacy).unwrap();
             let mut official = Provider::with_id(
                 "foundry".into(),
                 "GitHub Copilot".into(),
@@ -266,7 +264,10 @@ mod tests {
                 None,
             );
             official.category = Some("official".into());
-            state.db.save_provider("copilot", &official).unwrap();
+            state
+                .db
+                .save_provider(&AppType::Copilot, &official)
+                .unwrap();
 
             let listed = ProviderService::list(state, AppType::Copilot).unwrap();
             // 官方卡不参与合并，也永远不是「已添加」
@@ -298,7 +299,7 @@ mod tests {
             // 转换结果存回库里
             let saved = state
                 .db
-                .get_provider_by_id("legacy", "copilot")
+                .get_provider_by_id("legacy", &AppType::Copilot)
                 .unwrap()
                 .unwrap();
             assert_eq!(saved.settings_config, legacy.settings_config);
@@ -354,7 +355,7 @@ mod tests {
             assert!(import_default_config(state, AppType::Copilot).unwrap());
             let row = state
                 .db
-                .get_provider_by_id("default", "copilot")
+                .get_provider_by_id("default", &AppType::Copilot)
                 .unwrap()
                 .unwrap();
             assert!(is_official(&row));
@@ -369,5 +370,39 @@ mod tests {
             );
             assert!(!should_import_default_config_on_startup(state, &AppType::Copilot).unwrap());
         });
+    }
+
+    #[test]
+    #[serial]
+    fn added_byok_card_passes_custom_copilot_home_on_terminal_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .remove("COPILOT_HOME")
+            .remove(copilot_config::PROVIDERS_CONFIG_ENV);
+        let custom_dir = dir.path().join("custom-copilot");
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.copilot_config_dir = Some(custom_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let card = Provider::with_id("relay".into(), "Relay".into(), byok_settings(), None);
+        ProviderService::add(&state, AppType::Copilot, card, false).unwrap();
+        ProviderService::add_to_live_config(&state, AppType::Copilot, "relay").unwrap();
+
+        assert!(custom_dir.join("providers.json").is_file());
+        assert!(!dir.path().join(".copilot/providers.json").exists());
+
+        let listed = ProviderService::list(&state, AppType::Copilot).unwrap();
+        let launch = terminal_launch(&listed["relay"]).unwrap();
+        assert_eq!(launch.model.as_deref(), Some("relay/gpt-5.4"));
+        assert!(launch.env.contains(&(
+            "COPILOT_HOME",
+            Some(custom_dir.to_string_lossy().into_owned())
+        )));
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

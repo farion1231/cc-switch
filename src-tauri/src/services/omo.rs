@@ -1,3 +1,4 @@
+use crate::app_config::AppType;
 #[cfg(windows)]
 use crate::config::derive_wsl_home_dir;
 use crate::config::{atomic_write, get_home_dir, write_json_file_with_contents};
@@ -506,8 +507,31 @@ impl OmoService {
         Ok(())
     }
 
+    /// 停用这一类的 OMO 配置：先删 live（失败时 delete_config_file 自己回滚），再清指针；
+    /// 清指针失败时记录仍是当前，按它把配置写回去，两边保持一致。
+    pub fn disable_current(state: &AppState, v: &OmoVariant) -> Result<(), AppError> {
+        Self::delete_config_file(v)?;
+        if let Err(err) = state
+            .db
+            .clear_omo_category_current(&AppType::OpenCode, v.category)
+        {
+            Self::restore_config_after_db_failure(state, v);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// 删掉配置之后改库失败：库里的当前项没变，尽力按它把配置写回去。
+    pub(crate) fn restore_config_after_db_failure(state: &AppState, v: &OmoVariant) {
+        if let Err(restore_err) = Self::write_config_to_file(state, v) {
+            log::warn!("{} 改库失败后写回配置也失败: {restore_err}", v.label);
+        }
+    }
+
     pub fn write_config_to_file(state: &AppState, v: &OmoVariant) -> Result<(), AppError> {
-        let current_omo = state.db.get_current_omo_provider("opencode", v.category)?;
+        let current_omo = state
+            .db
+            .get_current_omo_provider(&AppType::OpenCode, v.category)?;
         let profile_data = current_omo
             .as_ref()
             .map(|provider| Self::profile_data_from_provider(provider, v));
@@ -580,10 +604,10 @@ impl OmoService {
             in_failover_queue: false,
         };
 
-        state.db.save_provider("opencode", &provider)?;
+        state.db.save_provider(&AppType::OpenCode, &provider)?;
         state
             .db
-            .set_omo_provider_current("opencode", &provider.id, v.category)?;
+            .set_omo_provider_current(&AppType::OpenCode, &provider.id, v.category)?;
         Self::write_config_to_file(state, v)?;
         Ok(provider)
     }

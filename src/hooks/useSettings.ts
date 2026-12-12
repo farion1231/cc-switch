@@ -9,11 +9,24 @@ import {
   useSettingsQuery,
   useSaveSettingsMutation,
 } from "@/lib/query";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { pluginKeys } from "@/hooks/usePlugins";
+import { qoderKeys } from "@/lib/api/qoder";
+import { promptKeys } from "@/lib/query/prompts";
 import type { Settings } from "@/types";
+import {
+  ALL_DIRECTORY_FIELDS,
+  DIRECTORY_APPS,
+  directoryFieldForApp,
+  type DirectoryAppId,
+  type DirectoryField,
+  sanitizeDir,
+  sanitizeDirectoryFields,
+} from "@/config/directoryApps";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
 import {
   useDirectorySettings,
-  type DirectoryAppId,
   type ResolvedDirectories,
 } from "./useDirectorySettings";
 import { useSettingsMetadata } from "./useSettingsMetadata";
@@ -52,24 +65,10 @@ export interface UseSettingsResult {
 
 export type { SettingsFormState, ResolvedDirectories };
 
-const DIRECTORY_KEYS = [
-  "claudeConfigDir",
-  "codexConfigDir",
-  "geminiConfigDir",
-  "grokConfigDir",
-  "opencodeConfigDir",
-  "openclawConfigDir",
-  "hermesConfigDir",
-  "piConfigDir",
-  "ompConfigDir",
-  "dshConfigDir",
-] as const;
-
-const sanitizeDir = (value?: string | null): string | undefined => {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-};
+export interface UseSettingsOptions {
+  loadDirectories?: boolean;
+  loadMetadata?: boolean;
+}
 
 /**
  * useSettings - 组合层
@@ -78,11 +77,13 @@ const sanitizeDir = (value?: string | null): string | undefined => {
  * - 保存设置逻辑
  * - 重置设置逻辑
  */
-export function useSettings(): UseSettingsResult {
-  const { t } = useTranslation();
+export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
+  const { t, i18n } = useTranslation();
   const { data } = useSettingsQuery();
   const saveMutation = useSaveSettingsMutation();
   const queryClient = useQueryClient();
+  const loadDirectories = options?.loadDirectories ?? true;
+  const loadMetadata = options?.loadMetadata ?? true;
 
   // 1️⃣ 表单状态管理
   const {
@@ -111,6 +112,7 @@ export function useSettings(): UseSettingsResult {
   } = useDirectorySettings({
     settings,
     onUpdateSettings: updateSettings,
+    enabled: loadDirectories,
   });
 
   // 3️⃣ 元数据管理
@@ -120,27 +122,24 @@ export function useSettings(): UseSettingsResult {
     isLoading: isMetadataLoading,
     acknowledgeRestart,
     setRequiresRestart,
-  } = useSettingsMetadata();
+  } = useSettingsMetadata({ enabled: loadMetadata });
 
   // 重置设置
   const resetSettings = useCallback(() => {
     resetForm(data ?? null);
     syncLanguage(initialLanguage);
-    resetAllDirectories({
-      claude: sanitizeDir(data?.claudeConfigDir),
-      codex: sanitizeDir(data?.codexConfigDir),
-      gemini: sanitizeDir(data?.geminiConfigDir),
-      grokbuild: sanitizeDir(data?.grokConfigDir),
-      opencode: sanitizeDir(data?.opencodeConfigDir),
-      openclaw: sanitizeDir(data?.openclawConfigDir),
-      hermes: sanitizeDir(data?.hermesConfigDir),
-      pi: sanitizeDir(data?.piConfigDir),
-      omp: sanitizeDir(data?.ompConfigDir),
-      dsh: sanitizeDir(data?.dshConfigDir),
-    });
+    resetAllDirectories(
+      Object.fromEntries(
+        DIRECTORY_APPS.map(({ app }) => [
+          app,
+          sanitizeDir(data?.[directoryFieldForApp(app, data, i18n?.language)]),
+        ]),
+      ),
+    );
     setRequiresRestart(false);
   }, [
     data,
+    i18n?.language,
     initialLanguage,
     resetForm,
     syncLanguage,
@@ -200,6 +199,36 @@ export function useSettings(): UseSettingsResult {
     [t],
   );
 
+  const invalidateWorkBuddyEditionCaches = useCallback(
+    async (previous: Settings | undefined, next: Settings) => {
+      if (
+        workbuddyEdition(next, i18n.language) ===
+        workbuddyEdition(previous, i18n.language)
+      ) {
+        return;
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["providers", "workbuddy"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["workbuddy", "modelOwners"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["config-status", "workbuddy"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "workbuddy_account"],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["workbuddy-account-live"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["workbuddy-account-quota"],
+        }),
+        queryClient.invalidateQueries({ queryKey: promptKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
+      ]);
+    },
+    [i18n.language, queryClient],
+  );
+
   // 即时保存设置（用于 General 标签页的实时更新）
   // 保存基础配置 + 独立的系统 API 调用（开机自启）
   const autoSaveSettings = useCallback(
@@ -208,24 +237,11 @@ export function useSettings(): UseSettingsResult {
       if (!mergedSettings) return null;
 
       // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值
-      for (const key of DIRECTORY_KEYS) {
-        if (!(key in updates)) mergedSettings[key] = data?.[key];
+      for (const field of ALL_DIRECTORY_FIELDS) {
+        if (!(field in updates)) mergedSettings[field] = data?.[field];
       }
 
       try {
-        const sanitizedClaudeDir = sanitizeDir(mergedSettings.claudeConfigDir);
-        const sanitizedCodexDir = sanitizeDir(mergedSettings.codexConfigDir);
-        const sanitizedGeminiDir = sanitizeDir(mergedSettings.geminiConfigDir);
-        const sanitizedGrokDir = sanitizeDir(mergedSettings.grokConfigDir);
-        const sanitizedOpencodeDir = sanitizeDir(
-          mergedSettings.opencodeConfigDir,
-        );
-        const sanitizedOpenclawDir = sanitizeDir(
-          mergedSettings.openclawConfigDir,
-        );
-        const sanitizedPiDir = sanitizeDir(mergedSettings.piConfigDir);
-        const sanitizedOmpDir = sanitizeDir(mergedSettings.ompConfigDir);
-        const sanitizedDshDir = sanitizeDir(mergedSettings.dshConfigDir);
         const {
           webdavSync: _ignoredWebdavSync,
           s3Sync: _ignoredS3Sync,
@@ -234,26 +250,19 @@ export function useSettings(): UseSettingsResult {
 
         const payload: Settings = {
           ...restSettings,
-          claudeConfigDir: sanitizedClaudeDir,
-          codexConfigDir: sanitizedCodexDir,
-          geminiConfigDir: sanitizedGeminiDir,
-          grokConfigDir: sanitizedGrokDir,
-          opencodeConfigDir: sanitizedOpencodeDir,
-          openclawConfigDir: sanitizedOpenclawDir,
-          piConfigDir: sanitizedPiDir,
-          ompConfigDir: sanitizedOmpDir,
-          dshConfigDir: sanitizedDshDir,
+          ...sanitizeDirectoryFields(mergedSettings),
           language: mergedSettings.language,
         };
 
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
+        // 在 mutate 之前从实时缓存捕获上一次持久化的设置，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
+        const prevSettings =
+          queryClient.getQueryData<Settings>(["settings"]) ?? data;
+        const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
 
         // 保存到配置文件
         await saveMutation.mutateAsync(payload);
+        await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
         // 如果开机自启状态改变，调用系统 API
         if (
@@ -338,7 +347,15 @@ export function useSettings(): UseSettingsResult {
         throw error;
       }
     },
-    [data, queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
+    [
+      data,
+      invalidateWorkBuddyEditionCaches,
+      queryClient,
+      saveMutation,
+      settings,
+      syncClaudePluginIfChanged,
+      t,
+    ],
   );
 
   // 完整保存设置（用于 Advanced 标签页的手动保存）
@@ -352,29 +369,7 @@ export function useSettings(): UseSettingsResult {
       if (!mergedSettings) return null;
       try {
         const sanitizedAppDir = sanitizeDir(appConfigDir);
-        const sanitizedClaudeDir = sanitizeDir(mergedSettings.claudeConfigDir);
-        const sanitizedCodexDir = sanitizeDir(mergedSettings.codexConfigDir);
-        const sanitizedGeminiDir = sanitizeDir(mergedSettings.geminiConfigDir);
-        const sanitizedGrokDir = sanitizeDir(mergedSettings.grokConfigDir);
-        const sanitizedOpencodeDir = sanitizeDir(
-          mergedSettings.opencodeConfigDir,
-        );
-        const sanitizedOpenclawDir = sanitizeDir(
-          mergedSettings.openclawConfigDir,
-        );
-        const sanitizedPiDir = sanitizeDir(mergedSettings.piConfigDir);
-        const sanitizedOmpDir = sanitizeDir(mergedSettings.ompConfigDir);
-        const sanitizedDshDir = sanitizeDir(mergedSettings.dshConfigDir);
         const previousAppDir = initialAppConfigDir;
-        const previousClaudeDir = sanitizeDir(data?.claudeConfigDir);
-        const previousCodexDir = sanitizeDir(data?.codexConfigDir);
-        const previousGeminiDir = sanitizeDir(data?.geminiConfigDir);
-        const previousGrokDir = sanitizeDir(data?.grokConfigDir);
-        const previousOpencodeDir = sanitizeDir(data?.opencodeConfigDir);
-        const previousOpenclawDir = sanitizeDir(data?.openclawConfigDir);
-        const previousPiDir = sanitizeDir(data?.piConfigDir);
-        const previousOmpDir = sanitizeDir(data?.ompConfigDir);
-        const previousDshDir = sanitizeDir(data?.dshConfigDir);
         const {
           webdavSync: _ignoredWebdavSync,
           s3Sync: _ignoredS3Sync,
@@ -383,25 +378,18 @@ export function useSettings(): UseSettingsResult {
 
         const payload: Settings = {
           ...restSettings,
-          claudeConfigDir: sanitizedClaudeDir,
-          codexConfigDir: sanitizedCodexDir,
-          geminiConfigDir: sanitizedGeminiDir,
-          grokConfigDir: sanitizedGrokDir,
-          opencodeConfigDir: sanitizedOpencodeDir,
-          openclawConfigDir: sanitizedOpenclawDir,
-          piConfigDir: sanitizedPiDir,
-          ompConfigDir: sanitizedOmpDir,
-          dshConfigDir: sanitizedDshDir,
+          ...sanitizeDirectoryFields(mergedSettings),
           language: mergedSettings.language,
         };
 
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
+        // 在 mutate 之前从实时缓存捕获上一次持久化的设置，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
+        const prevSettings =
+          queryClient.getQueryData<Settings>(["settings"]) ?? data;
+        const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
 
         await saveMutation.mutateAsync(payload);
+        await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
         await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);
         // 基准值换成刚存的：设置页不卸载，下次比较和「需要重启」都只跟真正没保存的改动走
@@ -475,23 +463,14 @@ export function useSettings(): UseSettingsResult {
 
         // 任一 app 的目录覆盖发生变化后，立即把当前状态投影到新的 live 目录。
         // 如果插件同步已经执行过 syncCurrentProvidersLiveSafe，则跳过避免重复
-        const claudeDirChanged = sanitizedClaudeDir !== previousClaudeDir;
-        const codexDirChanged = sanitizedCodexDir !== previousCodexDir;
-        const geminiDirChanged = sanitizedGeminiDir !== previousGeminiDir;
-        const grokDirChanged = sanitizedGrokDir !== previousGrokDir;
-        const opencodeDirChanged = sanitizedOpencodeDir !== previousOpencodeDir;
-        const openclawDirChanged = sanitizedOpenclawDir !== previousOpenclawDir;
-        const piDirChanged = sanitizedPiDir !== previousPiDir;
-        const ompDirChanged = sanitizedOmpDir !== previousOmpDir;
-        const dshDirChanged = sanitizedDshDir !== previousDshDir;
+        const previousDirs = sanitizeDirectoryFields(data);
+        const dirChanged = (field: DirectoryField) =>
+          payload[field] !== previousDirs[field];
         if (
           !pluginSynced &&
-          (claudeDirChanged ||
-            codexDirChanged ||
-            geminiDirChanged ||
-            grokDirChanged ||
-            opencodeDirChanged ||
-            openclawDirChanged)
+          DIRECTORY_APPS.some(
+            ({ field, syncsLive }) => syncsLive && dirChanged(field),
+          )
         ) {
           const syncResult = await syncCurrentProvidersLiveSafe();
           if (!syncResult.ok) {
@@ -501,13 +480,13 @@ export function useSettings(): UseSettingsResult {
             );
           }
         }
-        if (piDirChanged) {
+        if (dirChanged("piConfigDir")) {
           await invalidatePiDirectoryCaches(queryClient);
         }
-        if (ompDirChanged) {
+        if (dirChanged("ompConfigDir")) {
           await invalidatePiDirectoryCaches(queryClient, "omp");
         }
-        if (dshDirChanged) {
+        if (dirChanged("dshConfigDir")) {
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["providers", "dsh"] }),
             queryClient.invalidateQueries({
@@ -519,6 +498,64 @@ export function useSettings(): UseSettingsResult {
               queryKey: ["dsh-account-status"],
             }),
           ]);
+        }
+        const invalidations: Promise<void>[] = [];
+        const invalidate = (queryKey: readonly unknown[]) => {
+          invalidations.push(queryClient.invalidateQueries({ queryKey }));
+        };
+        let invalidateSkillsAndSessions = false;
+        if (dirChanged("claudeDesktopConfigDir")) {
+          invalidate(["providers", "claude-desktop"]);
+          invalidate(CLAUDE_DESKTOP_STATUS_QUERY_KEY);
+        }
+        if (dirChanged("mcodeConfigDir")) {
+          invalidate(["providers", "mcode"]);
+          invalidate(pluginKeys.installed("mcode"));
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("kimiConfigDir")) {
+          invalidate(["providers", "kimi"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("agyConfigDir")) {
+          invalidate(["providers", "agy"]);
+          invalidate(pluginKeys.installed("agy"));
+          invalidate(["agy-desktop-status"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("copilotConfigDir")) {
+          invalidate(["providers", "copilot"]);
+          invalidate(["copilot", "cli-signed-in-account"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (
+          dirChanged("workbuddyConfigDir") ||
+          dirChanged("workbuddyAiConfigDir")
+        ) {
+          invalidate(["providers", "workbuddy"]);
+          invalidate(["workbuddy", "modelOwners"]);
+          invalidate(["config-status", "workbuddy"]);
+          invalidate(["managed-auth-status", "workbuddy_account"]);
+          invalidate(["workbuddy-account-live"]);
+          invalidate(["workbuddy-account-quota"]);
+          invalidate(promptKeys.all);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("codebuddyConfigDir")) {
+          invalidate(["providers", "codebuddy"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("qoderConfigDir") || dirChanged("qoderCnConfigDir")) {
+          invalidate(["providers", "qoder"]);
+          invalidate(qoderKeys.all);
+          invalidateSkillsAndSessions = true;
+        }
+        if (invalidateSkillsAndSessions) {
+          invalidate(["skills", "installed"]);
+          invalidate(["sessions"]);
+        }
+        if (invalidations.length > 0) {
+          await Promise.all(invalidations);
         }
 
         const appDirChanged = sanitizedAppDir !== (previousAppDir ?? undefined);
@@ -550,6 +587,7 @@ export function useSettings(): UseSettingsResult {
       commitAppConfigDir,
       data,
       initialAppConfigDir,
+      invalidateWorkBuddyEditionCaches,
       queryClient,
       saveMutation,
       settings,

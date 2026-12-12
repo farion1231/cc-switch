@@ -2,13 +2,17 @@ import type { TFunction } from "i18next";
 import type { Provider } from "@/types";
 import type { AppId } from "@/lib/api";
 import type { AppMode } from "@/types/proxy";
+import { resolveManagedAccountId } from "@/lib/authBinding";
 import {
   boundWorkBuddyAccountId,
   isWorkBuddyOfficial,
+  workbuddyAccountIdEdition,
+  workbuddyAppName,
   type WorkBuddyOfficialState,
 } from "@/components/providers/workbuddyOfficial";
 import {
   isOfficialAccount,
+  isManagedOfficialAccountCard,
   providerNeedsRouting,
   supportsFailover,
   supportsOfficialProxyTakeover,
@@ -93,12 +97,67 @@ export interface ProviderSection {
   items: { provider: Provider; presentation: CardPresentation }[];
 }
 
-/** 走路由时不能用的官方订阅（Codex 官方账号可以，靠客户端自己的登录）。 */
+/**
+ * Antigravity 只能直连的第三方卡：没填 Key，或用了自定义 CA 证书（代理连上游不带用户的
+ * CA）。返回原因的文案 key；同后端 `agy_direct::can_route`。
+ */
+function agyDirectOnlyReason(app: AppId, provider: Provider): string | null {
+  if (app !== "agy" || isOfficialAccount(app, provider)) return null;
+  const settings = provider.settingsConfig as {
+    env?: { GEMINI_API_KEY?: unknown };
+    gateway?: { caCertPath?: unknown };
+  };
+  const text = (value: unknown) =>
+    typeof value === "string" ? value.trim() : "";
+  if (!text(settings?.env?.GEMINI_API_KEY))
+    return "providerCard.reason.noRouteNoKey";
+  if (text(settings?.gateway?.caCertPath))
+    return "providerCard.reason.noRouteCaCert";
+  return null;
+}
+
+/** Antigravity 卡的上游协议（同后端 `row_wire_protocol`）：没写就是 genai。 */
+export function agyWireProtocol(provider: Provider): "genai" | "openai" {
+  const gateway = (provider.settingsConfig as { gateway?: unknown })?.gateway;
+  const protocol =
+    gateway && typeof gateway === "object"
+      ? (gateway as { wireProtocol?: unknown }).wireProtocol
+      : undefined;
+  return protocol === "openai" ? "openai" : "genai";
+}
+
+/**
+ * Antigravity 的故障转移队列只收和路由那家同协议的卡（同后端 `same_wire_protocol`）：
+ * agy 一个网关只讲一种协议，代理不转格式。不知道路由那家时不拦。
+ */
+function otherWireProtocol(
+  app: AppId,
+  route: Provider | undefined,
+  provider: Provider,
+): boolean {
+  return (
+    app === "agy" &&
+    route !== undefined &&
+    agyWireProtocol(route) !== agyWireProtocol(provider)
+  );
+}
+
+/**
+ * 走路由时不能用的卡：官方订阅（Codex 官方账号可以，靠客户端自己的登录），以及
+ * Antigravity 只能直连的卡。
+ */
 export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   return (
-    isOfficialAccount(app, provider) &&
-    !supportsOfficialProxyTakeover(app, provider)
+    (isOfficialAccount(app, provider) &&
+      !supportsOfficialProxyTakeover(app, provider)) ||
+    agyDirectOnlyReason(app, provider) !== null
   );
+}
+
+/** [`blockedFromRouting`] 的卡为什么不能路由。 */
+function noRouteReason(app: AppId, provider: Provider, t: TFunction): string {
+  const agy = agyDirectOnlyReason(app, provider);
+  return agy ? t(agy) : t("providerCard.reason.noRoute");
 }
 
 // ─── 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）──────────────
@@ -143,6 +202,11 @@ export interface SwitchModeInput {
   failoverOn: boolean;
   /** 队列里的 id，按优先级 */
   queue: string[];
+  /**
+   * 正在路由的那家（取自没被搜索过滤的全部供应商）。Antigravity 的队列按它的协议拦卡，
+   * 别的应用用不到
+   */
+  routeProvider?: Provider;
   /** 聚合名单（含默认那家）：id → 发布的模型数 */
   stackMembers: Map<string, number>;
   /** 需要路由的原因（悬停「需要路由」时的说明） */
@@ -179,7 +243,9 @@ export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   return buildSwitchSectionsByView(input).map((section) => ({
     ...section,
     items: section.items.map((item) => {
-      const reason = deleteBlockedReason(item.provider.id);
+      const reason = isManagedOfficialAccountCard(input.app, item.provider)
+        ? t("provider.form.officialManaged.deleteHint")
+        : deleteBlockedReason(item.provider.id);
       return reason
         ? {
             ...item,
@@ -204,6 +270,7 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     routeId,
     failoverOn,
     queue,
+    routeProvider,
     stackMembers,
     actions,
   } = input;
@@ -318,14 +385,17 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
   }
 
   if (view === "route") {
-    const noRoute = t("providerCard.reason.noRoute");
     if (active === "route" && !failoverOn) {
       return [
         {
           key: "all",
           items: providers.map((p) => {
             if (blockedFromRouting(app, p))
-              return blocked(p, t("providerCard.action.routeHere"), noRoute);
+              return blocked(
+                p,
+                t("providerCard.action.routeHere"),
+                noRouteReason(app, p, t),
+              );
             const chips = officialOnly(p);
             if (p.id === routeId) {
               return {
@@ -387,6 +457,17 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
                   label: `P${index + 1}`,
                   tone: "outline" as const,
                 },
+                // 入队之后路由换了协议：还在队列里，但请求不会转给它
+                ...(otherWireProtocol(app, routeProvider, p)
+                  ? [
+                      {
+                        key: "otherProtocol",
+                        label: t("providerCard.chip.otherProtocol"),
+                        tone: "warning" as const,
+                        title: t("providerCard.reason.otherProtocolSkipped"),
+                      },
+                    ]
+                  : []),
               ],
               showHealth: input.serviceRunning,
               buttons: [
@@ -411,13 +492,23 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         .filter((p) => !queue.includes(p.id))
         .map((p) => {
           if (blockedFromRouting(app, p))
-            return blocked(p, t("providerCard.action.addToQueue"), noRoute);
+            return blocked(
+              p,
+              t("providerCard.action.addToQueue"),
+              noRouteReason(app, p, t),
+            );
           // Codex 官方账号卡能路由，但后端不让它进队列（靠客户端自己的登录，不能和别家轮换）
           if (!supportsFailover(app, p))
             return blocked(
               p,
               t("providerCard.action.addToQueue"),
               t("providerCard.reason.noFailover"),
+            );
+          if (otherWireProtocol(app, routeProvider, p))
+            return blocked(
+              p,
+              t("providerCard.action.addToQueue"),
+              t("providerCard.reason.noFailoverProtocol"),
             );
           return {
             provider: p,
@@ -463,7 +554,10 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
             return {
               provider: p,
               presentation: {
-                chips: [{ ...chip.official(), title: noRoute }],
+                // Antigravity 只能直连的第三方卡没有「官方」徽标可挂原因，只置灰
+                chips: isOfficialAccount(app, p)
+                  ? [{ ...chip.official(), title: noRouteReason(app, p, t) }]
+                  : officialOnly(p),
                 dim: true,
                 buttons: [],
               } satisfies CardPresentation,
@@ -488,6 +582,10 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     return p && !blockedFromRouting(app, p) ? p.id : null;
   })();
   const defaultProvider = providers.find((p) => p.id === defaultId);
+  // 协议按默认那家比：搜索把它过滤掉时，正在聚合就用路由那家（同一个指针）
+  const protocolRef =
+    defaultProvider ??
+    (on && routeProvider?.id === routeId ? routeProvider : undefined);
   // 行上的主操作只有名单的添加 / 移除；「设为默认」在「更多」菜单里：进了聚合当场生效，
   // 在直连时只记下选择（切换时的确认框里还能改）。正在路由时不能点：默认和路由目标是同一个
   // 指针，改了就是当场换路由
@@ -555,7 +653,18 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     return {
       provider: p,
       presentation: {
-        chips: [modelsChip(p)],
+        // Antigravity：和默认那家协议不同的成员留在名单里，但不发布模型（同后端
+        // `stack::agy_unpublished_reason`），换回同协议的默认后恢复
+        chips: [
+          otherWireProtocol(app, protocolRef, p)
+            ? {
+                key: "otherProtocol",
+                label: t("providerCard.chip.otherProtocol"),
+                tone: "warning" as const,
+                title: t("providerCard.reason.stackProtocolUnpublished"),
+              }
+            : modelsChip(p),
+        ],
         menuItems: setDefaultItems(p),
         buttons: [
           {
@@ -572,10 +681,18 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     .filter((p) => p.id !== defaultId && !memberIds.includes(p.id))
     .map((p) => {
       if (blockedFromRouting(app, p)) {
+        const agy = agyDirectOnlyReason(app, p);
         return blocked(
           p,
           t("providerCard.action.add"),
-          t("providerCard.reason.noStack"),
+          t(agy ?? "providerCard.reason.noStack"),
+        );
+      }
+      if (otherWireProtocol(app, protocolRef, p)) {
+        return blocked(
+          p,
+          t("providerCard.action.add"),
+          t("providerCard.reason.noStackProtocol"),
         );
       }
       if (official(p)) {
@@ -623,7 +740,9 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         body: t(
           app === "claude-desktop"
             ? "providerCard.section.stackDefaultHelpDesktop"
-            : "providerCard.section.stackDefaultHelp",
+            : app === "agy"
+              ? "providerCard.section.stackDefaultHelpAgy"
+              : "providerCard.section.stackDefaultHelp",
         ),
       },
       emptyText: t("providerCard.section.stackNoDefault"),
@@ -639,49 +758,6 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
       key: "available",
       title: t("providerCard.section.available", { count: availItems.length }),
       items: availItems,
-    },
-  ];
-}
-
-// ─── 启动器式应用（Antigravity）──────────────────────────────────────────────
-
-export interface LaunchInput {
-  app: AppId;
-  t: TFunction;
-  providers: Provider[];
-  openTerminal: (provider: Provider) => void;
-}
-
-/**
- * Antigravity：第三方 Key 只能经环境变量交给 CC Switch 打开的那个 agy，管不到用户自己敲的
- * `agy`，所以没有「启用 / 使用中」，每张卡的主操作就是「打开终端」，哪张都能删。
- */
-export function buildLaunchSections(input: LaunchInput): ProviderSection[] {
-  const { app, t, providers, openTerminal } = input;
-  return [
-    {
-      key: "all",
-      items: providers.map((p) => ({
-        provider: p,
-        presentation: {
-          chips: isOfficialAccount(app, p)
-            ? [
-                {
-                  key: "official",
-                  label: t("providerCard.chip.official"),
-                  tone: "outline",
-                },
-              ]
-            : [],
-          buttons: [
-            {
-              key: "openTerminal",
-              label: t("provider.openTerminalWithProvider"),
-              onClick: () => openTerminal(p),
-            },
-          ],
-        },
-      })),
     },
   ];
 }
@@ -709,6 +785,12 @@ export interface AdditiveInput {
   kimiCurrentId?: string | null;
   /** WorkBuddy 官方登录卡：已收录账号、当前登录、是否在运行 */
   workbuddyOfficial?: WorkBuddyOfficialState;
+  /** CodeBuddy：官方登录卡绑定账号的状态（授权中心收录的账号 + CodeBuddy 现在登着的号） */
+  codebuddyAccounts?: CodebuddyAccountsState;
+  /** Qoder：settings.json 的 `model.name` 所属的卡（`auto` 时是当前登录账号的官方卡）。 */
+  qoderCurrentId?: string | null;
+  /** Qoder 官方账号卡：收录的账号、Qoder 现在登着的号 */
+  qoderAccounts?: QoderAccountsState;
   /** Copilot CLI：settings.json 的 `model`（`<卡片 id>/<模型>`）所属的自带模型卡。 */
   copilotDefaultId?: string | null;
   /** 「已添加」里列表外另画的卡（DSH 的 DeepSeek 账号卡），计入标题数字 */
@@ -719,9 +801,306 @@ export interface AdditiveInput {
     disableOmo: (provider: Provider) => void;
     setDefault: (provider: Provider, modelId?: string) => void;
     /** WorkBuddy 官方登录卡的「添加」：把 WorkBuddy 的登录切到卡片绑定的账号 */
+    /** CodeBuddy 官方登录卡的「添加」：把 CodeBuddy 的登录换成卡片绑定的账号 */
     switchAccount?: (provider: Provider) => void;
     /** Copilot CLI 官方卡的主按钮 */
     openTerminal?: (provider: Provider) => void;
+  };
+}
+
+export interface QoderAccountsState {
+  status: "loading" | "error" | "ready";
+  /** Qoder 现在登着的号 */
+  currentAccountId: string | null;
+  accountIds: string[];
+  /** Qoder 里登着、还没收录的号：切号会覆盖它，先收录 */
+  uncollectedLogin: string | null;
+  /** 正在添加（切号）的卡 */
+  switchingId?: string | null;
+}
+
+export interface CodebuddyAccountsState {
+  status: "loading" | "error" | "ready";
+  /** CodeBuddy 现在登着的号 */
+  currentAccountId: string | null;
+  accounts: { id: string; requiresReauth: boolean }[];
+  /** 正在添加（切号）的卡 */
+  switchingId?: string | null;
+}
+
+/**
+ * CodeBuddy 官方登录卡：和模型卡一样分在「已添加 / 可添加」，但不进 models.json。
+ * CodeBuddy 同时只能登录一个号，所以「已添加」最多一张：绑定的号就是 CodeBuddy 现在登着的号。
+ * 「添加」把 CodeBuddy 的登录换成卡片绑定的账号（原来那张自动回到「可添加」）；
+ * 已添加那张的「移除」不可用（不替 CodeBuddy 登出），说明添加另一张即可切换。
+ */
+function codebuddyOfficialItem(
+  t: TFunction,
+  p: Provider,
+  state: CodebuddyAccountsState | undefined,
+  switchAccount: ((provider: Provider) => void) | undefined,
+): { added: boolean; item: ProviderSection["items"][number] } {
+  const chips: CardChip[] = [
+    {
+      key: "official",
+      label: t("providerCard.chip.official"),
+      tone: "outline",
+    },
+  ];
+  const accountId = resolveManagedAccountId(p.meta, "codebuddy_oauth");
+  const account = state?.accounts.find((item) => item.id === accountId);
+  const inUse = Boolean(
+    account &&
+      state?.status === "ready" &&
+      state.currentAccountId === account.id,
+  );
+  if (inUse) {
+    return {
+      added: true,
+      item: {
+        provider: p,
+        presentation: {
+          chips,
+          buttons: [
+            {
+              key: "remove",
+              label: t("providerCard.action.remove"),
+              onClick: () => {},
+              disabledReason: t("codebuddy.official.removeHint", {
+                defaultValue:
+                  "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
+              }),
+            },
+          ],
+        },
+      },
+    };
+  }
+  let disabledReason: string | undefined;
+  if (!accountId) {
+    disabledReason = t("codebuddy.official.unboundManaged", {
+      defaultValue: "未绑定官方账号，请前往授权中心登录",
+    });
+  } else if (!state || state.status === "loading") {
+    disabledReason = t("codebuddy.official.statusLoading", {
+      defaultValue: "正在读取账号…",
+    });
+  } else if (state.status === "error") {
+    disabledReason = t("authCenter.codebuddy.statusLoadFailed", {
+      defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+    });
+  } else if (!account) {
+    disabledReason = t("codebuddy.official.accountRemoved", {
+      defaultValue: "该账号已从授权中心移除",
+    });
+    chips.push({
+      key: "accountDeleted",
+      label: t("codebuddy.official.accountDeletedChip", {
+        defaultValue: "账号已删除",
+      }),
+      tone: "warning",
+    });
+  } else if (account.requiresReauth) {
+    disabledReason = t("codebuddy.official.expired", {
+      defaultValue: "这个账号的登录已过期，请在授权中心重新登录后再添加",
+    });
+  } else if (state.switchingId) {
+    disabledReason = t("codebuddy.official.adding", {
+      defaultValue: "正在添加…",
+    });
+  }
+  return {
+    added: false,
+    item: {
+      provider: p,
+      presentation: {
+        chips,
+        buttons: [
+          {
+            key: "add",
+            label: t("providerCard.action.add"),
+            onClick: () => switchAccount?.(p),
+            disabledReason,
+          },
+        ],
+      },
+    },
+  };
+}
+
+/** Qoder 每家可选的模型（settings.json 里这家的 `models`），给「设为默认」的子菜单。 */
+function qoderModelOptions(p: Provider): { id: string; name?: string }[] {
+  const models = (p.settingsConfig as { models?: unknown })?.models;
+  if (!Array.isArray(models)) return [];
+  return models.flatMap((model) => {
+    const id = (model as { model?: unknown })?.model;
+    const name = (model as { displayName?: unknown })?.displayName;
+    return typeof id === "string" && id.trim()
+      ? [{ id, name: typeof name === "string" ? name : undefined }]
+      : [];
+  });
+}
+
+function setDefaultMenuItem(
+  t: TFunction,
+  p: Provider,
+  models: { id: string; name?: string }[],
+  setDefault: (provider: Provider, modelId?: string) => void,
+): CardMenuItem {
+  return {
+    key: "setDefault",
+    label: t("providerCard.action.setDefault"),
+    onSelect: () => setDefault(p, models[0]?.id),
+    submenu:
+      models.length > 1
+        ? {
+            title: t("openclaw.selectDefaultModel"),
+            options: models.map((model) => ({
+              key: model.id,
+              label: model.name?.trim() || model.id,
+              detail:
+                model.name?.trim() && model.name.trim() !== model.id
+                  ? model.id
+                  : undefined,
+              onSelect: () => setDefault(p, model.id),
+            })),
+          }
+        : undefined,
+  };
+}
+
+/**
+ * Qoder 的卡：模型卡和 Kimi 一样「添加」写进当前版本的 settings.json、「移除」拿掉条目留着卡；
+ * 官方账号卡和 CodeBuddy 一样每个收录的号一张，Qoder 登着的那个号在「已添加」，「添加」别的号就是切号。
+ * 「设为默认」改 `model.name`（官方卡是 `auto`），收在「更多」菜单里；默认那家不能移除、不能删。
+ */
+function qoderItem(
+  input: AdditiveInput,
+  p: Provider,
+): { added: boolean; item: ProviderSection["items"][number] } {
+  const { t, actions } = input;
+  const isDefault = p.id === input.qoderCurrentId;
+  const status = isDefault
+    ? { label: t("providerCard.status.default"), dot: "direct" as const }
+    : undefined;
+  const tone = isDefault ? ("direct" as const) : undefined;
+  if (p.category === "official") {
+    const chips: CardChip[] = [
+      {
+        key: "official",
+        label: t("providerCard.chip.official"),
+        tone: "outline",
+      },
+    ];
+    const state = input.qoderAccounts;
+    const accountId = resolveManagedAccountId(p.meta, "qoder_oauth");
+    const ready = state?.status === "ready";
+    const known = Boolean(accountId && state?.accountIds.includes(accountId));
+    const deleteDisabledReason = t("qoder.accountManagedByQoder");
+    if (ready && known && state.currentAccountId === accountId) {
+      return {
+        added: true,
+        item: {
+          provider: p,
+          presentation: {
+            tone,
+            status,
+            chips,
+            buttons: [
+              {
+                key: "remove",
+                label: t("providerCard.action.remove"),
+                onClick: () => {},
+                disabledReason: t("qoder.official.removeHint"),
+              },
+            ],
+            menuItems: isDefault
+              ? undefined
+              : [
+                  {
+                    key: "setDefault",
+                    label: t("providerCard.action.setDefault"),
+                    onSelect: () => actions.setDefault(p),
+                  },
+                ],
+            deleteDisabledReason,
+          },
+        },
+      };
+    }
+    const disabledReason =
+      !state || state.status === "loading"
+        ? t("qoder.official.statusLoading")
+        : state.status === "error"
+          ? t("qoder.statusFailed")
+          : !known
+            ? t("qoder.official.accountMissing")
+            : state.uncollectedLogin
+              ? t("qoder.official.collectFirst", {
+                  name: state.uncollectedLogin,
+                })
+              : state.switchingId
+                ? t("qoder.official.adding")
+                : undefined;
+    return {
+      added: false,
+      item: {
+        provider: p,
+        presentation: {
+          chips,
+          buttons: [
+            {
+              key: "add",
+              label: t("providerCard.action.add"),
+              onClick: () => actions.switchAccount?.(p),
+              disabledReason,
+            },
+          ],
+          deleteDisabledReason,
+        },
+      },
+    };
+  }
+  const live = input.isInConfig(p);
+  const buttons: CardButton[] = [];
+  const menuItems: CardMenuItem[] = [];
+  if (!live) {
+    buttons.push({
+      key: "add",
+      label: t("providerCard.action.add"),
+      onClick: () => actions.add(p),
+    });
+  } else {
+    if (!isDefault) {
+      const models = qoderModelOptions(p);
+      if (models.length > 0)
+        menuItems.push(setDefaultMenuItem(t, p, models, actions.setDefault));
+    }
+    buttons.push({
+      key: "remove",
+      label: t("providerCard.action.remove"),
+      disabledReason: isDefault
+        ? t("providerCard.reason.defaultCannotRemove")
+        : undefined,
+      onClick: () => actions.remove(p),
+    });
+  }
+  return {
+    added: live,
+    item: {
+      provider: p,
+      presentation: {
+        tone: live ? tone : undefined,
+        status: live ? status : undefined,
+        chips: [],
+        buttons,
+        menuItems: menuItems.length ? menuItems : undefined,
+        deleteDisabledReason:
+          live && isDefault
+            ? t("providerCard.reason.inUseCannotDelete")
+            : undefined,
+      },
+    },
   };
 }
 
@@ -738,9 +1117,18 @@ function workbuddyOfficialCard(
   const { t } = input;
   const state = input.workbuddyOfficial;
   const bound = boundWorkBuddyAccountId(p);
+  const boundEdition = bound ? workbuddyAccountIdEdition(bound) : null;
+  const otherEdition = Boolean(
+    boundEdition && state?.edition && boundEdition !== state.edition,
+  );
   const missing =
-    !bound || (state?.accountIds != null && !state.accountIds.has(bound));
-  const current = !missing && bound === state?.currentAccountId;
+    !otherEdition &&
+    (!bound || (state?.accountIds != null && !state.accountIds.has(bound)));
+  const current =
+    !otherEdition &&
+    !missing &&
+    Boolean(bound) &&
+    bound === state?.currentAccountId;
   const chips: CardChip[] = [
     {
       key: "official",
@@ -748,7 +1136,15 @@ function workbuddyOfficialCard(
       tone: "outline",
     },
   ];
-  if (missing) {
+  if (otherEdition && boundEdition) {
+    chips.push({
+      key: "otherEdition",
+      label: t("workbuddy.official.otherEditionChip", {
+        app: workbuddyAppName(boundEdition),
+      }),
+      tone: "warning",
+    });
+  } else if (missing) {
     chips.push({
       key: "accountMissing",
       label: bound
@@ -773,6 +1169,13 @@ function workbuddyOfficialCard(
       },
     };
   }
+  const quitFirstReason =
+    state?.edition === "global"
+      ? t("workbuddy.official.quitFirstEdition", {
+          defaultValue: "请先退出 {{app}} 再切换账号",
+          app: workbuddyAppName("global"),
+        })
+      : t("workbuddy.official.quitFirst");
   return {
     added: false,
     presentation: {
@@ -782,15 +1185,20 @@ function workbuddyOfficialCard(
           key: "add",
           label: t("providerCard.action.add"),
           onClick: () => input.actions.switchAccount?.(p),
-          disabledReason: missing
-            ? bound
-              ? t("workbuddy.official.accountDeleted")
-              : t("workbuddy.official.accountUnset")
-            : state?.running
-              ? t("workbuddy.official.quitFirst")
-              : state?.switching
-                ? t("workbuddy.official.switching")
-                : undefined,
+          disabledReason:
+            otherEdition && boundEdition
+              ? t("workbuddy.official.otherEditionHint", {
+                  app: workbuddyAppName(boundEdition),
+                })
+              : missing
+                ? bound
+                  ? t("workbuddy.official.accountRemoved")
+                  : t("workbuddy.official.unboundManaged")
+                : state?.running
+                  ? quitFirstReason
+                  : state?.switching
+                    ? t("workbuddy.official.switching")
+                    : undefined,
         },
       ],
     },
@@ -810,6 +1218,21 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
 
   for (const p of providers) {
     const chips: CardChip[] = [];
+    if (app === "codebuddy" && p.category === "official") {
+      const { added: isAdded, item } = codebuddyOfficialItem(
+        t,
+        p,
+        input.codebuddyAccounts,
+        actions.switchAccount,
+      );
+      (isAdded ? added : available).push(item);
+      continue;
+    }
+    if (app === "qoder") {
+      const { added: isAdded, item } = qoderItem(input, p);
+      (isAdded ? added : available).push(item);
+      continue;
+    }
     if (app === "workbuddy" && isWorkBuddyOfficial(p)) {
       const card = workbuddyOfficialCard(input, p);
       (card.added ? added : available).push({
@@ -1043,26 +1466,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
         // 「设为默认」放「更多」菜单，不占卡片上的主操作位；多个模型时展开子菜单选。
         // OpenCode 内置供应商可以不列模型（运行时才有），给不出选项就不显示
         if (app === "openclaw" || models.length > 0) {
-          menuItems.push({
-            key: "setDefault",
-            label: t("providerCard.action.setDefault"),
-            onSelect: () => actions.setDefault(p, models[0]?.id),
-            submenu:
-              models.length > 1
-                ? {
-                    title: t("openclaw.selectDefaultModel"),
-                    options: models.map((model) => ({
-                      key: model.id,
-                      label: model.name?.trim() || model.id,
-                      detail:
-                        model.name?.trim() && model.name.trim() !== model.id
-                          ? model.id
-                          : undefined,
-                      onSelect: () => actions.setDefault(p, model.id),
-                    })),
-                  }
-                : undefined,
-          });
+          menuItems.push(setDefaultMenuItem(t, p, models, actions.setDefault));
         }
       }
     }
@@ -1104,6 +1508,14 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
         menuItems: menuItems.length ? menuItems : undefined,
       },
     });
+  }
+
+  for (const item of [...official, ...added, ...available]) {
+    if (isManagedOfficialAccountCard(app, item.provider)) {
+      item.presentation.deleteDisabledReason = t(
+        "provider.form.officialManaged.deleteHint",
+      );
+    }
   }
 
   return [

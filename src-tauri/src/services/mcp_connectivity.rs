@@ -9,9 +9,9 @@ use std::{
     time::Duration,
 };
 
+use crate::sync_utils::MutexExt;
 use futures::{future::AbortHandle, future::Abortable, stream, StreamExt};
-use once_cell::sync::Lazy;
-use process_wrap::tokio::{KillOnDrop, TokioChildWrapper, TokioCommandWrap};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use rmcp::{
     model::{ClientInfo, Implementation},
     transport::{
@@ -27,6 +27,7 @@ use rmcp::{
     RoleClient, ServiceExt,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 use tokio::process::Command;
 
 use crate::app_config::McpServer;
@@ -37,18 +38,8 @@ const MAX_CONCURRENT_CHECKS: usize = 3;
 // Shared across batches: rows can be tested while another batch is still running.
 static CHECK_PERMITS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(MAX_CONCURRENT_CHECKS);
-static BATCHES: Lazy<std::sync::Mutex<HashMap<String, AbortHandle>>> = Lazy::new(Default::default);
-// GUI launches can inherit only launchd's minimal PATH. Resolve the user's shell
-// once, off the async executor, and share it across all page visits and probes.
-// Bound it so a hanging shell profile cannot keep every later probe waiting.
-#[cfg(not(target_os = "windows"))]
-const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(not(target_os = "windows"))]
-static LOGIN_SHELL_PATH: Lazy<Option<String>> = Lazy::new(|| {
-    crate::commands::login_shell_path(crate::commands::CommandDeadline::from_timeout(Some(
-        LOGIN_SHELL_PATH_TIMEOUT,
-    )))
-});
+static BATCHES: LazyLock<std::sync::Mutex<HashMap<String, AbortHandle>>> =
+    LazyLock::new(Default::default);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,7 +79,7 @@ pub fn start_checks(
 ) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let (abort, registration) = AbortHandle::new_pair();
-    BATCHES.lock().unwrap().insert(id.clone(), abort);
+    BATCHES.lock_recover().insert(id.clone(), abort);
     let batch_id = id.clone();
     tauri::async_runtime::spawn(async move {
         let checks = async move {
@@ -108,13 +99,13 @@ pub fn start_checks(
             }
         };
         let _ = Abortable::new(checks, registration).await;
-        BATCHES.lock().unwrap().remove(&batch_id);
+        BATCHES.lock_recover().remove(&batch_id);
     });
     id
 }
 
 pub fn cancel_checks(batch_id: &str) {
-    if let Some(abort) = BATCHES.lock().unwrap().remove(batch_id) {
+    if let Some(abort) = BATCHES.lock_recover().remove(batch_id) {
         abort.abort();
     }
 }
@@ -155,12 +146,35 @@ async fn connect(
             let mut command = Command::new(resolve_windows_command(program, &spec));
             #[cfg(not(target_os = "windows"))]
             if !spec.env.contains_key("PATH") {
-                let login_path = tokio::task::spawn_blocking(|| LOGIN_SHELL_PATH.clone())
-                    .await
-                    .ok()
-                    .flatten();
+                // GUI launches can inherit only launchd's minimal PATH. The
+                // login-shell PATH is resolved once per process, off the executor.
+                let login_path =
+                    tokio::task::spawn_blocking(crate::commands::cached_login_shell_path)
+                        .await
+                        .ok()
+                        .flatten();
                 let inherited = std::env::var("PATH").unwrap_or_default();
                 apply_login_shell_path(&mut command, login_path.as_deref(), &inherited);
+            }
+            // 设置里的全局代理也给检测拉起的服务（npx / uvx 首次运行要下载包）；配置里
+            // 自己写了代理的以配置为准，整组不加，免得大小写两套变量指向不同代理。
+            let configures_proxy = spec.env.keys().any(|key| {
+                ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            });
+            if !configures_proxy {
+                if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+                    let set_by_config = |key: &str| {
+                        std::env::var_os(key).is_some()
+                            || spec.env.keys().any(|name| name.eq_ignore_ascii_case(key))
+                    };
+                    command.envs(crate::services::claude_account::login::global_proxy_env(
+                        &url,
+                        false,
+                        set_by_config,
+                    ));
+                }
             }
             command
                 .args(&spec.args)
@@ -171,7 +185,7 @@ async fn connect(
             if let Some(cwd) = spec.cwd.as_deref().filter(|s| !s.is_empty()) {
                 command.current_dir(cwd);
             }
-            let mut command = TokioCommandWrap::from(command);
+            let mut command = CommandWrap::from(command);
             command.wrap(KillOnDrop);
             // Kill the entire process tree, including children of npx/uvx.
             #[cfg(unix)]
@@ -183,7 +197,7 @@ async fn connect(
                 command.wrap(flags).wrap(process_wrap::tokio::JobObject);
             }
             let mut process = ProbeProcess(Some(command.spawn()?));
-            let child = process.0.as_mut().unwrap().inner_mut();
+            let child = process.0.as_mut().unwrap();
             let stdout = child.stdout().take().ok_or("Missing MCP stdout")?;
             let stdin = child.stdin().take().ok_or("Missing MCP stdin")?;
             let result = handshake(AsyncRwTransport::new_client(stdout, stdin)).await;
@@ -199,12 +213,14 @@ async fn connect(
                     reqwest::header::HeaderValue::from_str(value)?,
                 );
             }
-            let client = reqwest::Client::builder()
-                .default_headers(headers)
-                .connect_timeout(CHECK_TIMEOUT)
-                .timeout(CHECK_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()?;
+            let client = crate::proxy::http_client::build_for_url(
+                reqwest::Client::builder()
+                    .default_headers(headers)
+                    .connect_timeout(CHECK_TIMEOUT)
+                    .timeout(CHECK_TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::none()),
+                url,
+            )?;
             if transport == "sse" {
                 let transport = SseClientTransport::start_with_client(
                     SameOriginSseClient {
@@ -251,14 +267,14 @@ fn apply_login_shell_path(command: &mut Command, login_path: Option<&str>, inher
 
 /// Always terminate the process group/job, even after a successful handshake.
 /// A launcher can exit cleanly while its server child is still running.
-struct ProbeProcess(Option<Box<dyn TokioChildWrapper>>);
+struct ProbeProcess(Option<Box<dyn ChildWrapper>>);
 
 impl Drop for ProbeProcess {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
             let _ = child.start_kill();
             tokio::spawn(async move {
-                let _ = Box::into_pin(child.wait()).await;
+                let _ = child.wait().await;
             });
         }
     }

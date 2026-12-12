@@ -197,13 +197,39 @@ fn native_enabled(document: &Value, id: &str, spec: &Value) -> bool {
     !disabled || listed("enabledServers")
 }
 
-pub(crate) fn import(state: &AppState) -> Result<usize, AppError> {
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
     let document = read_document()?;
-    let mut existing = state.db.get_all_mcp_servers()?;
+    Ok(document["mcpServers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, native)| {
+            super::validation::validate_server_spec(&unified_spec(native)).is_ok()
+        })
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+pub(crate) fn import(
+    state: &AppState,
+    selection: super::ImportSelection<'_>,
+) -> Result<usize, AppError> {
+    let document = read_document()?;
+    let (mut existing, unreadable) = state
+        .db
+        .get_mcp_server_rows()?
+        .into_readable_and_unreadable_ids();
     let mut count = 0;
     let mut skipped = Vec::new();
     let servers = document.get("mcpServers").and_then(Value::as_object);
     for (id, native) in servers.into_iter().flatten() {
+        if super::outside_selection(selection, id) {
+            continue;
+        }
+        if unreadable.contains(id) {
+            skipped.push(format!("'{id}': stored server is unreadable"));
+            continue;
+        }
         let mut spec = unified_spec(native);
         if super::validation::validate_server_spec(&spec).is_err() {
             skipped.push(format!("'{id}': invalid transport configuration"));
