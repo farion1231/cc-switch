@@ -19,7 +19,7 @@ pub(crate) fn validate_prompt_content(app: &AppType, content: &str) -> Result<()
 
 /// 返回指定应用所使用的提示词文件路径。
 pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
-    if matches!(app, AppType::ClaudeDesktop) {
+    if matches!(app, AppType::ClaudeDesktop | AppType::OmoNative) {
         return Err(AppError::localized(
             "app.prompts_unsupported",
             "当前应用暂不支持 Prompts",
@@ -55,7 +55,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::OmoNative => unreachable!("handled above"),
     };
 
     let filename = match app {
@@ -74,7 +74,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
         AppType::ZCode | AppType::Qoder => "AGENTS.md",
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::OmoNative => unreachable!("handled above"),
     };
 
     Ok(base_dir.join(filename))
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn prompt_dir_matches_prompt_file_parent_for_all_apps() {
+    fn prompt_dir_matches_prompt_file_parent_for_supported_apps() {
         let _home = crate::test_support::TestHome::new();
         let _env = crate::test_support::EnvVars::new()
             .remove("PI_CODING_AGENT_DIR")
@@ -197,7 +197,7 @@ mod tests {
             .remove("QODER_CONFIG_DIR")
             .remove("QODERCN_CONFIG_DIR");
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            if matches!(app, AppType::ClaudeDesktop | AppType::OmoNative) {
                 assert!(prompt_dir(&app).is_err());
                 continue;
             }

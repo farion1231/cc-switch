@@ -48,6 +48,7 @@ mod mcode_config;
 mod mcp;
 pub mod mode;
 mod model_capabilities;
+mod omo_native_config;
 mod omp_config;
 mod openclaw_config;
 mod opencode_config;
@@ -1084,6 +1085,13 @@ pub fn run() {
                 Ok(_) => log::debug!("○ No Oh My Pi provider changes from native config"),
                 Err(e) => log::warn!("✗ Failed to import Oh My Pi providers: {e}"),
             }
+            match crate::services::provider::import_omo_native_providers_from_live(&app_state) {
+                Ok(count) if count > 0 => {
+                    log::info!("✓ Synced {count} OmO Native provider(s) from native config");
+                }
+                Ok(_) => log::debug!("○ No OmO Native provider changes from native config"),
+                Err(e) => log::warn!("✗ Failed to import OmO Native providers: {e}"),
+            }
             match crate::services::provider::import_zcode_providers_from_live(&app_state) {
                 Ok(count) if count > 0 => {
                     log::info!("✓ Synced {count} ZCode provider(s) from live config");
@@ -1651,6 +1659,7 @@ pub fn run() {
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_omo_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
@@ -1745,6 +1754,7 @@ pub fn run() {
             commands::delete_pi_prompt_template,
             // Pi native provider and session views
             commands::get_pi_current_state,
+            commands::get_omo_native_current_state,
             commands::set_qoder_default_model,
             commands::get_qoder_auth_status,
             commands::start_qoder_login,
@@ -2044,6 +2054,8 @@ pub fn run() {
             commands::read_omo_slim_local_file,
             commands::get_current_omo_slim_provider_id,
             commands::disable_current_omo_slim,
+            commands::read_omo_native_agent_models,
+            commands::write_omo_native_agent_models,
             // Workspace files (OpenClaw)
             commands::read_workspace_file,
             commands::write_workspace_file,

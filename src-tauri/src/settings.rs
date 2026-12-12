@@ -79,6 +79,13 @@ pub struct VisibleApps {
     pub pi: bool,
     #[serde(default = "default_true")]
     pub omp: bool,
+    #[serde(
+        rename = "omo-native",
+        alias = "omoNative",
+        alias = "omo_native",
+        default = "default_true"
+    )]
+    pub omo_native: bool,
     #[serde(default = "default_true")]
     pub mcode: bool,
     #[serde(default = "default_true")]
@@ -116,6 +123,7 @@ impl Default for VisibleApps {
             dsh: true,
             agy: true,
             omp: true,
+            omo_native: true,
             copilot: true,
             workbuddy: true,
             codebuddy: true,
@@ -143,6 +151,7 @@ impl VisibleApps {
             AppType::Dsh => self.dsh,
             AppType::Agy => self.agy,
             AppType::Omp => self.omp,
+            AppType::OmoNative => self.omo_native,
             AppType::Copilot => self.copilot,
             AppType::WorkBuddy => self.workbuddy,
             AppType::Codebuddy => self.codebuddy,
@@ -716,6 +725,9 @@ pub struct AppSettings {
     pub kimi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
+    /// OmO Native agent directory (`OMO_CODING_AGENT_DIR` equivalent)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omo_native_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
@@ -902,6 +914,7 @@ impl Default for AppSettings {
             mcode_config_dir: None,
             kimi_config_dir: None,
             omp_config_dir: None,
+            omo_native_config_dir: None,
             dsh_config_dir: None,
             agy_config_dir: None,
             copilot_config_dir: None,
@@ -962,6 +975,7 @@ impl AppSettings {
             &mut self.mcode_config_dir,
             &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
+            &mut self.omo_native_config_dir,
             &mut self.dsh_config_dir,
             &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
@@ -1441,6 +1455,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Mcode => &settings.mcode_config_dir,
         AppType::Kimi => &settings.kimi_config_dir,
         AppType::Omp => &settings.omp_config_dir,
+        AppType::OmoNative => &settings.omo_native_config_dir,
         AppType::Dsh => &settings.dsh_config_dir,
         AppType::Agy => &settings.agy_config_dir,
         AppType::Copilot => &settings.copilot_config_dir,
@@ -1553,6 +1568,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp
+        | AppType::OmoNative
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => None,
@@ -1582,6 +1598,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp
+        | AppType::OmoNative
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => {}
@@ -1723,6 +1740,24 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 mod tests {
     use super::*;
     use crate::app_config::AppType;
+
+    #[test]
+    fn visible_apps_omo_native_uses_the_frontend_app_id_and_reads_legacy_aliases() {
+        let visible: VisibleApps =
+            serde_json::from_value(serde_json::json!({ "omo-native": false }))
+                .expect("canonical app id");
+        assert!(!visible.omo_native);
+        let saved = serde_json::to_value(&visible).expect("serialize visible apps");
+        assert_eq!(saved["omo-native"], false);
+        assert!(saved.get("omoNative").is_none());
+
+        let camel: VisibleApps = serde_json::from_value(serde_json::json!({ "omoNative": false }))
+            .expect("camelCase compatibility alias");
+        assert!(!camel.omo_native);
+        let snake: VisibleApps = serde_json::from_value(serde_json::json!({ "omo_native": false }))
+            .expect("snake_case compatibility alias");
+        assert!(!snake.omo_native);
+    }
 
     #[test]
     #[serial_test::serial]

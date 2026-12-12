@@ -227,6 +227,15 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     badgeClass:
       "bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 border-0 gap-1.5",
   },
+  "omo-native": {
+    label: "OmO Native",
+    // Use the app's own initials until its brand icon is confirmed.
+    icon: <ProviderIcon name="OmO Native" size={14} />,
+    activeClass:
+      "bg-violet-500/10 ring-1 ring-violet-500/20 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300",
+    badgeClass:
+      "bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 border-0 gap-1.5",
+  },
   copilot: {
     label: "Copilot CLI",
     icon: (

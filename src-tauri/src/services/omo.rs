@@ -27,6 +27,16 @@ type OptionalConfigFileVersions = Option<(Vec<u8>, Vec<u8>)>;
 
 const UNIFIED_CONFIG_FILENAMES: [&str; 2] = ["omo.jsonc", "omo.json"];
 const OPENCODE_SECTION_KEY: &str = "[opencode]";
+const NATIVE_SECTION_KEY: &str = "[native]";
+
+/// 独立版从 `[native]` 段读的按 agent / category 指定的模型。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OmoNativeAgentModels {
+    pub agents: Value,
+    pub categories: Value,
+    pub path: String,
+}
 
 #[derive(Debug, PartialEq)]
 enum OmoConfigLocation {
@@ -54,6 +64,11 @@ impl UnifiedConfigDocument {
         if document.root_key_count(OPENCODE_SECTION_KEY)? > 1 {
             return Err(AppError::Config(
                 "OMO config contains duplicate [opencode] sections".to_string(),
+            ));
+        }
+        if document.root_key_count(NATIVE_SECTION_KEY)? > 1 {
+            return Err(AppError::Config(
+                "OMO config contains duplicate [native] sections".to_string(),
             ));
         }
         Ok(Self {
@@ -86,6 +101,28 @@ impl UnifiedConfigDocument {
             .as_object_mut()
             .expect("validated object root")
             .remove(OPENCODE_SECTION_KEY);
+        self.document.apply(&desired)
+    }
+
+    fn native_section(&self) -> Option<Value> {
+        self.document.value().get(NATIVE_SECTION_KEY).cloned()
+    }
+
+    fn set_native_section(&mut self, value: &Value) -> Result<bool, AppError> {
+        if !value.is_object()
+            || self
+                .document
+                .value()
+                .get(NATIVE_SECTION_KEY)
+                .is_some_and(|v| !v.is_object())
+        {
+            return Err(AppError::Config(format!(
+                "OMO [native] section must be an object: {}",
+                self.path.display()
+            )));
+        }
+        let mut desired = self.document.value().clone();
+        desired[NATIVE_SECTION_KEY] = value.clone();
         self.document.apply(&desired)
     }
 
@@ -657,6 +694,88 @@ impl OmoService {
             file_path,
             last_modified,
         }
+    }
+}
+
+fn empty_object() -> Value {
+    Value::Object(Map::new())
+}
+
+fn set_or_remove_section_key(section: &mut Map<String, Value>, key: &str, value: &Value) {
+    if value.as_object().is_some_and(|entries| !entries.is_empty()) {
+        section.insert(key.to_string(), value.clone());
+    } else {
+        section.remove(key);
+    }
+}
+
+impl OmoService {
+    fn native_config_path() -> PathBuf {
+        let dir = get_home_dir().join(".omo");
+        UNIFIED_CONFIG_FILENAMES
+            .iter()
+            .map(|name| dir.join(name))
+            .find(|path| path.exists())
+            .unwrap_or_else(|| dir.join(UNIFIED_CONFIG_FILENAMES[0]))
+    }
+
+    fn native_section_at(path: &Path) -> Result<Value, AppError> {
+        if path.exists() {
+            Ok(UnifiedConfigDocument::load(path)?
+                .native_section()
+                .unwrap_or_else(empty_object))
+        } else {
+            Ok(empty_object())
+        }
+    }
+
+    pub fn read_native_agent_models() -> Result<OmoNativeAgentModels, AppError> {
+        let path = Self::native_config_path();
+        let section = Self::native_section_at(&path)?;
+        let pick = |key: &str| section.get(key).cloned().unwrap_or_else(empty_object);
+        Ok(OmoNativeAgentModels {
+            agents: pick("agents"),
+            categories: pick("categories"),
+            path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    pub fn write_native_agent_models(
+        agents: &Value,
+        categories: &Value,
+    ) -> Result<OmoNativeAgentModels, AppError> {
+        if !agents.is_object() || !categories.is_object() {
+            return Err(AppError::Config(
+                "OmO Native agents and categories must be objects".to_string(),
+            ));
+        }
+        let path = Self::native_config_path();
+        if !path.exists() && !path.parent().is_some_and(Path::exists) {
+            return Err(AppError::Config(
+                "OmO Native is not configured on this machine".to_string(),
+            ));
+        }
+        let mut section = Self::native_section_at(&path)?;
+        let object = section.as_object_mut().ok_or_else(|| {
+            AppError::Config(format!(
+                "OMO [native] section must be an object: {}",
+                path.display()
+            ))
+        })?;
+        set_or_remove_section_key(object, "agents", agents);
+        set_or_remove_section_key(object, "categories", categories);
+        if path.exists() {
+            let mut document = UnifiedConfigDocument::load(&path)?;
+            document.set_native_section(&section)?;
+            document.save()?;
+        } else {
+            let mut root = Map::new();
+            root.insert(NATIVE_SECTION_KEY.to_string(), section);
+            let source = serde_json::to_string_pretty(&Value::Object(root))
+                .map_err(|error| AppError::Config(error.to_string()))?;
+            atomic_write(&path, source.as_bytes())?;
+        }
+        Self::read_native_agent_models()
     }
 }
 
@@ -1336,5 +1455,66 @@ mod tests {
             old_path,
             "When only the old config file exists, it should still be found"
         );
+    }
+
+    #[test]
+    fn native_section_write_keeps_comments_and_other_sections() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omo.jsonc");
+        std::fs::write(
+            &path,
+            r#"// top comment
+{
+  "[opencode]": { "agents": { "sisyphus": { "model": "a/b" } } },
+  "[native]": {
+    // keep this explanation
+    "memory": { "enabled": false }
+  }
+}
+"#,
+        )
+        .unwrap();
+
+        let mut document = UnifiedConfigDocument::load(&path).unwrap();
+        let mut section = document.native_section().unwrap();
+        let object = section.as_object_mut().unwrap();
+        set_or_remove_section_key(
+            object,
+            "agents",
+            &serde_json::json!({ "explore": { "model": "c/d" } }),
+        );
+        set_or_remove_section_key(
+            object,
+            "categories",
+            &serde_json::json!({ "quick": { "model": "e/f" } }),
+        );
+        document.set_native_section(&section).unwrap();
+        document.save().unwrap();
+
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("// top comment"));
+        assert!(saved.contains("// keep this explanation"));
+
+        let parsed = JsoncDocument::parse(&saved).unwrap();
+        let root = parsed.value();
+        assert_eq!(root["[opencode]"]["agents"]["sisyphus"]["model"], "a/b");
+        assert_eq!(root["[native]"]["memory"]["enabled"], false);
+        assert_eq!(root["[native]"]["agents"]["explore"]["model"], "c/d");
+        assert_eq!(root["[native]"]["categories"]["quick"]["model"], "e/f");
+    }
+
+    #[test]
+    fn native_section_keys_are_removed_when_empty() {
+        let mut section = serde_json::json!({
+            "agents": { "explore": { "model": "c/d" } },
+            "categories": { "quick": { "model": "e/f" } },
+            "memory": { "enabled": false }
+        });
+        let object = section.as_object_mut().unwrap();
+        set_or_remove_section_key(object, "agents", &serde_json::json!({}));
+        set_or_remove_section_key(object, "categories", &serde_json::json!({}));
+        assert!(section.get("agents").is_none());
+        assert!(section.get("categories").is_none());
+        assert!(section.get("memory").is_some());
     }
 }

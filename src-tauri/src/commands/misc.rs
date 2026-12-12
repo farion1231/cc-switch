@@ -265,7 +265,7 @@ impl ToolSpec {
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -291,6 +291,11 @@ static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("kimi", "Kimi Code", "@moonshot-ai/kimi-code").official_update("upgrade --yes"),
     ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(" --engine-strict"),
     ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
+    // 独立版的 npm 包是 `omo-ai`（卸载/版本归属用），安装仍走官方 installer；
+    // 插件 `oh-my-opencode` 旧版也提供同名 `omo` 入口，不算独立版。
+    ToolSpec::npm("omo-native", "OmO Native CLI", "omo-ai")
+        .not_npm_installable()
+        .official_update("update"),
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
         .official_update("update"),
@@ -313,8 +318,95 @@ pub(super) fn tool_executable(tool: &str) -> &str {
     match tool {
         "qoder" => "qodercli",
         "qodercn" => "qoderclicn",
+        "omo-native" => "omo",
         _ => tool,
     }
+}
+
+pub(super) fn tool_is_self_contained(tool: &str) -> bool {
+    tool == "omo-native"
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OmoDesktopStatus {
+    supported: bool,
+    installed: bool,
+    version: Option<String>,
+    install_path: Option<String>,
+}
+
+pub(super) fn omo_desktop_status() -> OmoDesktopStatus {
+    #[cfg(target_os = "macos")]
+    {
+        let home = crate::config::get_home_dir();
+        let candidates = [
+            PathBuf::from("/Applications/OmO.app"),
+            home.join("Applications/OmO.app"),
+            PathBuf::from("/Applications/OmO (Nightly).app"),
+            home.join("Applications/OmO (Nightly).app"),
+        ];
+        let runtime = match std::env::consts::ARCH {
+            "aarch64" => "darwin-arm64",
+            "x86_64" => "darwin-x64",
+            _ => {
+                return OmoDesktopStatus {
+                    supported: false,
+                    installed: false,
+                    version: None,
+                    install_path: None,
+                }
+            }
+        };
+        for bundle in candidates {
+            if let Some(version) = inspect_omo_desktop_bundle(&bundle, runtime) {
+                return OmoDesktopStatus {
+                    supported: true,
+                    installed: true,
+                    version,
+                    install_path: Some(bundle.to_string_lossy().into_owned()),
+                };
+            }
+        }
+        OmoDesktopStatus {
+            supported: true,
+            installed: false,
+            version: None,
+            install_path: None,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        OmoDesktopStatus {
+            supported: false,
+            installed: false,
+            version: None,
+            install_path: None,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn inspect_omo_desktop_bundle(bundle: &Path, runtime: &str) -> Option<Option<String>> {
+    let plist = bundle.join("Contents/Info.plist");
+    let runtime = bundle
+        .join("Contents/Resources/omo-runtime")
+        .join(runtime)
+        .join("omo");
+    if !bundle.is_dir() || !plist.is_file() || !runtime.is_file() {
+        return None;
+    }
+    let version = std::process::Command::new("/usr/libexec/PlistBuddy")
+        .arg("-c")
+        .arg("Print :CFBundleShortVersionString")
+        .arg(plist)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|version| version.trim().to_string())
+        .filter(|version| !version.is_empty());
+    Some(version)
 }
 
 fn known_tool(id: &str) -> Option<&'static ToolSpec> {

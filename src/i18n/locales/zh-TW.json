@@ -504,6 +504,7 @@
     "removeProvider": "移除供應商",
     "removeProviderMessage": "確定要從設定中移除供應商「{{name}}」嗎？\n\n移除後該供應商將不再生效，但設定資料會保留在 CC Switch 中，您可以隨時重新新增。",
     "piDefaultProviderWarning": "Pi 的全域預設目前指向此供應商。繼續後，Pi 會嘗試其他可用模型；你可以在 Pi 中使用 /model 重新選擇，或使用 /login 登入其他供應商。",
+    "omoNativeDefaultProviderWarning": "OmO Native 的預設供應商目前指向此項。刪除後，請在 OmO Native 中重新選擇預設供應商。",
     "proxy": {
       "title": "啟用本地路由服務",
       "message": "本地路由是一項進階功能，啟用前請確保您已了解其運作原理。\n\n建議先查閱相關文件或諮詢您的供應商，以取得正確的設定方式。",
@@ -1134,6 +1135,7 @@
     "browsePlaceholderMcode": "例如：/home/<您的帳號>/.minimax",
     "browsePlaceholderKimi": "例如：/home/<您的帳號>/.kimi-code",
     "browsePlaceholderOmp": "例如：/home/<您的帳號>/.omp/agent",
+    "browsePlaceholderOmoNative": "例如：/home/<您的帳號>/.omo/agent",
     "browsePlaceholderDsh": "例如：/home/<您的帳號>/.dsh",
     "browsePlaceholderAgy": "例如：/home/<您的帳號>/.gemini",
     "browsePlaceholderCopilot": "例如：/home/<您的帳號>/.copilot",
@@ -1346,7 +1348,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -4312,6 +4315,9 @@
     "configJsonPreviewHint": "以下是將要同步至各應用程式的設定內容（僅覆寫顯示的欄位，保留其他自訂設定）"
   },
   "omo": {
+    "agentModels": "Agent 模型",
+    "copyFromPlugin": "從 OpenCode 外掛複製",
+    "copyFromPluginDone": "已複製 {{agents}} 個 agent、{{categories}} 個 category",
     "editProfile": "編輯 OMO 設定",
     "newProfile": "新增 OMO 設定",
     "profileName": "名稱",
@@ -4603,6 +4609,12 @@
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
+    "omoNativeHelp": "OmO Native 是獨立的 CLI。CC Switch 管理 ~/.omo/agent/models.json 中的供應商與 auth.json 中的 API 金鑰；預設供應商仍由 OmO Native 管理。",
+    "omoNativeConfigFound": "已找到設定檔",
+    "omoNativeConfigMissing": "找不到設定檔",
+    "desktopInstall": "安裝",
+    "desktopInstalled": "已安裝",
+    "desktopStatusRetry": "狀態無法取得 · 重試",
     "desktopUnsupported": "目前系統不支援",
     "desktopConnected": "已接入",
     "desktopNotConnected": "未接入",
@@ -5888,6 +5900,11 @@
       "collectFirst": "Qoder 目前登入的 {{name}} 尚未收錄，切換會覆蓋它的登入。請先在授權中心收錄。",
       "removeHint": "Qoder 同時只能登入一個帳號，新增另一張官方卡即可切換",
       "statusLoading": "正在讀取帳號…"
+    }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "CC Switch 讀取到 OmO Native 設定前，供應商變更會暫時停用。"
     }
   }
 }

@@ -17,6 +17,7 @@ import {
   card,
   createToolState,
   deferred,
+  failToolDetection,
   isReady,
   mountApps,
   registerScrollIntoViewStub,
@@ -922,9 +923,10 @@ describe("AppsPage concurrent CLI upgrades", () => {
     }
   });
 
-  it("offers a targeted detection retry instead of treating a missing version as proof of no installation", async () => {
+  it("offers a targeted detection retry when the version probe fails", async () => {
     const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
     missing.add("grok");
+    failToolDetection(mocks, "grok");
     await renderApps();
     expect(card("Grok Build").getByText("appsPage.notDetected")).toBeVisible();
     missing.delete("grok");
@@ -936,9 +938,21 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
+  it("reports a cleanly absent tool as not installed without a retry", async () => {
+    missing.add("grok");
+    await renderApps();
+    const row = card("Grok Build");
+    expect(row.getByText("common.notInstalled")).toBeVisible();
+    expect(row.queryByRole("button", { name: "common.retry" })).toBeNull();
+    expect(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+  });
+
   it("does not offer another installation when a failed version probe still has an installation path", async () => {
     missing.add("grok");
-    mocks.listToolInstallations.mockResolvedValueOnce([
+    failToolDetection(mocks, "grok");
+    mocks.listToolInstallations.mockResolvedValue([
       report("grok", {
         installs: [
           {
@@ -1024,11 +1038,15 @@ describe("AppsPage concurrent CLI upgrades", () => {
 
   it("rechecks a cached path on manual retry when the tool is still not detected", async () => {
     missing.add("grok");
-    mocks.listToolInstallations.mockResolvedValueOnce([
-      report("grok", { installs: [candidate(uninstallPlan("grok"))] }),
-    ]);
+    failToolDetection(mocks, "grok");
+    let installs = [candidate(uninstallPlan("grok"))];
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) =>
+        report(tool, tool === "grok" && installs.length ? { installs } : {}),
+      ),
+    );
     await renderApps();
-    mocks.listToolInstallations.mockResolvedValueOnce([report("grok")]);
+    installs = [];
     fireEvent.click(
       card("Grok Build").getByRole("button", { name: "common.retry" }),
     );
@@ -1042,7 +1060,6 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(
       card("Grok Build").queryByText(uninstallPlan("grok").path),
     ).toBeNull();
-    expect(mocks.listToolInstallations).toHaveBeenCalledTimes(2);
     expect(mocks.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
     expect(mocks.getToolVersions).toHaveBeenLastCalledWith(["grok"], {});
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();

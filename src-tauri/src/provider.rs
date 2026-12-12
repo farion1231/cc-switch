@@ -290,6 +290,12 @@ impl Provider {
                 crate::pi_config::provider_base_url(settings).unwrap_or_default(),
                 crate::pi_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
             ),
+            // OmO Native stores the corresponding `apiKey` in auth.json; the CC Switch catalog
+            // projection overlays it onto settings_config before usage queries are resolved.
+            AppType::OmoNative => (
+                crate::omo_native_config::provider_base_url(settings).unwrap_or_default(),
+                str_at(settings.get("apiKey")),
+            ),
             // WorkBuddy models.json: shared `url` / `apiKey`, or per-model overrides.
             AppType::WorkBuddy => {
                 let first_model = settings

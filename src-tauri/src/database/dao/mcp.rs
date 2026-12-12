@@ -82,7 +82,7 @@ fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
         AppType::Codebuddy => Some("enabled_codebuddy"),
         AppType::ZCode => Some("enabled_zcode"),
         AppType::Qoder => Some("enabled_qoder"),
-        AppType::ClaudeDesktop | AppType::OpenClaw => None,
+        AppType::ClaudeDesktop | AppType::OpenClaw | AppType::OmoNative => None,
     }
 }
 

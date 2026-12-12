@@ -504,6 +504,7 @@
     "removeProvider": "Remove Provider",
     "removeProviderMessage": "Are you sure you want to remove provider \"{{name}}\" from the configuration?\n\nAfter removal, this provider will no longer be active, but the configuration data will be retained in CC Switch. You can re-add it at any time.",
     "piDefaultProviderWarning": "Pi's global default currently points to this provider. If you continue, Pi will try another available model; use /model to choose one or /login to sign in to another provider.",
+    "omoNativeDefaultProviderWarning": "OmO Native's default provider currently points to this entry. After deleting it, choose a new default provider in OmO Native.",
     "proxy": {
       "title": "Enable Local Routing",
       "message": "Local routing is an advanced feature. Please make sure you understand how it works before enabling.\n\nWe recommend consulting the relevant documentation or your provider for proper configuration.",
@@ -1134,6 +1135,7 @@
     "browsePlaceholderMcode": "e.g., /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "e.g., /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
+    "browsePlaceholderOmoNative": "e.g., /home/<your-username>/.omo/agent",
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "e.g., /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "e.g., /home/<your-username>/.copilot",
@@ -1346,7 +1348,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -4312,6 +4315,9 @@
     "configJsonPreviewHint": "The following configurations will be synced to each app (only the displayed fields will be overwritten, other custom settings will be preserved)"
   },
   "omo": {
+    "agentModels": "Agent models",
+    "copyFromPlugin": "Copy from OpenCode plugin",
+    "copyFromPluginDone": "Copied {{agents}} agent(s) and {{categories}} category(ies)",
     "editProfile": "Edit OMO Config",
     "newProfile": "New OMO Config",
     "profileName": "Name",
@@ -4603,6 +4609,12 @@
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
+    "omoNativeHelp": "OmO Native is a standalone CLI. CC Switch manages providers in ~/.omo/agent/models.json and API keys in auth.json; OmO Native keeps control of the default provider.",
+    "omoNativeConfigFound": "Configuration found",
+    "omoNativeConfigMissing": "No configuration found",
+    "desktopInstall": "Install",
+    "desktopInstalled": "Installed",
+    "desktopStatusRetry": "Status unavailable · Retry",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",
     "desktopNotConnected": "Not connected",
@@ -5888,6 +5900,11 @@
       "collectFirst": "Qoder is signed in as {{name}}, which isn't saved yet. Switching would overwrite that sign-in, so save it in the Authorization Center first.",
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
+    }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "Provider changes are disabled until CC Switch can read OmO Native's configuration."
     }
   }
 }

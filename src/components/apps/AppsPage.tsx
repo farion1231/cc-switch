@@ -210,6 +210,7 @@ export function AppsPage() {
   const edition = qoderEdition(settings, i18n.language);
   const qoderTool = qoderToolId(edition);
   const tools = useToolManagement(qoderTool);
+  const omoNativeToolName: ToolName = "omo-native";
   const [savingEdition, setSavingEdition] = useState(false);
   const changeQoderEdition = async (next: QoderEdition) => {
     if (!settings || savingEdition || next === edition) return;
@@ -300,6 +301,16 @@ export function AppsPage() {
   const { data: zcodeStatus } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
+    staleTime: 30_000,
+  });
+  const {
+    data: omoDesktopStatus,
+    isPending: isOmoDesktopStatusPending,
+    isError: isOmoDesktopStatusError,
+    refetch: refetchOmoDesktopStatus,
+  } = useQuery({
+    queryKey: ["omo-desktop-status"],
+    queryFn: () => settingsApi.getOmoDesktopStatus(),
     staleTime: 30_000,
   });
   const {
@@ -513,6 +524,87 @@ export function AppsPage() {
       <div />
     </div>
   );
+  const omoDesktopSubRow = (
+    <div
+      data-omo-desktop-subrow
+      className={cn(
+        APP_ROW_GRID,
+        "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-4">
+        <AppGlyph
+          app="omo-native"
+          size={20}
+          badge="desktop"
+          badgeClassName="bg-surface"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
+            <span className="truncate">OmO Desktop</span>
+          </div>
+          {omoDesktopStatus?.installed && omoDesktopStatus.installPath && (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+              <span
+                className="min-w-0 truncate font-mono"
+                title={omoDesktopStatus.installPath}
+              >
+                {omoDesktopStatus.installPath}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="text-end">
+        <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+          {isOmoDesktopStatusPending ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
+          ) : isOmoDesktopStatusError ? (
+            <button
+              type="button"
+              onClick={() => void refetchOmoDesktopStatus()}
+              className="text-danger-text hover:underline"
+            >
+              {t("appsPage.desktopStatusRetry")}
+            </button>
+          ) : omoDesktopStatus?.supported === false ? (
+            t("appsPage.desktopUnsupported")
+          ) : omoDesktopStatus?.installed ? (
+            omoDesktopStatus.version ? (
+              <span className="font-mono text-body font-medium tabular-nums text-fg-1">
+                {omoDesktopStatus.version}
+              </span>
+            ) : (
+              t("appsPage.desktopInstalled")
+            )
+          ) : (
+            t("common.notInstalled")
+          )}
+        </span>
+      </div>
+      <div>
+        {!isOmoDesktopStatusPending &&
+          !isOmoDesktopStatusError &&
+          omoDesktopStatus?.supported !== false &&
+          !omoDesktopStatus?.installed && (
+            <Button
+              variant="neutral"
+              size="compact"
+              onClick={() =>
+                void settingsApi.openExternal(
+                  "https://get.omo.dev/desktop/stable/",
+                )
+              }
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t("appsPage.desktopInstall")}
+            </Button>
+          )}
+      </div>
+      <div />
+      <div />
+    </div>
+  );
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
   const notConnectedLabel = (section: RowSection["key"]) =>
@@ -596,10 +688,12 @@ export function AppsPage() {
         subRow={
           row.tool === qoderTool
             ? qoderEditionSubRow
-            : row.tool === "agy" &&
-                (section !== "installed" || agyDesktopStatus?.installed)
-              ? agyDesktopSubRow
-              : undefined
+            : row.tool === omoNativeToolName
+              ? omoDesktopSubRow
+              : row.tool === "agy" &&
+                  (section !== "installed" || agyDesktopStatus?.installed)
+                ? agyDesktopSubRow
+                : undefined
         }
       />
     );
@@ -648,6 +742,7 @@ export function AppsPage() {
               onClick={() => {
                 void tools.checkForUpdates();
                 void refetchAgyDesktopStatus();
+                void refetchOmoDesktopStatus();
               }}
             >
               <RefreshCw
@@ -981,6 +1076,7 @@ function ToolRow({
   // OpenCode Desktop 自带的命令行随 Desktop 更新，这里不给升级，只说明一句
   const desktopManaged = isDesktopManagedTool(tool, tools.installReports);
   const broken = Boolean(info?.installed_but_broken);
+  const detectionFailed = !isVersionLoading && (!info || Boolean(info.error));
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const canUninstall = isToolPresent(info, report);
@@ -1027,8 +1123,10 @@ function ToolRow({
       <AlertTriangle className="h-3.5 w-3.5" />
       {t("appsPage.notRunnable")}
     </span>
-  ) : (
+  ) : detectionFailed ? (
     <span className="text-caption text-fg-2">{t("appsPage.notDetected")}</span>
+  ) : (
+    <span className="text-caption text-fg-2">{t("common.notInstalled")}</span>
   );
 
   const actionButton = action ? (
@@ -1211,7 +1309,7 @@ function ToolRow({
       version={version}
       action={
         <>
-          {!info?.version && !isBusy && (
+          {detectionFailed && !info?.version && !isBusy && (
             // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
             <HoverTip content={t("common.retry")}>
               <Button

@@ -504,6 +504,7 @@
     "removeProvider": "プロバイダーを解除",
     "removeProviderMessage": "プロバイダー「{{name}}」を設定から解除してもよろしいですか？\n\n解除後、このプロバイダーは無効になりますが、設定データは CC Switch に保持されます。いつでも再追加できます。",
     "piDefaultProviderWarning": "Pi のグローバルデフォルトは現在このプロバイダーを参照しています。続行すると、Pi は別の利用可能なモデルを試します。/model で再選択するか、/login で別のプロバイダーにログインできます。",
+    "omoNativeDefaultProviderWarning": "OmO Native のデフォルトプロバイダーは現在この項目を参照しています。削除後、OmO Native で新しいデフォルトを選択してください。",
     "proxy": {
       "title": "ローカルルーティングの有効化",
       "message": "ローカルルーティングは上級機能です。有効にする前に、その仕組みを理解していることをご確認ください。\n\n適切な設定方法については、関連ドキュメントまたはプロバイダーにご相談ください。",
@@ -1134,6 +1135,7 @@
     "browsePlaceholderMcode": "例: /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "例: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "例: /home/<your-username>/.omp/agent",
+    "browsePlaceholderOmoNative": "例: /home/<your-username>/.omo/agent",
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "例: /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "例: /home/<your-username>/.copilot",
@@ -1346,7 +1348,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -4312,6 +4315,9 @@
     "configJsonPreviewHint": "以下は各アプリに同期される設定内容です（表示されているフィールドのみ上書きされ、他のカスタム設定は保持されます）"
   },
   "omo": {
+    "agentModels": "Agent モデル",
+    "copyFromPlugin": "OpenCode プラグインからコピー",
+    "copyFromPluginDone": "{{agents}} 個の agent、{{categories}} 個の category をコピーしました",
     "editProfile": "OMO 設定を編集",
     "newProfile": "新規 OMO 設定",
     "profileName": "名前",
@@ -4603,6 +4609,12 @@
     "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここからインストールや更新はできません（アプリ自身が更新します）。CC Switch は選択したエディションの設定ファイル（~/.workbuddy/models.json または ~/.workbuddy-ai/models.json）経由で連携します。",
     "agyDesktopHelp": "Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
+    "omoNativeHelp": "OmO Native は独立した CLI です。CC Switch は ~/.omo/agent/models.json のプロバイダーと auth.json の API キーを管理し、既定のプロバイダーは OmO Native が管理します。",
+    "omoNativeConfigFound": "設定ファイルを確認しました",
+    "omoNativeConfigMissing": "設定ファイルが見つかりません",
+    "desktopInstall": "インストール",
+    "desktopInstalled": "インストール済み",
+    "desktopStatusRetry": "状態を取得できません · 再試行",
     "desktopUnsupported": "このシステムには対応していません",
     "desktopConnected": "接続済み",
     "desktopNotConnected": "未接続",
@@ -5888,6 +5900,11 @@
       "collectFirst": "Qoder は未登録の {{name}} でログイン中です。切り替えるとこのログインが上書きされるため、先に認証センターで登録してください。",
       "removeHint": "Qoder は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
       "statusLoading": "アカウントを読み込み中…"
+    }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "CC Switch が OmO Native の設定を読み込むまで、プロバイダーの変更は無効です。"
     }
   }
 }

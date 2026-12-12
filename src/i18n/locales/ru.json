@@ -504,6 +504,7 @@
     "removeProvider": "Удалить провайдера",
     "removeProviderMessage": "Вы уверены, что хотите удалить провайдера «{{name}}» из конфигурации?\n\nПосле удаления он больше не будет активен, но данные конфигурации останутся в CC Switch. Его можно будет добавить снова в любой момент.",
     "piDefaultProviderWarning": "Глобальный провайдер по умолчанию в Pi указывает на этого провайдера. Если продолжить, Pi попробует другую доступную модель; используйте /model для выбора или /login для входа в другого провайдера.",
+    "omoNativeDefaultProviderWarning": "Провайдер OmO Native по умолчанию ссылается на эту запись. После удаления выберите нового провайдера по умолчанию в OmO Native.",
     "proxy": {
       "title": "Включить локальную маршрутизацию",
       "message": "Локальная маршрутизация — это расширенная функция. Перед включением убедитесь, что вы понимаете, как она работает.\n\nРекомендуем заранее ознакомиться с документацией или рекомендациями вашего провайдера.",
@@ -1134,6 +1135,7 @@
     "browsePlaceholderMcode": "например, /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "например, /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "например, /home/<your-username>/.omp/agent",
+    "browsePlaceholderOmoNative": "например, /home/<your-username>/.omo/agent",
     "browsePlaceholderDsh": "например, /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "например, /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "например, /home/<your-username>/.copilot",
@@ -1346,7 +1348,8 @@
     "workbuddy": "WorkBuddy",
     "copilot": "Copilot CLI",
     "agy": "Antigravity",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -4310,6 +4313,9 @@
     "configJsonPreviewHint": "Следующие конфигурации будут синхронизированы с каждым приложением (перезапишутся только показанные поля, остальные пользовательские настройки сохранятся)"
   },
   "omo": {
+    "agentModels": "Модели агентов",
+    "copyFromPlugin": "Скопировать из плагина OpenCode",
+    "copyFromPluginDone": "Скопировано agent: {{agents}}, category: {{categories}}",
     "editProfile": "Редактировать конфигурацию OMO",
     "newProfile": "Новая конфигурация OMO",
     "profileName": "Имя",
@@ -4601,6 +4607,12 @@
     "workbuddyHelp": "WorkBuddy — настольное приложение; его нельзя установить или обновить отсюда, оно обновляется само. CC Switch подключается через файл конфигурации выбранной редакции (~/.workbuddy/models.json или ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Настольное приложение Antigravity обновляется само; его нельзя установить или удалить отсюда. Оно разделяет настройки MCP, Skills и промптов в ~/.gemini/config с Antigravity CLI и использует общий пункт Antigravity на боковой панели; показать или скрыть его можно переключателем в строке Antigravity CLI выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
     "zcodeHelp": "ZCode — настольное приложение, его нельзя установить или обновить здесь; оно обновляется само. CC Switch подключается к нему через файл конфигурации (~/.zcode/v2/provider_config.json).",
+    "omoNativeHelp": "OmO Native — отдельная CLI. CC Switch управляет провайдерами в ~/.omo/agent/models.json и API-ключами в auth.json; выбор провайдера по умолчанию остается за OmO Native.",
+    "omoNativeConfigFound": "Конфигурация найдена",
+    "omoNativeConfigMissing": "Конфигурация не найдена",
+    "desktopInstall": "Установить",
+    "desktopInstalled": "Установлено",
+    "desktopStatusRetry": "Статус недоступен · Повторить",
     "desktopUnsupported": "Не поддерживается в этой системе",
     "desktopConnected": "Подключено",
     "desktopNotConnected": "Не подключено",
@@ -5886,6 +5898,11 @@
       "collectFirst": "В Qoder выполнен вход как {{name}}, и этот аккаунт ещё не сохранён. Переключение перезапишет вход, поэтому сначала сохраните его в центре авторизации.",
       "removeHint": "Qoder может быть авторизован только в одном аккаунте. Добавьте другую официальную карточку, чтобы переключиться",
       "statusLoading": "Загрузка аккаунтов…"
+    }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "Изменения провайдера отключены, пока CC Switch не сможет прочитать конфигурацию OmO Native."
     }
   }
 }

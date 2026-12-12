@@ -486,6 +486,12 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         if (dirChanged("ompConfigDir")) {
           await invalidatePiDirectoryCaches(queryClient, "omp");
         }
+        if (dirChanged("omoNativeConfigDir")) {
+          await invalidatePiDirectoryCaches(queryClient, "omo-native");
+          await queryClient.invalidateQueries({
+            queryKey: ["config-status", "omo-native"],
+          });
+        }
         if (dirChanged("dshConfigDir")) {
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["providers", "dsh"] }),

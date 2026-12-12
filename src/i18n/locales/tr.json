@@ -504,6 +504,7 @@
     "removeProvider": "Sağlayıcıyı Kaldır",
     "removeProviderMessage": "\"{{name}}\" sağlayıcısını yapılandırmadan kaldırmak istediğinizden emin misiniz?\n\nKaldırma işleminden sonra bu sağlayıcı artık etkin olmayacak ancak yapılandırma verileri CC Switch’te saklanacak. İstediğiniz zaman yeniden ekleyebilirsiniz.",
     "piDefaultProviderWarning": "Pi'nin genel varsayılanı şu anda bu sağlayıcıyı işaret ediyor. Devam ederseniz Pi mevcut başka bir modeli deneyecektir; Bir sağlayıcıyı seçmek için /model'i veya başka bir sağlayıcıda oturum açmak için /login'i kullanın.",
+    "omoNativeDefaultProviderWarning": "OmO Native varsayılan sağlayıcısı şu anda bu kaydı işaret ediyor. Sildikten sonra OmO Native içinde yeni bir varsayılan sağlayıcı seçin.",
     "proxy": {
       "title": "Yerel Yönlendirmeyi Etkinleştir",
       "message": "Yerel yönlendirme gelişmiş bir özelliktir. Lütfen etkinleştirmeden önce nasıl çalıştığını anladığınızdan emin olun.\n\nDoğru yapılandırma için ilgili belgelere veya sağlayıcınıza danışmanızı öneririz.",
@@ -1134,6 +1135,7 @@
     "browsePlaceholderMcode": "örn. /home/<kullanıcı-adınız>/.minimax",
     "browsePlaceholderKimi": "örn. /home/<kullanıcı-adınız>/.kimi-code",
     "browsePlaceholderOmp": "ör. /home/<your-username>/.omp/agent",
+    "browsePlaceholderOmoNative": "ör. /home/<your-username>/.omo/agent",
     "browsePlaceholderDsh": "örn. /home/<kullanıcı-adınız>/.dsh",
     "browsePlaceholderAgy": "örn. /home/<kullanıcı-adınız>/.gemini",
     "browsePlaceholderCopilot": "örn. /home/<kullanıcı-adınız>/.copilot",
@@ -1345,6 +1347,7 @@
     "mcode": "MiniMax Code",
     "agy": "Antigravity",
     "omp": "Oh My Pi",
+    "omo-native": "OmO Native",
     "copilot": "Copilot CLI",
     "workbuddy": "WorkBuddy"
   },
@@ -4225,6 +4228,9 @@
     "configJsonPreviewHint": "Aşağıdaki yapılandırmalar her uygulamaya eşitle edilecek (yalnızca görüntülenen alanların üzerine yazılacak, diğer özel ayarlar korunacaktır)"
   },
   "omo": {
+    "agentModels": "Ajan modelleri",
+    "copyFromPlugin": "OpenCode eklentisinden kopyala",
+    "copyFromPluginDone": "{{agents}} ajan ve {{categories}} kategori kopyalandı",
     "editProfile": "OMO Yapılandırmasını Düzenle",
     "newProfile": "Yeni OMO Yapılandırması",
     "profileName": "İsim",
@@ -4513,6 +4519,9 @@
     "columnVisible": "Göster",
     "visibleHelp": "Kapalıyken uygulama artık kenar çubuğunda, tepsi menüsünde, MCP / Skills uygulama sütunlarında veya İstemler ve Oturumlar'daki uygulama seçicilerde görünmez. Yalnızca gizlenir: sağlayıcıları, MCP sunucuları ve diğer ayarları yerinde kalır, kendi yapılandırma dosyalarına da dokunulmaz.",
     "desktopHelp": "Claude Desktop bir masaüstü uygulamasıdır ve buraya yüklenemez veya yükseltilemez; CC Switch, yapılandırma dosyası aracılığıyla ona bağlanır.",
+    "desktopInstall": "Yükle",
+    "desktopInstalled": "Yüklü",
+    "desktopStatusRetry": "Durum alınamadı · Yeniden dene",
     "desktopUnsupported": "Bu sistemde desteklenmiyor",
     "desktopConnected": "Bağlı",
     "desktopNotConnected": "Bağlı değil",
@@ -4541,7 +4550,10 @@
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
-    "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
+    "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
+    "omoNativeHelp": "OmO Native bağımsız bir CLI'dır. CC Switch, ~/.omo/agent/models.json içindeki sağlayıcıları ve auth.json içindeki API anahtarlarını yönetir; varsayılan sağlayıcıyı OmO Native belirler.",
+    "omoNativeConfigFound": "Yapılandırma bulundu",
+    "omoNativeConfigMissing": "Yapılandırma bulunamadı"
   },
   "appPage": {
     "moreActions": "{{name}} için diğer işlemler",
@@ -5888,6 +5900,11 @@
       "collectFirst": "Qoder henüz kaydedilmemiş {{name}} ile oturum açmış. Geçiş bu oturumun üzerine yazar; önce Yetkilendirme Merkezi'nde kaydedin.",
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
+    }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "CC Switch, OmO Native yapılandırmasını okuyana kadar sağlayıcı değişiklikleri devre dışı."
     }
   }
 }

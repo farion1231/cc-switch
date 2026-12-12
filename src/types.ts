@@ -550,6 +550,8 @@ export interface Settings {
   kimiConfigDir?: string;
   // 覆盖 Oh My Pi agent 配置目录（可选）
   ompConfigDir?: string;
+  // 覆盖 OmO Native agent 配置目录（可选）
+  omoNativeConfigDir?: string;
   // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
   dshConfigDir?: string;
   // 覆盖 Antigravity 配置根目录（可选）

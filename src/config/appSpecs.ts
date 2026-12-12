@@ -35,7 +35,7 @@ export interface AppCaps {
    * 客户端自己的登录）；WorkBuddy、CodeBuddy 官方登录卡一定绑了号。
    */
   managedAccount: boolean;
-  /** Pi 一族：Oh My Pi 是 Pi 的分支，供应商表单、启用状态和用量脚本命令与 Pi 共用 */
+  /** Pi-compatible apps：共用供应商表单、启用状态和用量脚本命令 */
   piFamily: boolean;
   /**
    * 切换只替换关键字段：供应商编辑器显示「切到这个供应商之后配置文件的样子」，由后端
@@ -238,6 +238,20 @@ export const APP_SPECS = {
     skills: true,
     mcp: true,
     prompts: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: true,
+    editorView: false,
+    officialSubscription: false,
+  },
+  "omo-native": {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: false,
+    mcp: false,
+    prompts: false,
     plugins: false,
     managedAccount: false,
     piFamily: true,

@@ -815,6 +815,9 @@ impl SkillService {
             AppType::Omp => {
                 return Ok(crate::omp_config::get_omp_agent_dir()?.join("skills"));
             }
+            AppType::OmoNative => {
+                return Ok(crate::omo_native_config::get_omo_native_agent_dir()?.join("skills"));
+            }
             AppType::Agy => {
                 return Ok(crate::agy_config::customizations_dir().join("skills"));
             }
@@ -846,6 +849,9 @@ impl SkillService {
             AppType::Hermes => crate::hermes_config::get_hermes_dir().join("skills"),
             AppType::Pi => crate::pi_config::get_pi_agent_dir()?.join("skills"),
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
+            AppType::OmoNative => {
+                crate::omo_native_config::get_omo_native_agent_dir()?.join("skills")
+            }
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
         })
@@ -905,7 +911,7 @@ impl SkillService {
 
     fn validate_skill_storage_destination(ssot_dir: &Path) -> Result<()> {
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            if matches!(app, AppType::ClaudeDesktop | AppType::OmoNative) {
                 continue;
             }
             let app_dir = Self::get_app_skills_dir(&app)?;
@@ -1646,7 +1652,7 @@ impl SkillService {
 
         // Pi follows its native exists=active rule; other apps keep their
         // established persisted desired-state flags.
-        if !matches!(app, AppType::Pi | AppType::Omp) {
+        if !matches!(app, AppType::Pi | AppType::Omp | AppType::OmoNative) {
             db.update_skill_apps(id, &skill.apps)?;
         }
 
