@@ -4,26 +4,29 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
+  barPercent,
   cardRows,
   FAILED_LINE_KEY,
   countdownStr,
   formatRelativeTime,
   lineHint,
   resetText,
+  type QuotaBreakdown,
   type QuotaLine,
   type QuotaTone,
 } from "./quotaRules";
 import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
+import { QuotaMeter } from "./QuotaMeter";
+import { QuotaPaceBadge } from "./QuotaPaceBadge";
+import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
 
-/**
- * 快用完只加深加粗、不用橙色：浅色模式的警告文字和可点击文字（主题橙）几乎同色，
- * 额度列本身又能点，橙色会被读成「这里可以点」。展开的额度条仍用琥珀色填充
- */
+/** 沿用 v3 的绿 / 橙 / 红：全灰时几档额度看不出差别（用户反馈） */
 export const TONE_TEXT: Record<QuotaTone, string> = {
-  normal: "text-fg-2",
+  normal: "text-green-600 dark:text-green-400",
   muted: "text-fg-3",
-  warning: "font-medium text-fg-1",
-  danger: "font-medium text-danger-text",
+  warning: "text-orange-500 dark:text-orange-400",
+  danger: "text-red-500 dark:text-red-400",
+  plain: "",
 };
 
 export const TONE_FILL: Record<QuotaTone, string> = {
@@ -31,7 +34,34 @@ export const TONE_FILL: Record<QuotaTone, string> = {
   muted: "bg-chart-1",
   warning: "bg-warning",
   danger: "bg-danger",
+  plain: "bg-chart-1",
 };
+
+/**
+ * 只给数值上色（「5 小时剩余 88%」里的「88%」），档名和「剩余」跟外层的灰字；
+ * 句子里没有单独的数值（用完、过期、没查到）时整句上色。className 不传时不上色
+ */
+export function TonedText({
+  text,
+  line,
+  className = TONE_TEXT[line.tone],
+}: {
+  text: string;
+  line: Pick<QuotaLine, "tone" | "emphasis">;
+  className?: string;
+}) {
+  if (!className) return <>{text}</>;
+  const at = line.emphasis ? text.lastIndexOf(line.emphasis) : -1;
+  if (at < 0) return <span className={className}>{text}</span>;
+  const end = at + line.emphasis!.length;
+  return (
+    <>
+      {text.slice(0, at)}
+      <span className={className}>{line.emphasis}</span>
+      {text.slice(end)}
+    </>
+  );
+}
 
 /** 每 30 秒刷新一次「x 分钟前」和重置倒计时 */
 export function useNow(active: boolean) {
@@ -71,7 +101,7 @@ export function ResetSlot({
   return (
     <span
       className={cn(
-        "inline-flex w-[52px] shrink-0 items-center gap-0.5 text-fg-3",
+        "inline-flex w-[var(--w-quota-reset,52px)] shrink-0 items-center gap-0.5 text-fg-3",
         className,
       )}
     >
@@ -81,7 +111,9 @@ export function ResetSlot({
           <span className="sr-only">
             {t("subscription.resetsIn", { time: countdown })}
           </span>
-          <span aria-hidden>{countdown}</span>
+          <span aria-hidden className="font-mono">
+            {countdown}
+          </span>
         </>
       )}
     </span>
@@ -119,7 +151,7 @@ function isRejectedResult(result: unknown): boolean {
  * 点击触发的重查：从点下去开始转，直到查完且满 MIN_REFRESH_SPIN_MS，再按结果换成 ✓ 或 ✗
  * 停一会儿。✗ 不能省：本来就没查到、再点又失败时，红字前后一模一样，没有它就像没点过。
  *
- * 成败两头看：额度列换成了「额度没查到」，或 refetch() 的结果是失败——后者管的是
+ * 成败两头看：额度列换成了「额度查询失败」，或 refetch() 的结果是失败——后者管的是
  * 「保留上次成功值」窗口里的瞬时失败（界面照旧显示旧值，只看额度行会误打 ✓）。
  * 要等 Promise 有结果且 loading 落下（新的额度行已渲染）两件事都到，才下结论。
  *
@@ -171,12 +203,15 @@ interface QuotaLinesProps {
   loading?: boolean;
   /** 返回 refetch() 的 Promise 时，点击后的 ✓ / ✗ 也认请求本身的成败 */
   onRefresh?: () => unknown;
+  /** 卡片上放不下的各档：整列做成一个下拉（Antigravity 四档，见 tierBreakdown） */
+  breakdown?: QuotaBreakdown;
 }
 
 /**
  * 卡片右侧的额度列（v7）：最多两行、右对齐、平时灰色；档数多时第一行写窗口最短的那档，
  * 其余并成一行、每段各自上色（cardRows）。点一下重查，悬停说明每档、更新时间和重置时间。
  * 能重查时，悬停 / 键盘聚焦在第一行左边露出 ↻，点了之后它转到查完，再按结果换成 ✓ / ✗ 停一秒。
+ * 给了 `breakdown`（卡片只写得下其中几档）时整列是一个下拉，点开逐档列出；重查改点 ↻。
  */
 export function QuotaLines({
   lines,
@@ -184,6 +219,7 @@ export function QuotaLines({
   queriedAt,
   loading = false,
   onRefresh,
+  breakdown,
 }: QuotaLinesProps) {
   const { t } = useTranslation();
   const now = useNow(Boolean(queriedAt) || lines.some((line) => line.resetsAt));
@@ -201,7 +237,14 @@ export function QuotaLines({
   if (rows.length === 0) return null;
 
   const title = [
-    ...lines.map((line) => lineHint(t, line, now)),
+    ...lines.map((line) =>
+      [
+        lineHint(t, line, now),
+        formatQuotaPaceHint(t, quotaLinePace(line, { now, queriedAt })),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ),
     queriedAt
       ? t("quota.updatedAt", { time: formatRelativeTime(queriedAt, now, t) })
       : null,
@@ -212,36 +255,52 @@ export function QuotaLines({
 
   // 有一档带重置时间，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
   const showReset = rows.some((row) => rowCountdown(row, now));
+  // 有单档行带有效时间进度徽标时，为列宽额外预留 --w-quota-pace，避免长档名或非中文截断百分比
+  const showPace = rows.some(
+    (row) =>
+      row.length === 1 &&
+      !row[0].breakdown &&
+      quotaLinePace(row[0], { now, queriedAt }) !== null,
+  );
   const resetSlot = (row: QuotaLine[]) =>
     showReset ? <ResetSlot countdown={rowCountdown(row, now)} /> : null;
 
-  const rowNodes = rows.map((row) => (
-    <span
-      key={row.map((line) => line.key).join("+")}
-      className="flex max-w-full items-center justify-end"
-    >
-      {row.length === 1 ? (
-        <span className={cn("min-w-0 truncate", TONE_TEXT[row[0].tone])}>
-          {row[0].text}
-        </span>
-      ) : (
-        <span className="min-w-0 truncate text-fg-2">
-          {row.map((line, index) => (
-            <span key={line.key}>
-              {index > 0 && " · "}
-              <span className={TONE_TEXT[line.tone]}>{line.short}</span>
+  const rowNodes = rows.map((row) => {
+    const singlePace =
+      row.length === 1 ? quotaLinePace(row[0], { now, queriedAt }) : null;
+    return (
+      <span
+        key={row.map((line) => line.key).join("+")}
+        className="flex max-w-full items-center justify-end"
+      >
+        {row.length === 1 ? (
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="min-w-0 truncate text-fg-2">
+              <TonedText text={row[0].text} line={row[0]} />
             </span>
-          ))}
-        </span>
-      )}
-      {resetSlot(row)}
-    </span>
-  ));
+            <QuotaPaceBadge pace={singlePace} />
+          </span>
+        ) : (
+          <span className="min-w-0 truncate text-fg-2">
+            {row.map((line, index) => (
+              <span key={line.key}>
+                {index > 0 && " · "}
+                <TonedText text={line.short ?? line.text} line={line} />
+              </span>
+            ))}
+          </span>
+        )}
+        {resetSlot(row)}
+      </span>
+    );
+  });
 
   const className = cn(
     "flex shrink-0 flex-col items-end text-caption leading-[18px] tabular-nums whitespace-nowrap",
-    // 文字仍是 136 宽，倒计时那格（52 + 间距）另加
-    showReset ? "w-[194px]" : "w-[136px]",
+    "w-[calc(var(--w-quota-text)+var(--pace-slot,0px)+var(--reset-slot,0px)+var(--chevron-slot,0px))]",
+    showPace && "[--pace-slot:var(--w-quota-pace)]",
+    showReset && "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    breakdown && "[--chevron-slot:14px]",
     loading && !spinning && "opacity-60",
   );
 
@@ -304,10 +363,28 @@ export function QuotaLines({
       />
     );
 
+  if (breakdown) {
+    return (
+      <DropdownQuotaColumn
+        rows={rows}
+        now={now}
+        queriedAt={queriedAt}
+        breakdown={breakdown}
+        className={className}
+        title={title}
+        icon={icon}
+        resetSlot={resetSlot}
+        refreshProps={refreshProps}
+      />
+    );
+  }
+
   if (split) {
     return (
       <SplitQuotaColumn
         rows={rows}
+        now={now}
+        queriedAt={queriedAt}
         className={className}
         title={title}
         icon={icon}
@@ -349,6 +426,94 @@ interface RefreshProps {
 }
 
 /**
+ * 整列一个下拉：点文字打开各档明细，⌄ 跟在第一行文字后面（其余行留同宽的空位，数字仍竖着对齐）。
+ * 下拉里不能再套按钮，↻ 单独做成下拉左边的小按钮（不占宽度），悬停整列时露出来。
+ */
+function DropdownQuotaColumn({
+  rows,
+  now,
+  queriedAt,
+  breakdown,
+  className,
+  title,
+  icon,
+  resetSlot,
+  refreshProps,
+}: {
+  rows: QuotaLine[][];
+  now: number;
+  queriedAt?: number | null;
+  breakdown: QuotaBreakdown;
+  className: string;
+  title: string;
+  icon: ReactNode;
+  resetSlot: (row: QuotaLine[]) => ReactNode;
+  refreshProps: RefreshProps;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className={cn(className, "flex-row items-start justify-end")}
+      onMouseEnter={refreshProps.onMouseEnter}
+      onMouseLeave={refreshProps.onMouseLeave}
+    >
+      <span className="relative flex min-w-0">
+        {/* 绝对定位贴在下拉左边、不占宽度：me-1 对齐下拉的 -mx-1 左缘（无悬停断层），pe-1 给 ↻ 留出 4px 视觉间距 */}
+        <button
+          type="button"
+          title={title}
+          aria-label={t("quota.clickToRefresh")}
+          className="group absolute end-full top-0 me-1 flex h-[18px] items-center rounded-control pe-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          {...refreshProps}
+          // 悬停交给整列：移出这个小按钮、还在列上时 ↻ 不能消失
+          onMouseEnter={undefined}
+          onMouseLeave={undefined}
+        >
+          {icon}
+        </button>
+        <QuotaBreakdownRow
+          breakdown={breakdown}
+          align="end"
+          className="flex min-w-0 flex-col items-end text-fg-2"
+        >
+          {rows.map((row, rowIndex) => {
+            const singlePace =
+              row.length === 1
+                ? quotaLinePace(row[0], { now, queriedAt })
+                : null;
+            return (
+              <span
+                key={row.map((line) => line.key).join("+")}
+                className="flex max-w-full items-center justify-end"
+              >
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className="min-w-0 truncate">
+                    {row.map((line, index) => (
+                      <span key={line.key}>
+                        {index > 0 && " · "}
+                        <TonedText
+                          text={(row.length > 1 && line.short) || line.text}
+                          line={line}
+                        />
+                      </span>
+                    ))}
+                  </span>
+                  <QuotaPaceBadge pace={singlePace} />
+                </span>
+                {resetSlot(row)}
+                <span className="ms-0.5 flex w-3 shrink-0">
+                  {rowIndex === 0 && <QuotaBreakdownChevron />}
+                </span>
+              </span>
+            );
+          })}
+        </QuotaBreakdownRow>
+      </span>
+    </div>
+  );
+}
+
+/**
  * 有一段能点开明细时（「每周 64% · 重置 3 次 ⌄」）：那一段单独做成下拉，其余照旧点了重查。
  * 按钮里不能再套按钮，所以整列拆成几块：第一块刷新是真按钮（键盘、读屏都认它），
  * 后面的刷新块只接鼠标点击，下拉段自己是按钮。
@@ -356,6 +521,8 @@ interface RefreshProps {
  */
 function SplitQuotaColumn({
   rows,
+  now,
+  queriedAt,
   className,
   title,
   icon,
@@ -364,6 +531,8 @@ function SplitQuotaColumn({
   refreshProps,
 }: {
   rows: QuotaLine[][];
+  now: number;
+  queriedAt?: number | null;
   className: string;
   title: string;
   icon: ReactNode;
@@ -398,9 +567,10 @@ function SplitQuotaColumn({
           const node = (
             <span key={line.key}>
               {segment > 0 && " · "}
-              <span className={TONE_TEXT[line.tone]}>
-                {merged ? line.short : line.text}
-              </span>
+              <TonedText
+                text={(merged && line.short) || line.text}
+                line={line}
+              />
             </span>
           );
           segment += 1;
@@ -424,12 +594,12 @@ function SplitQuotaColumn({
                       line={line}
                       breakdown={line.breakdown!}
                       align="end"
-                      className={cn(
-                        "flex items-center gap-0.5",
-                        TONE_TEXT[line.tone],
-                      )}
+                      className="flex items-center gap-0.5"
                     >
-                      {merged ? line.short : line.text}
+                      <TonedText
+                        text={(merged && line.short) || line.text}
+                        line={line}
+                      />
                       {chevronInSlot ? (
                         <span className="ms-1 flex">
                           <QuotaBreakdownChevron />
@@ -438,13 +608,19 @@ function SplitQuotaColumn({
                         <QuotaBreakdownChevron />
                       )}
                     </QuotaBreakdownRow>
-                    {/* 和上一行的「ms-1.5 + 52 宽倒计时格」等宽：gap-0.5 + ms-1 + ⌄ 12 + 40 */}
-                    {chevronInSlot && <span className="w-10" />}
+                    {/* 和上一行的「ms-1.5 + 倒计时格」等宽：gap-0.5 + ms-1 + ⌄ 12 + (--w-quota-reset - 12) */}
+                    {chevronInSlot && (
+                      <span className="w-[calc(var(--w-quota-reset,52px)-12px)]" />
+                    )}
                   </span>
                 );
               }
               const key = part.lines.map((line) => line.key).join("+");
               const text = part.lines.map(segmentText);
+              const singlePace =
+                !merged && part.lines.length === 1
+                  ? quotaLinePace(part.lines[0], { now, queriedAt })
+                  : null;
               if (!mainPlaced) {
                 mainPlaced = true;
                 return (
@@ -458,6 +634,7 @@ function SplitQuotaColumn({
                   >
                     {rowIndex === 0 && icon}
                     <span className="min-w-0 truncate">{text}</span>
+                    <QuotaPaceBadge pace={singlePace} />
                   </button>
                 );
               }
@@ -466,12 +643,13 @@ function SplitQuotaColumn({
                   key={key}
                   aria-hidden
                   title={title}
-                  className="min-w-0 cursor-pointer truncate"
+                  className="flex min-w-0 cursor-pointer items-center gap-1"
                   onClick={refreshProps.onClick}
                   onMouseEnter={refreshProps.onMouseEnter}
                   onMouseLeave={refreshProps.onMouseLeave}
                 >
-                  {text}
+                  <span className="min-w-0 truncate">{text}</span>
+                  <QuotaPaceBadge pace={singlePace} />
                 </span>
               );
             })}
@@ -496,7 +674,7 @@ interface QuotaBarsProps {
 
 const BAR_ROW_CLASS = "flex h-[18px] items-center gap-2 text-caption";
 
-/** 展开的额度条（授权中心、多套餐展开）：条越短剩得越少 */
+/** 展开的额度条（授权中心、多套餐展开）：条长跟着数值（剩余或已用，见 barPercent） */
 export function QuotaBars({
   rows,
   title,
@@ -547,9 +725,11 @@ export function QuotaBars({
       )}
       <div className="flex flex-col gap-1">
         {rows.map(({ label, line, note }) => {
-          const width = Number.isFinite(line.left)
-            ? Math.max(0, Math.min(100, line.left))
-            : 100;
+          const width = barPercent(line);
+          const pace = quotaLinePace(line, { now, queriedAt });
+          const paceHint = formatQuotaPaceHint(t, pace);
+          const rowTitle =
+            [line.detail, paceHint].filter(Boolean).join(" · ") || undefined;
           // 展开时地方够，重置时间直接写在数值后面（卡片上只在悬停说明里）
           const trailing = [resetText(t, line, now), note]
             .filter(Boolean)
@@ -565,30 +745,23 @@ export function QuotaBars({
                   {line.breakdown && <QuotaBreakdownChevron />}
                 </span>
               ) : (
-                <span
-                  role="meter"
-                  aria-label={`${label}: ${line.value ?? line.text}`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(width)}
-                  className="relative h-1 w-[120px] shrink-0 overflow-hidden rounded-full bg-chart-grid"
-                >
-                  <span
-                    className={cn(
-                      "absolute inset-y-0 start-0 rounded-full",
-                      TONE_FILL[line.tone],
-                    )}
-                    style={{ width: `${width}%` }}
-                  />
-                </span>
+                <QuotaMeter
+                  percent={width}
+                  fillClassName={TONE_FILL[line.tone]}
+                  className="w-[120px] shrink-0"
+                  pace={pace}
+                  display={line.display ?? "left"}
+                  tone={line.tone}
+                  ariaLabel={`${label}: ${line.value ?? line.text}`}
+                />
               )}
-              <span
-                className={cn(
-                  "shrink-0 text-end tabular-nums whitespace-nowrap",
-                  line.tone === "normal" ? "text-fg-1" : TONE_TEXT[line.tone],
-                )}
-              >
-                {line.value ?? line.text}
+              {/* 旁边已有额度条，正常时数值不上色 */}
+              <span className="shrink-0 text-end tabular-nums whitespace-nowrap text-fg-1">
+                <TonedText
+                  text={line.value ?? line.text}
+                  line={line}
+                  className={line.tone === "normal" ? "" : TONE_TEXT[line.tone]}
+                />
               </span>
               {trailing && (
                 <span className="min-w-0 truncate text-fg-3">{trailing}</span>
@@ -605,7 +778,7 @@ export function QuotaBars({
               {cells}
             </QuotaBreakdownRow>
           ) : (
-            <div key={line.key} className={BAR_ROW_CLASS} title={line.detail}>
+            <div key={line.key} className={BAR_ROW_CLASS} title={rowTitle}>
               {cells}
             </div>
           );

@@ -137,6 +137,9 @@ vi.mock("@/components/providers/AuthSettingsPanel", () => ({
 
 import { EditProviderDialog } from "@/components/providers/EditProviderDialog";
 
+const liveConflict = (key: string) =>
+  new Error(JSON.stringify({ code: "LIVE_EDIT_CONFLICT", keys: [key] }));
+
 describe("EditProviderDialog", () => {
   beforeEach(() => {
     mockFormReady = true;
@@ -152,6 +155,171 @@ describe("EditProviderDialog", () => {
     );
     apiMocks.getLiveProviderSettings.mockReset();
     apiMocks.getOpenClawLiveProvider.mockReset();
+  });
+
+  it.each(["claude", "codex", "gemini", "grokbuild"] as const)(
+    "ignores an old %s save conflict without replacing the current conflict",
+    async (appId) => {
+      let rejectPrevious!: (error: Error) => void;
+      const props = {
+        appId,
+        provider: { id: "previous", name: "Previous", settingsConfig: {} },
+        onOpenChange: vi.fn(),
+        onSubmit: vi
+          .fn()
+          .mockImplementationOnce(
+            () =>
+              new Promise<void>((_, reject) => {
+                rejectPrevious = reject;
+              }),
+          )
+          .mockRejectedValueOnce(liveConflict("current-setting"))
+          .mockResolvedValue(undefined),
+      };
+      const { rerender } = render(<EditProviderDialog open {...props} />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "common.save" }),
+      );
+      await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(1));
+      rerender(<EditProviderDialog open={false} {...props} />);
+      rerender(
+        <EditProviderDialog
+          open
+          {...props}
+          provider={{ ...props.provider, id: "current", name: "Current" }}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "common.save" }),
+      );
+      await screen.findByText("• current-setting");
+
+      await act(async () => rejectPrevious(liveConflict("previous-setting")));
+      expect(screen.queryByText("• previous-setting")).not.toBeInTheDocument();
+      expect(screen.getByText("• current-setting")).toBeInTheDocument();
+      expect(props.onOpenChange).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "用我的修改覆盖" }));
+      await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(3));
+      expect(props.onSubmit.mock.calls[2][0]).toMatchObject({
+        provider: { id: "current" },
+        editorSave: { onConflict: "keepMine" },
+      });
+      await waitFor(() =>
+        expect(props.onOpenChange).toHaveBeenCalledWith(false),
+      );
+    },
+  );
+
+  it("does not restore a previous conflict when reopening the same provider", async () => {
+    const props = {
+      appId: "claude" as const,
+      provider: { id: "example", name: "Example", settingsConfig: {} },
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn().mockRejectedValue(liveConflict("previous-setting")),
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "common.save" }));
+    await screen.findByText("• previous-setting");
+    rerender(<EditProviderDialog open={false} {...props} />);
+    rerender(<EditProviderDialog open {...props} />);
+    await screen.findByRole("button", { name: "common.save" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the current conflict usable when a previous conflict retry finishes", async () => {
+    let finishPreviousRetry!: () => void;
+    const props = {
+      appId: "claude" as const,
+      provider: { id: "previous", name: "Previous", settingsConfig: {} },
+      onOpenChange: vi.fn(),
+      onSubmit: vi
+        .fn()
+        .mockRejectedValueOnce(liveConflict("previous-setting"))
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finishPreviousRetry = resolve;
+            }),
+        )
+        .mockRejectedValueOnce(liveConflict("current-setting"))
+        .mockResolvedValue(undefined),
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "common.save" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "用我的修改覆盖",
+      }),
+    );
+    await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(2));
+    rerender(<EditProviderDialog open={false} {...props} />);
+    rerender(
+      <EditProviderDialog
+        open
+        {...props}
+        provider={{ ...props.provider, id: "current", name: "Current" }}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "common.save" }));
+    await screen.findByText("• current-setting");
+    const keepTheirs = screen.getByRole("button", {
+      name: "保留外部修改",
+    });
+    expect(keepTheirs).toBeEnabled();
+    await act(async () => finishPreviousRetry());
+    expect(screen.getByText("• current-setting")).toBeInTheDocument();
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    fireEvent.click(keepTheirs);
+    await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(4));
+    expect(props.onSubmit.mock.calls[3][0]).toMatchObject({
+      provider: { id: "current" },
+      editorSave: { onConflict: "keepTheirs" },
+    });
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("keeps the list visible until the initial editor projection is ready", async () => {
+    let resolveView!: (view: {
+      settings: Record<string, unknown>;
+      inactive: string[];
+    }) => void;
+    apiMocks.getEditorView.mockReturnValue(
+      new Promise((resolve) => {
+        resolveView = resolve;
+      }),
+    );
+    const provider: Provider = {
+      id: "delayed",
+      name: "Delayed",
+      settingsConfig: { auth: {}, config: "" },
+    };
+    const props = {
+      provider,
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+      appId: "codex" as const,
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    expect(screen.queryByText("common.loading")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "common.save" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-config")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveView({ settings: provider.settingsConfig, inactive: [] });
+    });
+    expect(screen.getByTestId("settings-config")).toBeInTheDocument();
+
+    rerender(<EditProviderDialog open={false} {...props} />);
+    rerender(<EditProviderDialog open {...props} />);
+    expect(screen.queryByTestId("settings-config")).not.toBeInTheDocument();
+    rerender(<EditProviderDialog open={false} {...props} />);
+    await act(async () => {
+      resolveView({ settings: provider.settingsConfig, inactive: [] });
+    });
+    expect(screen.queryByTestId("settings-config")).not.toBeInTheDocument();
   });
 
   it("Codex 显示后端算出的切换投影，并把它作为保存时三方比较的基准", async () => {
@@ -197,6 +365,7 @@ describe("EditProviderDialog", () => {
       provider.settingsConfig,
       "aggregator",
       provider.id,
+      undefined,
     );
     expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
 
@@ -207,6 +376,57 @@ describe("EditProviderDialog", () => {
     expect(payload.provider.settingsConfig).toEqual(view);
     expect(payload.editorSave).toEqual({ base: view, onConflict: "refuse" });
   });
+
+  it.each([undefined, "openai_responses"] as const)(
+    "passes stored Copilot metadata to the edit projection (%s)",
+    async (format) => {
+      const provider: Provider = {
+        id: "copilot-card",
+        name: "GitHub Copilot",
+        category: "third_party",
+        settingsConfig: {
+          auth: {},
+          config:
+            'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://api.githubcopilot.com"\nrequires_openai_auth = true\n',
+        },
+        meta: {
+          providerType: "github_copilot",
+          apiFormat: format ?? "openai_chat",
+          ...(format ? { codexCopilotApiFormat: format } : {}),
+          authBinding: {
+            source: "managed_account",
+            authProvider: "github_copilot",
+            accountId: "copilot-account",
+          },
+        },
+      };
+      const handleSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <EditProviderDialog
+          open
+          provider={provider}
+          onOpenChange={vi.fn()}
+          onSubmit={handleSubmit}
+          appId="codex"
+        />,
+      );
+      await waitFor(() =>
+        expect(apiMocks.getEditorView).toHaveBeenCalledWith(
+          "codex",
+          provider.settingsConfig,
+          provider.category,
+          provider.id,
+          provider.meta,
+        ),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+      await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+      const payload = handleSubmit.mock.calls[0][0];
+      expect(payload.originalId).toBe(provider.id);
+      expect(payload.provider.meta).toEqual(provider.meta);
+      expect(payload.editorSave.base).toEqual(provider.settingsConfig);
+    },
+  );
 
   it.each([
     [
@@ -234,7 +454,10 @@ describe("EditProviderDialog", () => {
         category: "custom",
         settingsConfig: settingsConfig as Record<string, unknown>,
       };
-      apiMocks.getEditorView.mockResolvedValue({ settings: view, inactive: [] });
+      apiMocks.getEditorView.mockResolvedValue({
+        settings: view,
+        inactive: [],
+      });
       const handleSubmit = vi.fn().mockResolvedValue(undefined);
 
       render(
@@ -257,6 +480,7 @@ describe("EditProviderDialog", () => {
         provider.settingsConfig,
         "custom",
         provider.id,
+        undefined,
       );
       expect(apiMocks.getCurrent).not.toHaveBeenCalled();
       expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
@@ -343,6 +567,7 @@ describe("EditProviderDialog", () => {
       provider.settingsConfig,
       "custom",
       provider.id,
+      undefined,
     );
   });
 
@@ -515,5 +740,68 @@ describe("EditProviderDialog", () => {
 
     act(() => staleCallback?.(true));
     expect(reopenedButton).toBeDisabled();
+  });
+
+  it("Oh My Pi 编辑表单报告未就绪时禁用保存按钮", async () => {
+    const provider: Provider = {
+      id: "omp-provider",
+      name: "Oh My Pi Provider",
+      settingsConfig: {
+        baseUrl: "https://api.example.com/v1",
+        api: "openai-completions",
+      },
+    };
+    mockFormReady = false;
+    render(
+      <EditProviderDialog
+        open
+        provider={provider}
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+        appId="omp"
+      />,
+    );
+
+    const saveButton = await screen.findByRole("button", {
+      name: "common.save",
+    });
+    await waitFor(() => expect(saveButton).toBeDisabled());
+
+    act(() => submitReadyCallbacks.at(-1)?.(true));
+    await waitFor(() => expect(saveButton).toBeEnabled());
+  });
+
+  it("does not reload editorView when isProxyTakeover changes mid-edit", async () => {
+    const provider: Provider = {
+      id: "claude-provider",
+      name: "Claude Provider",
+      settingsConfig: {
+        env: { ANTHROPIC_BASE_URL: "https://api.example.com" },
+      },
+    };
+    apiMocks.getEditorView.mockResolvedValue({
+      settings: { env: { ANTHROPIC_BASE_URL: "https://api.example.com" } },
+      inactive: [],
+    });
+
+    const props = {
+      provider,
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+      appId: "claude" as const,
+    };
+    const { rerender } = render(
+      <EditProviderDialog open {...props} isProxyTakeover={false} />,
+    );
+
+    await waitFor(() =>
+      expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1),
+    );
+    await screen.findByRole("button", { name: "common.save" });
+
+    rerender(<EditProviderDialog open {...props} isProxyTakeover={true} />);
+    await act(async () => {});
+
+    expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1);
   });
 });

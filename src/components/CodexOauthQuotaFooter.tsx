@@ -2,6 +2,7 @@ import React from "react";
 import type { ProviderMeta } from "@/types";
 import { useCodexOauthQuota } from "@/lib/query/subscription";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
+import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 
 interface CodexOauthQuotaFooterProps {
   meta?: ProviderMeta;
@@ -23,10 +24,12 @@ const CodexOauthQuotaFooter: React.FC<CodexOauthQuotaFooterProps> = ({
   isCurrent = false,
   autoQueryInterval = 5,
 }) => {
+  const display = useQuotaDisplay();
   const {
     data: quota,
     isFetching: loading,
     refetch,
+    manualIdle,
   } = useCodexOauthQuota(meta, {
     enabled: true,
     autoQuery: isCurrent && autoQueryInterval > 0,
@@ -38,8 +41,9 @@ const CodexOauthQuotaFooter: React.FC<CodexOauthQuotaFooterProps> = ({
       quota={quota}
       loading={loading}
       refetch={refetch}
-      appIdForExpiredHint="codex_oauth"
+      idle={manualIdle}
       inline={inline}
+      display={display}
     />
   );
 };

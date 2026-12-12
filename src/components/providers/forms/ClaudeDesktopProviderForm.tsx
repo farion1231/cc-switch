@@ -3,11 +3,23 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Download, Loader2, Plus, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Loader2,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Form,
   FormControl,
@@ -15,7 +27,7 @@ import {
   FormItem,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -27,9 +39,12 @@ import {
 import { BasicFormFields } from "./BasicFormFields";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
+import { CustomUserAgentField } from "./CustomUserAgentField";
+import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
+import { FullUrlToggle } from "./shared/FullUrlToggle";
 import { ModelDropdown } from "./shared/ModelDropdown";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { useApiKeyLink } from "./hooks/useApiKeyLink";
@@ -48,18 +63,36 @@ import {
   type ClaudeDesktopRoleId,
 } from "@/config/claudeDesktopProviderPresets";
 import {
+  fetchCodexOauthModels,
+  claudeModelFetchApiFormat,
   fetchModelsForConfig,
+  fetchXaiOauthModels,
+  modelFetchRequestHeaders,
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
+import {
+  copilotGetModels,
+  copilotGetModelsForAccount,
+} from "@/lib/api/copilot";
+import { copilotFetchedModels } from "@/lib/copilot-model-options";
 import {
   providersApi,
   type ClaudeDesktopDefaultRoute,
 } from "@/lib/api/providers";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  buildLocalProxyRequestOverrides,
+  formatRequestOverrideObject,
+} from "@/lib/requestOverrides";
 import type { ManagedAuthProvider } from "@/lib/api";
 import { useCopilotAuth, useCodexOauth, useXaiOauth } from "./hooks";
 import { isOAuthProviderType } from "@/config/constants";
+import {
+  ClaudeReasoningEffortField,
+  toClaudeReasoningEffortChoice,
+  type ClaudeReasoningEffortChoice,
+} from "./ClaudeReasoningEffortField";
 
 export type ClaudeDesktopProviderFormValues = ProviderFormData & {
   presetId?: string;
@@ -257,6 +290,13 @@ export function ClaudeDesktopProviderForm({
   const [apiFormat, setApiFormat] = useState<ClaudeApiFormat>(
     initialData?.meta?.apiFormat ?? "anthropic",
   );
+  const [reasoningEffort, setReasoningEffort] =
+    useState<ClaudeReasoningEffortChoice>(() =>
+      toClaudeReasoningEffortChoice(initialData?.meta?.claudeReasoningEffort),
+    );
+  const [isFullUrl, setIsFullUrl] = useState(
+    initialData?.meta?.isFullUrl ?? false,
+  );
   const [baseUrl, setBaseUrl] = useState(
     envString(initialData?.settingsConfig, "ANTHROPIC_BASE_URL"),
   );
@@ -268,6 +308,23 @@ export function ClaudeDesktopProviderForm({
     envString(initialData?.settingsConfig, "ANTHROPIC_API_KEY")
       ? "ANTHROPIC_API_KEY"
       : "ANTHROPIC_AUTH_TOKEN",
+  );
+  const [customUserAgent, setCustomUserAgent] = useState(
+    initialData?.meta?.customUserAgent ?? "",
+  );
+  const [headersOverride, setHeadersOverride] = useState(() =>
+    formatRequestOverrideObject(
+      initialData?.meta?.localProxyRequestOverrides?.headers,
+    ),
+  );
+  const [bodyOverride, setBodyOverride] = useState(() =>
+    formatRequestOverrideObject(
+      initialData?.meta?.localProxyRequestOverrides?.body,
+    ),
+  );
+  // 已经填过才默认展开
+  const [advancedExpanded, setAdvancedExpanded] = useState(
+    Boolean(customUserAgent || headersOverride || bodyOverride),
   );
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
     string | null
@@ -309,6 +366,7 @@ export function ClaudeDesktopProviderForm({
     initialMode === "proxy" &&
       Object.keys(initialData?.meta?.claudeDesktopModelRoutes ?? {}).length > 0,
   );
+
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const { data: defaultRoutes = [] } = useQuery({
@@ -352,10 +410,13 @@ export function ClaudeDesktopProviderForm({
 
   const presetEntries = useMemo<PresetEntry[]>(
     () =>
-      claudeDesktopProviderPresets.map((preset, index) => ({
-        id: `claude-desktop-${index}`,
-        preset,
-      })),
+      // 先编号再过滤 hidden：AddProviderDialog 按 id 里的原数组下标回查预设
+      claudeDesktopProviderPresets
+        .map((preset, index) => ({
+          id: `claude-desktop-${index}`,
+          preset,
+        }))
+        .filter((entry) => !entry.preset.hidden),
     [],
   );
 
@@ -376,6 +437,17 @@ export function ClaudeDesktopProviderForm({
   );
   const activeProviderType =
     activePreset?.providerType ?? initialData?.meta?.providerType;
+  // Codex/xAI OAuth ignore editable URLs and use fixed backend endpoints.
+  const usesAutomaticCopilotFormat =
+    activeProviderType === "github_copilot" ||
+    (activeProviderType !== "codex_oauth" &&
+      activeProviderType !== "xai_oauth" &&
+      baseUrl.includes("githubcopilot.com"));
+  // Copilot 卡的模型下拉统一把虚拟模型作为普通选项带上（上游目录不含它）；
+  // 某一档或全部档选它都按该请求的有效模型走 /auto，其余档照常走具体模型。
+  const dropdownModels: FetchedModel[] = usesAutomaticCopilotFormat
+    ? fetchedModels
+    : fetchedModels.filter((model) => !model.isCopilotAuto);
   const { isAuthenticated: isCopilotAuthenticated, accounts: copilotAccounts } =
     useCopilotAuth();
   const {
@@ -395,6 +467,8 @@ export function ClaudeDesktopProviderForm({
     isOAuthProviderType(activeProviderType);
   const effectiveMode: "direct" | "proxy" = usesManagedOAuth ? "proxy" : mode;
   const needsModelMapping = effectiveMode === "proxy";
+  // 直连卡也能当路由、进聚合，所以不看接入方式；Copilot 的转发会跳过 UA 和请求覆盖。
+  const supportsRequestOverrides = !isOfficial && !usesAutomaticCopilotFormat;
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
@@ -411,6 +485,7 @@ export function ClaudeDesktopProviderForm({
     selectedPresetId,
     presetEntries,
     formWebsiteUrl: form.watch("websiteUrl") || "",
+    formBaseUrl: baseUrl,
   });
 
   const applyDesktopPreset = (preset: ClaudeDesktopProviderPreset) => {
@@ -424,6 +499,9 @@ export function ClaudeDesktopProviderForm({
     setApiKey("");
     setApiKeyField(preset.apiKeyField ?? "ANTHROPIC_AUTH_TOKEN");
     setApiFormat(preset.apiFormat ?? "anthropic");
+    setReasoningEffort("auto");
+    // 预设不携带完整 URL 标记：切预设时复位，避免上一个供应商的开关状态残留。
+    setIsFullUrl(false);
 
     const presetMode =
       preset.requiresOAuth === true || isOAuthProviderType(preset.providerType)
@@ -464,6 +542,10 @@ export function ClaudeDesktopProviderForm({
 
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
+    // 预设不带这几项：换预设时清空，避免上一个供应商的请求头留给下一家。
+    setCustomUserAgent("");
+    setHeadersOverride("");
+    setBodyOverride("");
 
     if (value === "custom") {
       setActivePreset(null);
@@ -472,6 +554,8 @@ export function ClaudeDesktopProviderForm({
       setApiKey("");
       setApiKeyField("ANTHROPIC_AUTH_TOKEN");
       setApiFormat("anthropic");
+      setReasoningEffort("auto");
+      setIsFullUrl(false);
       didSeedDefaultProxyRoutes.current = false;
       setMode("direct");
       setDirectRoutes([]);
@@ -499,9 +583,38 @@ export function ClaudeDesktopProviderForm({
     );
   };
 
+  // 菜单显示名仍等于原来的实际请求模型（保存时自动回落出来的）就跟着模型走，
+  // 否则编辑已有映射卡只换模型，Desktop 菜单和 profile 里仍是旧模型名（#9203）。
+  // 从下拉选模型时，留空的显示名也一并填上。
+  const updateRouteModel = (
+    index: number,
+    model: string,
+    fillEmptyLabel = false,
+  ) => {
+    setRoutes((current) =>
+      current.map((row, i) => {
+        if (i !== index) return row;
+        const label = row.labelOverride.trim();
+        const labelFollowsModel = label
+          ? label === row.model.trim()
+          : fillEmptyLabel;
+        return {
+          ...row,
+          model,
+          labelOverride: labelFollowsModel ? model : row.labelOverride,
+        };
+      }),
+    );
+  };
+
   const handleModelMappingChange = (checked: boolean) => {
     if (usesManagedOAuth) return;
     setMode(checked ? "proxy" : "direct");
+    // 完整 URL 只在本地路由下生效；切回直连时清掉标记，避免保存时撞上后端
+    // validate_direct_provider 对 full URL 的拒绝（直连模式无法表达完整 URL）。
+    if (!checked) {
+      setIsFullUrl(false);
+    }
     if (checked) {
       // 切到 proxy：只恢复/初始化映射模式自己的固定四档，不复用直连模型列表。
       setProxyRoutes((current) => {
@@ -537,7 +650,108 @@ export function ClaudeDesktopProviderForm({
     setProxyRoutes(normalizeProxyRows(defaultProxyRouteRows));
   }, [defaultProxyRouteRows, effectiveMode, proxyRoutes.length]);
 
+  // 托管 OAuth 供应商没有地址和 Key，模型列表走各自账号的接口（与 Claude Code 表单一致）。
+  // 换账号或换供应商（含切回普通供应商）后旧列表作废，在途请求的结果也丢弃。
+  const managedModelsRequestRef = useRef(0);
+  useEffect(() => {
+    managedModelsRequestRef.current += 1;
+    setFetchedModels([]);
+    setIsFetchingModels(false);
+  }, [
+    usesManagedOAuth,
+    activeProviderType,
+    selectedGitHubAccountId,
+    selectedCodexAccountId,
+    selectedXaiAccountId,
+  ]);
+
+  const handleFetchManagedModels = async () => {
+    let request: Promise<FetchedModel[]>;
+    if (activeProviderType === "github_copilot") {
+      if (!isCopilotAuthenticated) {
+        toast.error(
+          t("copilot.loginRequired", {
+            defaultValue: "请先登录 GitHub Copilot",
+          }),
+        );
+        return;
+      }
+      request = (
+        selectedGitHubAccountId
+          ? copilotGetModelsForAccount(selectedGitHubAccountId)
+          : copilotGetModels()
+      ).then((options) =>
+        copilotFetchedModels(
+          options,
+          t("copilot.autoModelName", { defaultValue: "GitHub Copilot Auto" }),
+        ),
+      );
+    } else if (activeProviderType === "codex_oauth") {
+      if (!isCodexOauthAuthenticated) {
+        toast.error(
+          t("codexOauth.loginRequired", {
+            defaultValue: "请先登录 ChatGPT 账号",
+          }),
+        );
+        return;
+      }
+      request = fetchCodexOauthModels(selectedCodexAccountId);
+    } else if (activeProviderType === "xai_oauth") {
+      if (!isXaiOauthAuthenticated) {
+        toast.error(
+          t("xaiOauth.loginRequired", {
+            defaultValue: "请先登录 xAI 账号",
+          }),
+        );
+        return;
+      }
+      request = fetchXaiOauthModels(selectedXaiAccountId);
+    } else {
+      return;
+    }
+
+    const requestId = managedModelsRequestRef.current + 1;
+    managedModelsRequestRef.current = requestId;
+    setIsFetchingModels(true);
+    try {
+      const models = await request;
+      if (managedModelsRequestRef.current !== requestId) return;
+      setFetchedModels(models);
+      if (models.length === 0 && activeProviderType === "github_copilot") {
+        // Copilot Free 账号的模型都不允许在模型选择器中使用，会被后端过滤成空
+        toast.info(t("copilot.noPickerModelsClaude"));
+        return;
+      }
+      toast.success(
+        t("providerForm.fetchModelsSuccess", {
+          count: models.length,
+          defaultValue: `已获取 ${models.length} 个模型`,
+        }),
+      );
+    } catch (error) {
+      if (managedModelsRequestRef.current !== requestId) return;
+      console.warn("[ClaudeDesktop] Failed to fetch managed models:", error);
+      if (activeProviderType === "github_copilot") {
+        toast.error(
+          t("copilot.loadModelsFailed", {
+            defaultValue: "加载 Copilot 模型列表失败",
+          }),
+        );
+      } else {
+        showFetchModelsError(error, t);
+      }
+    } finally {
+      if (managedModelsRequestRef.current === requestId) {
+        setIsFetchingModels(false);
+      }
+    }
+  };
+
   const handleFetchModels = async () => {
+    if (usesManagedOAuth) {
+      await handleFetchManagedModels();
+      return;
+    }
     if (!baseUrl.trim() || !apiKey.trim()) {
       showFetchModelsError(null, t, {
         hasBaseUrl: Boolean(baseUrl.trim()),
@@ -548,7 +762,19 @@ export function ClaudeDesktopProviderForm({
 
     setIsFetchingModels(true);
     try {
-      const models = await fetchModelsForConfig(baseUrl.trim(), apiKey.trim());
+      const models = await fetchModelsForConfig(
+        baseUrl.trim(),
+        apiKey.trim(),
+        undefined,
+        undefined,
+        supportsRequestOverrides ? customUserAgent : undefined,
+        {
+          apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
+          requestHeaders: supportsRequestOverrides
+            ? modelFetchRequestHeaders(headersOverride)
+            : undefined,
+        },
+      );
       setFetchedModels(models);
       toast.success(
         t("providerForm.fetchModelsSuccess", {
@@ -585,6 +811,7 @@ export function ClaudeDesktopProviderForm({
       delete meta.claudeDesktopMode;
       delete meta.claudeDesktopModelRoutes;
       delete meta.apiFormat;
+      delete meta.claudeReasoningEffort;
       delete meta.endpointAutoSelect;
       delete meta.isFullUrl;
       await onSubmit({
@@ -693,7 +920,20 @@ export function ClaudeDesktopProviderForm({
       return;
     }
 
-    const routeEntries = routes
+    const overridesResult = supportsRequestOverrides
+      ? buildLocalProxyRequestOverrides(headersOverride, bodyOverride)
+      : {};
+    if (overridesResult.error) {
+      toast.error(
+        t("providerForm.localProxyRequestOverridesInvalid", {
+          error: overridesResult.error,
+          defaultValue: "本地代理请求覆盖格式错误：{{error}}",
+        }),
+      );
+      return;
+    }
+
+    let routeEntries = routes
       .map((route) => ({
         ...route,
         route: route.route.trim(),
@@ -706,6 +946,7 @@ export function ClaudeDesktopProviderForm({
       // 固定四档（Sonnet / Opus / Fable / Haiku），route_id 由 UI 生成、恒合法，
       // 因此只要求至少填一个实际请求模型；留空档继承第一个已填档（Sonnet 优先），
       // 对齐 Claude Code 的兜底，保证落库四档齐全、子 agent 不会找不到模型。
+      // 某档可单独填 copilot-fusion-auto 走 /auto，其余档照常填具体模型。
       const primary = routeEntries.find((route) => route.model);
       if (!primary) {
         toast.error(
@@ -772,6 +1013,12 @@ export function ClaudeDesktopProviderForm({
       return acc;
     }, {});
 
+    // Gemini format takes precedence in backend auth detection. Clear it only
+    // when saving Copilot, keeping the local selection if the URL changes back.
+    const savedApiFormat =
+      usesAutomaticCopilotFormat && apiFormat === "gemini_native"
+        ? "anthropic"
+        : apiFormat;
     const meta: ProviderMeta = {
       ...(initialData?.meta ?? {}),
       claudeDesktopMode: effectiveMode,
@@ -779,11 +1026,29 @@ export function ClaudeDesktopProviderForm({
         activeProviderType === "xai_oauth"
           ? "openai_responses"
           : effectiveMode === "proxy"
-            ? apiFormat
+            ? savedApiFormat
             : "anthropic",
+      // 仅在开启时写入；托管 OAuth 与直连模式下不留标记（与 ProviderForm 同款惯例）。
+      isFullUrl: isFullUrl || undefined,
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    if (supportsRequestOverrides) {
+      meta.customUserAgent = customUserAgent.trim() || undefined;
+      meta.localProxyRequestOverrides = overridesResult.overrides;
+    }
+    if (
+      effectiveMode === "proxy" &&
+      (meta.apiFormat === "openai_chat" ||
+        meta.apiFormat === "openai_responses") &&
+      !isOAuthProviderType(activeProviderType) &&
+      !usesAutomaticCopilotFormat &&
+      reasoningEffort !== "auto"
+    ) {
+      meta.claudeReasoningEffort = reasoningEffort;
+    } else {
+      delete meta.claudeReasoningEffort;
+    }
     meta.providerType = activeProviderType;
     meta.authBinding =
       activeProviderType === "github_copilot"
@@ -809,7 +1074,6 @@ export function ClaudeDesktopProviderForm({
       activeProviderType === "codex_oauth" ? codexFastMode : undefined;
 
     delete meta.endpointAutoSelect;
-    delete meta.isFullUrl;
 
     await onSubmit({
       ...values,
@@ -827,23 +1091,21 @@ export function ClaudeDesktopProviderForm({
 
   const renderActionButtons = (onAdd: () => void, addLabel: string) => (
     <div className="flex gap-1">
-      {!usesManagedOAuth && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleFetchModels}
-          disabled={isFetchingModels}
-          className="h-7 gap-1"
-        >
-          {isFetchingModels ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Download className="h-3.5 w-3.5" />
-          )}
-          {t("providerForm.fetchModels", { defaultValue: "获取模型" })}
-        </Button>
-      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={handleFetchModels}
+        disabled={isFetchingModels}
+        className="h-7 gap-1"
+      >
+        {isFetchingModels ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Download className="h-3.5 w-3.5" />
+        )}
+        {t("providerForm.fetchModels", { defaultValue: "获取模型" })}
+      </Button>
       <Button
         type="button"
         variant="outline"
@@ -951,6 +1213,16 @@ export function ClaudeDesktopProviderForm({
               showManageButton={false}
             />
 
+            {/* 完整 URL 跟着地址框：只对路由模式下的自定义供应商开放
+                （托管账号地址由后端固定；直连模式无法表达完整 URL）。 */}
+            {!usesManagedOAuth && needsModelMapping && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={setIsFullUrl}
+                geminiNative={apiFormat === "gemini_native"}
+              />
+            )}
+
             <div className="space-y-4 border-l border-border pl-3">
               <div className="flex items-stretch justify-between gap-4">
                 <div className="min-w-0 flex-1 space-y-1 pr-3">
@@ -960,15 +1232,10 @@ export function ClaudeDesktopProviderForm({
                     })}
                   </Label>
                   <p className="text-xs leading-relaxed text-fg-2">
-                    {needsModelMapping
-                      ? t("claudeDesktop.modelMappingOnHint", {
-                          defaultValue:
-                            "Claude Desktop 只接受 claude-sonnet-* / claude-opus-* / claude-haiku-* 三档角色 ID。选择模型映射后，CC Switch 会把这三档映射到供应商的实际模型，并在使用期间保持本地路由开启。",
-                        })
-                      : t("claudeDesktop.modelMappingOffHint", {
-                          defaultValue:
-                            "仅当供应商直接接受 Claude Desktop 可识别的三档角色 ID（claude-sonnet-* / claude-opus-* / claude-haiku-*）时才适用直连；其他模型名（含 claude-3-5-sonnet-… 等旧式 ID）请选择模型映射。",
-                        })}
+                    {t("claudeDesktop.modelModeHint", {
+                      defaultValue:
+                        "如果你的供应商提供原生 Claude 系列模型，可以使用直连；如果是 DeepSeek、Kimi 等第三方模型，请使用模型映射。",
+                    })}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2 border-l border-border pl-4">
@@ -1023,12 +1290,23 @@ export function ClaudeDesktopProviderForm({
                       </Label>
                       <Select
                         value={apiFormat}
+                        disabled={usesAutomaticCopilotFormat}
                         onValueChange={(value) =>
                           setApiFormat(value as ClaudeApiFormat)
                         }
                       >
                         <SelectTrigger className="w-full">
-                          <SelectValue />
+                          <SelectValue
+                            key={
+                              usesAutomaticCopilotFormat
+                                ? "automatic"
+                                : "manual"
+                            }
+                          >
+                            {usesAutomaticCopilotFormat
+                              ? t("copilot.automaticFormat")
+                              : undefined}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="anthropic">
@@ -1055,8 +1333,24 @@ export function ClaudeDesktopProviderForm({
                           </SelectItem>
                         </SelectContent>
                       </Select>
+                      {usesAutomaticCopilotFormat && (
+                        <p className="text-xs leading-relaxed text-fg-2">
+                          {t("copilot.automaticFormatHint")}
+                        </p>
+                      )}
                     </div>
                   )}
+
+                  {!isOAuthProviderType(activeProviderType) &&
+                    !usesAutomaticCopilotFormat &&
+                    (apiFormat === "openai_chat" ||
+                      apiFormat === "openai_responses") && (
+                      <ClaudeReasoningEffortField
+                        id="claudeDesktopReasoningEffort"
+                        value={reasoningEffort}
+                        onChange={setReasoningEffort}
+                      />
+                    )}
 
                   <div className="space-y-3">
                     <div className="space-y-1 border-t border-border pt-4">
@@ -1066,25 +1360,23 @@ export function ClaudeDesktopProviderForm({
                             defaultValue: "模型映射",
                           })}
                         </Label>
-                        {!usesManagedOAuth && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={handleFetchModels}
-                            disabled={isFetchingModels}
-                            className="h-7 gap-1"
-                          >
-                            {isFetchingModels ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Download className="h-3.5 w-3.5" />
-                            )}
-                            {t("providerForm.fetchModels", {
-                              defaultValue: "获取模型",
-                            })}
-                          </Button>
-                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleFetchModels}
+                          disabled={isFetchingModels}
+                          className="h-7 gap-1"
+                        >
+                          {isFetchingModels ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
+                          {t("providerForm.fetchModels", {
+                            defaultValue: "获取模型",
+                          })}
+                        </Button>
                       </div>
                       <p className="text-xs leading-relaxed text-fg-2">
                         {t("claudeDesktop.routeMapHint", {
@@ -1151,34 +1443,29 @@ export function ClaudeDesktopProviderForm({
                           <div className="flex h-9 items-center rounded-md border border-input bg-subtle px-3 text-sm font-medium text-fg-2">
                             {roleLabel}
                           </div>
-                          <Input
+                          <ImeSafeInput
                             value={route.labelOverride}
-                            onChange={(event) =>
+                            onValueChange={(next) =>
                               updateRoute(index, {
-                                labelOverride: event.target.value,
+                                labelOverride: next,
                               })
                             }
                             placeholder={labelPlaceholder}
                           />
                           <div className="flex gap-1">
-                            <Input
+                            <ImeSafeInput
                               value={route.model}
-                              onChange={(event) =>
-                                updateRoute(index, {
-                                  model: event.target.value,
-                                })
+                              onValueChange={(next) =>
+                                updateRouteModel(index, next)
                               }
                               placeholder={modelPlaceholder}
                               className="flex-1"
                             />
-                            {fetchedModels.length > 0 && (
+                            {dropdownModels.length > 0 && (
                               <ModelDropdown
-                                models={fetchedModels}
+                                models={dropdownModels}
                                 onSelect={(id) =>
-                                  updateRoute(index, {
-                                    model: id,
-                                    labelOverride: route.labelOverride || id,
-                                  })
+                                  updateRouteModel(index, id, true)
                                 }
                               />
                             )}
@@ -1231,7 +1518,7 @@ export function ClaudeDesktopProviderForm({
                   <p className="text-xs leading-relaxed text-fg-2">
                     {t("claudeDesktop.directModelListHint", {
                       defaultValue:
-                        "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。留空时 Claude Desktop 会自动读取 /v1/models；勾选 1M 会声明支持 1M 上下文。",
+                        "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空只提供默认的 Claude 模型名，要用供应商的模型请在这里填写。勾选 1M 会声明支持 1M 上下文。",
                     })}
                   </p>
 
@@ -1243,19 +1530,19 @@ export function ClaudeDesktopProviderForm({
                           className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_116px_36px]"
                         >
                           <div className="flex gap-1">
-                            <Input
+                            <ImeSafeInput
                               value={route.route}
-                              onChange={(event) =>
+                              onValueChange={(next) =>
                                 updateRoute(index, {
-                                  route: event.target.value,
+                                  route: next,
                                 })
                               }
                               placeholder="claude-sonnet-4-6"
                               className="flex-1"
                             />
-                            {fetchedModels.length > 0 && (
+                            {dropdownModels.length > 0 && (
                               <ModelDropdown
-                                models={fetchedModels}
+                                models={dropdownModels}
                                 onSelect={(id) =>
                                   updateRoute(index, { route: id })
                                 }
@@ -1297,6 +1584,56 @@ export function ClaudeDesktopProviderForm({
                 </div>
               )}
             </div>
+
+            {supportsRequestOverrides && (
+              <Collapsible
+                open={advancedExpanded}
+                onOpenChange={setAdvancedExpanded}
+                className="rounded-lg border border-border p-4"
+              >
+                <CollapsibleTrigger asChild>
+                  <Button
+                    type="button"
+                    variant={null}
+                    size="sm"
+                    className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+                  >
+                    {advancedExpanded ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                    {t("providerForm.advancedOptionsToggle")}
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-4 pt-2">
+                  <p className="text-xs leading-relaxed text-fg-2">
+                    {t("codexConfig.routeOnlySettingsHint", {
+                      defaultValue: "以下设置只在路由、聚合模式下生效。",
+                    })}
+                  </p>
+                  <CustomUserAgentField
+                    id="claude-desktop-custom-user-agent"
+                    value={customUserAgent}
+                    onChange={setCustomUserAgent}
+                    help={t("providerForm.customUserAgentHelp", {
+                      defaultValue: "替换转发到供应商的请求里的 User-Agent。",
+                    })}
+                  />
+                  <div className="border-t border-border pt-3">
+                    <LocalProxyRequestOverridesField
+                      headersJson={headersOverride}
+                      bodyJson={bodyOverride}
+                      onHeadersJsonChange={setHeadersOverride}
+                      onBodyJsonChange={setBodyOverride}
+                      help={t("providerForm.localProxyRequestOverridesHelp", {
+                        defaultValue: "作用于格式转换后发给上游的请求。",
+                      })}
+                    />
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
 
             <FormField
               control={form.control}

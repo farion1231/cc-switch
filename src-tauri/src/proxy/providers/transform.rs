@@ -3,6 +3,7 @@
 //! 实现 Anthropic ↔ OpenAI 格式转换，用于 OpenRouter 支持
 //! 参考: anthropic-proxy-rs
 
+use super::codex_chat_common::chat_thinking_part_text;
 use super::inline_think::split_leading_think_block;
 use crate::proxy::{
     error::ProxyError,
@@ -13,6 +14,7 @@ use crate::proxy::{
     },
 };
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
 const ANTHROPIC_BILLING_HEADER_PREFIX: &str = "x-anthropic-billing-header:";
 
@@ -54,6 +56,36 @@ pub(crate) fn strip_leading_anthropic_billing_header(text: &str) -> &str {
     }
 }
 
+/// Render an Anthropic plain-text `document` block (`source.type = "text"`)
+/// as prompt text for upstreams that have no text-document part.
+///
+/// Claude Code sends attached text files (`.log`, `.txt`, ...) this way, with
+/// the full body in `source.data` (#10327). The title (file name) is kept so
+/// the model can still tell which file it is reading. Other document sources
+/// (base64 PDF, URL) return `None` and keep their protocol-specific handling.
+pub(crate) fn anthropic_text_document_as_text(block: &Value) -> Option<String> {
+    let source = block.get("source")?;
+    if source.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let data = source.get("data").and_then(Value::as_str)?;
+    let title = block
+        .get("title")
+        .or_else(|| block.get("filename"))
+        .and_then(Value::as_str)
+        .filter(|title| !title.is_empty());
+    let open = match title {
+        Some(title) => format!("<document title=\"{title}\">\n"),
+        None => "<document>\n".to_string(),
+    };
+    let separator = if data.ends_with('\n') || data.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    Some(format!("{open}{data}{separator}</document>"))
+}
+
 /// Detect OpenAI o-series reasoning models (o1, o3, o4-mini, etc.)
 /// These models require `max_completion_tokens` instead of `max_tokens`.
 pub fn is_openai_o_series(model: &str) -> bool {
@@ -86,15 +118,26 @@ pub fn supports_reasoning_effort(model: &str) -> bool {
 }
 
 /// Detect models whose OpenAI reasoning effort supports a distinct `max` tier.
+///
+/// Matched by family instead of by name, so new releases need no list update:
+/// GPT 5.6 and later, bare or as a Sol / Terra / Luna / Astra variant (every such
+/// model on the OpenAI model pages and in the Codex catalog accepts `max`, e.g.
+/// gpt-5.6-sol, gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra). Other variants
+/// (`-pro`, `-codex`, `-mini`, dated snapshots, …) keep falling back to `xhigh`.
 fn supports_max_reasoning_effort(model: &str) -> bool {
     let normalized = model.to_ascii_lowercase();
-    matches!(
-        normalized.as_str(),
-        "gpt-5.6" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
-    ) || matches!(
-        normalized.as_str(),
-        "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna"
-    )
+    let Some(rest) = normalized.strip_prefix("gpt-") else {
+        return false;
+    };
+    let (version, variant) = rest.split_once('-').unwrap_or((rest, ""));
+    if !matches!(variant, "" | "sol" | "terra" | "luna" | "astra") {
+        return false;
+    }
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    match (major.parse::<u32>(), minor.parse::<u32>()) {
+        (Ok(major), Ok(minor)) => major > 5 || (major == 5 && minor >= 6),
+        _ => false,
+    }
 }
 
 /// Resolve the appropriate OpenAI `reasoning_effort` from an Anthropic request body.
@@ -157,6 +200,12 @@ fn resolve_requested_reasoning_effort(body: &Value, model: &str) -> Option<&'sta
     }
 
     // --- Priority 2: thinking.type + budget_tokens fallback ---
+    effort_from_thinking(body)
+}
+
+/// Effort implied by `thinking` alone (no `output_config.effort`): `adaptive` →
+/// `xhigh`, `enabled` → bucketed by `budget_tokens`, `disabled` / absent → `None`.
+pub(crate) fn effort_from_thinking(body: &Value) -> Option<&'static str> {
     let thinking = body.get("thinking")?;
     match thinking.get("type").and_then(|t| t.as_str()) {
         Some("adaptive") => Some("xhigh"),
@@ -209,15 +258,6 @@ pub fn make_default_adaptive_thinking_explicit(body: &mut Value, client_model: O
     if let Some(obj) = body.as_object_mut() {
         obj.insert("thinking".to_string(), json!({"type": "adaptive"}));
     }
-}
-
-/// Anthropic 请求 → OpenAI Chat Completions 请求
-///
-/// 转换工具库 API：当前无生产调用方（连通性检查不再发真实请求，曾是其唯一 crate 内
-/// 消费者），但保留其转换逻辑与下方测试套件，供代理转换路径复用 / 未来接线。
-#[allow(dead_code)]
-pub fn anthropic_to_openai(body: Value) -> Result<Value, ProxyError> {
-    anthropic_to_openai_with_reasoning_content(body, false)
 }
 
 /// Anthropic 请求 → OpenAI Chat Completions 请求
@@ -364,6 +404,61 @@ pub(crate) fn inject_openai_stream_include_usage(result: &mut Value) {
     }
 }
 
+/// Send mid-conversation system messages as `user` messages at their position.
+///
+/// For upstreams that hoist every `role: system` message into Gemini's leading
+/// `systemInstruction` (GitHub Copilot and OpenAI-compatible Gemini gateways,
+/// #9613 / #10090). Claude Code / Claude Desktop append new `role: system`
+/// messages each turn, so hoisting rewrites the start of the request and the
+/// upstream prefix cache misses the whole history. The leading run of system
+/// messages is kept as is; later ones become `user` messages in place, so the
+/// converted request is append-only across turns. A system message between an
+/// assistant `tool_calls` message and its `tool` results is moved right after
+/// the results, keeping them adjacent. Same approach as `anthropic_to_gemini`
+/// (#9450).
+pub(crate) fn demote_mid_conversation_system_messages(result: &mut Value) {
+    fn has_role(message: &Value, role: &str) -> bool {
+        message.get("role").and_then(Value::as_str) == Some(role)
+    }
+
+    let Some(messages) = result.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let leading = messages
+        .iter()
+        .take_while(|message| has_role(message, "system"))
+        .count();
+    if !messages[leading..]
+        .iter()
+        .any(|message| has_role(message, "system"))
+    {
+        return;
+    }
+
+    let tail = messages.split_off(leading);
+    let mut deferred = Vec::new();
+    for mut message in tail {
+        if has_role(&message, "system") {
+            let empty = match message.get("content") {
+                None | Some(Value::Null) => true,
+                Some(Value::String(text)) => text.is_empty(),
+                Some(Value::Array(parts)) => parts.is_empty(),
+                Some(_) => false,
+            };
+            if !empty {
+                message["role"] = json!("user");
+                deferred.push(message);
+            }
+            continue;
+        }
+        if !has_role(&message, "tool") {
+            messages.append(&mut deferred);
+        }
+        messages.push(message);
+    }
+    messages.append(&mut deferred);
+}
+
 /// Translate an Anthropic `tool_choice` into the OpenAI Chat Completions form.
 ///
 /// Anthropic forms:
@@ -446,6 +541,11 @@ fn convert_message_to_openai(
                         chat_media_part_from_tool_part(block, ToolMediaScope::ImagesOnly)
                     {
                         content_parts.push(image);
+                    }
+                }
+                "document" => {
+                    if let Some(text) = anthropic_text_document_as_text(block) {
+                        content_parts.push(json!({"type": "text", "text": text}));
                     }
                 }
                 "tool_use" => {
@@ -593,8 +693,50 @@ fn clean_schema_inner(mut schema: Value, is_root: bool) -> Value {
     schema
 }
 
+/// 部分 OpenAI 兼容网关（ClinePass，#5658）把非流式 Chat Completions 响应包成
+/// `{"data": {...}, "success": true}`。只认顶层没有 `choices` 数组、`data` 里有的形状，
+/// 标准响应不受影响。
+fn is_chat_completion_envelope(body: &Value) -> bool {
+    !body.get("choices").is_some_and(Value::is_array)
+        && body
+            .get("data")
+            .and_then(|data| data.get("choices"))
+            .is_some_and(Value::is_array)
+}
+
+/// 把包在 `data` 里的 Chat Completions 响应解开；顶层的非 null 字段优先于 `data`
+/// 里的同名字段。不是这种形状时原样返回。
+pub(crate) fn unwrap_chat_completion_envelope(body: Value) -> Value {
+    if !is_chat_completion_envelope(&body) {
+        return body;
+    }
+    let Value::Object(mut outer) = body else {
+        unreachable!("envelope check requires an object");
+    };
+    let Some(Value::Object(mut completion)) = outer.remove("data") else {
+        unreachable!("envelope check requires an object `data`");
+    };
+    for (key, value) in outer {
+        // 顶层 `choices` 此时只可能是非数组的占位值，不能盖掉 `data` 里的真值
+        if key != "choices" && !value.is_null() {
+            completion.insert(key, value);
+        }
+    }
+    Value::Object(completion)
+}
+
+/// 只读场景（用量解析）用的同款解包：仅包层响应才复制一份。
+pub(crate) fn chat_completion_body(body: &Value) -> Cow<'_, Value> {
+    if is_chat_completion_envelope(body) {
+        Cow::Owned(unwrap_chat_completion_envelope(body.clone()))
+    } else {
+        Cow::Borrowed(body)
+    }
+}
+
 /// OpenAI 响应 → Anthropic 响应
 pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
+    let body = unwrap_chat_completion_envelope(body);
     let choices = body
         .get("choices")
         .and_then(|c| c.as_array())
@@ -653,6 +795,12 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
                             if !text.is_empty() {
                                 push_text(&mut content, text);
                             }
+                        }
+                    }
+                    // Mistral 开思考后的分段 content（#9902）
+                    "thinking" => {
+                        if let Some(thinking) = chat_thinking_part_text(part) {
+                            content.push(json!({"type": "thinking", "thinking": thinking}));
                         }
                     }
                     "refusal" => {
@@ -755,14 +903,14 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     // input + cache_read + cache_creation == prompt_tokens（inclusive 上游）。
     // 与流式 build_anthropic_usage_json (#2774) 及 transform_gemini 的 saturating_sub 对称。
     // 最终 cache_read/cache_creation：直传字段优先于 OpenAI nested details。
-    let cached = usage
-        .get("cache_read_input_tokens")
-        .and_then(|v| v.as_u64())
-        .or_else(|| {
-            usage
-                .pointer("/prompt_tokens_details/cached_tokens")
-                .and_then(|v| v.as_u64())
-        })
+    // 每环要求「存在且非 0」：显式 0 按未上报处理继续向后找（#8041：部分中转把
+    // 靠前字段硬编码为桩 0，真值只在低顺位字段），DeepSeek 文档化命中字段末位兜底。
+    fn provided_nonzero(value: Option<&Value>) -> Option<u64> {
+        value.and_then(Value::as_u64).filter(|tokens| *tokens > 0)
+    }
+    let cached = provided_nonzero(usage.get("cache_read_input_tokens"))
+        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
+        .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
         .unwrap_or(0);
     let cache_creation = usage
         .get("cache_creation_input_tokens")
@@ -823,7 +971,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["model"], "claude-3-opus");
         assert_eq!(result["max_tokens"], 1024);
         assert_eq!(result["messages"][0]["role"], "user");
@@ -839,7 +987,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(
             result["messages"][0]["content"],
@@ -857,7 +1005,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(
             result["messages"][0]["content"],
@@ -878,7 +1026,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(result["messages"][0]["content"], "Stable prompt");
         assert_eq!(result["messages"][1]["role"], "user");
@@ -896,7 +1044,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(
             result["messages"][0]["content"],
@@ -914,7 +1062,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(
             result["messages"][0]["content"],
@@ -935,7 +1083,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["tools"][0]["type"], "function");
         assert_eq!(result["tools"][0]["function"]["name"], "get_weather");
         assert_eq!(
@@ -961,7 +1109,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let parameters = &result["tools"][0]["function"]["parameters"];
         assert_eq!(parameters["type"], json!("object"));
         assert_eq!(
@@ -979,7 +1127,7 @@ mod tests {
             "tools": [{"name": "do_work", "input_schema": {}}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let parameters = &result["tools"][0]["function"]["parameters"];
         assert_eq!(parameters, &json!({"type": "object", "properties": {}}));
     }
@@ -1021,7 +1169,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"].as_array().unwrap().len(), 2);
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(
@@ -1044,13 +1192,89 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(
             result["messages"][0]["content"],
             "You are Claude Code.\nBe concise."
         );
         assert!(result["messages"][0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn demote_mid_conversation_system_keeps_leading_run_and_tool_adjacency() {
+        let mut result = json!({
+            "messages": [
+                {"role": "system", "content": "head"},
+                {"role": "system", "content": "env"},
+                {"role": "user", "content": "q"},
+                {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}},
+                    {"id": "b", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+                ]},
+                {"role": "system", "content": "between"},
+                {"role": "tool", "tool_call_id": "a", "content": "1"},
+                {"role": "system", "content": ""},
+                {"role": "tool", "tool_call_id": "b", "content": "2"},
+                {"role": "user", "content": "next"},
+                {"role": "system", "content": [{"type": "text", "text": "tail"}]}
+            ]
+        });
+
+        demote_mid_conversation_system_messages(&mut result);
+
+        assert_eq!(
+            result["messages"],
+            json!([
+                {"role": "system", "content": "head"},
+                {"role": "system", "content": "env"},
+                {"role": "user", "content": "q"},
+                {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}},
+                    {"id": "b", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "a", "content": "1"},
+                {"role": "tool", "tool_call_id": "b", "content": "2"},
+                {"role": "user", "content": "between"},
+                {"role": "user", "content": "next"},
+                {"role": "user", "content": [{"type": "text", "text": "tail"}]}
+            ])
+        );
+    }
+
+    #[test]
+    fn demote_mid_conversation_system_is_append_only_across_turns() {
+        let turn = |extra: Vec<Value>| {
+            let mut messages = vec![
+                json!({"role": "system", "content": "head"}),
+                json!({"role": "user", "content": "q"}),
+                json!({"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+                ]}),
+                json!({"role": "system", "content": "budget 1"}),
+                json!({"role": "tool", "tool_call_id": "a", "content": "1"}),
+            ];
+            messages.extend(extra);
+            let mut result = json!({ "messages": messages });
+            demote_mid_conversation_system_messages(&mut result);
+            result["messages"].as_array().unwrap().clone()
+        };
+
+        let first = turn(vec![]);
+        let second = turn(vec![
+            json!({"role": "assistant", "content": "done"}),
+            json!({"role": "system", "content": "budget 2"}),
+        ]);
+        assert_eq!(&second[..first.len()], &first[..]);
+
+        // Requests without a later system message are left untouched.
+        let mut plain = json!({"messages": [
+            {"role": "system", "content": "head"},
+            {"role": "user", "content": "q"}
+        ]});
+        let before = plain.clone();
+        demote_mid_conversation_system_messages(&mut plain);
+        assert_eq!(plain, before);
     }
 
     #[test]
@@ -1069,7 +1293,7 @@ mod tests {
             ]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let messages = result["messages"].as_array().unwrap();
 
         // 顶层 system 在最前面
@@ -1099,7 +1323,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"][0]["role"], "system");
         assert_eq!(
             result["messages"][0]["content"],
@@ -1122,7 +1346,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let msg = &result["messages"][0];
         assert_eq!(msg["role"], "assistant");
         assert!(msg.get("tool_calls").is_some());
@@ -1236,7 +1460,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let msg = &result["messages"][0];
         assert_eq!(msg["role"], "assistant");
         assert!(msg.get("tool_calls").is_some());
@@ -1256,7 +1480,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["messages"].as_array().unwrap().len(), 0);
     }
 
@@ -1273,7 +1497,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let msg = &result["messages"][0];
         assert_eq!(msg["role"], "tool");
         assert_eq!(msg["tool_call_id"], "call_123");
@@ -1302,7 +1526,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let messages = result["messages"].as_array().unwrap();
 
         assert_eq!(messages.len(), 2);
@@ -1340,7 +1564,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let messages = result["messages"].as_array().unwrap();
 
         assert_eq!(messages.len(), 2);
@@ -1397,7 +1621,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let messages = result["messages"].as_array().unwrap();
 
         assert_eq!(messages.len(), 3);
@@ -1405,6 +1629,31 @@ mod tests {
         assert_eq!(messages[1]["role"], "tool");
         assert_eq!(messages[2]["role"], "user");
         assert_eq!(messages[2]["content"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn test_anthropic_to_openai_keeps_text_document_body() {
+        // Claude Code sends attached text files as text documents (#10327).
+        let input = json!({
+            "model": "claude-3-opus",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "document", "title": "app.log", "source": {
+                        "type": "text", "media_type": "text/plain", "data": "boot ok"
+                    }},
+                    {"type": "text", "text": "Read the log."}
+                ]
+            }]
+        });
+
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
+        let content = result["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(
+            content[0],
+            json!({"type": "text", "text": "<document title=\"app.log\">\nboot ok\n</document>"})
+        );
+        assert_eq!(content[1]["text"], "Read the log.");
     }
 
     #[test]
@@ -1425,7 +1674,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(
             result["messages"][0]["content"][0]["image_url"]["url"],
             "https://example.com/image.png"
@@ -1461,6 +1710,72 @@ mod tests {
         assert_eq!(result["stop_reason"], "end_turn");
         assert_eq!(result["usage"]["input_tokens"], 10);
         assert_eq!(result["usage"]["output_tokens"], 5);
+    }
+
+    #[test]
+    fn test_openai_to_anthropic_unwraps_data_envelope() {
+        // #5658：ClinePass 把非流式 Chat 响应包在 data 里
+        let input = json!({
+            "success": true,
+            "data": {
+                "id": "chatcmpl-wrapped",
+                "object": "chat.completion",
+                "model": "cline-pass/deepseek-v4.1-flash",
+                "choices": [{
+                    "message": {"role": "assistant", "content": "OK"},
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 1, "total_tokens": 13}
+            }
+        });
+
+        let result = openai_to_anthropic(input).unwrap();
+        assert_eq!(result["id"], "chatcmpl-wrapped");
+        assert_eq!(result["model"], "cline-pass/deepseek-v4.1-flash");
+        assert_eq!(result["content"][0]["text"], "OK");
+        assert_eq!(result["stop_reason"], "end_turn");
+        assert_eq!(result["usage"]["input_tokens"], 12);
+        assert_eq!(result["usage"]["output_tokens"], 1);
+    }
+
+    #[test]
+    fn test_unwrap_chat_completion_envelope_prefers_top_level_fields() {
+        let input = json!({
+            "id": "top-id",
+            "usage": null,
+            "choices": null,
+            "data": {
+                "id": "inner-id",
+                "model": "inner-model",
+                "choices": [{"message": {"role": "assistant", "content": "x"}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2}
+            }
+        });
+
+        let result = unwrap_chat_completion_envelope(input);
+        assert_eq!(result["id"], "top-id");
+        assert_eq!(result["model"], "inner-model");
+        assert_eq!(result["usage"]["prompt_tokens"], 3);
+        assert!(result["choices"].is_array());
+        assert!(result.get("data").is_none());
+    }
+
+    #[test]
+    fn test_unwrap_chat_completion_envelope_leaves_other_shapes_alone() {
+        // 顶层已有 choices 的标准响应、data 里没有 choices 的响应都原样返回
+        let standard = json!({
+            "id": "chatcmpl-1",
+            "choices": [{"message": {"role": "assistant", "content": "hi"}}],
+            "data": {"choices": [{"message": {"role": "assistant", "content": "other"}}]}
+        });
+        assert_eq!(unwrap_chat_completion_envelope(standard.clone()), standard);
+
+        let unrelated = json!({"data": {"text": "no choices"}});
+        assert_eq!(
+            unwrap_chat_completion_envelope(unrelated.clone()),
+            unrelated
+        );
+        assert!(openai_to_anthropic(unrelated).is_err());
     }
 
     fn chat_response_with_content(content: Value) -> Value {
@@ -1574,7 +1889,12 @@ mod tests {
                 },
                 "finish_reason": "tool_calls"
             }],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "total_tokens": 15,
+                "prompt_tokens_details": {"cached_tokens": 4}
+            }
         });
 
         let result = openai_to_anthropic(input).unwrap();
@@ -1583,6 +1903,10 @@ mod tests {
         assert_eq!(result["content"][0]["name"], "get_weather");
         assert_eq!(result["content"][0]["input"]["location"], "Tokyo");
         assert_eq!(result["stop_reason"], "tool_use");
+        assert_eq!(
+            result["usage"],
+            json!({"input_tokens": 6, "output_tokens": 5, "cache_read_input_tokens": 4})
+        );
     }
 
     #[test]
@@ -1647,7 +1971,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["model"], "gpt-4o");
     }
 
@@ -1659,7 +1983,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert!(result.get("prompt_cache_key").is_none());
     }
 
@@ -1685,7 +2009,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         // System message: no cache_control
         assert!(result["messages"][0].get("cache_control").is_none());
         // User message: content simplified to string (no cache_control → flat string)
@@ -1717,7 +2041,7 @@ mod tests {
             }]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
 
         // 验证: messages 中不存在 cache_control
         for (i, msg) in result["messages"].as_array().unwrap().iter().enumerate() {
@@ -1849,6 +2173,32 @@ mod tests {
     }
 
     #[test]
+    fn test_openai_to_anthropic_stub_zero_cache_read_falls_through_to_deepseek_hit_tokens() {
+        // #8041 报告者 payload：显式 0 的 cache_read_input_tokens 按「未上报」处理
+        // 继续向后找（与 usage/parser.rs、流式 extract_cache_read_tokens 同规则），
+        // 真值在末位兜底 prompt_cache_hit_tokens；fresh input = 6650 - 6400 = 250。
+        let input = json!({
+            "id": "chatcmpl-stub0",
+            "model": "gpt-4",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello!"},
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 6650,
+                "completion_tokens": 16,
+                "cache_read_input_tokens": 0,
+                "prompt_cache_hit_tokens": 6400
+            }
+        });
+
+        let result = openai_to_anthropic(input).unwrap();
+        assert_eq!(result["usage"]["cache_read_input_tokens"], 6400);
+        assert_eq!(result["usage"]["input_tokens"], 250);
+    }
+
+    #[test]
     fn test_openai_to_anthropic_finish_reason_content_filter_maps_end_turn() {
         let input = json!({
             "id": "chatcmpl-123",
@@ -1916,6 +2266,34 @@ mod tests {
         assert_eq!(result["content"][0]["text"], "Hello");
         assert_eq!(result["content"][1]["type"], "text");
         assert_eq!(result["content"][1]["text"], "I can't do that");
+    }
+
+    #[test]
+    fn test_openai_to_anthropic_with_mistral_thinking_chunks() {
+        // #9902：Mistral 开思考后 content 是 thinking / text 分段数组
+        let input = json!({
+            "id": "chatcmpl-mistral",
+            "model": "mistral-large-4",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": [{"type": "text", "text": "We "}, {"type": "text", "text": "add"}]},
+                        {"type": "text", "text": "391"}
+                    ]
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+        });
+
+        let result = openai_to_anthropic(input).unwrap();
+        assert_eq!(result["content"][0]["type"], "thinking");
+        assert_eq!(result["content"][0]["thinking"], "We add");
+        assert_eq!(result["content"][1]["type"], "text");
+        assert_eq!(result["content"][1]["text"], "391");
+        assert_eq!(result["content"].as_array().unwrap().len(), 2);
     }
 
     #[test]
@@ -1988,6 +2366,9 @@ mod tests {
             "gpt-6-astra",
             "gpt-6-sol",
             "gpt-6-luna",
+            // #9122: GPT-6.1 Sol / Terra accept max (OpenAI model pages, Codex catalog).
+            "gpt-6.1-sol",
+            "GPT-6.1-Terra",
         ] {
             let body = json!({
                 "model": model,
@@ -1997,6 +2378,30 @@ mod tests {
             assert_eq!(
                 resolve_reasoning_effort(&body),
                 Some("max"),
+                "model {model}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_output_config_max_falls_back_to_xhigh_outside_max_families() {
+        for model in [
+            "gpt-5.5",
+            "gpt-5.6-cyber",
+            "gpt-6.1-codex",
+            "gpt-6-pro",
+            "gpt-6.1-sol-2026-10-01",
+            "gpt-5.10-sol-x",
+            "o3",
+        ] {
+            let body = json!({
+                "model": model,
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": "max"}
+            });
+            assert_eq!(
+                resolve_reasoning_effort(&body),
+                Some("xhigh"),
                 "model {model}"
             );
         }
@@ -2224,7 +2629,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert!(result.get("reasoning_effort").is_none());
     }
 
@@ -2238,48 +2643,8 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["reasoning_effort"], "medium");
-    }
-
-    #[test]
-    fn test_reasoning_model_with_output_config_max() {
-        let input = json!({
-            "model": "gpt-5.4",
-            "max_tokens": 1024,
-            "thinking": {"type": "adaptive"},
-            "output_config": {"effort": "max"},
-            "messages": [{"role": "user", "content": "Hello"}]
-        });
-
-        let result = anthropic_to_openai(input).unwrap();
-        assert_eq!(result["reasoning_effort"], "xhigh");
-    }
-
-    #[test]
-    fn test_reasoning_model_thinking_enabled_small_budget() {
-        let input = json!({
-            "model": "o3",
-            "max_tokens": 1024,
-            "thinking": {"type": "enabled", "budget_tokens": 2048},
-            "messages": [{"role": "user", "content": "Hello"}]
-        });
-
-        let result = anthropic_to_openai(input).unwrap();
-        assert_eq!(result["reasoning_effort"], "low");
-    }
-
-    #[test]
-    fn test_reasoning_model_thinking_adaptive() {
-        let input = json!({
-            "model": "gpt-5.4",
-            "max_tokens": 1024,
-            "thinking": {"type": "adaptive"},
-            "messages": [{"role": "user", "content": "Hello"}]
-        });
-
-        let result = anthropic_to_openai(input).unwrap();
-        assert_eq!(result["reasoning_effort"], "xhigh");
     }
 
     #[test]
@@ -2290,7 +2655,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert!(result.get("reasoning_effort").is_none());
     }
 
@@ -2303,7 +2668,7 @@ mod tests {
                 "messages": [{"role": "user", "content": "Hello"}]
             });
 
-            let result = anthropic_to_openai(input).unwrap();
+            let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
             assert!(
                 result.get("max_tokens").is_none(),
                 "{model} should not have max_tokens"
@@ -2323,7 +2688,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert_eq!(result["max_tokens"], 1024);
         assert!(result.get("max_completion_tokens").is_none());
     }
@@ -2339,7 +2704,7 @@ mod tests {
             }],
             "tool_choice": value,
         });
-        anthropic_to_openai(input).unwrap()["tool_choice"].clone()
+        anthropic_to_openai_with_reasoning_content(input, false).unwrap()["tool_choice"].clone()
     }
 
     #[test]

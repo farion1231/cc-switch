@@ -1,21 +1,38 @@
 import type { TFunction } from "i18next";
 import type { QuotaTier, ResetCredits } from "@/types/subscription";
+import type { QuotaPace } from "./quotaPace";
 
 /**
- * 额度的文字和颜色（v7 QuotaSpec）：一律写「剩余」，平时灰色；任一档剩余不到 10% 加深加粗
- * （不用橙色，见 TONE_TEXT；余额不算，见 balanceLine）；用完 / 过期 / 没查到红色。卡片最多两行：
+ * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
+ * 余额、Credits、重置次数始终写剩下的。颜色一律按剩余算，只给数值上色（见 emphasis）：平时绿色；
+ * 任一档剩余不到 20% 橙色（余额不算，见 balanceLine）；用完 / 过期 / 没查到整句红色。卡片最多两行：
  * 档数更多时，第一行固定写窗口最短的那档，其余并成一行（见 cardRows）。
  */
-export type QuotaTone = "normal" | "warning" | "danger" | "muted";
+/** 按档的百分比写剩余还是已用（设置 `quotaDisplay`，#8024） */
+export type QuotaDisplay = "left" | "used";
+
+/** plain：数值不表示额度好坏（「已用 $3.20」），不上色 */
+export type QuotaTone = "normal" | "warning" | "danger" | "muted" | "plain";
 
 export interface QuotaLine {
   key: string;
+  /** 原始档位标识（调用方覆写 React `key` 时仍保留给时间进度计算使用） */
+  tierName?: string;
+  paceWindow?: QuotaTier["paceWindow"];
   text: string;
   /** 不带档名的值（「剩余 62%」），额度条里档名单独一列 */
   value?: string;
   tone: QuotaTone;
+  /** 句子里按 tone 上色的那段数值（「62%」「¥82.10」），其余字保持灰色；没有时整句上色 */
+  emphasis?: string;
   /** 剩余百分比；余额没有总额时是 Infinity，失败 / 过期是负数（排在最前） */
   left: number;
+  /** 额度条画多长（0–100）；不给时按剩余画（见 barPercent） */
+  bar?: number;
+  /** 额度条和数值的展示口径（剩余或已用），供时间进度闸刀对齐方向 */
+  display?: QuotaDisplay;
+  /** 档位窗口仅靠剩余天数推断（如 Grok）时禁用时间进度估算，避免误判 */
+  paceDisabled?: boolean;
   /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
   detail?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
@@ -50,9 +67,13 @@ export interface QuotaBreakdownItem {
   /** 「2 次」 */
   value: string;
   tone: QuotaTone;
+  /** 相对周期时间进度的节奏状态（各档额度明细展示高低标签用） */
+  pace?: QuotaPace | null;
+  /** 重置时间（弹窗保持打开跨过重置点时用于实时隐藏过期徽标） */
+  resetsAt?: string | null;
 }
 
-export const WARN_BELOW_PERCENT = 10;
+export const WARN_BELOW_PERCENT = 20;
 
 export function toneForLeft(left: number): QuotaTone {
   if (left <= 0) return "danger";
@@ -78,14 +99,17 @@ export function countdownStr(
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  if (hours > 24) return `${Math.floor(hours / 24)}d${hours % 24}h`;
-  if (hours > 0) return `${hours}h${minutes}m`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 24) return `${Math.floor(hours / 24)}d${pad(hours % 24)}h`;
+  if (hours > 0) return `${hours}h${pad(minutes)}m`;
   return `${minutes}m`;
 }
 
 /** 档位窗口的长短：卡片第一行写最短的那档；不认识的档排最后 */
 const TIER_WINDOW_ORDER: Record<string, number> = {
   five_hour: 0,
+  agy_gemini_five_hour: 0,
+  agy_third_party_five_hour: 0,
   gemini_pro: 1,
   gemini_flash: 1,
   gemini_flash_lite: 1,
@@ -93,40 +117,78 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
   seven_day_fable: 2,
   seven_day_opus: 2,
   seven_day_sonnet: 2,
+  agy_gemini_argon_weekly: 2,
   weekly_limit: 2,
   "30_day": 3,
   monthly: 3,
+  kimi_monthly_total: 3,
+  kimi_monthly_code: 3,
   credits: 3,
   premium: 3,
 };
 const UNKNOWN_WINDOW = 9;
 
-/** `shortLabel` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列） */
+/**
+ * 一档额度 → 额度行。`short` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列）；
+ * `display` 为 used 时数值和额度条都按已用写，颜色、挑哪几档仍按剩余
+ */
 export function tierLine(
   t: TFunction,
-  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
+  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt" | "paceWindow">,
   label: string,
-  shortLabel?: string,
+  {
+    short,
+    display = "left",
+    compact = false,
+    paceDisabled = false,
+  }: {
+    short?: string;
+    display?: QuotaDisplay;
+    compact?: boolean;
+    paceDisabled?: boolean;
+  } = {},
 ): QuotaLine {
   const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
+  const used = display === "used";
+  const shown = used ? 100 - left : left;
   const params = labelParams(label);
   return {
     key: tier.name,
+    tierName: tier.name,
+    paceWindow: tier.paceWindow,
     left,
+    bar: shown,
+    display,
+    ...(paceDisabled ? { paceDisabled: true } : {}),
     tone: toneForLeft(left),
+    emphasis: left <= 0 ? undefined : `${shown}%`,
     text:
       left <= 0
         ? t("quota.tierUsedUp", params)
-        : t("quota.tierLeft", { ...params, value: left }),
-    value: left <= 0 ? t("quota.usedUp") : t("quota.left", { value: left }),
+        : compact
+          ? t("quota.tierShort", { label, value: shown })
+          : t(used ? "quota.tierUsed" : "quota.tierLeft", {
+              ...params,
+              value: shown,
+            }),
+    value:
+      left <= 0
+        ? t("quota.usedUp")
+        : t(used ? "quota.used" : "quota.left", { value: shown }),
     label,
     resetsAt: tier.resetsAt,
     short:
-      shortLabel === undefined
+      short === undefined
         ? undefined
-        : t("quota.tierShort", { label: shortLabel, value: left }),
+        : t("quota.tierShort", { label: short, value: shown }),
     window: TIER_WINDOW_ORDER[tier.name] ?? UNKNOWN_WINDOW,
   };
+}
+
+/** 额度条的长度（0–100）：按档的行跟着显示方式，其余按剩余；没有比例的（余额无总额）画满 */
+export function barPercent(line: Pick<QuotaLine, "bar" | "left">): number {
+  const value = line.bar ?? line.left;
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 100;
 }
 
 /** 「2h30m后重置」；没有重置时间或已经过了时为 null */
@@ -155,7 +217,8 @@ export const RESET_EXPIRING_SOON_MS = 3 * 24 * 60 * 60 * 1000;
 /** 排在所有档位之后：卡片合并时跟在每周那档后面（「每周 64% · 重置 1 次」） */
 const RESET_CREDITS_WINDOW = UNKNOWN_WINDOW + 1;
 
-function shortDate(iso: string, locale: string): string {
+/** 「11月30日」；不是今年时带年份 */
+export function shortDate(iso: string, locale: string): string {
   const date = new Date(iso);
   const sameYear = date.getFullYear() === new Date().getFullYear();
   try {
@@ -203,6 +266,7 @@ export function resetCreditsLine(
     key: "reset_credits",
     left: Infinity,
     tone: expiringSoon ? "warning" : "normal",
+    emphasis: String(count),
     text: t("quota.resetCredits.left", { count }),
     value: t("quota.resetCredits.value", { count }),
     short: t("quota.resetCredits.short", { count }),
@@ -262,6 +326,7 @@ export function creditsLine(
     key: "credits_balance",
     left: Infinity,
     tone: "normal",
+    emphasis: dollars,
     text: t("quota.credits.text", { usd: dollars }),
     value: t("quota.credits.usd", { usd: dollars }),
     short: dollars,
@@ -341,13 +406,15 @@ export function balanceLine(
   const hasTotal = typeof total === "number" && total > 0;
   const left =
     remaining <= 0 ? 0 : hasTotal ? (remaining / total) * 100 : Infinity;
-  const value = `${remaining.toFixed(2)}${unit ? ` ${unit}` : ""}`;
+  // 用完也照写金额（欠费就是负数，#8812），整行变红；`|| 0` 把 -0 归成 0，免得显示 -0.00
+  const amount = Number(remaining.toFixed(2)) || 0;
+  const value = `${amount.toFixed(2)}${unit ? ` ${unit}` : ""}`;
   return {
     key,
     left,
     tone: remaining <= 0 ? "danger" : "normal",
-    text:
-      remaining <= 0 ? t("quota.balanceUsedUp") : t("quota.balance", { value }),
+    emphasis: remaining <= 0 ? undefined : value,
+    text: t("quota.balance", { value }),
     detail,
   };
 }

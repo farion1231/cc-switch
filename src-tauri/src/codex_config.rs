@@ -8,7 +8,6 @@ use crate::config::{
 use crate::error::AppError;
 use crate::model_capabilities::{image_input_capability_from_modalities, ImageInputCapability};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
@@ -25,14 +24,6 @@ pub const CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME: &str = "cc-switch-model-catalo
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-// Generating a ProxyChat catalog only needs one stable Codex model template per
-// process. Without this cache every provider switch/takeover can start the
-// Codex CLI again, which is especially expensive for npm-installed `codex.cmd`
-// on Windows. Tests deliberately bypass the global cache because they isolate
-// CODEX_HOME and seed different model templates.
-#[cfg(not(test))]
-static CODEX_MODEL_CATALOG_TEMPLATE_CACHE: OnceCell<Value> = OnceCell::new();
 
 /// Top-level `config.toml` key that controls Codex's built-in web-search tool.
 pub(crate) const CODEX_WEB_SEARCH_FIELD: &str = "web_search";
@@ -94,17 +85,38 @@ const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
 /// against the model id's last `/`-segment so aggregator ids like
 /// `MiniMaxAI/MiniMax-M3` are caught. Exact brand names (not a fuzzy heuristic),
 /// so a supporting gateway is never wrongly matched.
+///
+/// `gemini`: Google ships no native `/responses` endpoint, so a Gemini model on a
+/// native Responses provider is always a relay translating to Gemini, and those
+/// relays reject Codex's hosted `web_search` ("only client-executed
+/// functionDeclarations are supported" #10230, "Gemini native tool google_search
+/// requires a native upstream" #10173). Gemini over Chat Completions (the
+/// official preset) is ProxyChat and never consults this list.
 const CODEX_WEB_SEARCH_REJECT_MODEL_PREFIXES: &[&str] =
-    &["mimo", "longcat", "minimax", "qwen3-coder", "glm"];
+    &["mimo", "longcat", "minimax", "qwen3-coder", "glm", "gemini"];
+
+/// The URL without its `scheme://`, or the whole input when it has none. Only a
+/// real scheme (a letter, then letters, digits, `+`, `-`, `.`) counts, so a
+/// `https://` inside a schemeless URL's path or query is not taken for one.
+pub(crate) fn url_after_scheme(url: &str) -> &str {
+    match url.split_once("://") {
+        Some((scheme, rest))
+            if scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) =>
+        {
+            rest
+        }
+        _ => url,
+    }
+}
 
 /// Host component of a base URL (or a bare host), lowercased, without scheme,
 /// userinfo, port, path or query. Tolerates the loose forms users paste into
 /// the provider form (`example.com`, `https://user@Example.com:8443/v1`).
 pub(crate) fn codex_url_host(url_or_host: &str) -> String {
-    let trimmed = url_or_host.trim();
-    let rest = trimmed
-        .split_once("://")
-        .map_or(trimmed, |(_scheme, rest)| rest);
+    let rest = url_after_scheme(url_or_host.trim());
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
     let host = if let Some(ipv6) = host_port.strip_prefix('[') {
@@ -132,12 +144,26 @@ pub(crate) fn codex_url_host_matches_any(url_or_host: &str, hosts: &[&str]) -> b
 }
 
 /// Top-level `model` id from a Codex `config.toml`.
-fn codex_top_level_model(config_text: &str) -> Option<String> {
+pub(crate) fn codex_top_level_model(config_text: &str) -> Option<String> {
     let doc = config_text.parse::<toml::Value>().ok()?;
     doc.get("model")
         .and_then(|value| value.as_str())
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+/// Whether the selected provider's Codex configuration sets
+/// top-level `web_search` to `"disabled"`.
+pub(crate) fn codex_provider_config_disables_web_search(provider_config_text: &str) -> bool {
+    provider_config_text
+        .parse::<toml::Value>()
+        .ok()
+        .is_some_and(|config| {
+            config
+                .get(CODEX_WEB_SEARCH_FIELD)
+                .and_then(toml::Value::as_str)
+                == Some(CODEX_WEB_SEARCH_DISABLED)
+        })
 }
 
 /// Whether a native `/responses` provider's gateway is known to reject the Codex
@@ -162,7 +188,7 @@ pub(crate) fn codex_model_rejects_web_search(model: &str) -> bool {
         .iter()
         .any(|prefix| model.starts_with(prefix))
 }
-const CODEX_MODEL_CATALOG_TEMPLATE_SLUG: &str = "gpt-5.5";
+
 const CODEX_MANAGED_OAUTH_LIVE_AUTH_MARKER_FILENAME: &str = "codex_managed_oauth_live_auth.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,13 +253,17 @@ impl CodexLiveStateSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexCatalogToolProfile {
     ProxyChat,
+    /// Copilot selects Responses or Chat per model, but both paths run through
+    /// the local proxy. Keep proxy-compatible tools while disabling Codex's
+    /// hosted web-search endpoint, which Copilot does not expose.
+    Copilot,
     NativeResponses,
     /// Codex talks (through cc-switch's proxy) to a native Anthropic Messages
     /// gateway. Like `NativeResponses` it must suppress Codex's freeform custom
     /// tools — the Responses→Anthropic transform keeps only `function` tools.
     /// Additionally the Codex `web_search` hosted tool is unusable on this path
     /// (the transform drops it), so it is always disabled — see
-    /// `prepare_codex_config_text_with_model_catalog`.
+    /// `codex_disables_web_search`.
     Anthropic,
 }
 
@@ -260,8 +290,9 @@ impl CodexCatalogToolProfile {
 /// exactly these five; 0.148 is the same minus `amazon-bedrock-runtime`).
 /// `oss` / `ollama-chat` are NOT reserved on 0.148/0.149 — both load as
 /// ordinary custom tables — so listing them here would strand their bearer
-/// token in the ignored top level. Mirror: providerConfigUtils.ts.
-const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
+/// token in the ignored top level. The frontend copy in codexConfigUtils.ts
+/// is checked against this by `frontend_parity_tests`.
+pub(crate) const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
     "amazon-bedrock",
     "amazon-bedrock-runtime",
     "openai",
@@ -271,7 +302,7 @@ const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
 
 /// 获取 Codex 配置目录路径
 pub fn get_codex_config_dir() -> PathBuf {
-    if let Some(custom) = crate::settings::get_codex_override_dir() {
+    if let Some(custom) = crate::settings::get_override_dir(&crate::app_config::AppType::Codex) {
         return custom;
     }
 
@@ -296,7 +327,7 @@ pub(crate) fn codex_managed_oauth_live_auth_marker_exists() -> bool {
 ///
 /// 仅接受 ChatGPT 登录形状（`auth_mode == "chatgpt"`、`OPENAI_API_KEY` 可清空）。
 /// 托管账号写入的完整 bundle 会额外带 `tokens.refresh_token` 与顶层 `last_refresh`，
-/// 这里一并容忍。Codex CLI 自刷新会轮换 access_token，因此短期 token 指纹不能
+/// 这里一并容忍；`tokens` 下其余由 Codex CLI 写入的键也不影响判定。Codex CLI 自刷新会轮换 access_token，因此短期 token 指纹不能
 /// 作为稳定的所有权谓词；cc-switch 的本地账号 ID 单独记录在 marker 中。
 fn extract_codex_managed_oauth_account_id(auth: &Value) -> Option<String> {
     let auth_obj = auth.as_object()?;
@@ -321,16 +352,10 @@ fn extract_codex_managed_oauth_account_id(auth: &Value) -> Option<String> {
         return None;
     }
 
+    // `tokens` 里多出的键不作数：Codex CLI 0.172 自刷新时会写入 `login_owner_id`、
+    // `oauth_provenance` 这类簿记字段。所有权由 marker 里的 workspace ID + id_token
+    // 用户身份判定，不靠这里的键集合。
     let tokens = auth.get("tokens").and_then(|value| value.as_object())?;
-
-    if tokens.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "access_token" | "account_id" | "id_token" | "refresh_token"
-        )
-    }) {
-        return None;
-    }
 
     let account_id = tokens
         .get("account_id")
@@ -900,6 +925,27 @@ pub fn read_codex_config_text() -> Result<String, AppError> {
     }
 }
 
+/// `config.toml` 是不是用 `[features] multi_agent_v2` 强制了新版子 agent 工具：写成 `true`，
+/// 或写成带 `enabled = true` 的表（codex-rs `features` 的 `FeatureToml`）。Codex 先看它再看
+/// 模型目录，打开了它，目录里写的 [`CODEX_CLASSIC_SUBAGENTS`] 就不生效。解析不了时按没有。
+pub(crate) fn codex_config_forces_multi_agent_v2(text: &str) -> bool {
+    codex_config_feature_enabled(text, "multi_agent_v2")
+}
+
+/// `config.toml` 的 `[features] <key>` 是否开启：写成 `true`，或写成带 `enabled = true`
+/// 的表（codex-rs `features` 的 `FeatureToml`）。解析不了时按没开。
+pub(crate) fn codex_config_feature_enabled(text: &str, key: &str) -> bool {
+    let Ok(doc) = text.parse::<DocumentMut>() else {
+        return false;
+    };
+    let Some(item) = doc.get("features").and_then(|features| features.get(key)) else {
+        return false;
+    };
+    item.as_bool()
+        .or_else(|| item.get("enabled").and_then(toml_edit::Item::as_bool))
+        .unwrap_or(false)
+}
+
 /// 对非空的 TOML 文本进行语法校验
 pub fn validate_config_toml(text: &str) -> Result<(), AppError> {
     if text.trim().is_empty() {
@@ -929,7 +975,6 @@ pub(crate) fn is_custom_codex_model_provider_id(id: &str) -> bool {
     // Exact match, mirroring upstream: both the built-in provider lookup and
     // validate_reserved_model_provider_ids are case-sensitive, so `OpenAI`
     // etc. are legitimate custom ids whose tables must receive the token.
-    // Keep in sync with the frontend list in src/utils/providerConfigUtils.ts.
     let id = id.trim();
     !id.is_empty() && !CODEX_RESERVED_MODEL_PROVIDER_IDS.contains(&id)
 }
@@ -956,21 +1001,46 @@ pub fn extract_codex_api_key(auth: Option<&Value>, config_text: Option<&str>) ->
 /// section unrelated to the active provider must not leak into `{{baseUrl}}`.
 pub fn extract_codex_base_url(config_text: &str) -> Option<String> {
     let doc = config_text.parse::<toml::Value>().ok()?;
+    active_provider_str(&doc, "base_url").map(str::to_string)
+}
 
-    if let Some(active_provider) = doc.get("model_provider").and_then(|v| v.as_str()) {
-        if let Some(base_url) = doc
-            .get("model_providers")
-            .and_then(|providers| providers.get(active_provider))
-            .and_then(|provider| provider.get("base_url"))
-            .and_then(|v| v.as_str())
-        {
-            return Some(base_url.to_string());
-        }
-    }
-
-    doc.get("base_url")
+/// A string field of the active Codex provider: the active
+/// `[model_providers.<model_provider>].<key>`, falling back to a top-level
+/// `<key>`. A non-active `[model_providers.*]` section is never read.
+pub fn active_provider_str<'a>(doc: &'a toml::Value, key: &str) -> Option<&'a str> {
+    doc.get("model_provider")
         .and_then(|v| v.as_str())
-        .map(ToString::to_string)
+        .and_then(|active| doc.get("model_providers")?.get(active)?.get(key)?.as_str())
+        .or_else(|| doc.get(key)?.as_str())
+}
+
+/// `wire_api` values that mean OpenAI Chat Completions, matched trimmed and
+/// case-insensitively. The frontend copy is checked against
+/// `tests/config/backendConstants.json`.
+pub const CHAT_WIRE_APIS: &[&str] = &[
+    "chat",
+    "chat_completions",
+    "chat-completions",
+    "openai_chat",
+    "openai-chat",
+    "openai_chat_completions",
+];
+
+/// `wire_api` values that mean Anthropic Messages, matched like [`CHAT_WIRE_APIS`].
+pub const ANTHROPIC_WIRE_APIS: &[&str] = &[
+    "anthropic",
+    "anthropic_messages",
+    "anthropic-messages",
+    "messages",
+    "claude",
+];
+
+pub fn is_chat_wire_api(value: &str) -> bool {
+    CHAT_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
+}
+
+pub fn is_anthropic_wire_api(value: &str) -> bool {
+    ANTHROPIC_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
 }
 
 pub fn codex_auth_has_login_material(auth: &Value) -> bool {
@@ -1294,6 +1364,33 @@ fn apply_codex_reasoning_level_override(
     true
 }
 
+/// Explicit, non-empty user instructions override the template / official entry
+/// identity. Codex reads `model_messages.instructions_template` first when
+/// present, so keep both instruction fields in sync.
+fn apply_catalog_base_instructions_override(
+    entry: &mut serde_json::Map<String, Value>,
+    spec: &CodexCatalogModelSpec,
+) {
+    let Some(base_instructions) = spec
+        .base_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    entry.insert("base_instructions".to_string(), json!(base_instructions));
+    if let Some(messages) = entry
+        .get_mut("model_messages")
+        .and_then(Value::as_object_mut)
+    {
+        messages.insert(
+            "instructions_template".to_string(),
+            json!(base_instructions),
+        );
+    }
+}
+
 fn codex_catalog_model_entry(
     template: &Value,
     spec: &CodexCatalogModelSpec,
@@ -1306,9 +1403,20 @@ fn codex_catalog_model_entry(
         return json!({});
     };
 
-    let display_name = spec.display_name.as_deref().unwrap_or(&spec.model);
+    let display_name = match spec.display_name.as_deref() {
+        Some(name) => name,
+        None => {
+            if codex_model_is_auto_virtual(&spec.model) {
+                crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_DISPLAY_NAME
+            } else {
+                &spec.model
+            }
+        }
+    };
     let context_window = spec.context_window.unwrap_or(default_context_window);
     entry_obj.insert("slug".to_string(), json!(spec.model));
+    // Explicitly configured models must be listed even when the cached template is hidden.
+    entry_obj.insert("visibility".to_string(), json!("list"));
     entry_obj.insert("display_name".to_string(), json!(display_name));
     entry_obj.insert("description".to_string(), json!(display_name));
     entry_obj.insert("context_window".to_string(), json!(context_window));
@@ -1331,17 +1439,23 @@ fn codex_catalog_model_entry(
         )),
     );
 
-    if profile != CodexCatalogToolProfile::ProxyChat {
+    apply_catalog_base_instructions_override(entry_obj, spec);
+
+    if !matches!(
+        profile,
+        CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot
+    ) {
         // Native `/responses` and Anthropic gateways reject / drop Codex's freeform
         // `apply_patch` (type=="custom") tool. Strip any key that would make Codex
         // emit a custom/freeform tool, and rely on shell_type="shell_command" for
         // edits. Defensive even though the native template is already clean
-        // (guards against template drift / an accidental gpt-5.5 clone).
+        // (guards against template drift / an accidental classic-template clone).
         //
         // NOTE: `base_instructions` is NOT stripped — Codex's catalog parser
         // treats it as a REQUIRED field and refuses to load the file without
-        // it ("missing field `base_instructions`"). The template carries a
-        // neutral identity default; per-vendor official text overrides below.
+        // it ("missing field `base_instructions`"). Explicit per-row overrides
+        // were applied above; the template keeps its neutral identity default
+        // otherwise.
         for key in [
             "apply_patch_tool_type",
             "web_search_tool_type",
@@ -1351,25 +1465,25 @@ fn codex_catalog_model_entry(
             entry_obj.remove(key);
         }
         entry_obj.insert("shell_type".to_string(), json!("shell_command"));
-
-        if let Some(base_instructions) = spec
-            .base_instructions
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            entry_obj.insert("base_instructions".to_string(), json!(base_instructions));
-        }
         if let Some(parallel) = spec.supports_parallel_tool_calls {
             entry_obj.insert("supports_parallel_tool_calls".to_string(), json!(parallel));
         }
     }
+    if profile == CodexCatalogToolProfile::Copilot {
+        entry_obj.insert(
+            "supports_parallel_tool_calls".to_string(),
+            json!(spec.supports_parallel_tool_calls.unwrap_or(false)),
+        );
+    }
 
-    if profile == CodexCatalogToolProfile::ProxyChat {
+    if matches!(
+        profile,
+        CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot
+    ) {
         // Codex's `original` image detail (full-resolution) is rejected by
         // strict Chat gateways with `400 invalid_request_error`, param
-        // `messages.N.content`. Never advertise the capability on the
-        // ProxyChat contract so Codex keeps to auto/high.
+        // `messages.N.content`. Copilot can also select Chat per model, so
+        // neither proxy profile may advertise it; Codex keeps to auto/high.
         entry_obj.insert("supports_image_detail_original".to_string(), json!(false));
     }
 
@@ -1394,8 +1508,8 @@ struct CodexCatalogModelSpec {
     /// `model_context_window` (or 128k) — except official vendor catalog
     /// entries, which keep the vendor's declared window.
     context_window: Option<u64>,
-    /// Per-row override for the native template's `supports_parallel_tool_calls`
-    /// (e.g. MiniMax=true, MiMo=false). Only consulted for `NativeResponses`.
+    /// Per-row override for `supports_parallel_tool_calls` on native and
+    /// Anthropic profiles, and Copilot's conservative false default.
     supports_parallel_tool_calls: Option<bool>,
     /// Hidden per-row capability declaration from built-in provider metadata.
     /// When omitted, all catalog profiles consult the shared text-only model
@@ -1418,7 +1532,16 @@ struct CodexCatalogModelSpec {
     /// template default is kept if it is still in the list, otherwise the last
     /// (highest) declared level wins.
     default_reasoning_level: Option<String>,
+    fast: Option<bool>,
+    lite: Option<bool>,
+    /// Per-row override for `tool_mode`, one of [`CODEX_CATALOG_TOOL_MODES`].
+    /// Only written for `NativeResponses`, see [`apply_codex_per_model_tiers`].
+    tool_mode: Option<String>,
 }
+
+/// 逐行能选的工具模式。Codex 还认 `code_mode`（直接调用和 Code Mode 都给），工具一个不少，
+/// 用不上；值不认识时 Codex 当没写。
+const CODEX_CATALOG_TOOL_MODES: &[&str] = &["direct", "code_mode_only"];
 
 fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
     let Some(models) = settings
@@ -1515,34 +1638,18 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             base_instructions,
             reasoning_levels,
             default_reasoning_level,
+            fast: model_config.get("fast").and_then(Value::as_bool),
+            lite: model_config.get("lite").and_then(Value::as_bool),
+            tool_mode: model_config
+                .get("toolMode")
+                .or_else(|| model_config.get("tool_mode"))
+                .and_then(Value::as_str)
+                .filter(|mode| CODEX_CATALOG_TOOL_MODES.contains(mode))
+                .map(str::to_string),
         });
     }
 
     specs
-}
-
-fn find_codex_model_template(catalog: &Value) -> Option<Value> {
-    catalog
-        .get("models")
-        .and_then(|models| models.as_array())
-        .and_then(|models| {
-            models.iter().find(|model| {
-                model.get("slug").and_then(|slug| slug.as_str())
-                    == Some(CODEX_MODEL_CATALOG_TEMPLATE_SLUG)
-            })
-        })
-        .cloned()
-}
-
-fn load_codex_model_template_from_cache() -> Result<Option<Value>, AppError> {
-    let path = get_codex_config_dir().join("models_cache.json");
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    let text = fs::read_to_string(&path).map_err(|e| AppError::io(&path, e))?;
-    let catalog: Value = serde_json::from_str(&text).map_err(|e| AppError::json(&path, e))?;
-    Ok(find_codex_model_template(&catalog))
 }
 
 /// Fixed candidates for locating the `codex` CLI when it is not on the process
@@ -1554,11 +1661,86 @@ const CODEX_CLI_FIXED_CANDIDATES: &[&str] = &[
     "/home/linuxbrew/.linuxbrew/bin/codex", // Linux Homebrew
 ];
 
+/// macOS 桌面版的 bundle 名，新的在前：改名前叫 Codex.app，改名迁移有时会两份都留着
+/// （openai/codex#48052），这时 ChatGPT.app 是新的那份。
+const CODEX_DESKTOP_APP_BUNDLES: &[&str] = &["ChatGPT.app", "Codex.app"];
+
+/// bundle 里自带的 Codex CLI，新结构在前：`codex-cli/bin/codex` 是指向同目录 `CodexCLI.app`
+/// 的垫片脚本，更早的版本直接放在 `Resources/codex`。只装了桌面版的人 PATH 上没有 `codex`，
+/// 取 Codex 自带的模型列表只能靠它（#8087）。
+const CODEX_DESKTOP_CLI_IN_BUNDLE: &[&str] = &[
+    "Contents/Resources/codex-cli/bin/codex",
+    "Contents/Resources/codex",
+];
+
+/// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
+const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str = "Contents/Resources/codex-cli/codex-package.json";
+
+/// 桌面版自带的 Codex CLI 的版本，读文件、不跑子进程：
+///
+/// - macOS：ChatGPT.app / Codex.app 里 `codex-cli/codex-package.json` 的 `version`；
+/// - Windows：`%LOCALAPPDATA%\OpenAI\Codex\bin` 下装着 `codex.exe` 的版本目录名（微软商店
+///   MSIX 包的 `app\resources` 里没有类似 `codex-package.json` 的 CLI 版本文件，这里保持
+///   不拉起子进程）。
+///
+/// 桌面版自动更新后、用它建新对话之前，Codex 线程里记的还都是旧版本，而只装桌面版的人 PATH
+/// 上又没有 `codex`：不看这里就一直按旧版本拉官方模型列表。版本号认不认得由调用方判断。
+pub(crate) fn codex_desktop_cli_versions() -> Vec<String> {
+    codex_desktop_cli_versions_in(&get_home_dir())
+}
+
+fn codex_desktop_cli_versions_in(home: &Path) -> Vec<String> {
+    let mut versions = Vec::new();
+    for bundle in CODEX_DESKTOP_APP_BUNDLES {
+        for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
+            let package = applications
+                .join(bundle)
+                .join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE);
+            let version = fs::read(&package)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|package| package.get("version")?.as_str().map(str::to_string));
+            versions.extend(version);
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
+            versions.extend(codex_cli_version_dir_names(
+                &PathBuf::from(local_appdata)
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin"),
+                "codex.exe",
+            ));
+        }
+    }
+
+    versions
+}
+
+/// `versions_dir` 下装着 `exe` 的子目录名（桌面版按版本号建目录）。
+#[cfg(any(windows, test))]
+fn codex_cli_version_dir_names(versions_dir: &Path, exe: &str) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(versions_dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().join(exe).is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
 fn push_codex_cli_candidate(
     candidates: &mut Vec<PathBuf>,
     seen: &mut HashSet<String>,
     candidate: PathBuf,
 ) {
+    #[cfg(windows)]
+    let key = candidate.to_string_lossy().to_ascii_lowercase();
+    #[cfg(not(windows))]
     let key = candidate.to_string_lossy().into_owned();
     if seen.insert(key) {
         candidates.push(candidate);
@@ -1691,25 +1873,287 @@ fn push_env_codex_cli_candidates(candidates: &mut Vec<PathBuf>, seen: &mut HashS
     }
 }
 
+#[cfg(any(windows, test))]
+const WINDOWS_MSIX_CODEX_PACKAGE_PREFIX: &str = "OpenAI.Codex_";
+
+#[cfg(any(windows, test))]
+const WINDOWS_MSIX_CODEX_CLI_IN_PACKAGE: &[&str] = &[
+    "app/resources/codex-cli/bin/codex.exe",
+    "app/resources/codex.exe",
+];
+
+#[cfg(any(windows, test))]
+fn is_windows_msix_codex_package_name(name: &str) -> bool {
+    name.len() > WINDOWS_MSIX_CODEX_PACKAGE_PREFIX.len()
+        && name
+            .get(..WINDOWS_MSIX_CODEX_PACKAGE_PREFIX.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(WINDOWS_MSIX_CODEX_PACKAGE_PREFIX))
+}
+
+#[cfg(any(windows, test))]
+fn parse_windows_msix_codex_package_version(name: &str) -> Option<&str> {
+    if !is_windows_msix_codex_package_name(name) {
+        return None;
+    }
+    let rest = &name[WINDOWS_MSIX_CODEX_PACKAGE_PREFIX.len()..];
+    let version = rest.split('_').next()?;
+    (version.contains('.')
+        && crate::services::provider::codex_official_models::usable_version(version))
+    .then_some(version)
+}
+
+#[cfg(any(windows, test))]
+fn collect_windows_msix_codex_cli_candidates_from_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut ranked = Vec::new();
+    for root in roots {
+        let pkg_version = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(parse_windows_msix_codex_package_version)
+            .map(str::to_string);
+        for (layout_idx, relative) in WINDOWS_MSIX_CODEX_CLI_IN_PACKAGE.iter().enumerate() {
+            let candidate = root.join(relative);
+            if candidate.is_file() {
+                let modified = fs::metadata(&candidate)
+                    .ok()
+                    .and_then(|m| m.modified().ok());
+                ranked.push((pkg_version.clone(), modified, layout_idx, candidate));
+            }
+        }
+    }
+    ranked.sort_by(
+        |(a_ver, a_time, a_layout, a_path), (b_ver, b_time, b_layout, b_path)| {
+            let ver_ord = match (a_ver.as_deref(), b_ver.as_deref()) {
+                (Some(a), Some(b)) => {
+                    crate::services::provider::codex_official_models::compare_versions(b, a)
+                }
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            };
+            ver_ord
+                .then_with(|| b_time.cmp(a_time))
+                .then_with(|| a_layout.cmp(b_layout))
+                .then_with(|| a_path.cmp(b_path))
+        },
+    );
+    ranked.into_iter().map(|(_, _, _, path)| path).collect()
+}
+
+#[cfg(windows)]
+fn windows_msix_codex_package_roots() -> Vec<PathBuf> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    const PACKAGES_SUBKEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let Ok(packages) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(PACKAGES_SUBKEY) else {
+        return Vec::new();
+    };
+
+    let mut roots = Vec::new();
+    for subkey_name in packages.enum_keys().filter_map(Result::ok) {
+        if !is_windows_msix_codex_package_name(&subkey_name) {
+            continue;
+        }
+        let Ok(pkg_key) = packages.open_subkey(&subkey_name) else {
+            continue;
+        };
+        let Ok(root) = pkg_key.get_value::<String, _>("PackageRootFolder") else {
+            continue;
+        };
+        let trimmed = root.trim();
+        if !trimmed.is_empty() {
+            roots.push(PathBuf::from(trimmed));
+        }
+    }
+    roots
+}
+
+#[cfg(any(windows, test))]
+fn windows_codex_pathext_extensions(pathext: Option<&str>) -> Vec<&'static str> {
+    const SUPPORTED: &[&str] = &[".exe", ".cmd", ".bat"];
+    let mut ordered = Vec::new();
+    if let Some(raw) = pathext {
+        for entry in raw.split(';').map(str::trim) {
+            if let Some(&ext) = SUPPORTED.iter().find(|ext| entry.eq_ignore_ascii_case(ext)) {
+                if !ordered.contains(&ext) {
+                    ordered.push(ext);
+                }
+            }
+        }
+    }
+    if ordered.is_empty() {
+        SUPPORTED.to_vec()
+    } else {
+        ordered
+    }
+}
+
+#[cfg(any(windows, test))]
+fn is_windows_app_execution_alias_dir(path: &Path) -> bool {
+    let normalized = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    normalized
+        .trim_end_matches('\\')
+        .ends_with("\\microsoft\\windowsapps")
+}
+
+/// 在 Windows 上解析 `PATH` 里的 `codex.exe` / `codex.cmd` / `codex.bat`：
+/// `Command::new("codex")` 走 `CreateProcessW`，不会命中 `PATH` 上自定义的 `.cmd` 垫片（#9890）。
+#[cfg(any(windows, test))]
+fn push_windows_path_codex_cli_candidates(
+    candidates: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+    path_env: &std::ffi::OsStr,
+    pathext: Option<&str>,
+) {
+    let extensions = windows_codex_pathext_extensions(pathext);
+    for dir in std::env::split_paths(path_env) {
+        if dir.as_os_str().is_empty() || is_windows_app_execution_alias_dir(&dir) {
+            continue;
+        }
+        for ext in &extensions {
+            let candidate = dir.join(format!("codex{ext}"));
+            if candidate.is_file() {
+                push_codex_cli_candidate(candidates, seen, candidate);
+            }
+        }
+    }
+}
+
 fn codex_cli_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     let mut seen = HashSet::new();
+
+    #[cfg(windows)]
+    if let Some(path_env) = std::env::var_os("PATH") {
+        let pathext = std::env::var("PATHEXT").ok();
+        push_windows_path_codex_cli_candidates(
+            &mut candidates,
+            &mut seen,
+            &path_env,
+            pathext.as_deref(),
+        );
+    }
 
     for candidate in CODEX_CLI_FIXED_CANDIDATES {
         push_codex_cli_candidate(&mut candidates, &mut seen, PathBuf::from(candidate));
     }
 
+    let home = get_home_dir();
     push_env_codex_cli_candidates(&mut candidates, &mut seen);
-    push_home_codex_cli_candidates(&mut candidates, &mut seen, &get_home_dir());
+    push_home_codex_cli_candidates(&mut candidates, &mut seen, &home);
+    push_desktop_codex_cli_candidates(&mut candidates, &mut seen, &home);
 
     candidates
 }
 
-fn codex_bundled_models_command(candidate: &Path) -> Command {
+/// 桌面版自带的 Codex CLI 里先用的那个（macOS 新 bundle 优先，Windows 取最新的版本目录），
+/// 没装桌面版时为 `None`。给找不到独立 CLI 时的运行时命令兜底（#9850）。
+pub(crate) fn codex_desktop_cli() -> Option<PathBuf> {
+    codex_desktop_cli_in(&get_home_dir())
+}
+
+fn codex_desktop_cli_in(home: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    push_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), home);
+    candidates.into_iter().next()
+}
+
+/// 桌面版自带的 CLI。排在最后：装了独立 CLI 的人照旧先用独立的那个。
+///
+/// - macOS：`/Applications` 和 `~/Applications` 下的 ChatGPT.app、Codex.app，新 bundle
+///   排在前面，不管装在哪个目录（别的系统上不存在，自然跳过）；
+/// - Windows：先取微软商店 MSIX 安装包（`OpenAI.Codex_*`，按包版本号从高到低）里的
+///   `app\resources\codex.exe`，再兜底 `%LOCALAPPDATA%\OpenAI\Codex\bin\<版本>\codex.exe`
+///   （按修改时间从新到旧）。
+fn push_desktop_codex_cli_candidates(
+    candidates: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+    home: &Path,
+) {
+    for bundle in CODEX_DESKTOP_APP_BUNDLES {
+        for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
+            for layout in CODEX_DESKTOP_CLI_IN_BUNDLE {
+                push_existing_codex_cli_candidate(
+                    candidates,
+                    seen,
+                    applications.join(bundle).join(layout),
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        for candidate in collect_windows_msix_codex_cli_candidates_from_roots(
+            &windows_msix_codex_package_roots(),
+        ) {
+            push_codex_cli_candidate(candidates, seen, candidate);
+        }
+        if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
+            push_codex_cli_candidates_newest_first(
+                candidates,
+                seen,
+                &PathBuf::from(local_appdata)
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin"),
+                "codex.exe",
+            );
+        }
+    }
+}
+
+/// `versions_dir` 下各个版本目录里的 `exe`，按它的修改时间从新到旧（相同时按目录名）。
+/// 不按目录名排：版本号按字符串比，`0.99.0` 会排在 `0.153.4` 前面。
+#[cfg(any(windows, test))]
+fn push_codex_cli_candidates_newest_first(
+    candidates: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+    versions_dir: &Path,
+    exe: &str,
+) {
+    let Ok(entries) = fs::read_dir(versions_dir) else {
+        return;
+    };
+
+    let mut discovered = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let candidate = entry.path().join(exe);
+            let modified = fs::metadata(&candidate).ok()?.modified().ok()?;
+            Some((modified, candidate))
+        })
+        .collect::<Vec<_>>();
+
+    discovered.sort_by(|(a_time, a), (b_time, b)| b_time.cmp(a_time).then_with(|| a.cmp(b)));
+    for (_, candidate) in discovered {
+        push_codex_cli_candidate(candidates, seen, candidate);
+    }
+}
+
+fn codex_cli_command(candidate: &Path, args: &[&str], login_path: Option<&str>) -> Command {
     let mut command = Command::new(candidate);
-    command
-        .args(["debug", "models", "--bundled"])
-        .stdin(Stdio::null());
+    command.args(args).stdin(Stdio::null());
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let inherited = std::env::var("PATH").unwrap_or_default();
+        let mut path = match login_path {
+            Some(login_path) => crate::commands::merge_path_segments(login_path, &inherited),
+            None => inherited,
+        };
+        // 裸名 `codex` 没有目录，不补。
+        if let Some(dir) = candidate.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            path = crate::commands::merge_path_segments(&dir.to_string_lossy(), &path);
+        }
+        command.env("PATH", path);
+    }
+    #[cfg(target_os = "windows")]
+    let _ = login_path;
 
     // A release build uses the Windows GUI subsystem, so a console child that
     // is created without this flag gets its own transient console window. npm
@@ -1723,14 +2167,144 @@ fn codex_bundled_models_command(candidate: &Path) -> Command {
     command
 }
 
-fn load_codex_model_template_from_bundled() -> Result<Option<Value>, AppError> {
-    Ok(first_bundled_catalog(find_codex_model_template))
+/// `login_path` 是登录 shell 的 PATH（解析不到为 `None`）。GUI 启动时继承的是 launchd 的
+/// 窄 PATH，npm 装的 `codex` 是 `#!/usr/bin/env node` 脚本，找不到 node 就 exit 127，
+/// 只能退到后面的候选（常是桌面版自带的旧版本，目录里缺新模型，#9764）。与运行时命令一样
+/// （#8653），把候选自己的目录、登录 shell 的 PATH 补在继承的 PATH 前面。
+fn codex_bundled_models_command(candidate: &Path, login_path: Option<&str>) -> Command {
+    codex_cli_command(candidate, &["debug", "models", "--bundled"], login_path)
+}
+
+fn parse_codex_cli_version(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(5)
+        .filter(|line| !line.starts_with('{') && !line.starts_with('['))
+        .find_map(|line| {
+            line.split_whitespace().find_map(|token| {
+                let cleaned = token
+                    .trim_matches(|c: char| {
+                        !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '+'
+                    })
+                    .trim_start_matches(['v', 'V']);
+                (cleaned.contains('.')
+                    && crate::services::provider::codex_official_models::usable_version(cleaned))
+                .then(|| cleaned.to_string())
+            })
+        })
+}
+
+fn candidate_may_exist(candidate: &Path) -> bool {
+    candidate.components().count() <= 1 || candidate.exists()
+}
+
+#[cfg(windows)]
+fn resolve_bare_windows_codex_exe(candidate: &Path) -> Option<PathBuf> {
+    if candidate != Path::new("codex") {
+        return None;
+    }
+    let path_env = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_env)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join("codex.exe"))
+        .find(|exe| exe.is_file())
+}
+
+/// 多份 Codex 并存时，先探各自 `--version` 按版本号从高到低排序（版本相同或解析不到版本时
+/// 保持原候选顺序），避免 PATH 上遗留的旧版 CLI 抢在更新的独立版或桌面版前面（#9890）。
+fn order_codex_cli_candidates_by_version(
+    candidates: Vec<PathBuf>,
+    login_path: Option<&str>,
+) -> Vec<(PathBuf, Option<String>)> {
+    let mut unique = Vec::new();
+    let mut seen_real = HashSet::new();
+    for candidate in candidates {
+        #[cfg(windows)]
+        let resolved_for_dedup = resolve_bare_windows_codex_exe(&candidate);
+        #[cfg(not(windows))]
+        let resolved_for_dedup: Option<PathBuf> = None;
+
+        let target = resolved_for_dedup.as_deref().unwrap_or(candidate.as_path());
+        if let Ok(real) = fs::canonicalize(target) {
+            #[cfg(windows)]
+            let real_key = real.to_string_lossy().to_ascii_lowercase();
+            #[cfg(not(windows))]
+            let real_key = real.to_string_lossy().into_owned();
+            if !seen_real.insert(real_key) {
+                continue;
+            }
+        }
+        unique.push(candidate);
+    }
+
+    let runnable_count = unique.iter().filter(|c| candidate_may_exist(c)).count();
+    if runnable_count <= 1 {
+        return unique.into_iter().map(|c| (c, None)).collect();
+    }
+
+    let mut probed = Vec::new();
+    for (index, candidate) in unique.into_iter().enumerate() {
+        if !candidate_may_exist(&candidate) {
+            continue;
+        }
+        let version = match codex_cli_command(&candidate, &["--version"], login_path).output() {
+            Ok(output) if output.status.success() => {
+                parse_codex_cli_version(&String::from_utf8_lossy(&output.stdout))
+            }
+            Ok(_) => None,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => None,
+        };
+        probed.push((index, version, candidate));
+    }
+
+    probed.sort_by(|(a_idx, a_ver, _), (b_idx, b_ver, _)| {
+        match (a_ver.as_deref(), b_ver.as_deref()) {
+            (Some(a), Some(b)) => {
+                crate::services::provider::codex_official_models::compare_versions(b, a)
+                    .then_with(|| a_idx.cmp(b_idx))
+            }
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a_idx.cmp(b_idx),
+        }
+    });
+
+    probed
+        .into_iter()
+        .map(|(_, version, candidate)| (candidate, version))
+        .collect()
+}
+
+/// 没跑出 Codex 自带的模型列表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CodexBundledModelsError {
+    /// 每个候选都启动不了：本机找不到 Codex 命令行。
+    NoCli,
+    /// 找到了命令行，但没跑出能用的列表（退出码非零、输出不是 JSON、列表为空）。带最后
+    /// 一个候选的情况，写日志用。
+    Failed(String),
+}
+
+impl std::fmt::Display for CodexBundledModelsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCli => f.write_str("本机找不到 Codex 命令行"),
+            Self::Failed(detail) => f.write_str(detail),
+        }
+    }
 }
 
 /// 本机 Codex 自带的完整模型列表（`codex debug models --bundled`）。和账号无关，版本和
 /// 那个二进制一致。不能用不带 `--bundled` 的版本：那会读到 CC Switch 自己写的目录。
-pub(crate) fn load_codex_bundled_models() -> Option<Vec<Value>> {
-    first_bundled_catalog(|catalog| {
+pub(crate) fn load_codex_bundled_models() -> Result<Vec<Value>, CodexBundledModelsError> {
+    #[cfg(not(target_os = "windows"))]
+    let login_path = crate::commands::cached_login_shell_path();
+    #[cfg(target_os = "windows")]
+    let login_path: Option<String> = None;
+    first_bundled_catalog(codex_cli_candidates(), login_path.as_deref(), |catalog| {
         catalog
             .get("models")
             .and_then(Value::as_array)
@@ -1739,14 +2313,24 @@ pub(crate) fn load_codex_bundled_models() -> Option<Vec<Value>> {
     })
 }
 
-/// 依次跑各个候选的 `codex debug models --bundled`，返回第一份 `pick` 取得出东西的结果。
-fn first_bundled_catalog<T>(pick: impl Fn(&Value) -> Option<T>) -> Option<T> {
-    for candidate in codex_cli_candidates() {
+/// 优先按版本从高到低依次跑各个候选的 `codex debug models --bundled`，返回第一份 `pick`
+/// 取得出东西的结果。候选里有不存在的路径（固定位置、PATH 上的裸名），启动不了不算失败；
+/// 一个都启动不了才是找不到命令行。
+fn first_bundled_catalog<T>(
+    candidates: Vec<PathBuf>,
+    login_path: Option<&str>,
+    pick: impl Fn(&Value) -> Option<T>,
+) -> Result<T, CodexBundledModelsError> {
+    let ordered = order_codex_cli_candidates_by_version(candidates, login_path);
+    let mut failure = None;
+    for (candidate, version) in ordered {
         let candidate_label = candidate.to_string_lossy();
-        let output = match codex_bundled_models_command(&candidate).output() {
+        let output = match codex_bundled_models_command(&candidate, login_path).output() {
             Ok(output) => output,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
             Err(err) => {
                 log::debug!("failed to run `{candidate_label} debug models --bundled`: {err}");
+                failure = Some(format!("`{candidate_label}` 启动失败: {err}"));
                 continue;
             }
         };
@@ -1754,6 +2338,11 @@ fn first_bundled_catalog<T>(pick: impl Fn(&Value) -> Option<T>) -> Option<T> {
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             log::debug!("`{candidate_label} debug models --bundled` failed: {stderr}");
+            failure = Some(format!(
+                "`{candidate_label} debug models --bundled` 失败（{}）: {}",
+                output.status,
+                stderr.trim()
+            ));
             continue;
         }
 
@@ -1763,15 +2352,28 @@ fn first_bundled_catalog<T>(pick: impl Fn(&Value) -> Option<T>) -> Option<T> {
                 log::debug!(
                     "Failed to parse `{candidate_label} debug models --bundled` output: {e}"
                 );
+                failure = Some(format!(
+                    "`{candidate_label} debug models --bundled` 的输出不是 JSON: {e}"
+                ));
                 continue;
             }
         };
         if let Some(found) = pick(&catalog) {
-            return Some(found);
+            log::debug!(
+                "Loaded Codex bundled catalog from `{candidate_label}` (version={})",
+                version.as_deref().unwrap_or("unknown")
+            );
+            return Ok(found);
         }
+        failure = Some(format!(
+            "`{candidate_label} debug models --bundled` 的输出里没有模型"
+        ));
     }
 
-    None
+    Err(failure.map_or(
+        CodexBundledModelsError::NoCli,
+        CodexBundledModelsError::Failed,
+    ))
 }
 
 /// 官方原生行：逐行补 Codex 解析器必需的字段（不覆盖已有值）、补旧的指令字段，再校验。
@@ -1830,23 +2432,23 @@ fn codex_native_row_is_valid(row: &Value) -> bool {
     has_slug && has_required && has_instructions
 }
 
-fn load_codex_model_template_static() -> Option<Value> {
+/// 经典工具契约模板：ProxyChat / Copilot 给第三方模型生成目录条目时复制的骨架。取自 Codex
+/// 自带的 gpt-5.5 条目，借的是它那套工具形态（freeform apply_patch、unified_exec、没有
+/// `tool_mode` 和 v2 子代理），转换层就是照它写的；名字、窗口、可见性都会被改写，跟调用哪个
+/// 模型无关。只用仓库里这份，不读 `models_cache.json` 也不跑 `codex`：官方改了那边的条目
+/// （标隐藏、加新工具模式、下线）会悄悄带进第三方模型。Codex 新增解析必需字段时，补进这里和
+/// `CODEX_CATALOG_PARSER_REQUIRED_FIELDS`。也是没有 `codex` 时唯一的官方 gpt-5.5 条目。
+fn load_codex_classic_tool_template() -> Value {
     let text = include_str!("resources/gpt5_5_template.json");
-    match serde_json::from_str(text) {
-        Ok(template) => Some(template),
-        Err(e) => {
-            log::warn!("Failed to parse bundled gpt-5.5 template: {e}");
-            None
-        }
-    }
+    serde_json::from_str(text).expect("bundled classic tool template must be valid JSON")
 }
 
 /// Bundled clean template for native `/responses` providers. Unlike the
-/// gpt-5.5 template it carries NO freeform `apply_patch` / `web_search` tool
+/// classic tool template it carries NO freeform `apply_patch` / `web_search` tool
 /// declarations and no GPT-5 base_instructions, so Codex never emits a
 /// `type=="custom"` tool that native gateways (MiMo/MiniMax/…) reject. Edits
 /// flow through `shell_type="shell_command"` instead. We deliberately do NOT
-/// fall back to `models_cache.json` here (that would reintroduce gpt-5.5's
+/// fall back to the classic tool template here (that would reintroduce its
 /// freeform apply_patch).
 fn load_codex_native_responses_template() -> Value {
     let text = include_str!("resources/codex_native_responses_template.json");
@@ -1882,7 +2484,7 @@ fn load_codex_deepseek_official_catalog_models() -> Vec<Value> {
 
 /// Official vendor catalog entries for the provider in `config_text`, if its
 /// gateway ships one. Only the `NativeResponses` profile qualifies: ProxyChat
-/// runs through cc-switch's converter (gpt-5.5 template contract) and the
+/// runs through cc-switch's converter (classic tool template contract) and the
 /// Anthropic transform drops custom tools, so both must keep their existing
 /// templates. Host-driven like the web_search blacklist, so existing providers
 /// pick it up on their next switch without a re-save.
@@ -1998,24 +2600,21 @@ fn codex_vendor_catalog_model_entry(
 /// When Codex requires a new field, add it here AND to the static templates.
 const CODEX_CATALOG_PARSER_REQUIRED_FIELDS: &[&str] = &[
     "supports_reasoning_summaries",
-    // codex 0.148.0 rejects the catalog without it (#6661); a models_cache.json
-    // written by an older build can lack it.
+    // codex 0.148.0 rejects the catalog without it (#6661); official rows from
+    // `codex debug models --bundled` and vendor files can lack it.
     "supports_parallel_tool_calls",
 ];
 
-/// `models_cache.json` is shared by every Codex install on the machine (npm
-/// CLI, desktop-bundled binary, ...), and each version serializes its own
-/// `ModelInfo` shape — the cache's field set follows whichever process wrote
-/// it last, so it cannot be assumed to satisfy the current external-catalog
-/// schema (observed live: 0.144.5 requires `supports_reasoning_summaries`
-/// while a coexisting build kept rewriting the cache without it). Backfill
-/// ONLY parser-required fields from the bundled static template: optional
-/// capability fields keep their missing-means-default semantics, and existing
-/// values always win.
+/// Rows that come from outside this repo (official rows from whichever `codex`
+/// binary is on the machine, bundled vendor files) follow their writer's
+/// `ModelInfo` shape and cannot be assumed to satisfy the current
+/// external-catalog schema (observed live: 0.144.5 requires
+/// `supports_reasoning_summaries` while a coexisting build omitted it).
+/// Backfill ONLY parser-required fields from the classic tool template:
+/// optional capability fields keep their missing-means-default semantics, and
+/// existing values always win.
 fn fill_template_fields_from_static(template: &mut Value) {
-    let Some(static_template) = load_codex_model_template_static() else {
-        return;
-    };
+    let static_template = load_codex_classic_tool_template();
     let (Some(template_obj), Some(static_obj)) =
         (template.as_object_mut(), static_template.as_object())
     else {
@@ -2028,50 +2627,6 @@ fn fill_template_fields_from_static(template: &mut Value) {
             }
         }
     }
-}
-
-fn load_codex_model_catalog_template_uncached() -> Result<Value, AppError> {
-    // ① models_cache.json (created by Codex when it connects to OpenAI)
-    if let Some(mut template) = load_codex_model_template_from_cache()? {
-        fill_template_fields_from_static(&mut template);
-        return Ok(template);
-    }
-    // ② codex CLI (PATH + platform-specific common paths)
-    if let Some(mut template) = load_codex_model_template_from_bundled()? {
-        fill_template_fields_from_static(&mut template);
-        return Ok(template);
-    }
-    // ③ Static fallback bundled at compile time
-    if let Some(template) = load_codex_model_template_static() {
-        return Ok(template);
-    }
-
-    Err(AppError::Message(format!(
-        "Codex model catalog template `{CODEX_MODEL_CATALOG_TEMPLATE_SLUG}` not found. Please start Codex once so models_cache.json is available, or ensure the `codex` CLI is on PATH."
-    )))
-}
-
-fn get_or_load_codex_model_catalog_template<F>(
-    cache: &OnceCell<Value>,
-    loader: F,
-) -> Result<Value, AppError>
-where
-    F: FnOnce() -> Result<Value, AppError>,
-{
-    cache.get_or_try_init(loader).cloned()
-}
-
-#[cfg(not(test))]
-fn load_codex_model_catalog_template() -> Result<Value, AppError> {
-    get_or_load_codex_model_catalog_template(
-        &CODEX_MODEL_CATALOG_TEMPLATE_CACHE,
-        load_codex_model_catalog_template_uncached,
-    )
-}
-
-#[cfg(test)]
-fn load_codex_model_catalog_template() -> Result<Value, AppError> {
-    load_codex_model_catalog_template_uncached()
 }
 
 #[cfg(test)]
@@ -2092,22 +2647,234 @@ fn codex_model_catalog_from_specs(
     json!({ "models": entries })
 }
 
+/// 目录/归属判断里的虚拟模型识别：剥掉 `[1M]` 本地标记再比较，行内模型带标记时
+/// 不另立目录条目，也不影响虚拟项的补发。
+fn codex_model_is_auto_virtual(model: &str) -> bool {
+    crate::proxy::model_mapper::strip_one_m_suffix_for_upstream(model)
+        == crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_MODEL_ID
+}
+
+fn codex_auto_virtual_spec() -> CodexCatalogModelSpec {
+    CodexCatalogModelSpec {
+        model: crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_MODEL_ID.to_string(),
+        display_name: Some(
+            crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_DISPLAY_NAME.to_string(),
+        ),
+        ..CodexCatalogModelSpec::default()
+    }
+}
+
+/// User-configured model catalogue plus the top-level Copilot model. Auto is included only
+/// when explicitly present in the model catalogue or selected as the top-level model; the
+/// account-specific capability gate is applied by the form when it builds that catalogue.
 fn codex_model_catalog_from_settings(
     settings: &Value,
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<Option<Value>, AppError> {
-    let specs = codex_catalog_model_specs(settings);
+    let mut specs = codex_catalog_model_specs(settings);
+    let top_model = codex_top_level_model(config_text);
+    if let Some(ref model) = top_model {
+        if codex_model_is_auto_virtual(model)
+            && !specs.iter().any(|s| codex_model_is_auto_virtual(&s.model))
+        {
+            specs.insert(0, codex_auto_virtual_spec());
+        }
+    }
+    if matches!(profile, CodexCatalogToolProfile::Copilot) {
+        if let Some(ref model) = top_model {
+            if !codex_model_is_auto_virtual(model) && !specs.iter().any(|s| s.model == *model) {
+                specs.push(CodexCatalogModelSpec {
+                    model: model.clone(),
+                    ..CodexCatalogModelSpec::default()
+                });
+            }
+        }
+    }
     if specs.is_empty() {
         return Ok(None);
     }
-    codex_catalog_from_specs_for_row(&specs, config_text, profile).map(Some)
+    let mut catalog = codex_catalog_from_specs_for_row(&specs, config_text, profile)?;
+    let keep_official_speed_tiers = codex_card_keeps_official_speed_tiers(settings);
+    catalog["cc_switch_official_speed_tiers"] = json!(keep_official_speed_tiers);
+    if let Some(model) = codex_card_auto_review_model(settings) {
+        apply_codex_auto_review_model(&mut catalog, model);
+    }
+    if keep_official_speed_tiers {
+        apply_codex_official_speed_tiers(&mut catalog, config_text, profile);
+    }
+    if let Some(entries) = catalog.get_mut("models").and_then(Value::as_array_mut) {
+        apply_codex_per_model_tiers(entries, &specs, profile);
+    }
+    Ok(Some(catalog))
+}
+
+/// 模型列表里逐行设的 Fast / Lite / 工具模式（`modelCatalog.models[].fast` / `.lite` /
+/// `.toolMode`），覆盖旧版卡上的「保留官方 Fast 档」、Lite 的默认值（显式目录行默认不用 Lite）和
+/// 模板或官方条目的 `tool_mode`，聚合下也生效。只在原生 Responses 下写进
+/// 目录：Chat / Anthropic 转换不认识这些字段。不论哪种格式都留 `cc_switch_*` 标记，编辑当前卡时
+/// 从 live 目录反向解析才还原得出用户的选择。
+fn apply_codex_per_model_tiers(
+    entries: &mut [Value],
+    specs: &[CodexCatalogModelSpec],
+    profile: CodexCatalogToolProfile,
+) {
+    let native = profile == CodexCatalogToolProfile::NativeResponses;
+    let official = if native && specs.iter().any(|spec| spec.fast == Some(true)) {
+        codex_openai_official_models()
+    } else {
+        Vec::new()
+    };
+    for (entry, spec) in entries.iter_mut().zip(specs) {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        if let Some(fast) = spec.fast {
+            obj.insert("cc_switch_fast".into(), json!(fast));
+        }
+        if let Some(lite) = spec.lite {
+            obj.insert("cc_switch_lite".into(), json!(lite));
+        }
+        if let Some(mode) = &spec.tool_mode {
+            obj.insert("cc_switch_tool_mode".into(), json!(mode));
+        }
+        if !native {
+            continue;
+        }
+        if let Some(fast) = spec.fast {
+            let (service_tiers, speed_tiers) = if fast {
+                codex_fast_tiers_for(&spec.model, &official)
+            } else {
+                (json!([]), json!([]))
+            };
+            obj.insert("service_tiers".into(), service_tiers);
+            obj.insert("additional_speed_tiers".into(), speed_tiers);
+        }
+        if let Some(lite) = spec.lite {
+            obj.insert("use_responses_lite".into(), json!(lite));
+        }
+        if let Some(mode) = &spec.tool_mode {
+            obj.insert("tool_mode".into(), json!(mode));
+        }
+    }
+}
+
+/// 打开 Fast 的行用哪套速度档：命中官方条目且官方带速度档时照搬官方的（同卡上的「保留官方
+/// Fast 档」），否则用 Codex 认的最小声明——`priority` 档，Codex 选 Fast 时据此发
+/// `service_tier = "priority"`。
+fn codex_fast_tiers_for(model: &str, official: &[Value]) -> (Value, Value) {
+    let non_empty = |value: Option<&Value>| {
+        value
+            .filter(|tiers| tiers.as_array().is_some_and(|tiers| !tiers.is_empty()))
+            .cloned()
+    };
+    if let Some(found) = find_codex_official_model(model, official) {
+        if let Some(service_tiers) = non_empty(found.get("service_tiers")) {
+            let speed_tiers =
+                non_empty(found.get("additional_speed_tiers")).unwrap_or_else(|| json!(["fast"]));
+            return (service_tiers, speed_tiers);
+        }
+    }
+    (
+        json!([{ "id": "priority", "name": "Fast", "description": "Faster responses" }]),
+        json!(["fast"]),
+    )
+}
+
+/// 旧版卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。界面已改成逐行的
+/// Fast（[`apply_codex_per_model_tiers`]）：表单打开旧卡时把它换成 GPT 行的 `fast: true`，
+/// 保存后就不再写这个键。没重新保存过的卡（含旧版设备同步来的）仍按它生成目录，和以前一样
+/// 只在直连、路由下生效；反向解析也照旧还原它，交给表单去换。
+fn codex_card_keeps_official_speed_tiers(settings: &Value) -> bool {
+    settings
+        .get("modelCatalog")
+        .and_then(|catalog| catalog.get("officialSpeedTiers"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// 把官方的速度档还给镜像官方的 GPT 行（[`codex_official_model_entry`] 默认清空）。
+///
+/// Codex 只在目录行声明了这一档时才发 `service_tier`：没声明时 `config.toml` 里的
+/// `service_tier = "fast"` 会被略过并打一条警告，声明了就照发 `"priority"`（0.166 实测）。
+/// 所以只有后面接官方账号的中转（如 CPA）才该打开，而且打开后之前在官方卡下选过的 Fast
+/// 会立刻在这家生效。只认原生 Responses：Chat 转换会把这个字段原样转给不认识它的上游。
+fn apply_codex_official_speed_tiers(
+    catalog: &mut Value,
+    config_text: &str,
+    profile: CodexCatalogToolProfile,
+) {
+    if profile != CodexCatalogToolProfile::NativeResponses
+        || codex_official_vendor_catalog_models(config_text, profile).is_some()
+    {
+        return;
+    }
+    let Some(entries) = catalog.get_mut("models").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let official = codex_openai_official_models();
+    for entry in entries.iter_mut() {
+        let Some(slug) = entry.get("slug").and_then(Value::as_str) else {
+            continue;
+        };
+        // 生成时按同一规则找官方条目：找得到的行就是镜像出来的那些。
+        let Some(found) = find_codex_official_model(slug, &official) else {
+            continue;
+        };
+        let tiers =
+            ["service_tiers", "additional_speed_tiers"].map(|key| (key, found.get(key).cloned()));
+        if let Some(obj) = entry.as_object_mut() {
+            for (key, value) in tiers {
+                if let Some(value) = value {
+                    obj.insert(key.to_string(), value);
+                }
+            }
+        }
+    }
+}
+
+/// 卡上选的自动审批模型（`modelCatalog.autoReviewModel`），空串当作没选。只在直连、路由
+/// 下生效：聚合下用聚合设置里的（`settings::codex_stack_auto_review_model`）。
+fn codex_card_auto_review_model(settings: &Value) -> Option<&str> {
+    settings
+        .get("modelCatalog")
+        .and_then(|catalog| catalog.get("autoReviewModel"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+}
+
+/// Codex 自动审批（Auto Review）用的模型：写进目录每一行的 `auto_review_model_override`。
+/// Codex 按主模型那一行的这个字段选审批模型（codex-rs `ext/guardian-reviewer/src/model.rs`），
+/// 主模型可以是目录里任何一行，所以每行都写。审批请求和主对话走同一家：直连、路由下只能
+/// 选这一家目录里的模型，聚合下可以选别家发布的 `ccs-*` 模型。
+///
+/// 不写时 Codex 用供应商默认的 `codex-auto-review`，目录里没有它（第三方的目录）就由主模型
+/// 自己审批。`model` 不在目录里时不写：Codex 照样会拿这个名字发请求，上游多半不认。
+/// 返回是否写了。
+pub(crate) fn apply_codex_auto_review_model(catalog: &mut Value, model: &str) -> bool {
+    let Some(entries) = catalog.get_mut("models").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    if !entries
+        .iter()
+        .any(|entry| entry.get("slug").and_then(Value::as_str) == Some(model))
+    {
+        return false;
+    }
+    for entry in entries.iter_mut() {
+        if let Some(obj) = entry.as_object_mut() {
+            obj.insert("auto_review_model_override".to_string(), json!(model));
+        }
+    }
+    true
 }
 
 /// Codex 自带的 OpenAI 官方模型列表（`codex debug models --bundled`），给第三方的 GPT
 /// 行按模型名找官方条目用。只缓存成功读到的列表：Codex 升级后要重启 CC Switch 才换新。
 #[cfg(not(test))]
-static CODEX_OPENAI_OFFICIAL_MODELS_CACHE: OnceCell<Vec<Value>> = OnceCell::new();
+static CODEX_OPENAI_OFFICIAL_MODELS_CACHE: std::sync::Mutex<Option<Vec<Value>>> =
+    std::sync::Mutex::new(None);
 
 #[cfg(test)]
 thread_local! {
@@ -2118,23 +2885,22 @@ thread_local! {
 
 /// 编译期内置的 gpt-5.5：本机没有可用的 `codex` 时唯一的官方条目。
 fn codex_static_official_models() -> Vec<Value> {
-    load_codex_model_template_static()
-        .and_then(|template| normalize_codex_native_rows(vec![template]))
-        .unwrap_or_default()
+    normalize_codex_native_rows(vec![load_codex_classic_tool_template()]).unwrap_or_default()
 }
 
 /// 和账号无关的 OpenAI 官方模型列表。不用 `models_cache.json`：它是哪个账号、哪个版本
 /// 写的证明不了（见 `codex_official_models`）。
 #[cfg(not(test))]
 fn codex_openai_official_models() -> Vec<Value> {
-    CODEX_OPENAI_OFFICIAL_MODELS_CACHE
-        .get_or_try_init(|| {
-            load_codex_bundled_models()
-                .and_then(normalize_codex_native_rows)
-                .ok_or(())
-        })
-        .cloned()
-        .unwrap_or_else(|_| codex_static_official_models())
+    // 持锁加载：并发的首次调用排队等结果，不会同时各跑一遍 `codex`；没读到就不缓存。
+    use crate::sync_utils::MutexExt;
+    let mut cache = CODEX_OPENAI_OFFICIAL_MODELS_CACHE.lock_recover();
+    if cache.is_none() {
+        *cache = load_codex_bundled_models()
+            .ok()
+            .and_then(normalize_codex_native_rows);
+    }
+    cache.clone().unwrap_or_else(codex_static_official_models)
 }
 
 #[cfg(test)]
@@ -2172,25 +2938,35 @@ fn find_codex_official_model<'a>(model: &str, candidates: &'a [Value]) -> Option
     })
 }
 
-/// 第三方供应商上命中官方的 GPT 行：官方条目整条照搬（提示词、工具、档位、窗口都以官方
-/// 为准，不接受行里的覆盖值；窗口不同时在 `config.toml` 里设 `model_context_window`），
-/// 只改掉属于官方账号或官方后端的字段。
+/// 第三方供应商上命中官方的 GPT 行：保留官方的提示词和工具，窗口与档位接受显式覆盖，
+/// 未配置时保持官方默认。其余只改掉属于官方账号或官方后端的字段。
 fn codex_official_model_entry(
     official: &Value,
     model: &str,
     priority: usize,
     profile: CodexCatalogToolProfile,
+    context_window: Option<u64>,
+    display_name: Option<&str>,
 ) -> Value {
     let mut entry = official.clone();
     let Some(obj) = entry.as_object_mut() else {
         return json!({});
     };
-    // 前缀、命名空间命中的别名（`gpt-5.5-high`）不冒用官方的显示名。
-    if obj.get("slug").and_then(Value::as_str) != Some(model) {
+    // 前缀、命名空间命中的别名（`gpt-5.5-high`）不冒用官方的显示名；用户填的显示名只影响
+    // 选择器里的文字，照用。
+    if let Some(name) = display_name {
+        obj.insert("display_name".to_string(), json!(name));
+    } else if obj.get("slug").and_then(Value::as_str) != Some(model) {
         obj.insert("display_name".to_string(), json!(model));
     }
     obj.insert("slug".to_string(), json!(model));
     obj.insert("priority".to_string(), json!(1000 + priority));
+    if let Some(window) = context_window {
+        obj.insert("context_window".to_string(), json!(window));
+        // Codex clamps model_context_window to max_context_window. A stale
+        // official maximum would silently cap the user's explicit window.
+        obj.insert("max_context_window".to_string(), json!(window));
+    }
     // 官方隐藏的条目用户明确写了，也要出现在选择器里。
     obj.insert("visibility".to_string(), json!("list"));
     // 速度档、升级提示归官方账号。
@@ -2207,19 +2983,42 @@ fn codex_official_model_entry(
     entry
 }
 
-/// 目录里的一行是不是按 `official` 原样镜像出来的：反向解析会保留的几项（显示名、窗口、
-/// 模态、并行工具调用）都和重新镜像的结果相同，只还原模型名才不丢东西。
+/// 官方镜像在没有用户覆盖时的样子（反向解析拿它比对）。
+fn codex_official_mirror_baseline(official: &Value, model: &str) -> Value {
+    codex_official_model_entry(
+        official,
+        model,
+        0,
+        CodexCatalogToolProfile::NativeResponses,
+        None,
+        None,
+    )
+}
+
+/// 除窗口外，反向解析会保留的显示名、模态、并行工具调用是否和官方镜像一致。
+/// 镜像的官方能力不用存回表单，显式窗口、显示名另行还原。用户改过显示名的镜像
+/// 仍带官方的 `description`；旧版 ProxyChat 克隆模板时把 `description` 写成显示名，
+/// 靠这一点区分，免得把旧行误当镜像、丢掉用户填的窗口。
 fn is_codex_official_mirror(entry: &Value, model: &str, official: &Value) -> bool {
-    let expected =
-        codex_official_model_entry(official, model, 0, CodexCatalogToolProfile::NativeResponses);
-    [
-        "display_name",
-        "context_window",
-        "input_modalities",
-        "supports_parallel_tool_calls",
-    ]
-    .iter()
-    .all(|key| entry.get(*key) == expected.get(*key))
+    let expected = codex_official_mirror_baseline(official, model);
+    // 旧格式只有 base_instructions。提示词和工具也须匹配，避免把 Anthropic
+    // 通用模板或从其他模型克隆的 Chat 条目误认成官方镜像。
+    if entry
+        .get("model_messages")
+        .and_then(|messages| messages.get("instructions_template"))
+        .is_none()
+        && ["base_instructions", "apply_patch_tool_type"]
+            .iter()
+            .any(|key| entry.get(*key) != expected.get(*key))
+    {
+        return false;
+    }
+    let renamed_mirror = entry.get("description") == expected.get("description")
+        && entry.get("description") != entry.get("display_name");
+    (renamed_mirror || entry.get("display_name") == expected.get("display_name"))
+        && ["input_modalities", "supports_parallel_tool_calls"]
+            .iter()
+            .all(|key| entry.get(*key) == expected.get(*key))
 }
 
 /// The catalog for one provider's models: its official vendor catalog when the
@@ -2229,6 +3028,7 @@ fn codex_catalog_from_specs_for_row(
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<Value, AppError> {
+    let windows = RowWindows::of(config_text);
     // Vendors that publish an OFFICIAL Codex models.json for their native
     // `/responses` gateway get it mirrored verbatim instead of the neutral
     // template: its freeform apply_patch, vendor harness base_instructions and
@@ -2238,28 +3038,40 @@ fn codex_catalog_from_specs_for_row(
         let entries: Vec<Value> = specs
             .iter()
             .enumerate()
-            .map(|(index, spec)| codex_vendor_catalog_model_entry(&vendor_models, spec, index))
+            .map(|(index, spec)| {
+                let mut entry = codex_vendor_catalog_model_entry(&vendor_models, spec, index);
+                if windows.window.is_some()
+                    || windows.limit.is_some()
+                    || spec.context_window.is_some()
+                {
+                    sink_row_windows(&mut entry, &windows, true);
+                }
+                entry
+            })
             .collect();
         return Ok(json!({ "models": entries }));
     }
 
-    let default_context_window =
-        extract_codex_top_level_u64(config_text, "model_context_window").unwrap_or(128_000);
+    let configured_context_window = windows.window;
+    let default_context_window = configured_context_window.unwrap_or(128_000);
 
-    // Native providers use the bundled clean template (no freeform apply_patch,
-    // no cache dependency); proxy-chat providers keep cloning Codex's gpt-5.5
-    // entry so the proxy can rewrite custom<->function tools as before.
+    // Native providers use the bundled clean template (no freeform apply_patch);
+    // ProxyChat and Copilot clone the bundled classic tool template so their
+    // proxy paths retain custom<->function tool support.
     let template = match profile {
         CodexCatalogToolProfile::NativeResponses | CodexCatalogToolProfile::Anthropic => {
             load_codex_native_responses_template()
         }
-        CodexCatalogToolProfile::ProxyChat => load_codex_model_catalog_template()?,
+        CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot => {
+            load_codex_classic_tool_template()
+        }
     };
     // 命中 OpenAI 官方条目的行照搬官方（写了目录之后 Codex 只认文件里的条目，通用模板
     // 会顶掉 GPT 自己的提示词），其余行照旧按模板生成。Responses→Anthropic 的转换会丢掉
-    // 官方条目里的 custom 工具，这条路不照搬。
+    // 官方条目里的 custom 工具，这条路不照搬。Copilot 仍按自身的目录配置生成，
+    // 保留账号模型的上下文窗口和并行工具能力，而不是套用官方 GPT 的能力。
     let official = match profile {
-        CodexCatalogToolProfile::Anthropic => Vec::new(),
+        CodexCatalogToolProfile::Anthropic | CodexCatalogToolProfile::Copilot => Vec::new(),
         CodexCatalogToolProfile::NativeResponses | CodexCatalogToolProfile::ProxyChat => {
             codex_openai_official_models()
         }
@@ -2267,18 +3079,64 @@ fn codex_catalog_from_specs_for_row(
     let entries: Vec<Value> = specs
         .iter()
         .enumerate()
-        .map(
-            |(index, spec)| match find_codex_official_model(&spec.model, &official) {
-                Some(found) => codex_official_model_entry(found, &spec.model, index, profile),
-                None => codex_catalog_model_entry(
-                    &template,
-                    spec,
-                    index,
-                    profile,
-                    default_context_window,
-                ),
-            },
-        )
+        .map(|(index, spec)| {
+            let mut entry = match find_codex_official_model(&spec.model, &official) {
+                Some(found) => {
+                    let mut entry = codex_official_model_entry(
+                        found,
+                        &spec.model,
+                        index,
+                        profile,
+                        // Match Codex's global override and Stack's sink_row_windows:
+                        // a provider-wide window takes precedence over a model's.
+                        configured_context_window.or(spec.context_window),
+                        spec.display_name.as_deref(),
+                    );
+                    if let Some(obj) = entry.as_object_mut() {
+                        apply_codex_reasoning_level_override(
+                            obj,
+                            found.get("default_reasoning_level").and_then(Value::as_str),
+                            spec,
+                        );
+                    }
+                    entry
+                }
+                None => {
+                    if profile == CodexCatalogToolProfile::NativeResponses
+                        && spec.model.to_ascii_lowercase().starts_with("gpt-")
+                    {
+                        log::warn!(
+                            "Codex catalog model `{}` did not match any official bundled entry (official_count={}); falling back to native responses template",
+                            spec.model,
+                            official.len()
+                        );
+                    }
+                    codex_catalog_model_entry(
+                        &template,
+                        spec,
+                        index,
+                        profile,
+                        default_context_window,
+                    )
+                }
+            };
+            // ProxyChat aliases such as `gpt-5.5-relay` match the official gpt-5.5
+            // entry by prefix, so the template branch alone is not enough. Apply the
+            // explicit override after both branches converge.
+            if profile == CodexCatalogToolProfile::ProxyChat {
+                if let Some(obj) = entry.as_object_mut() {
+                    apply_catalog_base_instructions_override(obj, spec);
+                }
+            }
+            // A changed window needs a matching compaction threshold in single-provider
+            // catalogs too. Otherwise an official/template threshold can stay at 244800
+            // even after the user requests 1M. Keep untouched official defaults intact.
+            if windows.window.is_some() || windows.limit.is_some() || spec.context_window.is_some()
+            {
+                sink_row_windows(&mut entry, &windows, true);
+            }
+            entry
+        })
         .collect();
     Ok(json!({ "models": entries }))
 }
@@ -2289,7 +3147,8 @@ pub(crate) struct CodexCatalogPlan {
     pub catalog: Option<Value>,
 }
 
-/// 要不要关掉 web_search：Responses→Anthropic 的转换会丢掉这个内置工具，一律关；原生
+/// 要不要关掉 web_search：Responses→Anthropic 的转换会丢掉这个内置工具，Copilot 也不
+/// 提供这个托管工具，两者一律关；原生
 /// Responses 网关按拒收名单判定（MiMo、LongCat、MiniMax 等按域名或模型品牌，Qwen3-Coder
 /// 按模型）；其余保持 Codex 的默认。只在有模型目录时才看名单。
 pub(crate) fn codex_disables_web_search(
@@ -2298,7 +3157,7 @@ pub(crate) fn codex_disables_web_search(
     profile: CodexCatalogToolProfile,
 ) -> bool {
     match profile {
-        CodexCatalogToolProfile::Anthropic => true,
+        CodexCatalogToolProfile::Anthropic | CodexCatalogToolProfile::Copilot => true,
         CodexCatalogToolProfile::NativeResponses => {
             !codex_catalog_model_specs(settings).is_empty()
                 && codex_native_gateway_rejects_web_search(config_text)
@@ -2319,20 +3178,43 @@ pub(crate) fn plan_codex_model_catalog(
     })
 }
 
-/// 一家第三方供应商发布的模型：行里的模型目录；没有配置目录时只有行的 `model`。
-fn codex_published_specs(settings: &Value, config_text: &str) -> Vec<CodexCatalogModelSpec> {
-    let specs = codex_catalog_model_specs(settings);
-    if !specs.is_empty() {
-        return specs;
+/// 只含一个模型的目录（GPT 模型照样镜像官方条目）：行里没配目录、又得盖掉别家留下的目录
+/// 指针时用（`-c` 删不掉键）。
+pub(crate) fn codex_single_model_catalog(
+    model: &str,
+    config_text: &str,
+    profile: CodexCatalogToolProfile,
+) -> Result<Value, AppError> {
+    let specs = [CodexCatalogModelSpec {
+        model: model.to_string(),
+        ..CodexCatalogModelSpec::default()
+    }];
+    let mut catalog = codex_catalog_from_specs_for_row(&specs, config_text, profile)?;
+    // 行里本来就没配目录：Lite 跟 Codex 自己的默认（同 `codex_stack_third_party_rows`）。
+    if let Some(Value::Array(entries)) = catalog.get_mut("models") {
+        apply_codex_responses_lite(entries, &specs, profile, true);
     }
-    codex_top_level_model(config_text)
-        .map(|model| {
-            vec![CodexCatalogModelSpec {
+    Ok(catalog)
+}
+
+fn codex_published_specs(settings: &Value, config_text: &str) -> Vec<CodexCatalogModelSpec> {
+    let mut specs = codex_catalog_model_specs(settings);
+    if let Some(model) = codex_top_level_model(config_text) {
+        if codex_model_is_auto_virtual(&model) {
+            if !specs
+                .iter()
+                .any(|spec| codex_model_is_auto_virtual(&spec.model))
+            {
+                specs.insert(0, codex_auto_virtual_spec());
+            }
+        } else if specs.is_empty() {
+            specs.push(CodexCatalogModelSpec {
                 model,
                 ..CodexCatalogModelSpec::default()
-            }]
-        })
-        .unwrap_or_default()
+            });
+        }
+    }
+    specs
 }
 
 /// Stack 模型用：一家第三方供应商发布的模型名（按目录顺序）。`config_text` 是行里的
@@ -2350,6 +3232,7 @@ pub(crate) struct CodexCatalogRow<'a> {
     /// 这一家归一化后的配置（`CodexProjection::catalog_input_text`）：地址、模型名、窗口。
     pub config_text: &'a str,
     /// 这一家自己的工具 profile：各家的请求走各自的转换，目录要和转换对得上。
+    /// Auto appears here only when selected and published in the provider's configured catalogue.
     pub profile: CodexCatalogToolProfile,
 }
 
@@ -2372,23 +3255,62 @@ pub(crate) enum CodexStackRoute<'a> {
     },
 }
 
-/// 合并目录里 Stack 行统一的 `comp_hash`。Codex 在一个会话记下的值变了时会压缩一次；
-/// 模板带来的值会随来源漂移（DeepSeek 官方目录是 "3000"，从 Codex 缓存克隆的 gpt-5.5
-/// 跟着缓存变），固定值才稳定。路由那家的行不改：它的值要和名单为空时的目录一致，否则
-/// 加进第一家、移除最后一家都会让路由上的会话恢复时被压缩一次。
+/// 合并目录里 Stack 行统一的 `comp_hash`。Codex 在一个会话记下的值变了时，会先用**上一个
+/// 模型**压缩一次（codex-rs `maybe_run_previous_model_inline_compact`）；模板带来的值会随
+/// 来源漂移（DeepSeek 官方目录是 "3000"，镜像官方的 GPT 行也是），固定值才稳定。
+///
+/// 第三方路由那家的行也写这个值：否则在它和 Stack 行之间切换都要先用上一家压缩，上一家
+/// 不可用（额度用完）时压缩失败，而自定义供应商不会改用当前模型重试，会话从此每轮都卡在
+/// 上一家（#8485）。代价是加进第一家、移除最后一家时，路由上原本带值的会话会用路由那家
+/// 自己的模型压缩一次。官方路由的原生行不改：失败时 Codex 会改用当前模型重试，官方的
+/// 压缩语义也要保留。
 const CODEX_STACK_COMP_HASH: &str = "cc-switch";
+
+/// 让一行加入合并目录里共用历史的那组：`comp_hash` 按工具协议分组，同协议的行共用一个值。
+///
+/// 镜像官方条目的第三方 GPT 行带着 `tool_mode: "code_mode_only"`，shell 调用在历史里是
+/// custom 工具 `exec`；其余第三方行是 direct，只有 `exec_command`。两者若共用一个值，切换时
+/// 不压缩，direct 模型会照着历史调用不存在的 `exec`，每轮都报 `unsupported call: exec`
+/// （#8676）。所以协议不同就分开：跨组切换先用上一家压缩，把对方协议的调用收进摘要；
+/// 组内切换照旧不压缩（#8485）。代价是跨组切换时上一家若不可用，压缩会失败，#8485 在这条
+/// 路径上回来；组内换一家或新开会话都能绕开。direct 行沿用 [`CODEX_STACK_COMP_HASH`]，
+/// 老会话记下的值不变；逐行选了直接调用的行写着 `tool_mode: "direct"`，和没写的是同一组。
+fn join_stack_history(obj: &mut serde_json::Map<String, Value>) {
+    let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
+        Some(mode) if mode != "direct" => format!("{CODEX_STACK_COMP_HASH}-{mode}"),
+        _ => CODEX_STACK_COMP_HASH.to_string(),
+    };
+    obj.insert("comp_hash".to_string(), json!(comp_hash));
+}
 
 /// Stack 名单非空时的模型目录：路由那家的行在前，各 Stack 供应商的行按名单顺序在后，
 /// `priority` 统一重新编号。
 ///
 /// 窗口类全局键（`model_context_window`、`model_auto_compact_token_limit`）这时不写进
 /// `config.toml`（Codex 会拿它覆盖所有行），改由各家写进自己的行，见 [`sink_row_windows`]。
+///
+/// `classic_subagents`：每一行都改用经典子 agent 工具，见 [`CODEX_CLASSIC_SUBAGENTS`]。
 pub(crate) fn plan_codex_stack_catalog(
     route: CodexStackRoute<'_>,
     stack: &[CodexStackCatalogMember<'_>],
+    classic_subagents: bool,
 ) -> Result<Value, AppError> {
+    let route_speed_tiers = match &route {
+        CodexStackRoute::ThirdParty(row) => {
+            Some(codex_card_keeps_official_speed_tiers(row.settings))
+        }
+        CodexStackRoute::Official { .. } => None,
+    };
     let mut entries = match route {
-        CodexStackRoute::ThirdParty(row) => codex_stack_third_party_rows(&row)?,
+        CodexStackRoute::ThirdParty(row) => {
+            let mut rows = codex_stack_third_party_rows(&row)?;
+            for entry in &mut rows {
+                if let Some(obj) = entry.as_object_mut() {
+                    join_stack_history(obj);
+                }
+            }
+            rows
+        }
         CodexStackRoute::Official {
             mut native,
             config_text,
@@ -2412,7 +3334,7 @@ pub(crate) fn plan_codex_stack_catalog(
             let Some(obj) = entry.as_object_mut() else {
                 continue;
             };
-            obj.insert("comp_hash".to_string(), json!(CODEX_STACK_COMP_HASH));
+            join_stack_history(obj);
             let Some(model) = obj.get("slug").and_then(Value::as_str).map(str::to_string) else {
                 continue;
             };
@@ -2445,23 +3367,39 @@ pub(crate) fn plan_codex_stack_catalog(
                 "description".to_string(),
                 json!(crate::mode::stack::model_description(&model, window)),
             );
-            // 第三方不支持 Responses Lite 协议。
-            if obj.get("use_responses_lite") == Some(&Value::Bool(true)) {
-                obj.insert("use_responses_lite".to_string(), Value::Bool(false));
-            }
             entries.push(entry);
         }
     }
     for (index, entry) in entries.iter_mut().enumerate() {
         if let Some(obj) = entry.as_object_mut() {
             obj.insert("priority".to_string(), json!(index + 1));
+            if classic_subagents {
+                obj.insert(
+                    "multi_agent_version".to_string(),
+                    json!(CODEX_CLASSIC_SUBAGENTS),
+                );
+            }
         }
     }
-    Ok(json!({ "models": entries }))
+    let mut catalog = json!({ "models": entries });
+    if let Some(keep) = route_speed_tiers {
+        catalog["cc_switch_official_speed_tiers"] = json!(keep);
+    }
+    Ok(catalog)
 }
 
-/// 一家第三方供应商在合并目录里的行（`comp_hash` 保持模板的值）。
-fn codex_stack_third_party_rows(row: &CodexCatalogRow<'_>) -> Result<Vec<Value>, AppError> {
+/// Codex 按目录行的 `multi_agent_version` 决定子 agent 用哪套工具（codex-rs
+/// `session/turn_context.rs`）。新版（`"v2"`）把派给子 agent 的任务交给主 agent 那家后端加密，
+/// 子 agent 换到别家就解不开；经典（`"v1"`）的任务是明文。聚合模式下主、子 agent 可以是不同
+/// 的供应商，用户打开设置后每一行都写经典（包括官方行：官方签发的密文第三方同样解不开）。
+/// `config.toml` 里 `[features] multi_agent_v2 = true` 比目录优先，这时写了也不生效。
+const CODEX_CLASSIC_SUBAGENTS: &str = "v1";
+
+/// 一家第三方供应商在合并目录里的行（`comp_hash` 保持模板的值，由调用方经
+/// [`join_stack_history`] 统一改写）。
+pub(crate) fn codex_stack_third_party_rows(
+    row: &CodexCatalogRow<'_>,
+) -> Result<Vec<Value>, AppError> {
     let specs = codex_published_specs(row.settings, row.config_text);
     if specs.is_empty() {
         return Ok(Vec::new());
@@ -2474,11 +3412,46 @@ fn codex_stack_third_party_rows(row: &CodexCatalogRow<'_>) -> Result<Vec<Value>,
         },
         _ => Vec::new(),
     };
+    let follows_codex_default = codex_catalog_model_specs(row.settings).is_empty();
     let windows = RowWindows::of(row.config_text);
     for entry in &mut entries {
         sink_row_windows(entry, &windows, true);
     }
+    apply_codex_responses_lite(&mut entries, &specs, row.profile, follows_codex_default);
+    apply_codex_per_model_tiers(&mut entries, &specs, row.profile);
     Ok(entries)
+}
+
+/// 决定 CC Switch 替一家第三方生成的目录行用不用 Responses Lite。
+///
+/// 行里没配模型目录时，这家在直连、路由下不写目录，Codex 用自己的官方条目，GPT-6 系列
+/// 走 Responses Lite（请求带 `reasoning.context = "all_turns"`）。CC Switch 不得不替它写
+/// 目录时（聚合的合并目录、「打开终端」盖掉上一家留下的指针）照着来，同一家在各条路径上
+/// 发的请求一致：按官方客户端转给官方后端的中转会自己加 Lite 头，请求里缺 all_turns 就被拒
+/// （#9665）。显式配了目录的行、走转换的行仍不用 Lite（转换层不认识它）。
+fn apply_codex_responses_lite(
+    entries: &mut [Value],
+    specs: &[CodexCatalogModelSpec],
+    profile: CodexCatalogToolProfile,
+    row_has_no_catalog: bool,
+) {
+    let official = if row_has_no_catalog && profile == CodexCatalogToolProfile::NativeResponses {
+        codex_openai_official_models()
+    } else {
+        Vec::new()
+    };
+    for (entry, spec) in entries.iter_mut().zip(specs) {
+        let lite = find_codex_official_model(&spec.model, &official)
+            .and_then(|found| found.get("use_responses_lite"))
+            == Some(&Value::Bool(true));
+        if let Some(obj) = entry.as_object_mut() {
+            if lite {
+                obj.insert("use_responses_lite".to_string(), Value::Bool(true));
+            } else if obj.get("use_responses_lite") == Some(&Value::Bool(true)) {
+                obj.insert("use_responses_lite".to_string(), Value::Bool(false));
+            }
+        }
+    }
 }
 
 /// 一家行里配置的窗口类全局键（见 [`sink_row_windows`]）。
@@ -2513,14 +3486,14 @@ fn sink_row_windows(entry: &mut Value, windows: &RowWindows, third_party: bool) 
             .then(|| obj.get("context_window").and_then(Value::as_u64))
             .flatten()
             .filter(|window| *window > 0)
-            .map(|window| window * 9 / 10)
+            .map(|window| (u128::from(window) * 9 / 10) as u64)
     });
     if let Some(limit) = limit {
         obj.insert("auto_compact_token_limit".to_string(), json!(limit));
     }
 }
 
-/// Reverse of `prepare_codex_config_text_with_model_catalog`: read the
+/// Reverse of `plan_codex_model_catalog`: read the
 /// cc-switch–maintained catalog file referenced by `~/.codex/config.toml` and
 /// convert it back into the simplified shape the frontend table uses:
 /// `{ "models": [{ "model", "displayName"?, "contextWindow"?, hidden overrides... }, ...] }`.
@@ -2618,8 +3591,7 @@ pub(crate) fn resolve_cc_switch_catalog_path(
     // 注意（有意的行为变更）：Windows 上 `/…` 形式的旧 WSL 风格 Linux 路径也会
     // 被视为绝对路径，从而在下方的包含性校验中失败——此前这类路径会因无法匹配
     // 生成文件名而回退为按文件名解析、碰巧能工作。可接受：下一次切换供应商时
-    // 写入侧会重新落一个裸文件名，配置自愈（见
-    // `set_catalog_json_none_removes_cc_switch_owned_by_filename` 的场景注释）。
+    // 写入侧会重写指针（原生目录写绝对路径、WSL 形态目录写裸文件名），配置自愈。
     let is_unix_absolute = catalog_path_str.starts_with('/');
     let resolved = if referenced_path.is_absolute() || is_unix_absolute {
         referenced_path.to_path_buf()
@@ -2681,6 +3653,8 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
         extract_codex_top_level_u64(config_text, "model_context_window").unwrap_or(128_000);
 
     let mut official: Option<Vec<Value>> = None;
+    // 镜像行默认清空速度档，带着就是卡上开了「保留官方 Fast 档」。
+    let mut official_speed_tiers = false;
     let mut entries = Vec::with_capacity(models.len());
     for entry in models {
         let Some(model) = entry
@@ -2698,25 +3672,97 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
         ) {
             continue;
         }
-        // 照搬官方的行只还原模型名，不能把官方值当成用户填的存回库里。通用模板没有
-        // `model_messages`（走 Anthropic 的行不照搬）；旧版 ProxyChat 克隆的 gpt-5.5 模板
-        // 有，但带着用户填的显示名、窗口，下面逐项比对不上，照旧还原。
+        // 官方镜像只还原模型名及窗口、档位的显式差异，不能把官方能力当成用户填的存回库里。
+        // 新旧指令字段都可用于识别；通用模板和旧版 Chat 克隆仍需经过下面的镜像比对。
         if entry
             .get("model_messages")
             .and_then(|messages| messages.get("instructions_template"))
             .is_some()
+            || entry.get("base_instructions").is_some_and(Value::is_string)
         {
             let official = official.get_or_insert_with(codex_openai_official_models);
-            if find_codex_official_model(model, official)
-                .is_some_and(|found| is_codex_official_mirror(entry, model, found))
+            if let Some(found) = find_codex_official_model(model, official)
+                .filter(|found| is_codex_official_mirror(entry, model, found))
             {
-                entries.push(json!({ "model": model }));
+                let mut restored = json!({ "model": model });
+                let fallback_window =
+                    extract_codex_top_level_u64(config_text, "model_context_window")
+                        .or_else(|| found.get("context_window").and_then(Value::as_u64));
+                if let Some(window) = entry
+                    .get("context_window")
+                    .and_then(Value::as_u64)
+                    .filter(|window| *window > 0 && Some(*window) != fallback_window)
+                {
+                    restored["contextWindow"] = json!(window);
+                }
+                let mirrored_name = codex_official_mirror_baseline(found, model);
+                if let Some(name) = entry
+                    .get("display_name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| {
+                        !name.is_empty()
+                            && *name != model
+                            && mirrored_name.get("display_name").and_then(Value::as_str)
+                                != Some(*name)
+                    })
+                {
+                    restored["displayName"] = json!(name);
+                }
+                official_speed_tiers |= entry.get("cc_switch_fast").is_none()
+                    && entry
+                        .get("additional_speed_tiers")
+                        .and_then(Value::as_array)
+                        .is_some_and(|tiers| !tiers.is_empty());
+                // Compare effort IDs, not descriptions: wording changes in the official
+                // catalog must not become sticky user overrides on recovery.
+                let efforts = |row: &Value| {
+                    row.get("supported_reasoning_levels")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|level| level.get("effort").and_then(Value::as_str))
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                };
+                let levels = efforts(entry);
+                if !levels.is_empty()
+                    && (levels != efforts(found)
+                        || entry.get("default_reasoning_level")
+                            != found.get("default_reasoning_level"))
+                {
+                    restored["reasoningLevels"] = json!(levels);
+                    if let Some(default) =
+                        entry.get("default_reasoning_level").and_then(Value::as_str)
+                    {
+                        restored["defaultReasoningLevel"] = json!(default);
+                    }
+                }
+                if let Some(lite) = entry.get("cc_switch_lite").and_then(Value::as_bool) {
+                    restored["lite"] = json!(lite);
+                }
+                if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
+                    restored["fast"] = json!(fast);
+                }
+                if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
+                    restored["toolMode"] = json!(mode);
+                }
+                entries.push(restored);
                 continue;
             }
         }
 
         let mut obj = serde_json::Map::new();
         obj.insert("model".to_string(), json!(model));
+        if let Some(lite) = entry.get("cc_switch_lite").and_then(Value::as_bool) {
+            obj.insert("lite".into(), json!(lite));
+        }
+        if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
+            obj.insert("fast".into(), json!(fast));
+        }
+        if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
+            obj.insert("toolMode".into(), json!(mode));
+        }
 
         if let Some(display_name) = entry
             .get("display_name")
@@ -2762,7 +3808,39 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
         return None;
     }
 
-    Some(json!({ "models": entries }))
+    // 卡上选的自动审批模型写在每一行上（见 `apply_codex_auto_review_model`）：这张卡的行都写着
+    // 同一个、而且是这张卡自己的模型时才还原。聚合设置写的 `ccs-*` 不属于这张卡。
+    let mut overrides = models.iter().filter_map(|entry| {
+        let slug = entry.get("slug").and_then(Value::as_str)?.trim();
+        matches!(
+            crate::mode::stack::decode(&crate::app_config::AppType::Codex, slug),
+            crate::mode::stack::Decoded::Plain
+        )
+        .then(|| {
+            entry
+                .get("auto_review_model_override")
+                .and_then(Value::as_str)
+        })
+    });
+    let auto_review = overrides.next().flatten().filter(|model| {
+        overrides.all(|other| other == Some(*model))
+            && entries
+                .iter()
+                .any(|entry| entry.get("model").and_then(Value::as_str) == Some(*model))
+    });
+
+    let mut simplified = json!({ "models": entries });
+    if let Some(model) = auto_review {
+        simplified["autoReviewModel"] = json!(model);
+    }
+    if catalog
+        .get("cc_switch_official_speed_tiers")
+        .and_then(Value::as_bool)
+        .unwrap_or(official_speed_tiers)
+    {
+        simplified["officialSpeedTiers"] = json!(true);
+    }
+    Some(simplified)
 }
 
 /// Extract a provider-scoped `experimental_bearer_token` from Codex `config.toml`.
@@ -2955,2575 +4033,4 @@ pub fn strip_codex_unified_session_bucket_from_settings(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use serial_test::serial;
-    use std::ffi::OsString;
-
-    #[test]
-    fn official_proxy_route_is_recognized_by_its_address() {
-        let proxy = |url: &str| url == "http://127.0.0.1:15721/v1";
-        for (config, expected) in [
-            ("openai_base_url = \"http://127.0.0.1:15721/v1/\"\n", true),
-            ("model_provider = \"openai\"\nopenai_base_url = \"http://127.0.0.1:15721/v1\"\n", true),
-            ("model_provider = \"custom\"\n[model_providers.custom]\nname = \"OpenAI\"\nbase_url = \"http://127.0.0.1:15721/v1\"\nrequires_openai_auth = true\n", true),
-            // 别的地址（比如其他工具改道到自己的本地服务）不算。
-            ("openai_base_url = \"http://127.0.0.1:10531/v1\"\n", false),
-            // 选了别的 provider，改道不生效。
-            ("model_provider = \"relay\"\nopenai_base_url = \"http://127.0.0.1:15721/v1\"\n", false),
-            // 官方直连的统一会话镜像表没有地址。
-            ("model_provider = \"custom\"\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\n", false),
-            ("model = \"gpt-5.5\"\n", false),
-        ] {
-            assert_eq!(
-                codex_config_routes_official_to_proxy(config, proxy),
-                expected,
-                "{config}"
-            );
-        }
-    }
-
-    #[test]
-    fn codex_id_token_user_identity_requires_a_nonempty_subject() {
-        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#);
-        let subject_payload = URL_SAFE_NO_PAD.encode(json!({ "sub": "stable-user" }).to_string());
-        assert_eq!(
-            extract_codex_id_token_user_identity(&test_codex_id_token("stable-user")),
-            Some("sub:stable-user".to_string())
-        );
-        assert_eq!(extract_codex_id_token_user_identity("not-a-jwt"), None);
-        assert_eq!(
-            extract_codex_id_token_user_identity(&format!("{header}.{subject_payload}")),
-            None
-        );
-        assert_eq!(
-            extract_codex_id_token_user_identity(&format!("{header}.{subject_payload}..extra")),
-            None
-        );
-        assert_eq!(
-            extract_codex_id_token_user_identity(&format!("invalid.{subject_payload}.signature")),
-            None
-        );
-        assert_eq!(
-            extract_codex_id_token_user_identity(&test_codex_id_token("   ")),
-            None
-        );
-
-        let payload = URL_SAFE_NO_PAD.encode(json!({ "email": "user@example.test" }).to_string());
-        assert_eq!(
-            extract_codex_id_token_user_identity(&format!("{header}.{payload}.")),
-            None
-        );
-    }
-
-    struct CodexLiveTestHome {
-        _dir: tempfile::TempDir,
-        original_test_home: Option<OsString>,
-    }
-
-    impl CodexLiveTestHome {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("create isolated Codex live test home");
-            let original_test_home = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            crate::settings::reload_settings().expect("reload settings for isolated test home");
-
-            Self {
-                _dir: dir,
-                original_test_home,
-            }
-        }
-    }
-
-    impl Drop for CodexLiveTestHome {
-        fn drop(&mut self) {
-            match &self.original_test_home {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-            let _ = crate::settings::reload_settings();
-        }
-    }
-
-    #[derive(Debug, PartialEq)]
-    struct CodexLiveTestState {
-        auth_bytes: Vec<u8>,
-        auth_value: Value,
-        config_bytes: Vec<u8>,
-        config_value: toml::Value,
-        catalog_bytes: Vec<u8>,
-        catalog_value: Value,
-        marker_bytes: Vec<u8>,
-        marker_value: Value,
-    }
-
-    fn capture_codex_live_test_state() -> CodexLiveTestState {
-        let auth_bytes = fs::read(get_codex_auth_path()).expect("read live auth bytes");
-        let config_bytes = fs::read(get_codex_config_path()).expect("read live config bytes");
-        let catalog_bytes =
-            fs::read(get_codex_model_catalog_path()).expect("read live catalog bytes");
-        let marker_bytes = fs::read(get_codex_managed_oauth_live_auth_marker_path())
-            .expect("read managed auth marker bytes");
-
-        CodexLiveTestState {
-            auth_value: serde_json::from_slice(&auth_bytes).expect("parse live auth"),
-            config_value: toml::from_str(
-                std::str::from_utf8(&config_bytes).expect("live config must be UTF-8"),
-            )
-            .expect("parse live config"),
-            catalog_value: serde_json::from_slice(&catalog_bytes).expect("parse live catalog"),
-            marker_value: serde_json::from_slice(&marker_bytes).expect("parse managed auth marker"),
-            auth_bytes,
-            config_bytes,
-            catalog_bytes,
-            marker_bytes,
-        }
-    }
-
-    fn seed_rotated_managed_codex_live_state() -> CodexLiveTestState {
-        let id_token = test_codex_id_token("user-a");
-        let auth = codex_managed_oauth_auth_value(
-            "account-a",
-            "access-r1",
-            Some(&id_token),
-            "refresh-r1",
-            "2026-08-06T00:00:01Z",
-        );
-        crate::config::write_json_file(&get_codex_auth_path(), &auth).expect("seed live auth R1");
-        crate::config::write_text_file(
-            &get_codex_config_path(),
-            "# cas-guard-sentinel\nmodel = \"gpt-5.5\"\nmodel_catalog_json = \"cc-switch-model-catalog.json\"\n",
-        )
-        .expect("seed live config");
-        crate::config::write_json_file(
-            &get_codex_model_catalog_path(),
-            &json!({ "models": [{ "slug": "cas-guard-sentinel" }] }),
-        )
-        .expect("seed live catalog");
-        record_codex_managed_oauth_live_auth(&auth, "account-a").expect("seed managed auth marker");
-
-        capture_codex_live_test_state()
-    }
-
-    #[test]
-    #[serial]
-    fn ensure_live_auth_guard_rejects_rotated_refresh_without_mutating_live_bundle() {
-        let _home = CodexLiveTestHome::new();
-        let before = seed_rotated_managed_codex_live_state();
-
-        let result =
-            ensure_codex_live_auth_unchanged_for_managed_account("account-a", "refresh-r0");
-
-        assert!(result.is_err(), "R1 live auth must reject an expected R0");
-        assert_eq!(capture_codex_live_test_state(), before);
-    }
-
-    #[test]
-    #[serial]
-    fn clear_live_auth_guard_rejects_rotated_refresh_without_mutating_live_bundle() {
-        let _home = CodexLiveTestHome::new();
-        let before = seed_rotated_managed_codex_live_state();
-
-        let result =
-            clear_codex_live_auth_for_managed_account_if_unchanged("account-a", Some("refresh-r0"));
-
-        assert!(result.is_err(), "R1 live auth must reject an expected R0");
-        assert_eq!(capture_codex_live_test_state(), before);
-    }
-
-    #[test]
-    fn catalog_tool_profile_from_api_format() {
-        assert_eq!(
-            CodexCatalogToolProfile::from_api_format(Some("anthropic")),
-            CodexCatalogToolProfile::Anthropic
-        );
-        assert_eq!(
-            CodexCatalogToolProfile::from_api_format(Some("openai_responses")),
-            CodexCatalogToolProfile::NativeResponses
-        );
-        assert_eq!(
-            CodexCatalogToolProfile::from_api_format(Some("openai_chat")),
-            CodexCatalogToolProfile::ProxyChat
-        );
-        assert_eq!(
-            CodexCatalogToolProfile::from_api_format(None),
-            CodexCatalogToolProfile::ProxyChat
-        );
-    }
-
-    #[test]
-    fn unified_session_bucket_strip_keeps_third_party_custom_entry() {
-        // 第三方模板同样用 custom 路由，但条目带 base_url 等差异字段，
-        // 形态不等于注入产物，必须原样保留。
-        let third_party = r#"model_provider = "custom"
-
-[model_providers.custom]
-name = "Relay"
-base_url = "https://relay.example/v1"
-wire_api = "responses"
-requires_openai_auth = true
-"#;
-        let untouched = strip_codex_unified_session_bucket(third_party).expect("strip");
-        assert_eq!(untouched, third_party);
-    }
-
-    #[test]
-    fn extract_base_url_prefers_active_provider_section() {
-        let input = r#"model_provider = "azure"
-
-[model_providers.azure]
-base_url = "https://azure.example.com/v1"
-
-[model_providers.other]
-base_url = "https://other.example.com/v1"
-"#;
-
-        assert_eq!(
-            extract_codex_base_url(input).as_deref(),
-            Some("https://azure.example.com/v1")
-        );
-    }
-
-    #[test]
-    fn extract_base_url_falls_back_to_top_level_only() {
-        let top_level = r#"base_url = "https://top-level.example.com/v1""#;
-        assert_eq!(
-            extract_codex_base_url(top_level).as_deref(),
-            Some("https://top-level.example.com/v1")
-        );
-    }
-
-    // Mirrors the frontend extractCodexBaseUrl: a non-active provider section
-    // is never a credential source, whether the active provider points
-    // elsewhere (e.g. the built-in "openai") or none is selected at all.
-    #[test]
-    fn extract_base_url_ignores_non_active_provider_sections() {
-        let mismatched = r#"model_provider = "openai"
-
-[model_providers.custom]
-base_url = "https://leftover.example.com/v1"
-"#;
-        assert_eq!(extract_codex_base_url(mismatched), None);
-
-        let no_active = r#"[model_providers.any]
-base_url = "https://single.example.com/v1"
-"#;
-        assert_eq!(extract_codex_base_url(no_active), None);
-    }
-
-    #[test]
-    #[serial]
-    fn managed_chatgpt_login_matches_local_marker_and_workspace() {
-        let _home = CodexLiveTestHome::new();
-        let shared_chatgpt_user_token = |subject: &str| {
-            let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#);
-            let payload = URL_SAFE_NO_PAD.encode(
-                json!({
-                    "sub": subject,
-                    "https://api.openai.com/auth": {
-                        "chatgpt_user_id": "shared-team-user-id"
-                    }
-                })
-                .to_string(),
-            );
-            format!("{header}.{payload}.")
-        };
-        // 原生 auth 保留 workspace ID；marker 用本地 ID 区分同 workspace 登录。
-        let full_bundle = json!({
-            "auth_mode": "chatgpt",
-            "OPENAI_API_KEY": null,
-            "tokens": {
-                "id_token": shared_chatgpt_user_token("user-a"),
-                "access_token": "access",
-                "refresh_token": "refresh-secret",
-                "account_id": "workspace-shared"
-            },
-            "last_refresh": "2026-01-02T03:04:05.000000000Z"
-        });
-        record_codex_managed_oauth_live_auth(&full_bundle, "local-account-a")
-            .expect("record managed auth marker");
-        crate::config::write_json_file(&get_codex_auth_path(), &full_bundle)
-            .expect("write managed live auth");
-        assert!(
-            codex_live_auth_matches_managed_request("local-account-a", "access").unwrap(),
-            "the selected account's exact live bearer must match"
-        );
-        assert!(
-            !codex_live_auth_matches_managed_request("local-account-a", "other-access").unwrap(),
-            "another user's bearer in the same workspace must not match"
-        );
-        let managed_id_token = full_bundle
-            .pointer("/tokens/id_token")
-            .and_then(Value::as_str)
-            .expect("managed id token");
-        assert!(
-            codex_live_auth_is_managed_chatgpt_login(&full_bundle, "local-account-a"),
-            "a full refreshable bundle for the managed account must be recognized"
-        );
-        assert!(
-            !codex_live_auth_is_managed_chatgpt_login(&full_bundle, "local-account-b"),
-            "another local login in the same workspace must not match"
-        );
-        let mut other_user = full_bundle.clone();
-        other_user["tokens"]["id_token"] = json!(shared_chatgpt_user_token("user-b"));
-        assert!(
-            !codex_live_auth_is_managed_chatgpt_login(&other_user, "local-account-a"),
-            "a native login for another user in the same workspace must not match"
-        );
-        crate::config::write_json_file(&get_codex_auth_path(), &other_user)
-            .expect("write other user's native login");
-        assert!(
-            read_codex_live_auth_refresh_for_account("local-account-a").is_none(),
-            "another user's refresh token must not be adopted"
-        );
-        clear_codex_live_auth_for_managed_account("local-account-a")
-            .expect("clear stale local ownership marker");
-        assert!(
-            get_codex_auth_path().exists(),
-            "removing local account A must not delete native account B"
-        );
-
-        crate::config::write_json_file(
-            &get_codex_managed_oauth_live_auth_marker_path(),
-            &json!({
-                "version": 2,
-                "account_id": "workspace-shared"
-            }),
-        )
-        .expect("write legacy managed auth marker");
-        assert!(
-            read_codex_live_auth_refresh_for_managed_account(
-                "workspace-shared",
-                Some(managed_id_token),
-            )
-            .is_err(),
-            "a legacy marker must not migrate across users in one workspace"
-        );
-        assert!(
-            !codex_live_auth_is_managed_chatgpt_login(&other_user, "workspace-shared"),
-            "a legacy marker without user identity must not establish ownership"
-        );
-        assert!(
-            read_codex_live_auth_refresh_for_account("workspace-shared").is_none(),
-            "a legacy marker must not authorize refresh-token adoption"
-        );
-        clear_codex_live_auth_for_managed_account("workspace-shared")
-            .expect("clear ambiguous legacy marker");
-        assert!(
-            get_codex_auth_path().exists(),
-            "clearing an ambiguous legacy marker must preserve native auth"
-        );
-
-        // 非 chatgpt 模式（API key）不应命中。
-        let api_key_auth = json!({ "OPENAI_API_KEY": "sk-live" });
-        assert!(!codex_live_auth_is_managed_chatgpt_login(
-            &api_key_auth,
-            "local-account-a"
-        ));
-    }
-
-    /// 原生 ChatGPT 登录没有 marker 是常态：不认所有权，也不算读取失败；marker 坏了同样
-    /// 不认。
-    #[test]
-    #[serial]
-    fn missing_or_malformed_marker_never_establishes_ownership() {
-        let _home = CodexLiveTestHome::new();
-        let id_token = test_codex_id_token("user-a");
-        let auth = codex_managed_oauth_auth_value(
-            "workspace-a",
-            "access",
-            Some(&id_token),
-            "refresh",
-            "2026-01-01T00:00:00Z",
-        );
-        crate::config::write_json_file(&get_codex_auth_path(), &auth).expect("write live auth");
-        let marker = get_codex_managed_oauth_live_auth_marker_path();
-
-        assert!(!marker.exists());
-        assert!(!codex_auth_matches_recorded_managed_oauth(&auth, "local-account-a").unwrap());
-        assert!(!codex_live_auth_matches_managed_request("local-account-a", "access").unwrap());
-
-        crate::config::write_text_file(&marker, "{not json").expect("write malformed marker");
-        assert!(!codex_auth_matches_recorded_managed_oauth(&auth, "local-account-a").unwrap());
-    }
-
-    #[test]
-    #[serial]
-    fn legacy_managed_marker_removal_requires_manager_identity() {
-        let _home = CodexLiveTestHome::new();
-        let id_token = test_codex_id_token("legacy-user");
-        let auth = codex_managed_oauth_auth_value(
-            "legacy-workspace",
-            "access",
-            Some(&id_token),
-            "refresh",
-            "2026-01-01T00:00:00Z",
-        );
-        crate::config::write_json_file(&get_codex_auth_path(), &auth)
-            .expect("write legacy live auth");
-        crate::config::write_json_file(
-            &get_codex_managed_oauth_live_auth_marker_path(),
-            &json!({
-                "version": 2,
-                "account_id": "legacy-workspace"
-            }),
-        )
-        .expect("write legacy marker");
-
-        let other_user = test_codex_id_token("other-user");
-        assert!(prepare_codex_live_auth_for_managed_account_removal(
-            "legacy-workspace",
-            Some(&other_user),
-        )
-        .is_err());
-        assert!(get_codex_auth_path().exists());
-        assert!(get_codex_managed_oauth_live_auth_marker_path().exists());
-
-        prepare_codex_live_auth_for_managed_account_removal("legacy-workspace", Some(&id_token))
-            .expect("prove and migrate legacy ownership");
-        clear_codex_live_auth_for_managed_account("legacy-workspace")
-            .expect("remove proven managed live auth");
-        assert!(!get_codex_auth_path().exists());
-        assert!(!get_codex_managed_oauth_live_auth_marker_path().exists());
-    }
-
-    #[test]
-    fn openai_account_material_mirrors_codex_account_probe() {
-        assert!(codex_auth_has_openai_account_material(&json!({
-            "OPENAI_API_KEY": "sk-test"
-        })));
-        assert!(codex_auth_has_openai_account_material(&json!({
-            "auth_mode": "chatgpt",
-            "tokens": { "access_token": "acc" }
-        })));
-        assert!(codex_auth_has_openai_account_material(&json!({
-            "personal_access_token": "pat"
-        })));
-        // Bedrock credentials make account_state() fail on a
-        // requires_openai_auth provider, so they must not count as a login.
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "bedrock_api_key": "bedrock"
-        })));
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "last_refresh": "2026-09-01T00:00:00Z",
-            "tokens": { "account_id": "acct" }
-        })));
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "OPENAI_API_KEY": "   "
-        })));
-
-        // Precedence mirrors AuthDotJson::resolved_mode: an implicit Bedrock
-        // credential outranks a leftover OPENAI_API_KEY, so the pair is still
-        // Bedrock and must not be promoted to an OpenAI login.
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "OPENAI_API_KEY": "sk-stale",
-            "bedrock_api_key": "bedrock"
-        })));
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "OPENAI_API_KEY": "sk-stale",
-            "bedrock_access_keys": { "access_key_id": "a", "secret_access_key": "s" }
-        })));
-        // An explicit auth_mode wins outright, in both directions.
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "auth_mode": "bedrockApiKey",
-            "OPENAI_API_KEY": "sk-stale",
-            "bedrock_api_key": "bedrock"
-        })));
-        assert!(codex_auth_has_openai_account_material(&json!({
-            "auth_mode": "apikey",
-            "OPENAI_API_KEY": "sk-live",
-            "bedrock_api_key": "bedrock"
-        })));
-        // personal_access_token outranks the API key even when blank: Codex
-        // then attempts PAT auth with nothing and ends up signed out.
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "personal_access_token": "",
-            "OPENAI_API_KEY": "sk-live"
-        })));
-        // agent_identity only counts under an explicit mode; implicitly the
-        // payload resolves to ChatGPT, which has no tokens here.
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "agent_identity": "jwt"
-        })));
-        assert!(codex_auth_has_openai_account_material(&json!({
-            "auth_mode": "agentIdentity",
-            "agent_identity": "jwt"
-        })));
-        // `auth_mode: null` is absent to serde; a string it rejects fails the
-        // whole load (exact-match, so casing matters); headers auth cannot be
-        // loaded from storage at all.
-        assert!(codex_auth_has_openai_account_material(&json!({
-            "auth_mode": null,
-            "OPENAI_API_KEY": "sk-live"
-        })));
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "auth_mode": "ApiKey",
-            "OPENAI_API_KEY": "sk-live"
-        })));
-        assert!(!codex_auth_has_openai_account_material(&json!({
-            "auth_mode": "headers",
-            "OPENAI_API_KEY": "sk-live"
-        })));
-    }
-
-    #[test]
-    fn auth_store_mode_reads_top_level_cli_auth_credentials_store() {
-        assert_eq!(
-            codex_config_auth_store_mode("model = \"gpt-5\"\n"),
-            CodexAuthStoreMode::File
-        );
-        assert_eq!(
-            codex_config_auth_store_mode("cli_auth_credentials_store = \"file\"\n"),
-            CodexAuthStoreMode::File
-        );
-        assert_eq!(
-            codex_config_auth_store_mode("cli_auth_credentials_store = \"keyring\"\n"),
-            CodexAuthStoreMode::Keyring
-        );
-        assert_eq!(
-            codex_config_auth_store_mode("cli_auth_credentials_store = \"auto\"\n"),
-            CodexAuthStoreMode::Auto
-        );
-        assert_eq!(
-            codex_config_auth_store_mode("cli_auth_credentials_store = \"ephemeral\"\n"),
-            CodexAuthStoreMode::Ephemeral
-        );
-        // Codex's serde is lowercase-only; anything else fails its load.
-        assert_eq!(
-            codex_config_auth_store_mode("cli_auth_credentials_store = \"Keyring\"\n"),
-            CodexAuthStoreMode::Unknown
-        );
-        // Only the top-level key counts.
-        assert_eq!(
-            codex_config_auth_store_mode(
-                "[model_providers.x]\ncli_auth_credentials_store = \"keyring\"\n"
-            ),
-            CodexAuthStoreMode::File
-        );
-    }
-
-    #[test]
-    fn extract_bearer_uses_top_level_token_for_reserved_provider() {
-        let input = r#"model_provider = "openai"
-experimental_bearer_token = "top-level-key"
-
-[model_providers.openai]
-experimental_bearer_token = "stale-table-key"
-"#;
-
-        assert_eq!(
-            extract_codex_experimental_bearer_token(input).as_deref(),
-            Some("top-level-key")
-        );
-    }
-
-    #[test]
-    fn credential_login_material_only_counts_real_credentials() {
-        assert!(codex_auth_has_credential_login_material(&json!({
-            "tokens": { "access_token": "t" }
-        })));
-        assert!(codex_auth_has_credential_login_material(&json!({
-            "tokens": { "refresh_token": "r" }
-        })));
-        assert!(codex_auth_has_credential_login_material(&json!({
-            "personal_access_token": "pat"
-        })));
-
-        // API key and pure metadata are not credentials in this predicate's
-        // sense — they must not shield a stale key from cleanup.
-        assert!(!codex_auth_has_credential_login_material(&json!({
-            "OPENAI_API_KEY": "sk-x"
-        })));
-        assert!(!codex_auth_has_credential_login_material(&json!({
-            "OPENAI_API_KEY": "sk-x",
-            "last_refresh": "2026-01-01T00:00:00Z",
-            "tokens": { "account_id": "acct-meta-only" }
-        })));
-        assert!(!codex_auth_has_credential_login_material(&json!({})));
-    }
-
-    #[test]
-    fn stale_third_party_residue_detection() {
-        // Shapes a preserve-off third-party switch leaves behind: cleared.
-        assert!(codex_live_auth_is_stale_third_party_residue(&json!({
-            "OPENAI_API_KEY": "sk-third-party"
-        })));
-        assert!(codex_live_auth_is_stale_third_party_residue(&json!({
-            "auth_mode": "apikey",
-            "OPENAI_API_KEY": "sk-third-party"
-        })));
-        assert!(codex_live_auth_is_stale_third_party_residue(&json!({
-            "OPENAI_API_KEY": "sk-third-party",
-            "last_refresh": "2026-01-01T00:00:00Z",
-            "tokens": { "account_id": "acct-meta-only" }
-        })));
-
-        // Anything carrying a real credential must survive untouched.
-        assert!(!codex_live_auth_is_stale_third_party_residue(&json!({
-            "OPENAI_API_KEY": "sk-x",
-            "tokens": { "access_token": "t" }
-        })));
-        assert!(!codex_live_auth_is_stale_third_party_residue(&json!({
-            "auth_mode": "chatgpt",
-            "OPENAI_API_KEY": null,
-            "tokens": { "access_token": "official-oauth-token" }
-        })));
-
-        // Nothing to clear.
-        assert!(!codex_live_auth_is_stale_third_party_residue(&json!({})));
-        assert!(!codex_live_auth_is_stale_third_party_residue(&json!({
-            "OPENAI_API_KEY": ""
-        })));
-    }
-
-    #[test]
-    fn dynamic_template_backfills_parser_required_fields_from_static() {
-        // Simulate a template cloned from a models_cache.json written by a
-        // Codex build whose ModelInfo lacks parser-side required fields such
-        // as `supports_reasoning_summaries` (codex >= 0.144.5 rejects the
-        // whole catalog file without it).
-        let mut template = json!({
-            "slug": "gpt-5.5",
-            "context_window": 272_000,
-            "supports_parallel_tool_calls": false
-        });
-        fill_template_fields_from_static(&mut template);
-
-        assert_eq!(
-            template
-                .get("supports_reasoning_summaries")
-                .and_then(Value::as_bool),
-            Some(true)
-        );
-        // Keys already present in the dynamic template are never overwritten.
-        assert_eq!(
-            template
-                .get("supports_parallel_tool_calls")
-                .and_then(Value::as_bool),
-            Some(false)
-        );
-        assert_eq!(
-            template.get("context_window").and_then(Value::as_u64),
-            Some(272_000)
-        );
-        // Optional capability fields must NOT be backfilled: for the catalog
-        // parser "missing" means the parser default, not the static
-        // template's value.
-        assert!(template.get("supports_search_tool").is_none());
-        assert!(template.get("supports_image_detail_original").is_none());
-        assert!(template.get("web_search_tool_type").is_none());
-
-        // A cache template missing supports_parallel_tool_calls gets the
-        // static gpt-5.5 default backfilled (codex 0.148.0 rejects the
-        // catalog without it, #6661).
-        let mut stale = json!({ "slug": "gpt-5.5" });
-        fill_template_fields_from_static(&mut stale);
-        assert_eq!(
-            stale
-                .get("supports_parallel_tool_calls")
-                .and_then(Value::as_bool),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
-        // End to end: a stale dynamic template, once backfilled, must yield
-        // catalog entries codex 0.144.5+ can parse.
-        let mut template = json!({ "slug": "gpt-5.5" });
-        fill_template_fields_from_static(&mut template);
-        let specs = vec![CodexCatalogModelSpec {
-            model: "k3".to_string(),
-            display_name: Some("Kimi K3".to_string()),
-            context_window: Some(262_144),
-            supports_parallel_tool_calls: None,
-            input_modalities: None,
-            base_instructions: None,
-            reasoning_levels: None,
-            default_reasoning_level: None,
-        }];
-        let catalog = codex_model_catalog_from_specs(
-            &specs,
-            &template,
-            CodexCatalogToolProfile::ProxyChat,
-            128_000,
-        );
-        assert_eq!(
-            catalog["models"][0]
-                .get("supports_reasoning_summaries")
-                .and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            catalog["models"][0]
-                .get("supports_parallel_tool_calls")
-                .and_then(Value::as_bool),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn codex_model_catalog_uses_provider_models_and_context() {
-        let template = json!({
-            "slug": "gpt-5.5",
-            "display_name": "GPT-5.5",
-            "description": "Frontier model",
-            "base_instructions": "gpt-5.5 base instructions",
-            "model_messages": {
-                "instructions_template": "gpt-5.5 instructions template",
-                "instructions_variables": {
-                    "personality_default": "",
-                    "personality_friendly": "",
-                    "personality_pragmatic": ""
-                }
-            },
-            "additional_speed_tiers": ["fast"],
-            "service_tiers": [
-                {
-                    "id": "priority",
-                    "name": "Fast",
-                    "description": "1.5x speed, increased usage"
-                }
-            ],
-            "availability_nux": {
-                "message": "GPT-5.5 is now available."
-            },
-            "upgrade": {
-                "target": "gpt-5.5"
-            },
-            "context_window": 272000,
-            "max_context_window": 272000
-        });
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    {
-                        "model": "deepseek-v4-flash",
-                        "displayName": "DeepSeek V4 Flash",
-                        "contextWindow": "64000"
-                    },
-                    {
-                        "model": "kimi-k2",
-                        "display_name": "Kimi K2"
-                    }
-                ]
-            }
-        });
-        let specs = codex_catalog_model_specs(&settings);
-        let catalog = codex_model_catalog_from_specs(
-            &specs,
-            &template,
-            CodexCatalogToolProfile::ProxyChat,
-            128_000,
-        );
-        let models = catalog
-            .get("models")
-            .and_then(|value| value.as_array())
-            .expect("models should be an array");
-
-        assert_eq!(models.len(), 2);
-        assert_eq!(
-            models[0].get("slug").and_then(|value| value.as_str()),
-            Some("deepseek-v4-flash")
-        );
-        assert_eq!(
-            models[0]
-                .get("context_window")
-                .and_then(|value| value.as_u64()),
-            Some(64_000)
-        );
-        assert_eq!(
-            models[1]
-                .get("context_window")
-                .and_then(|value| value.as_u64()),
-            Some(128_000)
-        );
-        assert!(
-            models[0].get("model_messages").is_some(),
-            "Codex requires model_messages in custom catalogs"
-        );
-        assert_eq!(
-            models[0]
-                .get("base_instructions")
-                .and_then(|value| value.as_str()),
-            Some("gpt-5.5 base instructions")
-        );
-        assert_eq!(
-            models[0].get("model_messages"),
-            template.get("model_messages"),
-            "custom catalog entries should keep the gpt-5.5 agent template"
-        );
-        assert_eq!(
-            models[0].get("additional_speed_tiers"),
-            Some(&json!([])),
-            "generated third-party entries should not inherit OpenAI speed tiers"
-        );
-        assert!(
-            models[0]
-                .get("availability_nux")
-                .is_some_and(|value| value.is_null()),
-            "generated third-party entries should not inherit GPT-5.5 launch messaging"
-        );
-    }
-
-    #[test]
-    fn native_responses_catalog_honors_per_model_reasoning_levels() {
-        // The native template only declares none/high. A per-model
-        // reasoningLevels override must replace supported_reasoning_levels and
-        // pick a sensible default_reasoning_level.
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    {
-                        "model": "deepseek-v4-flash",
-                        "reasoningLevels": ["none", "low", "medium", "high", "xhigh", "max"],
-                        "defaultReasoningLevel": "xhigh"
-                    },
-                    {
-                        "model": "no-default-model",
-                        "reasoningLevels": ["low", "medium", "high"]
-                    },
-                    {
-                        "model": "template-default-model",
-                        "reasoningLevels": ["none", "high", "xhigh"]
-                    },
-                    {
-                        "model": "dirty-levels",
-                        "reasoningLevels": ["none", "bogus", "high", ""]
-                    },
-                    {
-                        "model": "unordered-model",
-                        "reasoningLevels": ["xhigh", "low", "bogus", "low"],
-                        "defaultReasoningLevel": "bogus"
-                    }
-                ]
-            }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            "",
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let models = catalog["models"].as_array().expect("models array");
-        let efforts = |index: usize| -> Vec<String> {
-            models[index]["supported_reasoning_levels"]
-                .as_array()
-                .expect("supported_reasoning_levels array")
-                .iter()
-                .filter_map(|level| level.get("effort").and_then(|v| v.as_str()))
-                .map(str::to_string)
-                .collect()
-        };
-
-        // Explicit default wins.
-        assert_eq!(
-            efforts(0),
-            vec!["none", "low", "medium", "high", "xhigh", "max"]
-        );
-        assert_eq!(
-            models[0]
-                .get("default_reasoning_level")
-                .and_then(|v| v.as_str()),
-            Some("xhigh")
-        );
-
-        // No explicit default: falls back to the last (highest) declared level.
-        assert_eq!(efforts(1), vec!["low", "medium", "high"]);
-        assert_eq!(
-            models[1]
-                .get("default_reasoning_level")
-                .and_then(|v| v.as_str()),
-            Some("high")
-        );
-
-        // Template default ("high") is kept when it is still in the list.
-        assert_eq!(efforts(2), vec!["none", "high", "xhigh"]);
-        assert_eq!(
-            models[2]
-                .get("default_reasoning_level")
-                .and_then(|v| v.as_str()),
-            Some("high")
-        );
-
-        // Unknown / empty efforts are dropped; the default still resolves to
-        // a supported level (the template default, "high").
-        assert_eq!(efforts(3), vec!["none", "high"]);
-        assert_eq!(
-            models[3]
-                .get("default_reasoning_level")
-                .and_then(|v| v.as_str()),
-            Some("high")
-        );
-
-        // Declaration order is normalized to canonical order, duplicates and
-        // an unknown explicit default are dropped, and the fallback picks the
-        // highest supported level in canonical order (not the last declared
-        // one, and never an unknown effort).
-        assert_eq!(efforts(4), vec!["low", "xhigh"]);
-        assert_eq!(
-            models[4]
-                .get("default_reasoning_level")
-                .and_then(|v| v.as_str()),
-            Some("xhigh")
-        );
-    }
-
-    #[test]
-    fn vendor_catalog_honors_per_model_reasoning_levels() {
-        // The DeepSeek official catalog declares low/high/max; a per-model
-        // override must win over the official entry.
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    {
-                        "model": "deepseek-v4-flash",
-                        "reasoningLevels": ["none", "low", "medium", "high", "xhigh", "max"],
-                        "defaultReasoningLevel": "xhigh"
-                    }
-                ]
-            }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("vendor catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let entry = &catalog["models"][0];
-        let efforts: Vec<&str> = entry["supported_reasoning_levels"]
-            .as_array()
-            .expect("supported_reasoning_levels array")
-            .iter()
-            .filter_map(|level| level.get("effort").and_then(|v| v.as_str()))
-            .collect();
-        assert_eq!(
-            efforts,
-            vec!["none", "low", "medium", "high", "xhigh", "max"]
-        );
-        assert_eq!(
-            entry
-                .get("default_reasoning_level")
-                .and_then(|v| v.as_str()),
-            Some("xhigh")
-        );
-    }
-
-    #[test]
-    fn vendor_catalog_unknown_model_does_not_inherit_flagship_modalities() {
-        // A vision variant not in the official DeepSeek catalog must not
-        // inherit the flagship entry's text-only modalities; the registry /
-        // fail-open logic should resolve it as image-capable instead.
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    {
-                        "model": "deepseek-v4-flash-vision-exp",
-                        "displayName": "DeepSeek V4 Flash Vision Exp"
-                    }
-                ]
-            }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("vendor catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let modalities: Vec<&str> = catalog["models"][0]["input_modalities"]
-            .as_array()
-            .expect("input_modalities array")
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect();
-        assert_eq!(
-            modalities,
-            vec!["text", "image"],
-            "unknown vision model must not inherit the flagship's text-only modalities"
-        );
-    }
-
-    #[test]
-    fn vendor_catalog_unknown_model_explicit_modalities_override() {
-        // An explicit user inputModalities declaration must win over the
-        // registry/fail-open resolution even for unmatched models.
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    {
-                        "model": "deepseek-v4-flash-vision-exp",
-                        "inputModalities": ["text"]
-                    }
-                ]
-            }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("vendor catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let modalities: Vec<&str> = catalog["models"][0]["input_modalities"]
-            .as_array()
-            .expect("input_modalities array")
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect();
-        assert_eq!(modalities, vec!["text"]);
-    }
-
-    #[test]
-    fn vendor_catalog_matched_model_keeps_vendor_modalities() {
-        // A model that IS in the official catalog must keep the vendor's
-        // declared modalities verbatim (deepseek-v4-pro is text-only there).
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    {
-                        "model": "deepseek-v4-pro",
-                        "displayName": "DeepSeek V4 Pro"
-                    }
-                ]
-            }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("vendor catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let modalities: Vec<&str> = catalog["models"][0]["input_modalities"]
-            .as_array()
-            .expect("input_modalities array")
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect();
-        assert_eq!(modalities, vec!["text"]);
-    }
-
-    #[test]
-    fn native_responses_profile_suppresses_apply_patch_and_keeps_shell() {
-        // Native (direct) /responses providers must NOT emit a freeform
-        // apply_patch (type=="custom") tool — gateways like MiMo reject it.
-        // The native profile uses the bundled clean template and relies on
-        // shell_type="shell_command" for edits, plus per-row overrides.
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    {
-                        "model": "MiniMax-M3",
-                        "displayName": "MiniMax-M3",
-                        "contextWindow": 1_000_000,
-                        "supportsParallelToolCalls": true,
-                        "inputModalities": ["text", "image"],
-                        "baseInstructions": "You are Codex, a coding agent based on MiniMax-M3."
-                    }
-                ]
-            }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            "",
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("native catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let entry = &catalog["models"][0];
-        assert_eq!(
-            entry.get("slug").and_then(|v| v.as_str()),
-            Some("MiniMax-M3")
-        );
-        assert_eq!(
-            entry.get("shell_type").and_then(|v| v.as_str()),
-            Some("shell_command"),
-            "native entries edit via shell, not the custom apply_patch tool"
-        );
-        assert!(
-            entry.get("apply_patch_tool_type").is_none(),
-            "native entries must NOT declare a freeform apply_patch tool"
-        );
-        // `base_instructions` is REQUIRED by Codex's catalog parser, so it must
-        // be present — and the per-row official override must win over the
-        // template default.
-        assert_eq!(
-            entry.get("base_instructions").and_then(|v| v.as_str()),
-            Some("You are Codex, a coding agent based on MiniMax-M3."),
-            "per-row baseInstructions override must apply (and field must exist)"
-        );
-        assert!(
-            entry.get("model_messages").is_none(),
-            "native entries must not carry the gpt-5.5 model_messages persona text"
-        );
-        assert_eq!(
-            entry.get("supports_parallel_tool_calls"),
-            Some(&json!(true)),
-            "per-row supportsParallelToolCalls override must apply"
-        );
-        assert_eq!(
-            entry.get("input_modalities"),
-            Some(&json!(["text", "image"])),
-            "per-row inputModalities override must apply"
-        );
-        assert_eq!(
-            entry.get("context_window").and_then(|v| v.as_u64()),
-            Some(1_000_000)
-        );
-    }
-
-    #[test]
-    fn catalog_infers_image_input_independently_of_tool_profile() {
-        // Start from a deliberately text-only template to prove that every
-        // profile overwrites template defaults with shared capability logic.
-        let template = json!({
-            "input_modalities": ["text"],
-            "apply_patch_tool_type": "freeform"
-        });
-        let specs = vec![
-            CodexCatalogModelSpec {
-                model: "gpt-5.4".to_string(),
-                display_name: Some("GPT 5.4".to_string()),
-                context_window: Some(128_000),
-                supports_parallel_tool_calls: None,
-                input_modalities: None,
-                base_instructions: None,
-                reasoning_levels: None,
-                default_reasoning_level: None,
-            },
-            CodexCatalogModelSpec {
-                model: "qwen/qwen3-coder-plus".to_string(),
-                display_name: Some("Qwen3 Coder Plus".to_string()),
-                context_window: Some(128_000),
-                supports_parallel_tool_calls: None,
-                input_modalities: None,
-                base_instructions: None,
-                reasoning_levels: None,
-                default_reasoning_level: None,
-            },
-            CodexCatalogModelSpec {
-                model: "glm-5.2v".to_string(),
-                display_name: Some("GLM 5.2V".to_string()),
-                context_window: Some(128_000),
-                supports_parallel_tool_calls: None,
-                input_modalities: None,
-                base_instructions: None,
-                reasoning_levels: None,
-                default_reasoning_level: None,
-            },
-            CodexCatalogModelSpec {
-                model: "deepseek-v4-flash".to_string(),
-                display_name: Some("Explicit Visual Override".to_string()),
-                context_window: Some(128_000),
-                supports_parallel_tool_calls: None,
-                input_modalities: Some(vec!["text".to_string(), "image".to_string()]),
-                base_instructions: None,
-                reasoning_levels: None,
-                default_reasoning_level: None,
-            },
-            CodexCatalogModelSpec {
-                model: "custom-text-alias".to_string(),
-                display_name: Some("Explicit Text Override".to_string()),
-                context_window: Some(128_000),
-                supports_parallel_tool_calls: None,
-                input_modalities: Some(vec!["text".to_string()]),
-                base_instructions: None,
-                reasoning_levels: None,
-                default_reasoning_level: None,
-            },
-        ];
-
-        for profile in [
-            CodexCatalogToolProfile::ProxyChat,
-            CodexCatalogToolProfile::NativeResponses,
-            CodexCatalogToolProfile::Anthropic,
-        ] {
-            let catalog = codex_model_catalog_from_specs(&specs, &template, profile, 128_000);
-            let models = catalog["models"].as_array().expect("models array");
-            let modalities = |slug: &str| {
-                models
-                    .iter()
-                    .find(|entry| entry["slug"] == slug)
-                    .and_then(|entry| entry.get("input_modalities"))
-                    .cloned()
-                    .unwrap_or(Value::Null)
-            };
-
-            assert_eq!(modalities("gpt-5.4"), json!(["text", "image"]));
-            assert_eq!(modalities("qwen/qwen3-coder-plus"), json!(["text"]));
-            assert_eq!(modalities("glm-5.2v"), json!(["text", "image"]));
-            assert_eq!(
-                modalities("deepseek-v4-flash"),
-                json!(["text", "image"]),
-                "explicit provider metadata must override the text-only registry"
-            );
-            assert_eq!(modalities("custom-text-alias"), json!(["text"]));
-        }
-    }
-
-    #[test]
-    fn native_responses_catalog_always_carries_base_instructions() {
-        // Regression guard for the "missing field `base_instructions`" parse
-        // error: Codex refuses to load a model catalog whose entries lack
-        // base_instructions. Synthesized presets carry no per-row override, so
-        // the entry MUST inherit the template's neutral default rather than
-        // dropping the field entirely.
-        let settings = json!({
-            "modelCatalog": { "models": [{ "model": "qwen3-coder-plus" }] }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            "",
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("native catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let base = catalog["models"][0]
-            .get("base_instructions")
-            .and_then(|v| v.as_str());
-        assert!(
-            base.is_some_and(|s| !s.trim().is_empty()),
-            "every native entry must carry a non-empty base_instructions (Codex requires it)"
-        );
-    }
-
-    const DEEPSEEK_NATIVE_CONFIG: &str = r#"model = "deepseek-v4-flash"
-model_provider = "custom"
-
-[model_providers.custom]
-name = "deepseek"
-base_url = "https://api.deepseek.com"
-wire_api = "responses"
-"#;
-
-    #[test]
-    fn deepseek_host_native_catalog_mirrors_official_entries() {
-        // DeepSeek publishes an official Codex models.json (freeform
-        // apply_patch + GPT-5 harness + low/high/max reasoning levels). For a
-        // deepseek.com native provider the generated catalog must mirror it
-        // verbatim instead of the stripped neutral template — the harness
-        // tells the model to use apply_patch, so stripping the tool while
-        // keeping the harness would be self-inconsistent.
-        let settings = json!({
-            "modelCatalog": {
-                "models": [
-                    { "model": "deepseek-flash", "displayName": "DeepSeek Flash" },
-                    { "model": "deepseek-v4-pro", "contextWindow": 500_000 }
-                ]
-            }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("vendor catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let flash = &catalog["models"][0];
-        assert_eq!(
-            flash.get("slug").and_then(|v| v.as_str()),
-            Some("deepseek-flash")
-        );
-        assert_eq!(
-            flash.get("apply_patch_tool_type").and_then(|v| v.as_str()),
-            Some("freeform"),
-            "official DeepSeek entries keep the freeform apply_patch grant"
-        );
-        assert!(
-            flash
-                .get("base_instructions")
-                .and_then(|v| v.as_str())
-                .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-5")),
-            "official GPT-5 harness must survive verbatim"
-        );
-        let efforts: Vec<&str> = flash["supported_reasoning_levels"]
-            .as_array()
-            .expect("official reasoning levels array")
-            .iter()
-            .filter_map(|level| level.get("effort").and_then(|v| v.as_str()))
-            .collect();
-        assert_eq!(efforts, vec!["low", "high", "max"]);
-        // DeepSeek has no tool_search support; `true` makes Codex defer MCP
-        // tools behind tool search, so none can ever be called (#6647).
-        assert_eq!(flash.get("supports_search_tool"), Some(&json!(false)));
-        assert_eq!(
-            flash.get("web_search_tool_type").and_then(|v| v.as_str()),
-            Some("text")
-        );
-        assert_eq!(
-            flash.get("supports_reasoning_summaries"),
-            Some(&json!(true))
-        );
-        // deepseek-flash accepts image input per the vendor's own catalog and
-        // vision guide (api-docs.deepseek.com/guides/vision); the legacy
-        // deepseek-v4-flash alias routes to it and must not be gated (#7283).
-        assert_eq!(
-            flash.get("input_modalities"),
-            Some(&json!(["text", "image"]))
-        );
-        assert!(
-            flash.get("model_messages").is_some(),
-            "official entries are mirrored verbatim, incl. model_messages"
-        );
-        // No explicit contextWindow on the row: the official 1m window must
-        // survive instead of being clobbered by the 128k default.
-        assert_eq!(
-            flash.get("context_window").and_then(|v| v.as_u64()),
-            Some(1_048_576)
-        );
-        // Explicit user display name still wins over the official one.
-        assert_eq!(
-            flash.get("display_name").and_then(|v| v.as_str()),
-            Some("DeepSeek Flash")
-        );
-
-        let pro = &catalog["models"][1];
-        assert_eq!(
-            pro.get("slug").and_then(|v| v.as_str()),
-            Some("deepseek-v4-pro")
-        );
-        // Explicit user context window override wins…
-        assert_eq!(
-            pro.get("context_window").and_then(|v| v.as_u64()),
-            Some(500_000)
-        );
-        assert_eq!(
-            pro.get("max_context_window").and_then(|v| v.as_u64()),
-            Some(500_000)
-        );
-        // …while the untouched official display name is kept.
-        assert_eq!(
-            pro.get("display_name").and_then(|v| v.as_str()),
-            Some("DeepSeek-V4-Pro")
-        );
-    }
-
-    #[test]
-    fn deepseek_official_catalog_unknown_model_clones_flagship() {
-        // A user-added model id the official file doesn't know keeps the
-        // gateway's capability profile (clone of the flagship entry) without
-        // impersonating it: own slug/name, demoted priority, and the official
-        // context window rather than the 128k synthetic default.
-        let settings = json!({
-            "modelCatalog": { "models": [{ "model": "deepseek-v4-lite" }] }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("vendor catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let entry = &catalog["models"][0];
-        assert_eq!(
-            entry.get("slug").and_then(|v| v.as_str()),
-            Some("deepseek-v4-lite")
-        );
-        assert_eq!(
-            entry.get("display_name").and_then(|v| v.as_str()),
-            Some("deepseek-v4-lite")
-        );
-        assert!(
-            entry
-                .get("priority")
-                .and_then(|v| v.as_u64())
-                .is_some_and(|p| p >= 1000),
-            "clones must sort after official entries"
-        );
-        assert_eq!(
-            entry.get("apply_patch_tool_type").and_then(|v| v.as_str()),
-            Some("freeform")
-        );
-        assert_eq!(
-            entry.get("context_window").and_then(|v| v.as_u64()),
-            Some(1_048_576),
-            "absent contextWindow keeps the flagship's official window"
-        );
-        assert!(entry
-            .get("base_instructions")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty()));
-    }
-
-    #[test]
-    fn deepseek_official_catalog_legacy_flash_alias_stays_image_capable() {
-        // The vendor's catalog now ships `deepseek-flash` only; the legacy
-        // `deepseek-v4-flash` id the preset defaulted to is still accepted by
-        // the API and routes to the same vision-capable Flash model, so it must
-        // clone the flagship and resolve image-capable instead of being gated
-        // text-only (#7283).
-        let settings = json!({
-            "modelCatalog": { "models": [{ "model": "deepseek-v4-flash" }] }
-        });
-
-        let catalog = codex_model_catalog_from_settings(
-            &settings,
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses,
-        )
-        .expect("vendor catalog generation should not error")
-        .expect("non-empty modelCatalog must yield a catalog");
-
-        let entry = &catalog["models"][0];
-        assert_eq!(
-            entry.get("slug").and_then(|v| v.as_str()),
-            Some("deepseek-v4-flash")
-        );
-        assert_eq!(
-            entry.get("input_modalities"),
-            Some(&json!(["text", "image"])),
-            "the legacy alias routes to the vision-capable Flash model and must fail open"
-        );
-    }
-
-    #[test]
-    fn official_vendor_catalog_gated_by_native_profile_and_host() {
-        // The official mirror is a capability GRANT, so the gate must be
-        // narrow: native `/responses` profile AND the vendor's own host. Chat
-        // runs through the proxy converter (gpt-5.5 contract), the Anthropic
-        // transform drops custom tools, and aggregators hosting the same
-        // model may reject freeform tools — all of them keep their templates.
-        assert!(codex_official_vendor_catalog_models(
-            DEEPSEEK_NATIVE_CONFIG,
-            CodexCatalogToolProfile::NativeResponses
-        )
-        .is_some_and(|models| !models.is_empty()));
-
-        for profile in [
-            CodexCatalogToolProfile::ProxyChat,
-            CodexCatalogToolProfile::Anthropic,
-        ] {
-            assert!(
-                codex_official_vendor_catalog_models(DEEPSEEK_NATIVE_CONFIG, profile).is_none(),
-                "only the NativeResponses profile may mirror the official catalog"
-            );
-        }
-
-        let minimax_config = r#"model = "MiniMax-M3"
-model_provider = "custom"
-
-[model_providers.custom]
-name = "minimax"
-base_url = "https://api.minimaxi.com/v1"
-wire_api = "responses"
-"#;
-        assert!(
-            codex_official_vendor_catalog_models(
-                minimax_config,
-                CodexCatalogToolProfile::NativeResponses
-            )
-            .is_none(),
-            "non-DeepSeek native hosts keep the neutral template"
-        );
-        assert!(
-            codex_official_vendor_catalog_models("", CodexCatalogToolProfile::NativeResponses)
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn proxy_chat_profile_still_keeps_apply_patch() {
-        // Regression guard for Mode A: the proxy-chat profile must keep the
-        // freeform apply_patch tool (the proxy rewrites custom<->function).
-        let template = load_codex_native_responses_template();
-        let specs = vec![CodexCatalogModelSpec {
-            model: "x".to_string(),
-            display_name: Some("x".to_string()),
-            context_window: Some(128_000),
-            supports_parallel_tool_calls: None,
-            input_modalities: None,
-            base_instructions: None,
-            reasoning_levels: None,
-            default_reasoning_level: None,
-        }];
-        // Using a gpt-5.5-shaped template under ProxyChat must NOT strip
-        // apply_patch_tool_type. (The native template lacks it, so synthesize
-        // one with the field present to prove ProxyChat leaves it intact.)
-        let mut proxy_template = template.clone();
-        proxy_template["apply_patch_tool_type"] = json!("freeform");
-        let catalog = codex_model_catalog_from_specs(
-            &specs,
-            &proxy_template,
-            CodexCatalogToolProfile::ProxyChat,
-            128_000,
-        );
-        assert_eq!(
-            catalog["models"][0]
-                .get("apply_patch_tool_type")
-                .and_then(|v| v.as_str()),
-            Some("freeform"),
-            "ProxyChat must preserve apply_patch_tool_type (no native stripping)"
-        );
-    }
-
-    #[test]
-    fn web_search_blacklist_disables_only_known_reject_gateways() {
-        let cfg = |model: &str, base_url: &str| {
-            format!(
-                "model_provider = \"custom\"\nmodel = \"{model}\"\n\n[model_providers.custom]\nname = \"x\"\nbase_url = \"{base_url}\"\nwire_api = \"responses\"\n"
-            )
-        };
-
-        // Blacklisted by host (first-party reject gateways) → disable.
-        for (model, host) in [
-            ("mimo-v2.5-pro", "https://api.xiaomimimo.com/v1"),
-            ("mimo-v2.5", "https://token-plan-cn.xiaomimimo.com/v1"),
-            ("LongCat-2.0", "https://api.longcat.chat/openai/v1"),
-            ("MiniMax-M3", "https://api.minimax.io/v1"),
-            ("MiniMax-M3", "https://api.minimaxi.com/v1"),
-            // Use an alias to exercise host detection independently of the
-            // MiniMax model-prefix fallback.
-            ("custom-model", "https://api.minimax.cn/v1"),
-            ("step-4-flash", "https://api.stepfun.com/v1"),
-            ("step-4-flash", "https://api.stepfun.ai/v1"),
-            ("deepseek-v4-pro", "https://qianfan.baidubce.com/v2"),
-            (
-                "astron-code-latest",
-                "https://maas-coding-api.cn-huabei-1.xf-yun.com/v1",
-            ),
-            ("glm-5.3", "https://open.bigmodel.cn/api/v1"),
-            ("glm-5.3", "https://api.z.ai/api/v1"),
-        ] {
-            assert!(
-                codex_native_gateway_rejects_web_search(&cfg(model, host)),
-                "{host} should be blacklisted"
-            );
-        }
-
-        // Blacklisted by MODEL brand even on an aggregator host (SiliconFlow
-        // fronting a reject vendor's model) → disable.
-        for (model, host) in [
-            ("MiniMax-M3", "https://api.siliconflow.cn/v1"),
-            ("MiniMaxAI/MiniMax-M3", "https://api.siliconflow.cn/v1"),
-            ("mimo-v2.5-pro", "https://some-aggregator.example/v1"),
-            ("zai-org/glm-5.3", "https://some-aggregator.example/v1"),
-            (
-                "qwen/qwen3-coder-plus",
-                "https://some-aggregator.example/v1",
-            ),
-        ] {
-            assert!(
-                codex_native_gateway_rejects_web_search(&cfg(model, host)),
-                "{model} @ {host} should be blacklisted by model brand"
-            );
-        }
-
-        // Qwen3-Coder is blacklisted by model, not by DashScope host. This keeps
-        // general Qwen models that support built-in web_search on the same host
-        // enabled while protecting the native qwen3-coder-plus preset.
-        assert!(codex_native_gateway_rejects_web_search(&cfg(
-            "qwen3-coder-plus",
-            "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        )));
-        assert!(!codex_native_gateway_rejects_web_search(&cfg(
-            "qwen3.7-plus",
-            "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        )));
-
-        // NOT blacklisted → keep Codex default (relays/GPT, DouBao, general Qwen,
-        // and any unknown provider incl. an aggregator serving a non-reject model).
-        for (model, host) in [
-            ("gpt-5.5", "https://www.packyapi.com/v1"),
-            ("gpt-5-codex", "https://aihubmix.com/v1"),
-            (
-                "doubao-seed-2-1-pro-260628",
-                "https://ark.cn-beijing.volces.com/api/v3",
-            ),
-            ("Pro/moonshotai/Kimi-K2.6", "https://api.siliconflow.cn/v1"),
-            // Host-label matching: `z.ai` / `bigmodel.cn` must not swallow
-            // unrelated domains that merely contain them as a substring.
-            ("gpt-5.5", "https://api.xyz.ai/v1"),
-            ("gpt-5.5", "https://viz.ai/v1"),
-            ("gpt-5.5", "https://notbigmodel.cn/v1"),
-            ("gpt-5.5", "https://z.ai.example.com/v1"),
-            ("gpt-5.5", "https://api.stepfun.com.example.com/v1"),
-        ] {
-            assert!(
-                !codex_native_gateway_rejects_web_search(&cfg(model, host)),
-                "{model} @ {host} should NOT be blacklisted"
-            );
-        }
-    }
-
-    #[test]
-    fn url_host_matcher_uses_label_boundaries() {
-        let hosts = &["z.ai", "bigmodel.cn"];
-        for url in [
-            "https://api.z.ai/api/v1",
-            "https://open.bigmodel.cn/api/v1",
-            "https://Open.BigModel.cn/api/coding/paas/v4",
-            "https://user:pw@api.z.ai:8443/api/v1?x=1#f",
-            "z.ai",
-            "api.z.ai.",
-        ] {
-            assert!(codex_url_host_matches_any(url, hosts), "{url}");
-        }
-        for url in [
-            "https://api.xyz.ai/v1",
-            "https://viz.ai/v1",
-            "https://z.ai.example.com/v1",
-            "https://notbigmodel.cn/v1",
-            "https://example.com/z.ai/v1",
-            "https://example.com/?next=https://api.z.ai",
-            "",
-        ] {
-            assert!(!codex_url_host_matches_any(url, hosts), "{url}");
-        }
-        assert_eq!(codex_url_host("https://[::1]:8080/v1"), "::1");
-        assert_eq!(codex_url_host("HTTP://Example.COM:80"), "example.com");
-    }
-
-    #[test]
-    fn resolve_catalog_path_returns_none_when_config_missing_field() {
-        let base = PathBuf::from("/tmp/.codex");
-        assert!(resolve_cc_switch_catalog_path("", &base).is_none());
-        assert!(
-            resolve_cc_switch_catalog_path("model = \"gpt-5\"", &base).is_none(),
-            "no model_catalog_json field should yield None"
-        );
-    }
-
-    #[test]
-    fn resolve_catalog_path_accepts_cc_switch_owned_file() {
-        let base = PathBuf::from("/tmp/.codex");
-        let config = r#"model_catalog_json = "/tmp/.codex/cc-switch-model-catalog.json"
-"#;
-        let resolved = resolve_cc_switch_catalog_path(config, &base).expect("path resolves");
-        assert_eq!(resolved, base.join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME));
-    }
-
-    #[test]
-    fn resolve_catalog_path_rejects_user_owned_external_file() {
-        let base = PathBuf::from("/tmp/.codex");
-        let config = r#"model_catalog_json = "/Users/me/.codex/my-handwritten-catalog.json"
-"#;
-        assert!(
-            resolve_cc_switch_catalog_path(config, &base).is_none(),
-            "external catalog files should be left alone"
-        );
-    }
-
-    #[test]
-    fn build_simplified_catalog_round_trips_user_input() {
-        let config = "";
-        let catalog = r#"{
-            "models": [
-                { "slug": "deepseek-v4-pro", "display_name": "deepseek-v4-pro", "context_window": 1000000 },
-                { "slug": "deepseek-v4-flash", "display_name": "DeepSeek Flash", "context_window": 1000000 }
-            ]
-        }"#;
-        let result = build_simplified_catalog_from_texts(config, catalog).expect("entries found");
-        let models = result
-            .get("models")
-            .and_then(|m| m.as_array())
-            .expect("models array");
-        assert_eq!(models.len(), 2);
-
-        // First entry: display_name == slug → displayName squashed; explicit
-        // context_window != default 128_000 → preserved.
-        assert_eq!(
-            models[0].get("model").and_then(|v| v.as_str()),
-            Some("deepseek-v4-pro")
-        );
-        assert!(models[0].get("displayName").is_none());
-        assert_eq!(
-            models[0].get("contextWindow").and_then(|v| v.as_u64()),
-            Some(1_000_000)
-        );
-
-        // Second entry: display_name distinct from slug → preserved.
-        assert_eq!(
-            models[1].get("displayName").and_then(|v| v.as_str()),
-            Some("DeepSeek Flash")
-        );
-    }
-
-    /// 在官方列表换成 `rows` 的情况下跑 `f`（本线程）。
-    fn with_official_models<T>(rows: Vec<Value>, f: impl FnOnce() -> T) -> T {
-        CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE.with(|slot| *slot.borrow_mut() = Some(rows));
-        let out = f();
-        CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE.with(|slot| *slot.borrow_mut() = None);
-        out
-    }
-
-    /// 官方 GPT 条目的形状：提示词在 `model_messages`，带 freeform 工具、Lite 协议、速度档。
-    fn official_gpt_row(slug: &str, prompt: &str) -> Value {
-        native_row(
-            slug,
-            json!({
-                "display_name": slug.to_uppercase(),
-                "model_messages": { "instructions_template": prompt },
-                "apply_patch_tool_type": "freeform",
-                "web_search_tool_type": "text_and_image",
-                "tool_mode": "code_mode_only",
-                "use_responses_lite": true,
-                "visibility": "hide",
-                "service_tiers": [{ "id": "priority", "name": "Fast" }],
-                "additional_speed_tiers": ["fast"],
-                "upgrade": { "model": "gpt-next" },
-                "context_window": 272_000,
-                "max_context_window": 872_000,
-                "supports_image_detail_original": true,
-                "supported_reasoning_levels": [
-                    { "effort": "low", "description": "l" },
-                    { "effort": "xhigh", "description": "x" }
-                ],
-                "default_reasoning_level": "low",
-            }),
-        )
-    }
-
-    fn official_gpt_rows() -> Vec<Value> {
-        normalize_codex_native_rows(vec![
-            official_gpt_row("gpt-6", "GPT-6 base prompt"),
-            official_gpt_row("gpt-6-sol", "GPT-6 Sol prompt"),
-            official_gpt_row("gpt-5.5", "GPT-5.5 prompt"),
-        ])
-        .unwrap()
-    }
-
-    fn catalog_for(models: Value, config: &str, profile: CodexCatalogToolProfile) -> Vec<Value> {
-        let settings = json!({ "modelCatalog": { "models": models } });
-        codex_model_catalog_from_settings(&settings, config, profile)
-            .unwrap()
-            .unwrap()["models"]
-            .as_array()
-            .unwrap()
-            .clone()
-    }
-
-    #[test]
-    fn official_models_match_like_codex() {
-        let rows = official_gpt_rows();
-        let found = |model: &str| {
-            find_codex_official_model(model, &rows)
-                .and_then(|row| row["slug"].as_str())
-                .map(str::to_string)
-        };
-        // 最长前缀。
-        assert_eq!(found("gpt-6-sol").as_deref(), Some("gpt-6-sol"));
-        assert_eq!(found("gpt-6-sol-high").as_deref(), Some("gpt-6-sol"));
-        assert_eq!(found("gpt-6-luna").as_deref(), Some("gpt-6"));
-        // 去掉一层简单的命名空间。
-        assert_eq!(found("openai/gpt-5.5").as_deref(), Some("gpt-5.5"));
-        assert_eq!(found("my_relay-1/gpt-6-sol").as_deref(), Some("gpt-6-sol"));
-        assert_eq!(found("a/b/gpt-5.5"), None);
-        assert_eq!(found("bad ns/gpt-5.5"), None);
-        assert_eq!(found("/gpt-5.5"), None);
-        // 区分大小写，和 Codex 一样。
-        assert_eq!(found("GPT-5.5"), None);
-        assert_eq!(found("gpt-5"), None);
-        assert_eq!(found("glm-5"), None);
-    }
-
-    #[test]
-    fn native_gpt_rows_mirror_the_official_entry() {
-        let models = with_official_models(official_gpt_rows(), || {
-            catalog_for(
-                json!([
-                    // 行里的覆盖值对官方行不生效。
-                    { "model": "gpt-6-sol", "contextWindow": 128_000, "reasoningLevels": ["none"] },
-                    { "model": "glm-5" }
-                ]),
-                "",
-                CodexCatalogToolProfile::NativeResponses,
-            )
-        });
-
-        let gpt = &models[0];
-        assert_eq!(gpt["slug"], "gpt-6-sol");
-        assert_eq!(gpt["display_name"], "GPT-6-SOL");
-        assert_eq!(
-            gpt["model_messages"]["instructions_template"],
-            "GPT-6 Sol prompt"
-        );
-        assert_eq!(gpt["apply_patch_tool_type"], "freeform");
-        assert_eq!(gpt["web_search_tool_type"], "text_and_image");
-        assert_eq!(gpt["tool_mode"], "code_mode_only");
-        assert_eq!(gpt["context_window"], 272_000);
-        assert_eq!(gpt["max_context_window"], 872_000);
-        assert_eq!(gpt["default_reasoning_level"], "low");
-        assert_eq!(gpt["supported_reasoning_levels"][1]["effort"], "xhigh");
-        assert_eq!(gpt["supports_image_detail_original"], true);
-        // 官方账号、官方后端的字段改掉。
-        assert_eq!(gpt["use_responses_lite"], false);
-        assert_eq!(gpt["visibility"], "list");
-        assert_eq!(gpt["service_tiers"], json!([]));
-        assert_eq!(gpt["additional_speed_tiers"], json!([]));
-        assert_eq!(gpt["upgrade"], Value::Null);
-        assert_eq!(gpt["priority"], 1000);
-
-        // 没命中的行照旧：通用模板、去掉 custom 工具。
-        let glm = &models[1];
-        assert_eq!(glm["slug"], "glm-5");
-        assert_eq!(glm["priority"], 1001);
-        assert!(glm.get("model_messages").is_none());
-        assert!(glm.get("apply_patch_tool_type").is_none());
-        assert_eq!(glm["shell_type"], "shell_command");
-    }
-
-    #[test]
-    fn aliases_keep_their_own_name() {
-        let models = with_official_models(official_gpt_rows(), || {
-            catalog_for(
-                json!([{ "model": "openai/gpt-5.5" }, { "model": "gpt-6-sol-high" }]),
-                "",
-                CodexCatalogToolProfile::NativeResponses,
-            )
-        });
-        assert_eq!(models[0]["slug"], "openai/gpt-5.5");
-        assert_eq!(models[0]["display_name"], "openai/gpt-5.5");
-        assert_eq!(
-            models[0]["model_messages"]["instructions_template"],
-            "GPT-5.5 prompt"
-        );
-        assert_eq!(models[1]["slug"], "gpt-6-sol-high");
-        assert_eq!(models[1]["display_name"], "gpt-6-sol-high");
-        assert_eq!(
-            models[1]["model_messages"]["instructions_template"],
-            "GPT-6 Sol prompt"
-        );
-    }
-
-    #[test]
-    fn proxy_chat_gpt_rows_mirror_but_never_send_original_image_detail() {
-        let models = with_official_models(official_gpt_rows(), || {
-            catalog_for(
-                json!([{ "model": "gpt-6-sol" }]),
-                "",
-                CodexCatalogToolProfile::ProxyChat,
-            )
-        });
-        assert_eq!(
-            models[0]["model_messages"]["instructions_template"],
-            "GPT-6 Sol prompt"
-        );
-        assert_eq!(models[0]["apply_patch_tool_type"], "freeform");
-        assert_eq!(models[0]["use_responses_lite"], false);
-        assert_eq!(models[0]["supports_image_detail_original"], false);
-    }
-
-    #[test]
-    fn anthropic_and_deepseek_rows_do_not_mirror_openai() {
-        let (anthropic, deepseek) = with_official_models(official_gpt_rows(), || {
-            (
-                catalog_for(
-                    json!([{ "model": "gpt-6-sol" }]),
-                    "",
-                    CodexCatalogToolProfile::Anthropic,
-                ),
-                catalog_for(
-                    json!([{ "model": "gpt-6-sol" }]),
-                    DEEPSEEK_NATIVE_CONFIG,
-                    CodexCatalogToolProfile::NativeResponses,
-                ),
-            )
-        });
-        // Responses→Anthropic 的转换会丢掉 custom 工具：照旧用通用模板。
-        assert!(anthropic[0].get("model_messages").is_none());
-        assert!(anthropic[0].get("apply_patch_tool_type").is_none());
-        // DeepSeek 官方网关按它自己的目录。
-        assert_ne!(
-            deepseek[0]["model_messages"]["instructions_template"],
-            "GPT-6 Sol prompt"
-        );
-    }
-
-    #[test]
-    fn stacked_gpt_rows_mirror_under_their_prefixed_id() {
-        let models = with_official_models(official_gpt_rows(), || {
-            let route = json!({ "modelCatalog": { "models": [{ "model": "gpt-6-sol" }] } });
-            let member = json!({ "modelCatalog": { "models": [{ "model": "gpt-6-sol" }] } });
-            plan_codex_stack_catalog(
-                CodexStackRoute::ThirdParty(CodexCatalogRow {
-                    settings: &route,
-                    config_text: "",
-                    profile: CodexCatalogToolProfile::NativeResponses,
-                }),
-                &[CodexStackCatalogMember {
-                    key: "relay",
-                    provider_name: "Relay",
-                    row: CodexCatalogRow {
-                        settings: &member,
-                        config_text: "",
-                        profile: CodexCatalogToolProfile::ProxyChat,
-                    },
-                }],
-            )
-            .unwrap()["models"]
-                .as_array()
-                .unwrap()
-                .clone()
-        });
-        // 两家都有 GPT-6 Sol：各一条，内容都是官方的。
-        assert_eq!(models[0]["slug"], "gpt-6-sol");
-        assert_eq!(models[1]["slug"], "ccs-relay/gpt-6-sol");
-        for model in &models {
-            assert_eq!(
-                model["model_messages"]["instructions_template"],
-                "GPT-6 Sol prompt"
-            );
-            assert_eq!(model["use_responses_lite"], false);
-        }
-        // 各家按自己的链路：走 Chat 的那家不发 original 精度的图片。
-        assert_eq!(models[0]["supports_image_detail_original"], true);
-        assert_eq!(models[1]["supports_image_detail_original"], false);
-    }
-
-    #[test]
-    fn mirrored_rows_round_trip_as_bare_models() {
-        let (catalog, simplified) = with_official_models(official_gpt_rows(), || {
-            let catalog = json!({
-                "models": catalog_for(
-                    json!([
-                        { "model": "gpt-6-sol" },
-                        { "model": "glm-5", "displayName": "GLM 5", "contextWindow": 200_000 }
-                    ]),
-                    "",
-                    CodexCatalogToolProfile::NativeResponses,
-                )
-            });
-            let simplified = build_simplified_catalog_from_texts("", &catalog.to_string());
-            (catalog, simplified)
-        });
-        // 官方的显示名、窗口、档位不能被当成用户填的存回去。
-        assert_eq!(catalog["models"][0]["display_name"], "GPT-6-SOL");
-        let rows = simplified.unwrap()["models"].as_array().unwrap().clone();
-        assert_eq!(rows[0], json!({ "model": "gpt-6-sol" }));
-        assert_eq!(rows[1]["model"], "glm-5");
-        assert_eq!(rows[1]["displayName"], "GLM 5");
-        assert_eq!(rows[1]["contextWindow"], 200_000);
-    }
-
-    #[test]
-    fn old_proxy_chat_clones_keep_their_user_values_on_round_trip() {
-        // 旧版 ProxyChat 克隆 gpt-5.5 模板（带 model_messages），再叠用户填的值。
-        let rows = official_gpt_rows();
-        let settings = json!({ "modelCatalog": { "models": [
-            { "model": "gpt-5.5", "displayName": "My GPT", "contextWindow": 200_000 },
-            { "model": "gpt-6-sol" }
-        ] } });
-        let old = codex_model_catalog_from_specs(
-            &codex_catalog_model_specs(&settings),
-            &rows[2],
-            CodexCatalogToolProfile::ProxyChat,
-            128_000,
-        );
-        let simplified = with_official_models(rows, || {
-            build_simplified_catalog_from_texts("", &old.to_string())
-        })
-        .unwrap();
-        let models = simplified["models"].as_array().unwrap();
-        assert_eq!(models[0]["displayName"], "My GPT");
-        assert_eq!(models[0]["contextWindow"], 200_000);
-        // 克隆 gpt-5.5 的 gpt-6-sol 行：显示名、窗口都不是官方的，照旧还原，不当成镜像。
-        assert_eq!(models[1]["model"], "gpt-6-sol");
-        assert_ne!(models[1], json!({ "model": "gpt-6-sol" }));
-    }
-
-    fn native_row(slug: &str, extra: Value) -> Value {
-        let mut row = json!({
-            "slug": slug,
-            "priority": 1,
-            "comp_hash": "3000",
-            "supports_reasoning_summaries": true,
-            "supports_parallel_tool_calls": false,
-        });
-        for (key, value) in extra.as_object().unwrap() {
-            if value.is_null() {
-                row.as_object_mut().unwrap().remove(key);
-            } else {
-                row[key] = value.clone();
-            }
-        }
-        row
-    }
-
-    #[test]
-    fn native_rows_get_the_old_instructions_field_and_missing_required_fields() {
-        let rows = normalize_codex_native_rows(vec![
-            // 0.158 缓存的形状：只有新的指令字段。
-            native_row(
-                "gpt-6-sol",
-                json!({ "model_messages": { "instructions_template": "You are Codex." } }),
-            ),
-            // 空串也照抄。
-            native_row(
-                "gpt-6-luna",
-                json!({ "model_messages": { "instructions_template": "" } }),
-            ),
-            // 缺必填字段就补，已有值不覆盖。
-            native_row(
-                "gpt-5.5",
-                json!({
-                    "supports_parallel_tool_calls": null,
-                    "base_instructions": "old",
-                }),
-            ),
-            native_row(
-                "both",
-                json!({
-                    "base_instructions": "old",
-                    "model_messages": { "instructions_template": "new" },
-                }),
-            ),
-        ])
-        .expect("valid rows");
-        assert_eq!(rows[0]["base_instructions"], "You are Codex.");
-        assert_eq!(rows[0]["supports_parallel_tool_calls"], false);
-        assert_eq!(rows[0]["comp_hash"], "3000", "native fields stay");
-        assert_eq!(rows[1]["base_instructions"], "");
-        assert_eq!(rows[2]["base_instructions"], "old");
-        assert!(rows[2]["supports_parallel_tool_calls"].is_boolean());
-        assert_eq!(rows[3]["base_instructions"], "old");
-        assert_eq!(rows[3]["model_messages"]["instructions_template"], "new");
-    }
-
-    #[test]
-    fn one_bad_native_row_rejects_the_whole_source() {
-        let good = native_row("gpt-5.5", json!({ "base_instructions": "x" }));
-        for bad in [
-            native_row("no-instructions", json!({})),
-            native_row("", json!({ "base_instructions": "x" })),
-        ] {
-            assert!(
-                normalize_codex_native_rows(vec![good.clone(), bad.clone()]).is_none(),
-                "{bad}"
-            );
-        }
-        assert!(normalize_codex_native_rows(Vec::new()).is_none());
-    }
-
-    #[test]
-    fn official_rows_stay_native_and_stacked_rows_follow() {
-        let native = normalize_codex_native_rows(vec![
-            native_row(
-                "gpt-6-sol",
-                json!({ "priority": 4, "base_instructions": "x", "use_responses_lite": true }),
-            ),
-            native_row(
-                "gpt-5.5",
-                json!({ "priority": 12, "base_instructions": "x" }),
-            ),
-            native_row(
-                "gpt-6-astra",
-                json!({ "priority": 1, "base_instructions": "x", "use_responses_lite": true }),
-            ),
-        ])
-        .unwrap();
-        let stacked_settings = json!({});
-        let catalog = plan_codex_stack_catalog(
-            CodexStackRoute::Official {
-                native,
-                config_text: "",
-            },
-            &[CodexStackCatalogMember {
-                key: "ds",
-                provider_name: "DS",
-                row: CodexCatalogRow {
-                    settings: &stacked_settings,
-                    config_text: "model = \"deepseek-v4-pro\"\n",
-                    profile: CodexCatalogToolProfile::NativeResponses,
-                },
-            }],
-        )
-        .unwrap();
-        let models = catalog["models"].as_array().unwrap();
-        let slugs: Vec<&str> = models.iter().map(|m| m["slug"].as_str().unwrap()).collect();
-        // 官方的顺序（按 priority）不变，Stack 的在后面。
-        assert_eq!(
-            slugs,
-            vec![
-                "gpt-6-astra",
-                "gpt-6-sol",
-                "gpt-5.5",
-                "ccs-ds/deepseek-v4-pro"
-            ]
-        );
-        assert_eq!(
-            models[1]["use_responses_lite"], true,
-            "official Lite rows keep Lite"
-        );
-        assert_eq!(models[1]["comp_hash"], "3000");
-        assert!(models[0].get("auto_compact_token_limit").is_none());
-        assert_eq!(models[3]["comp_hash"], "cc-switch");
-    }
-
-    #[test]
-    fn build_simplified_catalog_leaves_stack_models_out_of_the_route_row() {
-        let catalog = r#"{
-            "models": [
-                { "slug": "deepseek/deepseek-v4" },
-                { "slug": "ccs-kimi/kimi-k3" }
-            ]
-        }"#;
-        let result = build_simplified_catalog_from_texts("", catalog).expect("entries");
-        let models: Vec<&str> = result["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|entry| entry["model"].as_str().unwrap())
-            .collect();
-        // 路由那家自己的 `vendor/model` 名字不受影响。
-        assert_eq!(models, vec!["deepseek/deepseek-v4"]);
-    }
-
-    #[test]
-    fn the_route_rows_keep_the_comp_hash_they_have_without_stack_models() {
-        let route_settings =
-            json!({ "modelCatalog": { "models": [{ "model": "deepseek-v4-pro" }] } });
-        let route_text = "model_provider = \"deepseek\"\nmodel = \"deepseek-v4-pro\"\n\
-                          [model_providers.deepseek]\nbase_url = \"https://api.deepseek.com/v1\"\n";
-        let profile = CodexCatalogToolProfile::NativeResponses;
-        let plain = codex_model_catalog_from_settings(&route_settings, route_text, profile)
-            .unwrap()
-            .unwrap();
-        assert_eq!(plain["models"][0]["comp_hash"], "3000");
-
-        let stacked_settings = json!({});
-        let stacked = plan_codex_stack_catalog(
-            CodexStackRoute::ThirdParty(CodexCatalogRow {
-                settings: &route_settings,
-                config_text: route_text,
-                profile,
-            }),
-            &[CodexStackCatalogMember {
-                key: "ds",
-                provider_name: "DS",
-                row: CodexCatalogRow {
-                    settings: &stacked_settings,
-                    config_text: route_text,
-                    profile,
-                },
-            }],
-        )
-        .unwrap();
-        let models = stacked["models"].as_array().unwrap();
-        assert_eq!(models[0]["slug"], "deepseek-v4-pro");
-        assert_eq!(models[0]["comp_hash"], plain["models"][0]["comp_hash"]);
-        assert_eq!(models[1]["slug"], "ccs-ds/deepseek-v4-pro");
-        assert_eq!(models[1]["comp_hash"], "cc-switch");
-    }
-
-    #[test]
-    fn stacked_rows_keep_their_own_tool_profile_and_never_use_responses_lite() {
-        let route_settings = json!({ "modelCatalog": { "models": [{ "model": "route-model" }] } });
-        let route_text = "model = \"route-model\"\n";
-        let stacked_settings = json!({});
-        let stacked_text = "model = \"claude-opus-5\"\nmodel_context_window = 400000\n";
-        let catalog = plan_codex_stack_catalog(
-            CodexStackRoute::ThirdParty(CodexCatalogRow {
-                settings: &route_settings,
-                config_text: route_text,
-                profile: CodexCatalogToolProfile::NativeResponses,
-            }),
-            &[CodexStackCatalogMember {
-                key: "anth",
-                provider_name: "Anth",
-                row: CodexCatalogRow {
-                    settings: &stacked_settings,
-                    config_text: stacked_text,
-                    profile: CodexCatalogToolProfile::Anthropic,
-                },
-            }],
-        )
-        .expect("catalog");
-        let models = catalog["models"].as_array().unwrap();
-        assert_eq!(models.len(), 2);
-        let stacked = &models[1];
-        assert_eq!(stacked["slug"], "ccs-anth/claude-opus-5");
-        assert_eq!(stacked["display_name"], "claude-opus-5（Anth）");
-        assert_eq!(stacked["description"], "claude-opus-5 · 400K");
-        assert_eq!(stacked["shell_type"], "shell_command");
-        assert!(stacked.get("apply_patch_tool_type").is_none());
-        assert_eq!(stacked["context_window"], 400000);
-        assert_eq!(stacked["auto_compact_token_limit"], 360000);
-        assert_ne!(stacked["use_responses_lite"], json!(true));
-        let priorities: Vec<u64> = models
-            .iter()
-            .map(|entry| entry["priority"].as_u64().unwrap())
-            .collect();
-        assert_eq!(priorities, vec![1, 2]);
-    }
-
-    #[test]
-    fn build_simplified_catalog_squashes_default_context_window() {
-        // Default fallback is 128_000 when config.toml has no model_context_window.
-        let catalog = r#"{
-            "models": [{ "slug": "kimi", "display_name": "kimi", "context_window": 128000 }]
-        }"#;
-        let result = build_simplified_catalog_from_texts("", catalog).expect("entry");
-        let entry = &result.get("models").unwrap().as_array().unwrap()[0];
-        assert!(
-            entry.get("contextWindow").is_none(),
-            "default 128_000 should be squashed so the form shows blank, matching the user's blank input"
-        );
-    }
-
-    #[test]
-    fn build_simplified_catalog_respects_explicit_model_context_window() {
-        // When config.toml sets model_context_window, that becomes the default fallback.
-        let config = r#"model_context_window = 200000
-"#;
-        let catalog = r#"{
-            "models": [
-                { "slug": "a", "display_name": "a", "context_window": 200000 },
-                { "slug": "b", "display_name": "b", "context_window": 500000 }
-            ]
-        }"#;
-        let result = build_simplified_catalog_from_texts(config, catalog).expect("entries");
-        let models = result.get("models").unwrap().as_array().unwrap();
-        // Matches default → squashed.
-        assert!(models[0].get("contextWindow").is_none());
-        // Different from default → preserved.
-        assert_eq!(
-            models[1].get("contextWindow").and_then(|v| v.as_u64()),
-            Some(500_000)
-        );
-    }
-
-    #[test]
-    fn build_simplified_catalog_squashes_inferred_modalities_and_keeps_overrides() {
-        let catalog = r#"{
-            "models": [
-                { "slug": "gpt-5.4", "input_modalities": ["text", "image"] },
-                { "slug": "qwen3-coder-plus", "input_modalities": ["text"] },
-                { "slug": "gpt-text-override", "input_modalities": ["text"] },
-                { "slug": "glm-5.2", "input_modalities": ["text", "image"] }
-            ]
-        }"#;
-
-        let result = build_simplified_catalog_from_texts("", catalog).expect("entries");
-        let models = result.get("models").unwrap().as_array().unwrap();
-
-        assert!(
-            models[0].get("inputModalities").is_none(),
-            "GPT text+image is inferred and must not become a sticky hidden override"
-        );
-        assert!(
-            models[1].get("inputModalities").is_none(),
-            "confirmed text-only capability is inferred and must remain registry-driven"
-        );
-        assert_eq!(
-            models[2].get("inputModalities"),
-            Some(&json!(["text"])),
-            "an unknown model explicitly forced to text-only must round-trip"
-        );
-        assert_eq!(
-            models[3].get("inputModalities"),
-            Some(&json!(["text", "image"])),
-            "an explicit image override for a registered text-only model must round-trip"
-        );
-    }
-
-    #[test]
-    fn build_simplified_catalog_returns_none_when_unparseable() {
-        assert!(build_simplified_catalog_from_texts("", "not json").is_none());
-        assert!(build_simplified_catalog_from_texts("", "{}").is_none());
-        assert!(
-            build_simplified_catalog_from_texts("", r#"{"models": []}"#).is_none(),
-            "empty models array should yield None so the field is not inserted at all"
-        );
-        assert!(
-            build_simplified_catalog_from_texts(
-                "",
-                r#"{"models": [{"display_name": "no slug"}]}"#,
-            )
-            .is_none(),
-            "entries lacking slug are skipped; a fully-skipped catalog yields None"
-        );
-    }
-
-    #[test]
-    fn codex_cli_candidates_are_non_empty() {
-        let candidates = codex_cli_candidates();
-        assert!(
-            candidates
-                .iter()
-                .any(|candidate| candidate == Path::new("codex")),
-            "codex CLI candidates must include the PATH entry"
-        );
-    }
-
-    #[test]
-    fn codex_bundled_models_command_uses_expected_program_and_args() {
-        let command = codex_bundled_models_command(Path::new("codex"));
-        assert_eq!(command.get_program(), "codex");
-        assert_eq!(
-            command
-                .get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect::<Vec<_>>(),
-            ["debug", "models", "--bundled"]
-        );
-    }
-
-    #[test]
-    fn successful_model_catalog_template_load_is_cached() {
-        use std::cell::Cell;
-
-        let cache = OnceCell::new();
-        let calls = Cell::new(0);
-        let first = get_or_load_codex_model_catalog_template(&cache, || {
-            calls.set(calls.get() + 1);
-            Ok(json!({ "slug": "first" }))
-        })
-        .expect("first template load");
-        let second = get_or_load_codex_model_catalog_template(&cache, || {
-            calls.set(calls.get() + 1);
-            Ok(json!({ "slug": "second" }))
-        })
-        .expect("cached template load");
-
-        assert_eq!(first, json!({ "slug": "first" }));
-        assert_eq!(second, first);
-        assert_eq!(calls.get(), 1, "successful template should load only once");
-    }
-
-    #[test]
-    fn failed_model_catalog_template_load_can_retry() {
-        use std::cell::Cell;
-
-        let cache = OnceCell::new();
-        let calls = Cell::new(0);
-        let first = get_or_load_codex_model_catalog_template(&cache, || {
-            calls.set(calls.get() + 1);
-            Err(AppError::Message("temporary failure".to_string()))
-        });
-        assert!(first.is_err());
-
-        let second = get_or_load_codex_model_catalog_template(&cache, || {
-            calls.set(calls.get() + 1);
-            Ok(json!({ "slug": "recovered" }))
-        })
-        .expect("retry template load");
-
-        assert_eq!(second, json!({ "slug": "recovered" }));
-        assert_eq!(calls.get(), 2, "failed loads must not poison the cache");
-    }
-
-    #[test]
-    fn codex_cli_candidates_include_user_node_manager_bins() {
-        let temp_home = tempfile::tempdir().expect("create temp home");
-        let home = temp_home.path();
-        let expected = [
-            home.join(".nvm/versions/node/v22.14.0/bin/codex"),
-            home.join(".volta/bin/codex"),
-            home.join(".asdf/shims/codex"),
-            home.join(".local/share/mise/shims/codex"),
-            home.join(".local/share/fnm/node-versions/v22.14.0/installation/bin/codex"),
-        ];
-
-        for candidate in &expected {
-            std::fs::create_dir_all(candidate.parent().expect("candidate parent"))
-                .expect("create candidate parent");
-            std::fs::write(candidate, "").expect("create candidate");
-        }
-
-        let mut candidates = Vec::new();
-        let mut seen = HashSet::new();
-        push_home_codex_cli_candidates(&mut candidates, &mut seen, home);
-
-        for candidate in expected {
-            assert!(
-                candidates.contains(&candidate),
-                "user-level Codex CLI candidate should be discovered: {}",
-                candidate.display()
-            );
-        }
-    }
-
-    #[test]
-    fn codex_cli_candidates_deduplicate_entries() {
-        let temp_home = tempfile::tempdir().expect("create temp home");
-        let home = temp_home.path();
-        let candidate = home.join(".volta/bin/codex");
-        std::fs::create_dir_all(candidate.parent().expect("candidate parent"))
-            .expect("create candidate parent");
-        std::fs::write(&candidate, "").expect("create candidate");
-
-        let mut candidates = Vec::new();
-        let mut seen = HashSet::new();
-        push_existing_codex_cli_candidate(&mut candidates, &mut seen, candidate.clone());
-        push_home_codex_cli_candidates(&mut candidates, &mut seen, home);
-
-        assert_eq!(
-            candidates.iter().filter(|path| **path == candidate).count(),
-            1,
-            "duplicate candidates should be removed"
-        );
-    }
-
-    #[test]
-    fn static_template_is_valid_json_with_slug() {
-        let template =
-            load_codex_model_template_static().expect("static template must parse as valid JSON");
-        assert_eq!(
-            template.get("slug").and_then(|v| v.as_str()),
-            Some("gpt-5.5"),
-            "static template slug must be gpt-5.5"
-        );
-    }
-
-    #[test]
-    fn static_template_has_required_keys() {
-        let template =
-            load_codex_model_template_static().expect("static template must parse as valid JSON");
-        for key in &[
-            "model_messages",
-            "base_instructions",
-            "context_window",
-            "display_name",
-        ] {
-            assert!(
-                template.get(key).is_some(),
-                "static template must contain key '{key}'"
-            );
-        }
-    }
-
-    #[test]
-    fn resolve_catalog_finds_relative_filename() {
-        let config_text = r#"model_provider = "custom"
-model_catalog_json = "cc-switch-model-catalog.json"
-"#;
-        let base_dir = PathBuf::from("/home/user/.codex");
-        let result = resolve_cc_switch_catalog_path(config_text, &base_dir);
-        assert_eq!(
-            result,
-            Some(base_dir.join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME)),
-            "relative filename should resolve under base_dir for file I/O"
-        );
-    }
-
-    #[test]
-    fn resolve_catalog_rejects_absolute_path_outside_config_dir() {
-        let config_text = r#"model_catalog_json = "/tmp/secret/cc-switch-model-catalog.json"
-"#;
-        let base_dir = PathBuf::from("/home/user/.codex");
-        let result = resolve_cc_switch_catalog_path(config_text, &base_dir);
-        assert_eq!(
-            result, None,
-            "absolute path outside ~/.codex must not be accepted"
-        );
-    }
-
-    #[test]
-    fn resolve_catalog_accepts_absolute_path_inside_config_dir() {
-        let config_text = r#"model_catalog_json = "/home/user/.codex/cc-switch-model-catalog.json"
-"#;
-        let base_dir = PathBuf::from("/home/user/.codex");
-        let result = resolve_cc_switch_catalog_path(config_text, &base_dir);
-        assert_eq!(
-            result,
-            Some(base_dir.join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME)),
-            "absolute path inside ~/.codex should be accepted"
-        );
-    }
-
-    #[test]
-    fn resolve_catalog_rejects_traversal_to_parent_directory() {
-        let config_text = r#"model_catalog_json = "../cc-switch-model-catalog.json"
-"#;
-        let base_dir = PathBuf::from("/home/user/.codex");
-        let result = resolve_cc_switch_catalog_path(config_text, &base_dir);
-        assert_eq!(
-            result, None,
-            "relative traversal outside ~/.codex must not be accepted"
-        );
-    }
-
-    #[test]
-    fn resolve_catalog_rejects_symlink_escaping_config_dir() {
-        // 词法包含可被符号链接绕过：~/.codex/link -> 外部目录，
-        // "link/cc-switch-model-catalog.json" 词法上在 base 内，真实读取却落到
-        // base 外。canonicalize 之后的二次校验必须拒绝。
-        let temp = tempfile::tempdir().expect("tempdir");
-        let base_dir = temp.path().join("codex");
-        let outside_dir = temp.path().join("outside");
-        fs::create_dir_all(&base_dir).expect("create base");
-        fs::create_dir_all(&outside_dir).expect("create outside");
-        let escaped_file = outside_dir.join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME);
-        fs::write(&escaped_file, r#"{"models":[]}"#).expect("write escaped catalog");
-
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside_dir, base_dir.join("link")).expect("symlink");
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(&outside_dir, base_dir.join("link")).expect("symlink");
-
-        let config_text = r#"model_catalog_json = "link/cc-switch-model-catalog.json"
-"#;
-        let result = resolve_cc_switch_catalog_path(config_text, &base_dir);
-        let via_link = base_dir
-            .join("link")
-            .join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME);
-        if via_link.exists() {
-            assert_eq!(
-                result, None,
-                "symlink escaping the config dir must be rejected after canonicalization"
-            );
-        } else {
-            // 链接穿不过去（Windows 访问 \\wsl.localhost 时不跟随远程符号链接）：
-            // 解析会原样返回词法路径，但经它读不到任何东西，同样不会越界。
-            assert!(
-                result.as_deref().is_none_or(|path| fs::read(path).is_err()),
-                "an untraversable symlink must not lead to the outside file"
-            );
-        }
-    }
-
-    #[test]
-    fn resolve_catalog_accepts_real_file_inside_config_dir() {
-        // 存在于 base 内的真实文件：canonical 校验通过后仍应接受
-        let temp = tempfile::tempdir().expect("tempdir");
-        let base_dir = temp.path().join("codex");
-        fs::create_dir_all(&base_dir).expect("create base");
-        let catalog_file = base_dir.join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME);
-        fs::write(&catalog_file, r#"{"models":[]}"#).expect("write catalog");
-
-        let config_text = r#"model_catalog_json = "cc-switch-model-catalog.json"
-"#;
-        let result = resolve_cc_switch_catalog_path(config_text, &base_dir);
-        let resolved = result.expect("real file inside config dir should be accepted");
-        assert_eq!(
-            resolved.file_name().and_then(|n| n.to_str()),
-            Some(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME)
-        );
-    }
-
-    #[test]
-    fn read_limited_string_rejects_oversized_file() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let path = temp.path().join("huge.json");
-        let file = std::fs::File::create(&path).expect("create");
-        file.set_len(MAX_CODEX_CATALOG_BYTES + 1).expect("set_len");
-
-        let result = read_limited_string(&path, MAX_CODEX_CATALOG_BYTES);
-        assert!(
-            result.is_err(),
-            "file larger than MAX_CODEX_CATALOG_BYTES must be rejected"
-        );
-    }
-}
+mod tests;

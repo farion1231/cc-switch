@@ -16,6 +16,7 @@ export const proxyKeys = {
   status: ["proxyStatus"] as const,
   takeoverStatus: ["proxyTakeoverStatus"] as const,
   globalConfig: ["globalProxyConfig"] as const,
+  clientHost: ["proxyClientHost"] as const,
   appConfig: (appType: string) => ["appProxyConfig", appType] as const,
 };
 
@@ -61,19 +62,8 @@ export function useAppMode(appType: string, enabled = true) {
     queryKey: ["providers", appType, "mode"] as const,
     queryFn: () => proxyApi.getAppMode(appType),
     enabled,
+    staleTime: 30_000,
     placeholderData: (previous: AppModeView | undefined) => previous,
-  });
-}
-
-/**
- * 直连供应商（路由模式下退出路由时写回的那家）。
- * 放在 ["providers", appId] 前缀下：切换、编辑供应商时随供应商列表一起失效。
- */
-export function useDirectProviderId(appType: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["providers", appType, "direct"] as const,
-    queryFn: () => proxyApi.getDirectProvider(appType),
-    enabled,
   });
 }
 
@@ -119,7 +109,9 @@ export function useSetProxyStackMember() {
     onSuccess: (notice, variables) => {
       toast.success(
         t(
-          variables.appType === "codex"
+          // 这两个客户端只在启动时读配置（Desktop 的模型列表写在配置里）
+          variables.appType === "codex" ||
+            variables.appType === "claude-desktop"
             ? "provider.stackSaved"
             : "provider.stackSavedLive",
           { client: getAppLabel(variables.appType) },
@@ -218,33 +210,21 @@ export function useRestartCodexAppServerDaemon() {
   });
 }
 
-// ========== 代理服务器控制 Hooks ==========
-
 /**
- * 设置应用接管状态
+ * 关掉看不到进程时出的「Codex 可能还在用旧的」提示：后端记下现在这份，之后再变才提示。
  */
-export function useSetProxyTakeoverForApp() {
+export function useAcknowledgeCodexStaleClients() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({
-      appType,
-      enabled,
-      stack = false,
-    }: {
-      appType: string;
-      enabled: boolean;
-      stack?: boolean;
-    }) => proxyApi.setProxyTakeoverForApp(appType, enabled, stack),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus });
-      // 进出路由模式会改「当前」显示的供应商（路由模式下是路由到的那家）。
-      queryClient.invalidateQueries({
-        queryKey: ["providers", variables.appType],
-      });
+    mutationFn: () => proxyApi.acknowledgeCodexStaleClients(),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
     },
   });
 }
+
+// ========== 代理服务器控制 Hooks ==========
 
 // ========== v3+ 全局/应用级配置 Hooks ==========
 
@@ -277,6 +257,40 @@ export function useUpdateGlobalProxyConfig() {
       toast.error(
         t("proxy.settings.toast.saveFailed", { error: error.message }),
       );
+    },
+  });
+}
+
+/**
+ * 获取客户端地址
+ */
+export function useProxyClientHost() {
+  return useQuery({
+    queryKey: proxyKeys.clientHost,
+    queryFn: () => proxyApi.getProxyClientHost(),
+  });
+}
+
+/**
+ * 保存客户端地址（后端会重写接上路由的客户端）
+ */
+export function useSetProxyClientHost() {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+
+  return useMutation({
+    mutationFn: (host: string) => proxyApi.setProxyClientHost(host),
+    onSuccess: () => {
+      toast.success(t("proxy.settings.toast.saved"), { closeButton: true });
+    },
+    onError: (error: Error) => {
+      toast.error(
+        t("proxy.settings.toast.saveFailed", { error: error.message }),
+      );
+    },
+    // 重写失败时地址也已经存下了，两种情况都刷新
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: proxyKeys.clientHost });
     },
   });
 }

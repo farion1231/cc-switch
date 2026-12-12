@@ -7,6 +7,7 @@
 //! - [`resolve_content_ref`]：按 kind 校验后读取全文，单次 ≤ 32MB
 //! - [`load_image`]：内联图片走 ContentRef 校验并解码，本地图片只允许会话相关目录，≤ 20MB
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
@@ -90,6 +91,19 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
                 session_id: id.to_string(),
             }
         }
+        "zcode" => {
+            let id = source_path
+                .strip_prefix("zcode:")
+                .filter(|id| !id.is_empty())
+                .ok_or("Invalid ZCode session source")?;
+            SourceLocation::Sqlite {
+                db: canonicalize_existing_path(
+                    &super::providers::zcode::database_path(),
+                    "ZCode session database",
+                )?,
+                session_id: id.to_string(),
+            }
+        }
         "opencode" if source_path.starts_with("sqlite:") => validate_sqlite_source(
             source_path,
             opencode::parse_sqlite_source(source_path),
@@ -102,7 +116,8 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         )?,
         _ => {
             let roots = provider_roots(provider_id)?;
-            let (root, path) = resolve_under_roots(provider_id, Path::new(source_path), &roots)?;
+            let source = codex_source_or_sibling(provider_id, Path::new(source_path));
+            let (root, path) = resolve_under_roots(provider_id, &source, &roots)?;
             SourceLocation::Path { path, root }
         }
     };
@@ -111,6 +126,18 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         raw: source_path.to_string(),
         location,
     })
+}
+
+/// 前端拿到 `sourcePath` 后 Codex 可能把它压成 `.jsonl.zst`（或在恢复对话时解压回去），
+/// 原路径不在了就换另一种形态；内容相同，按行偏移的引用照样有效。
+pub(super) fn codex_source_or_sibling<'a>(provider_id: &str, source: &'a Path) -> Cow<'a, Path> {
+    if provider_id != "codex" || source.exists() {
+        return Cow::Borrowed(source);
+    }
+    match crate::codex_rollout_file::sibling(source) {
+        Some(sibling) if sibling.exists() => Cow::Owned(sibling),
+        _ => Cow::Borrowed(source),
+    }
 }
 
 /// 要求 `source` 规范化后位于某个（存在的）root 之下，返回 `(root, source)` 的规范化路径。
@@ -304,23 +331,28 @@ fn read_jsonl_line(path: &Path, offset: u64, len: u32) -> Result<Vec<u8>, String
     if u64::from(len) > MAX_TEXT_BYTES {
         return Err(TOO_LARGE_TEXT.to_string());
     }
-    let mut file = File::open(path).map_err(|_| "无法读取会话文件".to_string())?;
-    let file_len = file
-        .metadata()
-        .map_err(|_| "无法读取会话文件".to_string())?
-        .len();
     let end = offset
         .checked_add(u64::from(len))
-        .filter(|end| *end <= file_len)
         .ok_or_else(|| STALE.to_string())?;
-
     // 多读前后各一个字节，用来判断行边界
     let start = offset.saturating_sub(1);
-    let read_end = (end + 1).min(file_len);
-    let mut buf = vec![0u8; (read_end - start) as usize];
-    file.seek(SeekFrom::Start(start))
-        .and_then(|_| file.read_exact(&mut buf))
-        .map_err(|_| STALE.to_string())?;
+    let (buf, more_after_end) = if path
+        .extension()
+        .is_some_and(|extension| extension == "zstd")
+    {
+        let bytes = super::providers::dsh::read_session(path)?;
+        if end > bytes.len() as u64 {
+            return Err(STALE.to_string());
+        }
+        (
+            bytes[start as usize..(end as usize + 1).min(bytes.len())].to_vec(),
+            end < bytes.len() as u64,
+        )
+    } else if crate::codex_rollout_file::is_compressed(path) {
+        read_compressed_window(path, start, end)?
+    } else {
+        read_plain_window(path, start, end)?
+    };
 
     let line_start = (offset - start) as usize;
     if offset > 0 && buf[0] != b'\n' {
@@ -329,7 +361,7 @@ fn read_jsonl_line(path: &Path, offset: u64, len: u32) -> Result<Vec<u8>, String
     let mut line = &buf[line_start..line_start + len as usize];
     if line.last() == Some(&b'\n') {
         line = &line[..line.len() - 1];
-    } else if end < file_len {
+    } else if more_after_end {
         let next = buf[buf.len() - 1];
         if next != b'\n' && next != b'\r' {
             return Err(STALE.to_string());
@@ -342,6 +374,47 @@ fn read_jsonl_line(path: &Path, offset: u64, len: u32) -> Result<Vec<u8>, String
         return Err(STALE.to_string());
     }
     Ok(line.to_vec())
+}
+
+/// 读 `[start, end]`（含结尾后一个字节，若有）；第二项表示 `end` 之后还有内容。
+fn read_plain_window(path: &Path, start: u64, end: u64) -> Result<(Vec<u8>, bool), String> {
+    let mut file = File::open(path).map_err(|_| "无法读取会话文件".to_string())?;
+    let file_len = file
+        .metadata()
+        .map_err(|_| "无法读取会话文件".to_string())?
+        .len();
+    if end > file_len {
+        return Err(STALE.to_string());
+    }
+    let read_end = (end + 1).min(file_len);
+    let mut buf = vec![0u8; (read_end - start) as usize];
+    file.seek(SeekFrom::Start(start))
+        .and_then(|_| file.read_exact(&mut buf))
+        .map_err(|_| STALE.to_string())?;
+    Ok((buf, end < file_len))
+}
+
+/// Codex 压缩的 rollout（`.jsonl.zst`）没法随机定位：偏移按解压后的内容算，
+/// 从头解压丢掉 `start` 字节再读窗口。
+fn read_compressed_window(path: &Path, start: u64, end: u64) -> Result<(Vec<u8>, bool), String> {
+    let mut reader =
+        crate::codex_rollout_file::open_reader(path).map_err(|_| "无法读取会话文件".to_string())?;
+    let skipped = std::io::copy(&mut (&mut reader).take(start), &mut std::io::sink())
+        .map_err(|_| STALE.to_string())?;
+    if skipped < start {
+        return Err(STALE.to_string());
+    }
+    let mut buf = Vec::new();
+    reader
+        .take(end + 1 - start)
+        .read_to_end(&mut buf)
+        .map_err(|_| STALE.to_string())?;
+    let wanted = (end - start) as usize;
+    if buf.len() < wanted {
+        return Err(STALE.to_string());
+    }
+    let more_after_end = buf.len() > wanted;
+    Ok((buf, more_after_end))
 }
 
 /// 按 JSON Pointer 取文本：
@@ -385,11 +458,13 @@ fn pretty_json(value: &Value) -> Result<String, String> {
 fn sqlite_allowed(provider_id: &str, table: &str, column: &str) -> bool {
     let (tables, columns): (&[&str], &[&str]) = match provider_id {
         "opencode" => (
-            &["part", "message", "session_message"],
+            &["part", "message", "session_message", "session_part"],
             &["data", "content"],
         ),
         // Hermes：正文、推理全文、tool_calls JSON（参数按 pointer 取）
         "hermes" => (&["messages"], &["content", "reasoning", "tool_calls"]),
+        // ZCode 与 OpenCode 同构：part/message 的 data 列
+        "zcode" => (&["part", "message"], &["data"]),
         _ => (&[], &[]),
     };
     tables.contains(&table) && columns.contains(&column)
@@ -406,20 +481,45 @@ fn read_sqlite_cell(
     if !sqlite_allowed(provider_id, table, column) {
         return Err("不支持的内容引用".to_string());
     }
+    #[cfg(windows)]
+    if provider_id == "hermes" && crate::session_manager::hermes_wsl::is_wsl(db) {
+        let value = crate::session_manager::hermes_wsl::read(
+            db,
+            serde_json::json!({
+                "operation":"cell", "session_id":session_id, "id":id,
+                "column":column, "max_bytes":MAX_TEXT_BYTES,
+            }),
+        )?;
+        return value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| NOT_TEXT.to_string());
+    }
     let conn = Connection::open_with_flags(
         db,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|_| "无法打开会话数据库".to_string())?;
     // 表名、列名来自上面的白名单，可以安全拼接
-    let sql = format!(
-        "SELECT length(CAST({column} AS BLOB)), {column} FROM {table} WHERE id = ?1 AND session_id = ?2"
-    );
-    let (size, cell): (Option<i64>, rusqlite::types::Value) = conn
-        .query_row(&sql, rusqlite::params![id, session_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .map_err(|_| STALE.to_string())?;
+    let select = format!("SELECT length(CAST({column} AS BLOB)), {column} FROM {table}");
+    let read_row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
+    let (size, cell): (Option<i64>, rusqlite::types::Value) = if table == "session_part" {
+        // OpenCode 2.4+ 的 session_part 没有 id 列，主键是 (message_id, ordinal)，引用写成 `<message_id>:<ordinal>`
+        let (message_id, ordinal) = id.rsplit_once(':').ok_or_else(|| STALE.to_string())?;
+        let ordinal: i64 = ordinal.parse().map_err(|_| STALE.to_string())?;
+        conn.query_row(
+            &format!("{select} WHERE message_id = ?1 AND ordinal = ?2 AND session_id = ?3"),
+            rusqlite::params![message_id, ordinal, session_id],
+            read_row,
+        )
+    } else {
+        conn.query_row(
+            &format!("{select} WHERE id = ?1 AND session_id = ?2"),
+            rusqlite::params![id, session_id],
+            read_row,
+        )
+    }
+    .map_err(|_| STALE.to_string())?;
     if size.unwrap_or(0) as u64 > MAX_TEXT_BYTES {
         return Err(TOO_LARGE_TEXT.to_string());
     }
@@ -583,7 +683,7 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
     }
 
     use super::providers::{
-        claude, codex, gemini, grokbuild, hermes, mcode, openclaw, opencode, pi,
+        claude, codex, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw, opencode, pi,
     };
     let sessions = match source.provider_id.as_str() {
         "codex" => codex::scan_sessions(),
@@ -595,6 +695,14 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
         "hermes" => hermes::scan_sessions(),
         "pi" => pi::scan_sessions(),
         "mcode" => mcode::scan_sessions(),
+        "kimi" => kimi::scan_sessions(),
+        "omp" => omp::scan_sessions(),
+        "codebuddy" => super::providers::codebuddy::scan_sessions(),
+        "dsh" => super::providers::dsh::scan_sessions(),
+        "workbuddy" => super::providers::workbuddy::scan_sessions(),
+        "agy" => super::providers::agy::scan_sessions(),
+        "copilot" => super::providers::copilot::scan_sessions(),
+        "qoder" => super::providers::qoder::scan_sessions(),
         _ => return None,
     };
     let project = sessions
@@ -631,6 +739,39 @@ pub fn resolve_reveal_path(path: &str) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn jsonl_ref_reads_same_line_from_compressed_rollout() {
+        let temp = tempdir().expect("tempdir");
+        let plain = temp.path().join("rollout-a.jsonl");
+        let compressed = temp.path().join("rollout-a.jsonl.zst");
+        // 最后一行没有换行，覆盖「文件末尾结束」的分支
+        let text = "{\"a\":1}\n{\"b\":\"two\"}\r\n{\"c\":3}";
+        std::fs::write(&plain, text).expect("write plain");
+        std::fs::write(
+            &compressed,
+            zstd::stream::encode_all(text.as_bytes(), 3).expect("encode"),
+        )
+        .expect("write zst");
+
+        let mut offset = 0u64;
+        for segment in text.split_inclusive('\n') {
+            let len = segment.len() as u32;
+            let expected = read_jsonl_line(&plain, offset, len).expect("plain line");
+            assert_eq!(
+                read_jsonl_line(&compressed, offset, len).expect("zst line"),
+                expected
+            );
+            offset += u64::from(len);
+        }
+
+        // 偏移落在行中间或超出内容：都按会话已更新处理
+        assert_eq!(read_jsonl_line(&compressed, 3, 4), Err(STALE.to_string()));
+        assert_eq!(
+            read_jsonl_line(&compressed, offset, 5),
+            Err(STALE.to_string())
+        );
+    }
 
     fn file_source(root: &Path, path: &Path) -> ValidatedSource {
         let roots = vec![root.to_path_buf()];
@@ -838,6 +979,76 @@ mod tests {
             std::os::unix::fs::symlink(&target, dir.join(GROK_CHAT_HISTORY)).unwrap();
             assert_eq!(resolve_content_ref(&source, &full).unwrap_err(), OUTSIDE);
         }
+    }
+
+    /// OpenCode 2.4+：拆进 `session_part` 的 part 按 (message_id, ordinal) 回取全文，仍限定本会话
+    #[test]
+    fn opencode_session_part_refs_resolve_by_message_and_ordinal() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        use super::super::model::SessionBlock;
+
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("opencode.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, directory TEXT NOT NULL,
+                 time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+             CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+                 type TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL,
+                 time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+             CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL,
+                 ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT,
+                 time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL,
+                 PRIMARY KEY(message_id, ordinal));
+             INSERT INTO session_v2 VALUES ('ses_1', 't', '/tmp/p', 1, 2);
+             INSERT INTO session_message VALUES ('msg_1', 'ses_1', 'assistant', 1, '{\"content\":[]}', 1, 2);",
+        )
+        .unwrap();
+        let reasoning = "r".repeat(5000);
+        conn.execute(
+            "INSERT INTO session_part VALUES ('msg_1', 'ses_1', 0, 'reasoning', NULL, 1, 2, ?1)",
+            [serde_json::json!({ "type": "reasoning", "text": reasoning }).to_string()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let messages =
+            opencode::load_messages_sqlite(&format!("sqlite:{}:ses_1", db.display())).unwrap();
+        let full = messages
+            .iter()
+            .flat_map(|m| &m.blocks)
+            .find_map(|block| match block {
+                SessionBlock::Thinking { full: Some(f), .. } => Some(f.clone()),
+                _ => None,
+            })
+            .expect("long reasoning gets a full-text ref");
+        let source = ValidatedSource {
+            provider_id: "opencode".into(),
+            raw: String::new(),
+            location: SourceLocation::Sqlite {
+                db: db.canonicalize().unwrap(),
+                session_id: "ses_1".into(),
+            },
+        };
+        assert_eq!(resolve_content_ref(&source, &full).unwrap(), reasoning);
+
+        let other = ValidatedSource {
+            location: SourceLocation::Sqlite {
+                db: db.canonicalize().unwrap(),
+                session_id: "ses_2".into(),
+            },
+            ..source.clone()
+        };
+        assert_eq!(resolve_content_ref(&other, &full).unwrap_err(), STALE);
+        let malformed = ContentRef::Sqlite {
+            table: "session_part".into(),
+            id: "msg_1".into(),
+            column: "data".into(),
+            pointer: "/text".into(),
+        };
+        assert_eq!(resolve_content_ref(&source, &malformed).unwrap_err(), STALE);
     }
 
     /// Hermes：推理全文与 tool_calls 参数按白名单列回取，仍限定本会话的行
