@@ -433,11 +433,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "PackyCode",
     providerKey: "cc-switch-packy-code",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       name: "PackyCode",
-      baseUrl: "https://www.packyapi.ai",
+      baseUrl: "https://www.packyapi.net",
       api: "anthropic-messages",
       apiKey: "",
       models: packyCodeModels(),
@@ -450,11 +450,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "APINebula",
     providerKey: "cc-switch-apinebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       name: "APINebula",
-      baseUrl: "https://apinebula.ai/v1",
+      baseUrl: "https://apinebula.cc/v1",
       api: "openai-completions",
       apiKey: "",
       models: apiNebulaModels(),
@@ -467,11 +467,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "AICodeMirror",
     providerKey: "cc-switch-aicode-mirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       name: "AICodeMirror",
-      baseUrl: "https://api.aicodemirror.ai",
+      baseUrl: "https://api.aicodemirror.net",
       api: "anthropic-messages",
       apiKey: "",
       models: aiCodeMirrorModels(),
@@ -544,11 +544,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "RunAPI",
     providerKey: "cc-switch-run-api",
-    websiteUrl: "https://runapi.co",
-    apiKeyUrl: "https://runapi.co/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       name: "RunAPI",
-      baseUrl: "https://runapi.co",
+      baseUrl: "https://runapi.site",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
@@ -888,11 +888,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "9527CODE",
     providerKey: "cc-switch-9527-code",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       name: "9527CODE",
-      baseUrl: "https://9527.codes",
+      baseUrl: "https://9527code.fun",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),

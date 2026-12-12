@@ -20,7 +20,7 @@ describe("Antigravity preset models", () => {
       (preset) => preset.name === "PackyCode",
     )!;
     expect(agyPresetSettings(packy)).toMatchObject({
-      env: { GOOGLE_GEMINI_BASE_URL: "https://www.packyapi.ai" },
+      env: { GOOGLE_GEMINI_BASE_URL: "https://www.packyapi.net" },
       gateway: {
         models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
         defaultModel: "gemini-4-hydrogen",

@@ -510,16 +510,17 @@ export const codexProviderPresets: CodexProviderPreset[] = [
   },
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     category: "third_party",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "packycode",
-      "https://www.packyapi.ai/v1",
+      "https://www.packyapi.net/v1",
       "gpt-6.2-sol",
     ),
     endpointCandidates: [
+      "https://www.packyapi.net/v1",
       "https://www.packyapi.ai/v1",
       "https://cf.api.fan/v1",
       "https://slb-v1.api.fan/v1",
@@ -531,8 +532,8 @@ export const codexProviderPresets: CodexProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     category: "third_party",
     auth: generateThirdPartyAuth(""),
     config: `model_provider = "custom"
@@ -542,10 +543,10 @@ model_reasoning_effort = "high"
 
 [model_providers.custom]
 name = "APINebula"
-base_url = "https://apinebula.ai/v1"
+base_url = "https://apinebula.cc/v1"
 wire_api = "responses"
 requires_openai_auth = true`,
-    endpointCandidates: ["https://apinebula.ai/v1"],
+    endpointCandidates: ["https://apinebula.cc/v1", "https://apinebula.ai/v1"],
     apiFormat: "openai_responses",
     isPartner: true,
     partnerPromotionKey: "apinebula",
@@ -553,17 +554,18 @@ requires_openai_auth = true`,
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "aicodemirror",
-      "https://api.aicodemirror.ai/v1",
+      "https://api.aicodemirror.net/v1",
       "gpt-6.2-sol",
     ),
     endpointCandidates: [
-      "https://api.aicodemirror.ai/v1",
+      "https://api.aicodemirror.net/v1",
       "https://api.claudecode.net.cn/v1",
+      "https://api.aicodemirror.ai/v1",
     ],
     isPartner: true,
     partnerPromotionKey: "aicodemirror",
@@ -660,16 +662,20 @@ requires_openai_auth = true`,
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "runapi",
-      "https://runapi.host/v1",
+      "https://runapi.site/v1",
       "gpt-6.2-sol",
     ),
-    endpointCandidates: ["https://runapi.host/v1", "https://runapi.co/v1"],
+    endpointCandidates: [
+      "https://runapi.site/v1",
+      "https://runapi.host/v1",
+      "https://runapi.co/v1",
+    ],
     isPartner: true,
     partnerPromotionKey: "runapi",
     icon: "runapi",
@@ -1072,16 +1078,18 @@ requires_openai_auth = true`,
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "9527code",
-      "https://9527.codes/v1",
+      "https://9527code.fun/v1",
       "gpt-6.2-sol",
     ),
     endpointCandidates: [
+      "https://9527code.fun/v1",
+      "https://9527code.fit/v1",
       "https://9527.codes/v1",
       "https://api.9527.codes/v1",
       "https://cdn.9527.codes/v1",
