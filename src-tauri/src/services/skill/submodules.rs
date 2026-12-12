@@ -50,19 +50,32 @@ pub(super) struct SubmoduleMount {
     platform: RepoPlatform,
 }
 
+#[derive(Default)]
+pub(super) struct SubmoduleSources {
+    pub(super) mounts: Vec<SubmoduleMount>,
+    directory_aliases: HashMap<PathBuf, PathBuf>,
+}
+
+impl SubmoduleSources {
+    fn original_directory(&self, source: &Path) -> Option<PathBuf> {
+        let mut source = source.to_owned();
+        let mut followed = HashSet::new();
+        while let Some((alias, original)) = source
+            .ancestors()
+            .find_map(|path| self.directory_aliases.get_key_value(path))
+        {
+            if !followed.insert(alias) {
+                return None;
+            }
+            source = original.join(source.strip_prefix(alias).ok()?);
+        }
+        Some(source)
+    }
+}
+
 impl SkillService {
     pub(super) fn submodule_load_error(error: anyhow::Error) -> anyhow::Error {
-        let reason = error.to_string();
-        if serde_json::from_str::<serde_json::Value>(&reason)
-            .is_ok_and(|value| value["code"].is_string() && value["context"].is_object())
-        {
-            return error;
-        }
-        anyhow!(format_skill_error(
-            "SUBMODULE_LOAD_FAILED",
-            &[("reason", &reason)],
-            None,
-        ))
+        localized_submodule_error("SUBMODULE_LOAD_FAILED", error)
     }
 
     pub(super) async fn unpack_with_submodules(
@@ -72,7 +85,7 @@ impl SkillService {
         token: Option<&str>,
         archive: RepoArchive,
         verified_sha: Option<&str>,
-    ) -> Result<(tempfile::TempDir, Vec<SubmoduleMount>)> {
+    ) -> Result<(tempfile::TempDir, SubmoduleSources)> {
         // Only an unverified branch fallback needs a separate revision lookup and pinned ZIP.
         let (archive, revision) = match verified_sha {
             Some(sha) => (archive, sha.to_owned()),
@@ -80,7 +93,10 @@ impl SkillService {
                 drop(archive);
                 let revision = self
                     .repo_branch_revision(repo, platform, &repo.branch, token)
-                    .await?;
+                    .await
+                    .map_err(|error| {
+                        localized_submodule_error("SUBMODULE_TREE_UNAVAILABLE", error)
+                    })?;
                 let file = self
                     .download_commit_archive_bounded(repo, platform, &revision, token)
                     .await?;
@@ -92,12 +108,12 @@ impl SkillService {
         let (snapshot, links) =
             tokio::task::spawn_blocking(move || archive.extract(&extract_budget)).await??;
         let snapshot = Arc::new(snapshot);
-        let mounts = self
+        let sources = self
             .materialize_submodules(repo, &revision, &snapshot, budget, links)
             .await?;
         let snapshot = Arc::try_unwrap(snapshot)
             .map_err(|_| anyhow!("Submodule extraction is still active"))?;
-        Ok((snapshot, mounts))
+        Ok((snapshot, sources))
     }
 
     async fn materialize_submodules(
@@ -107,7 +123,7 @@ impl SkillService {
         snapshot: &Arc<tempfile::TempDir>,
         budget: Arc<SubmoduleBudget>,
         root_links: ArchiveSymlinks,
-    ) -> Result<Vec<SubmoduleMount>> {
+    ) -> Result<SubmoduleSources> {
         let configured_hosts: HashSet<String> = self
             .repo_token_list()
             .map(|tokens| tokens.hosts.into_iter().collect())
@@ -124,7 +140,7 @@ impl SkillService {
         )];
         let mut deferred = Vec::new();
         let mut total_modules = 0;
-        let mut mounts = Vec::new();
+        let mut sources = SubmoduleSources::default();
 
         while let Some((parent, symlinks)) = pending.pop() {
             let modules_file = parent.root.join(".gitmodules");
@@ -132,13 +148,13 @@ impl SkillService {
                 deferred.push((parent.root, symlinks));
                 continue;
             }
-            if parent.depth >= MAX_SUBMODULE_DEPTH {
-                return Err(anyhow!("Git submodule nesting exceeds the supported depth"));
-            }
             if fs::metadata(&modules_file)?.len() > MAX_MODULES_FILE_BYTES {
-                return Err(anyhow!("Git submodule configuration is too large"));
+                return Err(submodule_limit_error(
+                    "Git submodule configuration is too large",
+                ));
             }
-            let config = Self::parse_submodule_config(&fs::read(&modules_file)?)?;
+            let config = Self::parse_submodule_config(&fs::read(&modules_file)?)
+                .map_err(submodule_config_error)?;
             let epoch = self.credential_epoch.load(Ordering::SeqCst);
             let parent_token = self.repo_token(&parent.repo.host).await?;
             let platform = self
@@ -151,11 +167,20 @@ impl SkillService {
                     &parent.revision,
                     parent_token.as_deref(),
                 )
-                .await?;
-            let plans = Self::plan_submodules(&parent.repo, config, links, &configured_hosts)?;
+                .await
+                .map_err(|error| localized_submodule_error("SUBMODULE_TREE_UNAVAILABLE", error))?;
+            if parent.depth >= MAX_SUBMODULE_DEPTH && !links.is_empty() {
+                return Err(submodule_limit_error(
+                    "Git submodule nesting exceeds the supported depth",
+                ));
+            }
+            let plans = Self::plan_submodules(&parent.repo, config, links, &configured_hosts)
+                .map_err(submodule_config_error)?;
             total_modules += plans.len();
             if total_modules > MAX_SUBMODULES {
-                return Err(anyhow!("Repository exceeds the Git submodule limit"));
+                return Err(submodule_limit_error(
+                    "Repository exceeds the Git submodule limit",
+                ));
             }
 
             // A parent archive may link *to* a mount, but its link destinations
@@ -177,11 +202,15 @@ impl SkillService {
                     .iter()
                     .any(|link| link.starts_with(&mount) || mount.starts_with(link))
                 {
-                    return Err(anyhow!("Git submodule path overlaps an archive symlink"));
+                    return Err(submodule_config_error(anyhow!(
+                        "Git submodule path overlaps an archive symlink"
+                    )));
                 }
                 let identity = Self::module_identity(&child_repo, &child_revision);
                 if parent.ancestors.contains(&identity) {
-                    return Err(anyhow!("Git submodule cycle detected"));
+                    return Err(submodule_config_error(anyhow!(
+                        "Git submodule cycle detected"
+                    )));
                 }
                 let child_root = Self::prepare_submodule_destination(&parent.root, &path, &budget)?;
                 let mut ancestors = parent.ancestors.clone();
@@ -212,7 +241,12 @@ impl SkillService {
                             token.is_some(),
                         )?;
                         let file = self
-                            .download_archive_file(&url, token.as_deref(), Some(&budget))
+                            .download_archive_file(
+                                &child.repo,
+                                &url,
+                                token.as_deref(),
+                                Some(&budget),
+                            )
                             .await?;
                         // Keep the parent alive if the async download is cancelled during extraction.
                         let snapshot = Arc::clone(snapshot);
@@ -233,7 +267,7 @@ impl SkillService {
                 .try_collect()
                 .await?;
             for (child, links) in downloaded {
-                mounts.push(SubmoduleMount {
+                sources.mounts.push(SubmoduleMount {
                     root: child.root.clone(),
                     repo: child.repo.clone(),
                     revision: child.revision.clone(),
@@ -250,17 +284,30 @@ impl SkillService {
             let mut expanded = budget.expanded.lock_recover();
             for (root, links) in deferred.into_iter().rev() {
                 if !links.is_empty() {
-                    Self::resolve_symlinks_in_dir(&root, &links, &mut expanded)?;
+                    Self::resolve_archive_links(
+                        &root,
+                        &links,
+                        &mut expanded,
+                        &mut |alias, target| {
+                            sources
+                                .directory_aliases
+                                .insert(root.join(alias), root.join(target));
+                        },
+                    )?;
                 }
             }
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, anyhow::Error>(sources)
         })
-        .await??;
-        Ok(mounts)
+        .await?
     }
 
-    pub(super) fn submodule_doc_url(source: &Path, mounts: &[SubmoduleMount]) -> Option<String> {
-        let mount = mounts
+    pub(super) fn submodule_doc_url(source: &Path, sources: &SubmoduleSources) -> Option<String> {
+        if sources.mounts.is_empty() {
+            return None;
+        }
+        let source = sources.original_directory(source)?;
+        let mount = sources
+            .mounts
             .iter()
             .filter(|mount| source.starts_with(&mount.root))
             .max_by_key(|mount| mount.root.components().count())?;
@@ -299,15 +346,17 @@ impl SkillService {
         if url.query().is_some() || url.fragment().is_some() {
             return None;
         }
-        let repository = Self::doc_url_repository(url.as_str())?;
-        let tail = url.as_str().strip_prefix(&repository)?;
-        let target = ["/blob/", "/-/blob/", "/src/commit/"]
-            .iter()
-            .find_map(|prefix| tail.strip_prefix(prefix))?;
-        let (revision, path) = target.split_once('/')?;
-        if !Self::valid_git_object_id(revision) || path.rsplit('/').next() != Some("SKILL.md") {
-            return None;
-        }
+        let doc = self.https_doc_path(&url, |doc| {
+            doc.allows_pinned_document
+                && doc
+                    .ref_and_path
+                    .split_once('/')
+                    .is_some_and(|(revision, path)| {
+                        Self::valid_git_object_id(revision)
+                            && path.rsplit('/').next() == Some("SKILL.md")
+                    })
+        })?;
+        let repository = doc.repository_url(&url);
         Self::validate_repo(parent).ok()?;
         let hosts = self
             .repo_token_list()
@@ -320,13 +369,13 @@ impl SkillService {
     pub(super) fn apply_submodule_doc_urls(
         root: &Path,
         skills: &mut [DiscoverableSkill],
-        mounts: &[SubmoduleMount],
+        sources: &SubmoduleSources,
     ) {
         for skill in skills {
             if Self::is_repo_root_skill(skill) {
                 continue;
             }
-            if let Some(url) = Self::submodule_doc_url(&root.join(&skill.directory), mounts) {
+            if let Some(url) = Self::submodule_doc_url(&root.join(&skill.directory), sources) {
                 skill.readme_url = Some(url);
             }
         }
@@ -348,7 +397,9 @@ impl SkillService {
         configured_hosts: &HashSet<String>,
     ) -> Result<Vec<(PathBuf, SkillRepo, String)>> {
         if links.len() > MAX_SUBMODULES {
-            return Err(anyhow!("Repository exceeds the Git submodule limit"));
+            return Err(submodule_limit_error(
+                "Repository exceeds the Git submodule limit",
+            ));
         }
         let gitlink_paths: HashSet<_> = links.iter().map(|link| link.path.as_str()).collect();
         let mut by_path = HashMap::new();
@@ -411,12 +462,16 @@ impl SkillService {
         let mut dest = root.to_path_buf();
         for component in relative.components() {
             let Component::Normal(name) = component else {
-                return Err(anyhow!("Invalid Git submodule path"));
+                return Err(submodule_config_error(anyhow!(
+                    "Invalid Git submodule path"
+                )));
             };
             dest.push(name);
             match fs::symlink_metadata(&dest) {
                 Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-                    return Err(anyhow!("Unsafe Git submodule destination"));
+                    return Err(submodule_config_error(anyhow!(
+                        "Unsafe Git submodule destination"
+                    )));
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -428,7 +483,9 @@ impl SkillService {
             }
         }
         if fs::read_dir(&dest)?.next().is_some() {
-            return Err(anyhow!("Git submodule destination is not empty"));
+            return Err(submodule_config_error(anyhow!(
+                "Git submodule destination is not empty"
+            )));
         }
         Ok(dest)
     }
@@ -494,7 +551,11 @@ impl SkillService {
             && host != "gitlab.com"
             && !configured_hosts.contains(&host)
         {
-            return Err(anyhow!("Git submodule host is not configured: {host}"));
+            return Err(anyhow!(format_skill_error(
+                "SUBMODULE_HOST_UNCONFIGURED",
+                &[("host", &host)],
+                None,
+            )));
         }
         let mut segments: Vec<&str> = url
             .path_segments()
@@ -565,7 +626,7 @@ impl SkillService {
             vec!["branches", branch]
         };
         let url = Self::repo_api_url(repo, platform, &tail)?;
-        let json = self.submodule_api_json(url, token).await?;
+        let json = self.submodule_api_json(repo, url, token).await?;
         let id = json
             .pointer("/commit/sha")
             .or_else(|| json.pointer("/commit/id"))
@@ -606,7 +667,7 @@ impl SkillService {
                     query.append_pair("page", &page.to_string());
                 }
             }
-            let json = self.submodule_api_json(url, token).await?;
+            let json = self.submodule_api_json(repo, url, token).await?;
             let entries = if gitlab {
                 json.as_array()
             } else {
@@ -615,7 +676,9 @@ impl SkillService {
             .ok_or_else(|| anyhow!("Invalid repository tree response"))?;
             seen_entries += entries.len();
             if seen_entries > MAX_ARCHIVE_ENTRIES {
-                return Err(anyhow!("Repository tree has too many entries"));
+                return Err(submodule_limit_error(
+                    "Repository tree has too many entries",
+                ));
             }
             for entry in entries {
                 let path = entry
@@ -668,11 +731,14 @@ impl SkillService {
                 return Ok(links);
             }
         }
-        Err(anyhow!("Repository tree exceeds the page limit"))
+        Err(submodule_limit_error(
+            "Repository tree exceeds the page limit",
+        ))
     }
 
     async fn submodule_api_json(
         &self,
+        repo: &SkillRepo,
         url: url::Url,
         token: Option<&str>,
     ) -> Result<serde_json::Value> {
@@ -691,25 +757,51 @@ impl SkillService {
         }
         let mut response = timeout(DOWNLOAD_STALL_TIMEOUT, request.send())
             .await
-            .map_err(|_| Self::download_stalled_error())??;
+            .map_err(|_| Self::download_stalled_error(repo))??;
         if !response.status().is_success() {
-            return Err(anyhow!(
-                "Git repository API returned HTTP {}",
-                response.status().as_u16()
-            ));
+            let status = response.status().as_u16().to_string();
+            return Err(anyhow!(format_skill_error(
+                "DOWNLOAD_FAILED",
+                &[("status", &status)],
+                Some(Self::download_failure_hint(
+                    &status,
+                    token.is_some(),
+                    repo.is_github()
+                )),
+            )));
         }
         let mut body = Vec::new();
         while let Some(chunk) = timeout(DOWNLOAD_STALL_TIMEOUT, response.chunk())
             .await
-            .map_err(|_| Self::download_stalled_error())??
+            .map_err(|_| Self::download_stalled_error(repo))??
         {
             if body.len().saturating_add(chunk.len()) > MAX_TREE_RESPONSE_BYTES {
-                return Err(anyhow!("Git repository API response is too large"));
+                return Err(submodule_limit_error(
+                    "Git repository API response is too large",
+                ));
             }
             body.extend_from_slice(&chunk);
         }
         serde_json::from_slice(&body).context("Invalid Git repository API response")
     }
+}
+
+fn localized_submodule_error(code: &str, error: anyhow::Error) -> anyhow::Error {
+    if serde_json::from_str::<serde_json::Value>(&error.to_string())
+        .is_ok_and(|value| value["code"].is_string() && value["context"].is_object())
+    {
+        return error;
+    }
+    log::warn!("Git submodule load failed: {error:#}");
+    anyhow!(format_skill_error(code, &[], None))
+}
+
+fn submodule_config_error(error: anyhow::Error) -> anyhow::Error {
+    localized_submodule_error("SUBMODULE_CONFIG_INVALID", error)
+}
+
+fn submodule_limit_error(detail: &'static str) -> anyhow::Error {
+    localized_submodule_error("SUBMODULE_LIMIT_EXCEEDED", anyhow!(detail))
 }
 
 #[cfg(test)]
@@ -772,6 +864,8 @@ mod tests {
             ],
             &["catalog/skills/child/"],
             &[
+                ("catalog/shortcuts/tool", "../skills/child"),
+                ("catalog/shortcuts/guide", "tool/scripts/manual"),
                 ("catalog/skills/alias", "base"),
                 ("catalog/skills/base/SKILL.md", "../../docs/template.md"),
                 ("catalog/skills/base/missing", "absent"),
@@ -794,6 +888,7 @@ mod tests {
                     "---\nname: child\ndescription: pinned\n---\n",
                 ),
                 ("child/scripts/check.txt", "pinned child content"),
+                ("child/scripts/manual/SKILL.md", "---\nname: manual\n---\n"),
                 ("child/local.md", "---\nname: local\n---\n"),
                 (
                     "child/.gitmodules",
@@ -869,17 +964,38 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            HashSet::from(["a", "skills/alias", "b", "skills/base", "child", "local"])
+            HashSet::from([
+                "a",
+                "skills/alias",
+                "b",
+                "skills/base",
+                "child",
+                "local",
+                "manual"
+            ])
         );
-        let child_skill = result
-            .skills
-            .iter()
-            .find(|skill| skill.name == "child")
-            .unwrap();
-        assert_eq!(child_skill.directory, "skills/child");
+        let discovered = |directory: &str| {
+            result
+                .skills
+                .iter()
+                .find(|s| s.directory == directory)
+                .unwrap()
+        };
+        let child_skill = discovered("skills/child");
+        let alias_skill = discovered("shortcuts/tool");
         assert_eq!(
             child_skill.readme_url.as_deref(),
             Some(format!("https://github.com/example/child/blob/{CHILD_SHA}/SKILL.md").as_str())
+        );
+        assert_eq!(alias_skill.readme_url, child_skill.readme_url);
+        assert_eq!(
+            discovered("shortcuts/guide").readme_url.as_deref(),
+            Some(
+                format!(
+                    "https://github.com/example/child/blob/{CHILD_SHA}/scripts/manual/SKILL.md"
+                )
+                .as_str()
+            )
         );
 
         // Even a nested dependency with no SKILL.md must invalidate the catalog after restart.
@@ -920,6 +1036,18 @@ mod tests {
         );
 
         let db = Arc::new(Database::memory().unwrap());
+        let installed_alias = service
+            .install(&db, alias_skill, &AppType::Claude)
+            .await
+            .unwrap();
+        assert_eq!(installed_alias.directory, "tool");
+        assert_eq!(installed_alias.readme_url, child_skill.readme_url);
+        let updated_alias = service
+            .update_skill(&db, &installed_alias.id)
+            .await
+            .unwrap();
+        assert_eq!(updated_alias.readme_url, child_skill.readme_url);
+        SkillService::uninstall(&db, &installed_alias.id).unwrap();
         let local = result.skills.iter().find(|s| s.name == "local").unwrap();
         let local_install = service.install(&db, local, &AppType::Claude).await.unwrap();
         let local_dir = SkillService::get_installed_skill_dir(&local_install.directory).unwrap();
@@ -1098,6 +1226,166 @@ mod tests {
         assert_eq!(installed.readme_url, skill.readme_url);
     }
 
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn skills_sh_children_under_a_root_skill_keep_their_sources_during_updates() {
+        let _home = crate::test_support::TestHome::new();
+        let catalog = repo();
+        let snapshot = |parent_sha: &str, child_sha: &str, version: &str| {
+            let parent = archive(
+                &[
+                    ("catalog/SKILL.md", "---\nname: parent\n---\n"),
+                    ("catalog/version.txt", "parent"),
+                    ("catalog/plain/SKILL.md", "---\nname: plain\n---\n"),
+                    ("catalog/plain/version.txt", version),
+                    (
+                        "catalog/.gitmodules",
+                        "[submodule \"child\"]\npath = catalog\nurl = ../child.git\n",
+                    ),
+                ],
+                &[],
+            );
+            let child = archive(
+                &[
+                    ("child/SKILL.md", "---\nname: child\n---\n"),
+                    ("child/version.txt", version),
+                    ("child/nested/SKILL.md", "---\nname: nested\n---\n"),
+                    ("child/nested/version.txt", version),
+                ],
+                &[],
+            );
+            let tree = serde_json::json!({"truncated": false, "tree": [
+                {"path": "catalog", "type": "commit", "sha": child_sha}
+            ]});
+            Arc::new(HashMap::from([
+                (SkillService::build_git_info_refs_url(&catalog).unwrap(), advertised_main(parent_sha)),
+                (format!("https://github.com/example/catalog/archive/{parent_sha}.zip"), parent),
+                (format!("https://api.github.com/repos/example/catalog/git/trees/{parent_sha}?recursive=1"), tree.to_string().into_bytes()),
+                (format!("https://github.com/example/child/archive/{child_sha}.zip"), child),
+            ]))
+        };
+        let credentials_dir = tempfile::tempdir().unwrap();
+        let (store, _) =
+            crate::services::skill_repo_tokens::tests::memory_store(credentials_dir.path());
+        let mut service = SkillService::new().with_repo_tokens(store);
+        service.submodule_http_fixture = Some(snapshot(PARENT_SHA, CHILD_SHA, "first"));
+        let discovery = service.discover_repo(&catalog).await;
+        assert!(discovery.failures.is_empty(), "{:?}", discovery.failures);
+        assert_eq!(discovery.skills.len(), 1);
+        assert_eq!(discovery.skills[0].name, "parent");
+
+        let db = Arc::new(Database::memory().unwrap());
+        let mut installed = Vec::new();
+        for (directory, name) in [
+            ("catalog", "child"),
+            ("nested", "nested"),
+            ("plain", "plain"),
+        ] {
+            let search_result = DiscoverableSkill {
+                key: format!("example/catalog/{directory}"),
+                name: name.into(),
+                directory: directory.into(),
+                readme_url: Some(SkillService::skills_sh_repo_homepage("example", "catalog")),
+                ..discovery.skills[0].clone()
+            };
+            let item = service
+                .install(&db, &search_result, &AppType::Claude)
+                .await
+                .unwrap();
+            let dir = SkillService::get_installed_skill_dir(&item.directory).unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join("version.txt")).unwrap(),
+                "first"
+            );
+            installed.push((item, dir));
+        }
+        let report = service.check_updates_report(&db).await.unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert!(report.updates.is_empty(), "{:?}", report.updates);
+
+        let next_parent = "3333333333333333333333333333333333333333";
+        service.submodule_http_fixture = Some(snapshot(next_parent, HELPER_SHA, "second"));
+        let report = service.check_updates_report(&db).await.unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(report.updates.len(), installed.len());
+        for (item, dir) in installed {
+            let updated = service.update_skill(&db, &item.id).await.unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join("version.txt")).unwrap(),
+                "second"
+            );
+            assert_eq!(updated.name, item.name);
+            assert_eq!(
+                updated.readme_url,
+                item.readme_url
+                    .map(|url| url.replace(CHILD_SHA, HELPER_SHA))
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn removed_child_named_after_repository_requires_metadata_to_move_to_root() {
+        let _home = crate::test_support::TestHome::new();
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(root.join("SKILL.md"), "---\nname: parent\n---\n").unwrap();
+        fs::write(root.join("version.txt"), "parent").unwrap();
+        let child = root.join("catalog");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("SKILL.md"), "---\nname: child\n---\n").unwrap();
+        fs::write(child.join("version.txt"), "child").unwrap();
+        let service = SkillService {
+            repo_fixture: Some(root.to_owned()),
+            ..SkillService::new()
+        };
+        let repo = repo();
+        let discovery = service.discover_repo(&repo).await;
+        let selected = DiscoverableSkill {
+            name: "child".into(),
+            readme_url: Some(SkillService::skills_sh_repo_homepage(
+                &repo.owner,
+                &repo.name,
+            )),
+            ..discovery.skills[0].clone()
+        };
+        let db = Arc::new(Database::memory().unwrap());
+        let item = service
+            .install(&db, &selected, &AppType::Claude)
+            .await
+            .unwrap();
+        let dir = SkillService::get_installed_skill_dir(&item.directory).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("version.txt")).unwrap(),
+            "child"
+        );
+        fs::remove_dir_all(&child).unwrap();
+        for unrelated in [
+            "---\nname: catalog\n---\n",
+            "# Root without a metadata name",
+        ] {
+            fs::write(root.join("SKILL.md"), unrelated).unwrap();
+            let report = service.check_updates_report(&db).await.unwrap();
+            assert!(report.failures.is_empty(), "{:?}", report.failures);
+            assert!(report.updates.is_empty(), "{:?}", report.updates);
+            let error = service.update_skill(&db, &item.id).await.unwrap_err();
+            assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
+            assert_eq!(
+                fs::read_to_string(dir.join("version.txt")).unwrap(),
+                "child"
+            );
+        }
+        fs::write(root.join("SKILL.md"), "---\nname: child\n---\n").unwrap();
+        let report = service.check_updates_report(&db).await.unwrap();
+        assert_eq!(report.updates.len(), 1);
+        let moved = service.update_skill(&db, &item.id).await.unwrap();
+        assert_eq!(moved.readme_url, discovery.skills[0].readme_url);
+        assert_eq!(
+            fs::read_to_string(dir.join("version.txt")).unwrap(),
+            "parent"
+        );
+    }
+
     #[test]
     fn skills_sh_homepage_preserves_the_selected_child_and_explicit_paths() {
         let root = tempfile::tempdir().unwrap();
@@ -1206,12 +1494,100 @@ mod tests {
                 .err()
                 .expect("overlapping symlink destination");
             let error: serde_json::Value = serde_json::from_str(&error.to_string()).unwrap();
-            assert_eq!(error["code"], "SUBMODULE_LOAD_FAILED", "{path}: {error}");
-            assert_eq!(
-                error["context"]["reason"], "Git submodule path overlaps an archive symlink",
-                "{path}: {error}"
-            );
+            assert_eq!(error["code"], "SUBMODULE_CONFIG_INVALID", "{path}: {error}");
+            assert_eq!(error["context"], serde_json::json!({}), "{path}: {error}");
         }
+    }
+
+    #[test]
+    fn submodule_error_mapping_preserves_actionable_details_and_hides_raw_errors() {
+        let host = "modules.example.com";
+        let error = SkillService::resolve_submodule_repo(
+            &repo(),
+            "https://modules.example.com/team/child.git",
+            &HashSet::new(),
+        )
+        .unwrap_err();
+        let error = SkillService::submodule_load_error(submodule_config_error(error));
+        let error: serde_json::Value = serde_json::from_str(&error.to_string()).unwrap();
+        assert_eq!(error["code"], "SUBMODULE_HOST_UNCONFIGURED");
+        assert_eq!(error["context"], serde_json::json!({"host": host}));
+
+        let child = SkillRepo {
+            owner: "child-owner".into(),
+            name: "child-repo".into(),
+            ..repo()
+        };
+        let stalled = SkillService::download_stalled_error(&child);
+        let error = localized_submodule_error("SUBMODULE_TREE_UNAVAILABLE", stalled);
+        let error = SkillService::with_repo_context(error, &repo());
+        let error: serde_json::Value = serde_json::from_str(&error.to_string()).unwrap();
+        assert_eq!(error["code"], "DOWNLOAD_STALLED");
+        assert_eq!(error["suggestion"], "checkNetwork");
+        assert_eq!(
+            error["context"],
+            serde_json::json!({"owner": "child-owner", "name": "child-repo", "timeout": "60"})
+        );
+
+        let error = SkillService::submodule_load_error(anyhow!("internal diagnostic"));
+        let error: serde_json::Value = serde_json::from_str(&error.to_string()).unwrap();
+        assert_eq!(error["code"], "SUBMODULE_LOAD_FAILED");
+        assert_eq!(error["context"], serde_json::json!({}));
+    }
+
+    #[tokio::test]
+    async fn submodule_depth_limit_counts_gitlinks_in_the_pinned_tree() {
+        let catalog = repo();
+        let mut responses = HashMap::from([(
+            SkillService::build_git_info_refs_url(&catalog).unwrap(),
+            advertised_main(PARENT_SHA),
+        )]);
+        let tree_url = |name: &str| {
+            format!(
+                "https://api.github.com/repos/example/{name}/git/trees/{PARENT_SHA}?recursive=1"
+            )
+        };
+        let child_tree = serde_json::to_vec(&serde_json::json!({"truncated": false, "tree": [
+            {"path": "child", "mode": "160000", "type": "commit", "sha": PARENT_SHA}
+        ]}))
+        .unwrap();
+        let mut name = catalog.name.clone();
+        for depth in 0..=MAX_SUBMODULE_DEPTH {
+            let next = format!("level-{}", depth + 1);
+            let modules = format!("[submodule \"child\"]\npath = child\nurl = ../{next}.git\n");
+            responses.insert(
+                format!("https://github.com/example/{name}/archive/{PARENT_SHA}.zip"),
+                archive(&[("repo/.gitmodules", &modules)], &[]),
+            );
+            if depth < MAX_SUBMODULE_DEPTH {
+                responses.insert(tree_url(&name), child_tree.clone());
+                name = next;
+            }
+        }
+        let leaf_tree_url = tree_url(&name);
+        responses.insert(
+            leaf_tree_url.clone(),
+            br#"{"truncated":false,"tree":[{"path":".gitmodules","mode":"100644","type":"blob"}]}"#
+                .to_vec(),
+        );
+        let credentials_dir = tempfile::tempdir().unwrap();
+        let (store, _) =
+            crate::services::skill_repo_tokens::tests::memory_store(credentials_dir.path());
+        let mut service = SkillService::new().with_repo_tokens(store);
+        service.submodule_http_fixture = Some(Arc::new(responses));
+        let (_, _, sources) = service.download_repo_bounded(&catalog).await.unwrap();
+        assert_eq!(sources.mounts.len(), MAX_SUBMODULE_DEPTH);
+
+        Arc::get_mut(service.submodule_http_fixture.as_mut().unwrap())
+            .unwrap()
+            .insert(leaf_tree_url, child_tree);
+        let error = service
+            .download_repo_bounded(&catalog)
+            .await
+            .err()
+            .expect("extra gitlink");
+        let error: serde_json::Value = serde_json::from_str(&error.to_string()).unwrap();
+        assert_eq!(error["code"], "SUBMODULE_LIMIT_EXCEEDED");
     }
 
     #[tokio::test]
@@ -1340,13 +1716,53 @@ mod tests {
         let report = service.check_updates_report(&db).await.unwrap();
         assert!(report.failures.is_empty(), "{:?}", report.failures);
         assert!(report.updates.is_empty(), "{:?}", report.updates);
-        for (item, installed_dir, expected) in installed {
+        for (item, installed_dir, expected) in &installed {
             service.update_skill(&db, &item.id).await.unwrap();
             assert_eq!(
                 fs::read_to_string(installed_dir.join("version.txt")).unwrap(),
-                expected
+                *expected
             );
         }
+
+        let next_parent = "3333333333333333333333333333333333333333";
+        let responses = Arc::get_mut(service.submodule_http_fixture.as_mut().unwrap()).unwrap();
+        responses.insert(
+            SkillService::build_git_info_refs_url(&repo()).unwrap(),
+            advertised_main(next_parent),
+        );
+        responses.insert(
+            format!("https://github.com/example/catalog/archive/{next_parent}.zip"),
+            archive(&[("catalog/.gitmodules", modules)], &[]),
+        );
+        responses.insert(format!("https://api.github.com/repos/example/catalog/git/trees/{next_parent}?recursive=1"),
+            serde_json::json!({"truncated":false,"tree":[{"path":"skills/v2","type":"commit","sha":HELPER_SHA}]}).to_string().into_bytes());
+
+        let (v1, v1_dir, _) = &installed[0];
+        let (v2, _, _) = &installed[1];
+        let report = service.check_updates_report(&db).await.unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert!(report.updates.is_empty(), "{:?}", report.updates);
+        let error = service.update_skill(&db, &v1.id).await.unwrap_err();
+        assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
+        assert_eq!(
+            fs::read_to_string(v1_dir.join("version.txt")).unwrap(),
+            "version one"
+        );
+        assert_eq!(
+            service.update_skill(&db, &v2.id).await.unwrap().readme_url,
+            v2.readme_url
+        );
+
+        // With no sibling claiming v2, the sole remaining source can be a relocated v1.
+        SkillService::uninstall(&db, &v2.id).unwrap();
+        let report = service.check_updates_report(&db).await.unwrap();
+        assert_eq!(report.updates.len(), 1);
+        assert_eq!(report.updates[0].id, v1.id);
+        service.update_skill(&db, &v1.id).await.unwrap();
+        assert_eq!(
+            fs::read_to_string(v1_dir.join("version.txt")).unwrap(),
+            "version two"
+        );
     }
 
     #[test]
@@ -1498,22 +1914,25 @@ ld.git # comment
         child.host = "git.example.test".into();
         child.owner = "team".into();
         child.name = "child".into();
-        let mut mount = SubmoduleMount {
-            root: root.clone(),
-            repo: child,
-            revision: CHILD_SHA.into(),
-            platform: RepoPlatform::Gitea,
+        let mut sources = SubmoduleSources {
+            mounts: vec![SubmoduleMount {
+                root: root.clone(),
+                repo: child,
+                revision: CHILD_SHA.into(),
+                platform: RepoPlatform::Gitea,
+            }],
+            ..Default::default()
         };
         assert_eq!(
-            SkillService::submodule_doc_url(&root.join("nested name"), &[mount.clone()]).unwrap(),
+            SkillService::submodule_doc_url(&root.join("nested name"), &sources).unwrap(),
             format!(
                 "https://git.example.test/team/child/src/commit/{CHILD_SHA}/nested%20name/SKILL.md"
             )
         );
-        mount.platform = RepoPlatform::GitLab;
-        mount.repo.owner = "team/sub".into();
+        sources.mounts[0].platform = RepoPlatform::GitLab;
+        sources.mounts[0].repo.owner = "team/sub".into();
         assert_eq!(
-            SkillService::submodule_doc_url(&root, &[mount]).unwrap(),
+            SkillService::submodule_doc_url(&root, &sources).unwrap(),
             format!("https://git.example.test/team/sub/child/-/blob/{CHILD_SHA}/SKILL.md")
         );
     }
@@ -1535,9 +1954,9 @@ ld.git # comment
         };
         let skills = [example("other"), example("wanted")];
         let old_url = format!("https://github.com/example/wanted/blob/{PARENT_SHA}/SKILL.md");
-        let found =
-            SkillService::find_remote_skill_for_install(&skills, "old-name", Some(&old_url))
-                .unwrap();
+        let found = SkillService::new()
+            .find_remote_skill_for_install(&skills, "old-name", "old-name", Some(&old_url))
+            .unwrap();
         assert_eq!(found.name, "wanted");
     }
 
@@ -1563,25 +1982,38 @@ ld.git # comment
         ];
         for (install_name, expected) in [("v1", "skills/v1"), ("v2", "skills/v2")] {
             assert_eq!(
-                SkillService::find_remote_skill_for_install(&skills, install_name, Some(&stored))
+                SkillService::new()
+                    .find_remote_skill_for_install(
+                        &skills,
+                        install_name,
+                        install_name,
+                        Some(&stored)
+                    )
                     .map(|skill| skill.directory.as_str()),
                 Some(expected)
             );
         }
-        assert!(
-            SkillService::find_remote_skill_for_install(&skills, "renamed", Some(&stored))
-                .is_none()
-        );
+        assert!(SkillService::new()
+            .find_remote_skill_for_install(&skills, "renamed", "renamed", Some(&stored))
+            .is_none());
 
         let ambiguous = [
             example("first/v1", CHILD_SHA),
             example("second/v1", HELPER_SHA),
         ];
-        assert!(
-            SkillService::find_remote_skill_for_install(&ambiguous, "v1", Some(&stored)).is_none()
-        );
+        assert!(SkillService::new()
+            .find_remote_skill_for_install(&ambiguous, "v1", "v1", Some(&stored))
+            .is_none());
+        assert!(SkillService::new()
+            .find_remote_skill_for_install(&ambiguous, "v1", "v1", None)
+            .is_none());
+        let removed = format!("https://github.com/example/removed/blob/{CHILD_SHA}/SKILL.md");
+        assert!(SkillService::new()
+            .find_remote_skill_for_install(&skills, "v1", "v1", Some(&removed))
+            .is_none());
         assert_eq!(
-            SkillService::find_remote_skill_for_install(&skills[..1], "renamed", Some(&stored))
+            SkillService::new()
+                .find_remote_skill_for_install(&skills[..1], "renamed", "renamed", Some(&stored))
                 .map(|skill| skill.directory.as_str()),
             Some("skills/v1")
         );

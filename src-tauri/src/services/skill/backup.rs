@@ -317,6 +317,15 @@ impl SkillService {
         symlinks: &[(PathBuf, String)],
         total_bytes: &mut u64,
     ) -> Result<()> {
+        Self::resolve_archive_links(base_dir, symlinks, total_bytes, &mut |_, _| {})
+    }
+
+    pub(super) fn resolve_archive_links(
+        base_dir: &Path,
+        symlinks: &[(PathBuf, String)],
+        total_bytes: &mut u64,
+        on_directory_copy: &mut dyn FnMut(&Path, &Path),
+    ) -> Result<()> {
         if symlinks.is_empty() {
             return Ok(());
         }
@@ -325,6 +334,7 @@ impl SkillService {
             root: &root,
             targets: std::collections::BTreeMap::new(),
             total_bytes,
+            on_directory_copy,
         };
         for (path, target) in symlinks {
             let Some((parent, name)) = path.parent().zip(path.file_name()) else {
@@ -346,14 +356,20 @@ struct PendingArchiveLinks<'a> {
     root: &'a Path,
     targets: std::collections::BTreeMap<PathBuf, &'a str>,
     total_bytes: &'a mut u64,
+    on_directory_copy: &'a mut dyn FnMut(&Path, &Path),
+}
+
+enum ArchiveLinkSource {
+    Resolved(PathBuf),
+    Pending(PathBuf),
 }
 
 impl<'a> PendingArchiveLinks<'a> {
     fn materialize(&mut self) -> Result<()> {
-        let mut active = std::collections::BTreeSet::new();
+        let mut active = std::collections::BTreeMap::new();
         let mut stack = Vec::new();
         while let Some(link) = self.targets.pop_first() {
-            active.insert(link.0.clone());
+            active.insert(link.0.clone(), link.1);
             stack.push(link);
             while let Some((dest, target)) = stack.last() {
                 let source = dest
@@ -361,7 +377,7 @@ impl<'a> PendingArchiveLinks<'a> {
                     .expect("archive link has a parent")
                     .join(target);
                 if let Some(dependency) = self.copy_or_find_dependency(&source, dest, &active)? {
-                    active.insert(dependency.0.clone());
+                    active.insert(dependency.0.clone(), dependency.1);
                     stack.push(dependency);
                 } else {
                     active.remove(dest);
@@ -372,32 +388,83 @@ impl<'a> PendingArchiveLinks<'a> {
         Ok(())
     }
 
+    // Resolve each directory alias before resuming the path below it. Two distinct
+    // files may refer through the same alias. Only a recursive target is a cycle.
+    fn resolve_source(
+        &self,
+        source: &Path,
+        active: &std::collections::BTreeMap<PathBuf, &'a str>,
+    ) -> Option<ArchiveLinkSource> {
+        let mut source = source.to_owned();
+        let mut resolving = HashSet::new();
+        let mut directories = HashMap::<PathBuf, PathBuf>::new();
+        let mut suffixes = Vec::<(PathBuf, PathBuf)>::new();
+        loop {
+            match source.canonicalize() {
+                Ok(path) => {
+                    if !path.starts_with(self.root) {
+                        return None;
+                    }
+                    let Some((alias, suffix)) = suffixes.pop() else {
+                        return Some(ArchiveLinkSource::Resolved(path));
+                    };
+                    if !path.is_dir() || alias.starts_with(&path) {
+                        return None;
+                    }
+                    source = path.join(suffix);
+                    resolving.remove(&alias);
+                    directories.insert(alias, path);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let (prefix, missing) = source.ancestors().find_map(|prefix| {
+                        Some((
+                            prefix,
+                            prefix
+                                .parent()?
+                                .canonicalize()
+                                .ok()?
+                                .join(prefix.file_name()?),
+                        ))
+                    })?;
+                    if prefix == source && suffixes.is_empty() {
+                        return Some(ArchiveLinkSource::Pending(missing));
+                    }
+                    let suffix = source.strip_prefix(prefix).ok()?.to_owned();
+                    if let Some(dir) = directories.get(&missing) {
+                        source = dir.join(suffix);
+                        continue;
+                    }
+                    let target = active
+                        .get(&missing)
+                        .or_else(|| self.targets.get(&missing))?;
+                    if !resolving.insert(missing.clone()) {
+                        return None;
+                    }
+                    source = missing.parent()?.join(target);
+                    suffixes.push((missing, suffix));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
     // Return a dependency to finish first, or finish this link by copying or skipping it.
     fn copy_or_find_dependency(
         &mut self,
         source: &Path,
         dest: &Path,
-        active: &std::collections::BTreeSet<PathBuf>,
+        active: &std::collections::BTreeMap<PathBuf, &'a str>,
     ) -> Result<Option<(PathBuf, &'a str)>> {
-        let resolved = match source.canonicalize() {
-            Ok(path) => path,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                // A missing component can be a file link or a directory alias.
-                let missing = source.ancestors().find_map(|path| {
-                    Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
-                });
-                return Ok(missing.and_then(|path| self.targets.remove_entry(&path)));
-            }
-            Err(_) => return Ok(None),
+        let resolved = match self.resolve_source(source, active) {
+            Some(ArchiveLinkSource::Resolved(path)) => path,
+            Some(ArchiveLinkSource::Pending(path)) => return Ok(self.targets.remove_entry(&path)),
+            None => return Ok(None),
         };
-        if !resolved.starts_with(self.root) {
-            return Ok(None);
-        }
         if resolved.is_dir() {
             if active
                 .range(resolved.clone()..)
                 .next()
-                .is_some_and(|link| link.starts_with(&resolved))
+                .is_some_and(|(link, _)| link.starts_with(&resolved))
             {
                 return Ok(None); // Copying this directory would include a link that depends on it.
             }
@@ -408,6 +475,10 @@ impl<'a> PendingArchiveLinks<'a> {
                 }
             }
             SkillService::copy_dir_within_budget(&resolved, dest, self.total_bytes)?;
+            (self.on_directory_copy)(
+                dest.strip_prefix(self.root)?,
+                resolved.strip_prefix(self.root)?,
+            );
         } else if resolved != dest && resolved.is_file() {
             SkillService::copy_file_within_budget(&resolved, dest, self.total_bytes)?;
         }

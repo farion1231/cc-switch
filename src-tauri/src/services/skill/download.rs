@@ -90,61 +90,75 @@ impl SkillService {
     /// Prefer the saved source, but disambiguate repeated mounts by install name.
     /// Fall back to the directory name, then to a unique metadata name.
     pub(super) fn find_remote_skill_for_install<'a>(
+        &self,
         remote_skills: &'a [DiscoverableSkill],
-        install_name: &str,
+        install_directory: &str,
+        installed_display_name: &str,
         stored_readme_url: Option<&str>,
     ) -> Option<&'a DiscoverableSkill> {
-        let stored_doc_path = stored_readme_url.and_then(Self::extract_doc_path_from_url);
-        let stored_repo = stored_readme_url.and_then(Self::doc_url_repository);
+        let stored_doc_path = stored_readme_url.and_then(|url| self.extract_doc_path_from_url(url));
+        let stored_repo = stored_readme_url.and_then(|url| self.doc_url_repository(url));
+        let same_repo = remote_skills.iter().filter(|skill| {
+            stored_repo.as_ref().is_none_or(|repository| {
+                skill
+                    .readme_url
+                    .as_deref()
+                    .and_then(|url| self.doc_url_repository(url))
+                    .as_ref()
+                    == Some(repository)
+            })
+        });
+        let has_install_name = |skill: &&DiscoverableSkill| {
+            skill
+                .directory
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(install_directory))
+        };
         if let Some(doc_path) = stored_doc_path.as_deref() {
-            let matches: Vec<_> = remote_skills
-                .iter()
+            let matches: Vec<_> = same_repo
+                .clone()
                 .filter(|skill| {
-                    let candidate = skill.readme_url.as_deref();
-                    candidate
-                        .and_then(Self::extract_doc_path_from_url)
+                    skill
+                        .readme_url
+                        .as_deref()
+                        .and_then(|url| self.extract_doc_path_from_url(url))
                         .as_deref()
                         == Some(doc_path)
-                        && stored_repo.as_ref().is_none_or(|repository| {
-                            candidate.and_then(Self::doc_url_repository).as_ref()
-                                == Some(repository)
-                        })
                 })
                 .collect();
             match matches.as_slice() {
                 [only] => return Some(only),
                 [] => {}
                 _ => {
-                    let mut named = matches.into_iter().filter(|skill| {
-                        skill
-                            .directory
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or(&skill.directory)
-                            .eq_ignore_ascii_case(install_name)
-                    });
+                    let mut named = matches.into_iter().filter(has_install_name);
                     let found = named.next()?;
                     return named.next().is_none().then_some(found);
                 }
             }
         }
-        remote_skills
-            .iter()
-            .find(|skill| {
-                skill
-                    .directory
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&skill.directory)
-                    .eq_ignore_ascii_case(install_name)
-            })
-            .or_else(|| {
-                let mut matches = remote_skills
-                    .iter()
-                    .filter(|skill| skill.name.trim().eq_ignore_ascii_case(install_name));
-                let found = matches.next()?;
-                matches.next().is_none().then_some(found)
-            })
+        // A root skill borrows the repository name for installation. A missing
+        // child with that basename can move to the root only if its metadata matches.
+        let was_child = stored_doc_path
+            .as_deref()
+            .is_some_and(|path| path != "SKILL.md");
+        let mut named = same_repo
+            .clone()
+            .filter(has_install_name)
+            .filter(|skill| !was_child || !Self::is_repo_root_skill(skill));
+        if let Some(found) = named.next() {
+            return named.next().is_none().then_some(found);
+        }
+        let mut matches = same_repo.filter(|skill| {
+            let expected = if was_child && Self::is_repo_root_skill(skill) {
+                installed_display_name.trim()
+            } else {
+                install_directory
+            };
+            !expected.is_empty() && skill.name.trim().eq_ignore_ascii_case(expected)
+        });
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
     }
 
     /// A root skill uses the repository name as its install alias, not its source path.
@@ -295,6 +309,7 @@ impl SkillService {
     /// `directory` 只是 skillId（末级目录名），嵌套目录场景直接拼接会丢路径、
     /// 文档链接 404（#6111），所以真实源目录必须排第一优先级。
     pub(super) fn choose_doc_path(
+        &self,
         resolved_source_doc_path: Option<String>,
         readme_url: Option<&str>,
         directory: &str,
@@ -302,7 +317,7 @@ impl SkillService {
         if let Some(path) = resolved_source_doc_path {
             return path;
         }
-        if let Some(path) = readme_url.and_then(Self::extract_doc_path_from_url) {
+        if let Some(path) = readme_url.and_then(|url| self.extract_doc_path_from_url(url)) {
             if path.ends_with("/SKILL.md") || path == "SKILL.md" {
                 return path;
             }
@@ -338,7 +353,7 @@ impl SkillService {
     ) -> Result<(
         tempfile::TempDir,
         String,
-        Vec<super::submodules::SubmoduleMount>,
+        super::submodules::SubmoduleSources,
     )> {
         Self::validate_repo(repo)?;
 
@@ -347,7 +362,7 @@ impl SkillService {
         if let Some(fixture) = &self.repo_fixture {
             let temp_dir = tempfile::tempdir()?;
             Self::copy_dir_recursive(fixture, temp_dir.path())?;
-            return Ok((temp_dir, repo.branch.clone(), Vec::new()));
+            return Ok((temp_dir, repo.branch.clone(), Default::default()));
         }
 
         let epoch = self.credential_epoch.load(Ordering::SeqCst);
@@ -376,7 +391,7 @@ impl SkillService {
                 Ok::<_, anyhow::Error>(snapshot)
             })
             .await??;
-            (snapshot, Vec::new())
+            (snapshot, Default::default())
         };
         Ok((snapshot, branch, mounts))
     }
@@ -609,7 +624,7 @@ impl SkillService {
         let url = Self::build_commit_archive_url(repo, platform, commit_sha, token.is_some())?;
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
-            self.download_archive_file(&url, token, None),
+            self.download_archive_file(repo, &url, token, None),
         )
         .await
         .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
@@ -627,7 +642,7 @@ impl SkillService {
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
             Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
-                self.download_archive_file(&url, token, None).await
+                self.download_archive_file(repo, &url, token, None).await
             }),
         )
         .await
@@ -666,6 +681,7 @@ impl SkillService {
     /// 流式下载归档到匿名临时文件，按实际字节数卡住上限。
     pub(super) async fn download_archive_file(
         &self,
+        repo: &SkillRepo,
         url: &str,
         token: Option<&str>,
         budget: Option<&super::submodules::SubmoduleBudget>,
@@ -692,7 +708,7 @@ impl SkillService {
         }
         let response = timeout(DOWNLOAD_STALL_TIMEOUT, request.send())
             .await
-            .map_err(|_| Self::download_stalled_error())??;
+            .map_err(|_| Self::download_stalled_error(repo))??;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let github = url::Url::parse(url)
@@ -718,7 +734,7 @@ impl SkillService {
         let mut received: u64 = 0;
         while let Some(chunk) = timeout(DOWNLOAD_STALL_TIMEOUT, response.chunk())
             .await
-            .map_err(|_| Self::download_stalled_error())??
+            .map_err(|_| Self::download_stalled_error(repo))??
         {
             received = received.saturating_add(chunk.len() as u64);
             if received > MAX_ARCHIVE_DOWNLOAD_BYTES
@@ -754,12 +770,16 @@ impl SkillService {
         })
     }
 
-    /// 下载停滞的结构化错误。owner / name 由分支回落那一层的 `with_repo_context` 补上。
-    pub(super) fn download_stalled_error() -> anyhow::Error {
+    /// Report the repository whose archive or API request stalled, including nested submodules.
+    pub(super) fn download_stalled_error(repo: &SkillRepo) -> anyhow::Error {
         let seconds = DOWNLOAD_STALL_TIMEOUT.as_secs().to_string();
         anyhow!(format_skill_error(
             "DOWNLOAD_STALLED",
-            &[("timeout", &seconds)],
+            &[
+                ("owner", &repo.owner),
+                ("name", &repo.name),
+                ("timeout", &seconds)
+            ],
             Some("checkNetwork"),
         ))
     }

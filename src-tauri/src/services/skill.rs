@@ -682,6 +682,73 @@ const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
 /// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
 pub(crate) const DISCOVERY_SCAN_VERSION: u32 = 2;
 
+/// The repository and revision suffix of a forge document URL.
+struct RepoDocPath<'a> {
+    repository: &'a str,
+    ref_and_path: &'a str,
+    allows_pinned_document: bool,
+}
+
+impl<'a> RepoDocPath<'a> {
+    fn parse(
+        platform: Option<RepoPlatform>,
+        path: &'a str,
+        accepts: impl Fn(&Self) -> bool,
+    ) -> Option<Self> {
+        // GitHub and Gitea place the marker immediately after the owner and repository.
+        let route = path.trim_start_matches('/').splitn(3, '/').nth(2)?;
+        let repository = path.strip_suffix(route)?.strip_suffix('/')?;
+        let anchored = [
+            ("blob/", true),
+            ("tree/", false),
+            ("src/branch/", false),
+            ("src/commit/", true),
+        ]
+        .into_iter()
+        .find_map(|(marker, allows_pinned_document)| {
+            Some(Self {
+                repository,
+                ref_and_path: route.strip_prefix(marker)?,
+                allows_pinned_document,
+            })
+        });
+
+        // A Gitea file path can contain GitLab's dash separator. Use the detected
+        // forge when available. Otherwise prefer a recognized Gitea route.
+        if matches!(platform, Some(RepoPlatform::GitHub | RepoPlatform::Gitea)) {
+            return anchored.filter(accepts);
+        }
+
+        // For GitLab, the first dash separator delimits the full namespace.
+        let dashed = [("/-/blob/", true), ("/-/tree/", false)]
+            .into_iter()
+            .filter_map(|(marker, allows_pinned_document)| {
+                let (repository, ref_and_path) = path.split_once(marker)?;
+                Some(Self {
+                    repository,
+                    ref_and_path,
+                    allows_pinned_document,
+                })
+            })
+            .min_by_key(|doc| doc.repository.len());
+        if platform == Some(RepoPlatform::GitLab) {
+            return dashed.or(anchored).filter(accepts);
+        }
+        // An unknown host can have two valid interpretations. Apply the caller's
+        // requirements before choosing one, so a branch cannot mask a pinned document.
+        let candidates = if route.starts_with("src/") {
+            [anchored, dashed]
+        } else {
+            [dashed, anchored]
+        };
+        candidates.into_iter().flatten().find(accepts)
+    }
+
+    fn repository_url(&self, url: &url::Url) -> String {
+        format!("{}{}", url.origin().ascii_serialization(), self.repository)
+    }
+}
+
 impl Default for SkillService {
     fn default() -> Self {
         Self::new()
@@ -730,69 +797,51 @@ impl SkillService {
         })
     }
 
-    /// 从旧 readme_url 中提取仓库内文档路径，兼容 GitHub 的 `blob` / `tree`、
-    /// GitLab 的 `-/blob`、Gitea 的 `src/branch`
-    fn extract_doc_path_from_url(url: &str) -> Option<String> {
-        let (_, path) = Self::doc_url_ref_and_path(url)?.split_once('/')?;
-        if path.is_empty() {
-            return None;
+    fn doc_platform(&self, url: &url::Url) -> Option<RepoPlatform> {
+        let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
+        match authority {
+            GITHUB_HOST => Some(RepoPlatform::GitHub),
+            "gitlab.com" => Some(RepoPlatform::GitLab),
+            host => self.platform_cache.lock_recover().get(host).copied(),
         }
-        Some(path.to_string())
     }
 
-    /// 文档链接里平台标记之后的部分：`<分支>/<仓库内路径>`。
-    fn doc_url_ref_and_path(url: &str) -> Option<&str> {
-        // GitLab 的地址是 `…/-/blob/…`，先认它：分组可以嵌套、分组名本身可以叫
-        // blob / tree，只有 `/-/` 能说明项目路径到哪里结束。
-        for marker in ["/-/blob/", "/-/tree/"] {
-            if let Some((_, tail)) = url.split_once(marker) {
-                return Some(tail);
-            }
-        }
-        // GitHub 与 Gitea 的仓库固定是 `主机/owner/repo` 三段，标记紧跟其后。按位置认，
-        // 不在整条地址里搜：仓库可以叫 `tree`，仓库里也可以有 `blob/`、`src/branch/` 目录。
-        let anchored = url.split_once("://").and_then(|(_, rest)| {
-            let after_repo = rest.splitn(4, '/').nth(3)?;
-            ["src/branch/", "src/commit/", "blob/", "tree/"]
-                .into_iter()
-                .find_map(|marker| after_repo.strip_prefix(marker))
-        });
-        // 都对不上的旧地址（比如不带 `/-/` 的老式 GitLab 链接）沿用原来的搜法
-        anchored.or_else(|| {
-            ["/blob/", "/tree/"]
-                .into_iter()
-                .find_map(|marker| url.split_once(marker).map(|(_, tail)| tail))
-        })
-    }
-
-    /// Identify the source repository independently of its branch or commit.
-    fn doc_url_repository(url: &str) -> Option<String> {
-        let url = url::Url::parse(url).ok()?;
+    fn https_doc_path<'a>(
+        &self,
+        url: &'a url::Url,
+        accepts: impl Fn(&RepoDocPath<'a>) -> bool,
+    ) -> Option<RepoDocPath<'a>> {
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
             return None;
         }
-        let path = url.path();
-        let repository = if let Some((prefix, _)) = path
-            .split_once("/-/blob/")
-            .or_else(|| path.split_once("/-/tree/"))
-        {
-            prefix.to_string()
-        } else {
-            let mut parts = path.trim_start_matches('/').split('/');
-            let owner = parts.next()?;
-            let name = parts.next()?;
-            match parts.next()? {
-                "blob" | "tree" => {}
-                "src" if matches!(parts.next(), Some("branch" | "commit")) => {}
-                _ => return None,
-            }
-            format!("/{owner}/{name}")
-        };
-        Some(format!(
-            "{}{}",
-            url.origin().ascii_serialization(),
-            repository
-        ))
+        RepoDocPath::parse(self.doc_platform(url), url.path(), accepts)
+    }
+
+    /// 从旧 readme_url 中提取仓库内文档路径，兼容 GitHub 的 `blob` / `tree`、
+    /// GitLab 的 `-/blob`、Gitea 的 `src/branch`
+    fn extract_doc_path_from_url(&self, url: &str) -> Option<String> {
+        let canonical = url.split_once("://").and_then(|(_, rest)| {
+            let parsed = url::Url::parse(url).ok()?;
+            // Keep the spelling of stored paths, including unescaped spaces.
+            RepoDocPath::parse(self.doc_platform(&parsed), &rest[rest.find('/')?..], |_| {
+                true
+            })
+            .map(|doc| doc.ref_and_path)
+        });
+        // Older installations can have unanchored GitLab links without the dash separator.
+        let ref_and_path = canonical.or_else(|| {
+            ["/blob/", "/tree/"]
+                .into_iter()
+                .find_map(|marker| url.split_once(marker).map(|(_, tail)| tail))
+        })?;
+        let (_, path) = ref_and_path.split_once('/')?;
+        (!path.is_empty()).then(|| path.to_string())
+    }
+
+    /// Identify the source repository independently of its branch or commit.
+    fn doc_url_repository(&self, url: &str) -> Option<String> {
+        let url = url::Url::parse(url).ok()?;
+        Some(self.https_doc_path(&url, |_| true)?.repository_url(&url))
     }
 
     // ========== 路径管理 ==========
@@ -1137,7 +1186,7 @@ impl SkillService {
                 self.pinned_discovery_doc_url(&repo, skill.readme_url.as_deref());
         }
 
-        let doc_path = Self::choose_doc_path(
+        let doc_path = self.choose_doc_path(
             resolved_doc_path,
             skill.readme_url.as_deref(),
             &skill.directory,
