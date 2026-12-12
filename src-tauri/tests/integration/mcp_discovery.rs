@@ -4,6 +4,7 @@ use std::path::Path;
 
 use cc_switch_lib::{
     hermes_config, qoder_config::QoderEdition, update_settings, AppSettings, McpServer, McpService,
+    WorkBuddyEdition,
 };
 use serde_json::json;
 
@@ -72,6 +73,9 @@ fn reset_sources() -> SourceFixture {
                 .into_owned(),
         ),
         qoder_edition: Some(QoderEdition::Global),
+        // Without a chosen edition WorkBuddy follows the UI language, so an
+        // English CI machine would read `.workbuddy-ai` instead of the fixture.
+        workbuddy_edition: Some(WorkBuddyEdition::Cn),
         ..AppSettings::default()
     })
     .expect("set Hermes discovery fixture directory");
