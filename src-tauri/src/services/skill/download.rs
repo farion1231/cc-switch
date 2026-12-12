@@ -90,14 +90,14 @@ impl SkillService {
         stored_readme_url: Option<&str>,
     ) -> Option<&'a DiscoverableSkill> {
         let stored_doc_path = stored_readme_url.and_then(|url| self.extract_doc_path_from_url(url));
-        let branch = &remote_skills.first()?.repo_branch;
-        let stored_source = stored_readme_url.and_then(|url| self.document_source(url, branch));
+        let catalog = remote_skills.first()?.catalog();
+        let stored_source = stored_readme_url.and_then(|url| self.document_source(url, &catalog));
         let same_repo = remote_skills.iter().filter(|skill| {
             stored_source.as_ref().is_none_or(|stored| {
                 skill
                     .readme_url
                     .as_deref()
-                    .and_then(|url| self.document_source(url, &skill.repo_branch))
+                    .and_then(|url| self.document_source(url, &catalog))
                     .is_some_and(|source| source.same_repository(stored))
             })
         });

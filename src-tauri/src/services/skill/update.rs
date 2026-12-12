@@ -215,8 +215,8 @@ impl SkillService {
         skill: &InstalledSkill,
         mut installed: impl Iterator<Item = &'b InstalledSkill>,
     ) -> Option<&'a DiscoverableSkill> {
-        let branch = skill.repo_branch.as_deref().unwrap_or("main");
-        let document = |url: &str| self.document_source(url, branch);
+        let catalog = remote_skills.first()?.catalog();
+        let document = |url: &str| self.document_source(url, &catalog);
         let stored_doc = skill.readme_url.as_deref().and_then(document);
         // A discovery key preserves the full catalog path. Use it only within
         // the same source document, as a mount can be replaced between scans.

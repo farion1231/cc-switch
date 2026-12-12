@@ -4124,7 +4124,7 @@ async fn install_existing_skill_directory_preserves_pinned_submodule_document() 
         };
         assert_eq!(
             SkillService::new()
-                .document_source(&url, "main")
+                .document_source(&url, &parent)
                 .unwrap()
                 .repository,
             repository
@@ -4175,7 +4175,7 @@ async fn install_existing_skill_directory_preserves_pinned_submodule_document() 
             .insert(source.host.clone(), platform);
         assert_eq!(
             service
-                .document_source(&ambiguous, "main")
+                .document_source(&ambiguous, &parent)
                 .unwrap()
                 .repository,
             repository

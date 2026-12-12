@@ -114,6 +114,18 @@ pub struct DiscoverableSkill {
     pub repo_branch: String,
 }
 
+impl DiscoverableSkill {
+    fn catalog(&self) -> SkillRepo {
+        SkillRepo {
+            host: self.repo_host.clone(),
+            owner: self.repo_owner.clone(),
+            name: self.repo_name.clone(),
+            branch: self.repo_branch.clone(),
+            enabled: true,
+        }
+    }
+}
+
 /// 仓库配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillRepo {
@@ -861,19 +873,25 @@ impl SkillService {
     }
 
     /// Keep the child document identity stable when the catalog advances its pin.
-    fn document_source(&self, link: &str, catalog_branch: &str) -> Option<DocumentSource> {
+    fn document_source(&self, link: &str, catalog: &SkillRepo) -> Option<DocumentSource> {
         let url = url::Url::parse(link).ok()?;
         let doc = self.https_doc_path(&url, |_| true)?;
         let mut repository = doc.repository_url(&url);
         if url.host_str() == Some(GITHUB_HOST) && url.port().is_none() {
             repository.make_ascii_lowercase();
         }
+        // A valid catalog branch can start with a full object ID followed by a slash.
+        let pinned = doc.pinned_revision().is_some()
+            && !(doc
+                .ref_and_path
+                .strip_prefix(&catalog.branch)
+                .is_some_and(|rest| rest.starts_with('/'))
+                && url[url::Position::BeforeHost..url::Position::AfterPort] == catalog.host
+                && doc.repository == format!("/{}/{}", catalog.owner, catalog.name));
         Some(DocumentSource {
             repository,
             path: self.extract_doc_path_from_url(link)?,
-            pinned: doc
-                .pinned_revision()
-                .is_some_and(|revision| revision != catalog_branch),
+            pinned,
         })
     }
 
@@ -1050,8 +1068,10 @@ impl SkillService {
     /// The caller must hold [`skill_state_write_guard`] because this can update the
     /// database and materialized app directory.
     fn reuse_existing_install(
+        &self,
         db: &Arc<Database>,
         skill: &DiscoverableSkill,
+        requested_source: Option<&DocumentSource>,
         install_name: &str,
         current_app: &AppType,
     ) -> Result<Option<InstalledSkill>> {
@@ -1064,7 +1084,26 @@ impl SkillService {
             let same_repo = existing.repo_owner.as_deref() == Some(&skill.repo_owner)
                 && existing.repo_name.as_deref() == Some(&skill.repo_name)
                 && existing.repo_host.as_deref().unwrap_or(GITHUB_HOST) == skill.repo_host;
-            if same_repo {
+            let installed_source = existing.readme_url.as_deref().and_then(|url| {
+                let mut catalog = skill.catalog();
+                catalog.branch = existing
+                    .repo_branch
+                    .clone()
+                    .unwrap_or_else(|| "main".into());
+                self.document_source(url, &catalog)
+            });
+            // A concurrent install can claim the same directory while we download.
+            // The parent and its child can have the same install name.
+            let same_source = match (requested_source, installed_source.as_ref()) {
+                (Some(requested), Some(installed)) if requested.pinned || installed.pinned => {
+                    requested == installed
+                }
+                (None, _) => {
+                    existing.id == skill.key || existing.name.eq_ignore_ascii_case(&skill.name)
+                }
+                _ => true,
+            };
+            if same_repo && same_source {
                 let mut updated = existing.clone();
                 updated.apps.set_enabled_for(current_app, true);
                 db.save_skill(&updated)?;
@@ -1135,38 +1174,40 @@ impl SkillService {
                 ))
             })?;
 
-        // Fast path for an existing installation. The write guard makes the DB
-        // row and app projection indivisible from a concurrent cloud snapshot.
-        {
-            let _state_guard = skill_state_write_guard();
-            if let Some(existing) =
-                Self::reuse_existing_install(db, skill, &install_name, current_app)?
-            {
-                return Ok(existing);
-            }
-        }
+        let mut repo = skill.catalog();
+        let selected = skill
+            .readme_url
+            .as_deref()
+            .and_then(|url| self.document_source(url, &repo));
 
         let dest = ssot_dir.join(&install_name);
+        // Inspect the row and directory under one lock. A competing install
+        // must not make a search result skip its source lookup.
+        let needs_download = {
+            let _state_guard = skill_state_write_guard();
+            if let Some(existing) = self.reuse_existing_install(
+                db,
+                skill,
+                selected.as_ref(),
+                &install_name,
+                current_app,
+            )? {
+                return Ok(existing);
+            }
+            !dest.exists()
+        };
 
-        let mut repo_branch = skill.repo_branch.clone();
         // 真实解析出的源目录推导的文档路径（仅本次真正下载解析时可得）
         let mut resolved_doc_path: Option<String> = None;
         let resolved_submodule_doc_url;
         let mut downloaded_source: Option<(tempfile::TempDir, PathBuf)> = None;
-        let repo = SkillRepo {
-            host: skill.repo_host.clone(),
-            owner: skill.repo_owner.clone(),
-            name: skill.repo_name.clone(),
-            branch: skill.repo_branch.clone(),
-            enabled: true,
-        };
 
         // 如果已存在则跳过下载
-        if !dest.exists() {
+        if needs_download {
             // 下载仓库
             let (temp_guard, used_branch, mounts) = self.download_repo_bounded(&repo).await?;
             let temp_dir = temp_guard.path();
-            repo_branch = used_branch;
+            repo.branch = used_branch;
 
             // 复制到 SSOT
             let source =
@@ -1205,13 +1246,13 @@ impl SkillService {
             downloaded_source = Some((temp_guard, canonical_source));
 
             // 使用实际下载成功的分支，避免 readme_url / repo_branch 与真实分支不一致。
-            if repo_branch != skill.repo_branch {
+            if repo.branch != skill.repo_branch {
                 log::info!(
                     "Skill {}/{} 分支自动回退: {} -> {}",
                     skill.repo_owner,
                     skill.repo_name,
                     skill.repo_branch,
-                    repo_branch
+                    repo.branch
                 );
             }
         } else {
@@ -1233,26 +1274,22 @@ impl SkillService {
                 &skill.repo_host,
                 &skill.repo_owner,
                 &skill.repo_name,
-                &repo_branch,
+                &repo.branch,
                 &doc_path,
             )
         });
 
         // Discovery may predate this checkout. Search results only carry a
         // homepage, but a discovered child must still occupy its original mount.
-        let selected = skill
-            .readme_url
-            .as_deref()
-            .and_then(|url| self.document_source(url, &skill.repo_branch));
-        if let (Some(_), Some(selected)) = (&downloaded_source, selected) {
-            let actual = readme_url
-                .as_deref()
-                .and_then(|url| self.document_source(url, &repo_branch));
-            let matches = actual.is_some_and(|actual| {
+        let actual = downloaded_source
+            .as_ref()
+            .and_then(|_| self.document_source(readme_url.as_deref()?, &repo));
+        if let (Some(_), Some(selected)) = (&downloaded_source, selected.as_ref()) {
+            let matches = actual.as_ref().is_some_and(|actual| {
                 if selected.pinned {
                     actual == selected && doc_path == format!("{}/SKILL.md", skill.directory)
                 } else {
-                    actual.same_repository(&selected)
+                    actual.same_repository(selected)
                 }
             });
             if !matches {
@@ -1267,8 +1304,13 @@ impl SkillService {
         // Re-check after the network download: another install/uninstall may have
         // completed while the lock was intentionally released around `.await`.
         let _state_guard = skill_state_write_guard();
-        if let Some(existing) = Self::reuse_existing_install(db, skill, &install_name, current_app)?
-        {
+        if let Some(existing) = self.reuse_existing_install(
+            db,
+            skill,
+            actual.as_ref().or(selected.as_ref()),
+            &install_name,
+            current_app,
+        )? {
             return Ok(existing);
         }
 
@@ -1300,7 +1342,7 @@ impl SkillService {
             repo_host: Some(skill.repo_host.clone()),
             repo_owner: Some(skill.repo_owner.clone()),
             repo_name: Some(skill.repo_name.clone()),
-            repo_branch: Some(repo_branch),
+            repo_branch: Some(repo.branch),
             readme_url,
             apps: SkillApps::only(current_app),
             installed_at: chrono::Utc::now().timestamp(),
