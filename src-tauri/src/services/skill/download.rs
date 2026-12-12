@@ -219,6 +219,9 @@ impl SkillService {
 
         let epoch = self.credential_epoch.load(Ordering::SeqCst);
         let token = self.repo_token(&repo.host).await?;
+        // 带令牌的请求一律 https（#9947）：即使这台主机被放行 http，也不能把
+        // Authorization 头发到明文连接上。让用户看到明确原因，而不是 TLS 握手失败。
+        Self::ensure_no_plaintext_token(&repo.host, token.as_deref())?;
         let token = token.as_deref();
         let platform = self.resolve_platform(&repo.host, token, epoch).await;
         Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
@@ -337,8 +340,8 @@ impl SkillService {
         platform: RepoPlatform,
         token: Option<&str>,
     ) -> Option<ProbedGitRef> {
-        let url = Self::build_git_info_refs_url(repo).ok()?;
-        let client = Self::http_client(token.is_some()).ok()?;
+        let url = Self::build_git_info_refs_url(repo, token.is_some()).ok()?;
+        let client = Self::http_client_for_url(&url, token.is_some()).ok()?;
         let mut request = client
             .get(&url)
             .header(reqwest::header::USER_AGENT, SKILL_DOWNLOAD_USER_AGENT);
@@ -460,7 +463,7 @@ impl SkillService {
         url: &str,
         token: Option<&str>,
     ) -> Result<fs::File> {
-        let client = Self::http_client(token.is_some())?;
+        let client = Self::http_client_for_url(url, token.is_some())?;
         // 共享客户端不带默认 User-Agent；GitHub 归档下载对无 UA 请求更容易被限流成 429（#8813）
         let mut request = client
             .get(url)

@@ -20,6 +20,8 @@ import {
   type SkillUpdateInfo,
 } from "@/lib/api/skills";
 import type { AppId } from "@/lib/api/types";
+import { settingsApi } from "@/lib/api/settings";
+import { useSettingsQuery } from "@/lib/query/settings";
 import {
   mergeImportedSkills,
   replaceRepoDiscovery,
@@ -584,6 +586,100 @@ export function useSkillRepoTokenActions() {
     setToken: (host: string, token: string) =>
       setToken.mutateAsync({ host, token }),
     deleteToken: (host: string) => deleteToken.mutateAsync(host),
+  };
+}
+
+/**
+ * 明文 HTTP 的设备级开关与主机放行清单（#9947）。
+ *
+ * 保存时重新读一次完整 settings：面板里的 query 缓存可能落后于设置页的全量保存，
+ * 直接拿它回写会把别的设备级设置冲掉。放行主机只在本机保存，不随云同步。
+ */
+export function useInsecureSkillHttpSettings() {
+  const queryClient = useQueryClient();
+  const { data } = useSettingsQuery();
+  const mutation = useMutation({
+    mutationFn: async (patch: {
+      enabled?: boolean;
+      addHost?: string;
+      removeHost?: string;
+    }) => {
+      const current = await settingsApi.get();
+      const hosts = new Set(
+        (current.insecureSkillHttpHosts ?? []).map((host) =>
+          host.trim().toLowerCase(),
+        ),
+      );
+      if (patch.addHost) hosts.add(patch.addHost.trim().toLowerCase());
+      if (patch.removeHost) hosts.delete(patch.removeHost.trim().toLowerCase());
+      await settingsApi.save({
+        ...current,
+        allowInsecureSkillHttp:
+          patch.enabled ?? current.allowInsecureSkillHttp ?? false,
+        insecureSkillHttpHosts: [...hosts],
+      });
+    },
+    onSuccess: async (_result, patch) => {
+      // 放行/移除主机会改变这台主机的下载结果：下一次发现必须绕过本地缓存和后端
+      // TTL，否则用户刚放行完仍会看到之前那条“读不到仓库”的失败记录。
+      discoverNeedsRefresh = true;
+      discoverForceNext = true;
+      discoverGeneration += 1;
+      await queryClient.cancelQueries({
+        queryKey: DISCOVERABLE_QUERY_KEY,
+        exact: true,
+      });
+
+      const host = (patch.addHost ?? patch.removeHost)?.trim().toLowerCase();
+      if (host) {
+        const repos =
+          queryClient.getQueryData<SkillRepo[]>(["skills", "repos"]) ?? [];
+        const affected = repos.filter(
+          (repo) => (repo.host || DEFAULT_REPO_HOST).toLowerCase() === host,
+        );
+        if (affected.length > 0) {
+          const dropFailures = (
+            result: SkillDiscoveryResult,
+          ): SkillDiscoveryResult => ({
+            ...result,
+            failures: result.failures.filter(
+              (failure) =>
+                !affected.some(
+                  (repo) =>
+                    repo.owner === failure.owner && repo.name === failure.name,
+                ),
+            ),
+          });
+          const current = queryClient.setQueryData<SkillDiscoveryResult>(
+            DISCOVERABLE_QUERY_KEY,
+            (old) => (old ? dropFailures(old) : old),
+          );
+          if (current) {
+            writeLocalCache(DISCOVER_CACHE_KEY, current);
+          } else {
+            const stored =
+              readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY);
+            if (stored) {
+              writeLocalCache(DISCOVER_CACHE_KEY, dropFailures(stored));
+            }
+          }
+        }
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      await queryClient.invalidateQueries({
+        queryKey: DISCOVERABLE_QUERY_KEY,
+        exact: true,
+      });
+    },
+  });
+
+  return {
+    enabled: Boolean(data?.allowInsecureSkillHttp),
+    hosts: data?.insecureSkillHttpHosts ?? [],
+    setEnabled: (enabled: boolean) => mutation.mutateAsync({ enabled }),
+    allowHost: (host: string) => mutation.mutateAsync({ addHost: host }),
+    removeHost: (host: string) => mutation.mutateAsync({ removeHost: host }),
   };
 }
 

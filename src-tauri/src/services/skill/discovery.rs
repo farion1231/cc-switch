@@ -312,6 +312,9 @@ impl SkillService {
 
         Self::validate_repo(repo)?;
         let token = self.repo_token(&repo.host).await?;
+        // #10061 之后发现阶段不再经过 download_repo：探测与按 commit 下载都直接
+        // 走下面的函数，所以令牌与明文 HTTP 的拦截必须在这里再做一次。
+        Self::ensure_no_plaintext_token(&repo.host, token.as_deref())?;
         let token_ref = token.as_deref();
         let platform = self.resolve_platform(&repo.host, token_ref, epoch).await;
 
