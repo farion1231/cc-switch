@@ -10,7 +10,7 @@
 //!
 //! ## 解析的事件类型
 //! - `session_meta` → 提取唯一 thread_id（子代理的 session_id 指向父线程）
-//! - `turn_context` / `event_msg` (type=thread_settings_applied) → 提取当前 model
+//! - `turn_context` / `event_msg` (type=thread_settings_applied) → 提取当前 model 和 service_tier
 //! - `event_msg` (type=token_count) → 提取累计 token 用量，计算 delta
 //! - `token_usage_record` → 随后的 token_count last 为 0 时补记这次用量
 
@@ -224,6 +224,7 @@ struct ParsedTokenEvent {
     /// 避免把后面每次请求的 `event_index` 都往后挤。
     request_suffix: Option<String>,
     model: String,
+    fast: bool,
     timestamp: Option<String>,
     /// 按事件时间戳估出来的请求耗时（含首字等待）和首字时间；估不出来为 None。
     timing: Option<EstimatedTiming>,
@@ -909,6 +910,28 @@ fn normalize_codex_model(raw: &str) -> String {
     name
 }
 
+/// Desktop 的 turn_context 常省略档位，沿用最近一次明确设置。
+/// 显式 null、default 或其它档位则结束 Fast 计价。
+fn codex_fast_tier(settings: &serde_json::Value) -> Option<bool> {
+    settings
+        .get("service_tier")
+        .map(|tier| matches!(tier.as_str(), Some("priority" | "fast")))
+}
+
+/// 仅对已公布 Fast 费率的 GPT-6 型号按基础价的两倍估算，避免影响自定义模型。
+/// https://openai.com/api-fast-mode/
+fn codex_cost_multiplier(model: &str, fast: bool) -> Decimal {
+    match model {
+        "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-sol" | "gpt-6.1-terra"
+        | "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna"
+            if fast =>
+        {
+            Decimal::TWO
+        }
+        _ => Decimal::ONE,
+    }
+}
+
 /// 计算两次累计值之间的 delta
 fn compute_delta(prev: &Option<CumulativeTokens>, current: &CumulativeTokens) -> DeltaTokens {
     match prev {
@@ -970,6 +993,7 @@ struct PendingUsageRecord {
     usage: CumulativeTokens,
     timestamp: Option<String>,
     model: String,
+    fast: bool,
 }
 
 fn push_unmatched_usage(
@@ -995,6 +1019,7 @@ fn push_unmatched_usage(
         event_index: None,
         request_suffix: Some(format!("usage:{}", pending.key)),
         model: pending.model,
+        fast: pending.fast,
         timestamp: pending.timestamp,
         timing: None,
     });
@@ -1282,6 +1307,7 @@ fn parse_codex_file_with_index(
     let mut meta_thread_id = None;
     let mut parent = ParentResolution::None;
     let mut current_model = "unknown".to_string();
+    let mut current_fast = false;
     // `total_token_usage` is session-cumulative, including across model and
     // rate-limit bucket changes. Divergent snapshots are handled by preferring
     // exact `last_token_usage`, not by splitting the cumulative baseline.
@@ -1449,6 +1475,9 @@ fn parse_codex_file_with_index(
             }
             "turn_context" => {
                 if let Some(payload) = value.get("payload") {
+                    if let Some(fast) = codex_fast_tier(payload) {
+                        current_fast = fast;
+                    }
                     if let Some(model) = payload
                         .get("model")
                         .or_else(|| payload.get("info").and_then(|info| info.get("model")))
@@ -1468,6 +1497,9 @@ fn parse_codex_file_with_index(
                     // Resumed/Desktop threads may change models without another
                     // turn_context. Only update attribution: the cumulative token
                     // baseline and duplicate snapshots still belong to the session.
+                    if let Some(fast) = payload.get("thread_settings").and_then(codex_fast_tier) {
+                        current_fast = fast;
+                    }
                     if let Some(model) = payload
                         .get("thread_settings")
                         .and_then(|settings| settings.get("model"))
@@ -1489,12 +1521,12 @@ fn parse_codex_file_with_index(
                     continue;
                 };
 
-                if let Some(model) = info
+                let reported_model = info
                     .get("model")
                     .or_else(|| info.get("model_name"))
                     .or_else(|| payload.get("model"))
-                    .and_then(serde_json::Value::as_str)
-                {
+                    .and_then(serde_json::Value::as_str);
+                if let Some(model) = reported_model {
                     current_model = normalize_codex_model(model);
                 }
 
@@ -1505,6 +1537,8 @@ fn parse_codex_file_with_index(
                 let last = info
                     .get("last_token_usage")
                     .and_then(parse_cumulative_tokens);
+                let mut request_model = None;
+                let mut request_fast = current_fast;
                 if let Some(pending) = pending_usage.take() {
                     // 对得上的 last 已经由这条 token_count 入账。last 为 0 是远程压缩
                     // 把本次用量只写在 token_usage_record 里之后的空快照。其它对不上的
@@ -1512,7 +1546,14 @@ fn parse_codex_file_with_index(
                     let covered = last
                         .as_ref()
                         .is_some_and(|last| usage_matches(last, &pending.usage));
-                    if !covered && last.as_ref().is_some_and(usage_is_zero) {
+                    if covered {
+                        // 档位和模型可能在请求结束和补写 token_count 之间变更。
+                        // 优先使用 token_count 明确回报的模型，否则沿用请求当时的设置。
+                        request_fast = pending.fast;
+                        if reported_model.is_none() && pending.model != "unknown" {
+                            request_model = Some(pending.model);
+                        }
+                    } else if last.as_ref().is_some_and(usage_is_zero) {
                         push_unmatched_usage(
                             &mut usage_record_events,
                             pending,
@@ -1626,7 +1667,8 @@ fn parse_codex_file_with_index(
                     delta,
                     event_index: nonzero_index,
                     request_suffix: None,
-                    model: current_model.clone(),
+                    model: request_model.unwrap_or_else(|| current_model.clone()),
+                    fast: request_fast,
                     timestamp,
                     timing,
                 });
@@ -1661,6 +1703,7 @@ fn parse_codex_file_with_index(
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_owned),
                     model: current_model.clone(),
+                    fast: current_fast,
                 });
             }
             _ => {}
@@ -2889,6 +2932,7 @@ fn sync_single_codex_file(
                 &request_id,
                 &event.delta,
                 &event.model,
+                codex_cost_multiplier(&event.model, event.fast),
                 Some(session_thread_id),
                 event.timestamp.as_deref(),
                 event.timing,
@@ -2940,6 +2984,7 @@ fn insert_codex_session_entry(
         request_id,
         delta,
         model,
+        Decimal::ONE,
         session_id,
         timestamp,
         None,
@@ -2960,6 +3005,7 @@ fn insert_codex_session_entry_on_conn(
     request_id: &str,
     delta: &DeltaTokens,
     model: &str,
+    multiplier: Decimal,
     session_id: Option<&str>,
     timestamp: Option<&str>,
     timing: Option<EstimatedTiming>,
@@ -3017,7 +3063,7 @@ fn insert_codex_session_entry_on_conn(
         .entry(model.to_string())
         .or_insert_with(|| find_codex_pricing(conn, model));
     let [input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost] =
-        cost_columns("codex", &usage, pricing.as_ref(), Decimal::ONE);
+        cost_columns("codex", &usage, pricing.as_ref(), multiplier);
 
     let inserted_rows = conn
         .prepare_cached(
@@ -3052,7 +3098,7 @@ fn insert_codex_session_entry_on_conn(
                 session_id.map(|s| s.to_string()),
                 Some("codex_session"), // provider_type
                 1i64,                // is_streaming
-                "1.0",               // cost_multiplier
+                multiplier.to_string(), // cost_multiplier，缺价回填时沿用
                 created_at,
                 "codex_session",     // data_source
                 INPUT_TOKEN_SEMANTICS_TOTAL, // input_tokens 含缓存读写
