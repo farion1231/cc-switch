@@ -41,6 +41,49 @@ const speedCell = (row: HTMLElement) => row.children[row.children.length - 2];
 const firstTokenCell = (row: HTMLElement) => row.lastElementChild;
 
 describe("ProviderStatsTable", () => {
+  it("resets pagination for sorting and project scope changes", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: Array.from({ length: 25 }, (_, i) =>
+        stat({
+          providerId: `p-${i}`,
+          providerName: `Provider ${i + 1}`,
+          requestCount: 100 - i,
+        }),
+      ),
+    });
+    const { rerender } = render(
+      <ProviderStatsTable
+        range={{ preset: "7d" }}
+        projectKeys={["first"]}
+        refreshIntervalMs={0}
+      />,
+    );
+    const first = () =>
+      screen.getAllByRole("row")[1].firstElementChild?.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
+    expect(first()).toBe("Provider 21");
+    fireEvent.click(
+      within(
+        screen.getByRole("columnheader", { name: "usage.requests" }),
+      ).getByRole("button", { name: "usage.requests" }),
+    );
+    expect(first()).toBe("Provider 25");
+    fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
+    expect(first()).toBe("Provider 5");
+    rerender(
+      <ProviderStatsTable
+        range={{ preset: "7d" }}
+        projectKeys={["second"]}
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(first()).toBe("Provider 25");
+    expect(useProviderStatsMock.mock.calls.at(-1)?.[1].projectKeys).toEqual([
+      "second",
+    ]);
+  });
+
   it("computes speed as total output over total generation time", () => {
     expect(
       getStatsSpeed(
