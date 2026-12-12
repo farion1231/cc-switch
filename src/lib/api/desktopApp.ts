@@ -8,8 +8,14 @@ export interface DesktopAppStatus {
 }
 
 export const desktopAppApi = {
-  async getStatus(app: AppId): Promise<DesktopAppStatus> {
-    return await invoke("get_desktop_app_status", { app });
+  async getStatus(
+    app: AppId,
+    forceRefresh?: boolean,
+  ): Promise<DesktopAppStatus> {
+    return await invoke(
+      "get_desktop_app_status",
+      forceRefresh ? { app, forceRefresh } : { app },
+    );
   },
 
   async launch(app: AppId): Promise<void> {

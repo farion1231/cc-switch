@@ -546,6 +546,9 @@ export const handlers = [
     },
   ),
   http.post(`${TAURI_ENDPOINT}/open_prompt_folder`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
+    success({ supported: true, installed: false, running: false }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_claude_desktop_status`, () =>
     success({
       supported: true,

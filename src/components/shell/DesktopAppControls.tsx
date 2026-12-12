@@ -2,12 +2,32 @@ import { Loader2, Play, RotateCw, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { useDesktopAppStatus } from "@/hooks/useDesktopAppStatus";
+import {
+  useDesktopAppAction,
+  useDesktopAppStatus,
+} from "@/hooks/useDesktopAppStatus";
 import type { AppId } from "@/lib/api";
+import { extractErrorMessage } from "@/utils/errorUtils";
 
 interface DesktopAppControlsProps {
   app: AppId;
+}
+
+export function DesktopAppRefreshMenuItem({ app }: DesktopAppControlsProps) {
+  const { t } = useTranslation();
+  const { supported, pendingAction, run } = useDesktopAppAction(app);
+  if (!supported) return null;
+
+  return (
+    <DropdownMenuItem
+      disabled={pendingAction !== undefined}
+      onSelect={() => run("refresh")}
+    >
+      {t("appPage.desktopApp.refresh")}
+    </DropdownMenuItem>
+  );
 }
 
 interface ControlButtonProps {
@@ -33,6 +53,7 @@ function ControlButton({
       size="compact"
       className="px-2 xl:px-3"
       aria-label={label}
+      aria-description={disabled ? tip : undefined}
       disabled={disabled}
       onClick={onClick}
     >
@@ -57,6 +78,7 @@ export function DesktopAppControls({ app }: DesktopAppControlsProps) {
   const {
     supported,
     checking,
+    checkError,
     installed,
     running,
     launch,
@@ -68,44 +90,43 @@ export function DesktopAppControls({ app }: DesktopAppControlsProps) {
   if (!supported) return null;
 
   const name = APP_DISPLAY_NAME[app];
-  const busy = launching || restarting;
-
-  const startTip = t(
-    `appPage.desktopApp.${
-      checking
-        ? "checking"
-        : !installed
-          ? "notInstalled"
-          : running
-            ? "alreadyRunning"
-            : "startApp"
-    }`,
-    { name },
-  );
-  const restartTip = t(
-    `appPage.desktopApp.${
-      checking ? "checking" : !installed ? "notInstalled" : "restartApp"
-    }`,
-    { name },
-  );
+  const busy = checking || launching || restarting;
+  const startLabel = t("appPage.desktopApp.startApp");
+  const restartLabel = t("appPage.desktopApp.restartApp");
+  let statusTip: string | undefined;
+  if (checking) {
+    statusTip = t("appPage.desktopApp.checking", { name });
+  } else if (checkError) {
+    statusTip = t("appPage.desktopApp.checkFailed", {
+      name,
+      error: extractErrorMessage(checkError) || t("common.unknown"),
+    });
+  } else if (!installed) {
+    statusTip = t("appPage.desktopApp.notInstalled", { name });
+  }
 
   return (
     <>
       <ControlButton
-        tip={startTip}
-        label={t("appPage.desktopApp.startApp")}
+        tip={
+          statusTip ??
+          (running
+            ? t("appPage.desktopApp.alreadyRunning", { name })
+            : startLabel)
+        }
+        label={startLabel}
         icon={Play}
         busy={launching}
         disabled={busy || !installed || running}
-        onClick={() => launch()}
+        onClick={launch}
       />
       <ControlButton
-        tip={restartTip}
-        label={t("appPage.desktopApp.restartApp")}
+        tip={statusTip ?? restartLabel}
+        label={restartLabel}
         icon={RotateCw}
         busy={restarting}
         disabled={busy || !installed}
-        onClick={() => restart()}
+        onClick={restart}
       />
     </>
   );

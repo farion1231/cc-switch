@@ -4645,8 +4645,11 @@
     "desktopApp": {
       "startApp": "啟動應用",
       "restartApp": "重新啟動應用",
+      "refresh": "重新偵測桌面應用",
       "checking": "正在偵測 {{name}} 桌面應用",
-      "notInstalled": "未偵測到 {{name}} 桌面應用",
+      "checkFailed": "偵測 {{name}} 桌面應用失敗：{{error}}",
+      "detected": "已偵測到 {{name}} 桌面應用",
+      "notInstalled": "未偵測到 {{name}} 桌面應用。安裝後可在「更多」中重新偵測。",
       "alreadyRunning": "{{name}} 正在執行",
       "started": "已啟動 {{name}}",
       "restarted": "已重新啟動 {{name}}",

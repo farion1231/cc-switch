@@ -4645,8 +4645,11 @@
     "desktopApp": {
       "startApp": "アプリを起動",
       "restartApp": "アプリを再起動",
+      "refresh": "デスクトップアプリを再検出",
       "checking": "{{name}} デスクトップアプリを検出しています",
-      "notInstalled": "{{name}} デスクトップアプリが見つかりません",
+      "checkFailed": "{{name}} デスクトップアプリの検出に失敗しました：{{error}}",
+      "detected": "{{name}} デスクトップアプリが見つかりました",
+      "notInstalled": "{{name}} デスクトップアプリが見つかりません。インストール後に「その他」から再検出できます。",
       "alreadyRunning": "{{name}} は実行中です",
       "started": "{{name}} を起動しました",
       "restarted": "{{name}} を再起動しました",

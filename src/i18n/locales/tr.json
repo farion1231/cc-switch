@@ -4558,8 +4558,11 @@
     "desktopApp": {
       "startApp": "Uygulamayı başlat",
       "restartApp": "Uygulamayı yeniden başlat",
+      "refresh": "Masaüstü uygulamasını tekrar ara",
       "checking": "{{name}} masaüstü uygulaması denetleniyor",
-      "notInstalled": "{{name}} masaüstü uygulaması bulunamadı",
+      "checkFailed": "{{name}} masaüstü uygulaması denetlenemedi: {{error}}",
+      "detected": "{{name}} masaüstü uygulaması bulundu",
+      "notInstalled": "{{name}} masaüstü uygulaması bulunamadı. Yükledikten sonra “Diğer” menüsünden tekrar arayabilirsiniz.",
       "alreadyRunning": "{{name}} zaten çalışıyor",
       "started": "{{name}} başlatıldı",
       "restarted": "{{name}} yeniden başlatıldı",

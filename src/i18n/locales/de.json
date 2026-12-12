@@ -4645,8 +4645,11 @@
     "desktopApp": {
       "startApp": "App starten",
       "restartApp": "App neu starten",
+      "refresh": "Desktop-App erneut suchen",
       "checking": "{{name}} wird gesucht",
-      "notInstalled": "{{name}}-Desktop-App nicht gefunden",
+      "checkFailed": "Fehler bei der Suche nach der {{name}}-Desktop-App: {{error}}",
+      "detected": "{{name}}-Desktop-App gefunden",
+      "notInstalled": "{{name}}-Desktop-App nicht gefunden. Nach der Installation unter „Mehr“ erneut suchen.",
       "alreadyRunning": "{{name}} wird bereits ausgeführt",
       "started": "{{name}} gestartet",
       "restarted": "{{name}} neu gestartet",

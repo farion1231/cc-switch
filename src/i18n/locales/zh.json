@@ -4645,8 +4645,11 @@
     "desktopApp": {
       "startApp": "启动应用",
       "restartApp": "重启应用",
+      "refresh": "重新检测桌面应用",
       "checking": "正在检测 {{name}} 桌面应用",
-      "notInstalled": "未检测到 {{name}} 桌面应用",
+      "checkFailed": "检测 {{name}} 桌面应用失败：{{error}}",
+      "detected": "已检测到 {{name}} 桌面应用",
+      "notInstalled": "未检测到 {{name}} 桌面应用。安装后可在「更多」中重新检测。",
       "alreadyRunning": "{{name}} 正在运行",
       "started": "已启动 {{name}}",
       "restarted": "已重启 {{name}}",
