@@ -209,6 +209,7 @@ fn test_forwarder(
         failover_chain: false,
         last_outbound_model: std::sync::Mutex::new(None),
         privacy_filter: PrivacyFilterConfig::default(),
+        redaction_config: RedactionConfig::default(),
         test_copilot_auth: None,
         copilot_auto_sessions: Arc::new(
             super::super::copilot_auto_session::AutoSessionManager::default(),
@@ -394,6 +395,7 @@ async fn copilot_auto_forwarding_pairs_model_and_session_and_recovers_from_401s(
                 },
                 None,
                 hook,
+                false,
             )
             .collect()
             .await;

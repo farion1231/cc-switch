@@ -789,6 +789,28 @@ pub async fn set_rectifier_config(
     Ok(true)
 }
 
+/// 获取敏感内容替换配置
+#[tauri::command]
+pub async fn get_redaction_config(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<crate::proxy::redaction::RedactionConfig, String> {
+    state.db.get_redaction_config().map_err(|e| e.to_string())
+}
+
+/// 设置敏感内容替换配置
+#[tauri::command]
+pub async fn set_redaction_config(
+    state: tauri::State<'_, crate::AppState>,
+    config: crate::proxy::redaction::RedactionConfig,
+) -> Result<bool, String> {
+    state
+        .db
+        .set_redaction_config(&config)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// 获取优化器配置
 #[tauri::command]
 pub async fn get_optimizer_config(
     state: tauri::State<'_, crate::AppState>,

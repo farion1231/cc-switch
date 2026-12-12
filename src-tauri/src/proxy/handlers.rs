@@ -713,6 +713,7 @@ async fn handle_claude_transform(
                         flag.store(true, std::sync::atomic::Ordering::Relaxed);
                     })
                 })),
+                false,
             ))
         } else {
             stream
@@ -826,6 +827,7 @@ async fn handle_claude_transform(
             connection_guard,
             terminal_hook,
             force_response_model,
+            ctx.redaction_config.enabled,
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -862,8 +864,20 @@ async fn handle_claude_transform(
                 )));
             }
             let response_headers = response.headers().clone();
+            // 这条路径直接把上游 SSE 聚合成一条 Anthropic message，不经过
+            // read_decoded_body，所以在这里按流回填占位符。
+            let upstream_stream: Box<
+                dyn futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + Unpin,
+            > = if ctx.redaction_config.enabled {
+                Box::new(Box::pin(super::redaction::restoring_stream(
+                    response.bytes_stream(),
+                    true,
+                )))
+            } else {
+                Box::new(Box::pin(response.bytes_stream()))
+            };
             let message = responses_sse_stream_to_anthropic_message(
-                response.bytes_stream(),
+                upstream_stream,
                 hosted_web_search_name.clone(),
                 hosted_web_search_max_uses,
                 body_timeout,
@@ -873,6 +887,7 @@ async fn handle_claude_transform(
         } else {
             let (response_headers, _status, body_bytes) =
                 read_decoded_body(response, ctx.tag, body_timeout).await?;
+            let body_bytes = restore_redactions(ctx, body_bytes);
             let body_str = String::from_utf8_lossy(&body_bytes);
             let upstream_response = if aggregate_responses_sse {
                 // A gateway may aggregate SSE into JSON without updating Content-Type.
@@ -1052,6 +1067,18 @@ fn endpoint_with_query(uri: &axum::http::Uri, endpoint: &str) -> String {
     match uri.query() {
         Some(query) => format!("{endpoint}?{query}"),
         None => endpoint.to_string(),
+    }
+}
+
+/// 非流式回包：把出站前换成占位符的敏感内容换回明文（见 `proxy::redaction`）。
+///
+/// 回包是 JSON 或 SSE 文本，占位符都落在 JSON 字符串里，替换时按 JSON 字符串
+/// 内容转义，避免多行私钥把回包撑坏。
+fn restore_redactions(ctx: &RequestContext, body: Bytes) -> Bytes {
+    if ctx.redaction_config.enabled {
+        super::redaction::restore_bytes(&body, true)
+    } else {
+        body
     }
 }
 
@@ -1485,6 +1512,7 @@ async fn handle_codex_native_compaction_response(
         ctx.streaming_timeout_config(),
         connection_guard,
         terminal_hook,
+        ctx.redaction_config.enabled,
     );
 
     builder
@@ -1671,6 +1699,7 @@ async fn handle_codex_late_arguments_repair(
         ctx.streaming_timeout_config(),
         connection_guard,
         terminal_hook,
+        ctx.redaction_config.enabled,
     );
     builder
         .body(axum::body::Body::from_stream(logged_stream))
@@ -1766,6 +1795,7 @@ async fn handle_codex_xai_native_responses_rewrite(
             ctx.streaming_timeout_config(),
             connection_guard,
             terminal_hook,
+            ctx.redaction_config.enabled,
         );
 
         let body = axum::body::Body::from_stream(logged_stream);
@@ -1791,6 +1821,7 @@ async fn handle_codex_xai_native_responses_rewrite(
             hook().await;
         }
     }
+    let body_bytes = restore_redactions(ctx, body_bytes);
     strip_hop_by_hop_response_headers(&mut response_headers);
 
     // Apply protocol-preserving compatibility rewrites when the body parses as
@@ -1993,6 +2024,7 @@ async fn handle_codex_chat_to_responses_transform(
             ctx.streaming_timeout_config(),
             connection_guard,
             terminal_hook,
+            ctx.redaction_config.enabled,
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -2018,6 +2050,7 @@ async fn handle_codex_chat_to_responses_transform(
         };
     let (mut response_headers, status, body_bytes) =
         read_decoded_body(response, ctx.tag, body_timeout).await?;
+    let body_bytes = restore_redactions(ctx, body_bytes);
     let body_str = String::from_utf8_lossy(&body_bytes);
     let chat_response: Value = match serde_json::from_slice(&body_bytes) {
         Ok(value) => value,
@@ -2201,6 +2234,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         };
     let (mut response_headers, status, body_bytes) =
         read_decoded_body(response, ctx.tag, body_timeout).await?;
+    let body_bytes = restore_redactions(ctx, body_bytes);
     let body_str = String::from_utf8_lossy(&body_bytes);
     let anthropic_response: Value = match serde_json::from_slice(&body_bytes) {
         Ok(value) => value,
@@ -2405,6 +2439,7 @@ fn build_codex_anthropic_sse_response(
         ctx.streaming_timeout_config(),
         connection_guard,
         terminal_hook,
+        ctx.redaction_config.enabled,
     );
 
     let mut headers = axum::http::HeaderMap::new();
@@ -2442,6 +2477,7 @@ async fn handle_codex_chat_error_response(
         };
     let (mut response_headers, _status, body_bytes) =
         read_decoded_body(response, ctx.tag, body_timeout).await?;
+    let body_bytes = restore_redactions(ctx, body_bytes);
 
     // 非 JSON 上游错误体（Cloudflare HTML、纯文本 "Unauthorized" 等）若丢成 None，
     // 客户端就看不到原始诊断信息；包成 Value::String 走转换函数的字符串分支。

@@ -30,6 +30,7 @@ use super::{
         codex_chat_history::CodexChatHistoryStore, gemini_shadow::GeminiShadowStore, get_adapter,
         AuthInfo, AuthStrategy, ClaudeAdapter, ProviderAdapter, ProviderType,
     },
+    redaction::RedactionConfig,
     thinking_budget_rectifier::{
         rectify_thinking_budget, rectify_thinking_disabled, should_rectify_thinking_budget,
         should_rectify_thinking_disabled,
@@ -188,6 +189,8 @@ pub struct RequestForwarder {
     optimizer_config: OptimizerConfig,
     /// Copilot 优化器配置
     copilot_optimizer_config: CopilotOptimizerConfig,
+    /// 敏感内容替换配置（出站请求脱敏，回包时还原）
+    redaction_config: RedactionConfig,
     /// 非流式请求超时（秒）
     non_streaming_timeout: std::time::Duration,
     /// 流式请求响应头等待超时（秒）
@@ -344,6 +347,7 @@ impl RequestForwarder {
         rectifier_config: RectifierConfig,
         optimizer_config: OptimizerConfig,
         copilot_optimizer_config: CopilotOptimizerConfig,
+        redaction_config: RedactionConfig,
         max_retries: u32,
     ) -> Self {
         // max_retries 是「失败后重试次数」语义，attempt 上限 = retries + 1。
@@ -364,6 +368,7 @@ impl RequestForwarder {
             rectifier_config,
             optimizer_config,
             copilot_optimizer_config,
+            redaction_config,
             non_streaming_timeout: std::time::Duration::from_secs(non_streaming_timeout),
             streaming_first_byte_timeout: std::time::Duration::from_secs(
                 streaming_first_byte_timeout,
@@ -2355,6 +2360,20 @@ impl RequestForwarder {
         let mut filtered_body = prepare_upstream_request_body(filtered_body);
         if privacy_dirty {
             self.apply_privacy_filter(app_type, &mut filtered_body, "upstream");
+        }
+        // 出站前把身份证号、密钥等换成占位符，回包时再换回来（见 proxy::redaction）。
+        // 放在隐私过滤器之后：隐私过滤是不可逆的，先让它处理；剩下没被过滤的再换成
+        // 可还原的占位符，也避免占位符本身被隐私过滤器当成密钥改掉。
+        if self.redaction_config.enabled {
+            let replaced =
+                super::redaction::redact_json_strings(&mut filtered_body, &self.redaction_config);
+            if replaced > 0 {
+                log::info!(
+                    "[{}] Redacted {replaced} sensitive value(s) before upstream (provider={})",
+                    adapter.name(),
+                    provider.id
+                );
+            }
         }
         // 出站 body 定稿后刷新真值（覆盖 Codex chat 上游模型覆写、转换层模型改写）
         if let Some(m) = filtered_body

@@ -210,6 +210,31 @@ impl Database {
         self.set_setting("rectifier_config", &json)
     }
 
+    // --- 敏感内容替换配置 ---
+
+    /// 获取敏感内容替换配置
+    ///
+    /// 返回配置，如果不存在则返回默认值（总开关关闭）
+    pub fn get_redaction_config(
+        &self,
+    ) -> Result<crate::proxy::redaction::RedactionConfig, AppError> {
+        match self.get_setting("redaction_config")? {
+            Some(json) => serde_json::from_str(&json)
+                .map_err(|e| AppError::Database(format!("解析敏感内容替换配置失败: {e}"))),
+            None => Ok(crate::proxy::redaction::RedactionConfig::default()),
+        }
+    }
+
+    /// 更新敏感内容替换配置
+    pub fn set_redaction_config(
+        &self,
+        config: &crate::proxy::redaction::RedactionConfig,
+    ) -> Result<(), AppError> {
+        let json = serde_json::to_string(config)
+            .map_err(|e| AppError::Database(format!("序列化敏感内容替换配置失败: {e}")))?;
+        self.set_setting("redaction_config", &json)
+    }
+
     // --- 优化器配置 ---
 
     /// 获取优化器配置
