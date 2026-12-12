@@ -2524,9 +2524,9 @@ fn test_anthropic_to_responses_non_codex_keeps_max_output_tokens() {
 
 #[test]
 fn test_codex_oauth_gpt62_moves_instructions_to_leading_developer_message() {
-    // GPT-6.2 Sol / Astra 的 ChatGPT 反代后端不缓存顶层 instructions，
+    // GPT-6.2 Sol / Astra 及 GPT-6.3 Astra 的 ChatGPT 反代后端不缓存顶层 instructions，
     // 系统提示必须作为 input 首条 developer 消息才能命中前缀缓存。
-    for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
+    for model in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"] {
         let input = json!({
             "model": model,
             "max_tokens": 1024,
@@ -2581,9 +2581,9 @@ fn test_codex_oauth_gpt61_keeps_top_level_instructions() {
 
 #[test]
 fn test_standard_responses_gpt62_moves_instructions_to_leading_developer_message() {
-    // 标准 openai_responses API 路由上 GPT-6.2 Sol / Astra 同样不缓存顶层
+    // 标准 openai_responses API 路由上 GPT-6.2 Sol / Astra 及 GPT-6.3 Astra 同样不缓存顶层
     // instructions，必须移入 input[0] 结构化 developer 消息并移除顶层 instructions。
-    for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
+    for model in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"] {
         let input = json!({
             "model": model,
             "max_tokens": 1024,
@@ -2701,7 +2701,7 @@ fn test_standard_responses_gpt62_skips_developer_promotion_with_previous_respons
         "input": [{"role": "user", "content": [{"type": "input_text", "text": "Continue"}]}]
     });
 
-    assert!(!promote_gpt62_instructions_to_developer(
+    assert!(!promote_instructions_to_developer(
         &mut responses_body,
         false
     ));
