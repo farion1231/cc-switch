@@ -5613,6 +5613,12 @@
       "title": "Open the browser when signing in",
       "description": "Turn this off to only copy the sign-in link and open it in a browser of your choice — handy when you keep accounts in separate browser profiles."
     },
+    "autoReset": {
+      "label": "Auto-use reset credits in their final hour",
+      "paused": "Paused until automatic quota checks are enabled",
+      "loadFailed": "Could not load reset credit settings",
+      "saveFailed": "Could not save reset credit settings"
+    },
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."

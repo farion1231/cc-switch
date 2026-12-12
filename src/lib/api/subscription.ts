@@ -7,6 +7,9 @@ import type {
 } from "@/types/subscription";
 
 export const subscriptionApi = {
+  getCodexAutoReset: (): Promise<string[]> => invoke("get_codex_auto_reset"),
+  setCodexAutoReset: (accountId: string, enabled: boolean): Promise<void> =>
+    invoke("set_codex_auto_reset", { accountId, enabled }),
   getQuota: (tool: string): Promise<SubscriptionQuota> =>
     invoke("get_subscription_quota", { tool }),
   getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>

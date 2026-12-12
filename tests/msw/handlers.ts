@@ -506,6 +506,9 @@ export const handlers = [
       cacheHitRate: 0,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_codex_auto_reset`, () =>
+    HttpResponse.json([]),
+  ),
   http.post(`${TAURI_ENDPOINT}/auth_get_status`, async ({ request }) => {
     const { authProvider } = await withJson<{ authProvider: string }>(request);
     return success({

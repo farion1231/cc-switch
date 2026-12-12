@@ -39,6 +39,7 @@ export interface GroupAccountRow {
   avatarUrl?: string | null;
   /** 第二行的片段，用「·」连起来：套餐、域名、登录日期；需要重新登录时是原因 */
   details: React.ReactNode[];
+  accountControl?: React.ReactNode;
   isDefault: boolean;
   needsReauth: boolean;
   /** 在用这个账号的供应商（第三行写「N 个供应商在用」，悬停列名字） */
@@ -769,6 +770,7 @@ function AccountRow({
           </div>
         )}
         {/* 单独一行：跟在第二行后面时，窄窗口里会把域名、登录日期挤成省略号 */}
+        {account.accountControl}
         {account.users.length > 0 && (
           <div className="flex min-w-0">
             <ManagedAccountUsage

@@ -5526,6 +5526,12 @@
       "title": "Oturum açarken tarayıcıyı aç",
       "description": "Yalnızca oturum açma bağlantısını kopyalayıp istediğiniz tarayıcıda açmak için kapatın; hesapları ayrı tarayıcı profillerinde tutuyorsanız kullanışlıdır."
     },
+    "autoReset": {
+      "label": "Sıfırlama haklarını son bir saat içinde otomatik kullan",
+      "paused": "Otomatik kota sorgusu açılana kadar duraklatıldı",
+      "loadFailed": "Sıfırlama ayarları yüklenemedi",
+      "saveFailed": "Sıfırlama ayarları kaydedilemedi"
+    },
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."

@@ -1355,6 +1355,7 @@ pub fn run() {
                 let codex_oauth_manager =
                     app.state::<AppState>().codex_oauth_manager.clone();
                 app.manage(CodexOAuthState(codex_oauth_manager));
+                commands::start_codex_reset_worker(app.handle().clone());
                 log::info!("✓ CodexOAuthManager initialized");
             }
 
@@ -1712,6 +1713,8 @@ pub fn run() {
             // subscription quota
             commands::get_subscription_quota,
             commands::get_codex_oauth_quota,
+            commands::get_codex_auto_reset,
+            commands::set_codex_auto_reset,
             commands::get_codex_oauth_models,
             commands::get_xai_oauth_models,
             commands::get_xai_oauth_quota,

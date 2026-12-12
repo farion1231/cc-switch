@@ -1058,13 +1058,15 @@ fn parse_codex_reset_credits(
     })
 }
 
-/// 查存下的限额重置次数。附带查询：任何失败都只返回 None，不连累额度本身
-async fn query_codex_reset_credits(
+pub(crate) const CODEX_RESET_CREDITS_URL: &str =
+    "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+
+pub(crate) fn codex_reset_request(
+    request: reqwest::RequestBuilder,
     access_token: &str,
     account_id: Option<&str>,
-) -> Option<ResetCredits> {
-    let mut req = crate::proxy::http_client::get()
-        .get("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")
+) -> reqwest::RequestBuilder {
+    let mut req = request
         .header("Authorization", format!("Bearer {access_token}"))
         .header("User-Agent", "codex-cli")
         .header("Accept", "application/json")
@@ -1072,11 +1074,22 @@ async fn query_codex_reset_credits(
     if let Some(id) = account_id {
         req = req.header("ChatGPT-Account-Id", id);
     }
-    let resp = req
-        .timeout(std::time::Duration::from_secs(8))
-        .send()
-        .await
-        .ok()?;
+    req.timeout(std::time::Duration::from_secs(8))
+}
+
+/// 查存下的限额重置次数。附带查询：任何失败都只返回 None，不连累额度本身
+async fn query_codex_reset_credits(
+    access_token: &str,
+    account_id: Option<&str>,
+) -> Option<ResetCredits> {
+    let resp = codex_reset_request(
+        crate::proxy::http_client::get().get(CODEX_RESET_CREDITS_URL),
+        access_token,
+        account_id,
+    )
+    .send()
+    .await
+    .ok()?;
     if !resp.status().is_success() {
         log::debug!("Codex reset credits query failed: HTTP {}", resp.status());
         return None;

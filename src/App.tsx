@@ -616,6 +616,18 @@ function App() {
     };
   }, [queryClient]);
 
+  useTauriEvent<[string, SubscriptionQuota]>(
+    "codex-auto-reset-quota",
+    async ([accountId, quota]) => {
+      const queryKey = ["codex_oauth", "quota", accountId];
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, quota);
+      await queryClient.invalidateQueries({
+        queryKey: ["codex_oauth", "quota", "default"],
+      });
+    },
+  );
+
   useTauriEvent("universal-provider-synced", async () => {
     await queryClient.invalidateQueries({ queryKey: ["providers"] });
     try {

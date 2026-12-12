@@ -33,6 +33,8 @@ use uuid::Uuid;
 use super::copilot_auth::{GitHubAccount, GitHubDeviceCodeResponse};
 
 mod browser;
+mod reset;
+pub(crate) use reset::ResetCheck;
 
 /// OpenAI OAuth 客户端 ID（OpenCode 使用，与官方 Codex CLI 相同）
 const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -266,6 +268,9 @@ struct AccountLoginContext<'a> {
 /// 持久化的账号数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CodexAccountData {
+    /// Local opt-in bound to both the workspace and the authenticated user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auto_reset_binding: Option<String>,
     /// 本地稳定账号 ID（同时作为 HashMap 的 key）
     pub account_id: String,
     /// 上游 ChatGPT workspace ID（用于 chatgpt-account-id 请求头）
@@ -1600,6 +1605,7 @@ impl CodexOAuthManager {
     ) -> Result<(), CodexOAuthError> {
         let obtained_at_ms = chrono::Utc::now().timestamp_millis();
         let data = CodexAccountData {
+            auto_reset_binding: None,
             account_id: account_id.to_string(),
             chatgpt_account_id: Some(chatgpt_account_id.to_string()),
             email: Some(format!("{account_id}@example.test")),
@@ -1754,7 +1760,8 @@ impl CodexOAuthManager {
             }
         }
 
-        let data = CodexAccountData {
+        let mut data = CodexAccountData {
+            auto_reset_binding: None,
             account_id: account_id.clone(),
             chatgpt_account_id: Some(chatgpt_account_id),
             email,
@@ -1833,6 +1840,11 @@ impl CodexOAuthManager {
         if duplicate_exists {
             return Err(CodexOAuthError::DuplicateAccount);
         }
+        // Keep consent only across reauthentication of the same identity.
+        data.auto_reset_binding = persisted_accounts
+            .get(&account_id)
+            .and_then(|old| old.auto_reset_binding.clone())
+            .filter(|binding| data.reset_binding().as_ref() == Some(binding));
         persisted_accounts.insert(account_id.clone(), data.clone());
         let persisted_default = self
             .resolve_default_account_id()
