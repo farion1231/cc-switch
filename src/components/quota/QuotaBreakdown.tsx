@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { TONE_TEXT } from "./QuotaLines";
+import { TONE_TEXT, useNow } from "./QuotaLines";
+import { QuotaPaceBadge } from "./QuotaPaceBadge";
+import { formatQuotaPaceHint } from "./quotaPace";
 import type {
   QuotaBreakdown,
   QuotaBreakdownItem,
@@ -44,7 +47,7 @@ export function QuotaBreakdownRow({
           onClick={(event) => event.stopPropagation()}
           className={cn(
             className,
-            "group/breakdown -mx-1 rounded-control px-1 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-subtle",
+            "group/breakdown -mx-1 rounded-control px-1 text-start transition-colors hover:bg-black/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-black/[0.05] dark:hover:bg-white/[0.08] dark:data-[state=open]:bg-white/[0.08]",
           )}
         >
           {children}
@@ -54,7 +57,7 @@ export function QuotaBreakdownRow({
         align={align}
         sideOffset={6}
         aria-label={breakdown.title}
-        className="w-[236px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
+        className="w-max min-w-[236px] max-w-[400px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
       >
         <div className="mb-2 flex items-baseline justify-between gap-3 text-caption">
           <span className="font-medium text-fg-1">{breakdown.title}</span>
@@ -94,24 +97,60 @@ function BreakdownItems({
   items: QuotaBreakdownItem[];
   className?: string;
 }) {
+  const { t } = useTranslation();
+  const now = useNow(items.some((item) => Boolean(item.pace && item.resetsAt)));
+  const activePace = (item: QuotaBreakdownItem) => {
+    if (!item.pace) return null;
+    if (item.resetsAt) {
+      const resetMs = Date.parse(item.resetsAt);
+      if (Number.isFinite(resetMs) && resetMs <= now) return null;
+    }
+    return item.pace;
+  };
+  const hasPace = items.some((item) => Boolean(activePace(item)));
   return (
-    <ul className={cn("flex flex-col gap-1 text-caption", className)}>
-      {items.map((item) => (
-        <li key={item.key} className="flex items-center gap-2">
-          <span
+    <ul
+      className={cn(
+        "grid gap-x-3 gap-y-1 text-caption",
+        hasPace
+          ? "grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+          : "grid-cols-[auto_minmax(0,1fr)_auto]",
+        className,
+      )}
+    >
+      {items.map((item) => {
+        const pace = activePace(item);
+        return (
+          <li
+            key={item.key}
+            title={formatQuotaPaceHint(t, pace) ?? undefined}
             className={cn(
-              "whitespace-nowrap",
-              item.tone === "normal" ? "text-fg-1" : TONE_TEXT[item.tone],
+              "grid grid-cols-subgrid items-center",
+              hasPace ? "col-span-4" : "col-span-3",
             )}
           >
-            {item.label}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-fg-3">{item.hint}</span>
-          <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
-            {item.value}
-          </span>
-        </li>
-      ))}
+            <span
+              className={cn(
+                "whitespace-nowrap",
+                item.tone === "normal" ? "text-fg-1" : TONE_TEXT[item.tone],
+              )}
+            >
+              {item.label}
+            </span>
+            <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-fg-3">
+              {item.hint}
+            </span>
+            <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
+              {item.value}
+            </span>
+            {hasPace && (
+              <span className="flex justify-end">
+                <QuotaPaceBadge pace={pace} showTarget />
+              </span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

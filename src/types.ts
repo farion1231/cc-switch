@@ -1,3 +1,5 @@
+import type { PaceWindow } from "./types/subscription";
+
 export type ProviderCategory =
   | "official" // 官方
   | "cn_official" // 开源官方（原"国产官方"）
@@ -100,6 +102,7 @@ export function createUsageScript(
 
 // 单个套餐用量数据
 export interface UsageData {
+  paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
   extra?: string; // 扩展字段，可自由补充需要展示的文本（可选）
   isValid?: boolean; // 套餐是否有效（可选）
@@ -289,10 +292,17 @@ export type CodexApiFormat = "openai_responses" | "openai_chat" | "anthropic";
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 
+// Codex 用工具的方式（目录行的 `tool_mode`）：直接调用每个工具，或只给一个 exec 工具、
+// 由模型写代码调用其余工具。不选就跟随生成目录的默认值。
+export type CodexToolMode = "direct" | "code_mode_only";
+
 export interface CodexCatalogModel {
   model: string;
   displayName?: string;
   contextWindow?: string | number;
+  fast?: boolean;
+  lite?: boolean;
+  toolMode?: CodexToolMode;
   // Hidden provider capability metadata for the generated model catalog.
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.
@@ -337,6 +347,7 @@ export interface WebDavSyncSettings {
   password?: string;
   remoteRoot?: string;
   profile?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
@@ -353,10 +364,19 @@ export interface S3SyncSettings {
   profile?: string;
   /** Selected S3 provider preset id; presentational, persisted so it survives reopening. */
   preset?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
 export type RemoteSnapshotLayout = "current" | "legacy";
+
+export type RemoteEncryptionStatus =
+  | "none"
+  | "matched"
+  | "missing_key"
+  | "key_mismatch"
+  | "unsupported_version"
+  | "malformed";
 
 // 远端快照信息（下载前预览）
 export interface RemoteSnapshotInfo {
@@ -370,6 +390,8 @@ export interface RemoteSnapshotInfo {
   artifacts: string[];
   layout: RemoteSnapshotLayout;
   remotePath: string;
+  encrypted?: boolean;
+  encryptionStatus?: RemoteEncryptionStatus;
 }
 
 /** 用量金额的显示方式；对应 Rust `UsageDisplaySettings`。值由前端校验兜底。 */
@@ -414,6 +436,7 @@ export interface Settings {
   useAppWindowControls?: boolean;
   // 启用 Claude 插件联动（写入 ~/.claude/config.json 的 primaryApiKey）
   enableClaudePluginIntegration?: boolean;
+  copilotVscode?: { enabled: boolean; targets: string[] };
   // 跳过 Claude Code 初次安装确认（写入 ~/.claude.json 的 hasCompletedOnboarding）
   skipClaudeOnboarding?: boolean;
   // 是否开机自启
@@ -475,6 +498,9 @@ export interface Settings {
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice
   firstRunNoticeConfirmed?: boolean;
+  // User has finished or skipped the onboarding tour (shown once to every user,
+  // including those who dismissed the old welcome dialog)
+  onboardingTourSeen?: boolean;
   // User has confirmed the one-time "new layout" dialog shown to upgrading users
   newLayoutNoticeConfirmed?: boolean;
   // Highest app version whose "what's new" summary the user has seen on this device
@@ -485,8 +511,14 @@ export interface Settings {
   commonConfigConfirmed?: boolean;
   // 首选语言（可选，默认中文）
   language?: Language;
+  // Qoder CLI 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  qoderEdition?: "global" | "cn";
+  // WorkBuddy 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  workbuddyEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
+  // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
+  officialQuotaManualOnly?: boolean;
 
   // 主页面显示的应用（默认全部显示）
   visibleApps?: VisibleApps;
@@ -496,6 +528,8 @@ export interface Settings {
   // ===== 设备级目录覆盖 =====
   // 覆盖 Claude Code 配置目录（可选）
   claudeConfigDir?: string;
+  // 覆盖 Claude Desktop 配置目录（可选）
+  claudeDesktopConfigDir?: string;
   // 覆盖 Codex 配置目录（可选）
   codexConfigDir?: string;
   // 覆盖 Gemini 配置目录（可选）
@@ -510,10 +544,30 @@ export interface Settings {
   hermesConfigDir?: string;
   // 覆盖 Pi agent 配置目录（可选）
   piConfigDir?: string;
+  // 覆盖 MiniMax Code 数据目录（可选）
+  mcodeConfigDir?: string;
+  // 覆盖 Kimi Code 主目录（可选）
+  kimiConfigDir?: string;
   // 覆盖 Oh My Pi agent 配置目录（可选）
   ompConfigDir?: string;
   // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
   dshConfigDir?: string;
+  // 覆盖 Antigravity 配置根目录（可选）
+  agyConfigDir?: string;
+  // 覆盖 GitHub Copilot CLI 配置目录（可选）
+  copilotConfigDir?: string;
+  // 覆盖 WorkBuddy（国内版）数据目录（可选）
+  workbuddyConfigDir?: string;
+  // 覆盖 WorkBuddy AI（国际版）数据目录（可选）
+  workbuddyAiConfigDir?: string;
+  // 覆盖 CodeBuddy 配置目录（可选）
+  codebuddyConfigDir?: string;
+  // 覆盖 ZCode 配置目录（可选）
+  zcodeConfigDir?: string;
+  // 覆盖 Qoder CLI（国际版）配置目录（可选）
+  qoderConfigDir?: string;
+  // 覆盖 Qoder CLI（国内版）配置目录（可选）
+  qoderCnConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -542,12 +596,14 @@ export interface Settings {
   backupIntervalHours?: number;
   // Maximum backup files to retain (default 10)
   backupRetainCount?: number;
+  // Total size limit for the backups folder in MB (unset or 0 = unlimited, default)
+  backupMaxTotalMb?: number;
 
   // ===== 终端设置 =====
   // 首选终端应用（可选，默认使用系统默认终端）
-  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
+  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "oxideterm" | "wezterm" | "kaku"
   // Windows: "cmd" | "powershell" | "wt"
-  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty"
+  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
   preferredTerminal?: string;
 
   // ===== 本机自动迁移状态 =====
@@ -838,6 +894,7 @@ export interface McpServerSpec {
 export interface McpApps {
   mcode?: boolean;
   kimi?: boolean;
+  codebuddy?: boolean;
   dsh?: boolean;
   workbuddy?: boolean;
   agy?: boolean;
@@ -852,6 +909,8 @@ export interface McpApps {
   hermes: boolean;
   pi?: boolean;
   omp?: boolean;
+  zcode?: boolean;
+  qoder?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）
@@ -1001,6 +1060,7 @@ export interface OpenClawDefaultModel {
 // OpenClaw 模型目录条目（agents.defaults.models 中的值）
 export interface OpenClawModelCatalogEntry {
   alias?: string;
+  params?: { thinking?: string };
 }
 
 export interface OpenClawHealthWarning {
@@ -1069,4 +1129,49 @@ export interface HermesMemoryLimits {
   user: number;
   memoryEnabled: boolean;
   userEnabled: boolean;
+}
+
+// ============================================================================
+// ZCode Agent 专属配置
+// 对应 ~/.zcode/v2/provider_config.json 的个人规则（providerConfigRules.providerRules[]）
+// ============================================================================
+
+// ZCode 模型配置
+export interface ZCodeModel {
+  name?: string;
+  limit?: {
+    context?: number;
+    output?: number;
+  };
+  modalities?: {
+    input: string[];
+    output: string[];
+  };
+  reasoning?: {
+    enabled?: boolean;
+    variants?: string[];
+    defaultVariant?: string;
+  };
+  // 支持任意额外字段（cost 等）
+  [key: string]: unknown;
+}
+
+// ZCode 供应商选项
+export interface ZCodeProviderOptions {
+  baseURL?: string;
+  apiKey?: string;
+  // 支持额外选项（headers 等）
+  [key: string]: unknown;
+}
+
+// ZCode 供应商配置（settings_config 结构）
+export interface ZCodeProviderConfig {
+  name?: string;
+  kind?: string; // "anthropic" | "openai-compatible" | "openai"
+  options?: ZCodeProviderOptions;
+  enabled?: boolean | null;
+  source?: string;
+  models?: Record<string, ZCodeModel>;
+  // 支持任意额外字段
+  [key: string]: unknown;
 }

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -31,6 +31,9 @@ use super::utils::{
 };
 
 const PROVIDER_ID: &str = "claude";
+const HEAD_LINES: usize = 10;
+const EXTENDED_HEAD_LINES: usize = 200;
+const EXTENDED_HEAD_BYTES: u64 = 512 * 1024;
 
 /// 会话页每次打开都会全量扫描；没变过的文件直接复用上次的解析结果。
 static PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
@@ -129,32 +132,72 @@ fn last_relocated_cwd(path: &Path) -> Option<String> {
 
 /// 列表扫描用：读不了（权限、文件被占用等）返回 `Err`，不进解析缓存、下轮重试；
 /// 读到了但不是会话返回 `Ok(None)`，可以缓存。
-fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
     if is_agent_session(path) {
         return Ok(None);
     }
-    let (head, tail) = read_head_tail_lines(path, 10, 30)?;
+    let (head, tail) = read_head_tail_lines(path, HEAD_LINES, 30)?;
     let relocated_cwd = last_relocated_cwd(path);
-    Ok(parse_session_lines(path, head, tail, relocated_cwd))
-}
 
-fn parse_session_lines(
-    path: &Path,
-    head: Vec<String>,
-    tail: Vec<String>,
-    relocated_cwd: Option<String>,
-) -> Option<SessionMeta> {
     let mut session_id: Option<String> = None;
     let mut project_dir: Option<String> = None;
     let mut created_at: Option<i64> = None;
     let mut first_user_message: Option<String> = None;
+    let mut head_custom_title = None;
+    let mut ai_title = None;
 
-    // Extract metadata and first user message from head lines
-    for line in &head {
-        let value: Value = match serde_json::from_str(line) {
+    let may_extend_head = head.len() == HEAD_LINES;
+    let mut head = head.into_iter();
+    let mut extra_head = None;
+    loop {
+        let line = match head.next() {
+            Some(line) => line.into_bytes(),
+            None if may_extend_head
+                && (project_dir.is_none()
+                    || (extra_head.is_some() && first_user_message.is_none())) =>
+            {
+                // Forks can start with many file-history snapshots before the first cwd.
+                // shortcut: bound the prefix scan for large transcripts, revisit if forks outgrow it.
+                let lines = match &mut extra_head {
+                    Some(lines) => lines,
+                    None => {
+                        let reader = BufReader::new(File::open(path)?.take(EXTENDED_HEAD_BYTES));
+                        let mut lines = reader.split(b'\n');
+                        for line in lines.by_ref().take(HEAD_LINES) {
+                            line?;
+                        }
+                        extra_head.insert(lines.take(EXTENDED_HEAD_LINES - HEAD_LINES))
+                    }
+                };
+                let Some(line) = lines.next() else { break };
+                let line = line?;
+                if line.starts_with(b"{\"type\":\"file-history-snapshot\",") {
+                    continue;
+                }
+                line
+            }
+            None => break,
+        };
+        let value: Value = match serde_json::from_slice(&line) {
             Ok(parsed) => parsed,
             Err(_) => continue,
         };
+        let record_type = value.get("type").and_then(Value::as_str);
+        let read_title = |field| {
+            value
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned)
+        };
+        match record_type {
+            Some("custom-title") => {
+                head_custom_title = read_title("customTitle").or(head_custom_title)
+            }
+            Some("ai-title") => ai_title = read_title("aiTitle").or(ai_title),
+            _ => {}
+        }
         if session_id.is_none() {
             session_id = value
                 .get("sessionId")
@@ -165,6 +208,7 @@ fn parse_session_lines(
             project_dir = value
                 .get("cwd")
                 .and_then(Value::as_str)
+                .filter(|cwd| !cwd.trim().is_empty())
                 .map(|s| s.to_string());
         }
         if created_at.is_none() {
@@ -173,7 +217,7 @@ fn parse_session_lines(
         // Extract first real user message as title candidate
         // Skip system-injected caveats and slash commands (e.g. /clear, /compact)
         if first_user_message.is_none() {
-            let is_user = value.get("type").and_then(Value::as_str) == Some("user")
+            let is_user = record_type == Some("user")
                 || value
                     .get("message")
                     .and_then(|m| m.get("role"))
@@ -191,13 +235,6 @@ fn parse_session_lines(
                     }
                 }
             }
-        }
-        if session_id.is_some()
-            && project_dir.is_some()
-            && created_at.is_some()
-            && first_user_message.is_some()
-        {
-            break;
         }
     }
 
@@ -255,13 +292,16 @@ fn parse_session_lines(
         project_dir = relocated_cwd;
     }
 
-    let session_id = session_id.or_else(|| infer_session_id_from_filename(path));
-    let session_id = session_id?;
+    let Some(session_id) = session_id.or_else(|| infer_session_id_from_filename(path)) else {
+        return Ok(None);
+    };
 
-    // Title priority: custom-title > first user message > directory basename
+    // Title priority: custom-title > first user message > AI title > directory basename
     let title = custom_title
+        .or(head_custom_title)
+        .or(first_user_message)
+        .or(ai_title)
         .map(|t| truncate_summary(&t, TITLE_MAX_CHARS))
-        .or_else(|| first_user_message.map(|t| truncate_summary(&t, TITLE_MAX_CHARS)))
         .or_else(|| {
             project_dir
                 .as_deref()
@@ -271,7 +311,7 @@ fn parse_session_lines(
 
     let summary = summary.map(|text| truncate_summary(&text, 160));
 
-    Some(SessionMeta {
+    Ok(Some(SessionMeta {
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title,
@@ -281,7 +321,7 @@ fn parse_session_lines(
         last_active_at,
         source_path: Some(path.to_string_lossy().to_string()),
         resume_command: Some(format!("claude --resume {session_id}")),
-    })
+    }))
 }
 
 fn is_agent_session(path: &Path) -> bool {
@@ -1888,40 +1928,106 @@ mod tests {
     }
 
     #[test]
-    fn parse_session_uses_first_user_message_as_title() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("session-abc.jsonl");
-        std::fs::write(
-            &path,
-            concat!(
+    fn parse_session_title_and_metadata() {
+        for (case, file_name, lines, title) in [
+            ("parse_session_uses_first_user_message_as_title", "session-abc.jsonl", concat!(
                 "{\"sessionId\":\"session-abc\",\"cwd\":\"/tmp/project\",\"timestamp\":\"2026-03-06T10:00:00Z\"}\n",
                 "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"How do I deploy?\"},\"sessionId\":\"session-abc\",\"timestamp\":\"2026-03-06T10:01:00Z\"}\n",
                 "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"Here is how...\"},\"timestamp\":\"2026-03-06T10:02:00Z\"}\n",
-            ),
-        )
-        .expect("write");
-
-        let meta = parse_session(&path).unwrap();
-        assert_eq!(meta.title.as_deref(), Some("How do I deploy?"));
-    }
-
-    #[test]
-    fn parse_session_custom_title_overrides_first_message() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("session-def.jsonl");
-        std::fs::write(
-            &path,
-            concat!(
+            ), "How do I deploy?"),
+            ("parse_session_custom_title_overrides_first_message", "session-def.jsonl", concat!(
                 "{\"sessionId\":\"session-def\",\"cwd\":\"/tmp/project\",\"timestamp\":\"2026-03-06T10:00:00Z\"}\n",
                 "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"fix something\"},\"sessionId\":\"session-def\",\"timestamp\":\"2026-03-06T10:01:00Z\"}\n",
                 "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"Done.\"},\"timestamp\":\"2026-03-06T10:02:00Z\"}\n",
                 "{\"type\":\"custom-title\",\"customTitle\":\"fix-login-bug\",\"sessionId\":\"session-def\"}\n",
-            ),
-        )
-        .expect("write");
+            ), "fix-login-bug"),
+            // No user message and no custom-title → falls back to dir basename
+            ("parse_session_falls_back_to_dir_basename", "session-ghi.jsonl", concat!(
+                "{\"sessionId\":\"session-ghi\",\"cwd\":\"/tmp/my-project\",\"timestamp\":\"2026-03-06T10:00:00Z\"}\n",
+                "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"timestamp\":\"2026-03-06T10:01:00Z\"}\n",
+            ), "my-project"),
+            ("parse_session_new_format_with_snapshot", "session-new.jsonl", concat!(
+                "{\"type\":\"file-history-snapshot\",\"messageId\":\"msg-1\",\"snapshot\":{},\"isSnapshotUpdate\":false}\n",
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"请帮我重构这个函数\"},\"sessionId\":\"session-new\",\"timestamp\":\"2026-03-06T10:00:00Z\",\"cwd\":\"/tmp/project\"}\n",
+                "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"OK\"},\"timestamp\":\"2026-03-06T10:01:00Z\",\"cwd\":\"/tmp/project\"}\n",
+            ), "请帮我重构这个函数"),
+            ("parse_session_skips_command_caveat_and_slash_commands", "session-clear.jsonl", concat!(
+                "{\"type\":\"file-history-snapshot\",\"messageId\":\"msg-1\",\"snapshot\":{},\"isSnapshotUpdate\":false}\n",
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<local-command-caveat>Caveat: The messages below were generated by the user while running local commands.</local-command-caveat>\"},\"sessionId\":\"session-clear\",\"timestamp\":\"2026-03-06T10:00:00Z\",\"cwd\":\"/tmp/project\"}\n",
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<command-name>/clear</command-name>\\n<command-message>clear</command-message>\"},\"sessionId\":\"session-clear\",\"timestamp\":\"2026-03-06T10:00:01Z\",\"cwd\":\"/tmp/project\"}\n",
+                "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"Done.\"},\"timestamp\":\"2026-03-06T10:00:02Z\",\"cwd\":\"/tmp/project\"}\n",
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"帮我看看工作区的改动\"},\"sessionId\":\"session-clear\",\"timestamp\":\"2026-03-06T10:01:00Z\",\"cwd\":\"/tmp/project\"}\n",
+            ), "帮我看看工作区的改动"),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let path = temp.path().join(file_name);
+            std::fs::write(
+                &path,
+                lines,
+            )
+            .expect("write");
 
-        let meta = parse_session(&path).unwrap();
-        assert_eq!(meta.title.as_deref(), Some("fix-login-bug"));
+            let meta = parse_session(&path).unwrap();
+            assert_eq!(meta.title.as_deref(), Some(title), "{case}");
+
+        }
+    }
+
+    #[test]
+    fn parse_session_recovers_project_after_fork_metadata() {
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("fork.jsonl");
+        let snapshot = format!(
+            "{{\"type\":\"file-history-snapshot\",\"snapshot\":\"{}\"}}\n",
+            "x".repeat(512)
+        );
+        let preamble = format!(
+            "{}{}",
+            "{\"type\":\"ai-title\",\"aiTitle\":\"Generated title\"}\n",
+            snapshot.repeat(104)
+        );
+        let transcript = format!(
+            "{preamble}{}{}{}{}",
+            concat!(
+                "{\"type\":\"assistant\",\"sessionId\":\"fork\",\"cwd\":\"D:\\\\Work\\\\project\",\"timestamp\":\"2026-03-06T10:00:00Z\"}\n",
+                "{\"type\":\"user\",\"cwd\":\"D:\\\\Work\\\\project\\\\subdir\",\"message\":{\"role\":\"user\",\"content\":\"Continue the work\"}}\n",
+            ),
+            snapshot.repeat(40),
+            "{\"type\":\"assistant\",\"cwd\":\"D:\\\\Work\\\\project\\\\subdir\"}\n",
+            snapshot.repeat(40),
+        );
+        std::fs::write(&path, &transcript).expect("write");
+
+        let meta = scan_session_file(&path).unwrap().unwrap();
+        assert_eq!(meta.project_dir.as_deref(), Some(r"D:\Work\project"));
+        assert_eq!(meta.title.as_deref(), Some("Continue the work"));
+        assert_eq!(meta.created_at, Some(1_772_791_200_000));
+
+        let relocated = r#"{"type":"relocated","relocatedCwd":"D:\\Work\\worktree"}"#;
+        std::fs::write(&path, format!("{transcript}{relocated}\n")).expect("write");
+
+        let meta = scan_session_file(&path).unwrap().unwrap();
+        assert_eq!(meta.project_dir.as_deref(), Some(r"D:\Work\worktree"));
+    }
+
+    #[test]
+    fn parse_session_prefers_custom_title_over_ai_title() {
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("fork.jsonl");
+        let ai_title = "{\"type\":\"ai-title\",\"aiTitle\":\"Generated title\"}\n";
+        let head_title = "{\"type\":\"custom-title\",\"customTitle\":\"Inherited title\"}\n";
+        let tail_title = "{\"type\":\"custom-title\",\"customTitle\":\"Renamed title\"}\n";
+        let padding = "{\"type\":\"file-history-snapshot\"}\n".repeat(40);
+        for (head, tail, expected) in [
+            ("", "", "Generated title"),
+            (head_title, "", "Inherited title"),
+            (head_title, tail_title, "Renamed title"),
+        ] {
+            std::fs::write(&path, format!("{head}{ai_title}{padding}{tail}")).expect("write");
+
+            let meta = scan_session_file(&path).unwrap().unwrap();
+            assert_eq!(meta.title.as_deref(), Some(expected));
+        }
     }
 
     #[test]
@@ -2016,24 +2122,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_session_falls_back_to_dir_basename() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("session-ghi.jsonl");
-        std::fs::write(
-            &path,
-            concat!(
-                "{\"sessionId\":\"session-ghi\",\"cwd\":\"/tmp/my-project\",\"timestamp\":\"2026-03-06T10:00:00Z\"}\n",
-                "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"timestamp\":\"2026-03-06T10:01:00Z\"}\n",
-            ),
-        )
-        .expect("write");
-
-        let meta = parse_session(&path).unwrap();
-        // No user message and no custom-title → falls back to dir basename
-        assert_eq!(meta.title.as_deref(), Some("my-project"));
-    }
-
-    #[test]
     fn parse_session_truncates_long_title() {
         let temp = tempdir().expect("tempdir");
         let path = temp.path().join("session-trunc.jsonl");
@@ -2051,44 +2139,6 @@ mod tests {
         let title = meta.title.unwrap();
         assert!(title.len() <= TITLE_MAX_CHARS + 3); // +3 for "..."
         assert!(title.ends_with("..."));
-    }
-
-    #[test]
-    fn parse_session_new_format_with_snapshot() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("session-new.jsonl");
-        std::fs::write(
-            &path,
-            concat!(
-                "{\"type\":\"file-history-snapshot\",\"messageId\":\"msg-1\",\"snapshot\":{},\"isSnapshotUpdate\":false}\n",
-                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"请帮我重构这个函数\"},\"sessionId\":\"session-new\",\"timestamp\":\"2026-03-06T10:00:00Z\",\"cwd\":\"/tmp/project\"}\n",
-                "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"OK\"},\"timestamp\":\"2026-03-06T10:01:00Z\",\"cwd\":\"/tmp/project\"}\n",
-            ),
-        )
-        .expect("write");
-
-        let meta = parse_session(&path).unwrap();
-        assert_eq!(meta.title.as_deref(), Some("请帮我重构这个函数"));
-    }
-
-    #[test]
-    fn parse_session_skips_command_caveat_and_slash_commands() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("session-clear.jsonl");
-        std::fs::write(
-            &path,
-            concat!(
-                "{\"type\":\"file-history-snapshot\",\"messageId\":\"msg-1\",\"snapshot\":{},\"isSnapshotUpdate\":false}\n",
-                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<local-command-caveat>Caveat: The messages below were generated by the user while running local commands.</local-command-caveat>\"},\"sessionId\":\"session-clear\",\"timestamp\":\"2026-03-06T10:00:00Z\",\"cwd\":\"/tmp/project\"}\n",
-                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<command-name>/clear</command-name>\\n<command-message>clear</command-message>\"},\"sessionId\":\"session-clear\",\"timestamp\":\"2026-03-06T10:00:01Z\",\"cwd\":\"/tmp/project\"}\n",
-                "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"Done.\"},\"timestamp\":\"2026-03-06T10:00:02Z\",\"cwd\":\"/tmp/project\"}\n",
-                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"帮我看看工作区的改动\"},\"sessionId\":\"session-clear\",\"timestamp\":\"2026-03-06T10:01:00Z\",\"cwd\":\"/tmp/project\"}\n",
-            ),
-        )
-        .expect("write");
-
-        let meta = parse_session(&path).unwrap();
-        assert_eq!(meta.title.as_deref(), Some("帮我看看工作区的改动"));
     }
 
     #[test]
@@ -2118,40 +2168,33 @@ mod tests {
     }
 
     #[test]
-    fn workflow_journal_log_is_excluded_from_sessions() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("journal.jsonl");
-        std::fs::write(
-            &path,
-            "{\"type\":\"started\",\"key\":\"k\",\"agentId\":\"a\"}\n",
-        )
-        .expect("write");
+    fn agent_and_journal_files_are_excluded_from_sessions() {
+        for (case, file_name, content, excluded) in [
+            (
+                "workflow_journal_log_is_excluded_from_sessions",
+                "journal.jsonl",
+                "{\"type\":\"started\",\"key\":\"k\",\"agentId\":\"a\"}\n",
+                true,
+            ),
+            (
+                "agent_session_files_are_still_excluded",
+                "agent-abc123.jsonl",
+                "{\"type\":\"user\",\"isSidechain\":true}\n",
+                true,
+            ),
+            (
+                "real_session_file_is_not_excluded",
+                "8f8e7c8e-0000-0000-0000-000000000000.jsonl",
+                "{\"sessionId\":\"8f8e7c8e-0000-0000-0000-000000000000\"}\n",
+                false,
+            ),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let path = temp.path().join(file_name);
+            std::fs::write(&path, content).expect("write");
 
-        assert!(is_agent_session(&path));
-    }
-
-    #[test]
-    fn agent_session_files_are_still_excluded() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("agent-abc123.jsonl");
-        std::fs::write(&path, "{\"type\":\"user\",\"isSidechain\":true}\n").expect("write");
-
-        assert!(is_agent_session(&path));
-    }
-
-    #[test]
-    fn real_session_file_is_not_excluded() {
-        let temp = tempdir().expect("tempdir");
-        let path = temp
-            .path()
-            .join("8f8e7c8e-0000-0000-0000-000000000000.jsonl");
-        std::fs::write(
-            &path,
-            "{\"sessionId\":\"8f8e7c8e-0000-0000-0000-000000000000\"}\n",
-        )
-        .expect("write");
-
-        assert!(!is_agent_session(&path));
+            assert_eq!(is_agent_session(&path), excluded, "{case}");
+        }
     }
 }
 

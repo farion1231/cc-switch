@@ -16,9 +16,13 @@ import type {
   OpenClawDefaultModel,
 } from "@/types";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
-import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets";
+import {
+  savedOpenClawModelIds,
+  type OpenClawSuggestedDefaults,
+} from "@/config/openclawProviderPresets";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
+import { injectBalanceUsageScript } from "@/config/balanceProviders";
 import {
   useAddProviderMutation,
   useUpdateProviderMutation,
@@ -29,6 +33,7 @@ import { usageKeys } from "@/lib/query/usage";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
+import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
@@ -90,7 +95,11 @@ export function useProviderActions(
         editorSave?: ProviderEditorSave;
       },
     ) => {
-      const enhanced = injectCodingPlanUsageScript(activeApp, provider);
+      // 套餐地址注入 token_plan；不是套餐时，88API 等默认启用的余额供应商注入 balance
+      const enhanced = injectBalanceUsageScript(
+        activeApp,
+        injectCodingPlanUsageScript(activeApp, provider),
+      );
       await addProviderMutation.mutateAsync(enhanced);
 
       // OpenClaw: register models to allowlist after adding provider
@@ -161,6 +170,32 @@ export function useProviderActions(
         editorSave,
       });
 
+      // OpenClaw: 编辑时新加的模型也登记到 /model 列表。只写进配置的供应商才登记，
+      // 目录未设置时不新建，已有条目（别名、手加的字段）原样保留
+      if (activeApp === "openclaw") {
+        try {
+          const live = await openclawApi.getLiveProvider(provider.id);
+          const catalog = live && (await openclawApi.getModelCatalog());
+          const added = catalog
+            ? savedOpenClawModelIds(JSON.stringify(live))
+                .map((id) => `${provider.id}/${id}`)
+                .filter((ref) => !(ref in catalog))
+            : [];
+          if (catalog && added.length > 0) {
+            await openclawApi.setModelCatalog({
+              ...catalog,
+              ...Object.fromEntries(added.map((ref) => [ref, {}])),
+            });
+            await queryClient.invalidateQueries({ queryKey: openclawKeys.all });
+          }
+        } catch (error) {
+          console.warn(
+            "[OpenClaw] Failed to register edited models to allowlist:",
+            error,
+          );
+        }
+      }
+
       // 更新托盘菜单（失败不影响主操作）
       try {
         await providersApi.updateTrayMenu();
@@ -171,7 +206,7 @@ export function useProviderActions(
         );
       }
     },
-    [updateProviderMutation],
+    [updateProviderMutation, activeApp, queryClient],
   );
 
   // 切换供应商
@@ -287,11 +322,16 @@ export function useProviderActions(
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
             defaultMessage = "切换成功，重启 Claude Desktop 后生效";
+          } else if (activeApp === "agy") {
+            // CLI 每次启动都读 config.json；桌面版只在启动时读
+            messageKey = "notifications.agyRestartRequired";
+            defaultMessage =
+              "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效";
           } else if (
-            activeApp === "opencode" ||
-            activeApp === "openclaw" ||
-            activeApp === "mcode" ||
-            activeApp === "workbuddy"
+            // 共存式应用走到这里是「添加」；Hermes、Kimi 用同一个动作设默认，仍算「切换」
+            appHas(activeApp, "additive") &&
+            activeApp !== "hermes" &&
+            activeApp !== "kimi"
           ) {
             messageKey = "notifications.addToConfigSuccess";
             defaultMessage = "已添加到配置";
@@ -421,11 +461,36 @@ export function useProviderActions(
     [queryClient, t],
   );
 
-  // Set provider as default model (OpenClaw / OpenCode)
+  // Set provider as default model (OpenClaw / OpenCode / Qoder)
   const setAsDefaultModel = useCallback(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
         await setOpenCodeDefaultModel(provider, modelId);
+        return;
+      }
+      if (activeApp === "qoder") {
+        // 自定义卡把 model.name 指到它的模型（没选就用它自己的默认模型），官方卡改成 auto
+        try {
+          await qoderApi.setDefaultModel(provider.id, modelId);
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          toast.error(
+            extractErrorMessage(error) ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
+        } finally {
+          await queryClient.invalidateQueries({
+            queryKey: ["providers", "qoder"],
+          });
+          await providersApi.updateTrayMenu().catch(() => {});
+        }
         return;
       }
       const config = provider.settingsConfig as OpenClawProviderConfig;
@@ -495,10 +560,5 @@ export function useProviderActions(
     deleteProvider,
     saveUsageScript,
     setAsDefaultModel,
-    isLoading:
-      addProviderMutation.isPending ||
-      updateProviderMutation.isPending ||
-      deleteProviderMutation.isPending ||
-      switchProviderMutation.isPending,
   };
 }
