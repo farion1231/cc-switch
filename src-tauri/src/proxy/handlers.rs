@@ -5976,6 +5976,47 @@ mod copilot_grok_responses_tests {
     }
 
     #[tokio::test]
+    async fn configured_non_grok_namespace_stream_keeps_numeric_arguments() {
+        for copilot in [false, true] {
+            let (state, mut ctx) = context(copilot).await;
+            ctx.provider.settings_config["responsesCompatibility"] =
+                json!({"flattenNamespaces": true});
+            ctx.outbound_model = Some("gpt-test".to_string());
+            assert!(
+                super::super::providers::provider_needs_responses_namespace_flatten(
+                    &ctx.provider,
+                    ctx.outbound_model.as_deref()
+                )
+            );
+            let arguments = "{\"count\":2.0}";
+            let item = json!({"type":"function_call","id":"fc_1","call_id":"call_1","name":"diagnostic__ping","arguments":arguments});
+            let input = format!(
+                "data: {}\n\ndata: [DONE]\n\n",
+                json!({"type":"response.completed","response":{"id":"r1","status":"completed","output":[item]}})
+            );
+            let response = handle_codex_xai_native_responses_rewrite(
+                upstream(&input),
+                &ctx,
+                &state,
+                None,
+                grok_namespace_restore_map(),
+                NativeResponsesRewriteOptions {
+                    restore_namespaces: true,
+                    xai_sanitize: false,
+                    add_output_text_annotations: false,
+                },
+            )
+            .await
+            .unwrap();
+            let (_, events) = body_and_events(response).await;
+            let restored = &events.last().unwrap()["response"]["output"][0];
+            assert_eq!(restored["name"], "ping");
+            assert_eq!(restored["namespace"], "diagnostic");
+            assert_eq!(restored["arguments"], arguments);
+        }
+    }
+
+    #[tokio::test]
     async fn copilot_grok_rewrite_restores_late_tool_arguments() {
         let (state, mut ctx) = context(true).await;
         // The client-facing route can have a different name from the resolved model.
