@@ -23,6 +23,7 @@ import type { OpenClawProviderConfig, Provider } from "@/types";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import type { AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import {
   extractErrorMessage,
   translatePiProviderMutationError,
@@ -50,9 +51,10 @@ import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
-import { isTextEditableTarget } from "@/utils/domUtils";
+import { hasOpenFullScreenPanel, isTextEditableTarget } from "@/utils/domUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
+import { useQoderOfficialCards } from "@/lib/query/qoder";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
 import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
@@ -200,6 +202,14 @@ export function ProviderList({
     );
   const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
     useCodebuddyOfficialCards(hasCodebuddyOfficial);
+  // Qoder 官方账号卡：绑定的号是不是 Qoder 现在登着的号（决定「已添加 / 可添加」）、卡片上的「添加」
+  const hasQoderOfficial =
+    appId === "qoder" &&
+    Object.values(providers).some(
+      (provider) => provider.category === "official",
+    );
+  const { state: qoderAccounts, switchAccount: switchQoderAccount } =
+    useQoderOfficialCards(hasQoderOfficial);
   // 累加式应用要等 live 里有哪些供应商读回来（成功或失败）才知道卡片该进哪个分区；
   // 在那之前按加载中画骨架，不然卡片先全落进「可添加」，读回来再整体搬到「已添加」。
   // 一张卡都没有时不用等，直接出空状态
@@ -214,6 +224,7 @@ export function ProviderList({
     (provider: Provider): boolean => {
       switch (appId) {
         case "kimi":
+        case "qoder":
         case "dsh":
         case "mcode":
         case "codebuddy":
@@ -280,7 +291,9 @@ export function ProviderList({
       if (imported) {
         queryClient.invalidateQueries({ queryKey: ["providers", appId] });
         if (appId === "claude-desktop") {
-          queryClient.invalidateQueries({ queryKey: ["claudeDesktopStatus"] });
+          queryClient.invalidateQueries({
+            queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+          });
         }
         toast.success(t("provider.importCurrentDescription"));
       } else {
@@ -312,7 +325,9 @@ export function ProviderList({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      // 编辑/添加供应商等全屏面板会覆盖列表，但仍与列表共存于 DOM。
+      // 此时不能在隐藏的列表上打开搜索，否则后续输入会写入不可见的搜索框。
+      if (event.defaultPrevented || hasOpenFullScreenPanel()) return;
 
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "f") {
@@ -478,6 +493,8 @@ export function ProviderList({
       workbuddyOfficial,
       codebuddyAccounts,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
+      qoderCurrentId: appId === "qoder" ? currentProviderId : null,
+      qoderAccounts,
       extraAdded: showDshAccountCard ? 1 : 0,
       actions: {
         add: onSwitch,
@@ -493,7 +510,9 @@ export function ProviderList({
         switchAccount: (provider) =>
           appId === "codebuddy"
             ? switchCodebuddyAccount(provider)
-            : void switchWorkBuddyAccount(provider),
+            : appId === "qoder"
+              ? switchQoderAccount(provider)
+              : void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -517,6 +536,8 @@ export function ProviderList({
     currentProviderId,
     codebuddyAccounts,
     switchCodebuddyAccount,
+    qoderAccounts,
+    switchQoderAccount,
     showDshAccountCard,
     onRemoveFromConfig,
     onDelete,
@@ -612,6 +633,7 @@ export function ProviderList({
             appHas(appId, "piFamily") ||
             appId === "mcode" ||
             appId === "kimi" ||
+            appId === "qoder" ||
             appId === "dsh" ||
             appId === "workbuddy" ||
             appId === "codebuddy"
@@ -637,7 +659,7 @@ export function ProviderList({
 
   const renderCard = (provider: Provider, presentation: CardPresentation) => (
     <SortableProviderCard
-      key={provider.id}
+      key={`${appId}:${provider.id}`}
       provider={provider}
       appId={appId}
       presentation={presentation}

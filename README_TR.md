@@ -45,19 +45,19 @@ Bir **Kimi Code planı** deneyin ([中文站](https://www.kimi.com/code?aff=cc-s
 
 <table>
 <tr>
-<td width="180"><a href="https://www.aicodemirror.ai/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
+<td width="180"><a href="https://www.aicodemirror.net/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için AICodeMirror'a teşekkürler! AICodeMirror, Claude Code / Codex / Gemini CLI için kurumsal düzeyde eşzamanlılık, hızlı fatura kesimi ve 7/24 özel teknik destekle resmi, yüksek kararlılıkta aktarma hizmeti sunar.
-Claude Code / Codex / Gemini resmi kanalları orijinal fiyatın %38 / %2 / %9'u kadar, ayrıca yüklemelerde ek indirimlerle! AICodeMirror, CC Switch kullanıcılarına özel avantajlar sunar: <a href="https://www.aicodemirror.ai/register?invitecode=9915W3">bu bağlantıdan</a> kayıt olarak ilk yüklemede %20 indirim kazanın; kurumsal müşteriler %25'e varan indirim alabilir!</td>
+Claude Code / Codex / Gemini resmi kanalları orijinal fiyatın %38 / %2 / %9'u kadar, ayrıca yüklemelerde ek indirimlerle! AICodeMirror, CC Switch kullanıcılarına özel avantajlar sunar: <a href="https://www.aicodemirror.net/register?invitecode=9915W3">bu bağlantıdan</a> kayıt olarak ilk yüklemede %20 indirim kazanın; kurumsal müşteriler %25'e varan indirim alabilir!</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.packyapi.ai/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için PackyCode'a teşekkürler! PackyCode; Claude Code, Codex, Gemini ve daha fazlası için aktarma hizmeti sunan güvenilir ve verimli bir API aktarma hizmeti sağlayıcısıdır. PackyCode yazılımımızın kullanıcılarına özel indirimler sunar: <a href="https://www.packyapi.ai/register?aff=cc-switch">bu bağlantıyı</a> kullanarak kayıt olun ve ilk yüklemede "cc-switch" promosyon kodunu girerek %10 indirim kazanın.</td>
+<td width="180"><a href="https://www.packyapi.net/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için PackyCode'a teşekkürler! PackyCode; Claude Code, Codex, Gemini ve daha fazlası için aktarma hizmeti sunan güvenilir ve verimli bir API aktarma hizmeti sağlayıcısıdır. PackyCode yazılımımızın kullanıcılarına özel indirimler sunar: <a href="https://www.packyapi.net/register?aff=cc-switch">bu bağlantıyı</a> kullanarak kayıt olun ve ilk yüklemede "cc-switch" promosyon kodunu girerek %10 indirim kazanın.</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://apinebula.ai/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için APINEBULA'ya teşekkürler! Galaxy Video Bureau bünyesindeki kurumsal düzeyde bir yapay zeka toplama platformu olan APINEBULA, geniş platform kaynaklarından yararlanarak geliştiricilere, ekiplere ve işletmelere büyük dil modeli API'lerine kararlı ve uygun maliyetli erişim sağlar. Platform; Claude, GPT ve Gemini gibi önde gelen, tam güçlü modelleri bir araya getirir ve tek bir API ile dünyanın en iyi yapay zeka modellerine bağlanmanızı sağlar; fiyatlar orijinal maliyetin %10'undan başlar. Yapay zeka programlama, Agent geliştirme ve iş sistemi entegrasyonu için tasarlanan APINEBULA; kurumsal düzeyde yüksek eşzamanlılığı, resmi sözleşmeleri, kurumsal banka havalesini ve fatura hizmetlerini destekler. APINEBULA yazılımımızın kullanıcılarına özel indirimler sunar: <a href="https://apinebula.ai/VjM74M">bu bağlantıyı</a> kullanarak kayıt olun ve ilk yüklemede <strong>"ccswitch"</strong> promosyon kodunu girerek <strong>%10 indirim</strong> kazanın.</td>
+<td width="180"><a href="https://apinebula.cc/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için APINEBULA'ya teşekkürler! Galaxy Video Bureau bünyesindeki kurumsal düzeyde bir yapay zeka toplama platformu olan APINEBULA, geniş platform kaynaklarından yararlanarak geliştiricilere, ekiplere ve işletmelere büyük dil modeli API'lerine kararlı ve uygun maliyetli erişim sağlar. Platform; Claude, GPT ve Gemini gibi önde gelen, tam güçlü modelleri bir araya getirir ve tek bir API ile dünyanın en iyi yapay zeka modellerine bağlanmanızı sağlar; fiyatlar orijinal maliyetin %10'undan başlar. Yapay zeka programlama, Agent geliştirme ve iş sistemi entegrasyonu için tasarlanan APINEBULA; kurumsal düzeyde yüksek eşzamanlılığı, resmi sözleşmeleri, kurumsal banka havalesini ve fatura hizmetlerini destekler. APINEBULA yazılımımızın kullanıcılarına özel indirimler sunar: <a href="https://apinebula.cc/VjM74M">bu bağlantıyı</a> kullanarak kayıt olun ve ilk yüklemede <strong>"ccswitch"</strong> promosyon kodunu girerek <strong>%10 indirim</strong> kazanın.</td>
 </tr>
 
 <tr>
@@ -110,8 +110,8 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
-<td width="180"><a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için SudoCode'a teşekkürler! SudoCode, Claude Code ve Codex'e ortak tek bir API uç noktası sunar; tek bir anahtar iki araçta da çalışır. Konsol, her isteğin token kullanımını ve maliyetini modele göre ayrıntılı gösterir; böylece harcamalarınızı her zaman takip edebilirsiniz. SudoCode, CC Switch kullanıcılarına özel bir avantaj sunuyor: <a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch">Bu bağlantıdan</a> kaydolun ve 1030742788 numaralı QQ grubuna katılarak 10 CNY değerinde bir günlük kart alın!</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için SudoCode'a teşekkürler! SudoCode, Claude Code ve Codex'e ortak tek bir API uç noktası sunar; tek bir anahtar iki araçta da çalışır. Konsol, her isteğin token kullanımını ve maliyetini modele göre ayrıntılı gösterir; böylece harcamalarınızı her zaman takip edebilirsiniz. SudoCode, CC Switch kullanıcılarına özel bir avantaj sunuyor: <a href="https://links.sudocode.chat/cc-switch-web">Bu bağlantıdan</a> kaydolun ve 1030742788 numaralı QQ grubuna katılarak 10 CNY değerinde bir günlük kart alın!</td>
 </tr>
 
 <tr>
@@ -137,8 +137,8 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 </tr>
 
 <tr>
-<td width="180"><a href="https://runapi.host/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için RunAPI'ye teşekkürler! RunAPI, yüksek performanslı ve güvenilir bir yapay zeka model API ağ geçididir — tek bir API anahtarıyla OpenAI, Claude, Gemini, DeepSeek ve Grok dahil 150'den fazla ana akım modele erişirsiniz; fiyatlar resmi oranın %10'u kadar düşük, kararlılık ise mükemmeldir. Claude Code, OpenClaw ve diğer araçlarla sorunsuz çalışır. CC Switch kullanıcılarına özel avantaj: <a href="https://runapi.host/register?aff=iOKB">bu bağlantıdan</a> kayıt olun ve ilk yüklemenizde %10 indirimden yararlanın!</td>
+<td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için RunAPI'ye teşekkürler! RunAPI, yüksek performanslı ve güvenilir bir yapay zeka model API ağ geçididir — tek bir API anahtarıyla OpenAI, Claude, Gemini, DeepSeek ve Grok dahil 150'den fazla ana akım modele erişirsiniz; fiyatlar resmi oranın %10'u kadar düşük, kararlılık ise mükemmeldir. Claude Code, OpenClaw ve diğer araçlarla sorunsuz çalışır. CC Switch kullanıcılarına özel avantaj: <a href="https://runapi.site/register?aff=iOKB">bu bağlantıdan</a> kayıt olun ve ilk yüklemenizde %10 indirimden yararlanın!</td>
 </tr>
 
 <tr>
@@ -152,8 +152,8 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için 88API Token Toplama Platformu'na teşekkürler! 88API, Hong Kong merkezli bir şirket tarafından işletilen, esas olarak geliştiriciler, içerik üreticileri ve yapay zeka uygulaması kullanıcıları için tasarlanmış tek durak bir çoklu model API platformudur. Birleşik bir arayüz; metin, görsel, ses ve video modellerine erişim sağlar ve yapay zeka ile kodlama, akıllı çeviri, içerik üretimi, seslendirme, görsel üretimi ve video üretimi gibi yaygın iş akışlarını kapsar. CC Switch içinde sağlayıcı olarak ekleyip hemen ona geçebilirsiniz. 88API başlıca uluslararası ödeme yöntemlerini destekler, fatura kesebilir ve kurumsal düzeyde kararlı hizmet sunar. <a href="https://88api.ai/sign-up?aff=HSGY">Bu bağlantıdan</a> kayıt olarak özel bonus kredilerinizi alın!</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için 88API Token Toplama Platformu'na teşekkürler! 88API, Hong Kong merkezli bir şirket tarafından işletilen, esas olarak geliştiriciler, içerik üreticileri ve yapay zeka uygulaması kullanıcıları için tasarlanmış tek durak bir çoklu model API platformudur. Birleşik bir arayüz; metin, görsel, ses ve video modellerine erişim sağlar ve yapay zeka ile kodlama, akıllı çeviri, içerik üretimi, seslendirme, görsel üretimi ve video üretimi gibi yaygın iş akışlarını kapsar. CC Switch içinde sağlayıcı olarak ekleyip hemen ona geçebilirsiniz. 88API başlıca uluslararası ödeme yöntemlerini destekler, fatura kesebilir ve kurumsal düzeyde kararlı hizmet sunar. <a href="https://88api.net/sign-up?aff=HSGY">Bu bağlantıdan</a> kayıt olarak özel bonus kredilerinizi alın!</td>
 </tr>
 
 <tr>
@@ -162,8 +162,8 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 </tr>
 
 <tr>
-<td width="180"><a href="https://9527.codes/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için 9527CODE'a teşekkürler! 9527 CODE, kararlılığa ve hizmet kalitesine odaklanan, kurumsal düzeyde, tam kapasiteli bir yapay zeka aktarma platformudur; Claude Code, Codex ve diğer ana akım yapay zeka modelleri için hızlı, kararlı ve yüksek kaliteli aktarma hizmetleri sunar. Uzun vadeli kararlılığa, rota kalitesine ve sürekli kullanılabilirliğe daha fazla önem vererek işletmelere ve yoğun yapay zeka kullanıcılarına kararlı ve verimli, tek durak bir model erişim çözümü sunar. Bir yıllık kesintisiz işletim, %99,9 hizmet kararlılığı ve 7×24 insan teknik desteğiyle. Bu projeye özel <a href="https://9527.codes/register?channel=ccs">bağlantıdan</a> kayıt olun; yeni kullanıcılar deneme kredisi almak için müşteri hizmetleriyle iletişime geçebilir ve tavsiye geri ödemesi sınırsızdır!</td>
+<td width="180"><a href="https://9527code.fun/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için 9527CODE'a teşekkürler! 9527 CODE, kararlılığa ve hizmet kalitesine odaklanan, kurumsal düzeyde, tam kapasiteli bir yapay zeka aktarma platformudur; Claude Code, Codex ve diğer ana akım yapay zeka modelleri için hızlı, kararlı ve yüksek kaliteli aktarma hizmetleri sunar. Uzun vadeli kararlılığa, rota kalitesine ve sürekli kullanılabilirliğe daha fazla önem vererek işletmelere ve yoğun yapay zeka kullanıcılarına kararlı ve verimli, tek durak bir model erişim çözümü sunar. Bir yıllık kesintisiz işletim, %99,9 hizmet kararlılığı ve 7×24 insan teknik desteğiyle. Bu projeye özel <a href="https://9527code.fun/register?channel=ccs">bağlantıdan</a> kayıt olun; yeni kullanıcılar deneme kredisi almak için müşteri hizmetleriyle iletişime geçebilir ve tavsiye geri ödemesi sınırsızdır!</td>
 </tr>
 
 <tr>
@@ -368,6 +368,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 | Kimi Code | Birlikte | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Oh My Pi | Birlikte | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
 | CodeBuddy | Birlikte | – | – | – | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| Qoder CLI | Birlikte | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **Geçiş**: aynı anda yalnızca bir sağlayıcı etkindir; **Birlikte**: birden fazla sağlayıcı aynı anda aracın kendi yapılandırmasına yazılır ve birini aracın içinden seçersiniz.
 - **Yerel Yönlendirme**: CC Switch istekleri makinenizde iletir ve API biçimlerini dönüştürür; aşağıdaki [Yerel Yönlendirme ve Yük Devretme](#yerel-yönlendirme-ve-yük-devretme) bölümüne bakın. Claude Desktop sağlayıcıları "Doğrudan" veya "Model Eşleme" kullanabilir; "Model Eşleme" ile istekler yerel yönlendirmeden geçer.
@@ -581,6 +582,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 ```
 
 Bir masaüstü simgesinden başlatıyorsanız bunu `.desktop` dosyasındaki `Exec=` satırına ekleyin (ör. `env CC_SWITCH_GDK_BACKEND=wayland /path/to/AppImage`) veya oturum ortamınızda ayarlayın. Değişken geneldir: tıklamaların çalışmadığı döşemeli Wayland birleştiricilerinde (sway/Hyprland) bunun yerine `CC_SWITCH_GDK_BACKEND=x11` deneyin. Ayarlamadan bırakmak varsayılan davranışı korur.
+
+</details>
+
+<details>
+<summary><strong>Linux: WebView'i yazılım işlemeye geçirme</strong></summary>
+
+WebKitGTK 2.54.4 veya daha yeni sürümlerde erişilebilir GPU işleme aygıtı varsa CC Switch WebView hızlandırmasını açar ve kareleri paylaşılan bellekle aktarır. Boş pencere, çizim bozuklukları ya da pencere yeniden boyutlandırılırken çökme görürseniz CC Switch'ten çıkıp `CC_SWITCH_DISABLE_GPU=1` ile yeniden başlatın.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
 
 </details>
 

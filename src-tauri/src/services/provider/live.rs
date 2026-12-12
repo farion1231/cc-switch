@@ -41,6 +41,8 @@ pub(crate) fn provider_exists_in_live_config(
         AppType::Omp => Ok(crate::omp_config::get_providers()?.contains_key(provider_id)),
         AppType::Codebuddy => crate::codebuddy_config::provider_key_exists(provider_id),
         AppType::Copilot => crate::copilot_config::provider_key_exists(provider_id),
+        AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
+            .map(|providers| providers.contains_key(provider_id)),
         AppType::WorkBuddy => crate::workbuddy_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
         AppType::ZCode => crate::zcode_config::get_providers()
@@ -81,6 +83,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Dsh
         | AppType::Agy
         | AppType::Omp
+        | AppType::Qoder
         | AppType::Copilot => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
@@ -361,6 +364,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
+        | AppType::Qoder
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -445,7 +449,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => Ok(settings.clone()),
+        | AppType::ZCode
+        | AppType::Qoder => Ok(settings.clone()),
     }
 }
 
@@ -610,6 +615,12 @@ pub(crate) fn codex_managed_oauth_live_auth(
 /// Write live configuration snapshot for a provider
 pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
     match app_type {
+        // Qoder 的条目和库由 `services::provider::qoder` 在同一个操作里提交
+        AppType::Qoder => {
+            return Err(AppError::InvalidInput(
+                "Qoder providers are written by the Qoder provider service".into(),
+            ));
+        }
         AppType::Claude => {
             return Err(AppError::localized(
                 "claude.live.requires_engine",
@@ -849,6 +860,13 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
 /// Used for OpenCode and other additive mode applications.
 fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<(), AppError> {
     let providers = state.db.get_all_providers(app_type)?;
+    // WorkBuddy 两个版本共用卡片，库里的「已添加」标记不分版本：只刷新当前版本 models.json
+    // 里已有的卡，否则只在另一版添加过的卡会连 Key 一起写进当前版本。
+    let workbuddy_added = if *app_type == AppType::WorkBuddy {
+        Some(crate::workbuddy_config::get_providers()?)
+    } else {
+        None
+    };
     let mut synced_count = 0usize;
     // 一家写失败不拦其余各家（逐家写入是幂等的），但失败要报给调用方，不能当成功。
     let mut failures = Vec::new();
@@ -859,6 +877,12 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
             .as_ref()
             .and_then(|meta| meta.live_config_managed)
             == Some(false)
+        {
+            continue;
+        }
+        if workbuddy_added
+            .as_ref()
+            .is_some_and(|added| !added.contains_key(&provider.id))
         {
             continue;
         }
@@ -1039,6 +1063,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Omp
                 | AppType::Codebuddy
                 | AppType::Copilot
+                | AppType::Qoder
         ) {
             continue;
         }
@@ -1196,6 +1221,9 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         }
         AppType::Mcode => Ok(json!(crate::mcode_config::get_providers()?)),
         AppType::ZCode => Ok(json!(crate::zcode_config::get_providers()?)),
+        AppType::Qoder => Ok(json!(crate::qoder_models::providers(
+            crate::qoder_config::current_edition()
+        )?)),
         AppType::Kimi => Ok(json!(crate::kimi_config::get_providers()?)),
         AppType::Dsh => Ok(json!(crate::dsh_config::get_providers()?)),
         AppType::WorkBuddy => Ok(json!(crate::workbuddy_config::get_providers()?)),
@@ -1353,8 +1381,9 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => {
-            unreachable!("additive mode apps are handled by early return")
+        | AppType::ZCode
+        | AppType::Qoder => {
+            unreachable!("additive mode apps and Qoder are handled by early return")
         }
     };
 

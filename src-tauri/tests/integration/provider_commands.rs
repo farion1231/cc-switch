@@ -255,7 +255,7 @@ fn agy_stack_mode_publishes_members_that_speak_the_default_protocol() {
         .map(|entry| entry["modelId"].as_str().unwrap().to_string())
         .collect();
     // 有推理强度变体的模型只发变体，不另发原模型
-    assert_eq!(published, ["ccs-relay-b--model-b@high"]);
+    assert_eq!(published, ["ccs-relay-b--model-b@effort-high"]);
     for (id, needle) in [("deepseek", "protocol"), ("keyless", "API key")] {
         let error = set(id, true).expect_err(id);
         assert!(error.message.contains(needle), "{id}: {}", error.message);
@@ -308,6 +308,89 @@ fn agy_stack_mode_publishes_members_that_speak_the_default_protocol() {
     let restored = read();
     assert_eq!(restored["plugins"], json!({"keep": true}));
     assert_eq!(restored["gateway"]["url"], "https://key-a.test");
+}
+
+/// 默认那家没列模型、上游回 gzip 时，`/agy/v1beta/models` 仍给出它的模型和成员的模型（#10238）。
+#[test]
+fn agy_stack_lists_members_next_to_a_gzipped_upstream_list() {
+    use cc_switch_lib::mode::controller;
+    use std::io::Write;
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    ensure_test_home();
+    let state = create_test_state().unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let upstream = rt.block_on(async {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder
+            .write_all(br#"{"models":[{"name":"models/model-a"}]}"#)
+            .unwrap();
+        let body = encoder.finish().unwrap();
+        let app = axum::Router::new().route(
+            "/v1beta/models",
+            axum::routing::get(move || async move { ([("content-encoding", "gzip")], body) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    });
+    for row in [
+        agy_row(
+            "relay-a",
+            json!({"env": {"GEMINI_API_KEY": "key-a", "GOOGLE_GEMINI_BASE_URL": upstream}}),
+        ),
+        agy_row(
+            "relay-b",
+            json!({"env": {"GEMINI_API_KEY": "key-b", "GOOGLE_GEMINI_BASE_URL": "https://b.test"},
+                "gateway": {"models": ["model-b"]}}),
+        ),
+    ] {
+        state.db.save_provider(&AppType::Agy, &row).unwrap();
+    }
+    ProviderService::switch(&state, AppType::Agy, "relay-a").unwrap();
+
+    let names = rt.block_on(async {
+        let mut proxy_config = state.db.get_global_proxy_config().await.unwrap();
+        proxy_config.listen_port = 0;
+        state
+            .db
+            .update_global_proxy_config(proxy_config)
+            .await
+            .unwrap();
+        controller::enter(&state, &AppType::Agy, true)
+            .await
+            .expect("enter Antigravity stack mode");
+        controller::set_stack_member(&state, &AppType::Agy, "relay-b", true)
+            .await
+            .expect("add a member");
+        let port = state.proxy_service.get_status().await.unwrap().port;
+        let body = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!(
+                "http://127.0.0.1:{port}/agy/v1beta/models?pageSize=1000"
+            ))
+            .header("accept-encoding", "gzip")
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        controller::exit(&state, &AppType::Agy)
+            .await
+            .expect("leave stack mode");
+        let list: serde_json::Value = serde_json::from_str(&body).expect("plain JSON");
+        list["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(names, ["models/model-a", "models/ccs-relay-b--model-b"]);
 }
 
 #[test]
@@ -800,6 +883,7 @@ command = "say"
                 copilot: false,
                 codebuddy: false,
                 zcode: false,
+                qoder: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

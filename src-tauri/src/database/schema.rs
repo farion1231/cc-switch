@@ -108,7 +108,8 @@ impl Database {
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             enabled_pi BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
-            enabled_zcode BOOLEAN NOT NULL DEFAULT 0
+            enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -145,6 +146,7 @@ impl Database {
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
@@ -771,6 +773,20 @@ impl Database {
                         log::info!("迁移数据库从 v29 到 v30（添加 Antigravity 代理配置）");
                         Self::migrate_v29_to_v30(conn)?;
                         Self::set_user_version(conn, 30)?;
+                    }
+                    30 => {
+                        log::info!("迁移数据库从 v30 到 v31（MCP/Skills 添加 Qoder CLI 支持）");
+                        for table in ["mcp_servers", "skills"] {
+                            if Self::table_exists(conn, table)? {
+                                Self::add_column_if_missing(
+                                    conn,
+                                    table,
+                                    "enabled_qoder",
+                                    "BOOLEAN NOT NULL DEFAULT 0",
+                                )?;
+                            }
+                        }
+                        Self::set_user_version(conn, 31)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -1897,6 +1913,16 @@ impl Database {
                 "0.20",
                 "10",
             ),
+            // Claude Mythos 5.2（2026-11-09 发布，仅限验证机构；与 Fable 5.2 同规格同价）
+            // 来源：https://platform.claude.com/docs/en/about-claude/pricing
+            (
+                "claude-mythos-5-2",
+                "Claude Mythos 5.2",
+                "8",
+                "40",
+                "0.20",
+                "10",
+            ),
             // Claude Fable 5.1 / Mythos 5.1（2026-09-01 发布；同 Fable 5 价，
             // 但缓存读为 0.025x = $0.25，非 Fable 5 的 $1）
             (
@@ -2110,9 +2136,9 @@ impl Database {
             ("gpt-6-luna", "GPT-6 Luna", "0.10", "0.50", "0.01", "0.125"),
             // GPT-5.6 系列（Sol / Terra / Luna，2026-06 发布）
             // 5.6 家族起 cache write 收 1.25× 输入价（此前 GPT 模型写缓存免费，勿回填旧系列）
-            // 2026-09-06 审计：Sol 改促销价 4/20/0.40/5（OpenAI 价页原文"至少持续到 2026-11-21"），
-            // 挂牌价 5/30/0.50/6.25。录促销价、不进豁免表：促销结束 models.dev 更新后审计会自动报出。
-            ("gpt-5.6-sol", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
+            // 2026-09-06 审计：Sol 改促销价 4/20/0.40/5（OpenAI 价页原文"至少持续到 2026-11-21"）。
+            // 2026-12-02 审计：官方模型页已撤促销，恢复挂牌价 5/30/0.50/6.25（repair 把促销价行改回）。
+            ("gpt-5.6-sol", "GPT-5.6 Sol", "5", "30", "0.50", "6.25"),
             // 2026-07-30 OpenAI 降价：luna -80%、terra -20%，sol 不变（Fast mode 2× 价不入表）
             ("gpt-5.6-terra", "GPT-5.6 Terra", "2", "12", "0.20", "2.50"),
             (
@@ -2136,12 +2162,12 @@ impl Database {
             ),
             // 裸名 gpt-5.6 是 sol 的官方别名；effort 后缀对齐 gpt-5.5 系列的记账形态。
             // 查价先精确匹配 id 再剥 effort 后缀，这些行必须与 sol 同步改价，否则旧价会压过基础行。
-            ("gpt-5.6", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
-            ("gpt-5.6-low", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
-            ("gpt-5.6-medium", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
-            ("gpt-5.6-high", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
-            ("gpt-5.6-xhigh", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
-            ("gpt-5.6-minimal", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
+            ("gpt-5.6", "GPT-5.6 Sol", "5", "30", "0.50", "6.25"),
+            ("gpt-5.6-low", "GPT-5.6 Sol", "5", "30", "0.50", "6.25"),
+            ("gpt-5.6-medium", "GPT-5.6 Sol", "5", "30", "0.50", "6.25"),
+            ("gpt-5.6-high", "GPT-5.6 Sol", "5", "30", "0.50", "6.25"),
+            ("gpt-5.6-xhigh", "GPT-5.6 Sol", "5", "30", "0.50", "6.25"),
+            ("gpt-5.6-minimal", "GPT-5.6 Sol", "5", "30", "0.50", "6.25"),
             // GPT-5.5 系列
             ("gpt-5.5", "GPT-5.5", "5", "30", "0.50", "0"),
             ("gpt-5.5-low", "GPT-5.5", "5", "30", "0.50", "0"),
@@ -2352,31 +2378,27 @@ impl Database {
                 "0",
             ),
             // 来源：https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon
-            // 录的是标准档介绍价（2026-10-15 抓取）：输入 2.00 / 输出 10.00 / 上下文缓存读 0.10
-            // （缓存仅支持隐式，不支持显式写入，cache_creation 记 0，与其他 Gemini 条目口径一致）。
-            // ⚠️ 介绍价 2026-11-30 到期，2026-12-01 起恢复挂牌价 4.00/20.00/0.20。
-            // 到期后需走 seed + repair 双写改回；刻意不进 audit-ignore.json，
-            // 由 /jason-update-model 审计的 A 段在到期后报出提醒，口径同 3.6/3.7/3.8 Flash。
-            // 免费层级不可用；批量档（输入 1.00→2.00 / 输出 5.00→10.00）与 Flex 档不入表，
-            // 仓库现有口径仅录标准档。
+            // 原录标准档介绍价 2.00/10.00/0.10（2026-10-15 抓取），2026-11-30 到期。
+            // 2026-12-02 审计：官方价页标准档已恢复挂牌价 4.00/20.00/0.20、无延期，seed + repair 双写改回。
+            // 缓存仅支持隐式，不支持显式写入，cache_creation 记 0，与其他 Gemini 条目口径一致。
+            // 免费层级不可用；批量档与 Flex 档（现为 2.00/10.00/0.10）不入表，仓库现有口径仅录标准档。
             (
                 "gemini-4-argon",
                 "Gemini 4 Argon",
-                "2.00",
-                "10.00",
-                "0.10",
+                "4.00",
+                "20.00",
+                "0.20",
                 "0",
             ),
-            // Gemini 4 Carbon（2026-11-11 核对官方价页 + models.dev）：与 Argon 同口径录标准档介绍价
-            // 2.00/10.00/0.10/0（仅支持隐式缓存）；2026-11-30 到期，2026-12-01 起恢复挂牌价
-            // 4.00/20.00/0.20，刻意不进 audit-ignore.json。
-            // 来源：https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon
+            // Gemini 4 Carbon：与 Argon 同口径，介绍价 2.00/10.00/0.10 已于 2026-11-30 到期，
+            // 2026-12-02 核对官方价页标准档为挂牌价 4.00/20.00/0.20（仅支持隐式缓存）。
+            // 来源：https://aistudio.google.com/docs/pricing
             (
                 "gemini-4-carbon",
                 "Gemini 4 Carbon",
-                "2.00",
-                "10.00",
-                "0.10",
+                "4.00",
+                "20.00",
+                "0.20",
                 "0",
             ),
             // Hydrogen executes Orchestrator steps; standard API-equivalent estimate, not plan quota.
@@ -2485,12 +2507,15 @@ impl Database {
                 "0",
             ),
             // Gemini 2.5 系列
+            // gemini-2.5-pro 已于 2026-12-01 停用，端点自动转给 gemini-3.8-flash 并按 3.8 Flash 计费
+            // （官方弃用页）。故跟随 3.8 Flash 现行介绍价 0.75/3.75/0.075；⚠️ 2027-01-01 3.8 Flash
+            // 恢复 1.50/7.50/0.15 时须与 gemini-3.8-flash 一起走 seed + repair 改价。
             (
                 "gemini-2.5-pro",
                 "Gemini 2.5 Pro",
-                "1.25",
-                "10",
-                "0.125",
+                "0.75",
+                "3.75",
+                "0.075",
                 "0",
             ),
             (
@@ -2883,6 +2908,7 @@ impl Database {
                 "0.015",
                 "0",
             ),
+            ("minimax-m4", "MiniMax M4", "0.80", "3.10", "0.05", "0"),
             // GLM (智谱)
             ("glm-4.7", "GLM-4.7", "0.6", "2.2", "0.11", "0"),
             ("glm-4.6", "GLM-4.6", "0.6", "2.2", "0.11", "0"),
@@ -2890,6 +2916,8 @@ impl Database {
             ("glm-5.1", "GLM-5.1", "1.4", "4.4", "0.26", "0"),
             ("glm-5.2", "GLM-5.2", "1.4", "4.4", "0.26", "0"),
             ("glm-5.3", "GLM-5.3", "1.4", "4.4", "0.26", "0"),
+            // GLM-5.4（2026-11-23 发布，1M 上下文）：2026-12-02 核对 Z.ai 官方价页，与 5.3 同价
+            ("glm-5.4", "GLM-5.4", "1.4", "4.4", "0.26", "0"),
             (
                 "glm-5.3-flash",
                 "GLM-5.3-Flash",
@@ -3773,90 +3801,132 @@ impl Database {
                 "0.15",
                 "0",
             ),
-            // OpenAI GPT-5.6 Sol 促销价 4/20/0.40/5（至少到 2026-11-21）；裸名与 effort 后缀行同步
+            // 2026-12-02 审计：OpenAI 官方模型页已撤 GPT-5.6 Sol 促销价 4/20/0.40/5，恢复挂牌价
+            // 5/30/0.50/6.25。原「挂牌→促销」的修复条目已删除，否则每次启动两条互相改来改去；
+            // 裸名与 effort 后缀行同步
             (
                 "gpt-5.6-sol",
                 "GPT-5.6 Sol",
-                "4",
-                "20",
-                "0.40",
-                "5",
                 "5",
                 "30",
                 "0.50",
                 "6.25",
+                "4",
+                "20",
+                "0.40",
+                "5",
             ),
             (
                 "gpt-5.6",
                 "GPT-5.6 Sol",
-                "4",
-                "20",
-                "0.40",
-                "5",
                 "5",
                 "30",
                 "0.50",
                 "6.25",
+                "4",
+                "20",
+                "0.40",
+                "5",
             ),
             (
                 "gpt-5.6-low",
                 "GPT-5.6 Sol",
-                "4",
-                "20",
-                "0.40",
-                "5",
                 "5",
                 "30",
                 "0.50",
                 "6.25",
+                "4",
+                "20",
+                "0.40",
+                "5",
             ),
             (
                 "gpt-5.6-medium",
                 "GPT-5.6 Sol",
-                "4",
-                "20",
-                "0.40",
-                "5",
                 "5",
                 "30",
                 "0.50",
                 "6.25",
+                "4",
+                "20",
+                "0.40",
+                "5",
             ),
             (
                 "gpt-5.6-high",
                 "GPT-5.6 Sol",
-                "4",
-                "20",
-                "0.40",
-                "5",
                 "5",
                 "30",
                 "0.50",
                 "6.25",
+                "4",
+                "20",
+                "0.40",
+                "5",
             ),
             (
                 "gpt-5.6-xhigh",
                 "GPT-5.6 Sol",
-                "4",
-                "20",
-                "0.40",
-                "5",
                 "5",
                 "30",
                 "0.50",
                 "6.25",
+                "4",
+                "20",
+                "0.40",
+                "5",
             ),
             (
                 "gpt-5.6-minimal",
                 "GPT-5.6 Sol",
-                "4",
-                "20",
-                "0.40",
-                "5",
                 "5",
                 "30",
                 "0.50",
                 "6.25",
+                "4",
+                "20",
+                "0.40",
+                "5",
+            ),
+            // 2026-12-02 审计：Gemini 4 Argon / Carbon 介绍价 2.00/10.00/0.10 已于 2026-11-30 到期，
+            // 官方价页标准档恢复挂牌价 4.00/20.00/0.20
+            (
+                "gemini-4-argon",
+                "Gemini 4 Argon",
+                "4.00",
+                "20.00",
+                "0.20",
+                "0",
+                "2.00",
+                "10.00",
+                "0.10",
+                "0",
+            ),
+            (
+                "gemini-4-carbon",
+                "Gemini 4 Carbon",
+                "4.00",
+                "20.00",
+                "0.20",
+                "0",
+                "2.00",
+                "10.00",
+                "0.10",
+                "0",
+            ),
+            // 2026-12-02 审计：gemini-2.5-pro 于 2026-12-01 停用，请求转给 gemini-3.8-flash 并按其计费，
+            // 跟随 3.8 Flash 现行价；2027-01-01 须随 3.8 Flash 一起再改
+            (
+                "gemini-2.5-pro",
+                "Gemini 2.5 Pro",
+                "0.75",
+                "3.75",
+                "0.075",
+                "0",
+                "1.25",
+                "10",
+                "0.125",
+                "0",
             ),
             // MiniMax 官方按量价：M2 / M2.1 / M2.5 = 0.3/1.2/0.03/0.375
             (
@@ -4588,6 +4658,36 @@ mod tests {
         Database::apply_schema_migrations_on_conn(&fresh)?;
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&fresh, table, "enabled_zcode")?);
+        }
+        Ok(())
+    }
+
+    /// v30 库（还没有 Qoder）升级后两张表都有 `enabled_qoder`，已有行默认 0；全新库同样有这一列。
+    #[test]
+    fn qoder_migration_adds_enabled_qoder_to_v30_and_fresh_databases() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            conn.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN enabled_qoder;"))?;
+        }
+        conn.execute_batch("INSERT INTO mcp_servers (id, name, server_config, enabled_zcode) VALUES ('m', 'm', '{\"command\":\"echo\"}', 1); INSERT INTO skills (id, name, directory, enabled_zcode) VALUES ('s', 's', 's', 1);")?;
+        Database::set_user_version(&conn, 30)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
+            let flags = conn.query_row(
+                &format!("SELECT enabled_zcode, enabled_qoder FROM {table} WHERE id = '{id}'"),
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?;
+            assert_eq!(flags, (1, 0), "{table}");
+        }
+
+        let fresh = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&fresh)?;
+        Database::apply_schema_migrations_on_conn(&fresh)?;
+        for table in ["mcp_servers", "skills"] {
+            assert!(Database::has_column(&fresh, table, "enabled_qoder")?);
         }
         Ok(())
     }

@@ -1881,6 +1881,34 @@ fn chat_response_to_responses_extracts_reasoning_details() {
 }
 
 #[test]
+fn chat_response_to_responses_extracts_copilot_reasoning_text() {
+    // #10242：GitHub Copilot `/chat/completions` 把思考放在 message.reasoning_text。
+    let input = json!({
+        "id": "chatcmpl_copilot",
+        "model": "gemini-4-neon",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "reasoning_text": "Check the config first.",
+                "reasoning_opaque": "opaque-signature",
+                "content": "Done"
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let result =
+        chat_completion_to_response_with_context(input, &CodexToolContext::default()).unwrap();
+
+    assert_eq!(result["output"][0]["type"], "reasoning");
+    assert_eq!(
+        result["output"][0]["summary"][0]["text"],
+        "Check the config first."
+    );
+    assert_eq!(result["output"][1]["content"][0]["text"], "Done");
+}
+
+#[test]
 fn chat_completion_reasoning_item_id_avoids_official_lookup_shape() {
     // #9054：`rs_resp_<32 位十六进制>` 会被官方 store:false 下按 id 回查 404，带序号就不会。
     let input = json!({
@@ -2289,6 +2317,113 @@ fn collapse_system_messages_hoists_mid_system_not_followed_by_user() {
     let roles: Vec<&str> = out.iter().filter_map(|m| m["role"].as_str()).collect();
     assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
     assert_eq!(out[0]["content"], "S1\n\nNotice");
+}
+
+const COMMAND_RUNNING: &str =
+    "<command_sessions>\nCurrent command sessions for this thread.\n12345: running\n</command_sessions>";
+const COMMAND_NONE: &str =
+    "<command_sessions>\nCurrent command sessions for this thread.\nNone.\n</command_sessions>";
+
+#[test]
+fn command_sessions_snapshots_never_rewrite_the_sent_prefix() {
+    // #10394: each entry is what one request adds to the history.
+    let message = |role: &str, text: &str| json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]});
+    let call = |id: &str| json!({"type": "function_call", "call_id": id, "name": "exec_command", "arguments": "{}"});
+    let output = |id: &str| json!({"type": "function_call_output", "call_id": id, "output": "ok"});
+    let steps = [
+        vec![
+            message("developer", "Permissions: read-only"),
+            message("user", "build"),
+        ],
+        vec![
+            call("c1"),
+            output("c1"),
+            message("developer", COMMAND_RUNNING),
+        ],
+        vec![call("c2"), output("c2")],
+        // The user steers mid-turn and the command ends before the next request.
+        vec![
+            call("c3"),
+            output("c3"),
+            message("user", "hurry"),
+            message("developer", COMMAND_NONE),
+        ],
+        vec![
+            call("c4"),
+            output("c4"),
+            message("developer", COMMAND_RUNNING),
+        ],
+        // Interrupted: a user message lands right after the snapshot.
+        vec![message("user", "stop")],
+        // The command ends between turns.
+        vec![
+            json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Stopped."}]}),
+            message("developer", COMMAND_NONE),
+            message("user", "continue"),
+        ],
+    ];
+
+    for model in ["gemini-4-neon", "kimi-k3", "deepseek-v4", "MiniMax-M2.7"] {
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model": model, "instructions": "You are Codex.", "input": input});
+            let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
+            let messages = result["messages"].as_array().unwrap().clone();
+            assert_eq!(&messages[..previous.len()], &previous[..], "{model}");
+            previous = messages;
+        }
+
+        assert_eq!(
+            previous[0]["content"],
+            "You are Codex.\n\nPermissions: read-only"
+        );
+        assert!(previous[1..].iter().all(|m| m["role"] != "system"));
+        assert_eq!(previous[3]["role"], "tool");
+        assert_eq!(previous[3]["content"], format!("ok\n\n{COMMAND_RUNNING}"));
+        let all = json!(previous).to_string();
+        assert_eq!(all.matches("<command_sessions>").count(), 4, "{model}");
+    }
+}
+
+#[test]
+fn command_sessions_snapshot_is_matched_as_a_whole_message() {
+    assert!(is_command_sessions_snapshot(COMMAND_RUNNING));
+    assert!(!is_command_sessions_snapshot(&format!(
+        "{COMMAND_RUNNING}\nPermissions: read-only"
+    )));
+    assert!(!is_command_sessions_snapshot(&format!(
+        "{COMMAND_RUNNING}\nPermissions: read-only\n{COMMAND_NONE}"
+    )));
+    assert!(!is_command_sessions_snapshot(
+        "<command_sessions>\ntruncated"
+    ));
+
+    // Merged with a real instruction, it keeps system priority as before.
+    let mixed = format!("{COMMAND_RUNNING}\nPermissions: read-only");
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+        json!({"role": "system", "content": mixed}),
+    ]);
+    assert_eq!(out[0]["content"], format!("S1\n\n{mixed}"));
+    assert_eq!(out[3]["content"], "ok");
+}
+
+#[test]
+fn command_sessions_snapshot_never_separates_a_tool_call_from_its_result() {
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "system", "content": COMMAND_RUNNING}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+    ]);
+    let roles: Vec<&str> = out.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
 }
 
 #[test]
@@ -5452,4 +5587,40 @@ fn duplicate_exact_tool_identity_is_idempotent_without_panic() {
     );
     assert_eq!(tools[1]["function"]["name"], "shell");
     assert_eq!(tools[1]["function"]["description"], "First shell.");
+}
+#[test]
+fn chat_response_reasoning_only_completed_turn_is_an_error() {
+    let chat = json!({
+        "id": "chatcmpl_reason_only",
+        "object": "chat.completion",
+        "created": 123,
+        "model": "gemini-4-argon",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "reasoning_content": "only thinking",
+                "content": ""
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let err =
+        chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap_err();
+    assert!(matches!(err, ProxyError::TransformError(_)));
+    assert!(err
+        .to_string()
+        .contains("reasoning without any assistant message"));
+}
+
+#[test]
+fn filtered_reasoning_preserves_content_filter_in_json() {
+    let chat = json!({"choices": [{
+        "message": {"role":"assistant", "reasoning_content":"thinking"},
+        "finish_reason":"content_filter"
+    }]});
+    let response =
+        chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap();
+    assert_eq!(response["status"], "incomplete");
+    assert_eq!(response["incomplete_details"]["reason"], "content_filter");
 }

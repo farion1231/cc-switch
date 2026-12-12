@@ -650,7 +650,13 @@ pub(crate) fn detect_system_device_name() -> Option<String> {
         return env_name;
     }
 
-    let output = Command::new("hostname").output().ok()?;
+    let mut command = Command::new("hostname");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }

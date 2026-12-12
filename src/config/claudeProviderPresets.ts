@@ -214,16 +214,17 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://www.packyapi.ai",
+        ANTHROPIC_BASE_URL: "https://www.packyapi.net",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
     // 请求地址候选（用于地址管理/测速）
     endpointCandidates: [
+      "https://www.packyapi.net",
       "https://www.packyapi.ai",
       "https://cf.api.fan",
       "https://slb-v1.api.fan",
@@ -236,15 +237,15 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://apinebula.ai",
+        ANTHROPIC_BASE_URL: "https://apinebula.cc",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://apinebula.ai"],
+    endpointCandidates: ["https://apinebula.cc", "https://apinebula.ai"],
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "apinebula",
@@ -252,15 +253,19 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://api.aicodemirror.ai/api/claudecode",
+        ANTHROPIC_BASE_URL: "https://api.aicodemirror.net",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://api.aicodemirror.ai/api/claudecode"],
+    endpointCandidates: [
+      "https://api.aicodemirror.net",
+      "https://api.claudecode.net.cn",
+      "https://api.aicodemirror.ai",
+    ],
     category: "third_party",
     isPartner: true, // 合作伙伴
     partnerPromotionKey: "aicodemirror", // 促销信息 i18n key
@@ -362,15 +367,19 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://runapi.host",
+        ANTHROPIC_BASE_URL: "https://runapi.site",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://runapi.host", "https://runapi.co"],
+    endpointCandidates: [
+      "https://runapi.site",
+      "https://runapi.host",
+      "https://runapi.co",
+    ],
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "runapi",
@@ -489,8 +498,7 @@ export const providerPresets: ProviderPreset[] = [
     name: "SudoCode.chat",
     family: "sudocode",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.sudocode.chat",
@@ -632,15 +640,15 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://api.88api.ai",
+        ANTHROPIC_BASE_URL: "https://api.88api.net",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://api.88api.ai", "https://88api.ai"],
+    endpointCandidates: ["https://api.88api.net", "https://88api.net"],
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "88api",
@@ -668,15 +676,17 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://9527.codes",
+        ANTHROPIC_BASE_URL: "https://9527code.fun",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
     endpointCandidates: [
+      "https://9527code.fun",
+      "https://9527code.fit",
       "https://9527.codes",
       "https://api.9527.codes",
       "https://cdn.9527.codes",
@@ -1967,7 +1977,7 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#29E154",
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
@@ -1983,7 +1993,7 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
   },
   {
     name: "MiniMax",
@@ -1996,10 +2006,10 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL: "https://api.minimax.cn/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
-        ANTHROPIC_MODEL: "MiniMax-M3.1-Flash[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M3.1-Flash[1m]",
-        // M3 stays selectable as Opus; a role slot also works through the local route
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M3[1m]",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); M3.1-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "MiniMax-M3.1-Flash[1m]",
       },
     },
@@ -2022,10 +2032,10 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
-        ANTHROPIC_MODEL: "MiniMax-M3.1-Flash[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M3.1-Flash[1m]",
-        // M3 stays selectable as Opus; a role slot also works through the local route
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M3[1m]",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); M3.1-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "MiniMax-M3.1-Flash[1m]",
       },
     },

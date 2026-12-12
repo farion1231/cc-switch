@@ -4,12 +4,7 @@ import { copilotVscodeApi } from "@/lib/api/copilotVscode";
 import type { Settings } from "@/types";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
-import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import {
-  SettingsBlock,
-  SettingsCard,
-  SettingsSwitchRow,
-} from "./SettingsLayout";
+import { SettingsSwitchRow } from "./SettingsLayout";
 
 export function CopilotVscodeSettings({
   settings,
@@ -49,28 +44,15 @@ export function CopilotVscodeSettings({
   };
 
   return (
-    <SettingsBlock
-      id="app-config-copilot"
-      className="rounded-panel"
-      title={
-        <span className="flex items-center gap-2">
-          <AppGlyph app="copilot" size={16} badgeClassName="bg-app" />
-          {APP_DISPLAY_NAME.copilot}
-        </span>
-      }
-    >
-      <SettingsCard>
-        <SettingsSwitchRow
-          label={t("settings.copilotVscode.enable")}
-          help={{
-            title: t("settings.copilotVscode.enable"),
-            body: t("settings.copilotVscode.description"),
-          }}
-          checked={options.enabled}
-          disabled={busy}
-          onCheckedChange={(enabled) => void save(enabled)}
-        />
-      </SettingsCard>
-    </SettingsBlock>
+    <SettingsSwitchRow
+      label={t("settings.copilotVscode.enable")}
+      help={{
+        title: t("settings.copilotVscode.enable"),
+        body: t("settings.copilotVscode.description"),
+      }}
+      checked={options.enabled}
+      disabled={busy}
+      onCheckedChange={(enabled) => void save(enabled)}
+    />
   );
 }

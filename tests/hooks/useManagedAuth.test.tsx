@@ -16,9 +16,12 @@ const apiMocks = vi.hoisted(() => ({
   authCancelLogin: vi.fn(),
   authRemoveAccount: vi.fn(),
   authLogout: vi.fn(),
+  authSetDefaultAccount: vi.fn(),
 }));
 const toastMocks = vi.hoisted(() => ({
   success: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -31,6 +34,8 @@ vi.mock("@/lib/api", () => ({
     authLogout: (...args: unknown[]) => apiMocks.authLogout(...args),
     authRemoveAccount: (...args: unknown[]) =>
       apiMocks.authRemoveAccount(...args),
+    authSetDefaultAccount: (...args: unknown[]) =>
+      apiMocks.authSetDefaultAccount(...args),
   },
   settingsApi: {
     openExternal: vi.fn().mockResolvedValue(undefined),
@@ -44,6 +49,8 @@ vi.mock("@/lib/clipboard", () => ({
 vi.mock("sonner", () => ({
   toast: {
     success: toastMocks.success,
+    warning: toastMocks.warning,
+    error: toastMocks.error,
   },
 }));
 
@@ -211,6 +218,7 @@ describe("useManagedAuth", () => {
     apiMocks.authCancelLogin.mockReset().mockResolvedValue(true);
     apiMocks.authRemoveAccount.mockReset().mockResolvedValue(undefined);
     apiMocks.authLogout.mockReset().mockResolvedValue(undefined);
+    apiMocks.authSetDefaultAccount.mockReset().mockResolvedValue(undefined);
   });
 
   describe.each(["codex_oauth", "agy_oauth"] as const)(
@@ -1070,6 +1078,47 @@ describe("useManagedAuth", () => {
     );
   });
 
+  it("invalidates the app provider list when login completes", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(["providers", "claude"], { providers: {} });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "claude_official",
+      device_code: "flow-1",
+      user_code: "",
+      verification_uri: "https://claude.com/cai/oauth/authorize?state=s",
+      expires_in: 600,
+      interval: 1,
+    });
+    apiMocks.authPollForAccount.mockResolvedValue({
+      id: "acct-claude-1",
+      provider: "claude_official",
+      login: "alice@example.com",
+      avatar_url: null,
+      authenticated_at: 1,
+      is_default: false,
+      github_domain: "claude.ai",
+      requires_reauth: false,
+    });
+
+    const { result } = renderHook(() => useManagedAuth("claude_official"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    act(() => result.current.addAccount());
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["providers", "claude"])?.isInvalidated,
+      ).toBe(true),
+    );
+  });
+
   it("invalidates agy_oauth status when cancelling an in-progress login to surface restored account", async () => {
     const queryClient = new QueryClient({
       defaultOptions: {
@@ -1096,6 +1145,7 @@ describe("useManagedAuth", () => {
     await waitFor(() => expect(result.current.isPolling).toBe(true));
 
     const statusCallsBeforeCancel = apiMocks.authGetStatus.mock.calls.length;
+
     await act(async () => {
       await result.current.cancelAuthAndWait();
     });
@@ -1104,6 +1154,160 @@ describe("useManagedAuth", () => {
       expect(apiMocks.authGetStatus.mock.calls.length).toBeGreaterThan(
         statusCallsBeforeCancel,
       ),
+    );
+  });
+
+  it("resets shared default and account quota caches on removeAccount and logout", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    apiMocks.authRemoveAccount.mockResolvedValue(undefined);
+    apiMocks.authLogout.mockResolvedValue(undefined);
+    queryClient.setQueryData(["codex_oauth", "quota", "default"], { ok: 1 });
+    queryClient.setQueryData(["codex_oauth", "quota", "acct-1"], { ok: 1 });
+    queryClient.setQueryData(["copilot", "quota", "default"], { ok: 1 });
+    queryClient.setQueryData(["copilot", "quota", "acct-gh"], { ok: 1 });
+
+    const codex = renderHook(() => useManagedAuth("codex_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() =>
+      expect(codex.result.current.isStatusSuccess).toBe(true),
+    );
+    act(() => codex.result.current.removeAccount("acct-1"));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(["codex_oauth", "quota", "acct-1"]),
+      ).toBeUndefined(),
+    );
+    expect(
+      queryClient.getQueryData(["codex_oauth", "quota", "default"]),
+    ).toBeUndefined();
+
+    const copilot = renderHook(() => useManagedAuth("github_copilot"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() =>
+      expect(copilot.result.current.isStatusSuccess).toBe(true),
+    );
+    act(() => copilot.result.current.logout());
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(["copilot", "quota", "acct-gh"]),
+      ).toBeUndefined(),
+    );
+    expect(
+      queryClient.getQueryData(["copilot", "quota", "default"]),
+    ).toBeUndefined();
+  });
+
+  it("resets default quota and invalidates plan caches on setDefaultAccount across providers", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    apiMocks.authSetDefaultAccount.mockResolvedValue(undefined);
+    queryClient.setQueryData(["claude_official", "default_plan"], {
+      plan: "max",
+    });
+    queryClient.setQueryData(["subscription", "quota", "claude"], { ok: 1 });
+    queryClient.setQueryData(["xai_oauth", "quota", "default"], { ok: 1 });
+    queryClient.setQueryData(["subscription", "quota", "agy"], { ok: 1 });
+    queryClient.setQueryData(["agy_oauth", "last_quota", "acct-1"], { ok: 1 });
+
+    const claude = renderHook(() => useManagedAuth("claude_official"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() =>
+      expect(claude.result.current.isStatusSuccess).toBe(true),
+    );
+    act(() => claude.result.current.setDefaultAccount("acct-1"));
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryState(["claude_official", "default_plan"])
+          ?.isInvalidated,
+      ).toBe(true);
+      expect(
+        queryClient.getQueryData(["subscription", "quota", "claude"]),
+      ).toBeUndefined();
+    });
+
+    const xai = renderHook(() => useManagedAuth("xai_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(xai.result.current.isStatusSuccess).toBe(true));
+    act(() => xai.result.current.setDefaultAccount("acct-1"));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(["xai_oauth", "quota", "default"]),
+      ).toBeUndefined(),
+    );
+
+    const agy = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(agy.result.current.isStatusSuccess).toBe(true));
+    const agyStatusCallsBefore = apiMocks.authGetStatus.mock.calls.filter(
+      ([provider]) => provider === "agy_oauth",
+    ).length;
+    act(() => agy.result.current.setDefaultAccount("acct-1"));
+    await waitFor(() => {
+      expect(
+        apiMocks.authGetStatus.mock.calls.filter(
+          ([provider]) => provider === "agy_oauth",
+        ).length,
+      ).toBeGreaterThan(agyStatusCallsBefore);
+      expect(
+        queryClient.getQueryData(["subscription", "quota", "agy"]),
+      ).toBeUndefined();
+      expect(
+        queryClient.getQueryState(["agy_oauth", "last_quota", "acct-1"])
+          ?.isInvalidated,
+      ).toBe(true);
+    });
+  });
+
+  it("invalidates app providers cache when cancelBackendFlow reports login already committed", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "claude_official",
+      device_code: "flow-late-commit",
+      user_code: "",
+      verification_uri: "https://claude.com/cai/oauth/authorize?state=s",
+      expires_in: 600,
+      interval: 60,
+    });
+    apiMocks.authPollForAccount.mockResolvedValue(null);
+    apiMocks.authCancelLogin.mockResolvedValue(false);
+
+    const { result } = renderHook(() => useManagedAuth("claude_official"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+
+    await act(async () => {
+      await result.current.cancelAuthAndWait();
+    });
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["providers", "claude"],
+        refetchType: "all",
+      }),
     );
   });
 });

@@ -36,6 +36,7 @@ pub async fn get_agy_models(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Antigravity CLI not found; install agy first".to_string())?;
     let mut command = crate::agy_config::background_command(&path);
+    crate::agy_config::isolate_windows_background_exe(&mut command, &path);
     command
         .kill_on_drop(true)
         .env_remove("GEMINI_API_KEY")
@@ -58,7 +59,13 @@ pub async fn get_agy_models(
             }
             Some(dir)
         }
-        None => None,
+        None => {
+            if let Some(dir) = crate::agy_config::override_root_dir() {
+                command.arg(format!("--gemini_dir={}", dir.display()));
+            }
+            crate::agy_config::apply_neutral_current_dir(&mut command);
+            None
+        }
     };
     command.arg("models");
     let output = tokio::time::timeout(std::time::Duration::from_secs(20), command.output())

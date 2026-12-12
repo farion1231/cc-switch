@@ -93,7 +93,7 @@ mod switching {
     use crate::app_config::AppType;
     use crate::database::Database;
     use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
-    use crate::services::provider::agy_direct::save_from_editor;
+    use crate::services::provider::agy_direct::{save_from_editor, switch_account};
     use crate::store::AppState;
     use crate::test_support::TestHome;
     use serial_test::serial;
@@ -113,6 +113,13 @@ mod switching {
         provider
     }
 
+    fn unbound_official_card() -> Provider {
+        let mut provider =
+            Provider::with_id("official".into(), "Antigravity".into(), json!({}), None);
+        provider.category = Some("official".into());
+        provider
+    }
+
     #[test]
     #[serial]
     fn saving_a_new_provider_binding_changes_the_live_login() {
@@ -125,7 +132,7 @@ mod switching {
         tauri::async_runtime::block_on(add(&manager, "bob"));
         state
             .db
-            .save_provider(&AppType::Agy, &official_card("alice"))
+            .save_provider(&AppType::Agy, &unbound_official_card())
             .unwrap();
 
         let mut card = official_card("bob");
@@ -139,9 +146,48 @@ mod switching {
         save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
 
-        card.meta = None;
-        save_from_editor(&state, &manager, card, None).unwrap();
+        assert!(save_from_editor(&state, &manager, official_card("alice"), None).is_err());
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+
+        card.meta = None;
+        assert!(save_from_editor(&state, &manager, card, None).is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[test]
+    #[serial]
+    fn switching_accounts_enables_the_matching_direct_provider() {
+        let _home = TestHome::new();
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(manager.import_current()).unwrap();
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        tauri::async_runtime::block_on(add(&manager, "carol"));
+
+        let alice = official_card("alice");
+        save_from_editor(&state, &manager, alice.clone(), None).unwrap();
+        let mut bob = official_card("bob");
+        bob.id = "official-bob".into();
+        state.db.save_provider(&AppType::Agy, &bob).unwrap();
+
+        assert!(switch_account(&state, &manager, "bob").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        let current_provider = || {
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .unwrap()
+                .id
+        };
+        assert_eq!(current_provider(), bob.id);
+
+        assert!(!switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert_eq!(current_provider(), bob.id);
+
+        assert!(switch_account(&state, &manager, "alice").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_provider(), alice.id);
     }
 
     #[test]
@@ -255,7 +301,7 @@ mod switching {
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         state
             .db
-            .save_provider(&AppType::Agy, &official_card("alice"))
+            .save_provider(&AppType::Agy, &unbound_official_card())
             .unwrap();
         // The dump header carries a per-second timestamp; drop it so two snapshots
         // taken across a second boundary still compare equal.
@@ -1028,6 +1074,7 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
             utilization: 35.0,
             resets_at: Some("2026-10-21T04:16:37Z".into()),
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         }],
         extra_usage: None,
@@ -1051,6 +1098,48 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
         "读取本地快照不应触发钥匙串读取"
     );
     assert_eq!(*login.writes.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn legacy_account_file_ignores_removed_picture_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let store_path = dir.path().join(STORE_FILENAME);
+    let legacy = json!({
+        "version": 1,
+        "accounts": {
+            "alice": {
+                "sub": "alice",
+                "email": "alice@example.com",
+                "picture": "https://lh3.googleusercontent.com/a/legacy",
+                "credential": credential("alice", "a1"),
+                "authenticated_at": 100
+            },
+            "bob": {
+                "sub": "bob",
+                "email": "bob@example.com",
+                "picture": null,
+                "credential": credential("bob", "b1"),
+                "authenticated_at": 200
+            }
+        }
+    });
+    std::fs::write(&store_path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+    let login = Arc::new(MemoryLogin::default());
+    let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+    let accounts = manager.list().await;
+    assert_eq!(accounts.len(), 2);
+    assert_eq!(accounts[0].id, "alice");
+    assert_eq!(accounts[0].email.as_deref(), Some("alice@example.com"));
+    assert_eq!(accounts[1].id, "bob");
+
+    // 再次写盘后旧的 picture 键不再保留
+    manager
+        .record_quota("alice", &SubscriptionQuota::not_found("agy"))
+        .await;
+    let saved: Value = serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+    assert!(saved["accounts"]["alice"].get("picture").is_none());
+    assert!(saved["accounts"]["bob"].get("picture").is_none());
 }
 
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -1378,7 +1467,6 @@ mod running_guard_and_scope {
             sub: Some(identity::email_account_id("bob-sub@example.com")),
             email: Some("bob-sub@example.com".into()),
             name: None,
-            picture: None,
         };
         upsert(&mut store, dup_email_cred, &dup_claims);
         drop(store);
@@ -1616,5 +1704,1285 @@ mod running_guard_and_scope {
             Some("alice")
         );
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+}
+
+mod acp {
+    use crate::services::agy_account::acp_login::{
+        is_windows_native_exe, parse_authorization_url, validate_login_response,
+    };
+
+    const VALID_URL: &str = "https://accounts.google.com/o/oauth2/auth?client_id=cid&response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=state-abc-123";
+
+    #[test]
+    fn windows_native_exe_check_only_matches_exe() {
+        use std::path::Path;
+        assert!(is_windows_native_exe(Path::new("agy.exe")));
+        assert!(is_windows_native_exe(Path::new(
+            r"C:\Users\me\.local\bin\AGY.EXE"
+        )));
+        assert!(!is_windows_native_exe(Path::new("agy.cmd")));
+        assert!(!is_windows_native_exe(Path::new("agy.CMD")));
+        assert!(!is_windows_native_exe(Path::new("agy.bat")));
+        assert!(!is_windows_native_exe(Path::new("agy")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_browser_suppression_clears_path_only_for_native_exe() {
+        use crate::services::agy_account::acp_login::apply_browser_suppression;
+        use std::ffi::OsStr;
+        use std::path::Path;
+
+        let mut exe_cmd = tokio::process::Command::new(r"C:\agy\agy.exe");
+        apply_browser_suppression(
+            &mut exe_cmd,
+            Path::new(r"C:\agy\agy.exe"),
+            Path::new(r"C:\data"),
+        );
+        let exe_envs: Vec<(&OsStr, Option<&OsStr>)> = exe_cmd.as_std().get_envs().collect();
+        assert!(exe_envs.contains(&(
+            OsStr::new("NoDefaultCurrentDirectoryInExePath"),
+            Some(OsStr::new("1"))
+        )));
+        assert!(exe_envs.contains(&(OsStr::new("PATH"), Some(OsStr::new("")))));
+
+        let mut cmd_wrapper = tokio::process::Command::new(r"C:\agy\agy.cmd");
+        apply_browser_suppression(
+            &mut cmd_wrapper,
+            Path::new(r"C:\agy\agy.cmd"),
+            Path::new(r"C:\data"),
+        );
+        let cmd_envs: Vec<(&OsStr, Option<&OsStr>)> = cmd_wrapper.as_std().get_envs().collect();
+        assert!(cmd_envs.contains(&(
+            OsStr::new("NoDefaultCurrentDirectoryInExePath"),
+            Some(OsStr::new("1"))
+        )));
+        assert!(!cmd_envs
+            .iter()
+            .any(|(k, _)| k.to_str().is_some_and(|s| s.eq_ignore_ascii_case("PATH"))));
+    }
+
+    #[test]
+    fn url_parser_validates_google_oauth_params() {
+        let parsed = parse_authorization_url(&format!("  {VALID_URL}\r\n")).expect("valid url");
+        assert_eq!(parsed.authorization_url, VALID_URL);
+        assert_eq!(
+            parsed.redirect_uri,
+            "https://antigravity.google/oauth-callback"
+        );
+        assert_eq!(parsed.state, "state-abc-123");
+
+        // 非 Google 域名 / 错误路径 / 端口 / 凭据 / fragment / 空白
+        assert!(parse_authorization_url("http://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s").is_none());
+        assert!(parse_authorization_url("https://evil.example/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s").is_none());
+        assert!(parse_authorization_url("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s").is_none());
+        assert!(parse_authorization_url("https://accounts.google.com:8443/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s").is_none());
+        assert!(parse_authorization_url("https://user@accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s").is_none());
+        assert!(parse_authorization_url(&format!("{VALID_URL}#frag")).is_none());
+        assert!(parse_authorization_url(&format!("prefix {VALID_URL}")).is_none());
+
+        // response_type / redirect_uri / state 约束
+        assert!(parse_authorization_url("https://accounts.google.com/o/oauth2/auth?response_type=token&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s").is_none());
+        assert!(parse_authorization_url(&format!("{VALID_URL}&response_type=code")).is_none());
+        assert!(parse_authorization_url("https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2F&state=s").is_none());
+        assert!(parse_authorization_url(&format!(
+            "{VALID_URL}&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"
+        ))
+        .is_none());
+        assert!(parse_authorization_url("https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=").is_none());
+        assert!(parse_authorization_url("https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=a%20b").is_none());
+        assert!(parse_authorization_url(&format!("{VALID_URL}&state=dup")).is_none());
+
+        let too_long_state = "a".repeat(513);
+        assert!(parse_authorization_url(&format!(
+            "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state={too_long_state}"
+        ))
+        .is_none());
+    }
+
+    #[test]
+    fn login_response_validator_accepts_code_or_matching_callback_url() {
+        let pending = parse_authorization_url(VALID_URL).unwrap();
+
+        // 干净代码
+        assert_eq!(
+            validate_login_response(&pending, "  4/0AeanS0_abc.def~-  ").as_deref(),
+            Some("4/0AeanS0_abc.def~-")
+        );
+        assert!(validate_login_response(&pending, "").is_none());
+        assert!(validate_login_response(&pending, "has space").is_none());
+        assert!(validate_login_response(&pending, "has\nnewline").is_none());
+        assert!(validate_login_response(&pending, "abc#def").is_none());
+        assert!(validate_login_response(&pending, &"x".repeat(2049)).is_none());
+
+        // 完整回调 URL
+        let callback =
+            "https://antigravity.google/oauth-callback?state=state-abc-123&code=4/0AeanS0&scope=email";
+        assert_eq!(
+            validate_login_response(&pending, &format!("  {callback}  ")).as_deref(),
+            Some(callback)
+        );
+        assert!(validate_login_response(
+            &pending,
+            "https://antigravity.google/oauth-callback?state=wrong&code=4/0AeanS0"
+        )
+        .is_none());
+        assert!(validate_login_response(
+            &pending,
+            "https://antigravity.google/oauth-callback?state=state-abc-123&code="
+        )
+        .is_none());
+        assert!(validate_login_response(
+            &pending,
+            "https://antigravity.google/oauth-callback?state=state-abc-123"
+        )
+        .is_none());
+        assert!(validate_login_response(
+            &pending,
+            "https://antigravity.google/other?state=state-abc-123&code=abc"
+        )
+        .is_none());
+        assert!(validate_login_response(
+            &pending,
+            "https://evil.example/oauth-callback?state=state-abc-123&code=abc"
+        )
+        .is_none());
+        assert!(validate_login_response(
+            &pending,
+            "https://antigravity.google/oauth-callback?state=state-abc-123&state=state-abc-123&code=abc"
+        )
+        .is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_wrap_acp_command_preserves_create_no_window_with_job_object() {
+        use crate::services::agy_account::acp_login::wrap_acp_command;
+
+        let cmd = tokio::process::Command::new(r"C:\agy\agy.exe");
+        let wrapped = wrap_acp_command(cmd);
+        let flags = wrapped
+            .get_wrap::<process_wrap::tokio::CreationFlags>()
+            .expect("CreationFlags wrapper must be present");
+        assert_eq!(flags.0 .0, 0x0800_0000);
+        assert!(wrapped.has_wrap::<process_wrap::tokio::JobObject>());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_supports_acp_login_caches_probe_result_by_file_metadata() {
+        use crate::services::agy_account::acp_login::supports_acp_login;
+
+        let dir = tempfile::tempdir().unwrap();
+        let probe_cmd = dir.path().join("agy-probe.cmd");
+        let count_file = dir.path().join("calls.txt");
+        let body = format!(
+            "@echo off\r\necho call>>\"{}\"\r\necho   --login  Log in\r\nexit /b 0\r\n",
+            count_file.display()
+        );
+        std::fs::write(&probe_cmd, body).unwrap();
+
+        assert!(supports_acp_login(&probe_cmd).await);
+        assert!(supports_acp_login(&probe_cmd).await);
+        let calls = std::fs::read_to_string(&count_file).unwrap();
+        assert_eq!(calls.lines().count(), 1, "second probe should hit cache");
+    }
+
+    #[tokio::test]
+    async fn acp_login_stashes_uncollected_login_without_importing_and_clears_stash_on_finalize() {
+        use super::*;
+
+        let (dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "r-alice"));
+
+        {
+            let mut store = manager.store.lock().await;
+            let (raw, live) = manager.read_live_with_raw(&store, true).await.unwrap();
+            manager
+                .stash_live_before_acp_login(&mut store, raw, live)
+                .unwrap();
+            assert!(
+                !store.accounts.contains_key("alice"),
+                "start_login_acp must not auto-import an uncollected login"
+            );
+        }
+        let stash_path = dir.path().join(STASH_FILENAME);
+        assert!(
+            stash::raw_of(&stash_path, "alice").is_some(),
+            "uncollected login must be stashed before ACP overwrites the keychain"
+        );
+
+        {
+            let mut store = manager.store.lock().await;
+            let live = manager.read_live(&store, true).await.unwrap();
+            let account = manager
+                .finalize_live_login(&mut store, live)
+                .await
+                .unwrap()
+                .expect("finalized account");
+            assert_eq!(account.id, "alice");
+            assert!(store.accounts.contains_key("alice"));
+        }
+        assert!(
+            stash::raw_of(&stash_path, "alice").is_none(),
+            "collecting the account must remove its stash entry"
+        );
+    }
+
+    #[cfg(unix)]
+    mod unix_mock {
+        use super::super::*;
+        use super::VALID_URL;
+        use crate::services::agy_account::acp_login::{
+            supports_acp_login, unix_browser_shim, RunningAcpLogin,
+        };
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::path::Path;
+
+        fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        fn mock_agy_named(
+            dir: &Path,
+            name: &str,
+            acp_login_body: &str,
+            has_login_flag: bool,
+        ) -> PathBuf {
+            let help_line = if has_login_flag {
+                "echo '  --login  Print OAuth URL'"
+            } else {
+                "echo '  --port   Listen port'"
+            };
+            write_script(
+                dir,
+                name,
+                &format!(
+                    r#"
+if [ "$1" = "acp" ] && [ "$2" = "--help" ]; then
+  {help_line}
+  exit 0
+fi
+if [ "$1" = "acp" ] && [ "$2" = "--login" ]; then
+  {acp_login_body}
+fi
+exit 2
+"#
+                ),
+            )
+        }
+
+        fn mock_agy(dir: &Path, acp_login_body: &str, has_login_flag: bool) -> PathBuf {
+            mock_agy_named(dir, "mock-agy", acp_login_body, has_login_flag)
+        }
+
+        async fn wait_poll(
+            manager: &AgyAccountManager,
+            flow_id: &str,
+        ) -> Result<Option<AgyAccount>, AppError> {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match manager.poll_login(flow_id).await {
+                    Ok(None) if tokio::time::Instant::now() < deadline => {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                    other => return other,
+                }
+            }
+        }
+
+        async fn wait_pid(pid_file: &Path) -> i32 {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                // shell 重定向先建空文件再写内容，以 echo 的行尾换行判断进程号已写完
+                let content = std::fs::read_to_string(pid_file);
+                if let Some(pid) = content
+                    .as_ref()
+                    .ok()
+                    .and_then(|text| text.strip_suffix('\n'))
+                    .and_then(|line| line.parse().ok())
+                {
+                    return pid;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "timed out waiting for a pid in {}, last read: {content:?}",
+                    pid_file.display()
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
+
+        async fn assert_process_exited(pid: i32, context: &str) {
+            let mut still_alive = true;
+            for _ in 0..40 {
+                if unsafe { libc::kill(pid, 0) } != 0 {
+                    still_alive = false;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            if still_alive {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+            assert!(!still_alive, "{context}: descendant {pid} still alive");
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn detects_acp_login_capability_from_help() {
+            let dir = tempfile::tempdir().unwrap();
+            let supported = mock_agy_named(dir.path(), "agy-supported", "exit 0", true);
+            let unsupported = mock_agy_named(dir.path(), "agy-unsupported", "exit 0", false);
+            let stderr_help = write_script(
+                dir.path(),
+                "stderr-agy",
+                "echo 'Usage: agy acp --login' >&2\nexit 0",
+            );
+            let failing = write_script(dir.path(), "failing-agy", "echo '--login'\nexit 1");
+
+            assert!(supports_acp_login(&supported).await);
+            assert!(supports_acp_login(&stderr_help).await);
+            assert!(!supports_acp_login(&unsupported).await);
+            assert!(!supports_acp_login(&failing).await);
+            assert!(!supports_acp_login(&dir.path().join("missing-agy")).await);
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn happy_path_submit_paste_writes_stdin_absorbs_account_and_syncs_desktop() {
+            let dir = tempfile::tempdir().unwrap();
+            let desktop_dir = tempfile::tempdir().unwrap();
+            let fallback_dir = tempfile::tempdir().unwrap();
+            let fallback_file = fallback_dir
+                .path()
+                .join(keychain::STANDALONE_TOKEN_FILENAME);
+            std::fs::write(
+                &fallback_file,
+                serde_json::to_vec(&credential("alice", "a1")).unwrap(),
+            )
+            .unwrap();
+            let scope_file = desktop_dir
+                .path()
+                .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+            std::fs::write(&scope_file, "scope-alice").unwrap();
+
+            let paste_out = dir.path().join("pasted.txt");
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+printf '%s\n' '{VALID_URL}'
+IFS= read -r line
+printf '%s' "$line" > '{}'
+exit 0
+"#,
+                    paste_out.display()
+                ),
+                true,
+            );
+            let mem_keychain = Arc::new(MemoryLogin::default());
+            let login = Arc::new(keychain::AgyLogin::with_keychain(
+                fallback_file.clone(),
+                mem_keychain.clone(),
+            ));
+            let manager = AgyAccountManager::with_test_env(
+                dir.path().to_path_buf(),
+                login,
+                Some(desktop_dir.path().to_path_buf()),
+            );
+            // 先收录并删除一个旧号，验证 start_login_acp 不会把刚删掉的号重新拉回来，也不清空钥匙串
+            set_live(&mem_keychain, &credential("alice", "a1"));
+            manager.import_current().await.unwrap();
+            manager.remove("alice").await.unwrap();
+            assert!(manager.list().await.is_empty());
+
+            let start = manager.start_login_acp(&bin).await.unwrap();
+            assert_eq!(start.auth_url.as_deref(), Some(VALID_URL));
+            assert!(start.exit_status_file.is_none());
+            assert!(!start.already_signed_in);
+            assert!(manager.list().await.is_empty());
+            assert!(manager.renew_login_exit_file().await.is_none());
+
+            // 仍在等待退出时 poll 返回 Ok(None)
+            assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+            // 非法输入被拒绝，不关闭流程
+            assert!(manager
+                .submit_paste(&start.flow_id, "invalid paste with space")
+                .await
+                .is_err());
+
+            // 模拟 agy 完成授权写入钥匙串并收到回调地址后 exit 0
+            let callback =
+                "https://antigravity.google/oauth-callback?state=state-abc-123&code=code-ok";
+            let bob_cred = super::super::switching::agy15_credential("bob", "b1");
+            set_live(&mem_keychain, &bob_cred);
+            manager
+                .submit_paste(&start.flow_id, callback)
+                .await
+                .unwrap();
+
+            let account = wait_poll(&manager, &start.flow_id)
+                .await
+                .unwrap()
+                .expect("account added");
+            assert_eq!(account.email.as_deref(), Some("bob@example.com"));
+            assert_eq!(std::fs::read_to_string(&paste_out).unwrap(), callback);
+            assert_eq!(
+                keychain::decode(&std::fs::read_to_string(&fallback_file).unwrap()).unwrap(),
+                bob_cred
+            );
+            assert!(!scope_file.exists());
+            assert!(manager.poll_login(&start.flow_id).await.is_err());
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn exit_zero_without_known_keychain_login_returns_localized_error() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+printf '%s\n' '{VALID_URL}'
+IFS= read -r _line
+exit 0
+"#
+                ),
+                true,
+            );
+            let login = Arc::new(MemoryLogin::default());
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            let start = manager.start_login_acp(&bin).await.unwrap();
+            manager
+                .submit_paste(&start.flow_id, "clean-auth-code")
+                .await
+                .unwrap();
+            let err = wait_poll(&manager, &start.flow_id).await.unwrap_err();
+            assert!(matches!(
+                err,
+                AppError::Localized { key, .. } if key == "agy.account.acp_keyring_missing"
+            ));
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn nonzero_exit_fails_without_leaking_raw_output() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+printf '%s\n' '{VALID_URL}'
+echo 'SECRET_STDOUT_TOKEN'
+echo 'SECRET_STDERR_TOKEN' >&2
+exit 1
+"#
+                ),
+                true,
+            );
+            let login = Arc::new(MemoryLogin::default());
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            let start = manager.start_login_acp(&bin).await.unwrap();
+            let err = wait_poll(&manager, &start.flow_id).await.unwrap_err();
+            let msg = err.to_string();
+            assert!(!msg.contains("SECRET_STDOUT_TOKEN"));
+            assert!(!msg.contains("SECRET_STDERR_TOKEN"));
+            assert!(manager.poll_login(&start.flow_id).await.is_err());
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn early_exit_before_url_fails_fast_without_leaking_output() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = mock_agy(
+                dir.path(),
+                "echo 'SECRET_EARLY_OUT'\necho 'SECRET_EARLY_ERR' >&2\nexit 1",
+                true,
+            );
+            let login = Arc::new(MemoryLogin::default());
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            let err = match manager.start_login_acp(&bin).await {
+                Ok(_) => panic!("expected early exit to fail"),
+                Err(err) => err,
+            };
+            assert!(matches!(
+                err,
+                AppError::Localized { key, .. } if key == "agy.account.acp_no_auth_url"
+            ));
+            let msg = err.to_string();
+            assert!(!msg.contains("SECRET_EARLY_OUT"));
+            assert!(!msg.contains("SECRET_EARLY_ERR"));
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn cancel_switch_to_and_abandon_kill_child_process_tree() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("child.pid");
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+printf '%s\n' '{VALID_URL}'
+sleep 30 &
+echo $! > '{}'
+wait
+"#,
+                    pid_file.display()
+                ),
+                true,
+            );
+
+            // 直接验证 RunningAcpLogin::cancel 杀掉占着管道的后代进程并结束 done
+            let mut running = RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(60))
+                .await
+                .unwrap();
+            let bg_pid = wait_pid(&pid_file).await;
+            running.cancel();
+            let exit = tokio::time::timeout(Duration::from_secs(5), &mut running.done)
+                .await
+                .expect("cancel finishes promptly")
+                .unwrap();
+            assert!(!exit.success);
+            assert_process_exited(bg_pid, "RunningAcpLogin::cancel").await;
+
+            // 验证 manager.cancel_login、manager.switch_to、manager.abandon_pending_logins 均清理 pending 并杀子进程
+            let login = Arc::new(MemoryLogin::default());
+            let manager =
+                AgyAccountManager::with_login_store(dir.path().to_path_buf(), login.clone());
+            add(&manager, "alice").await;
+            set_live(&login, &credential("bob", "b1"));
+
+            let _ = std::fs::remove_file(&pid_file);
+            let start1 = manager.start_login_acp(&bin).await.unwrap();
+            let bg_pid1 = wait_pid(&pid_file).await;
+            assert!(manager.cancel_login(&start1.flow_id).await);
+            assert!(!manager.cancel_login(&start1.flow_id).await);
+            assert!(manager.poll_login(&start1.flow_id).await.is_err());
+            assert_process_exited(bg_pid1, "cancel_login").await;
+
+            let _ = std::fs::remove_file(&pid_file);
+            let start2 = manager.start_login_acp(&bin).await.unwrap();
+            let bg_pid2 = wait_pid(&pid_file).await;
+            manager.switch_to("alice").await.unwrap();
+            assert!(manager.poll_login(&start2.flow_id).await.is_err());
+            assert_process_exited(bg_pid2, "switch_to").await;
+
+            let _ = std::fs::remove_file(&pid_file);
+            let start3 = manager.start_login_acp(&bin).await.unwrap();
+            let bg_pid3 = wait_pid(&pid_file).await;
+            manager.abandon_pending_logins().await;
+            assert!(manager.poll_login(&start3.flow_id).await.is_err());
+            assert_process_exited(bg_pid3, "abandon_pending_logins").await;
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn running_acp_submit_paste_accepts_clean_code() {
+            let dir = tempfile::tempdir().unwrap();
+            let paste_out = dir.path().join("code.txt");
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+printf '%s\n' '{VALID_URL}'
+IFS= read -r line
+printf '%s' "$line" > '{}'
+exit 0
+"#,
+                    paste_out.display()
+                ),
+                true,
+            );
+            let mut running = RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(30))
+                .await
+                .unwrap();
+            running
+                .paste_target()
+                .submit("4/0AeanS0_clean-code")
+                .await
+                .unwrap();
+            let exit = tokio::time::timeout(Duration::from_secs(5), &mut running.done)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(exit.success);
+            assert_eq!(
+                std::fs::read_to_string(&paste_out).unwrap(),
+                "4/0AeanS0_clean-code"
+            );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn closed_or_invalid_stdout_before_url_terminates_the_process() {
+            for output in ["exec 1>&-", "printf '\\377\\n'"] {
+                let dir = tempfile::tempdir().unwrap();
+                let pid_file = dir.path().join("parent.pid");
+                let bin = write_script(
+                    dir.path(),
+                    "agy-closed-output",
+                    &format!(
+                        "echo $$ > '{}'\n{output}\nexec sleep 30",
+                        pid_file.display()
+                    ),
+                );
+                let result = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(60)),
+                )
+                .await
+                .expect("stdout failure must not wait for the still-running parent");
+                assert!(matches!(
+                    result,
+                    Err(AppError::Localized { key, .. }) if key == "agy.account.acp_no_auth_url"
+                ));
+                assert_process_exited(wait_pid(&pid_file).await, "startup output failure").await;
+            }
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn parent_exit_cleans_descendants_and_preserves_exit_status() {
+            for code in [0, 1] {
+                let dir = tempfile::tempdir().unwrap();
+                let pid_file = dir.path().join("child.pid");
+                let bin = mock_agy(
+                    dir.path(),
+                    &format!(
+                        "sleep 30 &\necho $! > '{}'\nprintf '%s\\n' '{VALID_URL}'\nexit {code}",
+                        pid_file.display()
+                    ),
+                    true,
+                );
+                let mut running = RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(60))
+                    .await
+                    .unwrap();
+                let exit = tokio::time::timeout(Duration::from_secs(2), &mut running.done)
+                    .await
+                    .expect("parent exit must complete even when descendants keep pipes open")
+                    .unwrap();
+                assert_eq!(exit.success, code == 0);
+                assert_process_exited(wait_pid(&pid_file).await, "parent exit").await;
+            }
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn help_probe_cleans_descendants_holding_output_pipes() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("child.pid");
+            let bin = write_script(
+                dir.path(),
+                "agy-help-child",
+                &format!(
+                    "sleep 30 &\necho $! > '{}'\necho '  --login  Log in'\nexit 0",
+                    pid_file.display()
+                ),
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), supports_acp_login(&bin))
+                    .await
+                    .expect("an exited help command must not wait for inherited pipes")
+            );
+            assert_process_exited(wait_pid(&pid_file).await, "help probe").await;
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn cancel_and_wait_finishes_cleanup_and_can_be_repeated() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("parent.pid");
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    "echo $$ > '{}'\nprintf '%s\\n' '{VALID_URL}'\nexec sleep 30",
+                    pid_file.display()
+                ),
+                true,
+            );
+            let mut running = RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(60))
+                .await
+                .unwrap();
+            let target = running.paste_target();
+            running.cancel_and_wait().await;
+            assert!(
+                !running
+                    .done
+                    .try_recv()
+                    .expect("cleanup already finished")
+                    .success
+            );
+            assert_process_exited(wait_pid(&pid_file).await, "awaited cancellation").await;
+            assert!(target.submit("code-after-cancel").await.is_err());
+            tokio::time::timeout(Duration::from_secs(2), running.cancel_and_wait())
+                .await
+                .expect("cancellation stays awaitable after the result was consumed");
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn switch_stops_acp_before_it_can_overwrite_the_target_login() {
+            struct FileLogin {
+                live: PathBuf,
+                gate: PathBuf,
+                completed: PathBuf,
+                pid_file: PathBuf,
+            }
+
+            impl AgyLoginStore for FileLogin {
+                fn read(&self) -> Result<Option<String>, AppError> {
+                    std::fs::read_to_string(&self.live)
+                        .map(Some)
+                        .map_err(|e| AppError::io(&self.live, e))
+                }
+
+                fn write(&self, value: &str) -> Result<(), AppError> {
+                    std::fs::write(&self.live, value).map_err(|e| AppError::io(&self.live, e))
+                }
+
+                fn delete(&self) -> Result<(), AppError> {
+                    unreachable!("ACP does not clear the keychain")
+                }
+
+                fn sync_fallback(&self, _: &Value) -> Result<(), AppError> {
+                    // 模拟官方登录在切号核验之后、回退凭据同步期间写入新账号。
+                    // 只有切号前已等 ACP 退出，才能保证目标账号不被覆盖。
+                    std::fs::write(&self.gate, "ready").unwrap();
+                    let pid: i32 = std::fs::read_to_string(&self.pid_file)
+                        .unwrap()
+                        .trim()
+                        .parse()
+                        .unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while !self.completed.exists()
+                        && unsafe { libc::kill(pid, 0) } == 0
+                        && Instant::now() < deadline
+                    {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                }
+            }
+
+            let dir = tempfile::tempdir().unwrap();
+            let login = Arc::new(FileLogin {
+                live: dir.path().join("keychain.json"),
+                gate: dir.path().join("switch-verified"),
+                completed: dir.path().join("oauth-finished"),
+                pid_file: dir.path().join("parent.pid"),
+            });
+            login
+                .write(&keychain::encode(&credential("bob", "old-bob")).unwrap())
+                .unwrap();
+            let manager =
+                AgyAccountManager::with_login_store(dir.path().to_path_buf(), login.clone());
+            add(&manager, "alice").await;
+            let replacement = dir.path().join("new-login.json");
+            std::fs::write(
+                &replacement,
+                keychain::encode(&credential("charlie", "new-charlie")).unwrap(),
+            )
+            .unwrap();
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    "echo $$ > '{}'\nprintf '%s\\n' '{VALID_URL}'\nIFS= read -r code\nwhile [ ! -f '{}' ]; do sleep 0.01; done\ncp '{}' '{}'\nprintf done > '{}'\nexit 0",
+                    login.pid_file.display(), login.gate.display(), replacement.display(), login.live.display(), login.completed.display()
+                ),
+                true,
+            );
+            let flow = manager.start_login_acp(&bin).await.unwrap();
+            manager
+                .submit_paste(&flow.flow_id, "fake-code")
+                .await
+                .unwrap();
+            manager.switch_to("alice").await.unwrap();
+            assert_eq!(manager.current_account_id().await.as_deref(), Some("alice"));
+            assert!(
+                !login.completed.exists(),
+                "the old login must not overwrite the selected account"
+            );
+            assert!(manager.poll_login(&flow.flow_id).await.is_err());
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn switch_during_acp_startup_waits_and_cancels_the_registered_flow() {
+            let (dir, login, manager) = manager();
+            let manager = Arc::new(manager);
+            set_live(&login, &credential("bob", "b1"));
+            add(&manager, "alice").await;
+            let pid_file = dir.path().join("parent.pid");
+            let release = dir.path().join("release-url");
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    "echo $$ > '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf '%s\\n' '{VALID_URL}'\nexec sleep 30",
+                    pid_file.display(), release.display()
+                ),
+                true,
+            );
+            let starter = Arc::clone(&manager);
+            let starting = tokio::spawn(async move { starter.start_login_acp(&bin).await });
+            let pid = wait_pid(&pid_file).await;
+            let mut switching = Box::pin(manager.switch_to("alice"));
+            tokio::select! {
+                result = &mut switching => panic!("switch overtook ACP startup: {result:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            }
+            std::fs::write(release, "ready").unwrap();
+            let flow = starting.await.unwrap().unwrap();
+            switching.await.unwrap();
+            assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+            assert!(!manager.has_pending_login().await);
+            assert!(manager.poll_login(&flow.flow_id).await.is_err());
+            assert_process_exited(pid, "switch during startup").await;
+        }
+
+        const OPENER_BIN: &str = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn suppresses_browser_opener_via_private_shim_while_keeping_other_path_bins() {
+            let dir = tempfile::tempdir().unwrap();
+            let data_dir = dir.path().join("app-data");
+            let fake_bin = dir.path().join("fake-bin");
+            std::fs::create_dir_all(&fake_bin).unwrap();
+
+            let spy_marker = dir.path().join("spy-opened.txt");
+            let opener_rc = dir.path().join("opener-rc.txt");
+            let other_out = dir.path().join("other-out.txt");
+            let env_out = dir.path().join("env-out.txt");
+
+            write_script(
+                &fake_bin,
+                OPENER_BIN,
+                &format!(
+                    "printf 'OPENED:%s' \"$1\" > '{}'\nexit 0",
+                    spy_marker.display()
+                ),
+            );
+            write_script(&fake_bin, "cc-switch-other-tool", "printf 'OTHER_TOOL_OK'");
+
+            let mut path_entries = vec![fake_bin.clone()];
+            if let Some(existing) = std::env::var_os("PATH") {
+                path_entries.extend(std::env::split_paths(&existing));
+            }
+            let _env = crate::test_support::EnvVars::new()
+                .set("PATH", std::env::join_paths(path_entries).unwrap())
+                .set("SSH_CONNECTION", "1.2.3.4 12345 5.6.7.8 22")
+                .set("SSH_CLIENT", "1.2.3.4 12345 22")
+                .set("SSH_TTY", "/dev/pts/0")
+                .set("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+                .set("GEMINI_API_KEY", "should-be-removed")
+                .set("GOOGLE_GEMINI_BASE_URL", "https://should-be-removed.test");
+
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+{OPENER_BIN} '{VALID_URL}'
+printf '%s' "$?" > '{}'
+cc-switch-other-tool > '{}'
+printf '%s|%s|%s|%s|%s|%s' \
+  "${{SSH_CONNECTION:-}}" \
+  "${{SSH_CLIENT:-}}" \
+  "${{SSH_TTY:-}}" \
+  "${{AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-}}" \
+  "${{GEMINI_API_KEY:-}}" \
+  "${{GOOGLE_GEMINI_BASE_URL:-}}" > '{}'
+printf '%s\n' '{VALID_URL}'
+IFS= read -r _line
+exit 0
+"#,
+                    opener_rc.display(),
+                    other_out.display(),
+                    env_out.display(),
+                ),
+                true,
+            );
+
+            let mut running = RunningAcpLogin::start(&bin, &data_dir, Duration::from_secs(30))
+                .await
+                .unwrap();
+            running
+                .paste_target()
+                .submit("4/0AeanS0_clean-code")
+                .await
+                .unwrap();
+            let exit = tokio::time::timeout(Duration::from_secs(5), &mut running.done)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(exit.success);
+
+            assert!(
+                !spy_marker.exists(),
+                "real/spy browser opener in PATH must never be executed"
+            );
+            assert_eq!(std::fs::read_to_string(&opener_rc).unwrap(), "0");
+            assert_eq!(
+                std::fs::read_to_string(&other_out).unwrap(),
+                "OTHER_TOOL_OK"
+            );
+            assert_eq!(std::fs::read_to_string(&env_out).unwrap(), "|||||");
+
+            let shim_dir = data_dir.join("agy-no-browser");
+            let shim_script = shim_dir.join(OPENER_BIN);
+            assert_eq!(
+                std::fs::symlink_metadata(&shim_dir)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::symlink_metadata(&shim_script)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::read_to_string(&shim_script).unwrap(),
+                "#!/bin/sh\nexit 0\n"
+            );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn browser_suppression_falls_back_to_filtering_path_when_shim_creation_fails() {
+            let dir = tempfile::tempdir().unwrap();
+            let blocked_data_dir = dir.path().join("not-a-directory");
+            std::fs::write(&blocked_data_dir, b"file").unwrap();
+
+            let opener_dir = dir.path().join("dir-with-opener");
+            let other_dir = dir.path().join("dir-with-other");
+            std::fs::create_dir_all(&opener_dir).unwrap();
+            std::fs::create_dir_all(&other_dir).unwrap();
+
+            let spy_marker = dir.path().join("spy-opened.txt");
+            let opener_rc = dir.path().join("opener-rc.txt");
+            let other_out = dir.path().join("other-out.txt");
+
+            write_script(
+                &opener_dir,
+                OPENER_BIN,
+                &format!(
+                    "printf 'OPENED:%s' \"$1\" > '{}'\nexit 0",
+                    spy_marker.display()
+                ),
+            );
+            write_script(
+                &other_dir,
+                "cc-switch-other-tool",
+                "printf 'FALLBACK_OTHER_OK'",
+            );
+
+            let mut path_entries = vec![opener_dir.clone(), other_dir.clone()];
+            if let Some(existing) = std::env::var_os("PATH") {
+                path_entries.extend(std::env::split_paths(&existing));
+            }
+            let _env = crate::test_support::EnvVars::new()
+                .set("PATH", std::env::join_paths(path_entries).unwrap());
+
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+{OPENER_BIN} '{VALID_URL}' 2>/dev/null
+printf '%s' "$?" > '{}'
+cc-switch-other-tool > '{}'
+printf '%s\n' '{VALID_URL}'
+IFS= read -r _line
+exit 0
+"#,
+                    opener_rc.display(),
+                    other_out.display(),
+                ),
+                true,
+            );
+
+            let mut running =
+                RunningAcpLogin::start(&bin, &blocked_data_dir, Duration::from_secs(30))
+                    .await
+                    .unwrap();
+            running
+                .paste_target()
+                .submit("4/0AeanS0_clean-code")
+                .await
+                .unwrap();
+            let exit = tokio::time::timeout(Duration::from_secs(5), &mut running.done)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(exit.success);
+
+            assert!(
+                !spy_marker.exists(),
+                "fallback must filter out PATH entries containing the browser opener"
+            );
+            assert_ne!(std::fs::read_to_string(&opener_rc).unwrap(), "0");
+            assert_eq!(
+                std::fs::read_to_string(&other_out).unwrap(),
+                "FALLBACK_OTHER_OK"
+            );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn shim_refuses_symlink_dir_and_replaces_tampered_script_atomically() {
+            let dir = tempfile::tempdir().unwrap();
+            let opener_dir = dir.path().join("spy-bin");
+            std::fs::create_dir_all(&opener_dir).unwrap();
+            let spy_marker = dir.path().join("spy-opened.txt");
+            write_script(
+                &opener_dir,
+                OPENER_BIN,
+                &format!(
+                    "printf 'OPENED:%s' \"$1\" > '{}'\nexit 0",
+                    spy_marker.display()
+                ),
+            );
+
+            let mut path_entries = vec![opener_dir.clone()];
+            if let Some(existing) = std::env::var_os("PATH") {
+                path_entries.extend(std::env::split_paths(&existing));
+            }
+            let _env = crate::test_support::EnvVars::new()
+                .set("PATH", std::env::join_paths(path_entries).unwrap());
+
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    r#"
+{OPENER_BIN} '{VALID_URL}' 2>/dev/null
+printf '%s\n' '{VALID_URL}'
+IFS= read -r _line
+exit 0
+"#
+                ),
+                true,
+            );
+
+            // 1. 符号链接 shim 目录不会被跟随，自动退回过滤 PATH，且目标目录保持原样
+            let symlink_data_dir = dir.path().join("symlink-data");
+            let outside_target = dir.path().join("outside-target");
+            std::fs::create_dir_all(&symlink_data_dir).unwrap();
+            std::fs::create_dir_all(&outside_target).unwrap();
+            std::os::unix::fs::symlink(&outside_target, symlink_data_dir.join("agy-no-browser"))
+                .unwrap();
+
+            let mut running =
+                RunningAcpLogin::start(&bin, &symlink_data_dir, Duration::from_secs(30))
+                    .await
+                    .unwrap();
+            running
+                .paste_target()
+                .submit("4/0AeanS0_clean-code")
+                .await
+                .unwrap();
+            let exit = tokio::time::timeout(Duration::from_secs(5), &mut running.done)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(exit.success);
+            assert!(!spy_marker.exists());
+            assert!(!outside_target.join(OPENER_BIN).exists());
+
+            // 2. 符号链接拦截脚本会被原子替换为 0700 真实文件，不改写原符号链接目标
+            let tampered_data_dir = dir.path().join("tampered-data");
+            let shim_dir = tampered_data_dir.join("agy-no-browser");
+            std::fs::create_dir_all(&shim_dir).unwrap();
+            std::fs::set_permissions(&shim_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let sentinel = dir.path().join("sentinel.txt");
+            std::fs::write(&sentinel, "DO_NOT_TOUCH").unwrap();
+            std::os::unix::fs::symlink(&sentinel, shim_dir.join(OPENER_BIN)).unwrap();
+
+            let mut running2 =
+                RunningAcpLogin::start(&bin, &tampered_data_dir, Duration::from_secs(30))
+                    .await
+                    .unwrap();
+            running2
+                .paste_target()
+                .submit("4/0AeanS0_clean-code")
+                .await
+                .unwrap();
+            let exit2 = tokio::time::timeout(Duration::from_secs(5), &mut running2.done)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(exit2.success);
+            assert!(!spy_marker.exists());
+            assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "DO_NOT_TOUCH");
+
+            let script_meta = std::fs::symlink_metadata(shim_dir.join(OPENER_BIN)).unwrap();
+            assert!(script_meta.file_type().is_file());
+            assert_eq!(script_meta.permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                std::fs::symlink_metadata(&shim_dir)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::read_to_string(shim_dir.join(OPENER_BIN)).unwrap(),
+                "#!/bin/sh\nexit 0\n"
+            );
+        }
+
+        #[test]
+        #[serial_test::serial]
+        fn suppressed_path_falls_back_on_noexec_colon_dir_and_directory_collision() {
+            let dir = tempfile::tempdir().unwrap();
+            let opener_dir = dir.path().join("has-opener");
+            let other_dir = dir.path().join("other-bin");
+            std::fs::create_dir_all(&opener_dir).unwrap();
+            std::fs::create_dir_all(&other_dir).unwrap();
+            write_script(&opener_dir, OPENER_BIN, "exit 0");
+
+            let raw_path = std::env::join_paths([
+                PathBuf::from("."),
+                PathBuf::from("relative/bin"),
+                opener_dir.clone(),
+                other_dir.clone(),
+            ])
+            .unwrap();
+
+            // 1. 模拟 noexec 挂载（access(X_OK) 返回 EACCES）：不可保留原 PATH 中的 opener_dir，
+            //    必须回退到过滤 PATH，去掉 opener_dir 和相对路径，仅保留 other_dir。
+            let noexec_data_dir = dir.path().join("noexec-data");
+            let noexec_path = unix_browser_shim::suppressed_path_with(
+                &noexec_data_dir,
+                Some(raw_path.as_os_str()),
+                |_script| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "simulated noexec mount",
+                    ))
+                },
+            );
+            let noexec_entries: Vec<PathBuf> = std::env::split_paths(&noexec_path).collect();
+            assert_eq!(noexec_entries, vec![other_dir.clone()]);
+
+            // 2. data_dir 路径包含 `:` 导致 join_paths 失败时，同样回退到过滤 PATH。
+            let colon_data_dir = dir.path().join("with:colon");
+            let colon_path = unix_browser_shim::suppressed_path_with(
+                &colon_data_dir,
+                Some(raw_path.as_os_str()),
+                |_| Ok(()),
+            );
+            let colon_entries: Vec<PathBuf> = std::env::split_paths(&colon_path).collect();
+            assert_eq!(colon_entries, vec![other_dir.clone()]);
+
+            // 3. 原 PATH 为 None 时：成功返回 [shim_dir]，失败返回空 PATH（避免 unset 触发默认 /usr/bin）。
+            let ok_data_dir = dir.path().join("none-path-data");
+            let none_ok = unix_browser_shim::suppressed_path_with(&ok_data_dir, None, |_| Ok(()));
+            assert_eq!(
+                std::env::split_paths(&none_ok).collect::<Vec<_>>(),
+                vec![ok_data_dir.join("agy-no-browser")]
+            );
+            let none_fallback = unix_browser_shim::suppressed_path_with(&ok_data_dir, None, |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "simulated noexec",
+                ))
+            });
+            assert!(none_fallback.is_empty());
+
+            // 4. 合法脚本再次调用直接复用同一 inode（不重写，避免并发 ETXTBSY）；
+            //    权限被放宽（0755）或带上特殊权限位（如 01700）时则原子替换回干净 0700。
+            let script_path = ok_data_dir.join("agy-no-browser").join(OPENER_BIN);
+            let first_ino = std::fs::symlink_metadata(&script_path).unwrap().ino();
+            let _ = unix_browser_shim::suppressed_path_with(&ok_data_dir, None, |_| Ok(()));
+            let second_ino = std::fs::symlink_metadata(&script_path).unwrap().ino();
+            assert_eq!(
+                first_ino, second_ino,
+                "valid shim should be reused in place"
+            );
+
+            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let _ = unix_browser_shim::suppressed_path_with(&ok_data_dir, None, |_| Ok(()));
+            let mode_refreshed = std::fs::symlink_metadata(&script_path).unwrap();
+            assert_eq!(mode_refreshed.permissions().mode() & 0o7777, 0o700);
+            assert_ne!(
+                mode_refreshed.ino(),
+                first_ino,
+                "broadened mode must trigger atomic replacement"
+            );
+
+            if std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o1700))
+                .is_ok()
+            {
+                let before_special_ino = std::fs::symlink_metadata(&script_path).unwrap().ino();
+                let _ = unix_browser_shim::suppressed_path_with(&ok_data_dir, None, |_| Ok(()));
+                let refreshed_meta = std::fs::symlink_metadata(&script_path).unwrap();
+                assert_eq!(refreshed_meta.permissions().mode() & 0o7777, 0o700);
+                assert_ne!(
+                    refreshed_meta.ino(),
+                    before_special_ino,
+                    "special mode bits must trigger atomic replacement"
+                );
+            }
+
+            // 5. apply_browser_suppression 实际为 Command 注入包含 shim_dir 的 PATH。
+            let mut cmd = tokio::process::Command::new("/bin/true");
+            crate::services::agy_account::acp_login::apply_browser_suppression(
+                &mut cmd,
+                Path::new("/bin/true"),
+                &ok_data_dir,
+            );
+            let cmd_path = cmd
+                .as_std()
+                .get_envs()
+                .find_map(|(k, v)| (k == std::ffi::OsStr::new("PATH")).then_some(v))
+                .flatten()
+                .expect("PATH should be set on unix command");
+            assert_eq!(
+                std::env::split_paths(cmd_path).next(),
+                Some(ok_data_dir.join("agy-no-browser"))
+            );
+
+            // 6. script_path 被目录占据时 rename 失败（EISDIR）：回退过滤 PATH 且不残留 .tmp 文件。
+            let dir_collision_data = dir.path().join("dir-collision");
+            let collision_shim_dir = dir_collision_data.join("agy-no-browser");
+            std::fs::create_dir_all(collision_shim_dir.join(OPENER_BIN)).unwrap();
+            let collision_path = unix_browser_shim::suppressed_path_with(
+                &dir_collision_data,
+                Some(raw_path.as_os_str()),
+                |_| Ok(()),
+            );
+            assert_eq!(
+                std::env::split_paths(&collision_path).collect::<Vec<_>>(),
+                vec![other_dir]
+            );
+            let leftover_tmps: Vec<_> = std::fs::read_dir(&collision_shim_dir)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+                .collect();
+            assert!(
+                leftover_tmps.is_empty(),
+                "failed rename must clean up temp file"
+            );
+        }
     }
 }

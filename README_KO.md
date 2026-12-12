@@ -45,19 +45,19 @@ Kimi K3.1 Pro는 Moonshot AI가 지금까지 선보인 가장 강력한 3T급 �
 
 <table>
 <tr>
-<td width="180"><a href="https://www.aicodemirror.ai/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
+<td width="180"><a href="https://www.aicodemirror.net/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 AICodeMirror에 감사드립니다! AICodeMirror는 Claude Code / Codex / Gemini CLI를 위한 공식 고안정성 릴레이 서비스를 제공하며, 엔터프라이즈급 동시성, 빠른 세금계산서 발행, 연중무휴 전담 기술 지원을 갖추고 있습니다.
-Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공하며, 충전 시 추가 할인도 있습니다! AICodeMirror는 CC Switch 사용자에게 특별 혜택을 드립니다. <a href="https://www.aicodemirror.ai/register?invitecode=9915W3">이 링크</a>로 가입하면 첫 충전 시 20% 할인을 받을 수 있고, 기업 고객은 최대 25% 할인을 받을 수 있습니다!</td>
+Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공하며, 충전 시 추가 할인도 있습니다! AICodeMirror는 CC Switch 사용자에게 특별 혜택을 드립니다. <a href="https://www.aicodemirror.net/register?invitecode=9915W3">이 링크</a>로 가입하면 첫 충전 시 20% 할인을 받을 수 있고, 기업 고객은 최대 25% 할인을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.packyapi.ai/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 PackyCode에 감사드립니다! PackyCode는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, Claude Code, Codex, Gemini 등의 릴레이 서비스를 제공합니다. PackyCode는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://www.packyapi.ai/register?aff=cc-switch">이 링크</a>로 가입하고 첫 충전 시 "cc-switch" 프로모션 코드를 입력하면 10% 할인을 받을 수 있습니다.</td>
+<td width="180"><a href="https://www.packyapi.net/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 PackyCode에 감사드립니다! PackyCode는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, Claude Code, Codex, Gemini 등의 릴레이 서비스를 제공합니다. PackyCode는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://www.packyapi.net/register?aff=cc-switch">이 링크</a>로 가입하고 첫 충전 시 "cc-switch" 프로모션 코드를 입력하면 10% 할인을 받을 수 있습니다.</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://apinebula.ai/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 APINEBULA에 감사드립니다! APINEBULA는 Galaxy Video Bureau 산하의 엔터프라이즈급 AI 통합 플랫폼으로, 풍부한 플랫폼 자원을 바탕으로 개발자, 팀, 기업에 안정적이고 가성비 높은 대규모 언어 모델 API 접속을 제공합니다. 이 플랫폼은 Claude, GPT, Gemini 등 최상위 풀 스펙 모델을 통합하여 하나의 API로 세계 최고 수준의 AI 모델에 연결할 수 있게 하며, 가격은 정가의 10%부터 시작합니다. AI 프로그래밍, 에이전트 개발, 업무 시스템 연동을 위해 설계되었으며, 엔터프라이즈급 고동시성, 정식 계약, 법인 계좌 이체, 세금계산서 발행 서비스를 지원합니다. APINEBULA는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://apinebula.ai/VjM74M">이 링크</a>로 가입하고 첫 충전 시 <strong>"ccswitch"</strong> 프로모션 코드를 입력하면 <strong>10% 할인</strong>을 받을 수 있습니다.</td>
+<td width="180"><a href="https://apinebula.cc/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 APINEBULA에 감사드립니다! APINEBULA는 Galaxy Video Bureau 산하의 엔터프라이즈급 AI 통합 플랫폼으로, 풍부한 플랫폼 자원을 바탕으로 개발자, 팀, 기업에 안정적이고 가성비 높은 대규모 언어 모델 API 접속을 제공합니다. 이 플랫폼은 Claude, GPT, Gemini 등 최상위 풀 스펙 모델을 통합하여 하나의 API로 세계 최고 수준의 AI 모델에 연결할 수 있게 하며, 가격은 정가의 10%부터 시작합니다. AI 프로그래밍, 에이전트 개발, 업무 시스템 연동을 위해 설계되었으며, 엔터프라이즈급 고동시성, 정식 계약, 법인 계좌 이체, 세금계산서 발행 서비스를 지원합니다. APINEBULA는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://apinebula.cc/VjM74M">이 링크</a>로 가입하고 첫 충전 시 <strong>"ccswitch"</strong> 프로모션 코드를 입력하면 <strong>10% 할인</strong>을 받을 수 있습니다.</td>
 </tr>
 
 <tr>
@@ -110,8 +110,8 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
-<td width="180"><a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 SudoCode에 감사드립니다! SudoCode는 Claude Code와 Codex가 하나의 API 엔드포인트를 함께 쓰도록 해 주어, 키 하나로 두 도구를 모두 사용할 수 있습니다. 콘솔에서는 요청마다 토큰 사용량과 비용을 모델별로 확인할 수 있어 지출이 한눈에 보입니다. CC Switch 사용자 전용 혜택: <a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch">이 링크</a>로 가입한 뒤 QQ 그룹 1030742788에 참여하면 10위안 상당의 1일 이용권을 받을 수 있습니다!</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 SudoCode에 감사드립니다! SudoCode는 Claude Code와 Codex가 하나의 API 엔드포인트를 함께 쓰도록 해 주어, 키 하나로 두 도구를 모두 사용할 수 있습니다. 콘솔에서는 요청마다 토큰 사용량과 비용을 모델별로 확인할 수 있어 지출이 한눈에 보입니다. CC Switch 사용자 전용 혜택: <a href="https://links.sudocode.chat/cc-switch-web">이 링크</a>로 가입한 뒤 QQ 그룹 1030742788에 참여하면 10위안 상당의 1일 이용권을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -137,8 +137,8 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://runapi.host/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 RunAPI에 감사드립니다! RunAPI는 고성능의 신뢰할 수 있는 AI 모델 API 게이트웨이로, API 키 하나로 OpenAI, Claude, Gemini, DeepSeek, Grok 등 150개 이상의 주요 모델에 접속할 수 있으며, 가격은 공식 요금의 10%까지 낮고 안정성도 뛰어납니다. Claude Code, OpenClaw 등의 도구와 매끄럽게 연동됩니다. CC Switch 사용자 전용 혜택: <a href="https://runapi.host/register?aff=iOKB">이 링크</a>로 가입하면 첫 충전 시 10% 할인을 받을 수 있습니다!</td>
+<td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 RunAPI에 감사드립니다! RunAPI는 고성능의 신뢰할 수 있는 AI 모델 API 게이트웨이로, API 키 하나로 OpenAI, Claude, Gemini, DeepSeek, Grok 등 150개 이상의 주요 모델에 접속할 수 있으며, 가격은 공식 요금의 10%까지 낮고 안정성도 뛰어납니다. Claude Code, OpenClaw 등의 도구와 매끄럽게 연동됩니다. CC Switch 사용자 전용 혜택: <a href="https://runapi.site/register?aff=iOKB">이 링크</a>로 가입하면 첫 충전 시 10% 할인을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -152,8 +152,8 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 88API 토큰 통합 플랫폼에 감사드립니다! 88API는 홍콩 법인이 운영하는 원스톱 멀티 모델 API 플랫폼으로, 주로 개발자, 크리에이터, AI 애플리케이션 사용자를 위해 만들어졌습니다. 통합 인터페이스로 텍스트, 이미지, 음성, 동영상 모델에 접근할 수 있으며 AI 코딩, 스마트 번역, 콘텐츠 제작, 음성 해설, 이미지 생성, 동영상 생성 등 일반적인 워크플로를 모두 아우릅니다. CC Switch 안에서 공급자로 추가하고 바로 전환할 수 있습니다. 88API는 주요 국제 결제 수단을 지원하고, 세금계산서를 발행할 수 있으며, 엔터프라이즈급 안정적인 서비스를 제공합니다. <a href="https://88api.ai/sign-up?aff=HSGY">이 링크</a>로 가입하면 전용 보너스 크레딧을 받을 수 있습니다!</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 88API 토큰 통합 플랫폼에 감사드립니다! 88API는 홍콩 법인이 운영하는 원스톱 멀티 모델 API 플랫폼으로, 주로 개발자, 크리에이터, AI 애플리케이션 사용자를 위해 만들어졌습니다. 통합 인터페이스로 텍스트, 이미지, 음성, 동영상 모델에 접근할 수 있으며 AI 코딩, 스마트 번역, 콘텐츠 제작, 음성 해설, 이미지 생성, 동영상 생성 등 일반적인 워크플로를 모두 아우릅니다. CC Switch 안에서 공급자로 추가하고 바로 전환할 수 있습니다. 88API는 주요 국제 결제 수단을 지원하고, 세금계산서를 발행할 수 있으며, 엔터프라이즈급 안정적인 서비스를 제공합니다. <a href="https://88api.net/sign-up?aff=HSGY">이 링크</a>로 가입하면 전용 보너스 크레딧을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -162,8 +162,8 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://9527.codes/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 9527CODE에 감사드립니다! 9527 CODE는 안정성과 서비스 품질에 집중하는 엔터프라이즈급 풀 기능 AI 릴레이 플랫폼으로, Claude Code, Codex 등 주요 AI 모델에 빠르고 안정적이며 품질 높은 릴레이 서비스를 제공합니다. 장기적인 안정성, 경로 품질, 지속적인 가용성을 더욱 중시하며, 기업과 헤비 AI 사용자에게 안정적이고 효율적인 원스톱 모델 접속 솔루션을 제공합니다. 1년간의 무중단 운영, 99.9% 서비스 안정성, 연중무휴 7×24 전문 상담원 기술 지원을 갖추고 있습니다. 이 프로젝트의 <a href="https://9527.codes/register?channel=ccs">전용 링크</a>로 가입하세요. 신규 사용자는 고객센터에 문의해 체험 크레딧을 받을 수 있으며, 추천 캐시백은 무제한입니다!</td>
+<td width="180"><a href="https://9527code.fun/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 9527CODE에 감사드립니다! 9527 CODE는 안정성과 서비스 품질에 집중하는 엔터프라이즈급 풀 기능 AI 릴레이 플랫폼으로, Claude Code, Codex 등 주요 AI 모델에 빠르고 안정적이며 품질 높은 릴레이 서비스를 제공합니다. 장기적인 안정성, 경로 품질, 지속적인 가용성을 더욱 중시하며, 기업과 헤비 AI 사용자에게 안정적이고 효율적인 원스톱 모델 접속 솔루션을 제공합니다. 1년간의 무중단 운영, 99.9% 서비스 안정성, 연중무휴 7×24 전문 상담원 기술 지원을 갖추고 있습니다. 이 프로젝트의 <a href="https://9527code.fun/register?channel=ccs">전용 링크</a>로 가입하세요. 신규 사용자는 고객센터에 문의해 체험 크레딧을 받을 수 있으며, 추천 캐시백은 무제한입니다!</td>
 </tr>
 
 <tr>
@@ -368,6 +368,7 @@ paru -S cc-switch-bin
 | Kimi Code | 공존 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Oh My Pi | 공존 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
 | CodeBuddy | 공존 | – | – | – | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| Qoder CLI | 공존 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **전환**: 한 번에 하나의 공급자만 활성화됩니다. **공존**: 여러 공급자가 동시에 도구 자체의 설정에 기록되며, 도구 안에서 하나를 선택합니다.
 - **로컬 라우팅**: CC Switch가 내 컴퓨터에서 요청을 전달하고 API 형식을 변환합니다. 아래 [로컬 라우팅 및 장애 조치](#로컬-라우팅-및-장애-조치)를 참고하세요. Claude Desktop 공급자는 "직접 연결" 또는 "모델 매핑"을 사용할 수 있으며, "모델 매핑"에서는 요청이 로컬 라우팅을 거칩니다.
@@ -581,6 +582,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 ```
 
 데스크톱 아이콘으로 실행한다면 `.desktop` 파일의 `Exec=` 줄에 추가하거나(예: `env CC_SWITCH_GDK_BACKEND=wayland /path/to/AppImage`) 세션 환경에 설정하세요. 이 변수는 범용입니다. 클릭이 먹히지 않는 타일링 Wayland 컴포지터(sway/Hyprland)에서는 대신 `CC_SWITCH_GDK_BACKEND=x11`을 시도해 보세요. 설정하지 않으면 기본 동작이 유지됩니다.
+
+</details>
+
+<details>
+<summary><strong>Linux: WebView를 소프트웨어 렌더링으로 전환</strong></summary>
+
+WebKitGTK 2.54.4 이상에서 GPU 렌더링 장치를 사용할 수 있으면 CC Switch는 WebView 가속을 켜고 공유 메모리로 화면을 전송합니다. 창이 하얗게 비거나, 화면이 깨지거나, 창 크기를 조절할 때 충돌하면 CC Switch를 종료한 뒤 `CC_SWITCH_DISABLE_GPU=1`로 다시 실행하세요.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
 
 </details>
 

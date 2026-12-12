@@ -45,19 +45,19 @@ Kimi K3.1 Pro 是 Moonshot AI 迄今最強的 3T 級開放權重模型，支援 
 
 <table>
 <tr>
-<td width="180"><a href="https://www.aicodemirror.ai/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
+<td width="180"><a href="https://www.aicodemirror.net/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
 <td>感謝 AICodeMirror 贊助本專案！AICodeMirror 為 Claude Code / Codex / Gemini CLI 提供官方高穩定性中轉服務，具備企業級併發能力、快速開立發票與 7×24 小時專屬技術支援。
-Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，儲值還有額外折扣！AICodeMirror 為 CC Switch 用戶準備了專屬福利：透過<a href="https://www.aicodemirror.ai/register?invitecode=9915W3">此連結</a>註冊，首次儲值可享 8 折優惠，企業客戶最高可享 75 折！</td>
+Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，儲值還有額外折扣！AICodeMirror 為 CC Switch 用戶準備了專屬福利：透過<a href="https://www.aicodemirror.net/register?invitecode=9915W3">此連結</a>註冊，首次儲值可享 8 折優惠，企業客戶最高可享 75 折！</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.packyapi.ai/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
-<td>感謝 PackyCode 贊助本專案！PackyCode 是一家穩定、高效的 API 中轉服務商，提供 Claude Code、Codex、Gemini 等中轉服務。PackyCode 為本軟體的使用者提供專屬優惠：透過<a href="https://www.packyapi.ai/register?aff=cc-switch">此連結</a>註冊，首次儲值時輸入優惠碼「cc-switch」即可享 9 折優惠。</td>
+<td width="180"><a href="https://www.packyapi.net/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
+<td>感謝 PackyCode 贊助本專案！PackyCode 是一家穩定、高效的 API 中轉服務商，提供 Claude Code、Codex、Gemini 等中轉服務。PackyCode 為本軟體的使用者提供專屬優惠：透過<a href="https://www.packyapi.net/register?aff=cc-switch">此連結</a>註冊，首次儲值時輸入優惠碼「cc-switch」即可享 9 折優惠。</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://apinebula.ai/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
-<td>感謝 APINEBULA 贊助本專案！APINEBULA 是銀河視頻局旗下的企業級 AI 聚合平台，憑藉豐富的平台資源，為開發者、團隊與企業提供穩定且高性價比的大型語言模型 API 服務。平台整合 Claude、GPT、Gemini 等頂尖滿血模型，只需一組 API 即可連接全球頂級 AI 模型，價格最低可至原價的 10%。專為 AI 程式開發、Agent 開發與業務系統整合設計，APINEBULA 支援企業級高併發、正式合約、對公轉帳與發票服務。APINEBULA 為本軟體的使用者提供專屬優惠：透過<a href="https://apinebula.ai/VjM74M">此連結</a>註冊，首次儲值時輸入優惠碼 <strong>「ccswitch」</strong> 即可享 <strong>9 折優惠</strong>。</td>
+<td width="180"><a href="https://apinebula.cc/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
+<td>感謝 APINEBULA 贊助本專案！APINEBULA 是銀河視頻局旗下的企業級 AI 聚合平台，憑藉豐富的平台資源，為開發者、團隊與企業提供穩定且高性價比的大型語言模型 API 服務。平台整合 Claude、GPT、Gemini 等頂尖滿血模型，只需一組 API 即可連接全球頂級 AI 模型，價格最低可至原價的 10%。專為 AI 程式開發、Agent 開發與業務系統整合設計，APINEBULA 支援企業級高併發、正式合約、對公轉帳與發票服務。APINEBULA 為本軟體的使用者提供專屬優惠：透過<a href="https://apinebula.cc/VjM74M">此連結</a>註冊，首次儲值時輸入優惠碼 <strong>「ccswitch」</strong> 即可享 <strong>9 折優惠</strong>。</td>
 </tr>
 
 <tr>
@@ -110,8 +110,8 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
-<td width="180"><a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>感謝 SudoCode 贊助本專案！SudoCode 讓 Claude Code 與 Codex 共用一個 API 入口，一個 Key 即可同時接入兩款工具。主控台依模型列出每次請求的 Token 用量與費用，每一筆花費都一目瞭然。SudoCode 為 CC Switch 使用者提供專屬福利：透過<a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch">此連結</a>註冊後加入 QQ 群 1030742788，即可領取價值人民幣 ¥10 的日卡！</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>感謝 SudoCode 贊助本專案！SudoCode 讓 Claude Code 與 Codex 共用一個 API 入口，一個 Key 即可同時接入兩款工具。主控台依模型列出每次請求的 Token 用量與費用，每一筆花費都一目瞭然。SudoCode 為 CC Switch 使用者提供專屬福利：透過<a href="https://links.sudocode.chat/cc-switch-web">此連結</a>註冊後加入 QQ 群 1030742788，即可領取價值人民幣 ¥10 的日卡！</td>
 </tr>
 
 <tr>
@@ -137,8 +137,8 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://runapi.host/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
-<td>感謝 RunAPI 贊助本專案！RunAPI 是一個高性能且可靠的 AI 模型 API 閘道，一組 API Key 即可存取 OpenAI、Claude、Gemini、DeepSeek、Grok 等 150+ 款主流模型，價格最低可至官方價的 10%，穩定性出色。可與 Claude Code、OpenClaw 等工具無縫搭配。CC Switch 用戶專屬福利：透過<a href="https://runapi.host/register?aff=iOKB">此連結</a>註冊，首次儲值即可享 9 折優惠！</td>
+<td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
+<td>感謝 RunAPI 贊助本專案！RunAPI 是一個高性能且可靠的 AI 模型 API 閘道，一組 API Key 即可存取 OpenAI、Claude、Gemini、DeepSeek、Grok 等 150+ 款主流模型，價格最低可至官方價的 10%，穩定性出色。可與 Claude Code、OpenClaw 等工具無縫搭配。CC Switch 用戶專屬福利：透過<a href="https://runapi.site/register?aff=iOKB">此連結</a>註冊，首次儲值即可享 9 折優惠！</td>
 </tr>
 
 <tr>
@@ -152,8 +152,8 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>感謝 88API Token 聚合平台贊助本專案！88API 是一家香港公司營運的一站式多模型 API 平台，主要面向開發者、創作者與 AI 應用使用者。透過統一介面即可存取文字、圖像、語音與影片模型，涵蓋 AI 程式開發、智慧翻譯、內容創作、配音、圖像生成與影片生成等常見工作流程。你可以直接在 CC Switch 中將它新增為供應商並切換使用。88API 支援主流國際支付方式，可開立發票，並提供企業級穩定服務。透過<a href="https://88api.ai/sign-up?aff=HSGY">此連結</a>註冊即可獲得專屬贈送額度！</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>感謝 88API Token 聚合平台贊助本專案！88API 是一家香港公司營運的一站式多模型 API 平台，主要面向開發者、創作者與 AI 應用使用者。透過統一介面即可存取文字、圖像、語音與影片模型，涵蓋 AI 程式開發、智慧翻譯、內容創作、配音、圖像生成與影片生成等常見工作流程。你可以直接在 CC Switch 中將它新增為供應商並切換使用。88API 支援主流國際支付方式，可開立發票，並提供企業級穩定服務。透過<a href="https://88api.net/sign-up?aff=HSGY">此連結</a>註冊即可獲得專屬贈送額度！</td>
 </tr>
 
 <tr>
@@ -162,8 +162,8 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://9527.codes/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
-<td>感謝 9527CODE 贊助本專案！9527 CODE 是專注於穩定性與服務品質的企業級全能力 AI 中轉平台，為 Claude Code、Codex 等主流 AI 模型提供快速、穩定、高品質的中轉服務。它更重視長期穩定、線路品質與持續可用性，為企業與重度 AI 用戶提供穩定高效的一站式模型接入方案。已連續營運一年，服務穩定性達 99.9%，並提供 7×24 小時真人技術支援。透過本專案的<a href="https://9527.codes/register?channel=ccs">專屬連結</a>註冊，新用戶可聯繫客服領取體驗額度，邀請返現不設上限！</td>
+<td width="180"><a href="https://9527code.fun/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
+<td>感謝 9527CODE 贊助本專案！9527 CODE 是專注於穩定性與服務品質的企業級全能力 AI 中轉平台，為 Claude Code、Codex 等主流 AI 模型提供快速、穩定、高品質的中轉服務。它更重視長期穩定、線路品質與持續可用性，為企業與重度 AI 用戶提供穩定高效的一站式模型接入方案。已連續營運一年，服務穩定性達 99.9%，並提供 7×24 小時真人技術支援。透過本專案的<a href="https://9527code.fun/register?channel=ccs">專屬連結</a>註冊，新用戶可聯繫客服領取體驗額度，邀請返現不設上限！</td>
 </tr>
 
 <tr>
@@ -368,6 +368,7 @@ paru -S cc-switch-bin
 | Kimi Code | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Oh My Pi | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
 | CodeBuddy | 共存 | – | – | – | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| Qoder CLI | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **切換**：同一時間只有一個供應商生效；**共存**：多個供應商會同時寫入該工具自己的設定，由你在工具內挑選其中一個。
 - **本地路由**：CC Switch 在你的電腦上轉發請求並轉換 API 格式；詳見下方的[本地路由與故障轉移](#本地路由與故障轉移)。Claude Desktop 的供應商可使用「直連」或「模型映射」；使用「模型映射」時，請求會經過本地路由。
@@ -581,6 +582,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 ```
 
 如果你是從桌面圖示啟動，請把它加到 `.desktop` 檔的 `Exec=` 行（例如 `env CC_SWITCH_GDK_BACKEND=wayland /path/to/AppImage`），或設定在你的工作階段環境中。這個變數是通用的：在點擊沒有反應的平鋪式 Wayland 合成器（sway/Hyprland）上，請改試 `CC_SWITCH_GDK_BACKEND=x11`。不設定則維持預設行為。
+
+</details>
+
+<details>
+<summary><strong>Linux：將 WebView 切換為軟體算繪</strong></summary>
+
+WebKitGTK 2.54.4 及以上版本在 GPU 算繪裝置可用時會啟用 WebView 加速，並透過共享記憶體傳輸畫面。若遇到白畫面、繪製異常或調整視窗大小時當機，請結束 CC Switch 後以 `CC_SWITCH_DISABLE_GPU=1` 重新啟動。
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
 
 </details>
 

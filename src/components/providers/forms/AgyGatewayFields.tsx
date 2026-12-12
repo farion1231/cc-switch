@@ -12,6 +12,7 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -46,9 +47,9 @@ const MIN_CONTEXT_TO_OUTPUT_RATIO = 2;
 
 export type AgyWireProtocol = "genai" | "openai";
 
-/** 推理强度变体的档位（同后端 `EFFORT_LEVELS`）；genai 只有前三档 */
+/** 推理强度变体的档位（同后端 `EFFORT_LEVELS`）；genai 不支持 max */
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
-const GENAI_EFFORT_LEVELS = ["low", "medium", "high"] as const;
+const GENAI_EFFORT_LEVELS = ["low", "medium", "high", "xhigh"] as const;
 type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 const isEffortLevel = (value: unknown): value is EffortLevel =>
@@ -69,13 +70,18 @@ export interface AgyModelRow {
   /** `maxOutputTokens`：输出上限；agy 不认识的模型族不填只有 4096 */
   maxOutputTokens?: string;
   /**
-   * `effortVariants`：路由模式下发布成 `<模型>@<档位>` 的档位（有档位时不再发布原模型），
-   * 代理去掉标记、覆盖强度。
-   * 换成 genai 后用不到的 xhigh / max 照旧保留（后端发布时跳过），换回 openai 还在。
+   * `effortVariants`：路由模式下发布成 `<模型>@effort-<档位>` 的档位（有档位时不再发布原模型），
+   * 代理去掉标记、覆盖强度。直连只有 Gemini 4 生效，后端写成 `<模型>-<档位>`。
+   * 换成 genai 后用不到的 max 照旧保留（后端发布时跳过），换回 openai 还在。
    */
   effortVariants?: EffortLevel[];
-  /** `defaultEffort`：这个模型是默认模型时，路由下默认选的档位；没选后端按 medium、high、第一个取 */
+  /** `defaultEffort`：这个模型是默认模型时，默认选的档位；没选后端按 medium、high、第一个取 */
   defaultEffort?: EffortLevel;
+  /**
+   * `supportsImages`：agy 才让 ID 里不含 gemini / claude / gpt 的模型读图片（#10219）。
+   * 只有 genai 协议真把图片发给上游，openai 协议下后端不投影，这里照存。
+   */
+  supportsImages?: boolean;
   /**
    * 这个模型选项里表单不管的键，原样写回。`supportsThinking` 也在这里：
    * agy 1.5.20 打开它只是默认发 low、运行中（/effort、桌面版）调不了，
@@ -119,6 +125,7 @@ function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
     maxOutputTokens,
     effortVariants,
     defaultEffort,
+    supportsImages,
     ...extra
   } = options;
   const limit = (value: unknown) =>
@@ -131,6 +138,7 @@ function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
       ? EFFORT_LEVELS.filter((level) => effortVariants.includes(level))
       : undefined,
     defaultEffort: isEffortLevel(defaultEffort) ? defaultEffort : undefined,
+    supportsImages: supportsImages === true ? true : undefined,
     extra: Object.keys(extra).length > 0 ? extra : undefined,
   };
 }
@@ -254,6 +262,7 @@ function rowOptions(row: AgyModelRow): Record<string, unknown> | undefined {
   if (row.defaultEffort && levels.includes(row.defaultEffort)) {
     options.defaultEffort = row.defaultEffort;
   }
+  if (row.supportsImages) options.supportsImages = true;
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
@@ -388,7 +397,7 @@ export function AgyGatewayFields({
     );
   const effortLevels: readonly EffortLevel[] =
     value.wireProtocol === "openai" ? EFFORT_LEVELS : GENAI_EFFORT_LEVELS;
-  // 当前协议用不到的档位（genai 下的 xhigh / max）不在下拉里，改选时照旧保留。
+  // 当前协议用不到的档位（genai 下的 max）不在下拉里，改选时照旧保留。
   const setEffortVariants = (
     row: AgyModelRow,
     picked: string[] | undefined,
@@ -661,6 +670,38 @@ export function AgyGatewayFields({
                           }
                           ariaLabel={t("provider.form.agy.effortVariants")}
                         />
+                      </div>
+                      <div className="space-y-1 px-1">
+                        <div className="flex items-center gap-2.5">
+                          <Switch
+                            id={`agy-images-${row.rowId}`}
+                            checked={
+                              value.wireProtocol === "genai" &&
+                              row.supportsImages === true
+                            }
+                            disabled={value.wireProtocol !== "genai"}
+                            onCheckedChange={(checked) =>
+                              updateRow(row.rowId, {
+                                supportsImages: checked ? true : undefined,
+                              })
+                            }
+                          />
+                          <Label
+                            htmlFor={`agy-images-${row.rowId}`}
+                            className="cursor-pointer text-xs font-medium text-fg-2"
+                          >
+                            {t("provider.form.agy.imageInput")}
+                          </Label>
+                          <HelpTip title={t("provider.form.agy.imageInput")}>
+                            {t("provider.form.agy.imageInputHelp")}
+                          </HelpTip>
+                        </div>
+                        {/* 后果留在页面上：openai 协议下 agy 不把图片发给上游 */}
+                        {value.wireProtocol !== "genai" && (
+                          <p className="text-caption text-fg-2">
+                            {t("provider.form.agy.imageInputGenaiOnly")}
+                          </p>
+                        )}
                       </div>
                       {issue && (
                         <p className="text-caption text-destructive">

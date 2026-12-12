@@ -55,19 +55,20 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
 > = {
   "@ai-sdk/openai-compatible": [
     {
-      id: "MiniMax-M3.1-Flash",
-      name: "MiniMax M3.1 Flash",
+      id: "MiniMax-M4",
+      name: "MiniMax M4",
       contextLimit: 1000000,
       outputLimit: 131072,
       modalities: { input: ["text", "image"], output: ["text"] },
       variants: MINIMAX_M31_VARIANTS,
     },
     {
-      id: "MiniMax-M3",
-      name: "MiniMax M3",
+      id: "MiniMax-M3.1-Flash",
+      name: "MiniMax M3.1 Flash",
       contextLimit: 1000000,
       outputLimit: 131072,
       modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_M31_VARIANTS,
     },
     {
       id: "glm-5.1",
@@ -355,7 +356,7 @@ const kimiForCodingModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const apiNebulaModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
   "gpt-6-astra": {
     name: "GPT-6 Astra",
     reasoning: true,
@@ -370,12 +371,21 @@ const aiCodeMirrorModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const stringAiModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
   "gpt-6-astra": { name: "GPT-6 Astra", reasoning: true },
-  "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
 });
 
 const fennoAiModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+});
+
+const apioneModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
 });
 
 const runApiModels = (): OpenCodeProviderConfig["models"] => ({
@@ -514,8 +524,8 @@ const volcengineAgentPlanModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": {
-    name: "GPT-6.1 Sol",
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
     reasoning: true,
     limit: { context: 272000, output: 128000 },
     modalities: { input: ["text", "image"], output: ["text"] },
@@ -535,8 +545,8 @@ const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const modelflareModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": {
-    name: "GPT-6.1 Sol",
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
     reasoning: true,
     limit: { context: 272000, output: 128000 },
     modalities: { input: ["text", "image"], output: ["text"] },
@@ -620,18 +630,19 @@ const streamLakeModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
+  "MiniMax-M4": {
+    name: "MiniMax M4",
+    reasoning: true,
+    limit: { context: 1000000, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_M31_VARIANTS,
+  },
   "MiniMax-M3.1-Flash": {
     name: "MiniMax M3.1 Flash",
     reasoning: true,
     limit: { context: 1000000, output: 131072 },
     modalities: { input: ["text", "image"], output: ["text"] },
     variants: MINIMAX_M31_VARIANTS,
-  },
-  "MiniMax-M3": {
-    name: "MiniMax M3",
-    reasoning: true,
-    limit: { context: 1000000, output: 131072 },
-    modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
 
@@ -806,13 +817,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
 
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "PackyCode",
       options: {
-        baseURL: "https://www.packyapi.ai/v1",
+        baseURL: "https://www.packyapi.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -851,13 +862,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "APINebula",
       options: {
-        baseURL: "https://apinebula.ai/v1",
+        baseURL: "https://apinebula.cc/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -877,13 +888,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "AICodeMirror",
       options: {
-        baseURL: "https://api.aicodemirror.ai/api/claudecode",
+        baseURL: "https://api.aicodemirror.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -996,13 +1007,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "RunAPI",
       options: {
-        baseURL: "https://runapi.host",
+        baseURL: "https://runapi.site",
         apiKey: "",
         setCacheKey: true,
       },
@@ -1213,8 +1224,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     name: "SudoCode.chat",
     family: "sudocode",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       npm: "@ai-sdk/openai",
       name: "SudoCode.chat",
@@ -1224,8 +1234,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -1338,8 +1348,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -1503,13 +1513,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "88API",
       options: {
-        baseURL: "https://api.88api.ai/v1",
+        baseURL: "https://api.88api.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -1555,13 +1565,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "9527CODE",
       options: {
-        baseURL: "https://9527.codes/v1",
+        baseURL: "https://9527code.fun/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -1617,7 +1627,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
         "gpt-6-astra": {
           name: "GPT-6 Astra",
           reasoning: true,
@@ -1922,8 +1932,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
         },
@@ -2253,8 +2263,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -2328,14 +2338,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.2-sol": {
-          name: "GPT-6.2 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apioneModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -2354,7 +2357,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
-    // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
+    // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
     settingsConfig: {
       npm: "@ai-sdk/openai",
       name: "FastAIToken",
@@ -2363,14 +2366,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apioneModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -3320,13 +3316,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
-      name: "TeleAI",
+      name: "XingChenAGI",
       options: {
         baseURL: "https://api-maas.teleai.com.cn/v1",
         apiKey: "",
@@ -3340,7 +3336,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3804,7 +3800,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
           name: "Claude Fable 5.1",
           reasoning: true,
         },
-        "openai/gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        "openai/gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
         "openai/gpt-6-astra": { name: "GPT-6 Astra", reasoning: true },
         "google/gemini-4-argon": { name: "Gemini 4 Argon", reasoning: true },
         "google/gemini-3.8-flash": {

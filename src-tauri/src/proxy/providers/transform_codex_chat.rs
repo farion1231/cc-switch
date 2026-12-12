@@ -794,6 +794,8 @@ fn zen_effort_rank(effort: &str) -> Option<u8> {
 ///   改动已经发过的前缀，上游前缀缓存从第一条消息断开，整段对话重算。
 /// - 其余中途 system（夹在工具调用循环里，如图片缩放提示）仍拼进首条：原位插 user
 ///   会把一次工具循环拆成两个回合，影响 DeepSeek / Kimi 等的推理连续性。
+///
+/// Codex 的命令状态快照例外，见 `place_command_sessions_snapshot`。
 fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
     // 每条消息之后第一条非 system 消息是否为 user。
     let mut followed_by_user = vec![false; messages.len()];
@@ -815,7 +817,7 @@ fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
                 .get("content")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if !text.trim().is_empty() {
+            if !text.trim().is_empty() && !place_command_sessions_snapshot(&mut rest, text) {
                 if seen_non_system && followed_by_user {
                     rest.push(json!({"role": "user", "content": text}));
                 } else {
@@ -837,6 +839,48 @@ fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
     }
     out.extend(rest);
     out
+}
+
+/// 整段文字是否恰好是一个 Codex 命令状态快照。
+///
+/// Codex 0.174.0 起，后台命令的状态每变一次（开始运行、结束）就在历史末尾追加一条
+/// developer 消息 `<command_sessions>…</command_sessions>`，多数夹在工具循环里。它只有
+/// 会话编号和固定的状态文字，不是指令，降成工具结果或 user 不影响优先级。要求整段匹配：
+/// 和权限等指令合在一条消息里时不能跟着降级。
+pub(super) fn is_command_sessions_snapshot(text: &str) -> bool {
+    text.trim()
+        .strip_prefix("<command_sessions>")
+        .and_then(|rest| rest.strip_suffix("</command_sessions>"))
+        .is_some_and(|body| !body.contains("command_sessions>"))
+}
+
+/// 把命令状态快照留在它出现的位置，返回是否已放好；拼进首条 system 会让上游前缀缓存
+/// 从头断开，长会话里一条后台命令就要整段重算两次（#10394）。
+///
+/// 前一条是工具结果时接在它末尾：两者在同一次请求里首次发出，已发过的前缀不变，也不会
+/// 把工具循环拆成两个回合。否则原位作为 user 消息。只看前一条、不看后一条，之后追加
+/// 什么都不会让它换位置。前面没有对话，或紧跟在还没有结果的工具调用后面（插消息会隔开
+/// 调用与结果）时不处理。
+fn place_command_sessions_snapshot(messages: &mut Vec<Value>, text: &str) -> bool {
+    if !is_command_sessions_snapshot(text) {
+        return false;
+    }
+    let Some(previous) = messages.last_mut() else {
+        return false;
+    };
+    if previous.get("role").and_then(Value::as_str) == Some("tool") {
+        let Some(Value::String(content)) = previous.get_mut("content") else {
+            return false;
+        };
+        content.push_str("\n\n");
+        content.push_str(text);
+        return true;
+    }
+    if previous.get("tool_calls").is_some() {
+        return false;
+    }
+    messages.push(json!({"role": "user", "content": text}));
+    true
 }
 
 /// 去掉内容为空的 user 消息，返回去掉的条数。
@@ -2323,10 +2367,8 @@ pub(crate) fn chat_completion_to_response_with_context(
     // 🔴 与流式分支一致，只对本应 `completed` 的回合生效：`finish_reason=length`
     // 是截断，工具调用缺 name 是截断的后果而非上游发了畸形数据，报成
     // tool_call_dropped 会给出错误的归因。
-    if response_status_from_finish_reason(finish_reason) == "completed"
-        && tool_calls.dropped > 0
-        && tool_calls.items.is_empty()
-    {
+    let (status, incomplete_reason) = chat_response_status(finish_reason);
+    if incomplete_reason.is_none() && tool_calls.dropped > 0 && tool_calls.items.is_empty() {
         return Err(ProxyError::TransformError(format!(
             "Upstream returned {} tool call(s) without a function name, \
              leaving no usable tool call in this turn",
@@ -2335,18 +2377,27 @@ pub(crate) fn chat_completion_to_response_with_context(
     }
     output.extend(tool_calls.items);
 
+    if incomplete_reason.is_none()
+        && reasoning.is_some()
+        && !output.iter().any(is_actionable_response_item)
+    {
+        return Err(ProxyError::TransformError(
+            "Upstream returned reasoning without any assistant message or tool call".to_string(),
+        ));
+    }
+
     let mut response = json!({
         "id": response_id,
         "object": "response",
         "created_at": created_at,
-        "status": response_status_from_finish_reason(finish_reason),
+        "status": status,
         "model": model,
         "output": output,
         "usage": chat_usage_to_responses_usage(body.get("usage"))
     });
 
-    if finish_reason == Some("length") {
-        response["incomplete_details"] = json!({ "reason": "max_output_tokens" });
+    if let Some(reason) = incomplete_reason {
+        response["incomplete_details"] = json!({ "reason": reason });
     }
 
     Ok(response)
@@ -2841,10 +2892,28 @@ pub(crate) fn response_message_item_id_indexed(
     format!("{}_{output_index}", response_message_item_id(response_id))
 }
 
-pub(crate) fn response_status_from_finish_reason(finish_reason: Option<&str>) -> &'static str {
+pub(crate) fn chat_response_status(
+    finish_reason: Option<&str>,
+) -> (&'static str, Option<&'static str>) {
     match finish_reason {
-        Some("length") => "incomplete",
-        _ => "completed",
+        Some("length") => ("incomplete", Some("max_output_tokens")),
+        Some("content_filter") => ("incomplete", Some("content_filter")),
+        _ => ("completed", None),
+    }
+}
+
+pub(crate) fn is_actionable_response_item(item: &Value) -> bool {
+    match item["type"].as_str() {
+        Some("message") => item["content"].as_array().is_some_and(|parts| {
+            parts.iter().any(|part| {
+                part.get("text")
+                    .or_else(|| part.get("refusal"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| !text.trim().is_empty())
+            })
+        }),
+        Some("function_call" | "custom_tool_call" | "tool_search_call") => true,
+        _ => false,
     }
 }
 

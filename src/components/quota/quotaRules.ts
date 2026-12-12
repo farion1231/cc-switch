@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { QuotaTier, ResetCredits } from "@/types/subscription";
+import type { QuotaPace } from "./quotaPace";
 
 /**
  * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
@@ -15,6 +16,9 @@ export type QuotaTone = "normal" | "warning" | "danger" | "muted" | "plain";
 
 export interface QuotaLine {
   key: string;
+  /** 原始档位标识（调用方覆写 React `key` 时仍保留给时间进度计算使用） */
+  tierName?: string;
+  paceWindow?: QuotaTier["paceWindow"];
   text: string;
   /** 不带档名的值（「剩余 62%」），额度条里档名单独一列 */
   value?: string;
@@ -25,6 +29,10 @@ export interface QuotaLine {
   left: number;
   /** 额度条画多长（0–100）；不给时按剩余画（见 barPercent） */
   bar?: number;
+  /** 额度条和数值的展示口径（剩余或已用），供时间进度闸刀对齐方向 */
+  display?: QuotaDisplay;
+  /** 档位窗口仅靠剩余天数推断（如 Grok）时禁用时间进度估算，避免误判 */
+  paceDisabled?: boolean;
   /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
   detail?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
@@ -59,6 +67,10 @@ export interface QuotaBreakdownItem {
   /** 「2 次」 */
   value: string;
   tone: QuotaTone;
+  /** 相对周期时间进度的节奏状态（各档额度明细展示高低标签用） */
+  pace?: QuotaPace | null;
+  /** 重置时间（弹窗保持打开跨过重置点时用于实时隐藏过期徽标） */
+  resetsAt?: string | null;
 }
 
 export const WARN_BELOW_PERCENT = 20;
@@ -87,8 +99,9 @@ export function countdownStr(
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  if (hours > 24) return `${Math.floor(hours / 24)}d${hours % 24}h`;
-  if (hours > 0) return `${hours}h${minutes}m`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 24) return `${Math.floor(hours / 24)}d${pad(hours % 24)}h`;
+  if (hours > 0) return `${hours}h${pad(minutes)}m`;
   return `${minutes}m`;
 }
 
@@ -121,9 +134,19 @@ const UNKNOWN_WINDOW = 9;
  */
 export function tierLine(
   t: TFunction,
-  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
+  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt" | "paceWindow">,
   label: string,
-  { short, display = "left" }: { short?: string; display?: QuotaDisplay } = {},
+  {
+    short,
+    display = "left",
+    compact = false,
+    paceDisabled = false,
+  }: {
+    short?: string;
+    display?: QuotaDisplay;
+    compact?: boolean;
+    paceDisabled?: boolean;
+  } = {},
 ): QuotaLine {
   const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
   const used = display === "used";
@@ -131,17 +154,23 @@ export function tierLine(
   const params = labelParams(label);
   return {
     key: tier.name,
+    tierName: tier.name,
+    paceWindow: tier.paceWindow,
     left,
     bar: shown,
+    display,
+    ...(paceDisabled ? { paceDisabled: true } : {}),
     tone: toneForLeft(left),
     emphasis: left <= 0 ? undefined : `${shown}%`,
     text:
       left <= 0
         ? t("quota.tierUsedUp", params)
-        : t(used ? "quota.tierUsed" : "quota.tierLeft", {
-            ...params,
-            value: shown,
-          }),
+        : compact
+          ? t("quota.tierShort", { label, value: shown })
+          : t(used ? "quota.tierUsed" : "quota.tierLeft", {
+              ...params,
+              value: shown,
+            }),
     value:
       left <= 0
         ? t("quota.usedUp")

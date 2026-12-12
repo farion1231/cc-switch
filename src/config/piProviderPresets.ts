@@ -150,8 +150,8 @@ const packyCodeModels = (): PiPresetModel[] => [
 ];
 
 const apiNebulaModels = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", {
-    id: "gpt-6.1-sol",
+  piModel("openai/gpt-6.2-sol", {
+    id: "gpt-6.2-sol",
   }),
   piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
 ];
@@ -166,17 +166,17 @@ const aiCodeMirrorModels = (): PiPresetModel[] => [
 ];
 
 const stringAiModels = (): PiPresetModel[] => [
+  piModel("openai/gpt-6.2-sol", {
+    id: "gpt-6.2-sol",
+  }),
   piModel("openai/gpt-6-astra", {
     id: "gpt-6-astra",
-  }),
-  piModel("openai/gpt-6.1-sol", {
-    id: "gpt-6.1-sol",
   }),
 ];
 
 const fennoAiModels = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", {
-    id: "gpt-6.1-sol",
+  piModel("openai/gpt-6.2-sol", {
+    id: "gpt-6.2-sol",
   }),
 ];
 
@@ -232,7 +232,7 @@ const volcengineAgentPlanModels = (): PiPresetModel[] => [
 ];
 
 const modelflareModels = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+  piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
   piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
   piModel("openai/gpt-6-luna", { id: "gpt-6-luna" }),
 ];
@@ -278,14 +278,14 @@ const streamLakeModels = (): PiPresetModel[] => [
 ];
 
 const miniMaxModels = (): PiPresetModel[] => [
+  piModel("minimax/minimax-m4", {
+    id: "MiniMax-M4",
+    thinkingProfile: "minimaxM31",
+  }),
   piModel("minimax/minimax-m3.1-flash", {
     id: "MiniMax-M3.1-Flash",
     maxTokens: 131072,
     thinkingProfile: "minimaxM31",
-  }),
-  piModel("minimax/minimax-m3", {
-    id: "MiniMax-M3",
-    maxTokens: 131072,
   }),
 ];
 
@@ -299,7 +299,7 @@ const claude55Models = (): PiPresetModel[] => [
 ];
 
 const gpt6Models = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+  piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
   piModel("openai/gpt-6-sol", { id: "gpt-6-sol" }),
   piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
 ];
@@ -433,11 +433,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "PackyCode",
     providerKey: "cc-switch-packy-code",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       name: "PackyCode",
-      baseUrl: "https://www.packyapi.ai",
+      baseUrl: "https://www.packyapi.net",
       api: "anthropic-messages",
       apiKey: "",
       models: packyCodeModels(),
@@ -450,11 +450,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "APINebula",
     providerKey: "cc-switch-apinebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       name: "APINebula",
-      baseUrl: "https://apinebula.ai/v1",
+      baseUrl: "https://apinebula.cc/v1",
       api: "openai-completions",
       apiKey: "",
       models: apiNebulaModels(),
@@ -467,11 +467,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "AICodeMirror",
     providerKey: "cc-switch-aicode-mirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       name: "AICodeMirror",
-      baseUrl: "https://api.aicodemirror.ai/api/claudecode",
+      baseUrl: "https://api.aicodemirror.net",
       api: "anthropic-messages",
       apiKey: "",
       models: aiCodeMirrorModels(),
@@ -544,11 +544,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "RunAPI",
     providerKey: "cc-switch-run-api",
-    websiteUrl: "https://runapi.co",
-    apiKeyUrl: "https://runapi.co/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       name: "RunAPI",
-      baseUrl: "https://runapi.co",
+      baseUrl: "https://runapi.site",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
@@ -695,16 +695,15 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     family: "sudocode",
     providerKey: "cc-switch-sudo-code-chat",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       name: "SudoCode.chat",
       baseUrl: "https://api.sudocode.chat/v1",
       api: "openai-responses",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", {
-          id: "gpt-6.1-sol",
+        piModel("openai/gpt-6.2-sol", {
+          id: "gpt-6.2-sol",
         }),
         piModel("openai/gpt-6-sol", { id: "gpt-6-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
@@ -728,8 +727,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-responses",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", {
-          id: "gpt-6.1-sol",
+        piModel("openai/gpt-6.2-sol", {
+          id: "gpt-6.2-sol",
         }),
         piModel("openai/gpt-6-sol", { id: "gpt-6-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
@@ -769,7 +768,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("moonshotai/kimi-k3", {
           id: "moonshotai/kimi-k3",
         }),
@@ -855,11 +854,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "88API",
     providerKey: "cc-switch-88api",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       name: "88API",
-      baseUrl: "https://api.88api.ai",
+      baseUrl: "https://api.88api.net",
       api: "anthropic-messages",
       apiKey: "",
       models: openModelModels(),
@@ -889,11 +888,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "9527CODE",
     providerKey: "cc-switch-9527-code",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       name: "9527CODE",
-      baseUrl: "https://9527.codes",
+      baseUrl: "https://9527code.fun",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
@@ -930,7 +929,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
         piModel("openai/gpt-5.6-sol", {
           id: "gpt-5.6-sol",
@@ -1127,7 +1126,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("openai/gpt-6-astra", {
           id: "gpt-6-astra",
         }),
@@ -1325,7 +1324,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
       ],
     },
@@ -1359,13 +1358,13 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
-    // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
+    // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
     settingsConfig: {
       name: "FastAIToken",
       baseUrl: "https://www.fastaitoken.com/v1",
       api: "openai-responses",
       apiKey: "",
-      models: [piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" })],
+      models: [piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" })],
     },
     category: "aggregator",
     isPartner: true,
@@ -1739,24 +1738,24 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     iconColor: "#29E154",
   },
   {
-    name: "TeleAI",
-    providerKey: "cc-switch-teleai",
+    name: "XingChenAGI",
+    providerKey: "cc-switch-xingchenagi",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
-      name: "TeleAI",
+      name: "XingChenAGI",
       baseUrl: "https://api-maas.teleai.com.cn/v1",
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("teleai/xing4.1-preview", {
+        piModel("xingchenagi/xing4.1-preview", {
           id: "Xing4.1-Preview",
         }),
       ],
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
   },
   {
     name: "MiniMax",
@@ -2047,8 +2046,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
         piModel("anthropic/claude-fable-5.1", {
           id: "anthropic/claude-fable-5-1",
         }),
-        piModel("openai/gpt-6.1-sol", {
-          id: "openai/gpt-6.1-sol",
+        piModel("openai/gpt-6.2-sol", {
+          id: "openai/gpt-6.2-sol",
         }),
         piModel("openai/gpt-6-astra", {
           id: "openai/gpt-6-astra",
@@ -2351,7 +2350,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       // 走 /coding-agent/v1 Chat（vercel.com/docs/ai-gateway/coding-agents/pi 与
       // vercel.com/docs/cli/ai-gateway，2026-10-14 核对）。Gemini 3.8 Flash 按
       // GET https://ai-gateway.vercel.sh/v1/models 同日元数据覆盖窗口与最大输出；
-      // GPT 按 API 计费、窗口 1.05M，不用 catalog 的订阅窗口；Haiku 5.5、GPT-6.1 Sol 目录里还没有条目，暂不收
+      // GPT 按 API 计费、窗口 1.05M，不用 catalog 的订阅窗口；Haiku 5.5 暂不收
       baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2364,6 +2363,10 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
         }),
         piModel("anthropic/claude-fable-5.1", {
           id: "anthropic/claude-fable-5.1",
+        }),
+        piModel("openai/gpt-6.2-sol", {
+          id: "openai/gpt-6.2-sol",
+          contextWindow: 1_050_000,
         }),
         piModel("openai/gpt-6-astra", {
           id: "openai/gpt-6-astra",
@@ -3346,3 +3349,12 @@ function materializeVerifiedThinkingProfiles(
 export const piProviderPresets = piProviderPresetDefinitions.map(
   materializeVerifiedThinkingProfiles,
 );
+
+/**
+ * Pi 预设键带 `cc-switch-`，是为了不遮蔽 pi-ai 的内置供应商（`groq`、`mistral`…）。
+ * 自定义供应商和内置供应商不共用命名空间的客户端（MiniMax Code、Kimi Code、Qoder、
+ * Copilot）用这个去掉前缀，选择器里显示得短一些；Oh My Pi、DSH 底层也是 pi-ai，保留前缀。
+ */
+export function withoutPiKeyPrefix(providerKey: string): string {
+  return providerKey.replace(/^cc-switch-/, "");
+}

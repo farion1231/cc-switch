@@ -91,6 +91,14 @@
     "https://api.novita.ai/openai": "novita",
     "https://api.xiaomimimo.com/anthropic": "mimo",
     "https://api.xiaomimimo.com/v1": "mimo",
+    "https://api.88api.ai": "88api",
+    "https://api.88api.net/v1": "88api",
+    "https://88api.net./v1": "88api",
+    "HTTPS://API.88API.NET:443/v1": "88api",
+    "http://api.88api.net/v1": null,
+    "https://88api.net.example.com/v1": null,
+    "https://example.com/88api.net/v1": null,
+    "api.88api.net/v1": null,
     "https://token-plan-cn.xiaomimimo.com/v1": null,
     "HTTPS://API.DEEPSEEK.COM:443/v1": "deepseek",
     "https://api.deepseek.com./v1": "deepseek",
@@ -139,7 +147,8 @@
     "copilot": null,
     "workbuddy": null,
     "codebuddy": null,
-    "zcode": null
+    "zcode": null,
+    "qoder": null
   },
   "userAgentValid": {
     "": true,
@@ -170,7 +179,20 @@
         "codex": false,
         "gemini": false,
         "grokbuild": false,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -189,7 +211,20 @@
         "codex": true,
         "gemini": false,
         "grokbuild": true,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -208,7 +243,20 @@
         "codex": true,
         "gemini": false,
         "grokbuild": true,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -227,7 +275,20 @@
         "codex": true,
         "gemini": false,
         "grokbuild": true,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -246,7 +307,20 @@
         "codex": true,
         "gemini": false,
         "grokbuild": true,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -268,7 +342,20 @@
         "codex": true,
         "gemini": false,
         "grokbuild": true,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -290,7 +377,20 @@
         "codex": false,
         "gemini": false,
         "grokbuild": false,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -309,7 +409,20 @@
         "codex": false,
         "gemini": false,
         "grokbuild": false,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -329,7 +442,20 @@
         "codex": false,
         "gemini": false,
         "grokbuild": false,
-        "agy": false
+        "opencode": false,
+        "openclaw": false,
+        "hermes": false,
+        "pi": false,
+        "mcode": false,
+        "kimi": false,
+        "dsh": false,
+        "agy": false,
+        "omp": false,
+        "copilot": false,
+        "workbuddy": false,
+        "codebuddy": false,
+        "zcode": false,
+        "qoder": false
       }
     }
   ],
@@ -354,7 +480,8 @@
         "copilot",
         "workbuddy",
         "codebuddy",
-        "zcode"
+        "zcode",
+        "qoder"
       ]
     },
     {
@@ -375,6 +502,7 @@
         "workbuddy",
         "codebuddy",
         "zcode",
+        "qoder",
         "grokbuild",
         "opencode",
         "openclaw",
@@ -395,6 +523,7 @@
         "claude-desktop",
         "codex",
         "zcode",
+        "qoder",
         "gemini",
         "grokbuild",
         "opencode",
@@ -427,6 +556,7 @@
         "workbuddy",
         "codebuddy",
         "zcode",
+        "qoder",
         "claude-desktop",
         "codex",
         "gemini",

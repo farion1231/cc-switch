@@ -33,6 +33,10 @@ use serde_json::{json, Value};
 const ENCRYPTED_FUNCTION_OUTPUT_REJECTION: &str =
     "Encrypted function output content could not be decrypted or decoded.";
 
+/// Bedrock 验不了别家签发的推理密文时的原话（HTTP 400，错误码是笼统的 `validation_error`）。
+/// 经 LiteLLM 转发时整段包在 "litellm.BadRequestError: BedrockException - {...}" 里（#10421）。
+const INVALID_ENCRYPTED_REASONING: &str = "invalid encrypted reasoning";
+
 /// 函数输出、agent_message 里去掉的加密片段换成这句。
 const ENCRYPTED_PART_PLACEHOLDER: &str = "[encrypted content omitted]";
 
@@ -142,6 +146,8 @@ fn is_self_identified_rejection(
     is_encrypted_function_output_rejection(body, messages)
         || payload.is_some_and(is_coded_rejection)
         || messages.iter().any(|message| is_rejection_message(message))
+        // 不是 JSON 的错误体（中转直接回异常文本）只认 Bedrock 这一句。
+        || (payload.is_none() && body.contains(INVALID_ENCRYPTED_REASONING))
         || (messages
             .iter()
             .any(|message| is_content_array_rejection(message))
@@ -284,6 +290,8 @@ fn is_rejection_message(message: &str) -> bool {
         // "Item with id 'rs_…' not found. Items are not persisted when `store` is set to false. ..."
         || (message.contains("not found") && message.contains("Items are not persisted when"))
         || is_foreign_resource_rejection(message)
+        // Bedrock："invalid encrypted reasoning"（LiteLLM 转述时原话在包装文本里，按包含认）
+        || message.contains(INVALID_ENCRYPTED_REASONING)
 }
 
 /// Azure 的条目（含推理密文）属于签发它的资源，换了资源就不认：
@@ -563,6 +571,47 @@ mod tests {
             body: Some(ENCRYPTED_FUNCTION_OUTPUT_REJECTION.to_string()),
         };
         assert!(detect(&function_output).is_some());
+    }
+
+    /// Bedrock 验不了别家的推理密文（#10421）：直接返回、经 LiteLLM 包装成 JSON、包装成纯文本
+    /// 三种形状都认；错误码 `validation_error` 本身太笼统，不单独认。
+    #[test]
+    fn detects_bedrock_invalid_encrypted_reasoning() {
+        let bedrock = json!({ "error": { "message": "invalid encrypted reasoning",
+            "type": "invalid_request_error", "param": null, "code": "validation_error" } });
+        assert_eq!(
+            detect(&upstream(400, bedrock.clone())),
+            Some(REASONING_ONLY)
+        );
+        assert_eq!(
+            detect_with(&upstream(400, bedrock.clone()), &json!({}), THIRD_PARTY),
+            Some(ALL_STATE)
+        );
+
+        let litellm = json!({ "error": {
+            "message": format!("litellm.BadRequestError: BedrockException - {bedrock}"),
+            "type": null, "param": null, "code": "400" } });
+        assert_eq!(detect(&upstream(400, litellm)), Some(REASONING_ONLY));
+
+        let plain_text = ProxyError::UpstreamError {
+            status: 400,
+            body: Some(format!(
+                "litellm.BadRequestError: BedrockException\n{bedrock}"
+            )),
+        };
+        assert_eq!(detect(&plain_text), Some(REASONING_ONLY));
+
+        let other_validation = upstream(
+            400,
+            json!({ "error": { "message": "max_output_tokens must be positive",
+                "type": "invalid_request_error", "param": null, "code": "validation_error" } }),
+        );
+        assert_eq!(detect(&other_validation), None);
+        let other_text = ProxyError::UpstreamError {
+            status: 400,
+            body: Some("litellm.BadRequestError: BedrockException\nmodel not found".to_string()),
+        };
+        assert_eq!(detect(&other_text), None);
     }
 
     /// MiniMax 的推理条目把思考原文放在 `content` 里，OpenAI 系上游不收（实测：packycode 转

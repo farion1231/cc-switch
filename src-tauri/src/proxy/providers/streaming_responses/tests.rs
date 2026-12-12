@@ -1,5 +1,6 @@
 use super::*;
 use futures::stream;
+use futures::FutureExt;
 use futures::StreamExt;
 use std::collections::HashMap;
 
@@ -2776,4 +2777,116 @@ async fn diagnostic_late_error_after_failed_is_ignored() {
         1,
     )
     .await;
+}
+
+fn responses_event(data: Value) -> String {
+    format!(
+        "event: {}\ndata: {data}\n\n",
+        data["type"].as_str().unwrap()
+    )
+}
+
+/// Converts `before`, reads every event the client can already get while the
+/// upstream holds back `after`, then releases `after` and reads the rest.
+async fn events_around_upstream_pause(before: String, after: String) -> (Vec<Value>, Vec<Value>) {
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    let upstream = async_stream::stream! {
+        yield Ok::<_, std::io::Error>(Bytes::from(before));
+        let _ = released.await;
+        yield Ok(Bytes::from(after));
+    };
+    let converted = create_anthropic_sse_stream_from_responses(upstream);
+    tokio::pin!(converted);
+    let mut sent_before_release = String::new();
+    while let Some(Some(chunk)) = converted.next().now_or_never() {
+        sent_before_release.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+    }
+    release.send(()).unwrap();
+    let sent_after_release: String = converted
+        .map(|chunk| String::from_utf8_lossy(&chunk.unwrap()).into_owned())
+        .collect()
+        .await;
+    (
+        sse_data_values(&sent_before_release),
+        sse_data_values(&sent_after_release),
+    )
+}
+
+#[tokio::test]
+async fn test_last_block_stop_is_sent_with_the_usage_message_delta() {
+    // Responses upstreams report usage only on response.completed. Claude Code
+    // records a block when its stop arrives, so a stop sent ahead of that event
+    // left the record with the zero usage of message_start.
+    let function_call = json!({"id":"fc_1","type":"function_call","call_id":"call_1","name":"get_time","arguments":"{}","status":"completed"});
+    let message = json!({"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"It is noon.","annotations":[]}]});
+    let cases = [
+        (
+            vec![
+                json!({"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"get_time","arguments":""}}),
+                json!({"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{}"}),
+                json!({"type":"response.function_call_arguments.done","item_id":"fc_1","output_index":0,"arguments":"{}"}),
+                json!({"type":"response.output_item.done","output_index":0,"item":function_call}),
+            ],
+            function_call,
+            "tool_use",
+        ),
+        (
+            vec![
+                json!({"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}),
+                json!({"type":"response.content_part.added","item_id":"msg_1","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}),
+                json!({"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"It is noon."}),
+                json!({"type":"response.output_text.done","item_id":"msg_1","output_index":0,"content_index":0,"text":"It is noon."}),
+                json!({"type":"response.content_part.done","item_id":"msg_1","output_index":0,"content_index":0,"part":message["content"][0]}),
+                json!({"type":"response.output_item.done","output_index":0,"item":message}),
+            ],
+            message,
+            "end_turn",
+        ),
+    ];
+    for (item_events, item, stop_reason) in cases {
+        let mut before = responses_event(
+            json!({"type":"response.created","response":{"id":"resp_1","model":"gpt-5","status":"in_progress","output":[],"usage":null}}),
+        );
+        for event in item_events {
+            before.push_str(&responses_event(event));
+        }
+        let after = responses_event(json!({
+            "type":"response.completed",
+            "response":{
+                "id":"resp_1",
+                "model":"gpt-5",
+                "status":"completed",
+                "output":[item],
+                "usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":900},"output_tokens":20}
+            }
+        }));
+        let (before, after) = events_around_upstream_pause(before, after).await;
+
+        assert!(
+            before
+                .iter()
+                .any(|event| event["type"] == "content_block_delta"),
+            "{stop_reason}: content must stream before the usage arrives"
+        );
+        assert!(
+            !before
+                .iter()
+                .any(|event| event["type"] == "content_block_stop"),
+            "{stop_reason}: the last block must stay open until the usage arrives"
+        );
+        let after_types: Vec<_> = after
+            .iter()
+            .filter_map(|event| event["type"].as_str())
+            .collect();
+        assert_eq!(
+            after_types,
+            ["content_block_stop", "message_delta", "message_stop"],
+            "{stop_reason}"
+        );
+        assert_eq!(after[1]["delta"]["stop_reason"], stop_reason);
+        assert_eq!(
+            after[1]["usage"],
+            json!({"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 900})
+        );
+    }
 }

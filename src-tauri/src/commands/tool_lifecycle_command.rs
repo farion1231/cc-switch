@@ -130,6 +130,38 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 /// Antigravity CLI 官方 installer：把原生二进制放进 `~/.local/bin`，再跑 `agy install`
 /// 把该目录加进 shell 配置。目标处已有 `agy` 时它只提示已安装、exit 0，所以只用于新装；
 /// 升级一律走 `agy update`（实测非 TTY 下照常检查并安装）。
+/// Qoder CLI 官方 installer（国际版 / 国内版各一个地址）。`--force` 覆盖已有安装，
+/// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
+fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
+    match (tool, windows) {
+        ("qodercn", true) => "https://static.qoder.com.cn/qoder-cli-cn/install.ps1",
+        ("qodercn", false) => "https://static.qoder.com.cn/qoder-cli-cn/install.sh",
+        (_, true) => "https://qoder.com/install.ps1",
+        (_, false) => "https://qoder.com/install",
+    }
+}
+
+fn qoder_install_unix(tool: &str) -> String {
+    format!(
+        r#"bash -c 'tmp=$(mktemp) && curl -fsSL {} -o "$tmp" && bash "$tmp" --force; status=$?; rm -f "$tmp"; exit $status'"#,
+        qoder_install_url(tool, false)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn qoder_install_windows_command(tool: &str) -> String {
+    // 从 pwsh 启动的 GUI 会继承 PowerShell 7 的模块路径；Windows PowerShell 5.1 要先找到
+    // 自己的 Utility（Get-FileHash）和 Archive。只改 installer 这个进程，用户的其余模块路径保留。
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'; $env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"; irm {} | iex"#,
+        qoder_install_url(tool, true)
+    );
+    format!(
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(&script)
+    )
+}
+
 const AGY_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
@@ -351,7 +383,7 @@ enum LifecycleCommandShell {
 fn bare_official_update_command(tool: &str) -> Option<String> {
     tool_spec(tool)
         .official_update_args
-        .map(|args| format!("{tool} {args}"))
+        .map(|args| format!("{} {args}", super::tool_executable(tool)))
 }
 
 fn chain_update_commands(
@@ -411,6 +443,22 @@ fn tool_action_shell_command_for_shell(
                 shell,
             ));
         }
+    }
+
+    if matches!(tool, "qoder" | "qodercn") {
+        let install = match shell {
+            LifecycleCommandShell::Posix => qoder_install_unix(tool),
+            #[cfg(target_os = "windows")]
+            LifecycleCommandShell::WindowsBatch => qoder_install_windows_command(tool),
+            #[cfg(not(target_os = "windows"))]
+            LifecycleCommandShell::WindowsBatch => return None,
+        };
+        return Some(match action {
+            ToolLifecycleAction::Install => install,
+            ToolLifecycleAction::Update => {
+                chain_update_commands(bare_official_update_command(tool)?, install, shell)
+            }
+        });
     }
 
     // 没有 npm 包。重跑 installer 不会升级（已安装就直接退出），升级失败也不拿它兜底。
@@ -503,7 +551,7 @@ fn build_tool_action_line(
         // ① WSL 工具(override 是 UNC `\\wsl$\<distro>\...`):锚定的绝对路径是 Windows
         //    主机路径,跨 wsl.exe 进入 distro 文件系统后无效;且 enumerate 不参与 WSL。
         //    install 走 POSIX 安装优先级,update 走 POSIX 静态/官方 update 命令,
-        //    再通过 wsl.exe -d distro -- sh 包一层。
+        //    再通过 wsl.exe -d distro --exec sh 包一层（--exec 跳过 WSL 默认 shell）。
         //    **必须用 wsl_tool_action_shell_command 而非 tool_action_shell_command**:
         //    后者在 Windows target 给 hermes 返回 PowerShell installer,且 Windows batch
         //    语义也不适合跨 wsl.exe;这里统一替换为 POSIX 版安装/更新命令。
@@ -567,6 +615,21 @@ fn build_tool_action_line(
     }
 }
 
+/// WSL 安装 / 升级在「自动」shell 下的载荷：bash / zsh 用 `$SHELL -lic` 读 rc 文件，
+/// 其余（fish 不认 POSIX 语法、dash 等不一定支持 `-i`）仍用原来的 `sh -c`。
+/// 只跑一次、不做 `-lic || -lc || -c` 兜底：安装命令失败时重试会把升级跑两遍。
+/// 用户显式选了启动标志（调用方已校验）时两边都用它，与版本探测保持一致。
+/// 模板里不写双引号；`shell_single_quote` 转义单引号时生成的 `'"'"'` 总是成对的，
+/// 外层转成 `\"` 后不改变 cmd.exe 引号的奇偶，`wsl.exe --exec` 拆参数时再还原成 `"`。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn wsl_login_shell_payload(command: &str, flag: Option<&str>) -> String {
+    let (login_flag, sh_flag) = flag.map_or(("-lic", "-c"), |flag| (flag, flag));
+    format!(
+        "case ${{SHELL##*/}} in bash|zsh) s=$SHELL f={login_flag};; *) s=sh f={sh_flag};; esac; exec $s $f {}",
+        shell_single_quote(command)
+    )
+}
+
 #[cfg(target_os = "windows")]
 fn build_wsl_tool_action_line(
     distro: &str,
@@ -578,9 +641,20 @@ fn build_wsl_tool_action_line(
         return Err(format!("Invalid WSL distro name: {distro}"));
     }
 
-    let shell = force_shell
-        .map(|s| s.rsplit('/').next().unwrap_or(s))
-        .unwrap_or("sh");
+    // 未指定 shell 时，交给用户的登录 shell 跑（#8110）：裸 `sh -c` 不读 rc 文件，
+    // nvm / mise / fnm 放进 PATH 的 npm 找不到。
+    // 必须用 `--exec`：`-- <命令行>` 会先经 WSL 默认 shell 的 `$SHELL -c` 解析一遍，
+    // 载荷里只在内层定义的 `$s` / `$f` 会被提前展开成空串（同 tool_uninstall::wsl_process）。
+    let Some(force_shell) = force_shell else {
+        if let Some(flag) = force_shell_flag.filter(|flag| !is_valid_shell_flag(flag)) {
+            return Err(format!("Invalid WSL shell flag: {flag}"));
+        }
+        return Ok(format!(
+            "wsl.exe -d {distro} --exec sh -c {}",
+            windows_cmd_double_quote_arg(&wsl_login_shell_payload(command, force_shell_flag))
+        ));
+    };
+    let shell = force_shell.rsplit('/').next().unwrap_or(force_shell);
     if !is_valid_shell(shell) {
         return Err(format!("Invalid WSL shell: {shell}"));
     }
@@ -594,8 +668,10 @@ fn build_wsl_tool_action_line(
         default_flag_for_shell(shell)
     };
 
+    // 同上用 `--exec`：否则 WSL 默认 shell 先把命令里的 `$(mktemp)` / `$tmp` / `$?` 展开掉，
+    // 官方安装脚本根本跑不起来。
     Ok(format!(
-        "wsl.exe -d {distro} -- {shell} {flag} {}",
+        "wsl.exe -d {distro} --exec {shell} {flag} {}",
         windows_cmd_double_quote_arg(command)
     ))
 }
@@ -1232,6 +1308,13 @@ pub(super) fn anchored_command_from_paths(
     if tool == "hermes" || tool == "agy" {
         return anchored_official_update_command(tool, bin_path);
     }
+    // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
+    if matches!(tool, "qoder" | "qodercn")
+        && !real_target.replace('\\', "/").contains("/node_modules/")
+        && is_native_executable(Path::new(real_target))
+    {
+        return anchored_official_update_command(tool, bin_path);
+    }
     if tool == "claude"
         && (real_lower.contains("/.local/share/claude/")
             || real_lower.contains("/claude/versions/"))
@@ -1371,6 +1454,13 @@ pub(super) fn anchored_command_from_paths(
 ) -> Option<String> {
     // Antigravity 原生二进制自升级（Homebrew cask 也标了 auto_updates，`brew upgrade` 默认跳过它）。
     if tool == "hermes" || tool == "agy" {
+        return anchored_official_update_command(tool, bin_path);
+    }
+    // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
+    if matches!(tool, "qoder" | "qodercn")
+        && !real_target.replace('\\', "/").contains("/node_modules/")
+        && is_native_executable(Path::new(real_target))
+    {
         return anchored_official_update_command(tool, bin_path);
     }
     if tool == "grok" && is_grok_native_install(bin_path, real_target) {
@@ -1590,6 +1680,7 @@ fn posix_install_command_for(tool: &str) -> String {
         "kimi" => KIMI_INSTALL_UNIX.to_string(),
         "omp" => OMP_INSTALL_UNIX.to_string(),
         "agy" => AGY_INSTALL_UNIX.to_string(),
+        "qoder" | "qodercn" => qoder_install_unix(tool),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }
 }
@@ -2030,6 +2121,91 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    mod wsl_login_shell_payload_cases {
+        use super::super::*;
+
+        fn run(shell: &str, home: &std::path::Path, command: &str) -> String {
+            run_with_flag(shell, home, command, None)
+        }
+
+        fn run_with_flag(
+            shell: &str,
+            home: &std::path::Path,
+            command: &str,
+            flag: Option<&str>,
+        ) -> String {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(wsl_login_shell_payload(command, flag))
+                .env("SHELL", shell)
+                .env("HOME", home)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run sh");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+
+        #[test]
+        fn bash_reads_login_profile_so_nvm_path_is_visible() {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(
+                home.path().join(".bash_profile"),
+                "export CCS_MARK=from_rc\n",
+            )
+            .unwrap();
+            assert_eq!(
+                run("/bin/bash", home.path(), "echo \"$CCS_MARK\""),
+                "from_rc"
+            );
+        }
+
+        #[test]
+        fn unknown_shells_keep_plain_sh() {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(home.path().join(".profile"), "export CCS_MARK=from_rc\n").unwrap();
+            assert_eq!(
+                run("/usr/bin/fish", home.path(), "echo \"[$CCS_MARK]\""),
+                "[]"
+            );
+        }
+
+        #[test]
+        fn single_quotes_in_command_survive() {
+            let home = tempfile::tempdir().unwrap();
+            assert_eq!(run("/bin/sh", home.path(), "echo 'a b'"), "a b");
+            assert!(!wsl_login_shell_payload("x", None).contains('"'));
+        }
+
+        #[test]
+        fn command_with_quotes_and_dollars_reaches_inner_shell_intact() {
+            // 安装命令常带单引号和 $（如 bash -c 'tmp=$(mktemp) ...'），要原样交给内层 shell
+            let home = tempfile::tempdir().unwrap();
+            assert_eq!(
+                run(
+                    "/bin/sh",
+                    home.path(),
+                    "v=inner; sh -c 'echo \"[$0]\"' \"$v\""
+                ),
+                "[inner]"
+            );
+        }
+
+        #[test]
+        fn explicit_flag_overrides_login_default() {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(
+                home.path().join(".bash_profile"),
+                "export CCS_MARK=from_rc\n",
+            )
+            .unwrap();
+            assert_eq!(
+                run_with_flag("/bin/bash", home.path(), "echo \"[$CCS_MARK]\"", Some("-c")),
+                "[]"
+            );
+        }
+    }
+
     #[cfg(target_os = "windows")]
     mod windows {
         use super::super::*;
@@ -2210,7 +2386,19 @@ mod tests {
         fn wsl_action_line_quotes_unix_installer_without_pipefail() {
             let line = build_wsl_tool_action_line("Ubuntu", HERMES_INSTALL_UNIX, None, None)
                 .expect("valid WSL command line");
-            assert!(line.starts_with("wsl.exe -d Ubuntu -- sh -c "), "{line}");
+            // --exec 跳过 WSL 默认 shell，载荷里的 $ 不会被提前展开（#8110）
+            assert!(
+                line.starts_with("wsl.exe -d Ubuntu --exec sh -c "),
+                "{line}"
+            );
+
+            let explicit =
+                build_wsl_tool_action_line("Ubuntu", HERMES_INSTALL_UNIX, Some("bash"), None)
+                    .expect("valid WSL command line");
+            assert!(
+                explicit.starts_with("wsl.exe -d Ubuntu --exec bash -lic "),
+                "{explicit}"
+            );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
         }
     }

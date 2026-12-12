@@ -53,6 +53,8 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::WorkBuddy => crate::services::workbuddy_account::user_data_dir(),
         // ZCode 的全局指令是 `$ZCODE_HOME/AGENTS.md`（cli/ 上一级）。
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
+        // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
+        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
         AppType::ClaudeDesktop => unreachable!("handled above"),
     };
 
@@ -71,11 +73,23 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         | AppType::Omp => "AGENTS.md",
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
-        AppType::ZCode => "AGENTS.md",
+        AppType::ZCode | AppType::Qoder => "AGENTS.md",
         AppType::ClaudeDesktop => unreachable!("handled above"),
     };
 
     Ok(base_dir.join(filename))
+}
+
+/// 返回指定应用提示词文件所在的目录。
+pub fn prompt_dir(app: &AppType) -> Result<PathBuf, AppError> {
+    prompt_dir_from_path(&prompt_file_path(app)?)
+}
+
+fn prompt_dir_from_path(path: &Path) -> Result<PathBuf, AppError> {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| AppError::Message(format!("无法解析提示词目录: {}", path.display())))
 }
 
 /// 把用户主目录前缀换成 `~`，给界面显示用（复制路径仍用完整路径）。
@@ -160,6 +174,51 @@ mod tests {
         assert_eq!(
             get_base_dir_with_fallback(PathBuf::new(), ".claude"),
             crate::config::get_home_dir().join(".claude")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn prompt_dir_matches_prompt_file_parent_for_all_apps() {
+        let _home = crate::test_support::TestHome::new();
+        let _env = crate::test_support::EnvVars::new()
+            .remove("PI_CODING_AGENT_DIR")
+            .remove("PI_CONFIG_DIR")
+            .remove("PI_PROFILE")
+            .remove("OMP_PROFILE")
+            .remove("HERMES_HOME")
+            .remove("MINIMAX_DATA_DIR")
+            .remove("MAVIS_DATA_DIR")
+            .remove("DSH_HOME")
+            .remove("KIMI_CODE_HOME")
+            .remove("CODEBUDDY_CONFIG_DIR")
+            .remove("COPILOT_HOME")
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("QODER_CONFIG_DIR")
+            .remove("QODERCN_CONFIG_DIR");
+        for app in AppType::all() {
+            if matches!(app, AppType::ClaudeDesktop) {
+                assert!(prompt_dir(&app).is_err());
+                continue;
+            }
+            let file_path = prompt_file_path(&app).expect("prompt file path");
+            let dir = prompt_dir(&app).expect("prompt dir");
+            assert_eq!(dir, file_path.parent().expect("prompt file parent"));
+        }
+    }
+
+    #[test]
+    fn prompt_dir_from_path_rejects_paths_without_parent_dir() {
+        assert!(prompt_dir_from_path(Path::new("")).is_err());
+        assert!(prompt_dir_from_path(Path::new("AGENTS.md")).is_err());
+        assert_eq!(
+            prompt_dir_from_path(Path::new("/AGENTS.md")).expect("root parent"),
+            PathBuf::from("/")
+        );
+        assert_eq!(
+            prompt_dir_from_path(Path::new("/Users/me/.gemini/config/AGENTS.md"))
+                .expect("nested parent"),
+            PathBuf::from("/Users/me/.gemini/config")
         );
     }
 }
