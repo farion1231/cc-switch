@@ -2159,7 +2159,11 @@
     "reasoningEffortOff": "不发送",
     "reasoningEffortPassthrough": "原样发送",
     "directModeFormatInUse": "这张卡正在直连使用：改成这种格式后保存，请求会失败。请先切到路由或聚合。",
-    "directModeFormatSwitch": "直连模式下用不了这种格式，切到路由或聚合后才能用这张卡。"
+    "directModeFormatSwitch": "直连模式下用不了这种格式，切到路由或聚合后才能用这张卡。",
+    "modelGenerationLabel": "代数",
+    "modelGenerationCustom": "自定义",
+    "modelGenerationHint": "选择这一档的模型代数，会把请求模型换成同类新模型 ID，保留网关前缀和命名风格。",
+    "modelGenerationEmpty": "没有匹配的代数"
   },
   "copilot": {
     "automaticFormat": "由路由按模型自动选择",

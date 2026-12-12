@@ -1,5 +1,6 @@
 export { ApiKeySection } from "./ApiKeySection";
 export { EndpointField } from "./EndpointField";
+export { GenerationCombobox } from "./GenerationCombobox";
 export { ModelDropdown } from "./ModelDropdown";
 export { ModelInputWithFetch } from "./ModelInputWithFetch";
 export { DirectModeFormatWarning } from "./DirectModeFormatWarning";

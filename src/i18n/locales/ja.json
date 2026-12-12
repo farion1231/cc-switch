@@ -2159,7 +2159,11 @@
     "reasoningEffortOff": "送信しない",
     "reasoningEffortPassthrough": "そのまま送信",
     "directModeFormatInUse": "このカードは直結で使用中です。この形式で保存するとリクエストが失敗します。先にルーティングか集約に切り替えてください。",
-    "directModeFormatSwitch": "この形式は直結モードでは使えません。ルーティングか集約に切り替えるとこのカードを使えます。"
+    "directModeFormatSwitch": "この形式は直結モードでは使えません。ルーティングか集約に切り替えるとこのカードを使えます。",
+    "modelGenerationLabel": "世代",
+    "modelGenerationCustom": "カスタム",
+    "modelGenerationHint": "このティアの世代を選ぶと、リクエストモデルを同系統の新しい ID に書き換えます。ゲートウェイの接頭辞と命名規則は保たれます。",
+    "modelGenerationEmpty": "一致する世代がありません"
   },
   "copilot": {
     "automaticFormat": "モデルに応じてルーティングが自動選択",

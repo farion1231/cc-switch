@@ -32,6 +32,7 @@ import {
   DirectModeFormatWarning,
   EndpointField,
   FullUrlToggle,
+  GenerationCombobox,
   ModelDropdown,
   ModelInputWithFetch,
   type DirectModeFormatNotice,
@@ -85,6 +86,10 @@ import {
   providerPresets,
   type TemplateValueConfig,
 } from "@/config/claudeProviderPresets";
+import {
+  CLAUDE_MODEL_GENERATIONS,
+  applyGeneration,
+} from "@/config/claudeModelGenerations";
 
 interface EndpointCandidate {
   url: string;
@@ -734,6 +739,41 @@ export function ClaudeFormFields({
     }
   };
 
+  // 代数默认缺省：用户没主动选/填之前不改写模型名，Claude 系列模型保持基线行为。
+  const [generationByRole, setGenerationByRole] = useState<
+    Record<string, string>
+  >({});
+
+  const handleRoleGenerationChange = (
+    row: ModelRoleRow,
+    generation: string,
+  ) => {
+    // 认得出档位（sonnet/opus/fable/haiku）才有代数可选；Subagent 行不进来。
+    if (row.role === "subagent") return;
+    const normalized = generation.trim().replace(/[._]/g, "-");
+    if (!normalized) return;
+    setGenerationByRole((previous) => ({
+      ...previous,
+      [row.role]: normalized,
+    }));
+    // 代数只换模型名；1M 标记和显示名称由 handleRoleModelChange 沿用原逻辑。
+    const next = applyGeneration(row.model, row.role, normalized);
+    handleRoleModelChange(
+      row,
+      setClaudeOneMMarker(next, hasClaudeOneMMarker(row.model)),
+    );
+  };
+
+  const handleRoleModelInputChange = (
+    row: ModelRoleRow,
+    value: string,
+    usesOneM: boolean,
+  ) => {
+    // 手改模型名后，代数输入框不再代表当前模型，清空回缺省。
+    setGenerationByRole((previous) => ({ ...previous, [row.role]: "" }));
+    handleRoleModelChange(row, setClaudeOneMMarker(value, usesOneM));
+  };
+
   const handleRoleOneMChange = (row: ModelRoleRow, enabled: boolean) => {
     handleRoleModelChange(row, setClaudeOneMMarker(row.model, enabled));
   };
@@ -1227,15 +1267,36 @@ export function ClaudeFormFields({
                         defaultHaikuModel ||
                         subagentModel ||
                         claudeModel;
+                      // 代数跟着一键设置走：只要有人主动选/填过代数，就按同一代数
+                      // 改写每个档位；没选过就保持原来的整串复制（Claude 系列基线行为）。
+                      const generation = Object.values(generationByRole).find(
+                        (item) => item.trim().length > 0,
+                      );
                       if (value) {
+                        const nextGenerations: Record<string, string> = {};
                         for (const row of modelRoleRows) {
-                          onModelChange(row.modelField, value);
+                          let nextValue = value;
+                          if (generation && row.role !== "subagent") {
+                            nextValue = setClaudeOneMMarker(
+                              applyGeneration(
+                                row.model || value,
+                                row.role,
+                                generation,
+                              ),
+                              hasClaudeOneMMarker(row.model),
+                            );
+                            nextGenerations[row.role] = generation;
+                          }
+                          onModelChange(row.modelField, nextValue);
                           if (row.displayNameField) {
                             onModelChange(
                               row.displayNameField,
-                              stripClaudeOneMMarker(value),
+                              stripClaudeOneMMarker(nextValue),
                             );
                           }
+                        }
+                        if (generation) {
+                          setGenerationByRole(nextGenerations);
                         }
                         toast.success(
                           t("providerForm.quickSetSuccess", {
@@ -1279,7 +1340,7 @@ export function ClaudeFormFields({
             </div>
 
             <div className="space-y-3">
-              <div className="hidden grid-cols-[120px_1fr_minmax(0,1fr)_104px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
+              <div className="hidden grid-cols-[120px_1fr_minmax(0,1fr)_96px_104px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
                 <span>
                   {t("providerForm.modelRoleLabel", {
                     defaultValue: "模型角色",
@@ -1296,6 +1357,11 @@ export function ClaudeFormFields({
                   })}
                 </span>
                 <span>
+                  {t("providerForm.modelGenerationLabel", {
+                    defaultValue: "代数",
+                  })}
+                </span>
+                <span>
                   {t("providerForm.modelOneMHeader", {
                     defaultValue: "声明支持 1M",
                   })}
@@ -1306,11 +1372,14 @@ export function ClaudeFormFields({
                 const modelBase = stripClaudeOneMMarker(row.model);
                 const usesOneM = hasClaudeOneMMarker(row.model);
                 const oneMBlocked = !usesOneM && copilotLacksOneM(row.model);
+                // Subagent 不是 Claude 档位，没有代数可选。
+                const generationRole =
+                  row.role === "subagent" ? null : row.role;
 
                 return (
                   <div
                     key={row.role}
-                    className="grid grid-cols-1 gap-2 md:grid-cols-[120px_1fr_minmax(0,1fr)_104px]"
+                    className="grid grid-cols-1 gap-2 md:grid-cols-[120px_1fr_minmax(0,1fr)_96px_104px]"
                   >
                     <div className="flex h-9 items-center rounded-md border border-input bg-subtle px-3 text-sm font-medium text-fg-2">
                       {row.label}
@@ -1344,13 +1413,35 @@ export function ClaudeFormFields({
                         defaultValue: "",
                       }),
                       (value) =>
-                        handleRoleModelChange(
+                        handleRoleModelInputChange(
                           row,
-                          setClaudeOneMMarker(
-                            value,
-                            usesOneM && !isCopilotAuto(value),
-                          ),
+                          value,
+                          usesOneM && !isCopilotAuto(value),
                         ),
+                    )}
+                    {generationRole ? (
+                      <GenerationCombobox
+                        id={`${row.inputId}-generation`}
+                        value={generationByRole[row.role] ?? ""}
+                        options={CLAUDE_MODEL_GENERATIONS[generationRole]}
+                        placeholder={t("providerForm.modelGenerationCustom", {
+                          defaultValue: "自定义",
+                        })}
+                        ariaLabel={t("providerForm.modelGenerationLabel", {
+                          defaultValue: "代数",
+                        })}
+                        title={t("providerForm.modelGenerationHint", {
+                          defaultValue:
+                            "选择或填写这一档的模型代数，会把请求模型换成同类新模型 ID，保留网关前缀和命名风格",
+                        })}
+                        onCommit={(value) =>
+                          handleRoleGenerationChange(row, value)
+                        }
+                      />
+                    ) : (
+                      <div className="flex h-9 items-center rounded-md border border-input bg-subtle px-3 text-sm text-fg-2">
+                        —
+                      </div>
                     )}
                     <label
                       className={`flex h-9 items-center gap-2 text-sm text-fg-2${oneMBlocked ? " opacity-50" : ""}`}

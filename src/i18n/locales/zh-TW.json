@@ -2159,7 +2159,11 @@
     "reasoningEffortOff": "不送出",
     "reasoningEffortPassthrough": "原樣送出",
     "directModeFormatInUse": "這張卡正在直連使用：改成這種格式後儲存，請求會失敗。請先切到路由或聚合。",
-    "directModeFormatSwitch": "直連模式下用不了這種格式，切到路由或聚合後才能用這張卡。"
+    "directModeFormatSwitch": "直連模式下用不了這種格式，切到路由或聚合後才能用這張卡。",
+    "modelGenerationLabel": "代數",
+    "modelGenerationCustom": "自訂",
+    "modelGenerationHint": "選擇這一檔的模型代數，會把請求模型換成同類新模型 ID，保留閘道前綴和命名風格。",
+    "modelGenerationEmpty": "沒有匹配的代數"
   },
   "copilot": {
     "automaticFormat": "由路由依模型自動選擇",
