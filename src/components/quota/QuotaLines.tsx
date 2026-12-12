@@ -65,13 +65,25 @@ export function TonedText({
 
 /** 每 30 秒刷新一次「x 分钟前」和重置倒计时 */
 export function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now());
+  const isActive = Boolean(active);
+  const [tick, setTick] = useState(() => ({
+    active: isActive,
+    now: Date.now(),
+  }));
+  let now = tick.now;
+  if (tick.active !== isActive) {
+    now = Date.now();
+    setTick({ active: isActive, now });
+  }
   useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    if (!isActive) return;
+    const timer = setInterval(
+      () => setTick({ active: true, now: Date.now() }),
+      30_000,
+    );
     return () => clearInterval(timer);
-  }, [active]);
-  return now;
+  }, [isActive]);
+  return isActive ? now : Date.now();
 }
 
 /** 一行里最早到点的那次重置（合并行几档各有各的，写最近的那个）；都没有或都过了为 null */

@@ -142,11 +142,17 @@ pub fn should_rectify_thinking_disabled(
         return false;
     };
     let lower = msg.to_lowercase();
+    let requires_adaptive = lower.contains("requires adaptive thinking");
+    // Some Claude-compatible APIs describe the accepted modes without echoing
+    // the rejected value. The rectifier still only removes explicit disabled thinking.
+    if requires_adaptive && lower.contains("omit thinking or use") {
+        return true;
+    }
     let mentions_thinking = lower.contains("thinking") || lower.contains("reasoning");
     mentions_thinking
         && lower.contains("disabled")
         && (lower.contains("not allowed")
-            || lower.contains("requires adaptive thinking")
+            || requires_adaptive
             || lower.contains("mandatory")
             || lower.contains("cannot be disabled")
             || lower.contains("can not be disabled"))
@@ -382,6 +388,10 @@ mod tests {
         for msg in [
             Some("Invalid `signature` in `thinking` block"),
             Some("thinking is disabled for this account"),
+            Some(
+                "Anthropic model requires adaptive thinking and cannot honor a forced tool_choice",
+            ),
+            Some("To use forced tool_choice, omit thinking or use tool_choice auto"),
             Some("reasoning is disabled for this account"),
             None,
         ] {

@@ -22,6 +22,7 @@ use super::{
     providers::{
         codex_chat_common::extract_reasoning_field_text,
         codex_chat_history::record_responses_sse_stream,
+        codex_responses_sse::stamp_sequence_numbers,
         get_adapter, get_claude_api_format,
         streaming::create_anthropic_sse_stream,
         streaming_codex_anthropic::{
@@ -609,6 +610,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         state,
         &log.provider_id,
         log.multiplier,
+        false,
         log.app_type,
         &log.model,
         &log.request_model,
@@ -786,6 +788,7 @@ async fn handle_claude_transform(
                                 &state,
                                 &provider_id,
                                 multiplier,
+                                false,
                                 app_type_str,
                                 &model,
                                 &request_model,
@@ -1830,6 +1833,8 @@ async fn handle_codex_xai_native_responses_rewrite(
                     .clone()
                     .unwrap_or_else(|| ctx.request_model.clone());
                 let app_type_str = ctx.app_type_str;
+                let fast = super::usage::codex_pricing::response_tier(&value)
+                    .unwrap_or(ctx.requested_fast);
                 tokio::spawn({
                     let state = state.clone();
                     let provider_id = ctx.provider.id.clone();
@@ -1841,6 +1846,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                             &state,
                             &provider_id,
                             multiplier,
+                            fast,
                             app_type_str,
                             &model,
                             &request_model,
@@ -1912,6 +1918,7 @@ async fn handle_codex_chat_to_responses_transform(
     if is_stream || response.is_sse() {
         let stream = response.bytes_stream();
         let sse_stream = create_responses_sse_stream_from_chat_with_context(stream, tool_context);
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         let sse_stream = record_responses_sse_stream(
             sse_stream,
             state.codex_chat_history.clone(),
@@ -1920,6 +1927,7 @@ async fn handle_codex_chat_to_responses_transform(
 
         let usage_collector = if usage_logging_enabled(state) {
             let state = state.clone();
+            let requested_fast = ctx.requested_fast;
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
             let request_model = ctx.request_model.clone();
@@ -1936,6 +1944,7 @@ async fn handle_codex_chat_to_responses_transform(
                 start_time,
                 Some(codex_stream_usage_event_filter),
                 move |events, first_token_ms| {
+                    let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
                     let usage =
                         TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
                     // 上游遵守 OpenAI 语义省略 usage 时，Chat→Responses 转换器会合成一个
@@ -1965,6 +1974,7 @@ async fn handle_codex_chat_to_responses_transform(
                             &state,
                             &provider_id,
                             multiplier,
+                            fast,
                             app_type_str,
                             &model,
                             &request_model,
@@ -2057,6 +2067,8 @@ async fn handle_codex_chat_to_responses_transform(
             "usage": transform_codex_chat::chat_usage_to_responses_usage(Some(usage)),
         }))
     });
+    let fast =
+        super::usage::codex_pricing::response_tier(&chat_response).unwrap_or(ctx.requested_fast);
     let converted = transform_codex_chat::chat_completion_to_response_with_context(
         chat_response,
         &tool_context,
@@ -2086,6 +2098,7 @@ async fn handle_codex_chat_to_responses_transform(
                     &state,
                     &provider_id,
                     multiplier,
+                    fast,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2180,6 +2193,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         let stream = response.bytes_stream();
         let sse_stream =
             create_responses_sse_stream_from_anthropic_with_context(stream, codex_tool_context);
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_anthropic_sse_response(
             sse_stream,
             ctx,
@@ -2229,6 +2243,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         let events =
             responses_sse_events_from_anthropic_message(&anthropic_response, codex_tool_context);
         let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_anthropic_sse_response(
             sse_stream,
             ctx,
@@ -2285,6 +2300,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     &state,
                     &provider_id,
                     multiplier,
+                    false,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2375,6 +2391,7 @@ fn build_codex_anthropic_sse_response(
                         &state,
                         &provider_id,
                         multiplier,
+                        false,
                         app_type_str,
                         &model,
                         &request_model,
@@ -3817,6 +3834,7 @@ async fn log_usage(
     state: &ProxyState,
     provider_id: &str,
     multiplier: rust_decimal::Decimal,
+    fast: bool,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -3854,6 +3872,12 @@ async fn log_usage(
         } else {
             model.clone()
         };
+        let multiplier = super::usage::codex_pricing::proxy_multiplier(
+            &app_type,
+            &pricing_model,
+            fast,
+            multiplier,
+        );
         logger.log_with_calculation(
             request_id,
             provider_id,

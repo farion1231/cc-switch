@@ -1295,7 +1295,12 @@ export function ClaudeDesktopProviderForm({
                           setApiFormat(value as ClaudeApiFormat)
                         }
                       >
-                        <SelectTrigger className="w-full">
+                        <SelectTrigger
+                          className="w-full"
+                          aria-label={t("providerForm.apiFormat", {
+                            defaultValue: "上游格式",
+                          })}
+                        >
                           <SelectValue
                             key={
                               usesAutomaticCopilotFormat

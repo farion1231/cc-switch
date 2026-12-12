@@ -209,7 +209,8 @@ fn get_model_pricing_blocking(
         "SELECT model_id, display_name, input_cost_per_million, output_cost_per_million,
                 cache_read_cost_per_million, cache_creation_cost_per_million
          FROM model_pricing
-         ORDER BY display_name",
+         ORDER BY COALESCE(NULLIF(display_name, ''), model_id) COLLATE NOCASE,
+                  model_id COLLATE NOCASE, model_id",
     )?;
 
     let rows = stmt.query_map([], |row| {
@@ -387,6 +388,65 @@ pub async fn fetch_exchange_rates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn model_pricing_orders_display_names_case_insensitively_with_stable_fallbacks() {
+        let _home = crate::test_support::TestHome::new();
+        let db = crate::database::Database::memory().unwrap();
+        let fixtures = [
+            ("pricing-sort-b", "Same"),
+            ("pricing-sort-z", "Zed"),
+            ("pricing-sort-gpt", "GPT"),
+            ("pricing-sort-B", "same"),
+            ("middle-empty-pricing-sort", ""),
+            ("pricing-sort-a", "Same"),
+            ("pricing-sort-deepseek", "deepseek-ai/DeepSeek-V4.1-Flash"),
+        ];
+        {
+            let conn = db.conn.lock().unwrap();
+            for (model_id, display_name) in fixtures {
+                // Insert directly to cover legacy rows with an empty display name.
+                conn.execute(
+                    "INSERT INTO model_pricing (
+                        model_id, display_name, input_cost_per_million, output_cost_per_million,
+                        cache_read_cost_per_million, cache_creation_cost_per_million
+                     ) VALUES (?1, ?2, '1.25', '5', '0.1', '1.5')",
+                    rusqlite::params![model_id, display_name],
+                )
+                .unwrap();
+            }
+        }
+
+        let pricing = get_model_pricing_blocking(&db).unwrap();
+        let custom: Vec<_> = pricing
+            .iter()
+            .filter(|row| fixtures.iter().any(|(id, _)| *id == row.model_id))
+            .collect();
+        assert_eq!(
+            custom
+                .iter()
+                .map(|row| row.model_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "pricing-sort-deepseek",
+                "pricing-sort-gpt",
+                "middle-empty-pricing-sort",
+                "pricing-sort-a",
+                "pricing-sort-B",
+                "pricing-sort-b",
+                "pricing-sort-z",
+            ]
+        );
+        for row in custom {
+            let (_, display_name) = fixtures.iter().find(|(id, _)| *id == row.model_id).unwrap();
+            assert_eq!(row.display_name, *display_name);
+            assert_eq!(row.input_cost_per_million, "1.25");
+            assert_eq!(row.output_cost_per_million, "5");
+            assert_eq!(row.cache_read_cost_per_million, "0.1");
+            assert_eq!(row.cache_creation_cost_per_million, "1.5");
+        }
+    }
 
     #[test]
     fn codex_rebuild_notifies_on_empty_or_failed_reimport() {

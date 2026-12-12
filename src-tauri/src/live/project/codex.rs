@@ -1182,6 +1182,60 @@ mod tests {
         doc
     }
 
+    #[test]
+    fn route_patch_preserves_codex_owned_and_user_mcp_servers() {
+        let live = r#"
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+        let doc = apply(RouteWrite::Default, live);
+        let servers = doc
+            .get("mcp_servers")
+            .and_then(Item::as_table_like)
+            .expect("mcp servers");
+
+        assert_eq!(
+            servers
+                .get("node_repl")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("C:/current-runtime/node_repl.exe")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("enabled"))
+                .and_then(Item::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            servers
+                .get("keep")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("keep")
+        );
+    }
+
     fn apply_catalog(live: &str, config_path: &Path) -> DocumentMut {
         let patch = CodexConfigPatch {
             top: Vec::new(),
