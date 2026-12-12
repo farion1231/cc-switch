@@ -119,18 +119,28 @@ const mappedRoutes = (
 /**
  * 非 Claude 上游模型用此工厂：route ID 使用 Claude Desktop 能通过校验的
  * Sonnet/Opus/Haiku 路由，真实品牌名只写入 labelOverride 和 upstreamModel。
+ * 传入 fable 时再加一条 Fable 路由；与前三档上游模型相同的会被去重。
  */
 const brandedRoutes = (
   sonnet: string,
   opus: string,
   haiku: string,
   supports1m = false,
+  fable?: string,
 ): ClaudeDesktopRoutePreset[] => {
   const seenUpstream = new Set<string>();
   return [
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.sonnet, upstreamModel: sonnet },
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.opus, upstreamModel: opus },
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.haiku, upstreamModel: haiku },
+    ...(fable
+      ? [
+          {
+            routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.fable,
+            upstreamModel: fable,
+          },
+        ]
+      : []),
   ]
     .map(({ routeId, upstreamModel }) => ({
       routeId,
@@ -211,11 +221,13 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
-    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
+    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，supports1m 必开，
+    // 否则 Desktop 按 200K 攒上下文）
     modelRoutes: brandedRoutes(
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
+      true,
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
@@ -234,11 +246,13 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
-    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
+    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，supports1m 必开，
+    // 否则 Desktop 按 200K 攒上下文）
     modelRoutes: brandedRoutes(
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
+      true,
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
@@ -864,6 +878,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "doubao-seed-2-1-pro-260915",
       "doubao-seed-2-1-pro-260915",
       "doubao-seed-2-1-pro-260915",
+      true,
     ),
     isPartner: true,
     partnerPromotionKey: "doubaoseed",
@@ -1249,9 +1264,10 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "gemini_native",
     modelRoutes: brandedRoutes(
-      "gemini-3.8-flash",
-      "gemini-3.8-flash",
-      "gemini-3.8-flash",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      true,
     ),
     endpointCandidates: ["https://generativelanguage.googleapis.com"],
     icon: "gemini",
@@ -1283,7 +1299,17 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     apiFormat: "openai_responses",
     providerType: "codex_oauth",
     requiresOAuth: true,
-    modelRoutes: brandedRoutes("gpt-5.6-sol", "gpt-5.6-sol", "gpt-5.6-luna"),
+    // 2026-12-11：ChatGPT Codex 已于 12-02 从选择器撤下 gpt-5.6-sol，
+    // 日常档换 gpt-6.2-sol，最难任务的 Fable 档用 gpt-6.3-astra，Haiku 用
+    // gpt-6-luna。不标 supports1m：Codex 默认为 Sol 500K / Astra 272K，
+    // 可配上限 872K，不是 API 的 1.05M。
+    modelRoutes: brandedRoutes(
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      false,
+      "gpt-6.3-astra",
+    ),
     icon: "openai",
     iconColor: "#000000",
   },
@@ -1309,7 +1335,16 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.openai.com",
     mode: "proxy",
     apiFormat: "openai_responses",
-    modelRoutes: brandedRoutes("gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-luna"),
+    // 2026-12-11：日常档 gpt-6.2-sol，Fable 档 gpt-6.3-astra，Haiku 仍是
+    // gpt-6-luna。三款 API 窗口都是 1,050,000；不标 supports1m，避免 Desktop
+    // 按 1M 攒上下文后整段请求掉进 272K 以上的长上下文价。
+    modelRoutes: brandedRoutes(
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      false,
+      "gpt-6.3-astra",
+    ),
     endpointCandidates: ["https://api.openai.com"],
     icon: "openai",
     iconColor: "#00A67E",
@@ -1504,7 +1539,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://open.bigmodel.cn/api/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes("glm-5.3", "glm-5.3", "glm-5.3", true),
+    // 2026-12-06 盘点：主/Sonnet/Opus 切 GLM-5.4（1M 上下文），
+    // Haiku 档按官方指南用 glm-5.3-flash 降本省配额
+    modelRoutes: brandedRoutes("glm-5.4", "glm-5.4", "glm-5.3-flash", true),
     icon: "zhipu",
     iconColor: "#0F62FE",
   },
@@ -1518,7 +1555,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.z.ai/api/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes("glm-5.3", "glm-5.3", "glm-5.3", true),
+    // 2026-12-06 盘点：主/Sonnet/Opus 切 GLM-5.4（1M 上下文），
+    // Haiku 档按官方指南用 glm-5.3-flash 降本省配额
+    modelRoutes: brandedRoutes("glm-5.4", "glm-5.4", "glm-5.3-flash", true),
     icon: "zhipu",
     iconColor: "#0F62FE",
   },
@@ -1718,11 +1757,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.stepfun.com/step_plan",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes(
-      "step-5-preview",
-      "step-5-preview",
-      "step-5-preview",
-    ),
+    modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.com/step_plan"],
     icon: "stepfun",
     iconColor: "#16D6D2",
@@ -1737,11 +1772,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.stepfun.ai/step_plan",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes(
-      "step-3.5-flash-2603",
-      "step-3.5-flash-2603",
-      "step-3.5-flash-2603",
-    ),
+    modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.ai/step_plan"],
     icon: "stepfun",
     iconColor: "#16D6D2",
@@ -1975,6 +2006,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "zai-org/glm-5.3",
       "zai-org/glm-5.3",
       "zai-org/glm-5.3-flash",
+      true,
     ),
     endpointCandidates: ["https://api.novita.ai/anthropic"],
     icon: "novita",

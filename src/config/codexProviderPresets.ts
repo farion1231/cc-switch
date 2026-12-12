@@ -1799,10 +1799,12 @@ requires_openai_auth = true`,
     websiteUrl: "https://platform.openai.com",
     apiKeyUrl: "https://platform.openai.com/api-keys",
     auth: generateThirdPartyAuth(""),
+    // 2026-12-11：日常默认 gpt-6.2-sol。gpt-6.3-astra 由后端镜像的官方目录
+    // 带出，不写进默认模型。Codex 对 Sol 的默认窗口是 500K。
     config: generateThirdPartyConfig(
       "openai",
       "https://api.openai.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.openai.com/v1"],
     category: "cn_official",
@@ -4600,12 +4602,13 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "cloudflare_ai_gateway",
       "https://gateway.ai.cloudflare.com/v1/YOUR_ACCOUNT_ID/default/openai",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     // 透传端点后面就是 OpenAI 自己的 /v1/responses，custom 工具（apply_patch）
     // 原生支持；后端给 GPT 行镜像官方目录条目（档位、窗口随官方），同 OpenRouter
-    // 不写 modelCatalog。gpt-6.1-sol 须 Codex ≥ 0.153.0。不用 REST 统一 API 的
-    // /ai/v1/responses：那一层是否原样转发 custom 工具未证实
+    // 不写 modelCatalog。2026-12-11 日常默认改为 gpt-6.2-sol；gpt-6.3-astra
+    // 随官方目录出现。不用 REST 统一 API 的 /ai/v1/responses：那一层是否原样
+    // 转发 custom 工具未证实
     apiFormat: "openai_responses",
     category: "cloud_provider",
     icon: "cloudflare",

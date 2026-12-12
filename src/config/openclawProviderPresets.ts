@@ -1605,13 +1605,24 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-responses",
       models: [
         {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          // 2026-12-11。API 容量是 1,050,000；模板窗口跟 GPT_CONTEXT_WINDOW_CAP
+          //（272K，也是长上下文计价门槛和 Astra 在 Codex 里的默认窗口）。
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 272000,
           maxTokens: 128000,
           cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+        },
+        {
+          id: "gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
         },
         {
           id: "gpt-6-luna",
@@ -1636,10 +1647,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "openai-api/gpt-6.1-sol",
+        primary: "openai-api/gpt-6.2-sol",
       },
       modelCatalog: {
-        "openai-api/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "openai-api/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "openai-api/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
         "openai-api/gpt-6-luna": { alias: "GPT-6 Luna" },
       },
     },
@@ -6111,13 +6123,23 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 1050000,
           maxTokens: 128000,
           cost: { input: 2, output: 10, cacheRead: 0.1 },
+        },
+        {
+          // 2026-12-11。与 6.2 Astra 同价；缓存写入官方有，目录未列则不写。
+          id: "openai/gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1050000,
+          maxTokens: 128000,
+          cost: { input: 8, output: 40, cacheRead: 0.4 },
         },
         {
           id: "openai/gpt-6-luna",
@@ -6149,9 +6171,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "cloudflare/openai/gpt-6.1-sol" },
+      model: { primary: "cloudflare/openai/gpt-6.2-sol" },
       modelCatalog: {
-        "cloudflare/openai/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "cloudflare/openai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "cloudflare/openai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
       },
     },
   },
