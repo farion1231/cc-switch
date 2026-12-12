@@ -2198,7 +2198,6 @@ async fn handle_codex_anthropic_to_responses_transform(
         let stream = response.bytes_stream();
         let sse_stream =
             create_responses_sse_stream_from_anthropic_with_context(stream, codex_tool_context);
-        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_converted_sse_response(
             sse_stream,
             ctx,
@@ -2249,7 +2248,6 @@ async fn handle_codex_anthropic_to_responses_transform(
         let events =
             responses_sse_events_from_anthropic_message(&anthropic_response, codex_tool_context);
         let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
-        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_converted_sse_response(
             sse_stream,
             ctx,
@@ -2470,21 +2468,8 @@ async fn handle_codex_gemini_to_responses_transform(
         e
     })?;
 
-    if standalone_compaction {
-        if !terminal_value_response_succeeded(&responses_response) {
-            return Err(ProxyError::TransformError(
-                "Gemini did not complete the compaction summary".to_string(),
-            ));
-        }
-        responses_response["object"] = json!("response.compaction");
-        responses_response["created_at"] = json!(chrono::Utc::now().timestamp());
-    }
-    if terminal_hook.is_some() && terminal_value_response_succeeded(&responses_response) {
-        if let Some(hook) = terminal_hook.take() {
-            hook().await;
-        }
-    }
-
+    let failed_compaction =
+        standalone_compaction && !terminal_value_response_succeeded(&responses_response);
     if let Some(usage) = TokenUsage::from_codex_response_auto(&responses_response)
         .filter(TokenUsage::has_billable_tokens)
     {
@@ -2501,7 +2486,7 @@ async fn handle_codex_gemini_to_responses_transform(
             .clone()
             .unwrap_or_else(|| ctx.request_model.clone());
         let app_type_str = ctx.app_type_str;
-        tokio::spawn({
+        let write_usage = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
@@ -2525,7 +2510,27 @@ async fn handle_codex_gemini_to_responses_transform(
                 )
                 .await;
             }
-        });
+        };
+        if failed_compaction {
+            write_usage.await;
+        } else {
+            tokio::spawn(write_usage);
+        }
+    }
+
+    if failed_compaction {
+        return Err(ProxyError::TransformError(
+            "Gemini did not complete the compaction summary".to_string(),
+        ));
+    }
+    if standalone_compaction {
+        responses_response["object"] = json!("response.compaction");
+        responses_response["created_at"] = json!(chrono::Utc::now().timestamp());
+    }
+    if terminal_hook.is_some() && terminal_value_response_succeeded(&responses_response) {
+        if let Some(hook) = terminal_hook.take() {
+            hook().await;
+        }
     }
 
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
@@ -2664,7 +2669,7 @@ fn build_codex_converted_sse_response(
     };
 
     let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
-        sse_stream,
+        stamp_sequence_numbers(sse_stream),
         ctx.tag,
         usage_collector,
         ctx.streaming_timeout_config(),
@@ -7179,6 +7184,21 @@ mod stack_tests {
                             guard.push((uri.to_string(), headers, body));
                             guard.len()
                         };
+                        // Some relays return JSON even when streaming was requested.
+                        if turn_idx == 2 {
+                            return Json(json!({
+                                "candidates": [{ "content": { "parts": [{ "text": "All done." }] }, "finishReason": "STOP" }],
+                                "usageMetadata": { "promptTokenCount": 205000, "cachedContentTokenCount": 201000,
+                                    "candidatesTokenCount": 15, "thoughtsTokenCount": 10, "totalTokenCount": 205025 }
+                            })).into_response();
+                        }
+                        if turn_idx == 5 {
+                            return Json(json!({
+                                "responseId": "failed-compact",
+                                "candidates": [],
+                                "usageMetadata": { "promptTokenCount": 123, "thoughtsTokenCount": 7 }
+                            })).into_response();
+                        }
                         let sse = if turn_idx == 1 {
                             concat!(
                                 "data: {\"responseId\":\"gem_1\",\"modelVersion\":\"gemini-4-pro\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"Plan\"}]}}]}\n\n",
@@ -7194,7 +7214,7 @@ mod stack_tests {
                         (
                             [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
                             sse,
-                        )
+                        ).into_response()
                     },
                 ),
             )
@@ -7248,7 +7268,9 @@ mod stack_tests {
                     .collect::<Vec<_>>()
                     .join("\n");
                 if !data.is_empty() && data.trim() != "[DONE]" {
-                    events.push(serde_json::from_str(&data).unwrap());
+                    let event: Value = serde_json::from_str(&data).unwrap();
+                    assert_eq!(event["sequence_number"], events.len());
+                    events.push(event);
                 }
             }
             events
@@ -7408,7 +7430,7 @@ mod stack_tests {
         );
 
         let compact = handle_responses_compact(
-            State(state),
+            State(state.clone()),
             make_req(
                 "/v1/responses/compact",
                 json!({
@@ -7436,6 +7458,22 @@ mod stack_tests {
             .as_deref(),
             Some("All done.")
         );
+
+        state.config.write().await.enable_logging = true;
+        let failed = handle_responses_compact(
+            State(state.clone()),
+            make_req(
+                "/v1/responses/compact",
+                json!({ "model": "gpt-5.4", "input": "More work" }),
+            ),
+        )
+        .await;
+        assert!(matches!(failed, Err(ProxyError::TransformError(_))));
+        let billed: u32 = state.db.conn.lock().unwrap().query_row(
+            "SELECT COUNT(*) FROM proxy_request_logs WHERE input_tokens = 123 AND output_tokens = 7",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(billed, 1);
 
         let captured = recorded.requests.lock().unwrap();
         assert_eq!(captured[2].0, "/v1beta/models/gemini-4-pro:generateContent");
