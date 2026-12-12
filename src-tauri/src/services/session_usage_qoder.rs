@@ -557,7 +557,16 @@ mod tests {
             assert_eq!(session.real_total_tokens, 345);
             assert_eq!(db.rollup_and_prune(30).unwrap(), 3);
             let summary = db
-                .get_usage_summary(None, None, Some(AppType::Qoder.as_str()), None, None)
+                .get_usage_summary(
+                    None,
+                    None,
+                    Some(AppType::Qoder.as_str()),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
                 .unwrap();
             assert_eq!(summary.total_requests, 3);
             assert_eq!(summary.total_input_tokens, 240);
@@ -825,7 +834,16 @@ mod tests {
                 0
             );
             let summary = db
-                .get_usage_summary(None, None, Some(AppType::Qoder.as_str()), None, None)
+                .get_usage_summary(
+                    None,
+                    None,
+                    Some(AppType::Qoder.as_str()),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
                 .unwrap();
             assert_eq!(summary.total_requests, 3);
             assert_eq!(summary.real_total_tokens, 740);

@@ -131,6 +131,10 @@
     --heat-3: var(--chart-usage);
     --heat-4: #0e7490;
     --chart-2: #db2777;
+    --chart-3: #7c3aed;
+    --chart-4: #ea580c;
+    --chart-5: #16a34a;
+    --chart-6: #ca8a04;
     --chart-grid: #ececf0;
     /* 额度条时间进度基准（闸刀）配色：正常余量区淡底纹、偏快（橙）/极快（红）超速消耗段与透支缺口 */
     --quota-pace-track: rgba(15, 23, 42, 0.11);
@@ -225,6 +229,10 @@
     --heat-3: color-mix(in srgb, var(--chart-usage) 75%, transparent);
     --heat-4: var(--chart-usage);
     --chart-2: #f472b6;
+    --chart-3: #a78bfa;
+    --chart-4: #fb923c;
+    --chart-5: #4ade80;
+    --chart-6: #facc15;
     --chart-grid: #2c2c31;
     --quota-pace-track: rgba(255, 255, 255, 0.14);
     --quota-pace-over: var(--warning);

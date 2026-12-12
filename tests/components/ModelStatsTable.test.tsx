@@ -138,7 +138,7 @@ describe("ModelStatsTable", () => {
     expect(modelOrder()).toEqual(["fast", "slow", "none"]);
   });
 
-  it("goes back to the first page when the sort changes", () => {
+  it("goes back to the first page when sorting or project scope changes", () => {
     useModelStatsMock.mockReturnValue({
       isLoading: false,
       data: Array.from({ length: 25 }, (_, i) =>
@@ -146,7 +146,13 @@ describe("ModelStatsTable", () => {
       ),
     });
 
-    renderTable();
+    const { rerender } = render(
+      <ModelStatsTable
+        range={{ preset: "7d" }}
+        projectKeys={["first"]}
+        refreshIntervalMs={0}
+      />,
+    );
 
     expect(modelOrder()[0]).toBe("model-1");
     fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
@@ -155,5 +161,18 @@ describe("ModelStatsTable", () => {
     fireEvent.click(sortButton("usage.requests"));
     expect(modelOrder()[0]).toBe("model-25");
     expect(modelOrder()).toHaveLength(20);
+    fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
+    expect(modelOrder()[0]).toBe("model-5");
+    rerender(
+      <ModelStatsTable
+        range={{ preset: "7d" }}
+        projectKeys={["second"]}
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(modelOrder()[0]).toBe("model-25");
+    expect(useModelStatsMock.mock.calls.at(-1)?.[1].projectKeys).toEqual([
+      "second",
+    ]);
   });
 });

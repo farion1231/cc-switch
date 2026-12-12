@@ -509,7 +509,7 @@ fn import_records_with_cursor(
             // If retention already removed it, its tombstone still forbids resurrection.
             // Timing is only ever filled in: an unreadable native database keeps what was stored.
             let changed = tx
-                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR total_cost_usd!=?12 OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)) AND data_source='agy_session'")?
+                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,attribution_source=CASE WHEN provider_id='_agy_session' THEN 'unknown' ELSE 'session_meta' END,attribution_confidence=CASE WHEN provider_id='_agy_session' THEN 'unknown' ELSE 'exact' END,attribution_reason=CASE WHEN provider_id='_agy_session' THEN 'agy_native_session' ELSE '' END,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR total_cost_usd!=?12 OR attribution_source!=CASE WHEN provider_id='_agy_session' THEN 'unknown' ELSE 'session_meta' END OR attribution_confidence!=CASE WHEN provider_id='_agy_session' THEN 'unknown' ELSE 'exact' END OR attribution_reason!=CASE WHEN provider_id='_agy_session' THEN 'agy_native_session' ELSE '' END OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)) AND data_source='agy_session'")?
                 .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms])?;
             imported += changed as u32;
             skipped += u32::from(changed == 0);
@@ -520,13 +520,22 @@ fn import_records_with_cursor(
         // models remain unknown and unpriced; never fall back to the active provider.
         // 路由模式下代理可能已经用同一个 ID 记了这一步（genai 请求，见 `proxy::providers::agy::
         // session_usage_id`）：以代理那份为准，这里不插；上面的 UPDATE 也只改会话导入的行。
+        let attribution = if provider_id == "_agy_session" {
+            crate::services::usage_attribution::Attribution::unknown(
+                &provider_id,
+                "agy_native_session",
+            )
+        } else {
+            crate::services::usage_attribution::Attribution::exact(provider_id, "session_meta")
+        };
         let inserted = tx.prepare_cached("INSERT OR IGNORE INTO proxy_request_logs (
             request_id,provider_id,app_type,model,request_model,input_tokens,output_tokens,
             cache_read_tokens,cache_creation_tokens,input_cost_usd,output_cost_usd,
             cache_read_cost_usd,cache_creation_cost_usd,total_cost_usd,latency_ms,first_token_ms,status_code,
-            session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics
-        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)")?
-        .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id])?;
+            session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics,
+            attribution_source,attribution_confidence,attribution_reason
+        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9,?19,?20,?21)")?
+        .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, attribution.provider_id, attribution.source, attribution.confidence, attribution.reason])?;
         imported += inserted as u32;
         skipped += u32::from(inserted == 0);
     }
@@ -1109,6 +1118,11 @@ mod tests {
             (1, 0)
         );
         assert_eq!(timing(&db.conn.lock().unwrap(), 1), (0, None));
+        db.conn.lock().unwrap().execute(
+            "UPDATE proxy_request_logs SET attribution_source='proxy', attribution_confidence='exact'
+             WHERE request_id='agy:timed:1'",
+            [],
+        ).unwrap();
 
         let native = native_models::write_test_database(
             &dir.path().join("conversations/timed.db"),
@@ -1131,6 +1145,16 @@ mod tests {
             let conn = db.conn.lock().unwrap();
             assert_eq!(timing(&conn, 1), (5655, Some(5220)));
             assert_eq!(timing(&conn, 2), (44_600, Some(3100)));
+            let unknown: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM proxy_request_logs WHERE app_type='agy'
+                 AND attribution_source='unknown' AND attribution_confidence='unknown'
+                 AND attribution_reason='agy_native_session'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(unknown, 2);
             let model: String = conn
                 .query_row(
                     "SELECT model FROM proxy_request_logs WHERE request_id='agy:timed:2'",
@@ -1286,6 +1310,24 @@ mod tests {
                 ),
             ]
         );
+        let exact: String = conn.query_row(
+            "SELECT attribution_confidence FROM proxy_request_logs WHERE provider_id='deepseek-row'",
+            [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(exact, "exact");
+        conn.execute("UPDATE proxy_request_logs SET attribution_source='proxy', attribution_confidence='exact'", []).unwrap();
+        drop(conn);
+        // Retained native rows repair old defaults without touching proxy-owned records.
+        assert_eq!(import_records(&db, "s", &rows, None).unwrap(), (2, 0));
+        let conn = db.conn.lock().unwrap();
+        let quality: (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), SUM(attribution_confidence='unknown') FROM proxy_request_logs",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(quality, (2, 1));
     }
 
     /// 路由模式下代理和会话导入记的是同一步（`agy:<会话>:<步骤>`）：不论谁先到，都只剩一行，
