@@ -5,17 +5,17 @@ use super::*;
 
 pub(super) struct RepoArchive {
     pub(super) zip: zip::ZipArchive<fs::File>,
-    downloaded_bytes: u64,
+    pub(super) budget: Arc<SubmoduleBudget>,
 }
 
 pub(super) type ArchiveSymlinks = Vec<(PathBuf, String)>;
 
 impl RepoArchive {
-    pub(super) async fn open(file: fs::File) -> Result<Self> {
+    pub(super) async fn open(file: fs::File, budget: Arc<SubmoduleBudget>) -> Result<Self> {
         tokio::task::spawn_blocking(move || {
             Ok(Self {
-                downloaded_bytes: file.metadata()?.len(),
                 zip: SkillService::open_downloaded_archive(file)?,
+                budget,
             })
         })
         .await?
@@ -32,19 +32,12 @@ impl RepoArchive {
             })
     }
 
-    pub(super) fn extract(
-        self,
-        budget: &SubmoduleBudget,
-    ) -> Result<(tempfile::TempDir, ArchiveSymlinks)> {
+    pub(super) fn extract(self) -> Result<(tempfile::TempDir, ArchiveSymlinks)> {
         let snapshot = tempfile::tempdir()?;
-        anyhow::ensure!(
-            budget.charge_download(self.downloaded_bytes),
-            "Archive download budget exceeded"
-        );
         let links = SkillService::extract_repo_entries_with_budget(
             self.zip,
             snapshot.path(),
-            &mut budget.expanded.lock_recover(),
+            &mut self.budget.expanded.lock_recover(),
         )?;
         Ok((snapshot, links))
     }
@@ -381,8 +374,8 @@ impl SkillService {
                 .map_err(Self::submodule_load_error)?
         } else {
             let snapshot = tokio::task::spawn_blocking(move || {
-                let budget = SubmoduleBudget::default();
-                let (snapshot, links) = archive.extract(&budget)?;
+                let budget = Arc::clone(&archive.budget);
+                let (snapshot, links) = archive.extract()?;
                 Self::resolve_symlinks_in_dir(
                     snapshot.path(),
                     &links,
@@ -403,12 +396,13 @@ impl SkillService {
         token: Option<&str>,
         probed: Option<&ProbedGitRef>,
     ) -> Result<(RepoArchive, String, Option<String>, bool)> {
+        let budget = Arc::new(SubmoduleBudget::default());
         // 优先按探测到的不可变 commit SHA 下载归档，确保扫描结果与缓存 SHA 严格对应；
         // 仅当 commit 归档 404（如探测与下载间隙被 force-push）或未探测到时才回退分支下载，
         // 且分支回退结果不绑定未校验的 SHA。
         let (archive_file, resolved_branch, verified_sha, from_head_symref) = match probed {
             Some(probed) => match self
-                .download_commit_archive_bounded(repo, platform, &probed.commit_sha, token)
+                .download_commit_archive_bounded(repo, platform, &probed.commit_sha, token, &budget)
                 .await
             {
                 Ok(file) => (
@@ -421,7 +415,7 @@ impl SkillService {
                     let mut fallback_repo = repo.clone();
                     fallback_repo.branch = probed.branch.clone();
                     let (file, branch) = self
-                        .download_repo_archive_bounded(&fallback_repo, platform, token)
+                        .download_repo_archive_bounded(&fallback_repo, platform, token, &budget)
                         .await?;
                     let trusted_symref = probed.from_head_symref && branch == probed.branch;
                     (file, branch, None, trusted_symref)
@@ -430,14 +424,14 @@ impl SkillService {
             },
             None => {
                 let (file, branch) = self
-                    .download_repo_archive_bounded(repo, platform, token)
+                    .download_repo_archive_bounded(repo, platform, token, &budget)
                     .await?;
                 (file, branch, None, false)
             }
         };
 
         Ok((
-            RepoArchive::open(archive_file).await?,
+            RepoArchive::open(archive_file, budget).await?,
             resolved_branch,
             verified_sha,
             from_head_symref,
@@ -620,11 +614,12 @@ impl SkillService {
         platform: RepoPlatform,
         commit_sha: &str,
         token: Option<&str>,
+        budget: &SubmoduleBudget,
     ) -> Result<fs::File> {
         let url = Self::build_commit_archive_url(repo, platform, commit_sha, token.is_some())?;
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
-            self.download_archive_file(repo, &url, token, None),
+            self.download_archive_file(repo, &url, token, budget),
         )
         .await
         .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
@@ -637,12 +632,13 @@ impl SkillService {
         repo: &SkillRepo,
         platform: RepoPlatform,
         token: Option<&str>,
+        budget: &SubmoduleBudget,
     ) -> Result<(fs::File, String)> {
         Self::validate_repo(repo)?;
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
             Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
-                self.download_archive_file(repo, &url, token, None).await
+                self.download_archive_file(repo, &url, token, budget).await
             }),
         )
         .await
@@ -684,16 +680,14 @@ impl SkillService {
         repo: &SkillRepo,
         url: &str,
         token: Option<&str>,
-        budget: Option<&super::submodules::SubmoduleBudget>,
+        budget: &SubmoduleBudget,
     ) -> Result<fs::File> {
         #[cfg(test)]
         if let Some(responses) = &self.submodule_http_fixture {
             let bytes = responses
                 .get(url)
                 .ok_or_else(|| anyhow!("Missing archive fixture: {url}"))?;
-            if budget.is_some_and(|budget| !budget.charge_download(bytes.len() as u64)) {
-                return Err(anyhow!("Archive download budget exceeded"));
-            }
+            budget.charge_download(bytes.len() as u64)?;
             let mut file = tempfile::tempfile()?;
             std::io::Write::write_all(&mut file, bytes)?;
             return Ok(file);
@@ -731,22 +725,11 @@ impl SkillService {
         // 归档写进匿名临时文件（关闭即删，失败路径也不留残留），内存只占一个块。
         let mut response = response;
         let mut body = std::io::BufWriter::new(tempfile::tempfile()?);
-        let mut received: u64 = 0;
         while let Some(chunk) = timeout(DOWNLOAD_STALL_TIMEOUT, response.chunk())
             .await
             .map_err(|_| Self::download_stalled_error(repo))??
         {
-            received = received.saturating_add(chunk.len() as u64);
-            if received > MAX_ARCHIVE_DOWNLOAD_BYTES
-                || budget.is_some_and(|budget| !budget.charge_download(chunk.len() as u64))
-            {
-                let limit_mb = (MAX_ARCHIVE_DOWNLOAD_BYTES / 1024 / 1024).to_string();
-                return Err(anyhow::anyhow!(format_skill_error(
-                    "ARCHIVE_DOWNLOAD_TOO_LARGE",
-                    &[("limit_mb", &limit_mb)],
-                    None,
-                )));
-            }
+            budget.charge_download(chunk.len() as u64)?;
             std::io::Write::write_all(&mut body, &chunk)?;
         }
 

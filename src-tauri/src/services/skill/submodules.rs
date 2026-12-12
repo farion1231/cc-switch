@@ -19,11 +19,20 @@ pub(super) struct SubmoduleBudget {
 }
 
 impl SubmoduleBudget {
-    pub(super) fn charge_download(&self, bytes: u64) -> bool {
-        self.downloaded
+    pub(super) fn charge_download(&self, bytes: u64) -> Result<()> {
+        let total = self
+            .downloaded
             .fetch_add(bytes, Ordering::Relaxed)
-            .saturating_add(bytes)
-            <= MAX_ARCHIVE_DOWNLOAD_BYTES
+            .saturating_add(bytes);
+        if total > MAX_ARCHIVE_DOWNLOAD_BYTES {
+            let limit_mb = (MAX_ARCHIVE_DOWNLOAD_BYTES / 1024 / 1024).to_string();
+            return Err(anyhow!(format_skill_error(
+                "ARCHIVE_DOWNLOAD_TOO_LARGE",
+                &[("limit_mb", &limit_mb)],
+                None,
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -90,7 +99,9 @@ impl SkillService {
         let (archive, revision) = match verified_sha {
             Some(sha) => (archive, sha.to_owned()),
             None => {
-                drop(archive);
+                // Discard the branch ZIP but keep its transfer charged to this checkout.
+                drop(archive.zip);
+                let budget = archive.budget;
                 let revision = self
                     .repo_branch_revision(repo, platform, &repo.branch, token)
                     .await
@@ -98,15 +109,13 @@ impl SkillService {
                         localized_submodule_error("SUBMODULE_TREE_UNAVAILABLE", error)
                     })?;
                 let file = self
-                    .download_commit_archive_bounded(repo, platform, &revision, token)
+                    .download_commit_archive_bounded(repo, platform, &revision, token, &budget)
                     .await?;
-                (RepoArchive::open(file).await?, revision)
+                (RepoArchive::open(file, budget).await?, revision)
             }
         };
-        let budget = Arc::new(SubmoduleBudget::default());
-        let extract_budget = Arc::clone(&budget);
-        let (snapshot, links) =
-            tokio::task::spawn_blocking(move || archive.extract(&extract_budget)).await??;
+        let budget = Arc::clone(&archive.budget);
+        let (snapshot, links) = tokio::task::spawn_blocking(move || archive.extract()).await??;
         let snapshot = Arc::new(snapshot);
         let sources = self
             .materialize_submodules(repo, &revision, &snapshot, budget, links)
@@ -241,12 +250,7 @@ impl SkillService {
                             token.is_some(),
                         )?;
                         let file = self
-                            .download_archive_file(
-                                &child.repo,
-                                &url,
-                                token.as_deref(),
-                                Some(&budget),
-                            )
+                            .download_archive_file(&child.repo, &url, token.as_deref(), &budget)
                             .await?;
                         // Keep the parent alive if the async download is cancelled during extraction.
                         let snapshot = Arc::clone(snapshot);
@@ -2089,8 +2093,74 @@ ld.git # comment
     #[test]
     fn submodule_downloads_share_a_single_budget() {
         let budget = SubmoduleBudget::default();
-        assert!(budget.charge_download(MAX_ARCHIVE_DOWNLOAD_BYTES - 1));
-        assert!(budget.charge_download(1));
-        assert!(!budget.charge_download(1));
+        budget
+            .charge_download(MAX_ARCHIVE_DOWNLOAD_BYTES - 1)
+            .unwrap();
+        budget.charge_download(1).unwrap();
+        assert!(budget.charge_download(1).is_err());
+    }
+
+    #[tokio::test]
+    async fn branch_fallback_and_pinned_archives_share_download_budget() {
+        let branch = archive(&[("catalog/.gitmodules", "")], &[]);
+        let modules = "[submodule \"child\"]\n path = child\n url = ../child.git\n";
+        let pinned = archive(&[("catalog/.gitmodules", modules)], &[]);
+        let child = archive(&[("child/SKILL.md", "child")], &[]);
+        let total = (branch.len() + pinned.len() + child.len()) as u64;
+        let home = tempfile::tempdir().unwrap();
+        let (store, _) = crate::services::skill_repo_tokens::tests::memory_store(home.path());
+        let mut service = SkillService::new().with_repo_tokens(store);
+        service.submodule_http_fixture = Some(Arc::new(HashMap::from([
+            (
+                "https://github.com/example/catalog/archive/refs/heads/main.zip".into(),
+                branch,
+            ),
+            (
+                "https://api.github.com/repos/example/catalog/branches/main".into(),
+                serde_json::to_vec(&serde_json::json!({"commit":{"sha":PARENT_SHA}})).unwrap(),
+            ),
+            (
+                format!("https://github.com/example/catalog/archive/{PARENT_SHA}.zip"),
+                pinned,
+            ),
+            (
+                format!(
+                    "https://api.github.com/repos/example/catalog/git/trees/{PARENT_SHA}?recursive=1"
+                ),
+                serde_json::to_vec(&serde_json::json!({"truncated": false, "tree": [
+                    {"path": "child", "mode": "160000", "type": "commit", "sha": CHILD_SHA}
+                ]}))
+                .unwrap(),
+            ),
+            (
+                format!("https://github.com/example/child/archive/{CHILD_SHA}.zip"),
+                child,
+            ),
+        ])));
+
+        let repo = repo();
+        let platform = RepoPlatform::GitHub;
+        for excess in [0, 1] {
+            let (archive, _, revision, _) = service
+                .download_resolved_archive(&repo, platform, None, None)
+                .await
+                .unwrap();
+            // Simulate a nearly full budget without allocating a large ZIP.
+            archive
+                .budget
+                .charge_download(MAX_ARCHIVE_DOWNLOAD_BYTES - total + excess)
+                .unwrap();
+            let result = service
+                .unpack_with_submodules(&repo, platform, None, archive, revision.as_deref())
+                .await;
+            if excess == 0 {
+                let (snapshot, _) = result.unwrap();
+                assert!(snapshot.path().join("child/SKILL.md").is_file());
+            } else {
+                let error = result.err().expect("one byte over the download limit");
+                let error: serde_json::Value = serde_json::from_str(&error.to_string()).unwrap();
+                assert_eq!(error["code"], "ARCHIVE_DOWNLOAD_TOO_LARGE");
+            }
+        }
     }
 }
