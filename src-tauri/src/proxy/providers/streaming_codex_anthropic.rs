@@ -101,12 +101,7 @@ impl AnthropicToResponsesState {
 
     fn responses_usage(&self) -> Value {
         if self.anthropic_usage.is_empty() {
-            return json!({
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "total_tokens": 0,
-                "output_tokens_details": { "reasoning_tokens": 0 }
-            });
+            return build_responses_usage_from_anthropic(None);
         }
         build_responses_usage_from_anthropic(Some(&Value::Object(self.anthropic_usage.clone())))
     }
@@ -1456,6 +1451,39 @@ mod tests {
                 "{stop_reason}"
             );
             assert!(!merged.contains("\"type\":\"compaction\""), "{stop_reason}");
+        }
+    }
+
+    #[tokio::test]
+    async fn usage_always_carries_input_tokens_details() {
+        // 回归保护：没有缓存命中时 usage 也必须带 input_tokens_details，
+        // 否则 Grok Build 报 "missing field `input_tokens_details`"。
+        let input = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_u\",\"model\":\"claude\"}}\n\n",
+            "event: content_block_start\n",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\n",
+            "event: content_block_stop\n",
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        );
+
+        let events = parse_sse_events(&run(input).await);
+        for event_type in ["response.created", "response.completed"] {
+            let event = events
+                .iter()
+                .find(|event| event["type"] == event_type)
+                .unwrap();
+            assert_eq!(
+                event["response"]["usage"]["input_tokens_details"],
+                json!({ "cached_tokens": 0 }),
+                "{event_type}"
+            );
         }
     }
 }
