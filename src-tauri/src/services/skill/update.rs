@@ -215,6 +215,19 @@ impl SkillService {
         skill: &InstalledSkill,
         mut installed: impl Iterator<Item = &'b InstalledSkill>,
     ) -> Option<&'a DiscoverableSkill> {
+        let branch = skill.repo_branch.as_deref().unwrap_or("main");
+        let document = |url: &str| self.document_source(url, branch);
+        let stored_doc = skill.readme_url.as_deref().and_then(document);
+        // A discovery key preserves the full catalog path. Use it only within
+        // the same source document, as a mount can be replaced between scans.
+        if let Some(stored) = &stored_doc {
+            if let Some(exact) = remote_skills.iter().find(|remote| {
+                remote.key == skill.id
+                    && remote.readme_url.as_deref().and_then(document).as_ref() == Some(stored)
+            }) {
+                return Some(exact);
+            }
+        }
         let candidate = self.find_remote_skill_for_install(
             remote_skills,
             &skill.directory,
@@ -227,16 +240,10 @@ impl SkillService {
         }
         // Repeated mounts point at the same child document. A surviving mount
         // can be a relocation only if no installed sibling still claims it.
-        let document = |url: &str| {
-            Some((
-                self.doc_url_repository(url)?,
-                self.extract_doc_path_from_url(url)?,
-            ))
-        };
         let Some(source_doc) = candidate.readme_url.as_deref().and_then(document) else {
             return Some(candidate);
         };
-        if skill.readme_url.as_deref().and_then(document).as_ref() != Some(&source_doc) {
+        if stored_doc.as_ref() != Some(&source_doc) {
             return Some(candidate);
         }
         let claimed = installed.any(|other| {

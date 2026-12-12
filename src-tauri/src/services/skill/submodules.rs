@@ -350,16 +350,7 @@ impl SkillService {
         if url.query().is_some() || url.fragment().is_some() {
             return None;
         }
-        let doc = self.https_doc_path(&url, |doc| {
-            doc.allows_pinned_document
-                && doc
-                    .ref_and_path
-                    .split_once('/')
-                    .is_some_and(|(revision, path)| {
-                        Self::valid_git_object_id(revision)
-                            && path.rsplit('/').next() == Some("SKILL.md")
-                    })
-        })?;
+        let doc = self.https_doc_path(&url, |doc| doc.pinned_revision().is_some())?;
         let repository = doc.repository_url(&url);
         Self::validate_repo(parent).ok()?;
         let hosts = self
@@ -581,7 +572,7 @@ impl SkillService {
         Ok(child)
     }
 
-    fn valid_git_object_id(value: &str) -> bool {
+    pub(super) fn valid_git_object_id(value: &str) -> bool {
         matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
@@ -1040,6 +1031,20 @@ mod tests {
         );
 
         let db = Arc::new(Database::memory().unwrap());
+        for stale_url in [
+            format!("https://github.com/example/other/blob/{CHILD_SHA}/SKILL.md"),
+            format!("https://github.com/example/child/blob/{CHILD_SHA}/other/SKILL.md"),
+        ] {
+            let stale = DiscoverableSkill {
+                readme_url: Some(stale_url),
+                ..child_skill.clone()
+            };
+            let error = service
+                .install(&db, &stale, &AppType::Claude)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
+        }
         let installed_alias = service
             .install(&db, alias_skill, &AppType::Claude)
             .await
@@ -1083,12 +1088,14 @@ mod tests {
         // GitHub treats the new spelling as the same repository.
         let updated_modules =
             modules.replace("../child.git", "https://github.com/Example/Child.git");
-        let updated_parent = archive(
+        let updated_parent = archive_with_links(
             &[
                 ("catalog/.gitmodules", &updated_modules),
                 ("catalog/skills/local/SKILL.md", "---\nname: local\n---\n"),
             ],
             &["catalog/skills/child/"],
+            // The update scan sees both paths, even though discovery lists one.
+            &[("catalog/vendor/child", "../skills/child")],
         );
         let updated_child = archive(
             &[
@@ -1128,6 +1135,61 @@ mod tests {
             "updated child content"
         );
         assert!(!installed_dir.join("scripts/shared/tool.txt").exists());
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn stale_submodule_selection_cannot_install_another_source() {
+        let _home = crate::test_support::TestHome::new();
+        let db = Arc::new(Database::memory().unwrap());
+        let fixture = tempfile::tempdir().unwrap();
+        let other = fixture.path().join("vendor/child");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("SKILL.md"), "---\nname: other\n---\n").unwrap();
+        let service = SkillService {
+            repo_fixture: Some(fixture.path().to_owned()),
+            ..SkillService::new()
+        };
+        let current = service.discover_repo(&repo()).await.skills.remove(0);
+        let mut selected = current.clone();
+        selected.name = "child".into();
+        // A child can even be an earlier commit of this same catalog.
+        for (path, child) in [
+            ("vendor/child", "child"),
+            ("skills/child", "child"),
+            ("vendor/child", "catalog"),
+        ] {
+            selected.readme_url = Some(format!(
+                "https://github.com/example/{child}/blob/{CHILD_SHA}/SKILL.md"
+            ));
+            selected.directory = path.into();
+            selected.key = format!("example/catalog:{path}");
+            let error = service
+                .install(&db, &selected, &AppType::Claude)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
+            assert!(db.get_all_installed_skills().unwrap().is_empty());
+            assert!(!SkillService::get_installed_skill_dir("child")
+                .unwrap()
+                .exists());
+        }
+
+        // An existing installation of the self-submodule has the same catalog key.
+        let mut installed = service
+            .install(&db, &current, &AppType::Claude)
+            .await
+            .unwrap();
+        installed.readme_url = Some(format!(
+            "https://github.com/example/catalog/blob/{CHILD_SHA}/vendor/child/SKILL.md"
+        ));
+        installed.content_hash = Some("previous".into());
+        db.save_skill(&installed).unwrap();
+        let report = service.check_updates_report(&db).await.unwrap();
+        assert!(report.failures.is_empty());
+        assert!(report.updates.is_empty());
+        let error = service.update_skill(&db, &installed.id).await.unwrap_err();
+        assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
     }
 
     #[tokio::test]
@@ -1651,6 +1713,7 @@ mod tests {
         let modules = concat!(
             "[submodule \"v1\"]\n path = skills/v1\n url = ../child.git\n",
             "[submodule \"v2\"]\n path = skills/v2\n url = ../child.git\n",
+            "[submodule \"other\"]\n path = vendor/v2\n url = ../child.git\n",
         );
         let parent = archive(
             &[("catalog/.gitmodules", modules)],
@@ -1675,6 +1738,7 @@ mod tests {
             ),
             serde_json::json!({"truncated":false,"tree":[
                 {"path":"skills/v1","mode":"160000","type":"commit","sha":CHILD_SHA},
+                {"path":"vendor/v2","mode":"160000","type":"commit","sha":CHILD_SHA},
                 {"path":"skills/v2","mode":"160000","type":"commit","sha":HELPER_SHA}
             ]})
             .to_string()
@@ -1949,8 +2013,8 @@ ld.git # comment
         let service = SkillService::new();
         let url = format!("https://github.com/Acme/Tool/blob/{CHILD_SHA}/Docs/SKILL.md");
         assert_eq!(
-            service.doc_url_repository(&url).as_deref(),
-            Some("https://github.com/acme/tool")
+            service.document_source(&url, "main").unwrap().repository,
+            "https://github.com/acme/tool"
         );
         assert_eq!(
             service.extract_doc_path_from_url(&url).as_deref(),
@@ -1958,8 +2022,8 @@ ld.git # comment
         );
         let gitlab = format!("https://gitlab.com/Acme/Tool/-/blob/{CHILD_SHA}/Docs/SKILL.md");
         assert_eq!(
-            service.doc_url_repository(&gitlab).as_deref(),
-            Some("https://gitlab.com/Acme/Tool")
+            service.document_source(&gitlab, "main").unwrap().repository,
+            "https://gitlab.com/Acme/Tool"
         );
     }
 
@@ -2033,6 +2097,13 @@ ld.git # comment
         assert!(SkillService::new()
             .find_remote_skill_for_install(&ambiguous, "v1", "v1", None)
             .is_none());
+        let aliases = [
+            example("first/v1", HELPER_SHA),
+            example("second/v1", HELPER_SHA),
+        ];
+        assert!(SkillService::new()
+            .find_remote_skill_for_install(&aliases, "v1", "v1", Some(&stored))
+            .is_some());
         let removed = format!("https://github.com/example/removed/blob/{CHILD_SHA}/SKILL.md");
         assert!(SkillService::new()
             .find_remote_skill_for_install(&skills, "v1", "v1", Some(&removed))

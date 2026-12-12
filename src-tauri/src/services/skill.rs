@@ -682,6 +682,20 @@ const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
 /// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
 pub(crate) const DISCOVERY_SCAN_VERSION: u32 = 2;
 
+/// A catalog and a child pinned to an older commit can share a repository.
+#[derive(PartialEq, Eq)]
+struct DocumentSource {
+    repository: String,
+    path: String,
+    pinned: bool,
+}
+
+impl DocumentSource {
+    fn same_repository(&self, other: &Self) -> bool {
+        self.repository == other.repository && self.pinned == other.pinned
+    }
+}
+
 /// The repository and revision suffix of a forge document URL.
 struct RepoDocPath<'a> {
     repository: &'a str,
@@ -742,6 +756,14 @@ impl<'a> RepoDocPath<'a> {
             [dashed, anchored]
         };
         candidates.into_iter().flatten().find(accepts)
+    }
+
+    fn pinned_revision(&self) -> Option<&str> {
+        let (revision, path) = self.ref_and_path.split_once('/')?;
+        (self.allows_pinned_document
+            && SkillService::valid_git_object_id(revision)
+            && path.rsplit('/').next() == Some("SKILL.md"))
+        .then_some(revision)
     }
 
     fn repository_url(&self, url: &url::Url) -> String {
@@ -838,14 +860,21 @@ impl SkillService {
         (!path.is_empty()).then(|| path.to_string())
     }
 
-    /// Identify the source repository independently of its branch or commit.
-    fn doc_url_repository(&self, url: &str) -> Option<String> {
-        let url = url::Url::parse(url).ok()?;
-        let mut repository = self.https_doc_path(&url, |_| true)?.repository_url(&url);
+    /// Keep the child document identity stable when the catalog advances its pin.
+    fn document_source(&self, link: &str, catalog_branch: &str) -> Option<DocumentSource> {
+        let url = url::Url::parse(link).ok()?;
+        let doc = self.https_doc_path(&url, |_| true)?;
+        let mut repository = doc.repository_url(&url);
         if url.host_str() == Some(GITHUB_HOST) && url.port().is_none() {
             repository.make_ascii_lowercase();
         }
-        Some(repository)
+        Some(DocumentSource {
+            repository,
+            path: self.extract_doc_path_from_url(link)?,
+            pinned: doc
+                .pinned_revision()
+                .is_some_and(|revision| revision != catalog_branch),
+        })
     }
 
     // ========== 路径管理 ==========
@@ -1208,6 +1237,32 @@ impl SkillService {
                 &doc_path,
             )
         });
+
+        // Discovery may predate this checkout. Search results only carry a
+        // homepage, but a discovered child must still occupy its original mount.
+        let selected = skill
+            .readme_url
+            .as_deref()
+            .and_then(|url| self.document_source(url, &skill.repo_branch));
+        if let (Some(_), Some(selected)) = (&downloaded_source, selected) {
+            let actual = readme_url
+                .as_deref()
+                .and_then(|url| self.document_source(url, &repo_branch));
+            let matches = actual.is_some_and(|actual| {
+                if selected.pinned {
+                    actual == selected && doc_path == format!("{}/SKILL.md", skill.directory)
+                } else {
+                    actual.same_repository(&selected)
+                }
+            });
+            if !matches {
+                return Err(anyhow!(format_skill_error(
+                    "SKILL_DIR_NOT_FOUND",
+                    &[("path", &skill.directory)],
+                    Some("checkRepoUrl"),
+                )));
+            }
+        }
 
         // Re-check after the network download: another install/uninstall may have
         // completed while the lock was intentionally released around `.await`.

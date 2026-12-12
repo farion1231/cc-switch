@@ -4123,8 +4123,11 @@ async fn install_existing_skill_directory_preserves_pinned_submodule_document() 
             ..parent.clone()
         };
         assert_eq!(
-            SkillService::new().doc_url_repository(&url).as_deref(),
-            Some(repository)
+            SkillService::new()
+                .document_source(&url, "main")
+                .unwrap()
+                .repository,
+            repository
         );
         assert_eq!(
             SkillService::new()
@@ -4170,7 +4173,13 @@ async fn install_existing_skill_directory_preserves_pinned_submodule_document() 
             .platform_cache
             .lock_recover()
             .insert(source.host.clone(), platform);
-        assert_eq!(service.doc_url_repository(&ambiguous), Some(repository));
+        assert_eq!(
+            service
+                .document_source(&ambiguous, "main")
+                .unwrap()
+                .repository,
+            repository
+        );
         assert_eq!(
             service.extract_doc_path_from_url(&ambiguous),
             Some(document)
