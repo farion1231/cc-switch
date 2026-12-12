@@ -1093,7 +1093,8 @@
         "windows": {
           "cmd": "Komut İstemi",
           "powershell": "PowerShell",
-          "wt": "Windows Terminali"
+          "wt": "Windows Terminali",
+          "pebrel": "Pebrel"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminali",

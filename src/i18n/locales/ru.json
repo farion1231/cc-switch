@@ -1093,7 +1093,8 @@
         "windows": {
           "cmd": "Командная строка",
           "powershell": "PowerShell",
-          "wt": "Windows Terminal"
+          "wt": "Windows Terminal",
+          "pebrel": "Pebrel"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminal",
