@@ -357,11 +357,17 @@ impl SkillService {
         if let Some(token) = token {
             request = Self::with_bearer(request, token).ok()?;
         }
-        let mut response = request
-            .send()
-            .await
-            .inspect_err(|e| log::warn!("探测 {host} 的平台失败，按 GitLab 处理: {e}"))
-            .ok()?;
+        let mut response = crate::proxy::http_client::send_with_proxy_fallback(
+            request,
+            if token.is_some() {
+                crate::proxy::http_client::ProxyClientPolicy::HttpsOnly
+            } else {
+                crate::proxy::http_client::ProxyClientPolicy::Default
+            },
+        )
+        .await
+        .inspect_err(|e| log::warn!("探测 {host} 的平台失败，按 GitLab 处理: {e}"))
+        .ok()?;
         let status = response.status().as_u16();
         // 响应体来自用户填的任意主机：只读开头一小段，够放下版本号就行
         let mut body = Vec::new();

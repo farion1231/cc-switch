@@ -9,10 +9,11 @@ vi.mock("react-i18next", () => ({
 const mutateAsyncMock = vi.fn();
 const testMutateAsyncMock = vi.fn();
 const scanMutateAsyncMock = vi.fn();
+const proxyConfig = vi.hoisted(() => ({ value: "http://127.0.0.1:7890" }));
 
 vi.mock("@/hooks/useGlobalProxy", () => ({
   useGlobalProxyUrl: () => ({
-    data: "http://127.0.0.1:7890",
+    data: proxyConfig.value,
     isLoading: false,
   }),
   useSetGlobalProxyUrl: () => ({
@@ -31,6 +32,7 @@ vi.mock("@/hooks/useGlobalProxy", () => ({
 
 describe("GlobalProxySettings", () => {
   beforeEach(() => {
+    proxyConfig.value = "http://127.0.0.1:7890";
     mutateAsyncMock.mockReset();
     testMutateAsyncMock.mockReset();
     scanMutateAsyncMock.mockReset();
@@ -40,7 +42,7 @@ describe("GlobalProxySettings", () => {
     render(<GlobalProxySettings />);
 
     const urlInput = screen.getByPlaceholderText(
-      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      "http://127.0.0.1:7890; socks5://127.0.0.1:1080",
     );
     // URL 对象会在末尾添加斜杠
     await waitFor(() => expect(urlInput).toHaveValue("http://127.0.0.1:7890/"));
@@ -50,7 +52,7 @@ describe("GlobalProxySettings", () => {
     render(<GlobalProxySettings />);
 
     const urlInput = screen.getByPlaceholderText(
-      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      "http://127.0.0.1:7890; socks5://127.0.0.1:1080",
     );
 
     fireEvent.change(urlInput, { target: { value: "http://localhost:8080" } });
@@ -67,7 +69,7 @@ describe("GlobalProxySettings", () => {
     render(<GlobalProxySettings />);
 
     const urlInput = screen.getByPlaceholderText(
-      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      "http://127.0.0.1:7890; socks5://127.0.0.1:1080",
     );
 
     // Wait for initial value to load
@@ -80,5 +82,52 @@ describe("GlobalProxySettings", () => {
     fireEvent.click(clearButton);
 
     expect(urlInput).toHaveValue("");
+  });
+
+  it("allows editing credentials shared by all proxy candidates", async () => {
+    proxyConfig.value =
+      "http://user:pass@proxy-one.test:8080; http://user:pass@proxy-two.test:8080";
+    render(<GlobalProxySettings />);
+
+    const usernameInput = screen.getByPlaceholderText(
+      "settings.globalProxy.username",
+    );
+    await waitFor(() => expect(usernameInput).toHaveValue("user"));
+    fireEvent.change(usernameInput, { target: { value: "new-user" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() =>
+      expect(mutateAsyncMock).toHaveBeenCalledWith(
+        "http://new-user:pass@proxy-one.test:8080/; http://new-user:pass@proxy-two.test:8080/",
+      ),
+    );
+  });
+
+  it("preserves different credentials for each proxy candidate", async () => {
+    proxyConfig.value =
+      "http://first:secret@proxy-one.test:8080; http://second:other@proxy-two.test:8080";
+    render(<GlobalProxySettings />);
+
+    const urlInput = screen.getByPlaceholderText(
+      "http://127.0.0.1:7890; socks5://127.0.0.1:1080",
+    );
+    await waitFor(() =>
+      expect(urlInput).toHaveValue(
+        "http://first:secret@proxy-one.test:8080; http://second:other@proxy-two.test:8080",
+      ),
+    );
+    fireEvent.change(urlInput, {
+      target: {
+        value:
+          "http://first:secret@proxy-one.test:8080; http://second:other@proxy-two.test:8081",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() =>
+      expect(mutateAsyncMock).toHaveBeenCalledWith(
+        "http://first:secret@proxy-one.test:8080; http://second:other@proxy-two.test:8081",
+      ),
+    );
   });
 });

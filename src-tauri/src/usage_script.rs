@@ -333,7 +333,12 @@ async fn send_http_request(config: &RequestConfig, timeout_secs: u64) -> Result<
     }
 
     // 发送请求
-    let resp = req.send().await.map_err(|e| {
+    let resp = crate::proxy::http_client::send_with_proxy_fallback(
+        req,
+        crate::proxy::http_client::ProxyClientPolicy::NoRedirect,
+    )
+    .await
+    .map_err(|e| {
         AppError::localized(
             "usage_script.request_failed",
             format!("请求失败: {e}"),

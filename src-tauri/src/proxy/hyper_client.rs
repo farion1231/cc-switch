@@ -315,6 +315,7 @@ pub async fn send_request(
     body: Vec<u8>,
     timeout: std::time::Duration,
     proxy_url: Option<&str>,
+    proxy_connect_timeout: std::time::Duration,
 ) -> Result<ProxyResponse, ProxyError> {
     // Extract our own OriginalHeaderCases if available
     let original_cases = original_extensions.get::<OriginalHeaderCases>().cloned();
@@ -331,14 +332,20 @@ pub async fn send_request(
         proxy_url.map(super::http_client::mask_url),
     );
 
-    if let Some(original_cases) = original_cases
-        .as_ref()
-        .filter(|cases| !cases.cases.is_empty())
-    {
+    if has_cases || proxy_url.is_some() {
+        let original_cases = original_cases.unwrap_or_default();
         // Primary path: use raw write + hyper handshake for exact header casing
         let result = tokio::time::timeout(
             timeout,
-            send_raw_request(&uri, &method, &headers, original_cases, &body, proxy_url),
+            send_raw_request(
+                &uri,
+                &method,
+                &headers,
+                &original_cases,
+                &body,
+                proxy_url,
+                timeout.min(proxy_connect_timeout),
+            ),
         )
         .await
         .map_err(|_| ProxyError::Timeout(format!("请求超时: {}s", timeout.as_secs())))?;
@@ -469,6 +476,7 @@ async fn send_raw_request(
     original_cases: &OriginalHeaderCases,
     body: &[u8],
     proxy_url: Option<&str>,
+    timeout: std::time::Duration,
 ) -> Result<ProxyResponse, RawExchangeError> {
     let scheme = uri.scheme_str().unwrap_or("https");
     let host = uri
@@ -502,7 +510,11 @@ async fn send_raw_request(
         proxy_url.is_none(),
         async {
             let stream = if let Some(proxy) = proxy_url {
-                connect_via_proxy(proxy, host, port).await?
+                tokio::time::timeout(timeout, connect_via_proxy(proxy, host, port))
+                    .await
+                    .map_err(|_| {
+                        ProxyError::Timeout("Upstream proxy connection timed out".into())
+                    })??
             } else {
                 ProxyStream::tcp(connect_direct(host, port).await?)
             };
@@ -1253,6 +1265,7 @@ mod tests {
             body,
             Duration::from_secs(30),
             proxy_url,
+            Duration::from_secs(30),
         )
         .await
     }

@@ -290,9 +290,20 @@ impl StreamCheckService {
             req = req.header("user-agent", ua);
         }
 
-        match req.send().await {
+        match crate::proxy::http_client::send_with_proxy_fallback(
+            req,
+            crate::proxy::http_client::ProxyClientPolicy::NoRedirect,
+        )
+        .await
+        {
             Ok(resp) => Ok(resp.status().as_u16()),
-            Err(e) => Err(Self::map_request_error(e)),
+            Err(error) => Err(error
+                .downcast::<reqwest::Error>()
+                .map(Self::map_request_error)
+                .unwrap_or_else(|error| ProbeFailure {
+                    message: error.to_string(),
+                    kind: None,
+                })),
         }
     }
 

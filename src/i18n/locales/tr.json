@@ -1247,7 +1247,7 @@
     "saving": "Kaydediliyor...",
     "globalProxy": {
       "label": "Küresel Vekil",
-      "hint": "Tüm istekleri proxy olarak gönderin (API, Beceri indirme vb.). Yerel yönlendirme etkinleştirildiğinde uygulama trafiği de bu proxy üzerinden yönlendirilir. Doğrudan bağlantı için boş bırakın.",
+      "hint": "Birden fazla proxy URL'sini noktalı virgülle ayırın. CC Switch yönlendirmesinden geçen isteklerde proxy bağlantısı başarısız olursa sonraki URL denenir. Başlatılan harici CLI araçları yalnızca ilk URL'yi kullanır. Doğrudan bağlantı için boş bırakın.",
       "username": "Kullanıcı adı (isteğe bağlı)",
       "password": "Şifre (isteğe bağlı)",
       "test": "Bağlantıyı Test Et",

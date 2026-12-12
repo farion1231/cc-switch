@@ -120,10 +120,15 @@ async fn platform_request(
 }
 
 async fn read_platform(request: reqwest::RequestBuilder) -> Result<Value, PlatformError> {
-    let response = request
-        .send()
-        .await
-        .map_err(|error| PlatformError::Failed(error.without_url().to_string()))?;
+    let response = crate::proxy::http_client::send_with_proxy_fallback(
+        request,
+        crate::proxy::http_client::ProxyClientPolicy::NoRedirect,
+    )
+    .await
+    .map_err(|error| match error.downcast::<reqwest::Error>() {
+        Ok(error) => PlatformError::Failed(error.without_url().to_string()),
+        Err(error) => PlatformError::Failed(error.to_string()),
+    })?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(PlatformError::Unauthorized);

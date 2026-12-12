@@ -12,15 +12,19 @@ use std::time::Duration;
 /// 全局代理 URL、主客户端和辅助客户端缓存共享同一把锁。
 struct ProxyHttpState {
     proxy_url: Option<String>,
+    proxy_urls: Vec<String>,
     client: Option<Client>,
+    proxy_clients: Vec<Client>,
     generation: u64,
-    no_redirect: Option<Client>,
-    https_only: Option<Client>,
+    no_redirect: Option<Vec<Client>>,
+    https_only: Option<Vec<Client>>,
 }
 
 static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
     proxy_url: None,
+    proxy_urls: Vec::new(),
     client: None,
+    proxy_clients: Vec::new(),
     generation: 0,
     no_redirect: None,
     https_only: None,
@@ -127,9 +131,13 @@ pub fn init(proxy_url: Option<&str>) -> Result<(), String> {
 /// # Returns
 /// 验证成功返回 Ok(())，失败返回错误信息
 pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
-    let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
-    // 只调用 build_client 来验证，但不应用
-    build_client(effective_url)?;
+    let candidates = parse_proxy_urls(proxy_url)?;
+    for candidate in &candidates {
+        build_client(Some(candidate))?;
+    }
+    if candidates.is_empty() {
+        build_client(None)?;
+    }
     Ok(())
 }
 
@@ -141,15 +149,30 @@ pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 /// # Arguments
 /// * `proxy_url` - 代理 URL，None 或空字符串表示直连
 pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
+    let proxy_urls = parse_proxy_urls(proxy_url)?;
     let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
-    let client = build_client(effective_url)?;
+    let proxy_clients = proxy_urls
+        .iter()
+        .map(|proxy_url| {
+            build_client_from(
+                candidate_builder(base_builder(), proxy_urls.len()),
+                Some(proxy_url),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let client = match proxy_clients.first() {
+        Some(client) => client.clone(),
+        None => build_client(None)?,
+    };
     let mut state = PROXY_STATE.write().map_err(|e| {
         log::error!("[GlobalProxy] [GP-001] Failed to acquire write lock: {e}");
         "Failed to update proxy: lock poisoned".to_string()
     })?;
     let next = ProxyHttpState {
         proxy_url: effective_url.map(str::to_owned),
+        proxy_urls,
         client: Some(client),
+        proxy_clients,
         generation: state.generation.wrapping_add(1),
         no_redirect: None,
         https_only: None,
@@ -245,16 +268,122 @@ pub fn get_for_url(url: &str) -> Client {
     }
 }
 
-/// 从同一份配置读取转发所需的代理 URL 和客户端。本机地址使用直连客户端。
-pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
+#[derive(Clone, Copy)]
+pub(crate) enum ProxyClientPolicy {
+    Default,
+    Global,
+    NoRedirect,
+    HttpsOnly,
+}
+
+tokio::task_local! {
+    static REDIRECT_STARTED: std::cell::Cell<bool>;
+}
+
+/// A connect error on a redirect can occur after an upstream handled the
+/// original request. Track redirects per send, even on pooled clients.
+pub(crate) async fn track_redirects<T>(send: impl std::future::Future<Output = T>) -> (T, bool) {
+    REDIRECT_STARTED
+        .scope(std::cell::Cell::new(false), async {
+            let result = send.await;
+            (result, REDIRECT_STARTED.with(std::cell::Cell::get))
+        })
+        .await
+}
+
+/// Send a replayable request through the configured proxy candidates in order.
+/// Only connection errors trigger a retry because the upstream may have already
+/// processed a request once response headers are being awaited.
+pub(crate) async fn send_with_proxy_fallback(
+    request: reqwest::RequestBuilder,
+    policy: ProxyClientPolicy,
+) -> anyhow::Result<reqwest::Response> {
+    let (configured_client, request) = request.build_split();
+    let request = request?;
+    let clients =
+        proxy_clients_for_policy(request.url().as_str(), policy).map_err(anyhow::Error::msg)?;
+    let mut clients = clients.into_iter();
+    let Some(first_client) = clients.next() else {
+        return Ok(configured_client.execute(request).await?);
+    };
+
+    let timeout = request
+        .timeout()
+        .copied()
+        .unwrap_or(DEFAULT_REQUEST_TIMEOUT);
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut request = request;
+    let mut client = first_client;
+    for next_client in clients {
+        let Some(mut attempt) = request.try_clone() else {
+            break;
+        };
+        *attempt.timeout_mut() =
+            Some(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        let (result, redirected) = track_redirects(client.execute(attempt)).await;
+        let error = match result {
+            Ok(response) => return Ok(response),
+            Err(error) => error,
+        };
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if redirected || !error.is_connect() || remaining.is_zero() {
+            return Err(error.into());
+        }
+        *request.timeout_mut() = Some(remaining);
+        client = next_client;
+    }
+    Ok(client.execute(request).await?)
+}
+
+fn proxy_clients_for_policy(url: &str, policy: ProxyClientPolicy) -> Result<Vec<Client>, String> {
+    let state = PROXY_STATE
+        .read()
+        .map_err(|_| "Failed to read HTTP client state: lock poisoned".to_string())?;
+    if (is_loopback_url(url) && !matches!(policy, ProxyClientPolicy::Global))
+        || state.proxy_urls.is_empty()
+    {
+        return Ok(Vec::new());
+    }
+
+    match policy {
+        ProxyClientPolicy::Default | ProxyClientPolicy::Global => Ok(state.proxy_clients.clone()),
+        ProxyClientPolicy::NoRedirect => match &state.no_redirect {
+            Some(clients) => Ok(clients.clone()),
+            None => {
+                drop(state);
+                get_or_init_secondary_clients(SecondarySlot::NoRedirect)
+            }
+        },
+        ProxyClientPolicy::HttpsOnly => match &state.https_only {
+            Some(clients) => Ok(clients.clone()),
+            None => {
+                drop(state);
+                get_or_init_secondary_clients(SecondarySlot::HttpsOnly)
+            }
+        },
+    }
+}
+
+/// Return all configured explicit proxy candidates in their configured order.
+pub(crate) fn upstream_candidates_for_url(url: &str) -> (Vec<(String, Client)>, Client) {
     if is_loopback_url(url) {
-        return (None, direct_client());
+        return (Vec::new(), direct_client());
     }
     PROXY_STATE
         .read()
         .ok()
-        .and_then(|state| Some((state.proxy_url.clone(), state.client.clone()?)))
-        .unwrap_or_else(|| (None, fallback_client()))
+        .and_then(|state| {
+            Some((
+                state
+                    .proxy_urls
+                    .iter()
+                    .cloned()
+                    .zip(state.proxy_clients.iter().cloned())
+                    .collect(),
+                state.client.clone()?,
+            ))
+        })
+        .unwrap_or_else(|| (Vec::new(), fallback_client()))
 }
 
 fn direct_client() -> Client {
@@ -295,9 +424,15 @@ fn host_is_loopback(host: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 获取当前代理 URL
-///
-/// 返回当前配置的代理 URL，None 表示直连。
+/// Return the first proxy candidate for child processes that accept one URL.
+pub fn get_current_proxy_candidate() -> Option<String> {
+    PROXY_STATE
+        .read()
+        .ok()
+        .and_then(|state| state.proxy_urls.first().cloned())
+}
+
+#[cfg(test)]
 pub fn get_current_proxy_url() -> Option<String> {
     PROXY_STATE
         .read()
@@ -305,11 +440,64 @@ pub fn get_current_proxy_url() -> Option<String> {
         .and_then(|state| state.proxy_url.clone())
 }
 
+/// Split a proxy setting into ordered candidates and validate each URL.
+pub fn parse_proxy_urls(proxy_url: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(value) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let candidates = value
+        .split(';')
+        .map(str::trim)
+        .filter(|candidate| !candidate.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Err("Proxy URL is empty".to_string());
+    }
+    for candidate in &candidates {
+        build_client(Some(candidate))?;
+    }
+    Ok(candidates)
+}
+
+#[cfg(test)]
+mod proxy_url_list_tests {
+    use super::parse_proxy_urls;
+
+    #[test]
+    fn parses_ordered_proxy_urls_and_ignores_empty_entries() {
+        assert_eq!(
+            parse_proxy_urls(Some(" http://127.0.0.1:7890 ; ; socks5://127.0.0.1:1080; ",))
+                .unwrap(),
+            ["http://127.0.0.1:7890", "socks5://127.0.0.1:1080"]
+        );
+    }
+
+    #[test]
+    fn rejects_the_list_when_any_candidate_is_invalid() {
+        assert!(
+            parse_proxy_urls(Some("http://127.0.0.1:7890; invalid://127.0.0.1:1080",)).is_err()
+        );
+    }
+
+    #[test]
+    fn empty_value_stays_direct() {
+        assert!(parse_proxy_urls(None).unwrap().is_empty());
+        assert!(parse_proxy_urls(Some(" ; ; ")).is_err());
+    }
+}
+
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// 两种客户端共用的参数
 fn base_builder() -> reqwest::ClientBuilder {
     Client::builder()
-        .timeout(Duration::from_secs(600))
+        .timeout(DEFAULT_REQUEST_TIMEOUT)
         .connect_timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let _ = REDIRECT_STARTED.try_with(|flag| flag.set(true));
+            reqwest::redirect::Policy::default().redirect(attempt)
+        }))
         .pool_max_idle_per_host(10)
         .tcp_keepalive(Duration::from_secs(60))
         // 禁用 reqwest 自动解压：防止 reqwest 覆盖客户端原始 accept-encoding header。
@@ -326,20 +514,21 @@ enum SecondarySlot {
     HttpsOnly,
 }
 
-fn build_no_redirect_client(proxy_url: Option<&str>) -> Result<Client, String> {
-    build_client_from(
-        base_builder().redirect(reqwest::redirect::Policy::none()),
-        proxy_url,
-    )
+pub(crate) fn explicit_proxy_connect_timeout(count: usize) -> Duration {
+    Duration::from_secs(if count > 1 { 5 } else { 30 })
 }
 
-fn build_https_only_client(proxy_url: Option<&str>) -> Result<Client, String> {
-    build_client_from(base_builder().https_only(true), proxy_url)
+fn candidate_builder(builder: reqwest::ClientBuilder, count: usize) -> reqwest::ClientBuilder {
+    if count > 1 {
+        builder.connect_timeout(explicit_proxy_connect_timeout(count))
+    } else {
+        builder
+    }
 }
 
-fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
+fn get_or_init_secondary_clients(slot: SecondarySlot) -> Result<Vec<Client>, String> {
     loop {
-        let (generation, proxy_url) = {
+        let (generation, proxy_urls) = {
             let state = PROXY_STATE
                 .read()
                 .map_err(|_| "Failed to read HTTP client state: lock poisoned".to_string())?;
@@ -350,13 +539,27 @@ fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
             if let Some(client) = cached {
                 return Ok(client.clone());
             }
-            (state.generation, state.proxy_url.clone())
+            (state.generation, state.proxy_urls.clone())
         };
 
-        let client = match slot {
-            SecondarySlot::NoRedirect => build_no_redirect_client(proxy_url.as_deref())?,
-            SecondarySlot::HttpsOnly => build_https_only_client(proxy_url.as_deref())?,
+        let candidates = if proxy_urls.is_empty() {
+            vec![None]
+        } else {
+            proxy_urls.iter().map(|url| Some(url.as_str())).collect()
         };
+        let clients = candidates
+            .into_iter()
+            .map(|proxy_url| {
+                let builder = candidate_builder(base_builder(), proxy_urls.len());
+                let builder = match slot {
+                    SecondarySlot::NoRedirect => {
+                        builder.redirect(reqwest::redirect::Policy::none())
+                    }
+                    SecondarySlot::HttpsOnly => builder.https_only(true),
+                };
+                build_client_from(builder, proxy_url)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
         let mut state = PROXY_STATE
             .write()
@@ -369,8 +572,15 @@ fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
             SecondarySlot::NoRedirect => &mut state.no_redirect,
             SecondarySlot::HttpsOnly => &mut state.https_only,
         };
-        return Ok(target.get_or_insert(client).clone());
+        return Ok(target.get_or_insert(clients).clone());
     }
+}
+
+fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
+    get_or_init_secondary_clients(slot)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "No HTTP client is available".to_string())
 }
 
 fn direct_no_redirect_client() -> Result<Client, String> {
@@ -414,16 +624,30 @@ pub(crate) fn no_redirect_with_proxy(
     )
 }
 
-/// 用调用方自己的参数建客户端，代理规则同 [`get_for_url`]：本机地址直连，其余走设置里的
-/// 全局代理，没配时跟随系统代理。
-pub(crate) fn build_for_url(builder: reqwest::ClientBuilder, url: &str) -> Result<Client, String> {
+/// Build clients with caller-specific options and the current proxy order.
+pub(crate) fn build_candidates_for_url(
+    builder: impl Fn() -> reqwest::ClientBuilder,
+    url: &str,
+) -> Result<Vec<Client>, String> {
     if is_loopback_url(url) {
-        return builder
+        return builder()
             .no_proxy()
             .build()
+            .map(|client| vec![client])
             .map_err(|e| format!("Failed to build HTTP client: {e}"));
     }
-    build_client_from(builder, get_current_proxy_url().as_deref())
+    let proxy_urls = PROXY_STATE
+        .read()
+        .map_err(|_| "Failed to read HTTP client state: lock poisoned".to_string())?
+        .proxy_urls
+        .clone();
+    if proxy_urls.is_empty() {
+        return build_client_from(builder(), None).map(|client| vec![client]);
+    }
+    proxy_urls
+        .iter()
+        .map(|url| build_client_from(candidate_builder(builder(), proxy_urls.len()), Some(url)))
+        .collect()
 }
 
 /// 不跟随重定向、按目标地址选代理的客户端：本机地址直连，其余同 [`no_redirect`]。
@@ -526,6 +750,15 @@ fn proxy_points_to_loopback(value: &str) -> bool {
 
 /// 隐藏 URL 中的敏感信息（用于日志）
 pub fn mask_url(url: &str) -> String {
+    if url.contains(';') {
+        return url
+            .split(';')
+            .map(str::trim)
+            .filter(|candidate| !candidate.is_empty())
+            .map(mask_url)
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
     if let Ok(parsed) = url::Url::parse(url) {
         // 隐藏用户名和密码，保留 scheme、host 和端口
         let host = parsed.host_str().unwrap_or("?");
@@ -721,8 +954,8 @@ mod tests {
             .is_err());
         // 本机地址选到的直连客户端不受代理影响
         assert!(is_loopback_url(&url));
-        let (proxy_url, client) = upstream_for_url(&url);
-        assert!(proxy_url.is_none());
+        let (proxy_urls, client) = upstream_candidates_for_url(&url);
+        assert!(proxy_urls.is_empty());
         let resp = client
             .get(&url)
             .timeout(Duration::from_secs(5))
@@ -1006,5 +1239,129 @@ mod tests {
                 .as_u16(),
             200
         );
+    }
+}
+
+#[cfg(test)]
+mod proxy_request_fallback_tests {
+    use super::{
+        apply_proxy, get, send_with_proxy_fallback, test_support::SystemProxyEnv, ProxyClientPolicy,
+    };
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+
+    fn closed_local_port() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    const OK_RESPONSE: &[u8] =
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+
+    fn start_proxy(
+        response_delay: Duration,
+        response: &'static [u8],
+    ) -> (String, std::sync::mpsc::Receiver<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (accepted, receiver) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = accepted.send(());
+                let mut request = Vec::new();
+                let mut chunk = [0; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => return,
+                        Ok(count) => request.extend_from_slice(&chunk[..count]),
+                    }
+                }
+                thread::sleep(response_delay);
+                drop(listener);
+                let _ = stream.write_all(response);
+            }
+        });
+        (format!("http://{address}"), receiver)
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn retries_a_refused_proxy_with_the_next_candidate() {
+        let _env = SystemProxyEnv::enter();
+        let dead_port = closed_local_port();
+        let (working_proxy, accepted) = start_proxy(Duration::ZERO, OK_RESPONSE);
+        let proxies = format!("http://127.0.0.1:{dead_port};{working_proxy}");
+        apply_proxy(Some(&proxies)).unwrap();
+
+        let response = send_with_proxy_fallback(
+            get()
+                .get("http://upstream.invalid/test")
+                .timeout(Duration::from_secs(3)),
+            ProxyClientPolicy::Default,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        assert_eq!(response.text().await.unwrap(), "ok");
+        accepted.recv_timeout(Duration::from_secs(1)).unwrap();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn does_not_replay_when_the_redirect_connection_fails() {
+        let _env = SystemProxyEnv::enter();
+        let (redirecting_proxy, _) = start_proxy(
+            Duration::ZERO,
+            b"HTTP/1.1 303 See Other\r\nLocation: https://upstream.invalid/redirect\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        let (unused_proxy, accepted_second) = start_proxy(Duration::ZERO, OK_RESPONSE);
+        apply_proxy(Some(&format!("{redirecting_proxy};{unused_proxy}"))).unwrap();
+        let result = send_with_proxy_fallback(
+            get()
+                .post("http://upstream.invalid/submit")
+                .body("payload")
+                .timeout(Duration::from_secs(3)),
+            ProxyClientPolicy::Default,
+        )
+        .await;
+
+        assert!(result
+            .unwrap_err()
+            .downcast::<reqwest::Error>()
+            .unwrap()
+            .is_connect());
+        assert!(accepted_second
+            .recv_timeout(Duration::from_millis(100))
+            .is_err());
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn does_not_replay_after_a_proxy_accepts_the_request() {
+        let _env = SystemProxyEnv::enter();
+        let (slow_proxy, accepted_first) = start_proxy(Duration::from_millis(250), OK_RESPONSE);
+        let (unused_proxy, accepted_second) = start_proxy(Duration::ZERO, OK_RESPONSE);
+        let proxies = format!("{slow_proxy};{unused_proxy}");
+        apply_proxy(Some(&proxies)).unwrap();
+
+        let result = send_with_proxy_fallback(
+            get()
+                .post("http://upstream.invalid/submit")
+                .body("payload")
+                .timeout(Duration::from_millis(50)),
+            ProxyClientPolicy::Default,
+        )
+        .await;
+
+        assert!(result.is_err());
+        accepted_first.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(accepted_second
+            .recv_timeout(Duration::from_millis(350))
+            .is_err());
     }
 }

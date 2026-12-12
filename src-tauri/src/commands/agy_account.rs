@@ -440,7 +440,7 @@ fn format_unix_login_command(bin: Option<&Path>, proxy_vars: &[(&str, String)]) 
 /// Go 版 agy 不读系统代理：CC Switch 设了全局代理时，登录终端里也带上（含 SOCKS5）。
 /// 用户环境里已经设了的变量不覆盖。
 fn login_proxy_vars() -> Vec<(&'static str, String)> {
-    crate::proxy::http_client::get_current_proxy_url()
+    crate::proxy::http_client::get_current_proxy_candidate()
         .map(|url| {
             crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
                 std::env::var_os(key).is_some()

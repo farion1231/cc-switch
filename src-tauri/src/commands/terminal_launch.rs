@@ -296,7 +296,7 @@ pub async fn open_provider_terminal(
         &mut launch,
         &app_type,
         card_env_keys(provider),
-        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+        crate::proxy::http_client::get_current_proxy_candidate().as_deref(),
     );
     if skipPermissions == Some(true) {
         launch.skip_permissions();
@@ -856,7 +856,7 @@ pub(crate) fn open_agy_resume_terminal(
         &mut launch,
         &AppType::Agy,
         card_env_keys(provider),
-        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+        crate::proxy::http_client::get_current_proxy_candidate().as_deref(),
     );
     // 只有 Key 卡有私有目录（启动前打印的那行路径）；官方卡的参数可能只有 `--model`。
     if launch.detail.is_none() {
@@ -2549,7 +2549,7 @@ fn build_running_windows_bat(
 /// 设置里配了全局代理时，代理变量写在脚本里交给命令（脚本只给本人读写）。agy 登录自己
 /// 把代理拼进命令（含 SOCKS5），走 [`launch_terminal_running_with_exit_file`]，不经这里。
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
-    let proxy_env = crate::proxy::http_client::get_current_proxy_url()
+    let proxy_env = crate::proxy::http_client::get_current_proxy_candidate()
         .map(|url| crate::services::claude_account::login::global_proxy_env(&url, false, |_| false))
         .unwrap_or_default();
     launch_terminal_with_script(command_line, label, None, &proxy_env)
