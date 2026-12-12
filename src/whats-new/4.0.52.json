@@ -1,0 +1,33 @@
+{
+  "version": "4.0.52",
+  "items": [
+    {
+      "type": "new",
+      "zh": "支持 WorkBuddy AI（国际版），在「应用」页选择版本",
+      "zh-TW": "支援 WorkBuddy AI（國際版），在「應用」頁選擇版本",
+      "en": "WorkBuddy AI (international edition) is supported; pick the edition on the Apps page",
+      "ja": "WorkBuddy AI（国際版）に対応。「アプリ」ページで版を選択"
+    },
+    {
+      "type": "new",
+      "zh": "额度条新增时间进度线，一眼看出额度用得快还是慢",
+      "zh-TW": "額度條新增時間進度線，一眼看出額度用得快還是慢",
+      "en": "Quota bars show a time-pace line, so you can see if you're using quota too fast",
+      "ja": "クォータバーに時間の進捗線を追加。消費ペースが一目でわかります"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 聚合模式下，子 agent 可以用官方模型",
+      "zh-TW": "Codex 聚合模式下，子 agent 可以用官方模型",
+      "en": "In Codex aggregation, sub-agents can use official models",
+      "ja": "Codex の集約モードで、サブエージェントに公式モデルを使用可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "删除聚合里的 Antigravity 供应商不再让 CC Switch 卡死",
+      "zh-TW": "刪除聚合裡的 Antigravity 供應商不再讓 CC Switch 卡死",
+      "en": "Deleting an aggregated Antigravity provider no longer freezes CC Switch",
+      "ja": "集約中の Antigravity プロバイダーを削除しても CC Switch が固まらないように"
+    }
+  ]
+}

@@ -125,7 +125,7 @@ describe("ProviderCard with a Claude official account", () => {
       settingsConfig: { env: {} },
       meta: officialUsage(true),
     });
-    expect(await screen.findByText("· Max 20x")).toBeInTheDocument();
+    expect(await screen.findByText("· Ultra")).toBeInTheDocument();
     expect(
       screen.getByText("https://www.anthropic.com/claude-code"),
     ).toBeInTheDocument();

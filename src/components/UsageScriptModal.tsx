@@ -343,8 +343,19 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ?.replace(/\/+$/, "")
               .replace(/\/chat\/completions$/, ""),
           };
-        } else if (appId === "openclaw") {
-          // OpenClaw: settingsConfig 顶层扁平（camelCase，对应 openclaw.json）
+        } else if (appId === "codebuddy") {
+          // CodeBuddy models.json entry: url is the full chat/completions endpoint,
+          // same trim as the backend resolver.
+          const root = config as any;
+          const url: string | undefined = root.url;
+          return {
+            apiKey: root.apiKey,
+            baseUrl: url
+              ?.replace(/\/+$/, "")
+              .replace(/\/chat\/completions$/, ""),
+          };
+        } else if (appId === "openclaw" || appId === "qoder") {
+          // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
           return {
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
@@ -352,9 +363,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         } else if (
           appId === "opencode" ||
           appId === "dsh" ||
-          appId === "mcode"
+          appId === "mcode" ||
+          appId === "zcode"
         ) {
-          // OpenCode / DeepSeek Harness / MiniMax Code: 凭据嵌在 options.{baseURL, apiKey}。
+          // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
           const options = (config as any).options || {};
           return {
             apiKey: options.apiKey,
@@ -403,11 +415,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
-  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）
+  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）；Antigravity 官方卡
+  // 不论绑没绑号都默认开
   const defaultsToEnabled =
     isBoundCodexOfficial ||
     Boolean(claudeBoundAccountId) ||
-    Boolean(grokBoundAccountId);
+    Boolean(grokBoundAccountId) ||
+    (appId === "agy" && isOfficialSubscription);
 
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;
@@ -717,6 +731,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           // 将结果转换为 UsageResult 格式更新缓存
           const usageData = quota.tiers.map((tier) => ({
             planName: tier.name,
+            extra: tier.resetsAt ?? undefined,
+            paceWindow: tier.paceWindow,
             remaining: 100 - tier.utilization,
             total: 100,
             used: tier.utilization,

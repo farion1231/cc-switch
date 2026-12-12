@@ -35,9 +35,9 @@ async function hasAnyProvider(): Promise<boolean> {
 
 /**
  * 「界面改版了」弹窗这次会不会出现：true 会，false 不会，undefined 还在查供应商。
- * - 必须已经确认过首次启动的欢迎弹窗。全新安装时后端会先导入当前配置、再预置官方
- *   供应商，单看「有没有供应商」分不出新老用户；新用户点欢迎弹窗的「我知道了」时
- *   会把这个字段一起写成 true，以后也不会再看到这里。
+ * - 必须已经看完或跳过使用教程。全新安装时后端会先导入当前配置、再预置官方
+ *   供应商，单看「有没有供应商」分不出新老用户；教程结束时会把这个字段一起写成
+ *   true，所以看过教程的用户（新老都是）不会再看到这里。
  * - 数据库里已经有供应商（任一应用）。
  * 更新摘要弹窗也读它，排在这个弹窗后面。
  */
@@ -46,7 +46,7 @@ export function useNewLayoutNoticePending(
 ): boolean | undefined {
   const eligible =
     settings != null &&
-    settings.firstRunNoticeConfirmed === true &&
+    settings.onboardingTourSeen === true &&
     settings.newLayoutNoticeConfirmed !== true;
 
   const { data: hasProviders } = useQuery({

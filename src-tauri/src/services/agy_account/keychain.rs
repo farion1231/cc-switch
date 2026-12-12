@@ -11,8 +11,14 @@
 //! 认账号的办法见 `AgyAccountManager::read_live`。旧格式 agy 1.5 照样能读（切过去的号 agy
 //! 续期后会改写成新格式），这里不转换，原样读写。
 //!
-//! 只做切换要用的两件事：读出整条、整条写入。不删除条目，也不碰 `~/.gemini` 下的文件
-//! （`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
+//! 只做切换要用的事：读出整条、整条写入，以及「添加账号」时临时删除条目（取消时写回）。
+//! 不碰 `~/.gemini` 下的 Gemini CLI 文件（`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
+//! 读只认系统钥匙串里的整条凭据（agy CLI 也只认它）：钥匙串为空就是没登录，不读别处。
+//! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`
+//! 只在已经存在时、切号核验成功后跟着同步，从不当成 agy 的当前登录。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::Value;
@@ -23,6 +29,8 @@ use crate::error::AppError;
 mod linux;
 
 const GO_KEYRING_PREFIX: &str = "go-keyring-base64:";
+pub const STANDALONE_TOKEN_FILENAME: &str = "jetski-standalone-oauth-token";
+pub const DESKTOP_CREDENTIAL_SCOPE_FILENAME: &str = "credential-user-scope";
 
 /// 钥匙串里那一条的读写。测试换成内存实现，别碰真实钥匙串。
 pub trait AgyLoginStore: Send + Sync {
@@ -34,6 +42,147 @@ pub trait AgyLoginStore: Send + Sync {
     }
     /// 整条覆盖写入（条目不存在时新建）。
     fn write(&self, value: &str) -> Result<(), AppError>;
+    /// 删除当前登录条目（条目不存在时视为成功）。
+    fn delete(&self) -> Result<(), AppError>;
+    /// 按结构化凭据覆盖写入（由具体存储决定编码方式与回退逻辑）。
+    fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
+        self.write(&encode(credential)?)
+    }
+    /// 写入核验或新登录确认后，同步更新已存在的 standalone 回退凭据文件。
+    fn sync_fallback(&self, _credential: &Value) -> Result<(), AppError> {
+        Ok(())
+    }
+}
+
+/// Antigravity 原生登录存储：读写系统钥匙串；已存在的
+/// `~/.gemini/jetski-standalone-oauth-token`（Desktop standalone language server 的凭据文件）
+/// 只在写入核验成功后同步，不参与读取。
+pub(crate) struct AgyLogin {
+    keychain: Arc<dyn AgyLoginStore>,
+    file: PathBuf,
+}
+
+impl AgyLogin {
+    pub(crate) fn new(file: PathBuf) -> Self {
+        Self {
+            keychain: Arc::new(SystemKeychain::agy()),
+            file,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_keychain(file: PathBuf, keychain: Arc<dyn AgyLoginStore>) -> Self {
+        Self { keychain, file }
+    }
+}
+
+fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
+    serde_json::to_vec(credential).map_err(|source| AppError::JsonSerialize { source })
+}
+
+impl AgyLoginStore for AgyLogin {
+    // 回退文件可能残留别的号（agy 里 /logout 不清它）：拿它当当前登录，会把「已是这个号」的切换
+    // 跳过写钥匙串，也会让「添加账号」把残留的号当成新登录提前收进来。
+    fn read(&self) -> Result<Option<String>, AppError> {
+        self.keychain.read()
+    }
+
+    fn read_for_switch(&self) -> Result<Option<String>, AppError> {
+        self.keychain.read_for_switch()
+    }
+
+    fn write(&self, value: &str) -> Result<(), AppError> {
+        self.keychain.write(value)
+    }
+
+    fn delete(&self) -> Result<(), AppError> {
+        self.keychain.delete()
+    }
+
+    fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
+        // agy CLI 只读钥匙串：写入失败必须报错，回退文件在核验成功后才同步。
+        self.keychain.write(&encode(credential)?)
+    }
+
+    fn sync_fallback(&self, credential: &Value) -> Result<(), AppError> {
+        let sync = || {
+            // 不把权限错误当成「文件不存在」；已有的失效软链接也交给原子写入修复。
+            match std::fs::symlink_metadata(&self.file) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(AppError::io(&self.file, error)),
+            }
+            crate::config::atomic_write_private(&self.file, &encode_fallback_file(credential)?)
+        };
+        sync().map_err(|error| AppError::localized(
+            "agy.account.fallback_sync_failed",
+            format!("登录已写入钥匙串，但 Antigravity 桌面端回退凭据同步失败，请修复文件访问问题后重试切换：{error}"),
+            format!("The sign-in was saved to the keychain, but Antigravity Desktop's fallback credentials could not be synced. Fix file access and retry switching: {error}"),
+        ))
+    }
+}
+
+/// 返回 Antigravity Desktop 的跨平台用户数据目录。
+pub fn default_desktop_user_data_dir() -> Option<PathBuf> {
+    let home = crate::config::get_home_dir();
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+            .or_else(dirs::config_dir)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        Some(appdata.join("Antigravity"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Some(home.join("Library/Application Support/Antigravity"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
+        Some(config_dir.join("Antigravity"))
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = home;
+        None
+    }
+}
+
+/// 清理指定 Desktop 用户数据目录下的 `credential-user-scope` 缓存文件。
+pub fn clear_desktop_user_scope_in(dir: &Path) -> Result<(), AppError> {
+    let path = dir.join(DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {
+            log::info!(
+                "[AgyAccount] 已清理 Antigravity Desktop scope 文件: {}",
+                path.display()
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            let error = AppError::io(&path, error);
+            return Err(AppError::localized(
+                "agy.account.desktop_scope_cleanup_failed",
+                format!("登录已写入钥匙串，但 Antigravity 桌面端登录缓存清理失败，请修复文件访问问题后重试切换：{error}"),
+                format!("The sign-in was saved to the keychain, but Antigravity Desktop's credential cache could not be cleared. Fix file access and retry switching: {error}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 清理本机 Antigravity Desktop 的 `credential-user-scope` 缓存文件。
+#[allow(dead_code)]
+pub fn clear_desktop_user_scope() -> Result<(), AppError> {
+    if let Some(dir) = default_desktop_user_data_dir() {
+        clear_desktop_user_scope_in(&dir)?;
+    }
+    Ok(())
 }
 
 /// 按 go-keyring 的格式解出登录 JSON；没有前缀的当成裸 JSON（Windows / Linux 上就是这样存的）。
@@ -95,7 +244,7 @@ fn encode_bare(credential: &Value) -> Result<String, AppError> {
         if let Some(id_token) = object.remove("id_token") {
             let email = id_token
                 .as_str()
-                .and_then(super::oauth::identity)
+                .and_then(super::identity::identity)
                 .and_then(|claims| claims.email);
             if let (Some(email), false) = (email, object.contains_key("id_token_email")) {
                 object.insert("id_token_email".into(), Value::String(email));
@@ -244,6 +393,27 @@ mod macos {
         }
         Ok(())
     }
+
+    pub fn delete(service: &str, account: &str) -> Result<(), AppError> {
+        let output = Command::new(SECURITY)
+            .args(["delete-generic-password", "-s", service, "-a", account])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|source| AppError::IoContext {
+                context: "清除 Antigravity 登录失败".into(),
+                source,
+            })?;
+        if output.status.code() == Some(NOT_FOUND_EXIT) {
+            return Ok(());
+        }
+        if !output.status.success() {
+            return Err(AppError::Config(format!(
+                "清除 Antigravity 登录失败（security 退出码 {:?}）",
+                output.status.code()
+            )));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -252,7 +422,8 @@ mod wincred {
 
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
     use windows_sys::Win32::Security::Credentials::{
-        CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
+        CRED_TYPE_GENERIC,
     };
 
     use crate::error::AppError;
@@ -328,6 +499,23 @@ mod wincred {
         }
         Ok(())
     }
+
+    pub fn delete(service: &str, account: &str) -> Result<(), AppError> {
+        let target = target_name(service, account);
+        // SAFETY: target 以 0 结尾、在调用期间存活；CredDeleteW 只读不写它。
+        let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
+        if ok == 0 {
+            // SAFETY: 紧跟在失败的系统调用之后取错误码。
+            let code = unsafe { GetLastError() };
+            if code == ERROR_NOT_FOUND {
+                return Ok(());
+            }
+            return Err(AppError::Config(format!(
+                "清除 Antigravity 登录失败（Windows 错误码 {code}）"
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl AgyLoginStore for SystemKeychain {
@@ -371,6 +559,25 @@ impl AgyLoginStore for SystemKeychain {
         #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         {
             let _ = value;
+            Err(unsupported_error())
+        }
+    }
+
+    fn delete(&self) -> Result<(), AppError> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::delete(self.service, self.account)
+        }
+        #[cfg(windows)]
+        {
+            wincred::delete(self.service, self.account)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            linux::delete(self.service, self.account)
+        }
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+        {
             Err(unsupported_error())
         }
     }
@@ -437,5 +644,145 @@ mod tests {
         let credential = json!({"token": {"refresh_token": "x".repeat(3000)}});
         let encoded = encode(&credential).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), credential);
+    }
+
+    #[derive(Default)]
+    struct StubKeychain {
+        value: std::sync::Mutex<Option<String>>,
+        unavailable: std::sync::Mutex<bool>,
+        locked: std::sync::Mutex<bool>,
+        write_fails: std::sync::Mutex<bool>,
+    }
+
+    impl AgyLoginStore for StubKeychain {
+        fn read(&self) -> Result<Option<String>, AppError> {
+            if *self.unavailable.lock().unwrap() {
+                return Err(AppError::Config("keychain unavailable".into()));
+            }
+            if *self.locked.lock().unwrap() {
+                return Err(AppError::Config("keychain locked".into()));
+            }
+            Ok(self.value.lock().unwrap().clone())
+        }
+
+        fn read_for_switch(&self) -> Result<Option<String>, AppError> {
+            if *self.unavailable.lock().unwrap() {
+                return Err(AppError::Config("keychain unavailable".into()));
+            }
+            Ok(self.value.lock().unwrap().clone())
+        }
+
+        fn write(&self, value: &str) -> Result<(), AppError> {
+            if *self.unavailable.lock().unwrap() || *self.write_fails.lock().unwrap() {
+                return Err(AppError::Config("keychain write failed".into()));
+            }
+            *self.value.lock().unwrap() = Some(value.to_string());
+            Ok(())
+        }
+
+        fn delete(&self) -> Result<(), AppError> {
+            if *self.unavailable.lock().unwrap() || *self.write_fails.lock().unwrap() {
+                return Err(AppError::Config("keychain delete failed".into()));
+            }
+            *self.value.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn agy_login_does_not_fall_back_to_file_when_keychain_is_locked_or_writable_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jetski-standalone-oauth-token");
+        let keychain = Arc::new(StubKeychain::default());
+        let alice =
+            json!({"token": {"refresh_token": "r-alice"}, "id_token_email": "alice@example.com"});
+        let bob = json!({"token": {"refresh_token": "r-bob"}, "id_token_email": "bob@example.com"});
+
+        *keychain.value.lock().unwrap() = Some(encode(&alice).unwrap());
+        *keychain.locked.lock().unwrap() = true;
+        *keychain.write_fails.lock().unwrap() = true;
+
+        let login = AgyLogin::with_keychain(file.clone(), keychain.clone());
+        assert!(login.write_credential(&bob).is_err());
+        assert!(!file.exists());
+        assert_eq!(
+            decode(&keychain.value.lock().unwrap().clone().unwrap()).unwrap(),
+            alice
+        );
+    }
+
+    #[test]
+    fn agy_login_reads_only_the_keychain_and_syncs_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jetski-standalone-oauth-token");
+        let keychain = Arc::new(StubKeychain::default());
+        let login = AgyLogin::with_keychain(file.clone(), keychain.clone());
+
+        let alice =
+            json!({"token": {"refresh_token": "r-alice"}, "id_token_email": "alice@example.com"});
+        let bob = json!({"token": {"refresh_token": "r-bob"}, "id_token_email": "bob@example.com"});
+
+        // A leftover standalone file is never taken as agy's current sign-in (agy only reads
+        // the keychain; `/logout` leaves the file behind).
+        std::fs::write(&file, serde_json::to_vec(&alice).unwrap()).unwrap();
+        assert!(login.read().unwrap().is_none());
+        assert!(login.read_for_switch().unwrap().is_none());
+
+        // Keychain takes precedence when populated.
+        *keychain.value.lock().unwrap() = Some(encode(&bob).unwrap());
+        assert_eq!(decode(&login.read().unwrap().unwrap()).unwrap(), bob);
+
+        // Writing via keychain leaves file alone until sync_fallback is called after verification.
+        login.write_credential(&alice).unwrap();
+        assert_eq!(
+            decode(&keychain.value.lock().unwrap().clone().unwrap()).unwrap(),
+            alice
+        );
+        assert_eq!(
+            decode(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            alice
+        );
+        login.sync_fallback(&bob).unwrap();
+        assert_eq!(
+            decode(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            bob
+        );
+
+        // sync_fallback does not create the standalone file if it did not exist.
+        std::fs::remove_file(&file).unwrap();
+        login.sync_fallback(&alice).unwrap();
+        assert!(!file.exists());
+
+        // delete() clears the keychain without removing an existing standalone fallback file.
+        std::fs::write(&file, serde_json::to_vec(&bob).unwrap()).unwrap();
+        assert!(login.read().unwrap().is_some());
+        login.delete().unwrap();
+        assert!(login.read().unwrap().is_none());
+        assert_eq!(
+            decode(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            bob
+        );
+
+        // An unavailable keychain is reported as such, never papered over with the file.
+        *keychain.unavailable.lock().unwrap() = true;
+        std::fs::write(&file, serde_json::to_vec(&alice).unwrap()).unwrap();
+        assert!(login.read().is_err());
+        assert!(login.read_for_switch().is_err());
+        assert!(login.write_credential(&bob).is_err());
+        assert_eq!(
+            decode(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            alice
+        );
+    }
+
+    #[test]
+    fn clear_desktop_user_scope_in_removes_file_and_ignores_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let scope = dir.path().join(DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+        clear_desktop_user_scope_in(dir.path()).unwrap();
+        std::fs::write(&scope, "scope-value").unwrap();
+        assert!(scope.exists());
+        clear_desktop_user_scope_in(dir.path()).unwrap();
+        assert!(!scope.exists());
     }
 }
