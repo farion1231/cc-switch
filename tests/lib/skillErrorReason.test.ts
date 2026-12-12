@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { TFunction } from "i18next";
+import { createInstance, type TFunction } from "i18next";
+import de from "@/i18n/locales/de.json";
 import { skillErrorReason } from "@/lib/errors/skillErrorParser";
 
 const t = ((key: string, options?: Record<string, unknown>) =>
@@ -55,13 +56,31 @@ describe("skillErrorReason", () => {
     );
   });
 
-  it("includes the submodule diagnostic with the localized error", () => {
-    const error = JSON.stringify({
-      code: "SUBMODULE_LOAD_FAILED",
-      context: { reason: "Duplicate Git submodule path" },
+  it("renders submodule failures in German and keeps internal diagnostics out of the message", async () => {
+    const i18n = createInstance();
+    await i18n.init({ lng: "de", resources: { de: { translation: de } } });
+    const messages = de.skills.error;
+    const host = "git.example.org";
+    const context = { host, reason: "Internal diagnostic" };
+    for (const [code, expected] of [
+      ["SUBMODULE_LOAD_FAILED", messages.submoduleLoadFailed],
+      ["SUBMODULE_CONFIG_INVALID", messages.submoduleConfigInvalid],
+      ["SUBMODULE_LIMIT_EXCEEDED", messages.submoduleLimitExceeded],
+      [
+        "SUBMODULE_HOST_UNCONFIGURED",
+        messages.submoduleHostUnconfigured.replace("{{host}}", host),
+      ],
+      ["SUBMODULE_TREE_UNAVAILABLE", messages.submoduleTreeUnavailable],
+    ]) {
+      const error = JSON.stringify({ code, context });
+      expect(skillErrorReason(error, i18n.t)).toBe(expected);
+    }
+    const stalled = JSON.stringify({
+      code: "DOWNLOAD_STALLED",
+      context: { owner: "example", name: "child", timeout: "60" },
     });
-    expect(skillErrorReason(error, t)).toBe(
-      'skills.error.submoduleLoadFailed:{"reason":"Duplicate Git submodule path"}',
+    expect(skillErrorReason(stalled, i18n.t)).toBe(
+      "Download des Repositorys example/child abgebrochen: 60 s lang keine Daten empfangen",
     );
   });
 
