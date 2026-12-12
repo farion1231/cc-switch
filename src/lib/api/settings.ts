@@ -137,13 +137,20 @@ export const settingsApi = {
 
   async getConfigStatus(
     appId: AppId,
+    workbuddyEdition?: WorkBuddyEdition,
   ): Promise<{ exists: boolean; path: string }> {
-    return await invoke("get_config_status", { app: appId });
+    return await invoke("get_config_status", { app: appId, workbuddyEdition });
   },
 
-  /** 只查应用本体在不在，不看配置文件；Linux 上查不到，恒为 false */
-  async isDesktopAppInstalled(appId: "workbuddy" | "zcode"): Promise<boolean> {
-    return await invoke("is_desktop_app_installed", { app: appId });
+  /** 只查应用本体在不在，不看配置文件。 */
+  async isDesktopAppInstalled(
+    appId: "workbuddy" | "zcode",
+    workbuddyEdition?: WorkBuddyEdition,
+  ): Promise<boolean> {
+    return await invoke("is_desktop_app_installed", {
+      app: appId,
+      workbuddyEdition,
+    });
   },
 
   async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
@@ -325,9 +332,10 @@ export const settingsApi = {
     );
   },
 
-  async getOfficialWorkbuddyInstallation() {
+  async getOfficialWorkbuddyInstallation(edition: WorkBuddyEdition) {
     return invoke<{ path: string; version: string | null } | null>(
       "get_official_workbuddy_installation",
+      { edition },
     );
   },
 

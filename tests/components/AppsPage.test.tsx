@@ -966,6 +966,9 @@ describe("AppsPage visibility column", () => {
 
   it("keeps a download entry when WorkBuddy config exists without an installed client", async () => {
     vi.resetModules();
+    mocks.isDesktopAppInstalled.mockImplementation(
+      async (app?: string) => app !== "workbuddy",
+    );
     await renderApps();
     const row = screen
       .getByText("WorkBuddy", { selector: "span" })
@@ -975,7 +978,7 @@ describe("AppsPage visibility column", () => {
     expect(
       await within(row).findByText("appsPage.desktopConnected"),
     ).toBeInTheDocument();
-    expect(mocks.getConfigStatus).toHaveBeenCalledWith("workbuddy");
+    expect(mocks.getConfigStatus).toHaveBeenCalledWith("workbuddy", "cn");
     expect(
       within(row).getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
@@ -1220,6 +1223,33 @@ describe("AppsPage Qoder edition", () => {
 });
 
 describe("AppsPage WorkBuddy edition", () => {
+  it("queries the selected edition instead of showing the domestic version on WorkBuddy AI", async () => {
+    mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
+    mocks.getOfficialWorkbuddyInstallation.mockImplementation(
+      async (edition) =>
+        edition === "global"
+          ? { path: "/Applications/WorkBuddy AI.app", version: "6.0.1" }
+          : { path: "/Applications/WorkBuddy.app", version: "5.11.3" },
+    );
+    await renderApps();
+    const row = card("WorkBuddy AI");
+    expect(row.queryByText("5.11.3")).not.toBeInTheDocument();
+    expect(await row.findByText("6.0.1")).toBeVisible();
+  });
+
+  it("hides Install when WorkBuddy AI is installed without signed version metadata", async () => {
+    mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
+    mocks.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    mocks.isDesktopAppInstalled.mockResolvedValue(true);
+    await renderApps();
+    expect(rowApps("appsPage.sectionInstalled")).toContain("workbuddy");
+    expect(
+      card("WorkBuddy AI").queryByRole("button", {
+        name: "settings.toolInstall",
+      }),
+    ).toBeNull();
+  });
+
   it("shows the edition chosen in settings and saves a switch", async () => {
     mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
     try {

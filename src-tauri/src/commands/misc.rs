@@ -2468,8 +2468,17 @@ pub async fn get_official_claude_desktop_installation() -> Option<OfficialDeskto
 }
 
 #[tauri::command]
-pub async fn get_official_workbuddy_installation() -> Option<OfficialDesktopInstallation> {
-    official_desktop_installation("WorkBuddy.app", "com.tencent.workbuddy.mac", "FN2V63AD2J").await
+pub async fn get_official_workbuddy_installation(
+    edition: crate::workbuddy_config::WorkBuddyEdition,
+) -> Option<OfficialDesktopInstallation> {
+    for name in edition.mac_app_bundle_names() {
+        if let Some(installation) =
+            official_desktop_installation(name, edition.mac_bundle_id(), "FN2V63AD2J").await
+        {
+            return Some(installation);
+        }
+    }
+    None
 }
 
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。

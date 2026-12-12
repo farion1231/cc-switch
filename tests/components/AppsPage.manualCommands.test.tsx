@@ -400,7 +400,8 @@ describe("AppsPage install commands", () => {
   it("switches WorkBuddy download edition locally and keeps MiniMax's two official sites", async () => {
     const user = userEvent.setup();
     mocks.isDesktopAppInstalled.mockImplementation(
-      async (app?: string) => app !== "workbuddy",
+      async (app?: string, edition?: string) =>
+        app !== "workbuddy" || edition === "global",
     );
     mocks.getConfigStatus.mockImplementation(async (app?: string) => ({
       exists: app !== "workbuddy",
@@ -424,6 +425,7 @@ describe("AppsPage install commands", () => {
     mocks.autoSaveSettings.mockClear();
     expect(dialog.getByRole("heading", { name: "WorkBuddy" })).toBeVisible();
     expect(dialog.getByText("appsPage.installDownloadRequired")).toBeVisible();
+    expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
     expect(dialog.queryByRole("button", { name: /^common.copy/ })).toBeNull();
     await user.click(
       dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
@@ -435,6 +437,12 @@ describe("AppsPage install commands", () => {
       edition.getByRole("button", { name: "workbuddy.globalEdition" }),
     );
     expect(dialog.getByRole("heading", { name: "WorkBuddy AI" })).toBeVisible();
+    expect(
+      await dialog.findByText("appsPage.installAlreadyInstalled"),
+    ).toBeVisible();
+    expect(
+      dialog.queryByText("appsPage.installedFromOfficialClient"),
+    ).toBeNull();
     expect(
       edition.getByRole("button", { name: "workbuddy.globalEdition" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -464,10 +472,16 @@ describe("AppsPage install commands", () => {
 
   it("starts with the managed WorkBuddy edition and does not carry its installed badge to another download edition", async () => {
     mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
-    mocks.getOfficialWorkbuddyInstallation.mockResolvedValue({
-      path: "/Applications/WorkBuddy.app",
-      version: "1.2.3",
-    });
+    mocks.isDesktopAppInstalled.mockImplementation(
+      async (app?: string, edition?: string) =>
+        app !== "workbuddy" || edition === "global",
+    );
+    mocks.getOfficialWorkbuddyInstallation.mockImplementation(
+      async (edition) =>
+        edition === "global"
+          ? { path: "/Applications/WorkBuddy AI.app", version: "1.2.3" }
+          : null,
+    );
     const user = userEvent.setup();
     await renderApps();
     mocks.autoSaveSettings.mockClear();
@@ -481,6 +495,8 @@ describe("AppsPage install commands", () => {
       dialog.getByRole("button", { name: "workbuddy.chinaEdition" }),
     );
     expect(dialog.getByRole("heading", { name: "WorkBuddy" })).toBeVisible();
+    expect(mocks.isDesktopAppInstalled).toHaveBeenCalledWith("workbuddy", "cn");
+    expect(mocks.getOfficialWorkbuddyInstallation).toHaveBeenCalledWith("cn");
     expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
     await user.click(
       dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),

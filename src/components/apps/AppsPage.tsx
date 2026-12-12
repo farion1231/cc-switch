@@ -58,6 +58,7 @@ import {
   isToolPresent,
   resolveCliInstalledStatus,
   useAppDisplayOrder,
+  useWorkbuddyStatus,
 } from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { toast } from "@/lib/toast";
@@ -301,22 +302,9 @@ export function AppsPage() {
     queryFn: () => settingsApi.getOfficialClaudeDesktopInstallation(),
     staleTime: 30_000,
   });
-  const {
-    data: officialWorkbuddy,
-    isPending: isOfficialWorkbuddyPending,
-    refetch: refreshOfficialWorkbuddy,
-  } = useQuery({
-    queryKey: ["official-workbuddy-installation"],
-    queryFn: () => settingsApi.getOfficialWorkbuddyInstallation(),
-    staleTime: 30_000,
-  });
   const workbuddyStatusEnabled = Boolean(settings) && !savingWorkBuddyEdition;
-  const { data: workbuddyStatus, refetch: refreshWorkBuddy } = useQuery({
-    queryKey: ["config-status", "workbuddy", wbEdition],
-    queryFn: () => getDesktopAppStatus("workbuddy"),
-    enabled: workbuddyStatusEnabled,
-    staleTime: 30_000,
-  });
+  const { data: workbuddyStatus, refetch: refreshWorkBuddy } =
+    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
   const activeWorkbuddyStatus = workbuddyStatusEnabled
     ? workbuddyStatus
     : undefined;
@@ -640,9 +628,10 @@ export function AppsPage() {
         app="workbuddy"
         name={<span className="truncate">{workbuddyAppName(wbEdition)}</span>}
         version={
-          officialWorkbuddy ? (
+          activeWorkbuddyStatus?.official ? (
             <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-              {officialWorkbuddy.version ?? t("appsPage.detectedInstalled")}
+              {activeWorkbuddyStatus.official.version ??
+                t("appsPage.detectedInstalled")}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-caption text-fg-2">
@@ -656,8 +645,7 @@ export function AppsPage() {
           )
         }
         action={
-          !isOfficialWorkbuddyPending &&
-          !officialWorkbuddy &&
+          activeWorkbuddyStatus?.appFound === false &&
           desktopInstallButton("workbuddy")
         }
         visibility={visibilitySwitch("workbuddy")}
@@ -789,7 +777,6 @@ export function AppsPage() {
                   refreshClaudeDesktop(),
                   refreshOfficialClaude(),
                   refreshWorkBuddy(),
-                  refreshOfficialWorkbuddy(),
                   refetchAgyDesktopStatus(),
                 ])
               }
@@ -963,16 +950,10 @@ export function AppsPage() {
           installationReports={tools.installReports}
           lastCheckedAt={tools.lastCheckedAt}
           officialClaudeDesktop={Boolean(officialClaude)}
-          officialWorkbuddy={Boolean(officialWorkbuddy)}
           isAppInstalled={(app) => {
             if (app === "zcode") return false;
             if (app === "claude-desktop") {
               return Boolean(officialClaude || desktopStatus?.installed);
-            }
-            if (app === "workbuddy") {
-              return Boolean(
-                officialWorkbuddy || activeWorkbuddyStatus?.installed,
-              );
             }
             const cliInstalled = resolveCliInstalledStatus(app, {
               toolVersionByName: tools.toolVersionByName,

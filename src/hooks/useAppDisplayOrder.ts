@@ -11,7 +11,7 @@ import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
-import { workbuddyEdition } from "@/config/workbuddy";
+import { workbuddyEdition, type WorkBuddyEdition } from "@/config/workbuddy";
 import { writeLocalCache } from "@/lib/localCache";
 import type { Settings } from "@/types";
 import {
@@ -27,12 +27,37 @@ import {
  * WorkBuddy、ZCode 没有命令可探。「接入」看配置文件在不在；「装没装」认应用本体或配置文件：
  * 装了没打开过时还没有配置文件，装在别处（或 Linux 上）时查不到应用本体。
  */
-export async function getDesktopAppStatus(app: "workbuddy" | "zcode") {
-  const [config, appFound] = await Promise.all([
-    settingsApi.getConfigStatus(app),
-    settingsApi.isDesktopAppInstalled(app),
+export async function getDesktopAppStatus(
+  app: "workbuddy" | "zcode",
+  edition?: WorkBuddyEdition,
+) {
+  const [config, detected, official] = await Promise.all([
+    settingsApi.getConfigStatus(app, edition),
+    settingsApi.isDesktopAppInstalled(app, edition),
+    edition
+      ? (settingsApi.getOfficialWorkbuddyInstallation?.(edition) ?? null)
+      : null,
   ]);
-  return { connected: config.exists, installed: config.exists || appFound };
+  const appFound = detected || !!official;
+  return {
+    connected: config.exists,
+    installed: config.exists || appFound,
+    appFound,
+    official,
+  };
+}
+
+// 列表分组可以参考配置，下载入口和已安装标记只看当前版本的应用本体。
+export function useWorkbuddyStatus(
+  edition: WorkBuddyEdition,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["config-status", "workbuddy", edition],
+    queryFn: () => getDesktopAppStatus("workbuddy", edition),
+    staleTime: 30_000,
+    enabled,
+  });
 }
 
 const INSTALLED_APPS_CACHE_KEY = "installed-apps";
@@ -254,12 +279,7 @@ export function useAppDisplayOrder(
   const workbuddyStatusEnabled = inTauri && workbuddyAllowed;
 
   const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "workbuddy", wbEdition],
-      queryFn: () => getDesktopAppStatus("workbuddy"),
-      staleTime: 30_000,
-      enabled: workbuddyStatusEnabled,
-    });
+    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
 
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
@@ -279,17 +299,6 @@ export function useAppDisplayOrder(
       enabled: inTauri,
     },
   );
-
-  const { data: officialWorkbuddy, isPending: isOfficialWorkbuddyPending } =
-    useQuery({
-      queryKey: ["official-workbuddy-installation"],
-      queryFn: () =>
-        typeof settingsApi?.getOfficialWorkbuddyInstallation === "function"
-          ? settingsApi.getOfficialWorkbuddyInstallation()
-          : Promise.resolve(null),
-      staleTime: 30_000,
-      enabled: inTauri,
-    });
 
   const { data: agyDesktopStatus, isPending: isAgyDesktopStatusPending } =
     useQuery({
@@ -329,13 +338,8 @@ export function useAppDisplayOrder(
         : false;
   const workbuddyInstalled = !workbuddyAllowed
     ? null
-    : officialWorkbuddy
-      ? true
-      : workbuddyStatus !== undefined && officialWorkbuddy !== undefined
-        ? Boolean(workbuddyStatus.installed)
-        : !inTauri || isWorkbuddyStatusPending || isOfficialWorkbuddyPending
-          ? null
-          : false;
+    : (workbuddyStatus?.installed ??
+      (!inTauri || isWorkbuddyStatusPending ? null : false));
   const zcodeInstalled =
     zcodeStatus !== undefined
       ? Boolean(zcodeStatus.installed)

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { settingsApi } from "@/lib/api";
+import { useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
 import type { InstallMethod, ToolInstallationReport } from "@/lib/api/settings";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { copyText } from "@/lib/clipboard";
@@ -81,7 +82,6 @@ export function InstallCommandsDialog({
   installationReports,
   lastCheckedAt = null,
   officialClaudeDesktop = false,
-  officialWorkbuddy = false,
   isAppInstalled,
   onInstall,
   isInstallBusy,
@@ -99,8 +99,7 @@ export function InstallCommandsDialog({
   > | null;
   lastCheckedAt?: number | null;
   officialClaudeDesktop?: boolean;
-  officialWorkbuddy?: boolean;
-  isAppInstalled?: (app: InstallApp) => boolean;
+  isAppInstalled?: (app: Exclude<InstallApp, "workbuddy">) => boolean;
   onInstall: (app: InstallApp, method: InstallMethod) => Promise<void>;
   isInstallBusy: (app: InstallApp) => boolean;
   isInstallQueued: (app: InstallApp) => boolean;
@@ -205,15 +204,20 @@ export function InstallCommandsDialog({
     ? environment.env_type === selectedEnvironment ||
       (environment.env_type === "unknown" && !isWsl)
     : !isWsl;
+  const { data: workbuddyStatus } = useWorkbuddyStatus(
+    downloadEdition,
+    tool === "workbuddy",
+  );
   const installed =
-    detectedInSelectedEnvironment &&
-    (tool !== "workbuddy" || downloadEdition === activeWorkbuddyEdition) &&
-    (isAppInstalled?.(tool) ??
-      Boolean(
-        environment?.version ||
-          environment?.installed_but_broken ||
-          environment?.desktop_installation,
-      ));
+    tool === "workbuddy"
+      ? workbuddyStatus?.appFound
+      : detectedInSelectedEnvironment &&
+        (isAppInstalled?.(tool) ??
+          Boolean(
+            environment?.version ||
+              environment?.installed_but_broken ||
+              environment?.desktop_installation,
+          ));
   const report = isDesktopInstallApp(tool)
     ? undefined
     : installationReports?.[tool];
@@ -246,7 +250,7 @@ export function InstallCommandsDialog({
   const officialClient = Boolean(
     environment?.desktop_installation ||
       (tool === "claude-desktop" && officialClaudeDesktop) ||
-      (tool === "workbuddy" && officialWorkbuddy),
+      (tool === "workbuddy" && workbuddyStatus?.official),
   );
   const installedChannels = installed
     ? [
