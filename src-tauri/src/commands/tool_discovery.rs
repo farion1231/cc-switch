@@ -800,27 +800,9 @@ fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::pat
     if is_foreign_pip_launcher(tool, path) || is_vscode_copilot_shim(tool, path) {
         return None;
     }
-    if tool == "opencode"
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"))
-    {
-        if let Some(parent) = path.parent() {
-            let sidecar = parent.join("opencode-cli.exe");
-            if sidecar.is_file() {
-                return Some(sidecar);
-            }
-
-            let resources = parent.join("resources");
-            let bundled_sidecar = resources.join("opencode-cli.exe");
-            if bundled_sidecar.is_file() {
-                return Some(bundled_sidecar);
-            }
-
-            if resources.join("app.asar").is_file() {
-                return None;
-            }
+    if tool == "opencode" {
+        if let Some(desktop) = crate::desktop_app::windows_opencode_desktop(path) {
+            return desktop.cli;
         }
     }
 

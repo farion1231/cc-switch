@@ -1,8 +1,8 @@
-//! 只有桌面版、没有命令可探的应用（ZCode、WorkBuddy）在本机装没装。
+//! 桌面应用安装探测。仅判断是否安装时不必启动客户端或扫描进程。
 //!
-//! 它们的配置文件要等客户端用过才有，装了没打开过时只看配置文件会误报「未安装」。
+//! ZCode、WorkBuddy 的配置文件要等客户端用过才有，装了没打开过时只看配置文件会误报「未安装」。
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows, test))]
 use std::path::PathBuf;
 
 /// 本机有没有装名为 `product_name` 的桌面应用。
@@ -13,13 +13,11 @@ use std::path::PathBuf;
 pub fn is_installed(product_name: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
-        bundle_in(
-            &[
-                PathBuf::from("/Applications"),
-                crate::config::get_home_dir().join("Applications"),
-            ],
-            product_name,
+        find_macos_bundle(
+            &crate::config::get_home_dir(),
+            &format!("{product_name}.app"),
         )
+        .is_some()
     }
     #[cfg(windows)]
     {
@@ -33,11 +31,79 @@ pub fn is_installed(product_name: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn bundle_in(applications: &[PathBuf], product_name: &str) -> bool {
-    let bundle = format!("{product_name}.app");
+pub(crate) fn find_macos_bundle(home: &std::path::Path, bundle: &str) -> Option<PathBuf> {
+    bundle_in(
+        &[PathBuf::from("/Applications"), home.join("Applications")],
+        bundle,
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn bundle_in(applications: &[PathBuf], bundle: &str) -> Option<PathBuf> {
     applications
         .iter()
-        .any(|dir| dir.join(&bundle).join("Contents/Info.plist").is_file())
+        .map(|dir| dir.join(bundle))
+        .find(|path| is_macos_bundle(path))
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn is_macos_bundle(path: &std::path::Path) -> bool {
+    path.join("Contents/Info.plist").is_file()
+        && (path.file_name() != Some(std::ffi::OsStr::new("ChatGPT.app"))
+            || crate::codex_config::has_bundled_codex_cli(path))
+}
+
+/// OpenCode 的 GUI 和独立 CLI 都叫 `opencode.exe`。两处探测共用同一个判据，
+/// 防止把 CLI 当成 GUI 重启，或反过来对 GUI 运行 `--version`。
+#[cfg(windows)]
+pub(crate) struct OpenCodeDesktop {
+    pub(crate) cli: Option<PathBuf>,
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_opencode_desktop(path: &std::path::Path) -> Option<OpenCodeDesktop> {
+    if !path
+        .file_name()?
+        .eq_ignore_ascii_case(std::ffi::OsStr::new("opencode.exe"))
+    {
+        return None;
+    }
+    let root = path.parent()?;
+    let resources = root.join("resources");
+    let cli = [
+        root.join("opencode-cli.exe"),
+        resources.join("opencode-cli.exe"),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file());
+    // 部分 Electron 版本没有捆绑 CLI，仍可用应用资源确认是桌面版。
+    (cli.is_some() || resources.join("app.asar").is_file()).then_some(OpenCodeDesktop { cli })
+}
+
+/// 只打开目标包的子键。CLI 查找和桌面控制共享枚举逻辑，但各自决定允许哪些包名。
+#[cfg(windows)]
+pub(crate) fn windows_package_roots(include: impl Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    const PACKAGES_SUBKEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let Ok(packages) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(PACKAGES_SUBKEY) else {
+        return Vec::new();
+    };
+    packages
+        .enum_keys()
+        .flatten()
+        .filter(|name| include(name))
+        .filter_map(|name| {
+            let key = packages.open_subkey(&name).ok()?;
+            let root = ["PackageRootFolder", "InstallLocation"]
+                .into_iter()
+                .filter_map(|field| key.get_value::<String, _>(field).ok())
+                .map(|value| PathBuf::from(value.trim()))
+                .find(|path| path.is_absolute())?;
+            Some((name, root))
+        })
+        .collect()
 }
 
 #[cfg(windows)]
@@ -106,7 +172,27 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[test]
+    fn standalone_chatgpt_and_separate_cli_are_not_a_codex_desktop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = [tmp.path().join("system"), tmp.path().join("user")];
+        let renamed = dirs[1].join("ChatGPT.app");
+        for dir in &dirs {
+            let contents = dir.join("ChatGPT.app/Contents");
+            std::fs::create_dir_all(contents.join("Resources/codex-cli")).unwrap();
+            std::fs::write(contents.join("Info.plist"), "").unwrap();
+        }
+        std::fs::write(tmp.path().join("codex"), "").unwrap();
+        assert_eq!(bundle_in(&dirs, "ChatGPT.app"), None);
+        let package = renamed.join("Contents/Resources/codex-cli/codex-package.json");
+        std::fs::write(&package, "{}").unwrap();
+        assert_eq!(bundle_in(&dirs, "ChatGPT.app"), Some(renamed.clone()));
+        std::fs::remove_file(package).unwrap();
+        assert!(!is_macos_bundle(&renamed));
+        std::fs::write(renamed.join("Contents/Resources/codex"), "").unwrap();
+        assert!(is_macos_bundle(&renamed));
+    }
+
     #[test]
     fn finds_the_app_bundle_in_any_applications_dir() {
         let tmp = tempfile::tempdir().unwrap();
@@ -117,11 +203,19 @@ mod tests {
         let other = contents(&dirs[0], "WorkBuddy AI.app");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("Info.plist"), "").unwrap();
-        assert!(!bundle_in(&dirs, "WorkBuddy"));
+        assert_eq!(bundle_in(&dirs, "WorkBuddy.app"), None);
 
         let installed = contents(&dirs[1], "WorkBuddy.app");
         std::fs::create_dir_all(&installed).unwrap();
         std::fs::write(installed.join("Info.plist"), "").unwrap();
-        assert!(bundle_in(&dirs, "WorkBuddy"));
+        assert_eq!(
+            bundle_in(&dirs, "WorkBuddy.app"),
+            Some(dirs[1].join("WorkBuddy.app"))
+        );
+        std::fs::write(contents(&dirs[0], "WorkBuddy.app").join("Info.plist"), "").unwrap();
+        assert_eq!(
+            bundle_in(&dirs, "WorkBuddy.app"),
+            Some(dirs[0].join("WorkBuddy.app"))
+        );
     }
 }

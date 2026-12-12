@@ -1,14 +1,22 @@
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-use std::path::PathBuf;
+//! Installation targets live for the app session. A status read still checks the
+//! running process; neither that check nor a restart holds the discovery lock.
 
-#[cfg(target_os = "macos")]
+use crate::AppType;
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod process;
+
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod unix;
-#[cfg(target_os = "linux")]
-mod unix;
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 mod windows;
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use unix as platform;
+#[cfg(windows)]
+use windows as platform;
+
+#[derive(Debug, Default, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAppStatus {
     pub supported: bool,
@@ -16,139 +24,76 @@ pub struct DesktopAppStatus {
     pub running: bool,
 }
 
-impl DesktopAppStatus {
-    fn unsupported() -> Self {
-        Self {
-            supported: false,
-            installed: false,
-            running: false,
-        }
-    }
+#[derive(Clone, Copy)]
+pub enum Action {
+    Launch,
+    Restart,
 }
 
-fn is_supported_app(app: &str) -> bool {
-    matches!(app, "codex" | "claude-desktop" | "opencode")
+fn desktop_app(id: &str) -> Option<AppType> {
+    id.parse().ok().filter(|app| {
+        matches!(
+            app,
+            AppType::Codex | AppType::ClaudeDesktop | AppType::OpenCode
+        )
+    })
 }
 
-fn app_label(app: &str) -> &'static str {
-    match app {
-        "codex" => "Codex",
-        "claude-desktop" => "Claude Desktop",
-        "opencode" => "OpenCode",
-        _ => "Desktop App",
-    }
+#[derive(Default)]
+pub struct DesktopApps {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    installations: std::sync::Mutex<cache::Installations>,
 }
 
-pub fn status(app: &str) -> Result<DesktopAppStatus, String> {
-    if !is_supported_app(app) {
-        return Ok(DesktopAppStatus::unsupported());
-    }
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod cache;
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    {
-        let home =
-            dirs::home_dir().ok_or_else(|| "Unable to locate the home directory".to_string())?;
-        #[cfg(target_os = "windows")]
-        let target = windows::find_target(app, &home)?;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let target = unix::find_target(app, &home)?;
-        let running = target.as_ref().is_some_and(|target| {
-            #[cfg(target_os = "windows")]
-            {
-                windows::is_running(target, app)
-            }
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            {
-                unix::is_running(target)
-            }
-        });
-        return Ok(DesktopAppStatus {
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+impl DesktopApps {
+    pub fn status(&self, id: &str, force_refresh: bool) -> Result<DesktopAppStatus, String> {
+        let Some(app) = desktop_app(id) else {
+            return Ok(DesktopAppStatus::default());
+        };
+        let target = self.target(&app, force_refresh)?;
+        Ok(DesktopAppStatus {
             supported: true,
             installed: target.is_some(),
-            running,
-        });
+            running: match target.as_deref() {
+                Some(target) => platform::is_running(target, app.as_str())?,
+                None => false,
+            },
+        })
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    Ok(DesktopAppStatus::unsupported())
-}
-
-pub fn launch(app: &str) -> Result<(), String> {
-    let target = resolve_target(app)?;
-    launch_resolved(&target, app_label(app))
-}
-
-pub fn restart(app: &str) -> Result<(), String> {
-    let target = resolve_target(app)?;
-    let label = app_label(app);
-    stop_resolved(&target, app, label)?;
-    launch_resolved(&target, label)
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-type DesktopAppTarget = PlatformDesktopAppTarget;
-#[cfg(target_os = "windows")]
-type PlatformDesktopAppTarget = windows::WindowsDesktopAppTarget;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-type PlatformDesktopAppTarget = PathBuf;
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-type DesktopAppTarget = PathBuf;
-
-fn resolve_target(app: &str) -> Result<DesktopAppTarget, String> {
-    if !is_supported_app(app) {
-        return Err(format!(
-            "{} desktop app controls are not supported",
-            app_label(app)
-        ));
-    }
-
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    {
-        let home =
-            dirs::home_dir().ok_or_else(|| "Unable to locate the home directory".to_string())?;
-        #[cfg(target_os = "windows")]
-        let target = windows::find_target(app, &home)?;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let target = unix::find_target(app, &home)?;
-        target.ok_or_else(|| format!("{} desktop app is not installed", app_label(app)))
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    {
-        Err(format!(
-            "{} desktop app controls are not supported on this platform",
-            app_label(app)
-        ))
+    pub fn run(&self, id: &str, action: Action) -> Result<(), String> {
+        let app = desktop_app(id).ok_or("Desktop app controls are not supported")?;
+        let label = app.display_name();
+        let mut target = self.target(&app, false)?;
+        // An update can move an MSIX package or remove an executable. Re-resolve
+        // before stopping anything, never retry an action that had side effects.
+        if target.as_deref().is_some_and(|t| !platform::is_current(t)) {
+            target = self.target(&app, true)?;
+        }
+        let target = target.ok_or_else(|| format!("{label} desktop app is not installed"))?;
+        self.perform(&app, &target, || {
+            match action {
+                Action::Restart => platform::stop(&target, app.as_str(), label)?,
+                // The GUI can have been opened outside CC Switch since the last check.
+                Action::Launch if platform::is_running(&target, app.as_str())? => return Ok(()),
+                Action::Launch => {}
+            }
+            platform::launch(&target, label)
+        })
     }
 }
 
-#[cfg(target_os = "windows")]
-fn stop_resolved(target: &DesktopAppTarget, app: &str, label: &str) -> Result<(), String> {
-    windows::stop(target, app, label)
-}
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+impl DesktopApps {
+    pub fn status(&self, _id: &str, _force_refresh: bool) -> Result<DesktopAppStatus, String> {
+        Ok(DesktopAppStatus::default())
+    }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn stop_resolved(target: &DesktopAppTarget, _app: &str, label: &str) -> Result<(), String> {
-    unix::stop(target, label)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-fn stop_resolved(_target: &DesktopAppTarget, _app: &str, _label: &str) -> Result<(), String> {
-    Err("Desktop app controls are not supported on this platform".to_string())
-}
-
-#[cfg(target_os = "windows")]
-fn launch_resolved(target: &DesktopAppTarget, label: &str) -> Result<(), String> {
-    windows::launch(target, label)
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn launch_resolved(target: &DesktopAppTarget, label: &str) -> Result<(), String> {
-    unix::launch(target, label)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-fn launch_resolved(_target: &DesktopAppTarget, _label: &str) -> Result<(), String> {
-    Err("Desktop app controls are not supported on this platform".to_string())
+    pub fn run(&self, _id: &str, _action: Action) -> Result<(), String> {
+        Err("Desktop app controls are not supported on this platform".into())
+    }
 }
