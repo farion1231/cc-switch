@@ -180,6 +180,7 @@ export function tierBreakdown(
   return {
     title: t("quota.windows.title"),
     openLabel: t("quota.windows.showAll"),
+    queriedAt,
     items: known.map((tier) => {
       const label = tierLabel(t, tier.name);
       const line = tierLine(t, tier, label, { display, paceDisabled });
@@ -191,6 +192,7 @@ export function tierBreakdown(
         tone: line.tone,
         pace: quotaLinePace(line, { now, queriedAt }),
         resetsAt: line.resetsAt,
+        line,
       };
     }),
   };

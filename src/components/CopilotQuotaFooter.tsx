@@ -58,14 +58,22 @@ export function copilotQuotaRows(
         },
       };
     }
-    const count = t("subscription.copilotCount", {
-      remaining: fmt(tier.remaining),
-      total: fmt(tier.entitlement),
-    });
+    const usedCount = Math.max(0, tier.entitlement - tier.remaining);
+    const count =
+      display === "used"
+        ? t("subscription.copilotCountUsed", {
+            used: fmt(usedCount),
+            total: fmt(tier.entitlement),
+          })
+        : t("subscription.copilotCount", {
+            remaining: fmt(tier.remaining),
+            total: fmt(tier.entitlement),
+          });
     return {
       label,
       line: {
         ...tierLine(t, tier, label, { display }),
+        countText: count,
         detail: [plan, count].filter(Boolean).join(" · "),
       },
     };

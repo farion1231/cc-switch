@@ -216,5 +216,23 @@ describe("copilotQuotaRows", () => {
     expect(row.line.detail).toBe(
       'free · subscription.copilotCount {"remaining":"50","total":"50"}',
     );
+    expect(row.line.countText).toBe(
+      'subscription.copilotCount {"remaining":"50","total":"50"}',
+    );
+  });
+
+  it("formats counts as used when display is used", () => {
+    const [row] = copilotQuotaRows(t, [tier("premium", 20000, 19500)], {
+      display: "used",
+      locale: "en-US",
+      plan: "Max",
+    });
+
+    expect(row.line.countText).toBe(
+      'subscription.copilotCountUsed {"used":"500","total":"20,000"}',
+    );
+    expect(row.line.detail).toBe(
+      'Max · subscription.copilotCountUsed {"used":"500","total":"20,000"}',
+    );
   });
 });

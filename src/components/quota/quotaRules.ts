@@ -35,6 +35,8 @@ export interface QuotaLine {
   paceDisabled?: boolean;
   /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
   detail?: string;
+  /** 次数明细（如 Copilot 的「剩余 19,500 / 共 20,000」或「已用 500 / 共 20,000」），用于详情弹窗 */
+  countText?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
   label?: string;
   /** 这档下次重置的时间；倒计时在渲染时按当前时间现算（resetText / lineHint） */
@@ -56,6 +58,8 @@ export interface QuotaBreakdown {
   items: QuotaBreakdownItem[];
   /** 分隔线下面另列的几条（卡片上点开重置次数时，附带 Credits 余额） */
   footer?: QuotaBreakdownItem[];
+  /** 快照查询时间戳（Unix 毫秒），用于在明细弹窗刷新倒计时时保持节奏锚定到查询时刻 */
+  queriedAt?: number | null;
 }
 
 export interface QuotaBreakdownItem {
@@ -71,6 +75,8 @@ export interface QuotaBreakdownItem {
   pace?: QuotaPace | null;
   /** 重置时间（弹窗保持打开跨过重置点时用于实时隐藏过期徽标） */
   resetsAt?: string | null;
+  /** 原始档位行（传入时明细弹窗按实时时钟刷新倒计时，并在跨过重置点后自动隐藏过期节奏） */
+  line?: QuotaLine;
 }
 
 export const WARN_BELOW_PERCENT = 20;
@@ -95,7 +101,7 @@ export function countdownStr(
   now = Date.now(),
 ) {
   if (!resetsAt) return null;
-  const diffMs = new Date(resetsAt).getTime() - now;
+  const diffMs = Date.parse(resetsAt.trim()) - now;
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));

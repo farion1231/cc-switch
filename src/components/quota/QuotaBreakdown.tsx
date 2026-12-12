@@ -9,11 +9,12 @@ import {
 } from "@/components/ui/popover";
 import { TONE_TEXT, useNow } from "./QuotaLines";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
-import { formatQuotaPaceHint } from "./quotaPace";
-import type {
-  QuotaBreakdown,
-  QuotaBreakdownItem,
-  QuotaLine,
+import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
+import {
+  resetText,
+  type QuotaBreakdown,
+  type QuotaBreakdownItem,
+  type QuotaLine,
 } from "./quotaRules";
 
 /**
@@ -26,17 +27,21 @@ import type {
 export function QuotaBreakdownRow({
   line,
   breakdown,
+  queriedAt,
   className,
   align = "start",
   children,
 }: {
   line?: QuotaLine;
   breakdown: QuotaBreakdown;
+  /** 当 breakdown 未显式携带 queriedAt 时用作兜底，保证弹窗与外层卡片锚定到同一查询时刻 */
+  queriedAt?: number | null;
   className?: string;
   /** 弹窗和按钮哪边对齐：卡片额度列靠右，用 end */
   align?: "start" | "end";
   children: ReactNode;
 }) {
+  const effectiveQueriedAt = breakdown.queriedAt ?? queriedAt;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -67,10 +72,14 @@ export function QuotaBreakdownRow({
             </span>
           )}
         </div>
-        <BreakdownItems items={breakdown.items} />
+        <BreakdownItems
+          items={breakdown.items}
+          queriedAt={effectiveQueriedAt}
+        />
         {breakdown.footer && (
           <BreakdownItems
             items={breakdown.footer}
+            queriedAt={effectiveQueriedAt}
             className="mt-2 border-t border-border pt-2"
           />
         )}
@@ -92,22 +101,33 @@ export function QuotaBreakdownChevron() {
 
 function BreakdownItems({
   items,
+  queriedAt,
   className,
 }: {
   items: QuotaBreakdownItem[];
+  queriedAt?: number | null;
   className?: string;
 }) {
   const { t } = useTranslation();
-  const now = useNow(items.some((item) => Boolean(item.pace && item.resetsAt)));
-  const activePace = (item: QuotaBreakdownItem) => {
-    if (!item.pace) return null;
-    if (item.resetsAt) {
-      const resetMs = Date.parse(item.resetsAt);
-      if (Number.isFinite(resetMs) && resetMs <= now) return null;
+  const now = useNow(
+    items.some((item) => Boolean(item.resetsAt || item.line?.resetsAt)),
+  );
+  const resolved = items.map((item) => {
+    if (item.line) {
+      return {
+        item,
+        hint: resetText(t, item.line, now) ?? undefined,
+        pace: quotaLinePace(item.line, { now, queriedAt }),
+      };
     }
-    return item.pace;
-  };
-  const hasPace = items.some((item) => Boolean(activePace(item)));
+    let pace = item.pace ?? null;
+    if (pace && item.resetsAt) {
+      const resetMs = Date.parse(item.resetsAt.trim());
+      if (Number.isFinite(resetMs) && resetMs <= now) pace = null;
+    }
+    return { item, hint: item.hint, pace };
+  });
+  const hasPace = resolved.some(({ pace }) => Boolean(pace));
   return (
     <ul
       className={cn(
@@ -118,8 +138,7 @@ function BreakdownItems({
         className,
       )}
     >
-      {items.map((item) => {
-        const pace = activePace(item);
+      {resolved.map(({ item, hint, pace }) => {
         return (
           <li
             key={item.key}
@@ -138,7 +157,7 @@ function BreakdownItems({
               {item.label}
             </span>
             <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-fg-3">
-              {item.hint}
+              {hint}
             </span>
             <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
               {item.value}

@@ -103,11 +103,16 @@ pub struct PanelTexts {
     pub duration_sep: &'static str,
     /// 可用的额度重置次数：`{count}`
     pub reset_credits: &'static str,
-    /// 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点
+    /// 额度时间进度对比提示（已用口径：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点）
     pub pace_behind: &'static str,
     pub pace_ahead: &'static str,
     pub pace_fast: &'static str,
     pub pace_on_pace: &'static str,
+    /// 额度时间进度对比提示（剩余口径：`{target}` 应剩百分比，`{diff}` 差值百分点）
+    pub pace_left_behind: &'static str,
+    pub pace_left_ahead: &'static str,
+    pub pace_left_fast: &'static str,
+    pub pace_left_on_pace: &'static str,
 }
 
 impl PanelTexts {
@@ -131,10 +136,14 @@ impl PanelTexts {
                 duration_minutes: "{n}m",
                 duration_sep: " ",
                 reset_credits: "{count} resets available",
-                pace_behind: "{elapsed}% elapsed ({diff}% under pace)",
-                pace_ahead: "{elapsed}% elapsed ({diff}% over pace)",
-                pace_fast: "{elapsed}% elapsed ({diff}% over pace, rapid)",
-                pace_on_pace: "{elapsed}% elapsed (on pace)",
+                pace_behind: "{elapsed}% elapsed · {diff}% under pace",
+                pace_ahead: "{elapsed}% elapsed · {diff}% ahead",
+                pace_fast: "{elapsed}% elapsed · {diff}% ahead (rapid)",
+                pace_on_pace: "{elapsed}% elapsed · on pace",
+                pace_left_behind: "Expected {target}% left · {diff}% spare",
+                pace_left_ahead: "Expected {target}% left · {diff}% short",
+                pace_left_fast: "Expected {target}% left · {diff}% short (tight)",
+                pace_left_on_pace: "Expected {target}% left · on pace",
             },
             "tr" => Self {
                 switch_provider: "Sağlayıcı değiştir",
@@ -154,10 +163,14 @@ impl PanelTexts {
                 duration_minutes: "{n} dk",
                 duration_sep: " ",
                 reset_credits: "{count} sıfırlama hakkı var",
-                pace_behind: "Sürenin %{elapsed}'i geçti (temponun %{diff} altında)",
-                pace_ahead: "Sürenin %{elapsed}'i geçti (temponun %{diff} üstünde)",
-                pace_fast: "Sürenin %{elapsed}'i geçti (temponun %{diff} üstünde, çok hızlı)",
-                pace_on_pace: "Sürenin %{elapsed}'i geçti (tempoda)",
+                pace_behind: "Sürenin %{elapsed}'i geçti · %{diff} rahat",
+                pace_ahead: "Sürenin %{elapsed}'i geçti · %{diff} önde",
+                pace_fast: "Sürenin %{elapsed}'i geçti · %{diff} önde (çok hızlı)",
+                pace_on_pace: "Sürenin %{elapsed}'i geçti · tempoda",
+                pace_left_behind: "Beklenen %{target} kalan · %{diff} fazla",
+                pace_left_ahead: "Beklenen %{target} kalan · %{diff} eksik",
+                pace_left_fast: "Beklenen %{target} kalan · %{diff} eksik (sıkışık)",
+                pace_left_on_pace: "Beklenen %{target} kalan · tempoda",
             },
             "de" => Self {
                 switch_provider: "Anbieter wechseln",
@@ -177,10 +190,14 @@ impl PanelTexts {
                 duration_minutes: "{n} Min.",
                 duration_sep: " ",
                 reset_credits: "{count} Zurücksetzungen verfügbar",
-                pace_behind: "{elapsed}% der Zeit vergangen ({diff}% unter Tempo)",
-                pace_ahead: "{elapsed}% der Zeit vergangen ({diff}% über Tempo)",
-                pace_fast: "{elapsed}% der Zeit vergangen ({diff}% über Tempo, sehr schnell)",
-                pace_on_pace: "{elapsed}% der Zeit vergangen (im Tempo)",
+                pace_behind: "{elapsed}% vergangen · {diff}% unter Tempo",
+                pace_ahead: "{elapsed}% vergangen · {diff}% voraus",
+                pace_fast: "{elapsed}% vergangen · {diff}% voraus (sehr schnell)",
+                pace_on_pace: "{elapsed}% vergangen · im Tempo",
+                pace_left_behind: "Soll {target}% übrig · {diff}% Puffer",
+                pace_left_ahead: "Soll {target}% übrig · {diff}% im Rückstand",
+                pace_left_fast: "Soll {target}% übrig · {diff}% im Rückstand (knapp)",
+                pace_left_on_pace: "Soll {target}% übrig · im Tempo",
             },
             "ru" => Self {
                 switch_provider: "Сменить провайдера",
@@ -200,10 +217,14 @@ impl PanelTexts {
                 duration_minutes: "{n} мин",
                 duration_sep: " ",
                 reset_credits: "Доступно сбросов: {count}",
-                pace_behind: "Прошло {elapsed}% времени (ниже темпа на {diff}%)",
-                pace_ahead: "Прошло {elapsed}% времени (выше темпа на {diff}%)",
-                pace_fast: "Прошло {elapsed}% времени (выше темпа на {diff}%, очень быстро)",
-                pace_on_pace: "Прошло {elapsed}% времени (в темпе)",
+                pace_behind: "Прошло {elapsed}% времени · запас {diff}%",
+                pace_ahead: "Прошло {elapsed}% времени · опережение {diff}%",
+                pace_fast: "Прошло {elapsed}% времени · опережение {diff}% (очень быстро)",
+                pace_on_pace: "Прошло {elapsed}% времени · в темпе",
+                pace_left_behind: "Ожидаемый остаток {target}% · запас {diff}%",
+                pace_left_ahead: "Ожидаемый остаток {target}% · перерасход {diff}%",
+                pace_left_fast: "Ожидаемый остаток {target}% · перерасход {diff}% (впритык)",
+                pace_left_on_pace: "Ожидаемый остаток {target}% · в темпе",
             },
             "ko" => Self {
                 switch_provider: "공급자 전환",
@@ -223,10 +244,14 @@ impl PanelTexts {
                 duration_minutes: "{n}분",
                 duration_sep: " ",
                 reset_credits: "초기화 {count}회 가능",
-                pace_behind: "시간 경과 {elapsed}% (페이스보다 {diff}% 여유)",
-                pace_ahead: "시간 경과 {elapsed}% (페이스보다 {diff}% 초과)",
-                pace_fast: "시간 경과 {elapsed}% (페이스보다 {diff}% 초과, 과속)",
-                pace_on_pace: "시간 경과 {elapsed}% (페이스와 일치)",
+                pace_behind: "시간 경과 {elapsed}% · {diff}% 여유",
+                pace_ahead: "시간 경과 {elapsed}% · {diff}% 초과",
+                pace_fast: "시간 경과 {elapsed}% · {diff}% 초과 (과속)",
+                pace_on_pace: "시간 경과 {elapsed}% · 정상 페이스",
+                pace_left_behind: "예상 잔여 {target}% · {diff}% 여유",
+                pace_left_ahead: "예상 잔여 {target}% · {diff}% 부족",
+                pace_left_fast: "예상 잔여 {target}% · {diff}% 부족 (빠듯)",
+                pace_left_on_pace: "예상 잔여 {target}% · 정상 페이스",
             },
             "ja" => Self {
                 switch_provider: "プロバイダーを切り替え",
@@ -246,10 +271,14 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "リセット可能 {count} 回",
-                pace_behind: "時間経過 {elapsed}%（ペースより {diff}% 余裕）",
-                pace_ahead: "時間経過 {elapsed}%（ペースより {diff}% 超過）",
-                pace_fast: "時間経過 {elapsed}%（ペースより {diff}% 超過・急消費）",
-                pace_on_pace: "時間経過 {elapsed}%（ペース通り）",
+                pace_behind: "時間経過 {elapsed}% · {diff}% 余裕",
+                pace_ahead: "時間経過 {elapsed}% · {diff}% 超過",
+                pace_fast: "時間経過 {elapsed}% · {diff}% 超過（急消費）",
+                pace_on_pace: "時間経過 {elapsed}% · ペース通り",
+                pace_left_behind: "目安残り {target}% · {diff}% 余裕",
+                pace_left_ahead: "目安残り {target}% · {diff}% 不足",
+                pace_left_fast: "目安残り {target}% · {diff}% 不足（逼迫）",
+                pace_left_on_pace: "目安残り {target}% · ペース通り",
             },
             "zh-TW" => Self {
                 switch_provider: "切換供應商",
@@ -269,10 +298,14 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "可重置 {count} 次",
-                pace_behind: "時間進度 {elapsed}%（低於進度 {diff}%）",
-                pace_ahead: "時間進度 {elapsed}%（超出進度 {diff}%）",
-                pace_fast: "時間進度 {elapsed}%（超出進度 {diff}%，消耗極快）",
-                pace_on_pace: "時間進度 {elapsed}%（與進度持平）",
+                pace_behind: "時間進度 {elapsed}% · 寬裕 {diff}%",
+                pace_ahead: "時間進度 {elapsed}% · 超前 {diff}%",
+                pace_fast: "時間進度 {elapsed}% · 超前 {diff}%（極快）",
+                pace_on_pace: "時間進度 {elapsed}% · 節奏正常",
+                pace_left_behind: "應剩 {target}% · 寬裕 {diff}%",
+                pace_left_ahead: "應剩 {target}% · 超支 {diff}%",
+                pace_left_fast: "應剩 {target}% · 超支 {diff}%（偏緊）",
+                pace_left_on_pace: "應剩 {target}% · 節奏正常",
             },
             _ => Self {
                 switch_provider: "切换供应商",
@@ -292,10 +325,14 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "可重置 {count} 次",
-                pace_behind: "时间进度 {elapsed}%（低于进度 {diff}%）",
-                pace_ahead: "时间进度 {elapsed}%（超出进度 {diff}%）",
-                pace_fast: "时间进度 {elapsed}%（超出进度 {diff}%，消耗极快）",
-                pace_on_pace: "时间进度 {elapsed}%（与进度持平）",
+                pace_behind: "时间进度 {elapsed}% · 宽裕 {diff}%",
+                pace_ahead: "时间进度 {elapsed}% · 超前 {diff}%",
+                pace_fast: "时间进度 {elapsed}% · 超前 {diff}%（极快）",
+                pace_on_pace: "时间进度 {elapsed}% · 节奏正常",
+                pace_left_behind: "应剩 {target}% · 宽裕 {diff}%",
+                pace_left_ahead: "应剩 {target}% · 超支 {diff}%",
+                pace_left_fast: "应剩 {target}% · 超支 {diff}%（偏紧）",
+                pace_left_on_pace: "应剩 {target}% · 节奏正常",
             },
         }
     }
@@ -1405,6 +1442,35 @@ mod tests {
         assert_eq!(json["texts"]["quit"], "Quit");
         assert_eq!(json["texts"]["openMain"], "Open main window");
         assert_eq!(json["texts"]["lightweightMode"], "Lightweight mode");
+        assert!(json["texts"]["paceLeftBehind"]
+            .as_str()
+            .unwrap()
+            .contains("{target}"));
+        assert!(json["texts"]["paceBehind"]
+            .as_str()
+            .unwrap()
+            .contains("{elapsed}"));
+    }
+
+    #[test]
+    fn pace_texts_define_left_and_used_placeholders_for_all_eight_languages() {
+        for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru"] {
+            let texts = PanelTexts::from_language(lang);
+            for tmpl in [texts.pace_behind, texts.pace_ahead, texts.pace_fast] {
+                assert!(tmpl.contains("{elapsed}"), "{lang}: {tmpl}");
+                assert!(tmpl.contains("{diff}"), "{lang}: {tmpl}");
+            }
+            assert!(texts.pace_on_pace.contains("{elapsed}"), "{lang}");
+            for tmpl in [
+                texts.pace_left_behind,
+                texts.pace_left_ahead,
+                texts.pace_left_fast,
+            ] {
+                assert!(tmpl.contains("{target}"), "{lang}: {tmpl}");
+                assert!(tmpl.contains("{diff}"), "{lang}: {tmpl}");
+            }
+            assert!(texts.pace_left_on_pace.contains("{target}"), "{lang}");
+        }
     }
 
     #[test]

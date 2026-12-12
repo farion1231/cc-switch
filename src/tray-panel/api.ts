@@ -24,11 +24,16 @@ export interface PanelTexts {
   durationSep: string;
   /** 可用的额度重置次数：`{count}` */
   resetCredits: string;
-  /** 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点 */
+  /** 额度时间进度对比提示（已用口径：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点） */
   paceBehind?: string;
   paceAhead?: string;
   paceFast?: string;
   paceOnPace?: string;
+  /** 额度时间进度对比提示（剩余口径：`{target}` 应剩百分比，`{diff}` 差值百分点） */
+  paceLeftBehind?: string;
+  paceLeftAhead?: string;
+  paceLeftFast?: string;
+  paceLeftOnPace?: string;
 }
 
 export interface PanelLink {

@@ -135,11 +135,11 @@
     /* 额度条时间进度基准（闸刀）配色：正常余量区淡底纹、偏快（橙）/极快（红）超速消耗段与透支缺口 */
     --quota-pace-track: rgba(15, 23, 42, 0.11);
     --quota-pace-over: var(--warning);
-    --quota-pace-deficit: color-mix(in srgb, var(--warning) 28%, transparent);
+    --quota-pace-deficit: color-mix(in srgb, var(--warning) 40%, transparent);
     --quota-pace-fast: var(--danger);
     --quota-pace-fast-deficit: color-mix(
       in srgb,
-      var(--danger) 28%,
+      var(--danger) 42%,
       transparent
     );
 
@@ -228,11 +228,11 @@
     --chart-grid: #2c2c31;
     --quota-pace-track: rgba(255, 255, 255, 0.14);
     --quota-pace-over: var(--warning);
-    --quota-pace-deficit: color-mix(in srgb, var(--warning) 24%, transparent);
+    --quota-pace-deficit: color-mix(in srgb, var(--warning) 38%, transparent);
     --quota-pace-fast: var(--danger);
     --quota-pace-fast-deficit: color-mix(
       in srgb,
-      var(--danger) 24%,
+      var(--danger) 40%,
       transparent
     );
 

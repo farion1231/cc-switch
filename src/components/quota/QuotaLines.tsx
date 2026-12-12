@@ -16,6 +16,7 @@ import {
   type QuotaTone,
 } from "./quotaRules";
 import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
+import { hasQuotaDetail, QuotaDetailRow } from "./QuotaDetailRow";
 import { QuotaMeter } from "./QuotaMeter";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
 import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
@@ -65,9 +66,10 @@ export function TonedText({
 
 /** 每 30 秒刷新一次「x 分钟前」和重置倒计时 */
 export function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, [active]);
@@ -79,7 +81,10 @@ function rowCountdown(row: QuotaLine[], now: number) {
   let earliest: string | null = null;
   for (const line of row) {
     if (!countdownStr(line.resetsAt, now)) continue;
-    if (!earliest || Date.parse(line.resetsAt!) < Date.parse(earliest)) {
+    if (
+      !earliest ||
+      Date.parse(line.resetsAt!.trim()) < Date.parse(earliest.trim())
+    ) {
       earliest = line.resetsAt!;
     }
   }
@@ -473,6 +478,7 @@ function DropdownQuotaColumn({
         </button>
         <QuotaBreakdownRow
           breakdown={breakdown}
+          queriedAt={queriedAt}
           align="end"
           className="flex min-w-0 flex-col items-end text-fg-2"
         >
@@ -593,6 +599,7 @@ function SplitQuotaColumn({
                     <QuotaBreakdownRow
                       line={line}
                       breakdown={line.breakdown!}
+                      queriedAt={queriedAt}
                       align="end"
                       className="flex items-center gap-0.5"
                     >
@@ -768,16 +775,36 @@ export function QuotaBars({
               )}
             </>
           );
-          return line.breakdown ? (
-            <QuotaBreakdownRow
-              key={line.key}
-              line={line}
-              breakdown={line.breakdown}
-              className={BAR_ROW_CLASS}
-            >
-              {cells}
-            </QuotaBreakdownRow>
-          ) : (
+          if (line.breakdown) {
+            return (
+              <QuotaBreakdownRow
+                key={line.key}
+                line={line}
+                breakdown={line.breakdown}
+                queriedAt={queriedAt}
+                className={BAR_ROW_CLASS}
+              >
+                {cells}
+              </QuotaBreakdownRow>
+            );
+          }
+          if (hasQuotaDetail(line, pace)) {
+            return (
+              <QuotaDetailRow
+                key={line.key}
+                label={label}
+                line={line}
+                pace={pace}
+                queriedAt={queriedAt}
+                now={now}
+                align="start"
+                className={BAR_ROW_CLASS}
+              >
+                {cells}
+              </QuotaDetailRow>
+            );
+          }
+          return (
             <div key={line.key} className={BAR_ROW_CLASS} title={rowTitle}>
               {cells}
             </div>
