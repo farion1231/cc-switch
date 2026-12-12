@@ -1193,20 +1193,16 @@ pub async fn handle_chat_completions(
     .await
 }
 
-/// Responses 的 WebSocket 握手（GET 升级请求）：本地代理只讲 HTTP/SSE，回 426。Codex 内置
-/// 的 openai 默认先连 WebSocket，握手拿到 426 就在本会话里改走 HTTP，其它失败要把重试
-/// 用完才回退。
-pub async fn handle_responses_websocket() -> (StatusCode, Json<Value>) {
-    (
-        StatusCode::UPGRADE_REQUIRED,
-        Json(json!({
-            "error": {
-                "type": "invalid_request_error",
-                "code": "websocket_not_supported",
-                "message": "CC Switch local routing does not support Responses over WebSocket; use HTTP",
-            }
-        })),
-    )
+/// Responses 的 WebSocket 握手（GET 升级请求）：支持端到端转发至官方/托管/支持 WS 的上游，
+/// 并在 Stack 聚合模式下自动识别模型路由（WS 供应商直连，非 WS 第三方供应商自动桥接 HTTP/SSE）；
+/// 仅当无可用 WS 路由时返回 426 让 Codex 回退到 HTTP。
+pub async fn handle_responses_websocket(
+    state: State<ProxyState>,
+    ws: Option<axum::extract::ws::WebSocketUpgrade>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    super::codex_ws::handle_responses_websocket(state, ws, uri, headers).await
 }
 
 /// 处理 /v1/responses 请求（OpenAI Responses API - Codex CLI 透传）

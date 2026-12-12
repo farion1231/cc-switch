@@ -2542,13 +2542,39 @@ impl RequestForwarder {
 
         // 序列化请求体。GET/HEAD 是 idempotent/safe 方法，按 HTTP 语义不应携带 body；
         // 强行附带 JSON body 会让某些上游（如 Google Gemini 的 models.list）拒绝请求。
-        let body_bytes = if matches!(method, &http::Method::GET | &http::Method::HEAD) {
+        let mut body_bytes = if matches!(method, &http::Method::GET | &http::Method::HEAD) {
             Vec::new()
         } else {
             serde_json::to_vec(&filtered_body).map_err(|e| {
                 ProxyError::Internal(format!("Failed to serialize request body: {e}"))
             })?
         };
+
+        // Codex 官方/托管 OAuth 端点原生支持 zstd 请求体压缩：handlers 解压解析后在这里
+        // 重新压缩，大幅降低 HTTP 回落及 /responses/compact 的上传带宽消耗。
+        if matches!(app_type, AppType::Codex)
+            && (codex_official_auth_passthrough || provider.is_codex_oauth())
+            && body_bytes.len() >= 1024
+        {
+            match zstd::stream::encode_all(std::io::Cursor::new(&body_bytes), 3) {
+                Ok(compressed) if compressed.len() < body_bytes.len() => {
+                    log::debug!(
+                        "[Codex] Re-compressed upstream request body with zstd: {} -> {} bytes",
+                        body_bytes.len(),
+                        compressed.len()
+                    );
+                    body_bytes = compressed;
+                    ordered_headers.insert(
+                        http::header::CONTENT_ENCODING,
+                        http::HeaderValue::from_static("zstd"),
+                    );
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    log::debug!("[Codex] Skipping zstd re-compression: {e}");
+                }
+            }
+        }
 
         // 确保 content-type 存在
         if !ordered_headers.contains_key(http::header::CONTENT_TYPE) {
