@@ -3338,14 +3338,8 @@ pub(crate) fn codex_models_probe_url_for_base(
 
 /// 写入 live `auth.json` 的 API Key 形态：显式 `auth_mode`，并与盘上已有字段合并。
 pub(crate) fn codex_merged_apikey_auth(live: Option<&Value>, api_key: &str) -> Value {
-    let mut map = live
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    map.insert(
-        "auth_mode".to_string(),
-        Value::String("apikey".to_string()),
-    );
+    let mut map = live.and_then(Value::as_object).cloned().unwrap_or_default();
+    map.insert("auth_mode".to_string(), Value::String("apikey".to_string()));
     map.insert(
         "OPENAI_API_KEY".to_string(),
         Value::String(api_key.to_string()),

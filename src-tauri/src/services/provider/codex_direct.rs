@@ -25,10 +25,9 @@ use crate::codex_config::{
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
     codex_disables_web_search, codex_live_auth_is_managed_chatgpt_login,
-    codex_managed_oauth_marker_bytes, codex_uses_remote_model_catalog,
-    extract_codex_auth_api_key, get_codex_auth_path, get_codex_config_path,
-    get_codex_managed_oauth_live_auth_marker_path, get_codex_model_catalog_path,
-    plan_codex_model_catalog, CodexAuthStoreMode,
+    codex_managed_oauth_marker_bytes, codex_uses_remote_model_catalog, extract_codex_auth_api_key,
+    get_codex_auth_path, get_codex_config_path, get_codex_managed_oauth_live_auth_marker_path,
+    get_codex_model_catalog_path, plan_codex_model_catalog, CodexAuthStoreMode,
 };
 use crate::config::sorted_json_bytes;
 use crate::database::Database;
@@ -644,10 +643,8 @@ pub(crate) fn plan(
                 Some(login) => AuthGoal::Managed(login.clone()),
                 None if official => AuthGoal::Official(row_auth(provider)),
                 None if codex_uses_remote_model_catalog(&provider.settings_config) => {
-                    extract_codex_auth_api_key(&row_auth(provider)).map_or(
-                        AuthGoal::ThirdParty,
-                        AuthGoal::ThirdPartyApiKey,
-                    )
+                    extract_codex_auth_api_key(&row_auth(provider))
+                        .map_or(AuthGoal::ThirdParty, AuthGoal::ThirdPartyApiKey)
                 }
                 None => AuthGoal::ThirdParty,
             };

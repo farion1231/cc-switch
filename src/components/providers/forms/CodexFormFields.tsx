@@ -2329,7 +2329,8 @@ export function CodexFormFields({
                 <p role="status" className="text-xs leading-relaxed text-fg-2">
                   {t(REMOTE_CATALOG_PROBE_TEXT[remoteCatalogProbe].key, {
                     defaultValue:
-                      REMOTE_CATALOG_PROBE_TEXT[remoteCatalogProbe].defaultValue,
+                      REMOTE_CATALOG_PROBE_TEXT[remoteCatalogProbe]
+                        .defaultValue,
                   })}
                 </p>
               )}

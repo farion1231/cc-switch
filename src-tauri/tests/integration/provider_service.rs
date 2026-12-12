@@ -764,9 +764,8 @@ requires_openai_auth = false
     let live_config =
         std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml");
     assert!(
-        live_config.contains(
-            "model_catalog_url = \"https://api.relay.example/v1/models?format=codex\""
-        ),
+        live_config
+            .contains("model_catalog_url = \"https://api.relay.example/v1/models?format=codex\""),
         "model_catalog_url must be written; got:\n{live_config}"
     );
     assert!(

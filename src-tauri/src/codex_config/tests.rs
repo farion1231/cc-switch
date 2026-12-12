@@ -4481,12 +4481,8 @@ fn read_limited_string_rejects_oversized_file() {
 
 #[test]
 fn remote_model_catalog_url_derives_from_base_url() {
-    let url =
-        codex_remote_model_catalog_url_for_base("https://api.relay.example/v1").expect("url");
-    assert_eq!(
-        url,
-        "https://api.relay.example/v1/models?format=codex"
-    );
+    let url = codex_remote_model_catalog_url_for_base("https://api.relay.example/v1").expect("url");
+    assert_eq!(url, "https://api.relay.example/v1/models?format=codex");
     assert_eq!(
         codex_models_probe_url_for_base("https://api.relay.example/v1", "0.177.3")
             .expect("probe url"),

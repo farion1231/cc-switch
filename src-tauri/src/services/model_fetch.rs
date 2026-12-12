@@ -572,10 +572,7 @@ pub async fn probe_codex_remote_model_catalog(
 }
 
 /// Codex CLI 拉模型列表时带的身份头。`client_version` 在 URL 上，不在头里。
-fn codex_catalog_probe_headers(
-    api_key: &str,
-    client_version: &str,
-) -> Result<HeaderMap, ()> {
+fn codex_catalog_probe_headers(api_key: &str, client_version: &str) -> Result<HeaderMap, ()> {
     if api_key.is_empty() {
         return Err(());
     }
@@ -683,10 +680,7 @@ mod tests {
             .unwrap()
             .remove("truncation_policy");
         assert_eq!(
-            classify_codex_remote_catalog_response(
-                StatusCode::OK,
-                &missing_policy.to_string()
-            ),
+            classify_codex_remote_catalog_response(StatusCode::OK, &missing_policy.to_string()),
             CodexRemoteCatalogProbe::Unsupported
         );
         assert_eq!(

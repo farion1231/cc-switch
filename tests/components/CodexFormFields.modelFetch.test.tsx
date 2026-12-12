@@ -192,9 +192,9 @@ describe("Codex remote catalog support", () => {
     );
     expect(fetchModelsForConfig).not.toHaveBeenCalled();
     expect(remoteCatalogSwitch()).toBeDisabled();
-    expect(
-      screen.getByRole("status"),
-    ).toHaveTextContent("该上游不支持 Codex 的模型列表");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "该上游不支持 Codex 的模型列表",
+    );
     fireEvent.click(remoteCatalogSwitch());
     expect(onUseRemoteCatalogUrlChange).not.toHaveBeenCalled();
   });
