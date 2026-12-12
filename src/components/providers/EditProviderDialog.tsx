@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
-import type { Provider } from "@/types";
+import type { Provider, ProviderMeta } from "@/types";
 import type { AppMode } from "@/types/proxy";
 import {
   ProviderForm,
@@ -63,6 +63,20 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+
+/**
+ * OpenCode 里节点落在 opencode.json 的 provider/providers 段下的「普通」供应商。
+ * omo / omo-slim 是另一套模型来源，节点不在那里，因此保持豁免。
+ * 读取分支与挂载门控必须共用这一个判定，否则两处条件漂移会让表单在
+ * live 未落地时提前挂载（结构化字段与 JSON 编辑器初值不一致）。
+ */
+const isPlainOpenCodeProvider = (
+  appId: AppId,
+  provider: Pick<Provider, "category"> | null | undefined,
+): boolean =>
+  appId === "opencode" &&
+  provider?.category !== "omo" &&
+  provider?.category !== "omo-slim";
 
 export function EditProviderDialog({
   open,
@@ -155,6 +169,16 @@ export function EditProviderDialog({
   const hasLoadedLive = isCurrentLiveState && liveState.loaded;
   const liveSettings = isCurrentLiveState ? liveState.settings : null;
   const editorView = isCurrentLiveState ? liveState.editorView : null;
+  // live 节点所在的声明段（v1 provider / v2 providers）。只给节点内容时前端
+  // 只能靠 DB 的 meta 或内容形状猜格式，而 `{}` 这类稀疏 V2 节点猜不出，
+  // 会把表单打开成 V1 编辑器、保存时写进错误的 section。与 liveState 同样
+  // 按 token 隔离，避免上一轮会话的格式串到新一轮。
+  const [liveFormatState, setLiveFormatState] = useState<{
+    token: number;
+    format: "v1" | "v2";
+  } | null>(null);
+  const liveFormat =
+    liveFormatState?.token === formSessionToken ? liveFormatState.format : null;
   const loadedSessionTokenRef = useRef<number | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
@@ -240,9 +264,39 @@ export function EditProviderDialog({
         return;
       }
 
+      // OpenCode 普通供应商的 live 节点就是 DB settingsConfig 的原文（import
+      // 时 verbatim 存、保存时按原格式写回），可以用它替换 DB 聚合做表单初值，
+      // 避免"手改 live → 打开编辑 → 保存"被 DB 快照静默覆盖。契约与 openclaw
+      // 相同：命中 → 替换初值；节点缺失(null，含 live 文件尚未写出) → 回退
+      // DB 且允许保存；读取失败 → 静默回退 DB（不打断编辑流程）。
+      // 后端经合并读取同时覆盖 V1 provider 与 V2 providers 声明。
+      // OMO/OMO-Slim 的节点不在 opencode.json 的 provider 对象下，走下方豁免。
+      // 必须放在豁免块之前：豁免块里的 appId === "opencode" 会吞掉普通行。
+      if (isPlainOpenCodeProvider(appId, provider)) {
+        try {
+          const live = await providersApi.getOpenCodeLiveProvider(provider.id);
+          // 整体替换而非与 DB 深合并：live 里被删掉的键不能被 DB 补回来。
+          commitLiveState(true, live ? asRecord(live.settings) : null, null);
+          // 格式必须跟节点一起落地：DB 里的 opencodeConfigFormat 可能已过期
+          // （用户在 live 里把同 ID 从 V1 手工搬到 V2，或反过来）。
+          if (live && !cancelled) {
+            setLiveFormatState({
+              token: formSessionToken,
+              format: live.format,
+            });
+          }
+        } catch {
+          // 读不了 (含文件损坏)：静默回退 DB，不打断编辑流程。
+          commitLiveState(true, null, null);
+        }
+        return;
+      }
+
       // OpenCode uses additive mode, while Pi's (and Oh My Pi's) native models
       // file is owned by its provider service. Neither has a per-provider generic
       // live snapshot that may replace the DB aggregate in this form.
+      // OpenCode rows reaching here are only omo/omo-slim, whose nodes are not
+      // under opencode.json's provider object.
       if (
         appId === "opencode" ||
         appId === "pi" ||
@@ -311,13 +365,22 @@ export function EditProviderDialog({
   // 固定 initialData，防止 provider 对象更新时重置表单
   const initialData = useMemo(() => {
     if (!provider) return null;
+    // live 格式优先于 DB 记录：用户在 live 里把同 ID 换过段（V1↔V2）时，
+    // 只有 live 的格式能决定表单形态和保存写回位置。
+    const meta: ProviderMeta | undefined =
+      liveFormat !== null
+        ? {
+            ...provider.meta,
+            opencodeConfigFormat: liveFormat === "v2" ? "v2" : undefined,
+          }
+        : provider.meta;
     return {
       name: provider.name,
       notes: provider.notes,
       websiteUrl: provider.websiteUrl,
       settingsConfig: initialSettingsConfig,
       category: provider.category,
-      meta: provider.meta,
+      meta,
       icon: provider.icon,
       iconColor: provider.iconColor,
     };
@@ -326,6 +389,7 @@ export function EditProviderDialog({
     provider?.id, // 只依赖 ID，provider 对象更新不会触发重新计算
     provider?.meta, // 供应商元数据变化时重新初始化表单
     initialSettingsConfig,
+    liveFormat, // live 读到的声明段变化时要重建初值
   ]);
 
   const handleSubmit = useCallback(
@@ -385,7 +449,12 @@ export function EditProviderDialog({
     return null;
   }
 
-  const waitingForEditorView = appHas(appId, "editorView") && !hasLoadedLive;
+  // OpenCode 普通供应商与 editor-view 应用一样，等 live 读取落地再挂表单：
+  // 结构化字段（useOpencodeFormState）只在挂载时初始化，live 后到会造成
+  // "JSON 编辑器是 live、结构化字段还是 DB"的混合态。
+  const waitingForLive =
+    (appHas(appId, "editorView") || isPlainOpenCodeProvider(appId, provider)) &&
+    !hasLoadedLive;
 
   const liveFile = !isProxyTakeover ? LIVE_FILE[appId] : undefined;
   const currentNotice =
@@ -410,7 +479,7 @@ export function EditProviderDialog({
     <FullScreenPanel
       // Keep the list visible until the initial projection is ready.
       // Showing a loading page first causes a flash for fast local reads.
-      isOpen={open && !waitingForEditorView}
+      isOpen={open && !waitingForLive}
       trackUnsavedChanges
       title={t("provider.editProviderNamed", { name: provider.name })}
       subtitle={
@@ -448,7 +517,7 @@ export function EditProviderDialog({
       }
     >
       {currentNotice}
-      {waitingForEditorView ? (
+      {waitingForLive ? (
         <div className="py-12 text-center text-body text-fg-2">
           {t("common.loading")}
         </div>

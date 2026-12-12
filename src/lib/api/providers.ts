@@ -298,6 +298,19 @@ export const providersApi = {
   },
 
   /**
+   * 获取 OpenCode live 配置中单个供应商的节点片段及其声明格式
+   * 契约与 openclaw 相同：节点缺失返回 null（含 live 文件尚未写出）
+   * format 是节点所在的段（v1 `provider` / v2 `providers`）：只靠内容形状
+   * 猜不出 `{}` 这类稀疏 V2 节点，表单形态与写回位置都必须用它。
+   */
+  async getOpenCodeLiveProvider(providerId: string): Promise<{
+    settings: Record<string, unknown>;
+    format: "v1" | "v2";
+  } | null> {
+    return await invoke("get_opencode_live_provider", { providerId });
+  },
+
+  /**
    * 获取 OpenClaw live 配置中的供应商 ID 列表
    * 用于前端判断供应商是否已添加到 openclaw.json
    */
