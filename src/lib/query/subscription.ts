@@ -24,7 +24,11 @@ import {
   managedAuthStatusQuery,
   managedAuthStatusQueryKey,
 } from "./managedAuth";
-import { resolveDisplayUsage, type LastGoodSnapshot } from "./queries";
+import {
+  isTransientUsageError,
+  resolveDisplayUsage,
+  type LastGoodSnapshot,
+} from "./queries";
 import { isManualIdle, useQuotaPolicy, type QuotaPolicy } from "./quotaPolicy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
@@ -34,6 +38,32 @@ export const subscriptionKeys = {
   all: ["subscription"] as const,
   quota: (appId: AppId) => [...subscriptionKeys.all, "quota", appId] as const,
 };
+
+export const codexOauthQuotaKey = (accountId: string | null, useDsh = false) =>
+  [
+    useDsh ? "dsh_codex_oauth" : "codex_oauth",
+    "quota",
+    accountId ?? "default",
+  ] as const;
+
+/** Shared manual/automatic DSH quota query. Reject transient failures so Query
+ * preserves both the last successful data and its original timestamp. */
+export function dshCodexQuotaQuery(accountId: string) {
+  return queryOptions({
+    queryKey: codexOauthQuotaKey(accountId, true),
+    queryFn: async () => {
+      const quota = await subscriptionApi.getDshCodexQuota(accountId);
+      if (
+        !quota.success &&
+        ["valid", "refresh_pending"].includes(quota.credentialStatus) &&
+        isTransientUsageError(quota)
+      ) {
+        throw new Error(quota.error || "No quota data returned");
+      }
+      return quota;
+    },
+  });
+}
 
 /**
  * Antigravity 的登录状态。agy 的登录可能在外部终端被 `/logout`、`/login` 换掉，
@@ -235,10 +265,16 @@ export async function invalidateManagedAuthQuotaCaches(
 
   if (authProvider === "codex_oauth") {
     quotaKeys.push(["codex_oauth", "quota", "default"]);
+    if (allAccounts || accountId) {
+      statusKeys.push(["dsh-codex-account"], ["providers", "dsh"]);
+    }
     if (allAccounts) {
-      quotaKeys.push(["codex_oauth", "quota"]);
+      quotaKeys.push(["codex_oauth", "quota"], ["dsh_codex_oauth", "quota"]);
     } else if (accountId) {
-      quotaKeys.push(["codex_oauth", "quota", accountId]);
+      quotaKeys.push(
+        ["codex_oauth", "quota", accountId],
+        ["dsh_codex_oauth", "quota", accountId],
+      );
     }
   } else if (authProvider === "github_copilot") {
     quotaKeys.push(["copilot", "quota", "default"]);
@@ -406,6 +442,7 @@ export function useSubscriptionQuota(
 
 export interface UseCodexOauthQuotaOptions {
   enabled?: boolean;
+  useDsh?: boolean;
   /** 是否启用自动轮询与窗口 focus 重取 */
   autoQuery?: boolean;
   autoQueryIntervalMinutes?: number;
@@ -425,15 +462,21 @@ export function useCodexOauthQuotaByAccountId(
 ) {
   const {
     enabled = true,
+    useDsh = false,
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
+  const queryKey = codexOauthQuotaKey(accountId, useDsh);
   const query = useQuery({
-    queryKey: ["codex_oauth", "quota", accountId ?? "default"],
-    queryFn: () => subscriptionApi.getCodexOauthQuota(accountId),
-    enabled: autoAllowed && enabled,
+    ...(useDsh
+      ? dshCodexQuotaQuery(accountId ?? "")
+      : {
+          queryKey,
+          queryFn: () => subscriptionApi.getCodexOauthQuota(accountId),
+        }),
+    enabled: autoAllowed && enabled && (!useDsh || Boolean(accountId)),
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime:
       autoQueryIntervalMinutes > 0
@@ -442,7 +485,7 @@ export function useCodexOauthQuotaByAccountId(
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId ?? "default", policy);
+  return useQuotaKeepLastGood(query, JSON.stringify(queryKey), policy);
 }
 
 /**

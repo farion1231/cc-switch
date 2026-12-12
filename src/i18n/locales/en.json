@@ -3023,6 +3023,7 @@
     "copilotAutoAuth": "Auto OAuth authentication, no manual credentials needed",
     "tokenPlanHint": "Automatically uses the provider's API Key and Base URL to query Token Plan quota",
     "balanceHint": "Automatically uses the provider's API Key to query account balance",
+    "managedCodexSubscriptionHint": "Query subscription quota for the ChatGPT account bound to this provider. Change the account by editing the provider.",
     "officialSubscriptionHint": "Reads the local CLI OAuth credentials and calls the official API to query subscription quota. Disabled by default and only requests after you enable it.",
     "officialSubscriptionHintAgy": "Runs agy's built-in /usage command to check the signed-in account's quota. Sign-in credentials are not read; each check takes about 10 seconds. Disabled by default and only runs after you enable it.",
     "resetDate": "Reset date",
@@ -5740,6 +5741,22 @@
     }
   },
   "dsh": {
+    "codex": {
+      "name": "OpenAI Codex account",
+      "reasoningCapabilitiesUnavailable": "Could not load reasoning capabilities. Showing the existing model configuration; retry fetching models to verify support.",
+      "reasoningLabel": "Default reasoning effort",
+      "reasoningInherit": "Use DSH default",
+      "reasoningHint": "Applies to this provider’s models; sessions can override it. Fetch models to check advertised support. Some models do not support turning reasoning off.",
+      "reasoningUnavailable": "The current model configuration does not support this effort. Choose another effort or review the model’s levels.",
+      "reasoningMappingInvalid": "A model has no valid reasoning levels. Review its level mappings or explicitly turn reasoning off.",
+      "reasoningMappingPreview": "The compatible levels shown below will be saved. Existing custom limits are retained.",
+      "selectAccount": "Select an account before fetching models.",
+      "help": "Use an account from Accounts natively in DSH Web and Desktop. One Codex account is active per DSH home.",
+      "apply": "Use this account",
+      "confirmSwitch": "This replaces the current DSH Codex login. If DSH recently refreshed the previous login, you may need to sign into that account again.",
+      "loadProvidersFailed": "Could not load the DeepSeek Harness provider list.",
+      "confirm": "This replaces the current DSH Codex login. In-flight requests continue; reopen DSH if the change is not reflected."
+    },
     "empty": {
       "title": "Add a DeepSeek Harness provider",
       "description": "Configure an endpoint, API key and models. Existing custom providers appear here automatically."

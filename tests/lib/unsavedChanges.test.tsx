@@ -9,9 +9,15 @@ import {
   useUnsavedChangesTracker,
 } from "@/lib/unsavedChanges";
 
-function Editor({ enabled = true }: { enabled?: boolean }) {
+function Editor({
+  enabled = true,
+  changed = false,
+}: {
+  enabled?: boolean;
+  changed?: boolean;
+}) {
   return (
-    <div {...useUnsavedChangesTracker(enabled)}>
+    <div {...useUnsavedChangesTracker(enabled, changed)}>
       <input aria-label="name" />
       <button type="button" role="checkbox" aria-checked="false">
         claude
@@ -26,6 +32,15 @@ function Editor({ enabled = true }: { enabled?: boolean }) {
 
 describe("unsaved changes tracker", () => {
   afterEach(() => discardUnsavedChanges());
+
+  it("tracks programmatic data changes only in an enabled editor", () => {
+    const view = render(<Editor enabled={false} changed />);
+    expect(hasUnsavedChanges()).toBe(false);
+    view.rerender(<Editor changed />);
+    expect(hasUnsavedChanges()).toBe(true);
+    view.rerender(<Editor enabled={false} changed />);
+    expect(hasUnsavedChanges()).toBe(false);
+  });
 
   it("registers typing and edit controls, not view toggles or plain buttons", () => {
     render(<Editor />);
