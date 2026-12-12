@@ -1,6 +1,129 @@
 use super::*;
 
 #[test]
+fn persistent_is_an_opt_in_mode_not_a_default_effort() {
+    with_official_models(vec![], || {
+        let native = CodexCatalogToolProfile::NativeResponses;
+        let rows = json!([
+            { "model": "plain" },
+            { "model": "inherited", "reasoningLevels": ["persistent"] },
+            { "model": "custom", "reasoningLevels": ["persistent", "ultra", "low", "persistent"],
+              "defaultReasoningLevel": "persistent" },
+        ]);
+        let entries = catalog_for(rows.clone(), "", native);
+        let mut inherited = entries[0]["supported_reasoning_levels"].clone();
+        inherited.as_array_mut().unwrap().push(json!({
+            "effort": "persistent", "description": "Keep working on long-running tasks"
+        }));
+        assert_eq!(entries[1]["supported_reasoning_levels"], inherited);
+        assert_eq!(
+            entries[1]["default_reasoning_level"],
+            entries[0]["default_reasoning_level"]
+        );
+        assert_eq!(entries[2]["default_reasoning_level"], "ultra");
+        let catalog = json!({ "models": entries });
+        let recovered = build_simplified_catalog_from_texts("", &catalog.to_string()).unwrap();
+        assert_eq!(
+            recovered["models"][1]["reasoningLevels"],
+            json!(["persistent"])
+        );
+        assert_eq!(
+            recovered["models"][2]["reasoningLevels"],
+            json!(["low", "ultra", "persistent"])
+        );
+        assert_eq!(
+            catalog_for(recovered["models"].clone(), "", native),
+            entries
+        );
+
+        for profile in [
+            CodexCatalogToolProfile::ProxyChat,
+            CodexCatalogToolProfile::Anthropic,
+            CodexCatalogToolProfile::Copilot,
+        ] {
+            for entry in catalog_for(rows.clone(), "", profile) {
+                assert!(!entry["supported_reasoning_levels"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["effort"] == "persistent"));
+            }
+        }
+    });
+}
+
+#[test]
+fn persistent_survives_official_mirroring_and_stack_prefixing() {
+    let mut astra = official_gpt_row("gpt-6.3-astra", "Astra prompt");
+    astra["model_messages"]["persistent_instructions"] = json!("Keep working");
+    astra["model_messages"]["persistent_turn_budget"] = json!({
+        "instructions": "Check progress", "deadline_template": "Finish by {{ deadline }}.",
+        "budget_seconds": 3600
+    });
+    astra["supported_reasoning_levels"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "effort": "persistent", "description": "Keep working on long-running tasks"
+        }));
+    let official = normalize_codex_native_rows(vec![astra]).unwrap();
+    with_official_models(official.clone(), || {
+        let profile = CodexCatalogToolProfile::NativeResponses;
+        let rows = json!([{
+            "model": "gpt-6.3-astra", "reasoningLevels": ["high", "ultra", "persistent"],
+            "defaultReasoningLevel": "high"
+        }]);
+        let single = catalog_for(rows.clone(), "", profile);
+        let recovered =
+            build_simplified_catalog_from_texts("", &json!({"models": single}).to_string())
+                .unwrap();
+        assert_eq!(recovered["models"], rows);
+        let settings = json!({ "modelCatalog": recovered });
+        let stack = plan_codex_stack_catalog(
+            CodexStackRoute::Official {
+                native: official.clone(),
+                config_text: "",
+            },
+            &[CodexStackCatalogMember {
+                key: "relay",
+                provider_name: "Relay",
+                row: CodexCatalogRow {
+                    settings: &settings,
+                    config_text: "",
+                    profile,
+                },
+            }],
+            false,
+        )
+        .unwrap();
+        let member = &stack["models"][1];
+        assert_eq!(member["slug"], "ccs-relay/gpt-6.3-astra");
+        assert_eq!(member["model_messages"], official[0]["model_messages"]);
+        assert_eq!(member["default_reasoning_level"], "high");
+        assert_eq!(
+            member["supported_reasoning_levels"],
+            single[0]["supported_reasoning_levels"]
+        );
+        assert_eq!(
+            member["supported_reasoning_levels"][2]["effort"],
+            "persistent"
+        );
+        assert_eq!(
+            stack["models"][0]["supported_reasoning_levels"],
+            official[0]["supported_reasoning_levels"]
+        );
+        let plain = catalog_for(json!([{ "model": "gpt-6.3-astra" }]), "", profile);
+        assert_eq!(
+            plain[0]["supported_reasoning_levels"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    });
+}
+
+#[test]
 fn official_gpt_reasoning_overrides_apply_to_exact_and_alias_models() {
     with_official_models(official_gpt_rows(), || {
         for profile in [

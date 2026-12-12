@@ -2394,6 +2394,8 @@
     "autoReviewModelNoList": "这张卡没有模型列表：Codex 会用官方的 codex-auto-review 审批，只有部分转发 ChatGPT 账号的中转认它，不认就会报 404。在上面的模型列表里加上模型后就能选。",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
+    "catalogPersistentLabel": "Persistent",
+    "catalogPersistentHint": "让 Codex 显示此模型的持续模式（∞），不改变默认思考等级。仅在客户端和上游都支持时开启。更改后请重启 Codex。",
     "catalogFastHint": "开启后这个模型在 Codex 里可以选 Fast 速度档，请求会带 service_tier=priority；官方 GPT 模型沿用官方的速度档。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下也生效。改完需要重启 Codex。",
     "catalogLiteHint": "开启后 Codex 用 Responses Lite 格式请求这个模型：工具定义放进输入、带上全部轮次的推理，用量按包含历史推理计算，不会因为重复估算推理而提前压缩上下文。只有转发官方 ChatGPT 账号的中转认这种格式；其他上游可能丢工具或报错，那就保持默认。改完需要重启 Codex。",
     "tierDefaultOff": "默认（关）",

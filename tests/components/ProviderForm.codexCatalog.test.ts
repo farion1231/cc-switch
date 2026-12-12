@@ -87,6 +87,11 @@ describe("ProviderForm Codex catalog helpers", () => {
     // 而编辑保存丢表会让依赖逐模型档位的功能（zen 钳制）静默失效且 UI 无可察觉。
     const stored = [
       {
+        model: "gpt-6.3-astra",
+        reasoningLevels: ["high", "persistent"],
+        defaultReasoningLevel: "high",
+      },
+      {
         model: "glm-5.2",
         displayName: "GLM 5.2",
         reasoningLevels: ["high", "max"],
@@ -101,6 +106,11 @@ describe("ProviderForm Codex catalog helpers", () => {
     );
 
     expect(roundTripped).toEqual([
+      {
+        model: "gpt-6.3-astra",
+        reasoningLevels: ["high", "persistent"],
+        defaultReasoningLevel: "high",
+      },
       {
         model: "glm-5.2",
         displayName: "GLM 5.2",

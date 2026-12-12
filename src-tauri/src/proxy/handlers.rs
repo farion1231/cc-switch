@@ -6597,6 +6597,66 @@ mod stack_tests {
     }
 
     #[tokio::test]
+    async fn stacked_native_responses_preserve_codex_persistent_request() {
+        use crate::live::engine::DeviceStore;
+        use crate::mode::state::{self, Mode};
+
+        if !crate::sync_utils::in_isolated_process(
+            "proxy::handlers::stack_tests::stacked_native_responses_preserve_codex_persistent_request",
+        ) {
+            return;
+        }
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = axum::Router::new().route(
+            "/v1/responses",
+            axum::routing::post(|Json(body): Json<Value>| async move {
+                Json(json!({"id": "resp_test", "object": "response", "output": [], "received": body}))
+            }),
+        );
+        let upstream = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let state = proxy_state();
+        let relay = crate::provider::Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({
+                "base_url": format!("http://{addr}/v1"), "auth": {"OPENAI_API_KEY": "test-key"}
+            }),
+            None,
+        );
+        state.db.save_provider(&AppType::Codex, &relay).unwrap();
+        state::update(&DeviceStore::for_device(), |live| {
+            let codex = live.apps.entry("codex".into()).or_default();
+            codex.mode = Some(Mode::Proxy);
+            codex.stack.enabled = true;
+            codex.stack.members.push(relay.id.clone());
+            codex.stack.keys.insert("relay".into(), relay.id.clone());
+        })
+        .unwrap();
+
+        // Codex resolves the local Persistent selection before sending Responses.
+        let body = json!({
+            "model": "ccs-relay/gpt-6.3-astra", "input": [], "stream": false,
+            "reasoning": {"effort": "disabled"}, "instructions": "Keep working",
+            "tools": [{"type": "function", "name": "lookup", "parameters": {"type": "object"}}]
+        });
+        let request = axum::http::Request::post("/v1/responses")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let response = handle_responses(State(state), request).await.unwrap();
+        let (status, result) = json_of(response).await;
+        upstream.abort();
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["received"]["model"], "gpt-6.3-astra");
+        for field in ["reasoning", "instructions", "tools"] {
+            assert_eq!(result["received"][field], body[field], "{field}");
+        }
+    }
+
+    #[tokio::test]
     async fn gemini_http_overflow_reaches_codex_as_a_failed_stream() {
         let state = proxy_state();
         let model = "ccs-gemini/gemini-3.8-flash-high";
