@@ -197,9 +197,10 @@ mod tests {
             .remove("COPILOT_HOME")
             .remove("WORKBUDDY_CONFIG_DIR")
             .remove("QODER_CONFIG_DIR")
-            .remove("QODERCN_CONFIG_DIR");
+            .remove("QODERCN_CONFIG_DIR")
+            .remove("JOYCODE_HOME");
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop | AppType::JoyCode) {
+            if matches!(app, AppType::ClaudeDesktop) {
                 assert!(prompt_dir(&app).is_err());
                 continue;
             }

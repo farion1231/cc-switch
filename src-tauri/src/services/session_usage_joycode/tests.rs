@@ -49,7 +49,7 @@ fn joycode_sessions_and_usage_stay_separate_across_archive_and_codex_reset() -> 
         let meta = &sessions[0];
         assert_eq!(meta.provider_id, "joycode");
         assert_eq!(meta.title.as_deref(), Some("JoyCode title"));
-        assert_eq!(meta.source_path.as_deref(), path.to_str());
+        assert_eq!(meta.source_path.as_deref().map(Path::new), Some(path));
         assert!(meta.resume_command.is_none());
         let loaded = session_manager::load_transcript("joycode", path.to_str().unwrap()).unwrap();
         assert!(loaded

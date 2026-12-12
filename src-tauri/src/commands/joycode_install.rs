@@ -134,7 +134,10 @@ fn installer_artifact(manifest: &ReleaseManifest) -> Result<(String, String, Opt
         manifest.setup_size.or(manifest.size),
     );
     #[cfg(not(any(target_os = "macos", windows)))]
-    let (url, sha, size): (Option<String>, Option<String>, Option<u64>) = (None, None, None);
+    let (url, sha, size): (Option<String>, Option<String>, Option<u64>) = {
+        let _ = manifest;
+        (None, None, None)
+    };
 
     let url = url.ok_or("JoyCode 发布清单缺少安装包地址")?;
     let sha = sha.ok_or("JoyCode 发布清单缺少安装包校验值")?;

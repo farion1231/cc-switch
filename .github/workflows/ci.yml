@@ -100,6 +100,7 @@ jobs:
               - "src-tauri/src/claude_desktop_config.rs"
               - "src-tauri/src/config.rs"
               - "src-tauri/src/commands/agy_account.rs"
+              - "src-tauri/src/commands/joycode_install.rs"
               - "src-tauri/src/commands/misc.rs"
               - "src-tauri/src/commands/terminal_launch.rs"
               - "src-tauri/src/commands/tool_*.rs"
