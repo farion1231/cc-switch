@@ -201,6 +201,9 @@ pub struct RequestForwarder {
     /// Stack 模型的请求（`mode::stack`）：挂在结构体上，整流器重试再次调用 `forward()` 时照样
     /// 生效。见 [`Self::routing_state_enabled`]。
     stack_request: bool,
+    /// 关闭路由状态副作用（熔断器、健康度、「正在使用」、代理统计、故障转移切换），
+    /// 但不影响模型映射（与 `stack_request` 区分）。用于 `count_tokens` 这类探测请求。
+    routing_state_disabled: bool,
     /// 这个请求走故障转移队列（故障转移开着）。Codex 换家时据此按目标家改模型名，见
     /// [`super::model_mapper::map_codex_failover_model`]。
     failover_chain: bool,
@@ -370,6 +373,7 @@ impl RequestForwarder {
             ),
             max_attempts,
             stack_request: false,
+            routing_state_disabled: false,
             failover_chain: false,
             last_outbound_model: std::sync::Mutex::new(None),
             privacy_filter: PrivacyFilterConfig::default(),
@@ -509,6 +513,12 @@ impl RequestForwarder {
         self
     }
 
+    /// 关闭路由状态副作用（熔断器、健康度、路由切换、代理统计），同时保留普通模型映射。
+    pub fn disable_routing_state(mut self, disabled: bool) -> Self {
+        self.routing_state_disabled = disabled;
+        self
+    }
+
     /// 这个请求走故障转移队列（故障转移开着）。
     pub fn failover_chain(mut self, failover_chain: bool) -> Self {
         self.failover_chain = failover_chain;
@@ -530,9 +540,9 @@ impl RequestForwarder {
 
     /// 这个请求读写路由状态吗：熔断器（许可、结果、健康度）、「正在使用」、代理统计
     /// （总数、成功率、故障转移次数、最近错误、活跃连接）、故障转移切换。Stack 模型的请求
-    /// 和普通路由完全分开，一律不碰；只有用量日志照常按供应商记。以后新增路由状态也先问它。
+    /// 和显式禁用路由状态的探测请求（如 `count_tokens`）一律不碰；以后新增路由状态也先问它。
     fn routing_state_enabled(&self) -> bool {
-        !self.stack_request
+        !self.stack_request && !self.routing_state_disabled
     }
 
     /// 请求体里的模型名已经是这家的上游名（Stack 模型的请求）：不按角色映射、不换成行里配置
@@ -941,6 +951,11 @@ impl RequestForwarder {
                         .await);
                 }
                 Err(mut e) => {
+                    // count_tokens 是纯透传探测请求：不走任何整流重试，不计入熔断，也不故障转移换家。
+                    if is_count_tokens_endpoint(endpoint) {
+                        return Err(self.finish_neutral_failure(e, provider).await);
+                    }
+
                     // Reconstruct at most once, and only after an error-only rectifier
                     // check matches. Ordinary failures replay on the next provider only.
                     let mut provider_body = RetryBody::new(self, &body, provider);
@@ -1636,8 +1651,17 @@ impl RequestForwarder {
             }
         };
 
+        // Token Count 必须始终按 Anthropic `/v1/messages/count_tokens` 纯透传：
+        // 不做格式转换，也不做 thinking/media/Copilot 内容改写。
+        let is_count_tokens = is_count_tokens_endpoint(endpoint);
+
         // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
-        let mut mapped_body = normalize_thinking_type(mapped_body);
+        // count_tokens 透传：跳过 thinking 类型规范，保留客户端原始 body。
+        let mut mapped_body = if is_count_tokens {
+            mapped_body
+        } else {
+            normalize_thinking_type(mapped_body)
+        };
         // 隐私过滤第一遍：必须在 Copilot 分类 / 合并和内容派生的请求 ID 之前
         self.apply_privacy_filter(app_type, &mut mapped_body, "client");
         let mut privacy_dirty = false;
@@ -1679,7 +1703,8 @@ impl RequestForwarder {
         }
 
         // Classify before tool-result rewrites and before spending an Auto lookup on warmup.
-        let run_copilot_optimizer = is_copilot_claude_body && self.copilot_optimizer_config.enabled;
+        let run_copilot_optimizer =
+            is_copilot_claude_body && !is_count_tokens && self.copilot_optimizer_config.enabled;
         let classification = run_copilot_optimizer.then(|| {
             super::copilot_optimizer::classify_request(
                 &mapped_body,
@@ -1898,7 +1923,8 @@ impl RequestForwarder {
                     .await,
             )
         };
-        if adapter.name() == "Claude" {
+        // count_tokens 透传：跳过 Claude 的 thinking/media 内容改写，保留客户端原始 body。
+        if adapter.name() == "Claude" && !is_count_tokens {
             if let Some(api_format) = resolved_claude_api_format.as_deref() {
                 // 主动剥离 thinking block — Copilot 的 OpenAI 兼容端点不识别该块，避免上游拒绝后
                 // 由 rectifier 反应式重试（首次请求已消耗 quota）。原生 Messages 透传保留它们：
@@ -1917,9 +1943,14 @@ impl RequestForwarder {
                 privacy_dirty |= self.apply_media_prevention(&mut mapped_body, provider) > 0;
             }
         }
-        let needs_transform = match resolved_claude_api_format.as_deref() {
-            Some(api_format) => super::providers::claude_api_format_needs_transform(api_format),
-            None => adapter.needs_transform(provider),
+        // count_tokens 永远透传：忽略 apiFormat 的 openai/gemini 转换开关。
+        let needs_transform = if is_count_tokens {
+            false
+        } else {
+            match resolved_claude_api_format.as_deref() {
+                Some(api_format) => super::providers::claude_api_format_needs_transform(api_format),
+                None => adapter.needs_transform(provider),
+            }
         };
         // Codex → Anthropic: Claude Code emulation is off by default and only
         // enabled when the user explicitly turns it on in the UI, so requests can
@@ -1974,7 +2005,22 @@ impl RequestForwarder {
                 "/chat/completions" | "/responses" | "/responses/compact"
             );
 
-        let url = if matches!(resolved_claude_api_format.as_deref(), Some("gemini_native")) {
+        let url = if is_count_tokens {
+            if (is_full_url || codex_anthropic_base_is_full_endpoint)
+                && base_url_is_full_endpoint(&base_url, "/v1/messages")
+            {
+                // full URL 配成了 `.../v1/messages` 时，改写到 `.../v1/messages/count_tokens`，
+                // 避免把计数请求打到 messages 端点。
+                rewrite_full_messages_url_to_count_tokens(&base_url, passthrough_query.as_deref())
+            } else if is_full_url && base_url_is_full_endpoint(&base_url, "/messages/count_tokens")
+            {
+                append_query_to_full_url(&base_url, passthrough_query.as_deref())
+            } else {
+                // 纯 URL 拼接：绕开 `ClaudeAdapter::build_url` 对 xAI / Codex OAuth 硬改
+                // `/responses` 的特判，也绕开 `gemini_native` 与非目标 full URL。
+                join_passthrough_url(&base_url, &effective_endpoint)
+            }
+        } else if matches!(resolved_claude_api_format.as_deref(), Some("gemini_native")) {
             super::gemini_url::resolve_gemini_native_url(
                 &base_url,
                 &effective_endpoint,

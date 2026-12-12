@@ -206,6 +206,7 @@ fn test_forwarder(
         streaming_first_byte_timeout,
         max_attempts: 1,
         stack_request: false,
+        routing_state_disabled: false,
         failover_chain: false,
         last_outbound_model: std::sync::Mutex::new(None),
         privacy_filter: PrivacyFilterConfig::default(),
@@ -6155,6 +6156,97 @@ mod bookkeeping {
         assert_eq!(books(&fwd).await, untouched());
         assert!(breaker_untouched(&fwd, "kimi").await);
     }
+
+    // ---- count_tokens 透传：不累计熔断、不切路由、不做内容改写，保留模型映射 ----
+
+    #[tokio::test]
+    async fn count_tokens_404_does_not_accumulate_failures_or_switch_route() {
+        let up1 = upstream(vec![
+            error(404, "not found"),
+            error(404, "not found"),
+            error(404, "not found"),
+            error(404, "not found"),
+            error(404, "not found"),
+        ])
+        .await;
+        let up2 = upstream(vec![ok()]).await;
+        let p1 = provider("p1", &up1);
+        let p2 = provider("p2", &up2);
+        let fwd = forwarder(4, "p1").disable_routing_state(true);
+
+        // 连续 5 次 404（超过默认熔断阈值 4），不得累计失败、不得熔断、不得故障转移到 p2。
+        for _ in 0..5 {
+            let err = expect_err(
+                fwd.forward_with_retry(
+                    &AppType::Claude,
+                    http::Method::POST,
+                    "/v1/messages/count_tokens",
+                    wire_body(plain_body()),
+                    HeaderMap::new(),
+                    Extensions::new(),
+                    &[p1.clone(), p2.clone()],
+                )
+                .await,
+            );
+            assert!(
+                matches!(err.error, ProxyError::UpstreamError { status: 404, .. }),
+                "expected upstream 404 passthrough, got {:?}",
+                err.error
+            );
+        }
+
+        assert_eq!(books(&fwd).await, untouched());
+        assert_eq!(fwd.status.read().await.active_connections, 0);
+        assert!(breaker_untouched(&fwd, "p1").await);
+        assert!(breaker_untouched(&fwd, "p2").await);
+        assert_eq!(up1.requests.lock().await.len(), 5);
+        assert_eq!(
+            up2.requests.lock().await.len(),
+            0,
+            "count_tokens failure must not fail over to backup provider"
+        );
+    }
+
+    #[tokio::test]
+    async fn count_tokens_maps_model_without_rewriting_media_or_touching_routing_state() {
+        let up = upstream(vec![(200, json!({ "input_tokens": 123 }))]).await;
+        let mut p1 = provider("p1", &up);
+        p1.settings_config["env"]["ANTHROPIC_MODEL"] = json!("mapped-model");
+        let mut fwd = forwarder(2, "route").disable_routing_state(true);
+        fwd.rectifier_config = RectifierConfig {
+            enabled: true,
+            request_media_fallback: true,
+            request_media_heuristic: true,
+            ..RectifierConfig::default()
+        };
+
+        let result = fwd
+            .forward_with_retry(
+                &AppType::Claude,
+                http::Method::POST,
+                "/v1/messages/count_tokens",
+                wire_body(body_with_image("claude-sonnet-4-5")),
+                HeaderMap::new(),
+                Extensions::new(),
+                &[p1],
+            )
+            .await
+            .map_err(|e| e.error)
+            .expect("count_tokens passthrough should succeed");
+
+        assert!(result.connection_guard.is_none());
+        assert_eq!(books(&fwd).await, untouched());
+        assert!(breaker_untouched(&fwd, "p1").await);
+        let requests = up.requests.lock().await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["model"], "mapped-model");
+        assert!(
+            !requests[0]
+                .to_string()
+                .contains(crate::proxy::media_sanitizer::UNSUPPORTED_IMAGE_MARKER),
+            "count_tokens must preserve media blocks for accurate token counting"
+        );
+    }
 }
 
 fn wire_body(body: Value) -> ForwardBody {
@@ -6407,4 +6499,63 @@ mod system_proxy_quit {
         );
         assert_eq!(http_client::generation(), generation);
     }
+}
+
+#[test]
+fn is_count_tokens_endpoint_matches_known_paths() {
+    assert!(is_count_tokens_endpoint("/v1/messages/count_tokens"));
+    assert!(is_count_tokens_endpoint(
+        "/claude-desktop/v1/messages/count_tokens?x=1"
+    ));
+    assert!(is_count_tokens_endpoint("/claude/v1/messages/count_tokens"));
+    assert!(!is_count_tokens_endpoint("/v1/messages"));
+    assert!(!is_count_tokens_endpoint("/v1/messages/count"));
+}
+
+#[test]
+fn rewrite_full_messages_url_to_count_tokens_preserves_query() {
+    assert_eq!(
+        rewrite_full_messages_url_to_count_tokens("https://relay.example/api/v1/messages", None),
+        "https://relay.example/api/v1/messages/count_tokens"
+    );
+    assert_eq!(
+        rewrite_full_messages_url_to_count_tokens(
+            "https://relay.example/api/v1/messages?beta=true",
+            Some("x=1")
+        ),
+        "https://relay.example/api/v1/messages/count_tokens?beta=true&x=1"
+    );
+    assert_eq!(
+        rewrite_full_messages_url_to_count_tokens("https://relay.example/api/v1/messages/", None),
+        "https://relay.example/api/v1/messages/count_tokens"
+    );
+}
+
+#[test]
+fn join_passthrough_url_dedups_v1_and_never_rewrites_to_responses() {
+    assert_eq!(
+        join_passthrough_url("https://api.anthropic.com", "/v1/messages/count_tokens"),
+        "https://api.anthropic.com/v1/messages/count_tokens"
+    );
+    assert_eq!(
+        join_passthrough_url(
+            "https://relay.example/v1",
+            "/v1/messages/count_tokens?beta=true"
+        ),
+        "https://relay.example/v1/messages/count_tokens?beta=true"
+    );
+    assert_eq!(
+        join_passthrough_url(
+            crate::proxy::providers::XAI_API_BASE_URL,
+            "/v1/messages/count_tokens"
+        ),
+        "https://api.x.ai/v1/messages/count_tokens"
+    );
+    assert_eq!(
+        join_passthrough_url(
+            crate::proxy::providers::CHATGPT_CODEX_BASE_URL,
+            "/v1/messages/count_tokens"
+        ),
+        "https://chatgpt.com/backend-api/codex/v1/messages/count_tokens"
+    );
 }
