@@ -739,6 +739,9 @@ pub struct AppSettings {
     /// 覆盖 Qoder CLI（国内版）配置目录（可选）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_cn_config_dir: Option<String>,
+    /// Additional CODEX_HOME directories for read-only usage import on this device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codex_extra_usage_dirs: Vec<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -893,6 +896,7 @@ impl Default for AppSettings {
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
+            codex_extra_usage_dirs: Vec::new(),
             gemini_config_dir: None,
             grok_config_dir: None,
             opencode_config_dir: None,
@@ -949,6 +953,9 @@ impl AppSettings {
     }
 
     fn normalize_paths(&mut self) {
+        self.codex_extra_usage_dirs
+            .retain(|dir| std::path::Path::new(dir).is_absolute());
+
         for dir in [
             &mut self.claude_config_dir,
             &mut self.claude_desktop_config_dir,
@@ -1868,6 +1875,18 @@ mod tests {
         };
         settings.normalize_paths();
         assert_eq!(settings.language.as_deref(), Some("ko"));
+    }
+
+    #[test]
+    fn extra_codex_usage_dirs_are_optional_and_device_local() {
+        let mut settings: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(settings.codex_extra_usage_dirs.is_empty());
+        let root = std::env::temp_dir().join("隔离 Codex");
+        settings.codex_extra_usage_dirs = vec!["relative".into(), root.display().to_string()];
+        settings.normalize_paths();
+        let saved = serde_json::to_value(settings).unwrap();
+        assert_eq!(saved["codexExtraUsageDirs"], serde_json::json!([root]));
+        assert!(saved.get("codexConfigDir").is_none());
     }
 
     #[test]

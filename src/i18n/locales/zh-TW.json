@@ -1277,6 +1277,11 @@
       "about": "關於"
     },
     "appConfig": {
+      "codexUsageDirs": "額外用量目錄",
+      "codexUsageHelp": "選取包含 sessions 或 archived_sessions 的 CODEX_HOME。下次同步時會彙整該目錄的歷史與新增用量。移除目錄後會保留已匯入的統計。",
+      "codexUsageInvalid": "請選取包含 sessions 或 archived_sessions 的 Codex 根目錄。",
+      "codexUsageDuplicate": "此目錄已納入用量統計。",
+      "codexUsageRemove": "停止掃描 {{path}}",
       "configDir": "設定目錄",
       "quickJump": "快速跳轉",
       "unsavedChanges": "有未儲存的修改",

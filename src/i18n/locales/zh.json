@@ -1277,6 +1277,11 @@
       "about": "关于"
     },
     "appConfig": {
+      "codexUsageDirs": "额外用量目录",
+      "codexUsageHelp": "选择包含 sessions 或 archived_sessions 的 CODEX_HOME。下次同步时会汇总该目录的历史和新增用量。移除目录后会保留已导入的统计。",
+      "codexUsageInvalid": "请选择包含 sessions 或 archived_sessions 的 Codex 根目录。",
+      "codexUsageDuplicate": "该目录已纳入用量统计。",
+      "codexUsageRemove": "停止扫描 {{path}}",
       "configDir": "配置目录",
       "quickJump": "快速跳转",
       "unsavedChanges": "有未保存的修改",

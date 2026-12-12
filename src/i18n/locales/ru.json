@@ -1277,6 +1277,11 @@
       "about": "О программе"
     },
     "appConfig": {
+      "codexUsageDirs": "Дополнительные каталоги статистики",
+      "codexUsageHelp": "Выберите CODEX_HOME с папкой sessions или archived_sessions. При следующей синхронизации загрузятся старые и новые данные. При удалении каталога импортированная статистика сохранится.",
+      "codexUsageInvalid": "Выберите каталог Codex с папкой sessions или archived_sessions.",
+      "codexUsageDuplicate": "Этот каталог уже учитывается в статистике.",
+      "codexUsageRemove": "Прекратить сканирование {{path}}",
       "configDir": "Каталог конфигурации",
       "quickJump": "Быстрый переход",
       "unsavedChanges": "Есть несохранённые изменения",

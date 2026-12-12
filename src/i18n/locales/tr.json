@@ -1277,6 +1277,11 @@
       "about": "Hakkında"
     },
     "appConfig": {
+      "codexUsageDirs": "Ek kullanım dizinleri",
+      "codexUsageHelp": "sessions veya archived_sessions içeren bir CODEX_HOME seçin. Sonraki eşitlemede geçmiş ve yeni kullanım verileri alınır. Dizini kaldırdığınızda alınan veriler korunur.",
+      "codexUsageInvalid": "sessions veya archived_sessions içeren bir Codex ana dizini seçin.",
+      "codexUsageDuplicate": "Bu dizin zaten kullanım istatistiklerine dahil.",
+      "codexUsageRemove": "{{path}} dizinini taramayı durdur",
       "configDir": "Yapılandırma dizini",
       "quickJump": "Hızlı geçiş",
       "unsavedChanges": "Kaydedilmemiş değişiklikler",

@@ -1277,6 +1277,11 @@
       "about": "情報"
     },
     "appConfig": {
+      "codexUsageDirs": "使用量の追加ディレクトリ",
+      "codexUsageHelp": "sessions または archived_sessions を含む CODEX_HOME を選びます。次回の同期で過去と新規の使用量を取り込みます。ディレクトリを削除しても取り込み済みの使用量は保持されます。",
+      "codexUsageInvalid": "sessions または archived_sessions を含む Codex のルートディレクトリを選んでください。",
+      "codexUsageDuplicate": "このディレクトリはすでに集計対象です。",
+      "codexUsageRemove": "{{path}} のスキャンを停止",
       "configDir": "設定ディレクトリ",
       "quickJump": "クイックジャンプ",
       "unsavedChanges": "未保存の変更があります",

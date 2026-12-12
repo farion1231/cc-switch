@@ -1277,6 +1277,11 @@
       "about": "About"
     },
     "appConfig": {
+      "codexUsageDirs": "Additional usage directories",
+      "codexUsageHelp": "Choose a CODEX_HOME containing sessions or archived_sessions. The next sync imports past and new usage. Removing a directory keeps previously imported usage.",
+      "codexUsageInvalid": "Choose a Codex home containing sessions or archived_sessions.",
+      "codexUsageDuplicate": "Usage from this directory is already included.",
+      "codexUsageRemove": "Stop scanning {{path}}",
       "configDir": "Config directory",
       "quickJump": "Quick jump",
       "unsavedChanges": "Unsaved changes",

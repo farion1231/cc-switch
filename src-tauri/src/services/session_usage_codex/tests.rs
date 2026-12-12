@@ -2909,7 +2909,7 @@ fn test_parse_cumulative_tokens_alt_field_names() {
 
 #[test]
 fn test_collect_codex_session_files_nonexistent() {
-    let files = collect_codex_session_files(Path::new("/nonexistent/path"));
+    let files = collect_codex_session_files(&[PathBuf::from("/nonexistent/path")]);
     assert!(files.is_empty());
 }
 
@@ -4483,6 +4483,121 @@ fn test_subagents_use_filename_thread_ids() -> Result<(), AppError> {
             format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{CHILD_B_ID}:1")
         ]
     );
+    Ok(())
+}
+
+fn sync_homes(db: &Database, homes: &[PathBuf]) -> Result<SessionSyncResult, AppError> {
+    let cursors = crate::services::session_usage::load_sync_cursors(db)?;
+    sync_codex_usage_in_homes(db, &cursors, homes)
+}
+
+#[test]
+fn extra_usage_dir_requires_a_codex_home_and_rejects_aliases() {
+    let temp = tempdir().unwrap();
+    let primary = temp.path().join("default");
+    let extra = temp.path().join("extra");
+    let homes = [primary.clone()];
+    fs::create_dir_all(primary.join("sessions")).unwrap();
+    fs::create_dir_all(&extra).unwrap();
+    assert_eq!(check_usage_dir(&extra, &homes), UsageDirStatus::Invalid);
+    assert_eq!(check_usage_dir(&primary, &homes), UsageDirStatus::Duplicate);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(primary.join("sessions"), extra.join("sessions")).unwrap();
+        assert_eq!(check_usage_dir(&extra, &homes), UsageDirStatus::Duplicate);
+    }
+    fs::create_dir_all(extra.join("archived_sessions")).unwrap();
+    assert_eq!(check_usage_dir(&extra, &homes), UsageDirStatus::Valid);
+    fs::write(rollout_path(&primary.join("sessions"), PARENT_ID), "").unwrap();
+    fs::write(
+        rollout_path(&extra.join("archived_sessions"), CHILD_A_ID),
+        "",
+    )
+    .unwrap();
+    assert_eq!(collect_codex_session_files(&[primary, extra]).len(), 2);
+}
+
+#[test]
+fn extra_homes_share_a_fork_index_and_resume_after_readding() -> Result<(), AppError> {
+    if !crate::sync_utils::in_isolated_process(
+        "services::session_usage_codex::tests::extra_homes_share_a_fork_index_and_resume_after_readding",
+    ) {
+        return Ok(());
+    }
+    let db = Database::memory()?;
+    let temp = tempdir().unwrap();
+    let primary = get_codex_config_dir();
+    let extra = temp.path().join("工作 profile");
+    let sessions = primary.join("sessions/2026/07/10");
+    let archive = extra.join("archived_sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::create_dir_all(&archive).unwrap();
+    let (parent, child) = retryable_parent_and_child(&sessions);
+    append_jsonl(&parent, turn_context_at("2026-07-10T03:00:08Z"));
+    let moved = rollout_path(&archive, CHILD_A_ID);
+    fs::rename(child, &moved).unwrap();
+
+    let original = crate::settings::get_settings();
+    assert_eq!(sync_codex_usage(&db)?.imported, 1);
+    assert_eq!(validate_usage_dir(&extra), UsageDirStatus::Valid);
+    let mut configured = original.clone();
+    configured.codex_extra_usage_dirs = vec![
+        extra.display().to_string(),
+        temp.path().join("offline").display().to_string(),
+    ];
+    crate::settings::update_settings(configured.clone())?;
+    crate::settings::reload_settings()?;
+    assert_eq!(get_codex_config_dir(), primary);
+    assert_eq!(validate_usage_dir(&extra), UsageDirStatus::Duplicate);
+    let first = sync_codex_usage(&db)?;
+    assert_eq!((first.imported, first.deferred_files), (1, 0));
+    assert_eq!(codex_usage_rows(&db)?[1].1, 300);
+    assert_eq!(sync_codex_usage(&db)?.imported, 0);
+    crate::settings::update_settings(original)?;
+    append_jsonl(
+        &moved,
+        token_count_at(1500, 1100, 180, "2026-07-10T03:00:09Z"),
+    );
+    assert_eq!(sync_codex_usage(&db)?.imported, 0);
+    crate::settings::update_settings(configured)?;
+    assert_eq!(sync_codex_usage(&db)?.imported, 1);
+    assert_eq!(codex_usage_rows(&db)?.len(), 3);
+    db.reset_codex_usage()?;
+    assert_eq!(sync_codex_usage(&db)?.imported, 3);
+    Ok(())
+}
+
+#[test]
+fn extra_home_mirror_after_pruning_only_imports_new_usage() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let temp = tempdir().unwrap();
+    let primary = temp.path().join("primary");
+    let extra = temp.path().join("extra");
+    fs::create_dir_all(primary.join("sessions")).unwrap();
+    fs::create_dir_all(extra.join("sessions")).unwrap();
+    let source = rollout_path(&primary.join("sessions"), PARENT_ID);
+    let copy = rollout_path(&extra.join("sessions"), PARENT_ID);
+    write_jsonl(
+        &source,
+        &[
+            session_meta(PARENT_ID),
+            turn_context(),
+            token_count(100, 50, 10),
+        ],
+    );
+    let homes = [primary, extra.clone(), extra];
+    assert_eq!(sync_homes(&db, &homes[..1])?.imported, 1);
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET created_at=1", [])?;
+    assert_eq!(db.rollup_and_prune(30)?, 1);
+    fs::copy(&source, &copy).unwrap();
+    append_jsonl(&copy, token_count(250, 100, 30));
+    compress_rollout(&copy);
+    let result = sync_homes(&db, &homes)?;
+    assert_eq!((result.files_scanned, result.imported), (2, 1));
+    let rows = codex_usage_rows(&db)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].1, rows[0].2), (150, 20));
+    assert_eq!(sync_homes(&db, &homes)?.imported, 0);
     Ok(())
 }
 

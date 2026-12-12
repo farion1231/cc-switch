@@ -351,6 +351,13 @@ pub async fn codex_forces_multi_agent_v2() -> Result<bool, String> {
     ))
 }
 
+#[tauri::command]
+pub async fn check_codex_usage_dir(
+    path: std::path::PathBuf,
+) -> crate::services::session_usage_codex::UsageDirStatus {
+    crate::services::session_usage_codex::validate_usage_dir(&path)
+}
+
 /// Codex 会话压缩开关（`[features] local_thread_store_compression`）当前是否开启。
 #[tauri::command]
 pub async fn get_codex_session_compression() -> Result<bool, AppError> {
