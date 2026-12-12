@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -311,6 +311,7 @@ export function UsageDashboard({
   const [refreshIntervalMs, setRefreshIntervalMs] = useState(() =>
     normalizeRefreshInterval(savedRefreshIntervalMs),
   );
+  const refreshIntervalSaveId = useRef(0);
   const [detailRequestId, setDetailRequestId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
@@ -372,18 +373,20 @@ export function UsageDashboard({
 
   const changeRefreshInterval = async (next: number) => {
     const normalized = normalizeRefreshInterval(next);
+    const saveId = ++refreshIntervalSaveId.current;
     const previous = refreshIntervalMs;
     setRefreshIntervalMs(normalized);
     try {
       const saved = await onRefreshIntervalChange?.(normalized);
-      if (saved === false) {
-        setRefreshIntervalMs(previous);
-      }
+      if (saved !== false) return;
     } catch (error) {
       console.error(
         "[UsageDashboard] Failed to persist refresh interval",
         error,
       );
+    }
+    // 旧请求可能更晚失败，只有最近一次保存可以回滚当前选择。
+    if (saveId === refreshIntervalSaveId.current) {
       setRefreshIntervalMs(previous);
     }
   };

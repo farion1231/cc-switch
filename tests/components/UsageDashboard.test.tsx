@@ -904,6 +904,29 @@ describe("UsageDashboard", () => {
     );
   });
 
+  it("keeps the latest refresh interval when an earlier save fails late", async () => {
+    const user = userEvent.setup();
+    let finishFirst!: (saved: boolean) => void;
+    const firstSave = new Promise<boolean>((resolve) => {
+      finishFirst = resolve;
+    });
+    const onRefreshIntervalChange = vi
+      .fn()
+      .mockReturnValueOnce(firstSave)
+      .mockResolvedValueOnce(true);
+    renderDashboard({ onRefreshIntervalChange });
+
+    await openSettings(user);
+    await pickInterval(user, "usage.refreshMenu.label:5");
+    await pickInterval(user, "usage.refreshMenu.label:10");
+    expect(onRefreshIntervalChange.mock.calls).toEqual([[5000], [10000]]);
+
+    await act(async () => finishFirst(false));
+    expect(
+      screen.getByRole("combobox", { name: "usage.refreshInterval" }),
+    ).toHaveTextContent("usage.refreshMenu.label:10");
+  });
+
   it("syncs session logs from the header and shows when it last synced", async () => {
     const user = userEvent.setup();
     renderDashboard();
