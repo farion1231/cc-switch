@@ -66,6 +66,7 @@ import {
 import type { AppId } from "@/lib/api/types";
 import { settingsApi, skillsApi } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
+import { formatSkillError } from "@/lib/errors/skillErrorParser";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { cn } from "@/lib/utils";
 import {
@@ -649,8 +650,13 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
           updated.push(result.name);
         } catch (error) {
           const name = installedSkills.find((skill) => skill.id === id)?.name;
-          toast.error(t("skills.updateFailed"), {
-            description: `${name ?? id}: ${String(error)}`,
+          const { title, description } = formatSkillError(
+            extractErrorMessage(error) || String(error),
+            t,
+            "skills.updateFailed",
+          );
+          toast.error(title, {
+            description: `${name ?? id}: ${description}`,
           });
         }
         setUpdateProgress({ done: index + 1, total: ids.length });
