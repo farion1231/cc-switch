@@ -5773,7 +5773,9 @@
   },
   "autoUpdate": {
     "toggle": "Download updates automatically",
-    "toggleHelp": "Downloads new versions in the background and asks before installing. Nothing is installed without your confirmation.",
+    "toggleHelp": "Downloads new versions of CC Switch in the background.",
+    "autoInstallToggle": "Install updates automatically",
+    "autoInstallHelp": "Installs downloaded updates automatically. CC Switch restarts after installation. Installation waits for active local routing requests to finish. Requires automatic downloads.",
     "unsupported": "Not available for the portable build or Linux deb / rpm packages",
     "readyTitle": "v{{version}} has been downloaded",
     "readyBody": "Install it now? CC Switch will restart.",

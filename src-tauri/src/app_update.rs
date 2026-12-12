@@ -1,4 +1,4 @@
-//! 应用自动更新：开关打开后在后台下载新版本，装不装由用户确认。
+//! 应用自动更新：在后台下载新版本；用户可以另外开启自动安装。
 //!
 //! 下载好的安装包放在进程级缓存里，不放在前端：轻量模式会销毁主窗口，React 状态跟着没了，
 //! 后台下好的包不能跟着丢。主窗口重建后用 [`status`] 取回「已下载、待安装」。
@@ -12,8 +12,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
+use tokio::sync::Notify;
+use tokio::time::Instant;
 
 /// 待安装的版本变了就发给前端：载荷是 `Option<ReadyUpdate>`，`null` 表示缓存作废了
 /// （版本被撤回），提示要收起。
@@ -23,13 +25,27 @@ pub const UPDATE_READY_EVENT: &str = "app-update-ready";
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 /// CC Switch 常驻托盘，一挂就是几天；只在启动时查一次，这个开关就形同虚设。
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// 有进行中的本地路由请求或手动安装时，稍后再检查，不重新联网。
+const INSTALL_RETRY_INTERVAL: Duration = Duration::from_secs(15);
 
 struct PendingUpdate {
     update: Update,
     bytes: Vec<u8>,
+    auto_install_failed: bool,
+}
+
+impl PendingUpdate {
+    fn ready(&self, automatic: bool) -> ReadyUpdate {
+        ReadyUpdate {
+            version: self.update.version.clone(),
+            notes: self.update.body.clone(),
+            automatic: automatic && !self.auto_install_failed,
+        }
+    }
 }
 
 static PENDING: Mutex<Option<PendingUpdate>> = Mutex::new(None);
+static INSTALL_WAKE: Notify = Notify::const_new();
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 /// 弹窗、关于页、托盘三个入口共用：同一时间只能有一次安装（安装会替换应用、做退出清理）。
 static INSTALLING: AtomicBool = AtomicBool::new(false);
@@ -39,6 +55,8 @@ static INSTALLING: AtomicBool = AtomicBool::new(false);
 pub struct ReadyUpdate {
     pub version: String,
     pub notes: Option<String>,
+    /// 由后台接手，前端不需要弹安装确认。自动安装失败时回退到手动安装。
+    pub automatic: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,19 +100,26 @@ fn enabled() -> bool {
     crate::settings::get_settings().auto_update_enabled
 }
 
+fn automatic_install_enabled(settings: &crate::settings::AppSettings) -> bool {
+    !cfg!(debug_assertions)
+        && settings.auto_update_enabled
+        && settings.auto_update_install_enabled
+        && auto_install_supported()
+}
+
 fn pending_guard() -> std::sync::MutexGuard<'static, Option<PendingUpdate>> {
     PENDING.lock_recover()
 }
 
 /// 已下载、待安装的版本；开关关着时视为没有。
 pub fn ready() -> Option<ReadyUpdate> {
-    if !enabled() {
+    let settings = crate::settings::get_settings();
+    if !settings.auto_update_enabled {
         return None;
     }
-    pending_guard().as_ref().map(|pending| ReadyUpdate {
-        version: pending.update.version.clone(),
-        notes: pending.update.body.clone(),
-    })
+    pending_guard()
+        .as_ref()
+        .map(|pending| pending.ready(automatic_install_enabled(&settings)))
 }
 
 pub fn status(routing_in_use: bool) -> AutoUpdateStatus {
@@ -130,6 +155,11 @@ pub fn discard_pending(app: &AppHandle) {
         let _ = app.emit(UPDATE_READY_EVENT, None::<ReadyUpdate>);
         crate::tray::refresh_tray_menu(app);
     }
+}
+
+pub fn auto_install_preference_changed(app: &AppHandle) {
+    let _ = app.emit(UPDATE_READY_EVENT, ready());
+    INSTALL_WAKE.notify_one();
 }
 
 /// 安装期间持有；安装失败返回时随 drop 释放，成功时进程直接退出 / 重启。
@@ -175,12 +205,16 @@ struct DownloadingFlag;
 impl Drop for DownloadingFlag {
     fn drop(&mut self) {
         DOWNLOADING.store(false, Ordering::SeqCst);
+        INSTALL_WAKE.notify_one();
     }
 }
 
 /// 检查并下载最新版本，放进缓存，然后通知前端和托盘。已经下好同一版本就直接返回。
 /// 同时只跑一份：正在下载时再调用，返回当前缓存（可能为空）。
 pub async fn download_latest(app: &AppHandle) -> Result<Option<ReadyUpdate>, String> {
+    if !enabled() {
+        return Ok(None);
+    }
     if DOWNLOADING.swap(true, Ordering::SeqCst) {
         return Ok(ready());
     }
@@ -209,17 +243,69 @@ pub async fn download_latest(app: &AppHandle) -> Result<Option<ReadyUpdate>, Str
         .download(|_, _| {}, || {})
         .await
         .map_err(|e| format!("下载更新失败: {e}"))?;
-    log::info!("应用更新已下载，等待用户确认安装: {}", update.version);
+    log::info!("应用更新已下载: {}", update.version);
 
-    let ready_update = ReadyUpdate {
-        version: update.version.clone(),
-        notes: update.body.clone(),
+    let ready_update = {
+        let mut pending = pending_guard();
+        let settings = crate::settings::get_settings();
+        // 下载过程中关闭自动下载：不要把已被设置页丢弃的缓存再写回来。
+        if !settings.auto_update_enabled {
+            return Ok(None);
+        }
+        let downloaded = PendingUpdate {
+            update,
+            bytes,
+            auto_install_failed: false,
+        };
+        let ready = downloaded.ready(automatic_install_enabled(&settings));
+        *pending = Some(downloaded);
+        ready
     };
-    *pending_guard() = Some(PendingUpdate { update, bytes });
 
     let _ = app.emit(UPDATE_READY_EVENT, Some(&ready_update));
     crate::tray::refresh_tray_menu(app);
     Ok(Some(ready_update))
+}
+
+/// 返回 true 表示已下载，但需要稍后再试。失败的版本本次运行只自动尝试一次。
+async fn try_auto_install(app: &AppHandle) -> bool {
+    if DOWNLOADING.load(Ordering::SeqCst) || !ready().is_some_and(|pending| pending.automatic) {
+        return false;
+    }
+    if app.try_state::<crate::store::AppState>().is_none() {
+        return true;
+    }
+    let Some(installing) = begin_install() else {
+        return true;
+    };
+    let Some(proxy_pause) = crate::proxy::server::try_pause_proxy_requests() else {
+        return true;
+    };
+    // 拿到安装权后再确认设置和缓存的安装包。
+    let candidate = pending_guard().as_ref().and_then(|pending| {
+        (automatic_install_enabled(&crate::settings::get_settings())
+            && !pending.auto_install_failed)
+            .then(|| (pending.update.clone(), pending.bytes.clone()))
+    });
+    let Some((update, bytes)) = candidate else {
+        return false;
+    };
+
+    let version = update.version.clone();
+    if let Err(error) = crate::commands::install_and_restart(app.clone(), update, bytes).await {
+        log::warn!("自动安装应用更新 {version} 失败: {error}");
+        if let Some(pending) = pending_guard()
+            .as_mut()
+            .filter(|pending| pending.update.version == version)
+        {
+            pending.auto_install_failed = true;
+        }
+        drop(proxy_pause);
+        drop(installing);
+        let _ = app.emit(UPDATE_READY_EVENT, ready());
+        crate::tray::show_update_recovery(app);
+    }
+    false
 }
 
 /// 开关打开时，启动一分钟后检查一次，之后每 6 小时一次。
@@ -231,14 +317,24 @@ pub fn spawn_background_loop(app: AppHandle) {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(FIRST_CHECK_DELAY).await;
+        let mut next_check = Instant::now() + FIRST_CHECK_DELAY;
+        let mut retry_at = None;
         loop {
-            if enabled() && auto_install_supported() {
-                if let Err(e) = download_latest(&app).await {
-                    log::warn!("自动更新下载失败: {e}");
+            tokio::select! {
+                _ = tokio::time::sleep_until(next_check) => {
+                    if enabled() && auto_install_supported() {
+                        if let Err(e) = download_latest(&app).await {
+                            log::warn!("自动更新下载失败: {e}");
+                        }
+                    }
+                    next_check = Instant::now() + CHECK_INTERVAL;
                 }
+                _ = INSTALL_WAKE.notified() => {}
+                _ = tokio::time::sleep_until(retry_at.unwrap_or(next_check)), if retry_at.is_some() => {}
             }
-            tokio::time::sleep(CHECK_INTERVAL).await;
+            retry_at = try_auto_install(&app)
+                .await
+                .then(|| Instant::now() + INSTALL_RETRY_INTERVAL);
         }
     });
 }

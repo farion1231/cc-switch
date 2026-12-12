@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
 
 const update = vi.hoisted(() => ({
-  readyUpdate: null as { version: string } | null,
+  readyUpdate: null as { version: string; automatic?: boolean } | null,
   routingInUse: false,
   refreshAutoUpdate: vi.fn(async () => {}),
   resetDismiss: vi.fn(),
@@ -53,6 +53,17 @@ describe("AutoUpdatePrompt", () => {
     expect(screen.getByText("autoUpdate.readyTitle:4.1.0")).toBeInTheDocument();
     expect(screen.getByText("autoUpdate.readyBodyRouting")).toBeInTheDocument();
     expect(api.installUpdateAndRestart).not.toHaveBeenCalled();
+  });
+
+  it("leaves automatic installation to the backend and offers manual installation if it fails", () => {
+    update.readyUpdate = { version: "4.1.0", automatic: true };
+    const { container, rerender } = render(<AutoUpdatePrompt />);
+    expect(container).toBeEmptyDOMElement();
+    expect(api.installUpdateAndRestart).not.toHaveBeenCalled();
+
+    update.readyUpdate = { version: "4.1.0", automatic: false };
+    rerender(<AutoUpdatePrompt />);
+    expect(screen.getByText("autoUpdate.installNow")).toBeInTheDocument();
   });
 
   it("installs only when the user confirms", async () => {

@@ -3786,6 +3786,25 @@ fn navigate(app: &tauri::AppHandle, navigation: TrayNavigation) {
     refresh_tray_menu(app);
 }
 
+pub(crate) fn show_update_recovery(app: &tauri::AppHandle) {
+    // Windows 安装器启动前会移除托盘图标，安装失败时需要恢复入口。
+    #[cfg(target_os = "windows")]
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Err(error) = tray.set_visible(true) {
+            log::warn!("更新失败后恢复托盘图标失败: {error}");
+        }
+    }
+
+    // 轻量模式下会重建主窗口，待前端启动后再取出导航。
+    navigate(
+        app,
+        TrayNavigation {
+            section: Some("about".to_string()),
+            ..Default::default()
+        },
+    );
+}
+
 pub(crate) fn hide_main_to_tray(window: &tauri::Window) -> bool {
     // 隐藏后读到的几何不可信（macOS 会报 1×1），退出时也不再保存隐藏的主窗口，
     // 所以趁还可见先落盘一次（#7562）。
@@ -4125,14 +4144,7 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = crate::commands::install_update_and_restart(app.clone()).await {
                     log::error!("托盘安装更新失败: {e}");
-                    // 失败原因只有主界面能说清：打开关于页，用户在那里重试会看到报错
-                    navigate(
-                        &app,
-                        TrayNavigation {
-                            section: Some("about".to_string()),
-                            ..Default::default()
-                        },
-                    );
+                    show_update_recovery(&app);
                 }
             });
         }
