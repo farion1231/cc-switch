@@ -210,6 +210,7 @@ fn test_forwarder(
         last_outbound_model: std::sync::Mutex::new(None),
         privacy_filter: PrivacyFilterConfig::default(),
         test_copilot_auth: None,
+        test_codex_oauth: None,
         copilot_auto_sessions: Arc::new(
             super::super::copilot_auto_session::AutoSessionManager::default(),
         ),
@@ -6407,4 +6408,149 @@ mod system_proxy_quit {
         );
         assert_eq!(http_client::generation(), generation);
     }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn codex_oauth_401_invalidates_persisted_token_and_retries_once() {
+    use axum::{extract::Request, response::IntoResponse, Json, Router};
+
+    let _home = crate::test_support::TestHome::new();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let (oauth_url, oauth_mock, oauth_server) =
+        crate::proxy::providers::codex_oauth_auth::tests::spawn_mock_oauth_server(Duration::ZERO)
+            .await;
+    let temp = tempfile::tempdir().unwrap();
+    let oauth_path = temp.path().to_path_buf();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let account = {
+        let manager = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+            oauth_path.clone(),
+            oauth_url.clone(),
+            Duration::ZERO,
+        );
+        crate::proxy::providers::codex_oauth_auth::tests::seed_mock_account_with_persisted_token(
+            &manager,
+            "fwd401",
+            "rt-initial",
+            Some(("at-stale", now_ms + 5 * 24 * 3_600_000, now_ms)),
+        )
+        .await
+    };
+
+    let reloaded_for_proxy = Arc::new(
+        crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+            oauth_path.clone(),
+            oauth_url.clone(),
+            Duration::ZERO,
+        ),
+    );
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let upstream_base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen_auths = Arc::new(std::sync::Mutex::new(Vec::<(String, Option<String>)>::new()));
+    let upstream_app = Router::new().fallback({
+        let seen_auths = Arc::clone(&seen_auths);
+        move |req: Request| {
+            let seen_auths = Arc::clone(&seen_auths);
+            async move {
+                let bearer = req
+                    .headers()
+                    .get(http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                let account_header = req
+                    .headers()
+                    .get("chatgpt-account-id")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                seen_auths
+                    .lock()
+                    .unwrap()
+                    .push((bearer.clone(), account_header));
+                if bearer == "Bearer at-stale" {
+                    StatusCode::UNAUTHORIZED.into_response()
+                } else {
+                    Json(json!({
+                        "id": "resp_1",
+                        "object": "response",
+                        "status": "completed",
+                        "model": "gpt-5.4",
+                        "output": []
+                    }))
+                    .into_response()
+                }
+            }
+        }
+    });
+    let upstream_server = tokio::spawn(async move {
+        axum::serve(listener, upstream_app).await.unwrap();
+    });
+
+    let mut forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
+    forwarder.test_codex_oauth = Some((Arc::clone(&reloaded_for_proxy), upstream_base));
+
+    let mut provider = test_provider_with_type(Some("codex_oauth"));
+    provider.meta.as_mut().unwrap().auth_binding = Some(crate::provider::AuthBinding {
+        source: crate::provider::AuthBindingSource::ManagedAccount,
+        auth_provider: Some("codex_oauth".to_string()),
+        account_id: Some(account.id.clone()),
+    });
+    forwarder
+        .current_provider_id_at_start
+        .clone_from(&provider.id);
+
+    let body = wire_body(json!({
+        "model": "gpt-5.4",
+        "max_tokens": 64,
+        "stream": false,
+        "messages": [{"role": "user", "content": "hi"}]
+    }));
+    let result = forwarder
+        .forward_with_retry(
+            &AppType::Claude,
+            http::Method::POST,
+            "/v1/messages",
+            body,
+            HeaderMap::new(),
+            Extensions::new(),
+            std::slice::from_ref(&provider),
+        )
+        .await
+        .unwrap_or_else(|failure| panic!("expected 401 recovery success: {}", failure.error));
+
+    assert_eq!(result.response.status(), http::StatusCode::OK);
+    assert_eq!(
+        *seen_auths.lock().unwrap(),
+        vec![
+            ("Bearer at-stale".to_string(), Some("ws-fwd401".to_string())),
+            (
+                "Bearer at-rotated-1".to_string(),
+                Some("ws-fwd401".to_string())
+            ),
+        ]
+    );
+    assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let reloaded_after = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+        oauth_path,
+        oauth_url,
+        Duration::ZERO,
+    );
+    assert_eq!(
+        reloaded_after
+            .get_valid_token_for_account(&account.id)
+            .await
+            .unwrap(),
+        "at-rotated-1"
+    );
+    assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    oauth_server.abort();
+    upstream_server.abort();
 }

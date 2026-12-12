@@ -207,6 +207,7 @@ struct CodexManagedOAuthLiveAuthMarker {
 pub(crate) struct CodexManagedLiveRefresh {
     pub(crate) refresh_token: String,
     pub(crate) id_token: Option<String>,
+    pub(crate) access_token: Option<String>,
     pub(crate) last_refresh_ms: Option<i64>,
     pub(crate) chatgpt_account_id: String,
 }
@@ -798,11 +799,18 @@ pub(crate) fn read_codex_live_auth_refresh_for_managed_account(
     else {
         return Ok(None);
     };
+    let access_token = auth
+        .pointer("/tokens/access_token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(str::to_string);
     let chatgpt_account_id = extract_codex_managed_oauth_account_id(&auth)
         .ok_or_else(|| AppError::Message("Codex live auth 缺少 workspace ID".to_string()))?;
     Ok(Some(CodexManagedLiveRefresh {
         refresh_token,
         id_token,
+        access_token,
         last_refresh_ms,
         chatgpt_account_id,
     }))
