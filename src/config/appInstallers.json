@@ -1,0 +1,298 @@
+{
+  "claude-desktop": {
+    "homebrew": {
+      "platforms": ["macos"],
+      "command": "brew install --cask claude"
+    }
+  },
+  "claude": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://claude.ai/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install --cask claude-code"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @anthropic-ai/claude-code@latest --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://claude.ai/install.ps1 | iex"
+    },
+    "cmd": {
+      "platforms": ["windows"],
+      "command": "curl -fsSL https://claude.ai/install.cmd -o install.cmd && install.cmd && del install.cmd"
+    }
+  },
+  "codebuddy": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://www.codebuddy.cn/cli/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install Tencent-CodeBuddy/tap/codebuddy-code"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @tencent-ai/codebuddy-code"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @tencent-ai/codebuddy-code"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @tencent-ai/codebuddy-code"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @tencent-ai/codebuddy-code"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://www.codebuddy.cn/cli/install.ps1 | iex"
+    }
+  },
+  "codex": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://chatgpt.com/codex/install.sh\" -o \"$tmp\" && sh \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install --cask codex"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @openai/codex@latest"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://chatgpt.com/codex/install.ps1 | iex"
+    }
+  },
+  "gemini": {
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install gemini-cli"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @google/gemini-cli@latest"
+    }
+  },
+  "grok": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://x.ai/cli/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @xai-official/grok@latest --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://x.ai/cli/install.ps1 | iex"
+    }
+  },
+  "opencode": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://opencode.ai/v2/install\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install anomalyco/tap/opencode-v2"
+    },
+    "npm": {
+      "platforms": ["windows"],
+      "command": "npm install -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai"
+    },
+    "npm-legacy": {
+      "platforms": ["macos", "linux"],
+      "command": "npm install -g --ignore-scripts=false @opencode/cli"
+    },
+    "npm-modern": {
+      "platforms": ["macos", "linux"],
+      "command": "npm install -g --ignore-scripts=false --allow-scripts=@opencode/cli @opencode/cli"
+    },
+    "bun": {
+      "platforms": ["macos", "linux"],
+      "command": "bun install -g --trust @opencode/cli"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux"],
+      "command": "yarn global add @opencode/cli"
+    },
+    "pnpm-build": {
+      "platforms": ["macos", "linux"],
+      "command": "pnpm add -g --allow-build=@opencode/cli @opencode/cli"
+    }
+  },
+  "openclaw": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://openclaw.ai/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm-legacy": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g openclaw@latest"
+    },
+    "npm-modern": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g openclaw@latest --allow-scripts=openclaw"
+    },
+    "bun": {
+      "platforms": ["macos", "linux"],
+      "command": "bun add -g --trust openclaw@latest"
+    },
+    "pnpm-build": {
+      "platforms": ["macos", "linux"],
+      "command": "pnpm add -g --allow-build=openclaw openclaw@latest"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://openclaw.ai/install.ps1 | iex"
+    }
+  },
+  "hermes": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://hermes-agent.nousresearch.com/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "iex (irm https://hermes-agent.nousresearch.com/install.ps1)"
+    }
+  },
+  "pi": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://pi.dev/install.sh\" -o \"$tmp\" && sh \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g --ignore-scripts @earendil-works/pi-coding-agent"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://pi.dev/install.ps1 | iex"
+    }
+  },
+  "mcode": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://filecdn.minimax.chat/public/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @minimax-ai/code@latest --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\" --registry=https://registry.npmjs.org/"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://filecdn.minimax.chat/public/install.ps1 | iex"
+    }
+  },
+  "kimi": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://code.kimi.com/kimi-code/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @moonshot-ai/kimi-code"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://code.kimi.com/kimi-code/install.ps1 | iex"
+    }
+  },
+  "agy": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://antigravity.google/cli/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://antigravity.google/cli/install.ps1 | iex"
+    }
+  },
+  "omp": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://omp.sh/install\" -o \"$tmp\" && sh \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @oh-my-pi/pi-coding-agent@latest"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://omp.sh/install.ps1 | iex"
+    }
+  },
+  "copilot": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://gh.io/copilot-install\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "homebrew": {
+      "platforms": ["macos"],
+      "command": "brew install --cask copilot-cli"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @github/copilot@latest"
+    }
+  },
+  "dsh": {
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @deepseek-ai/dsh@latest --engine-strict"
+    }
+  },
+  "qoder": {
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install --cask qoderai/qoder/qodercli"
+    },
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://qoder.com/install\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @qoder-ai/qodercli@latest"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://qoder.com/install.ps1 | iex"
+    },
+    "cmd": {
+      "platforms": ["windows"],
+      "command": "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd"
+    }
+  },
+  "qodercn": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://qoder.cn/install\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @qodercn-ai/qoderclicn@latest"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://qoder.cn/install.ps1 | iex"
+    },
+    "cmd": {
+      "platforms": ["windows"],
+      "command": "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd"
+    }
+  }
+}

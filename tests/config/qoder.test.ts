@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
-import { installCommandsFor } from "@/components/apps/useToolManagement";
+import { getInstallChannels } from "@/components/apps/installCommands";
 import { uninstallCommandsFor } from "@/components/apps/toolUninstallCommands";
-import * as platform from "@/lib/platform";
 
 describe("Qoder edition selection", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
 
   it.each(["zh", "zh-CN", "zh-TW", "zh-Hant"])(
     "defaults %s to China",
@@ -30,23 +32,48 @@ describe("Qoder edition selection", () => {
     expect(qoderToolId("cn")).toBe("qodercn");
   });
 
+  it("offers the international cask only on supported platforms and only for its edition", () => {
+    for (const platform of ["linux", "macos"] as const) {
+      expect(getInstallChannels("qoder", platform)).toContainEqual({
+        name: "Homebrew",
+        method: "homebrew",
+        command: "brew install --cask qoderai/qoder/qodercli",
+      });
+      expect(
+        getInstallChannels("qodercn", platform).some(
+          (c) => c.method === "homebrew",
+        ),
+      ).toBe(false);
+    }
+    vi.stubEnv("TAURI_ENV_ARCH", "aarch64");
+    for (const tool of ["qoder", "qodercn"] as const) {
+      expect(getInstallChannels(tool, "windows")).toHaveLength(1);
+      expect(getInstallChannels(tool, "windows")[0].guide).toBeTruthy();
+      expect(
+        getInstallChannels(tool, "linux").some((c) => c.method === "curl"),
+      ).toBe(true);
+    }
+  });
+
   it.each(["qoder", "qodercn"] as const)(
-    "uses native PowerShell modules in the %s Windows install instructions",
+    "uses official PowerShell and CMD scripts in the %s Windows install instructions",
     (tool) => {
-      vi.spyOn(platform, "isWindows").mockReturnValue(true);
-      const command = installCommandsFor(tool);
-      const encoded = command.match(
-        /# Qoder CLI(?: CN)?\n.*-EncodedCommand (\S+)/,
-      )?.[1];
-      expect(encoded).toBeTruthy();
-      const script = Buffer.from(encoded!, "base64").toString("utf16le");
-      expect(script).toContain(
-        '$env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath";',
-      );
-      expect(script).toContain(
+      const channels = getInstallChannels(tool, "windows");
+      const psCommand =
+        channels.find((channel) => channel.name === "PowerShell")?.command ??
+        "";
+      const cmdCommand =
+        channels.find((channel) => channel.name === "Command Prompt (CMD)")
+          ?.command ?? "";
+      expect(psCommand).toBe(
         tool === "qoder"
           ? "irm https://qoder.com/install.ps1 | iex"
-          : "irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex",
+          : "irm https://qoder.cn/install.ps1 | iex",
+      );
+      expect(cmdCommand).toBe(
+        tool === "qoder"
+          ? "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd"
+          : "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
       );
     },
   );
@@ -54,7 +81,10 @@ describe("Qoder edition selection", () => {
   it.each(["qoder", "qodercn"] as const)(
     "pairs %s install and uninstall commands",
     (tool) => {
-      const install = installCommandsFor(tool);
+      const install =
+        getInstallChannels(tool, "macos").find(
+          (channel) => channel.method === "curl",
+        )?.command ?? "";
       const uninstall = uninstallCommandsFor(
         "npm",
         () => "windows",
@@ -67,20 +97,13 @@ describe("Qoder edition selection", () => {
       expect(uninstall[0].command).toContain(
         tool === "qoder" ? "@qoder-ai/qodercli" : "@qodercn-ai/qoderclicn",
       );
-      // Windows instructions carry UTF-16 PowerShell; verify the decoded script too.
-      const encoded = install.match(
-        /# Qoder CLI(?: CN)?\n.*-EncodedCommand (\S+)/,
-      )?.[1];
-      const script = encoded
-        ? Buffer.from(encoded, "base64").toString("utf16le")
-        : install;
-      expect(script).toContain(
+      expect(install).toContain(
         tool === "qoder"
           ? "https://qoder.com/install"
-          : "https://static.qoder.com.cn/qoder-cli-cn/install",
+          : "https://qoder.cn/install",
       );
-      expect(script).not.toContain(
-        tool === "qoder" ? "qoder.com.cn" : "https://qoder.com/install",
+      expect(install).not.toContain(
+        tool === "qoder" ? "qoder.cn" : "https://qoder.com/install",
       );
     },
   );
