@@ -262,6 +262,32 @@ describe("SettingsPage integration", () => {
     },
   );
 
+  it("saves extra usage homes independently of the Codex configuration directory", async () => {
+    setSettings({ codexConfigDir: "/codex/main" });
+    server.use(
+      http.post("http://tauri.local/check_codex_usage_dir", () =>
+        HttpResponse.json("valid"),
+      ),
+    );
+    renderDialog({ section: "appConfig" });
+    const config = await screen.findByPlaceholderText(
+      "settings.browsePlaceholderCodex",
+    );
+    fireEvent.change(config, { target: { value: "/codex/draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.add" }));
+    await waitFor(() =>
+      expect(getSettings().codexExtraUsageDirs).toEqual(["/mock/selected-dir"]),
+    );
+    expect(getSettings().codexConfigDir).toBe("/codex/main");
+    const remove = await screen.findByRole("button", {
+      name: /codexUsageRemove/,
+    });
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
+    await waitFor(() => expect(getSettings().codexExtraUsageDirs).toEqual([]));
+    expect(getSettings().codexConfigDir).toBe("/codex/main");
+  });
+
   it.each([undefined, "/saved/claude"])(
     "saves directory edits and resets after picker cancellation from %s",
     async (savedDirectory) => {

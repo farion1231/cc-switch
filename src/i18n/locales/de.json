@@ -1277,6 +1277,11 @@
       "about": "Über"
     },
     "appConfig": {
+      "codexUsageDirs": "Weitere Nutzungsverzeichnisse",
+      "codexUsageHelp": "Wähle ein CODEX_HOME mit sessions oder archived_sessions. Die nächste Synchronisierung importiert bisherige und neue Nutzung. Beim Entfernen bleiben importierte Daten erhalten.",
+      "codexUsageInvalid": "Wähle ein Codex-Verzeichnis mit sessions oder archived_sessions.",
+      "codexUsageDuplicate": "Dieses Verzeichnis wird bereits erfasst.",
+      "codexUsageRemove": "{{path}} nicht mehr durchsuchen",
       "configDir": "Konfigurationsverzeichnis",
       "quickJump": "Schnellzugriff",
       "unsavedChanges": "Ungespeicherte Änderungen",

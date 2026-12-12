@@ -1069,8 +1069,56 @@ pub(crate) fn sync_codex_usage_with_cursors(
     db: &Database,
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
-    let codex_dir = get_codex_config_dir();
-    let files = collect_codex_session_files(&codex_dir);
+    sync_codex_usage_in_homes(db, cursors, &usage_homes())
+}
+
+fn usage_homes() -> Vec<PathBuf> {
+    let mut homes = vec![get_codex_config_dir()];
+    homes.extend(
+        crate::settings::get_settings()
+            .codex_extra_usage_dirs
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute()),
+    );
+    homes
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UsageDirStatus {
+    Valid,
+    Invalid,
+    Duplicate,
+}
+
+pub(crate) fn validate_usage_dir(path: &Path) -> UsageDirStatus {
+    check_usage_dir(path, &usage_homes())
+}
+
+fn check_usage_dir(path: &Path, homes: &[PathBuf]) -> UsageDirStatus {
+    if !path.is_absolute() {
+        return UsageDirStatus::Invalid;
+    }
+    let candidates = usage_directories(&[path.to_path_buf()]);
+    if candidates.is_empty() {
+        return UsageDirStatus::Invalid;
+    }
+    let existing = usage_directories(homes);
+    if candidates.keys().all(|dir| existing.contains_key(dir)) {
+        UsageDirStatus::Duplicate
+    } else {
+        UsageDirStatus::Valid
+    }
+}
+
+fn sync_codex_usage_in_homes(
+    db: &Database,
+    cursors: &crate::services::session_usage::SyncCursors,
+    homes: &[PathBuf],
+) -> Result<SessionSyncResult, AppError> {
+    // Index all homes together: a fork or continuation can refer to a different home.
+    let files = collect_codex_session_files(homes);
     let rollout_index = build_rollout_index(&files);
     let mut pass = CodexSyncPass::from_cursors(std::borrow::Cow::Borrowed(cursors));
 
@@ -1116,27 +1164,27 @@ pub(crate) fn sync_codex_usage_with_cursors(
     Ok(result)
 }
 
-/// 收集所有 Codex 会话 JSONL 文件
-fn collect_codex_session_files(codex_dir: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-
-    // 1. 扫描 sessions/YYYY/MM/DD/*.jsonl（日期分区目录）
-    let sessions_dir = codex_dir.join("sessions");
-    if sessions_dir.is_dir() {
-        collect_jsonl_recursive(&sessions_dir, &mut files, 0, 3);
-    }
-
-    // 2. 扫描 archived_sessions/*.jsonl（扁平归档目录）
-    let archived_dir = codex_dir.join("archived_sessions");
-    if archived_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&archived_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if codex_rollout_file::is_rollout_file(&path) {
-                    files.push(path);
-                }
+// Deduplicate the two stores separately: profiles may share sessions but have
+// independent archives. Preserve the first path spelling for existing cursors.
+fn usage_directories(homes: &[PathBuf]) -> HashMap<PathBuf, (PathBuf, u32)> {
+    let mut dirs = HashMap::new();
+    for (name, depth) in [("sessions", 3), ("archived_sessions", 0)] {
+        for home in homes {
+            let dir = home.join(name);
+            if dir.is_dir() {
+                let key = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+                dirs.entry(key).or_insert((dir, depth));
             }
         }
+    }
+    dirs
+}
+
+/// 收集所有 Codex 会话 JSONL 文件
+fn collect_codex_session_files(homes: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for (dir, depth) in usage_directories(homes).into_values() {
+        collect_jsonl_recursive(&dir, &mut files, 0, depth);
     }
 
     files.sort();

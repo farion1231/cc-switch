@@ -61,6 +61,12 @@ export const settingsApi = {
     return await invoke("codex_forces_multi_agent_v2");
   },
 
+  async checkCodexUsageDir(
+    path: string,
+  ): Promise<"valid" | "invalid" | "duplicate"> {
+    return invoke("check_codex_usage_dir", { path });
+  },
+
   /** Codex 会话压缩开关（config.toml 的 [features] local_thread_store_compression） */
   async getCodexSessionCompression(): Promise<boolean> {
     return await invoke("get_codex_session_compression");
