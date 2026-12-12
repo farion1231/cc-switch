@@ -1,4 +1,4 @@
-//! 用宿主的 xdg-open 打开链接与目录。
+//! 用宿主的 xdg-open 打开链接与目录；启动桌面应用时也复用宿主环境。
 //!
 //! AppImage 的 AppRun 会把挂载点（`$APPDIR`，如 `/tmp/.mount_CC-SwiXXXXX`）
 //! 垫到 `PATH` 与 `LD_LIBRARY_PATH` 前面，注入一批指向挂载点的
@@ -62,7 +62,10 @@ pub fn reveal_path(app: &AppHandle, path: &Path) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
-/// 只在 Linux + AppImage 下生效的部分。
+#[cfg(target_os = "linux")]
+pub(crate) use appimage::{is_executable, spawn_desktop};
+
+/// Linux 宿主进程启动。环境清理仅在 CC Switch 自身为 AppImage 时生效。
 #[cfg(target_os = "linux")]
 mod appimage {
     use std::ffi::{OsStr, OsString};
@@ -131,24 +134,31 @@ mod appimage {
         })?;
         log::debug!("AppImage: 用 {} 打开目标", launcher.display());
 
-        let mut cmd = host_command(&launcher, target, root, |key| std::env::var_os(key));
+        let mut cmd = host_command(&launcher, Some(root), |key| std::env::var_os(key));
+        cmd.arg(target);
+        spawn_detached(cmd, LAUNCHER).map_err(|e| format!("启动 {} 失败: {e}", launcher.display()))
+    }
+
+    pub(crate) fn spawn_desktop(application: &Path) -> std::io::Result<()> {
+        let cmd = host_command(application, mount_root().as_deref(), |key| {
+            std::env::var_os(key)
+        });
+        spawn_detached(cmd, "desktop app")
+    }
+
+    fn spawn_detached(mut cmd: Command, label: &'static str) -> std::io::Result<()> {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         detach(&mut cmd);
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("启动 {} 失败: {e}", launcher.display()))?;
-
+        let mut child = cmd.spawn()?;
         std::thread::spawn(move || match child.wait() {
             Ok(status) if !status.success() => {
-                log::warn!("{LAUNCHER} 退出码 {status}，目标可能没有打开");
+                log::warn!("{label} 退出码 {status}，目标可能没有打开");
             }
             Ok(_) => {}
-            Err(e) => log::warn!("等待 {LAUNCHER} 退出失败: {e}"),
+            Err(e) => log::warn!("等待 {label} 退出失败: {e}"),
         });
-
         Ok(())
     }
 
@@ -180,7 +190,7 @@ mod appimage {
             .find(|candidate| !candidate.starts_with(root) && is_executable(candidate))
     }
 
-    fn is_executable(path: &Path) -> bool {
+    pub(crate) fn is_executable(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
 
         std::fs::metadata(path)
@@ -192,12 +202,11 @@ mod appimage {
     /// `std::env::var_os`，测试传假环境。
     fn host_command(
         launcher: &Path,
-        target: &OsStr,
-        root: &Path,
+        root: Option<&Path>,
         env: impl Fn(&str) -> Option<OsString>,
     ) -> Command {
         let mut cmd = Command::new(launcher);
-        cmd.arg(target);
+        let Some(root) = root else { return cmd };
 
         let mut apply = |key: &str, scrub: fn(&OsStr, &Path) -> Option<OsString>| {
             let Some(value) = env(key) else { return };
@@ -387,6 +396,15 @@ mod appimage {
         }
 
         #[test]
+        fn unpackaged_desktop_command_inherits_the_unmodified_environment() {
+            let path = Path::new("/opt/OpenCode/OpenCode Desktop");
+            let cmd = host_command(path, None, |_| panic!("not running inside an AppImage"));
+            assert_eq!(cmd.get_program(), path);
+            assert_eq!(cmd.get_args().count(), 0);
+            assert_eq!(cmd.get_envs().count(), 0);
+        }
+
+        #[test]
         fn command_gets_the_scrubbed_app_run_environment() {
             let mut env: HashMap<&str, OsString> = HashMap::new();
             env.insert(
@@ -415,13 +433,13 @@ mod appimage {
             env.insert("GDK_BACKEND", "x11".into());
             env.insert("GTK_THEME", "Adwaita:dark".into());
 
-            let cmd = host_command(
+            let mut cmd = host_command(
                 Path::new("/usr/bin/xdg-open"),
-                OsStr::new("https://example.com"),
-                Path::new(MOUNT),
+                Some(Path::new(MOUNT)),
                 |key| env.get(key).cloned(),
             );
 
+            cmd.arg("https://example.com");
             assert_eq!(cmd.get_program(), OsStr::new("/usr/bin/xdg-open"));
             assert_eq!(
                 cmd.get_args().collect::<Vec<_>>(),

@@ -1761,7 +1761,7 @@ const CODEX_CLI_FIXED_CANDIDATES: &[&str] = &[
 
 /// macOS 桌面版的 bundle 名，新的在前：改名前叫 Codex.app，改名迁移有时会两份都留着
 /// （openai/codex#48052），这时 ChatGPT.app 是新的那份。
-const CODEX_DESKTOP_APP_BUNDLES: &[&str] = &["ChatGPT.app", "Codex.app"];
+pub(crate) const CODEX_DESKTOP_APP_BUNDLES: &[&str] = &["ChatGPT.app", "Codex.app"];
 
 /// bundle 里自带的 Codex CLI，新结构在前：`codex-cli/bin/codex` 是指向同目录 `CodexCLI.app`
 /// 的垫片脚本，更早的版本直接放在 `Resources/codex`。只装了桌面版的人 PATH 上没有 `codex`，
@@ -1773,6 +1773,16 @@ const CODEX_DESKTOP_CLI_IN_BUNDLE: &[&str] = &[
 
 /// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
 const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str = "Contents/Resources/codex-cli/codex-package.json";
+
+/// The renamed Codex desktop and the standalone ChatGPT app can share a
+/// bundle name. Only trust Codex resources inside this bundle, not a PATH CLI.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn has_bundled_codex_cli(bundle: &Path) -> bool {
+    bundle.join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE).is_file()
+        || CODEX_DESKTOP_CLI_IN_BUNDLE
+            .iter()
+            .any(|layout| bundle.join(layout).is_file())
+}
 
 /// 桌面版自带的 Codex CLI 的版本，读文件、不跑子进程：
 ///
@@ -2040,31 +2050,10 @@ fn collect_windows_msix_codex_cli_candidates_from_roots(roots: &[PathBuf]) -> Ve
 
 #[cfg(windows)]
 fn windows_msix_codex_package_roots() -> Vec<PathBuf> {
-    use winreg::enums::HKEY_CURRENT_USER;
-    use winreg::RegKey;
-
-    const PACKAGES_SUBKEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-    let Ok(packages) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(PACKAGES_SUBKEY) else {
-        return Vec::new();
-    };
-
-    let mut roots = Vec::new();
-    for subkey_name in packages.enum_keys().filter_map(Result::ok) {
-        if !is_windows_msix_codex_package_name(&subkey_name) {
-            continue;
-        }
-        let Ok(pkg_key) = packages.open_subkey(&subkey_name) else {
-            continue;
-        };
-        let Ok(root) = pkg_key.get_value::<String, _>("PackageRootFolder") else {
-            continue;
-        };
-        let trimmed = root.trim();
-        if !trimmed.is_empty() {
-            roots.push(PathBuf::from(trimmed));
-        }
-    }
-    roots
+    crate::desktop_app::windows_package_roots(is_windows_msix_codex_package_name)
+        .into_iter()
+        .map(|(_, root)| root)
+        .collect()
 }
 
 #[cfg(any(windows, test))]

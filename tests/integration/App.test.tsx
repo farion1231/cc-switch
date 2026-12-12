@@ -8,6 +8,7 @@ import {
   fireEvent,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { providersApi } from "@/lib/api/providers";
@@ -315,6 +316,50 @@ describe("App integration with MSW", () => {
     expect(toastErrorMock).not.toHaveBeenCalled();
     expect(toastSuccessMock).toHaveBeenCalled();
   }, 10_000);
+
+  it("rechecks the selected desktop app only when requested from the header menu", async () => {
+    windowMocks.isLinux.mockReturnValue(true);
+    const requests: { app: string; forceRefresh?: boolean }[] = [];
+    server.use(
+      http.post(
+        "http://tauri.local/get_desktop_app_status",
+        async ({ request }) => {
+          const body = (await request.json()) as (typeof requests)[number];
+          requests.push(body);
+          return HttpResponse.json({
+            supported: true,
+            installed: body.forceRefresh === true,
+            running: false,
+          });
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await screen.findByTestId("provider-list");
+    fireEvent.click(sidebarApp("Codex"));
+    const start = () =>
+      screen.getByRole("button", { name: "appPage.desktopApp.startApp" });
+    await waitFor(() => expect(requests).toEqual([{ app: "codex" }]));
+    expect(start()).toBeDisabled();
+    fireEvent.click(sidebarApp("Claude Code"));
+    fireEvent.click(sidebarApp("Codex"));
+    await user.click(
+      screen.getByRole("button", { name: "appPage.moreActions" }),
+    );
+    expect(requests).toEqual([{ app: "codex" }]);
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "appPage.desktopApp.refresh",
+      }),
+    );
+    await waitFor(() => expect(start()).toBeEnabled());
+    expect(requests).toEqual([
+      { app: "codex" },
+      { app: "codex", forceRefresh: true },
+    ]);
+  }, 15_000);
 
   it("opens the shared add-provider dialog from Qoder's standard header", async () => {
     const { default: App } = await import("@/App");

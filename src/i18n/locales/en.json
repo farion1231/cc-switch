@@ -4641,7 +4641,21 @@
     "openclawConfig": "Config",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "View usage for this app"
+    "viewUsage": "View usage for this app",
+    "desktopApp": {
+      "startApp": "Start app",
+      "restartApp": "Restart app",
+      "refresh": "Check for desktop app again",
+      "checking": "Checking for {{name}}",
+      "checkFailed": "Failed to check for the {{name}} desktop app: {{error}}",
+      "detected": "Found the {{name}} desktop app",
+      "notInstalled": "{{name}} desktop app not found. After installing it, check again under More.",
+      "alreadyRunning": "{{name}} is already running",
+      "started": "Started {{name}}",
+      "restarted": "Restarted {{name}}",
+      "startFailed": "Failed to start {{name}}: {{error}}",
+      "restartFailed": "Failed to restart {{name}}: {{error}}"
+    }
   },
   "mode": {
     "tabsLabel": "Connection mode",
