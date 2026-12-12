@@ -403,4 +403,346 @@ describe("UsageDisplaySection", () => {
     });
     expect(trigger).toHaveTextContent("usage.display.trendChartTypes.area");
   });
+
+  it("keeps the newer currency when an earlier save fails", async () => {
+    const user = userEvent.setup();
+    const pending: Array<{
+      next: UsageDisplaySettings;
+      resolve: (ok: boolean) => void;
+    }> = [];
+
+    const Harness = () => {
+      const [value, setValue] = useState<UsageDisplaySettings>({
+        currency: "USD",
+      });
+      return (
+        <UsageDisplaySection
+          value={value}
+          onChange={(next) =>
+            new Promise<boolean>((resolve) => {
+              pending.push({
+                next,
+                resolve: (ok) => {
+                  if (ok) setValue(next);
+                  resolve(ok);
+                },
+              });
+            })
+          }
+        />
+      );
+    };
+    render(<Harness />);
+
+    await pickCurrency(user, "CNY");
+    await pickCurrency(user, "EUR");
+    expect(pending).toHaveLength(2);
+
+    // 较早的 CNY 保存失败，不应把已经选好的 EUR 退回 USD
+    await act(async () => {
+      pending[0].resolve(false);
+    });
+    const trigger = screen.getByRole("combobox", {
+      name: "usage.display.currency",
+    });
+    expect(trigger).toHaveTextContent(/^EUR/);
+
+    // 较晚的 EUR 保存成功，界面保持 EUR
+    await act(async () => {
+      pending[1].resolve(true);
+    });
+    expect(trigger).toHaveTextContent(/^EUR/);
+  });
+
+  it("keeps newer sidebar Today items when an earlier save fails", async () => {
+    const user = userEvent.setup();
+    const pending: Array<{
+      next: UsageDisplaySettings;
+      resolve: (ok: boolean) => void;
+    }> = [];
+
+    const Harness = () => {
+      const [value, setValue] = useState<UsageDisplaySettings>({
+        currency: "CNY",
+        sidebarTodayItems: ["cost"],
+      });
+      return (
+        <UsageDisplaySection
+          value={value}
+          onChange={(next) =>
+            new Promise<boolean>((resolve) => {
+              pending.push({
+                next,
+                resolve: (ok) => {
+                  if (ok) setValue(next);
+                  resolve(ok);
+                },
+              });
+            })
+          }
+        />
+      );
+    };
+    render(<Harness />);
+
+    const trigger = screen.getByRole("button", {
+      name: /^usage\.display\.sidebarToday:/,
+    });
+    const item = (key: string) =>
+      screen.getByRole("menuitemcheckbox", {
+        name: `usage.display.sidebarTodayItems.${key}`,
+      });
+
+    await user.click(trigger);
+    await user.click(item("hitRate"));
+    await user.click(item("cost"));
+    expect(pending).toHaveLength(2);
+
+    // 先完成第二次保存，再让第一次保存失败：不能把最新的 ["hitRate"] 冲回 ["cost"]
+    await act(async () => {
+      pending[1].resolve(true);
+    });
+    await act(async () => {
+      pending[0].resolve(false);
+    });
+    expect(trigger).toHaveTextContent(
+      "usage.display.sidebarTodayItems.hitRate",
+    );
+  });
+
+  it("keeps the newer rate source and trend chart type when an earlier save fails", async () => {
+    const user = userEvent.setup();
+    const pending: Array<{
+      next: UsageDisplaySettings;
+      resolve: (ok: boolean) => void;
+    }> = [];
+
+    const Harness = () => {
+      const [value, setValue] = useState<UsageDisplaySettings>({
+        currency: "CNY",
+        rateSource: "manual",
+        trendChartType: "bar",
+      });
+      return (
+        <UsageDisplaySection
+          value={value}
+          onChange={(next) =>
+            new Promise<boolean>((resolve) => {
+              pending.push({
+                next,
+                resolve: (ok) => {
+                  if (ok) setValue(next);
+                  resolve(ok);
+                },
+              });
+            })
+          }
+        />
+      );
+    };
+    render(<Harness />);
+
+    const rateSourceTrigger = screen.getByRole("combobox", {
+      name: "usage.display.rateSource",
+    });
+    await user.click(rateSourceTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.rateSources.auto",
+      }),
+    );
+    await user.click(rateSourceTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.rateSources.manual",
+      }),
+    );
+    await user.click(rateSourceTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.rateSources.auto",
+      }),
+    );
+    expect(pending).toHaveLength(3);
+
+    // 较早切回 manual 的保存失败，不应把已经切到 auto 的选择冲回 manual
+    await act(async () => {
+      pending[1].resolve(false);
+    });
+    expect(rateSourceTrigger).toHaveTextContent(
+      "usage.display.rateSources.auto",
+    );
+    await act(async () => {
+      pending[2].resolve(true);
+    });
+    await act(async () => {
+      pending[0].resolve(false);
+    });
+    expect(rateSourceTrigger).toHaveTextContent(
+      "usage.display.rateSources.auto",
+    );
+
+    const chartTrigger = screen.getByRole("combobox", {
+      name: "usage.display.trendChartType",
+    });
+    await user.click(chartTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.trendChartTypes.area",
+      }),
+    );
+    await user.click(chartTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.trendChartTypes.bar",
+      }),
+    );
+    await user.click(chartTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.trendChartTypes.area",
+      }),
+    );
+    expect(pending).toHaveLength(6);
+
+    // 较早的 bar 保存失败，不应把最新的 area 冲回 bar
+    await act(async () => {
+      pending[4].resolve(false);
+    });
+    expect(chartTrigger).toHaveTextContent(
+      "usage.display.trendChartTypes.area",
+    );
+    await act(async () => {
+      pending[5].resolve(true);
+    });
+    await act(async () => {
+      pending[3].resolve(false);
+    });
+    expect(chartTrigger).toHaveTextContent(
+      "usage.display.trendChartTypes.area",
+    );
+  });
+
+  it("reverts the manual rate draft when saving fails", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn().mockResolvedValue(false);
+    render(
+      <UsageDisplaySection
+        value={{
+          currency: "CNY",
+          rateSource: "manual",
+          exchangeRates: { CNY: 7 },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "7.5{Enter}");
+
+    expect(onChange).toHaveBeenCalledWith({
+      currency: "CNY",
+      rateSource: "manual",
+      exchangeRates: { CNY: 7.5 },
+    });
+    await waitFor(() => expect(input).toHaveValue("7"));
+  });
+
+  it("does not overwrite a newer manual rate draft when an earlier rate save fails", async () => {
+    const user = userEvent.setup();
+    const pending: Array<{
+      next: UsageDisplaySettings;
+      resolve: (ok: boolean) => void;
+    }> = [];
+
+    const Harness = () => {
+      const [value, setValue] = useState<UsageDisplaySettings>({
+        currency: "CNY",
+        rateSource: "manual",
+        exchangeRates: { CNY: 7 },
+      });
+      return (
+        <UsageDisplaySection
+          value={value}
+          onChange={(next) =>
+            new Promise<boolean>((resolve) => {
+              pending.push({
+                next,
+                resolve: (ok) => {
+                  if (ok) setValue(next);
+                  resolve(ok);
+                },
+              });
+            })
+          }
+        />
+      );
+    };
+    render(<Harness />);
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "7.5{Enter}");
+    expect(pending).toHaveLength(1);
+
+    // 第一次保存还在途时继续修改草稿
+    await user.clear(input);
+    await user.type(input, "7.8");
+
+    // 较早的 7.5 保存失败，不能覆盖用户正在编辑的 7.8
+    await act(async () => {
+      pending[0].resolve(false);
+    });
+    expect(input).toHaveValue("7.8");
+  });
+
+  it("does not overwrite the new currency rate when a previous currency rate save fails", async () => {
+    const user = userEvent.setup();
+    const pending: Array<{
+      next: UsageDisplaySettings;
+      resolve: (ok: boolean) => void;
+    }> = [];
+
+    const Harness = () => {
+      const [value, setValue] = useState<UsageDisplaySettings>({
+        currency: "CNY",
+        rateSource: "manual",
+        exchangeRates: { CNY: 7, EUR: 0.9 },
+      });
+      return (
+        <UsageDisplaySection
+          value={value}
+          onChange={(next) =>
+            new Promise<boolean>((resolve) => {
+              pending.push({
+                next,
+                resolve: (ok) => {
+                  if (ok) setValue(next);
+                  resolve(ok);
+                },
+              });
+            })
+          }
+        />
+      );
+    };
+    render(<Harness />);
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "7.5{Enter}");
+    expect(pending).toHaveLength(1);
+
+    // CNY 汇率保存还在途时切到 EUR
+    await pickCurrency(user, "EUR");
+    expect(input).toHaveValue("0.9");
+    expect(pending).toHaveLength(2);
+
+    // 较早的 CNY 汇率保存失败，不能把 EUR 的汇率输入框改回 CNY 的 7
+    await act(async () => {
+      pending[0].resolve(false);
+    });
+    expect(input).toHaveValue("0.9");
+  });
 });

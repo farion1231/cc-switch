@@ -67,12 +67,27 @@ export function UsageDisplaySection({
   // 保存要等设置重新读回来才生效，先按用户刚选的显示，免得下拉闪回旧值
   const [currency, setCurrency] = useState<DisplayCurrency>(savedCurrency);
   useEffect(() => setCurrency(savedCurrency), [savedCurrency]);
+  const currencyRef = useRef(currency);
+  currencyRef.current = currency;
+
+  // 每次提交分配递增序号，较早的保存失败时不再把较新的用户选择回滚掉
+  const currencySeqRef = useRef(0);
+  const rateSourceSeqRef = useRef(0);
+  const todayItemsSeqRef = useRef(0);
+  const chartTypeSeqRef = useRef(0);
+  const rateSeqRef = useRef(0);
+  const inFlightRateRef = useRef<{
+    seq: number;
+    currency: DisplayCurrency;
+    rate: number;
+  } | null>(null);
 
   // 选中币种的汇率（填过的，或预置值）；切币种时输入框跟着换
   const rate = resolveMoneyDisplay({ ...value, currency }).rate;
   const [rateDraft, setRateDraft] = useState(String(rate));
   const [rateInvalid, setRateInvalid] = useState(false);
   useEffect(() => {
+    rateSeqRef.current += 1;
     setRateDraft(String(rate));
     setRateInvalid(false);
   }, [currency, rate]);
@@ -93,8 +108,17 @@ export function UsageDisplaySection({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
-  const save = (next: Partial<UsageDisplaySettings>) =>
-    onChangeRef.current({ ...valueRef.current, ...next });
+  const save = async (
+    next: Partial<UsageDisplaySettings>,
+  ): Promise<boolean> => {
+    try {
+      return (
+        (await onChangeRef.current({ ...valueRef.current, ...next })) !== false
+      );
+    } catch {
+      return false;
+    }
+  };
 
   // 请求在途时离开页面：这次汇率结果作废，不能再保存
   const mountedRef = useRef(true);
@@ -125,7 +149,7 @@ export function UsageDisplaySection({
         rateFetchedAt: fetched.fetchedAt,
         rateProvider: fetched.source,
       });
-      if (mountedRef.current) setRateFetchFailed(saved === false);
+      if (mountedRef.current) setRateFetchFailed(!saved);
     } catch {
       if (mountedRef.current) setRateFetchFailed(true);
     } finally {
@@ -135,12 +159,20 @@ export function UsageDisplaySection({
 
   // 打开用量页时已由 useAutoExchangeRates 自动取过，这里只在切到自动、或点「立即更新」时取
   const changeRateSource = async (next: RateSource) => {
+    const seq = ++rateSourceSeqRef.current;
+    rateSeqRef.current += 1;
     setRateSource(next);
-    if ((await save({ rateSource: next })) === false) {
-      setRateSource(savedRateSource);
+    if (!(await save({ rateSource: next }))) {
+      if (mountedRef.current && rateSourceSeqRef.current === seq) {
+        setRateSource(resolveRateSource(valueRef.current));
+      }
       return;
     }
-    if (next === "auto" && shouldRefreshRates({ ...value, rateSource: next })) {
+    if (!mountedRef.current || rateSourceSeqRef.current !== seq) return;
+    if (
+      next === "auto" &&
+      shouldRefreshRates({ ...valueRef.current, rateSource: next })
+    ) {
       void refreshRates();
     }
   };
@@ -151,9 +183,12 @@ export function UsageDisplaySection({
       i === item ? !todayItems.includes(i) : todayItems.includes(i),
     );
     if (next.length > SIDEBAR_TODAY_MAX_ITEMS) return;
+    const seq = ++todayItemsSeqRef.current;
     setTodayItems(next);
-    if ((await save({ sidebarTodayItems: next })) === false) {
-      setTodayItems(savedTodayItems);
+    if (!(await save({ sidebarTodayItems: next }))) {
+      if (mountedRef.current && todayItemsSeqRef.current === seq) {
+        setTodayItems(resolveSidebarToday(valueRef.current));
+      }
     }
   };
   const todayLabel = (item: SidebarTodayItem) =>
@@ -165,38 +200,86 @@ export function UsageDisplaySection({
   useEffect(() => setChartType(savedChartType), [savedChartType]);
 
   const changeChartType = async (next: TrendChartType) => {
+    const seq = ++chartTypeSeqRef.current;
     setChartType(next);
-    if ((await save({ trendChartType: next })) === false) {
-      setChartType(savedChartType);
+    if (!(await save({ trendChartType: next }))) {
+      if (mountedRef.current && chartTypeSeqRef.current === seq) {
+        setChartType(resolveTrendChartType(valueRef.current));
+      }
     }
   };
 
   const changeCurrency = async (next: DisplayCurrency) => {
+    const seq = ++currencySeqRef.current;
+    rateSeqRef.current += 1;
     setCurrency(next);
-    // 保存失败（useSettings 已提示）就退回原来的币种
-    if ((await save({ currency: next })) === false) {
-      setCurrency(savedCurrency);
+    // 保存失败（useSettings 已提示）就退回已保存的币种；已被更新的提交覆盖时不再回滚
+    if (!(await save({ currency: next }))) {
+      if (mountedRef.current && currencySeqRef.current === seq) {
+        setCurrency(resolveMoneyDisplay(valueRef.current).currency);
+      }
       return;
     }
+    if (!mountedRef.current || currencySeqRef.current !== seq) return;
     // 刚切到非美元且自动汇率过期：顺手取一次，不等下次打开用量页
-    if (next !== "USD" && shouldRefreshRates(value)) {
+    if (next !== "USD" && shouldRefreshRates(valueRef.current)) {
       void refreshRates();
     }
   };
 
-  const commitRate = () => {
-    if (currency === "USD") return;
+  const commitRate = async () => {
+    if (currency === "USD" || rateSource === "auto") return;
     const parsed = Number(rateDraft.trim());
     if (!isValidExchangeRate(parsed)) {
       setRateInvalid(true);
       return;
     }
     setRateInvalid(false);
+    const currentCurrency = currency;
+    const savedRate = resolveMoneyDisplay({
+      ...valueRef.current,
+      currency: currentCurrency,
+    }).rate;
     // 没改就不写：没动过的预置汇率不落进设置文件，以后调整预置值还能跟上
-    if (parsed === rate) return;
-    void save({
-      exchangeRates: { ...value?.exchangeRates, [currency]: parsed },
-    });
+    if (parsed === savedRate) return;
+    // 回车提交后立刻失焦时，同一笔汇率仍在保存中就不再重复发一次
+    if (
+      inFlightRateRef.current?.currency === currentCurrency &&
+      inFlightRateRef.current.rate === parsed
+    ) {
+      return;
+    }
+    const seq = ++rateSeqRef.current;
+    inFlightRateRef.current = { seq, currency: currentCurrency, rate: parsed };
+    let saved = false;
+    try {
+      saved = await save({
+        exchangeRates: {
+          ...valueRef.current?.exchangeRates,
+          [currentCurrency]: parsed,
+        },
+      });
+    } finally {
+      if (inFlightRateRef.current?.seq === seq) {
+        inFlightRateRef.current = null;
+      }
+    }
+    if (
+      !saved &&
+      mountedRef.current &&
+      rateSeqRef.current === seq &&
+      currencyRef.current === currentCurrency
+    ) {
+      setRateDraft(
+        String(
+          resolveMoneyDisplay({
+            ...valueRef.current,
+            currency: currentCurrency,
+          }).rate,
+        ),
+      );
+      setRateInvalid(false);
+    }
   };
 
   const optionLabel = (code: DisplayCurrency) => {
@@ -318,12 +401,13 @@ export function UsageDisplaySection({
                   // 自动模式下这一格只用来显示取到的汇率，改汇率要切到手动
                   readOnly={rateSource === "auto"}
                   onChange={(event) => {
+                    rateSeqRef.current += 1;
                     setRateDraft(event.target.value);
                     setRateInvalid(false);
                   }}
-                  onBlur={commitRate}
+                  onBlur={() => void commitRate()}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") commitRate();
+                    if (event.key === "Enter") void commitRate();
                   }}
                 />
                 <span className="shrink-0">{currency}</span>
