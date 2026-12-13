@@ -27,7 +27,7 @@ export const PRESET_FAMILIES = {
     name: "Kimi",
     planOrder: ["payg", "coding"],
   },
-  minimax: { name: "MiniMax" },
+  minimax: { name: "MiniMax", planOrder: ["tokenPlan", "payg"] },
   // Go 是编程订阅、Zen 是按量付费，同一个工作区 Key
   opencode: {
     name: "OpenCode",

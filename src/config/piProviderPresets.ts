@@ -277,7 +277,7 @@ const streamLakeModels = (): PiPresetModel[] => [
   }),
 ];
 
-const miniMaxModels = (): PiPresetModel[] => [
+const miniMaxPaygModels = (): PiPresetModel[] => [
   piModel("minimax/minimax-m4", {
     id: "MiniMax-M4",
     thinkingProfile: "minimaxM31",
@@ -286,6 +286,14 @@ const miniMaxModels = (): PiPresetModel[] => [
     id: "MiniMax-M3.1-Flash",
     maxTokens: 131072,
     thinkingProfile: "minimaxM31",
+  }),
+];
+
+const miniMaxPlanModels = (): PiPresetModel[] => [
+  ...miniMaxPaygModels(),
+  piModel("minimax/deepseek-flash", {
+    id: "DeepSeek-Flash",
+    maxTokens: 393216,
   }),
 ];
 
@@ -1760,6 +1768,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     providerKey: "cc-switch-mini-max",
     websiteUrl: "https://platform.minimax.cn",
@@ -1769,7 +1778,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://api.minimax.cn/v1",
       api: "openai-completions",
       apiKey: "",
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -1782,6 +1791,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     providerKey: "cc-switch-mini-max-en",
     websiteUrl: "https://platform.minimax.io",
@@ -1791,7 +1801,55 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://api.minimax.io/v1",
       api: "openai-completions",
       apiKey: "",
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    providerKey: "cc-switch-mini-max-payg",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      name: "MiniMax Pay-as-you-go",
+      baseUrl: "https://api.minimax.cn/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    providerKey: "cc-switch-mini-max-en-payg",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      name: "MiniMax Pay-as-you-go en",
+      baseUrl: "https://api.minimax.io/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: miniMaxPaygModels(),
     },
     category: "cn_official",
     theme: {
