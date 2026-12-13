@@ -419,10 +419,11 @@ fn import_records_with_cursor(
                 "DELETE FROM proxy_request_logs WHERE request_id=?1 AND data_source='agy_session'",
             )?
             .execute([&id])? as u32;
+        // Keep or record a durable tombstone so confirmed foreign steps are never resurrected
+        // if conversations/<id>.db is later removed and a `none` fingerprint forces a rescan.
         tx.prepare_cached(
-            "DELETE FROM session_usage_dedup
-             WHERE data_source='agy_session' AND request_id=?1
-               AND NOT EXISTS(SELECT 1 FROM proxy_request_logs WHERE request_id=?1)",
+            "INSERT OR IGNORE INTO session_usage_dedup(data_source,request_id,semantic_id,has_entry_id)
+             VALUES ('agy_session',?1,?1,1)",
         )?
         .execute([&id])?;
     }
@@ -1826,11 +1827,8 @@ mod tests {
         native_models::set_test_step_usage(&fork_native, 3, 2, 3, fork_id);
         drop(fork_native);
 
-        // 3. Re-sync self-heals the duplicated fork prefix (removing fork steps 1 & 2) while
-        //    keeping parent steps 1 & 2 and fork step 3 intact.
-        sync_agy_usage_from_files(&db, agy::transcript_files_in_roots(&roots)).unwrap();
-        {
-            let conn = db.conn.lock().unwrap();
+        let assert_three_unique_rows = |target_db: &Database| {
+            let conn = target_db.conn.lock().unwrap();
             let mut stmt = conn
                 .prepare("SELECT request_id FROM proxy_request_logs ORDER BY request_id")
                 .unwrap();
@@ -1854,16 +1852,39 @@ mod tests {
                     |r| r.get(0),
                 )
                 .unwrap();
-            assert_eq!(dedup_count, 3);
-        }
+            assert_eq!(dedup_count, 5);
+        };
 
-        // 4. Fresh database sync with native DBs already present imports only the 3 unique steps.
+        // 3. Re-sync self-heals the duplicated fork prefix (removing fork steps 1 & 2) while
+        //    retaining their dedup tombstones and keeping parent steps 1 & 2 + fork step 3 intact.
+        sync_agy_usage_from_files(&db, agy::transcript_files_in_roots(&roots)).unwrap();
+        assert_three_unique_rows(&db);
+
+        // 4. Fresh database sync with native DBs already present imports only the 3 unique steps
+        //    and backfills dedup tombstones for the 2 skipped foreign steps.
         let fresh_db = Database::memory().unwrap();
         let r_fresh =
             sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
         assert_eq!(r_fresh.imported, 3);
+        assert_three_unique_rows(&fresh_db);
         let r_steady =
             sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
         assert_eq!((r_steady.imported, r_steady.skipped), (0, 0));
+
+        // 5. Remove the forked conversation's native `.db` while keeping `transcript_full.jsonl`.
+        //    The native fingerprint flips to `none` and triggers a rescan with empty `foreign_steps`,
+        //    but the durable dedup tombstones must prevent fork steps 1 & 2 from resurrecting.
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(convs.join(format!("{fork_id}.db{suffix}")));
+        }
+        let r_rescan_healed =
+            sync_agy_usage_from_files(&db, agy::transcript_files_in_roots(&roots)).unwrap();
+        assert_eq!(r_rescan_healed.imported, 0);
+        assert_three_unique_rows(&db);
+
+        let r_rescan_fresh =
+            sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
+        assert_eq!(r_rescan_fresh.imported, 0);
+        assert_three_unique_rows(&fresh_db);
     }
 }
