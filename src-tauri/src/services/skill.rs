@@ -262,6 +262,20 @@ pub struct SkillRepoFailure {
     pub error: String,
 }
 
+/// 插件清单读取不完整时，保留已找到的普通技能，避免把部分结果当作完整扫描。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmanagedSkillScan {
+    pub skills: Vec<UnmanagedSkill>,
+    pub plugin_scan_incomplete: bool,
+}
+
+#[derive(Default)]
+struct ClaudePluginRoots {
+    roots: Vec<(String, PathBuf)>,
+    incomplete: bool,
+}
+
 /// 发现结果：读到的 Skill + 没读到的仓库
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1816,33 +1830,44 @@ impl SkillService {
     ///
     /// 保留插件标识是必要的：Claude Code 的插件组件各有命名空间，两个插件
     /// 可以各自提供同名 skill，它们是不同的技能而非同一技能的多份副本。
-    fn claude_plugin_skill_roots(wsl_root: Option<&Path>) -> Vec<(String, PathBuf)> {
+    fn claude_plugin_skill_roots(wsl_root: Option<&Path>) -> ClaudePluginRoots {
         let manifest = crate::config::get_claude_config_dir()
             .join("plugins")
             .join("installed_plugins.json");
-        let Ok(content) = fs::read_to_string(&manifest) else {
-            return Vec::new();
-        };
-        let parsed: serde_json::Value = match serde_json::from_str(&content) {
-            Ok(value) => value,
+        let mut result = ClaudePluginRoots::default();
+        let content = match fs::read_to_string(&manifest) {
+            Ok(content) => content,
+            // 从未安装过插件时，清单不存在是正常情况。
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return result,
             Err(err) => {
-                log::warn!("解析 {} 失败，跳过插件 skills：{err}", manifest.display());
-                return Vec::new();
+                log::warn!("读取 {} 失败：{err}", manifest.display());
+                result.incomplete = true;
+                return result;
             }
         };
-
+        let parsed: serde_json::Value = match serde_json::from_str(&content) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                log::warn!("解析 {} 失败：{err}", manifest.display());
+                result.incomplete = true;
+                return result;
+            }
+        };
         let Some(plugins) = parsed.get("plugins").and_then(|v| v.as_object()) else {
-            return Vec::new();
+            log::warn!("{} 缺少有效的 plugins 对象", manifest.display());
+            result.incomplete = true;
+            return result;
         };
 
-        let mut roots = Vec::new();
         for (plugin_id, installs) in plugins {
             let Some(installs) = installs.as_array() else {
+                result.incomplete = true;
                 continue;
             };
             let mut candidates = Vec::new();
             for install in installs {
                 let Some(path) = install.get("installPath").and_then(|v| v.as_str()) else {
+                    result.incomplete = true;
                     continue;
                 };
                 // WSL 写入的是 Linux 绝对路径，检查目录前先映射到对应发行版。
@@ -1858,19 +1883,19 @@ impl SkillService {
             // 其他安装独有的技能仍参与扫描。这里不推断 Claude 在具体项目中的加载优先级。
             candidates.sort_unstable();
             candidates.dedup();
-            roots.extend(
+            result.roots.extend(
                 candidates
                     .into_iter()
                     .map(|(_, path)| (plugin_id.clone(), path)),
             );
         }
-        roots
+        result
     }
 
     /// 扫描未管理的 Skills
     ///
     /// 扫描各应用目录，找出未被 CC Switch 管理的 Skills
-    pub fn scan_unmanaged(db: &Arc<Database>) -> Result<Vec<UnmanagedSkill>> {
+    pub fn scan_unmanaged(db: &Arc<Database>) -> Result<UnmanagedSkillScan> {
         let wsl_root = wsl_root_for_app(PluginApp::Claude);
         Self::scan_unmanaged_with_claude_wsl_root(db, wsl_root.as_deref())
     }
@@ -1878,7 +1903,7 @@ impl SkillService {
     fn scan_unmanaged_with_claude_wsl_root(
         db: &Arc<Database>,
         claude_wsl_root: Option<&Path>,
-    ) -> Result<Vec<UnmanagedSkill>> {
+    ) -> Result<UnmanagedSkillScan> {
         let _state_guard = skill_state_read_guard();
         let managed_skills = db.get_all_installed_skills()?;
         let managed_dirs: HashSet<String> = managed_skills
@@ -1942,7 +1967,8 @@ impl SkillService {
         // 以 `plugin@marketplace` + 插件内相对路径作键，两个插件各自提供的同名
         // skill 是不同的技能（Claude 插件组件各有命名空间），不能按末级目录名合并。
         // 同理也不按 SSOT 目录名判定"已托管"——那是另一套命名空间。
-        for (plugin_id, root) in Self::claude_plugin_skill_roots(claude_wsl_root) {
+        let plugins = Self::claude_plugin_skill_roots(claude_wsl_root);
+        for (plugin_id, root) in plugins.roots {
             for skill_dir in Self::claude_plugin_skill_dirs(&root) {
                 let Some(dir_name) = skill_dir
                     .file_name()
@@ -1972,7 +1998,10 @@ impl SkillService {
             }
         }
 
-        Ok(unmanaged.into_values().collect())
+        Ok(UnmanagedSkillScan {
+            skills: unmanaged.into_values().collect(),
+            plugin_scan_incomplete: plugins.incomplete,
+        })
     }
 
     /// 从应用目录导入 Skills

@@ -17,6 +17,7 @@ import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const m = vi.hoisted(() => ({
   unmanaged: [] as UnmanagedSkill[],
+  pluginScanIncomplete: false,
   discoverableMounted: vi.fn(),
   reposMounted: vi.fn(),
   scanUnmanaged: vi.fn(),
@@ -90,7 +91,7 @@ vi.mock("@/hooks/useSkills", () => ({
   }),
   useUninstallSkill: () => ({ mutateAsync: m.uninstall, isPending: false }),
   useScanUnmanagedSkills: () => ({
-    data: m.unmanaged,
+    data: { skills: m.unmanaged, pluginScanIncomplete: m.pluginScanIncomplete },
     refetch: m.scanUnmanaged,
   }),
   useImportSkillsFromApps: () => ({
@@ -217,7 +218,13 @@ describe("UnifiedSkillsPanel", () => {
     m.checking = false;
     m.visibleApps = ["claude", "codex", "pi"];
     m.unmanaged = [SHARED_SKILL];
-    m.scanUnmanaged.mockReset().mockResolvedValue({ data: [SHARED_SKILL] });
+    m.pluginScanIncomplete = false;
+    m.scanUnmanaged.mockReset().mockImplementation(async () => ({
+      data: {
+        skills: m.unmanaged,
+        pluginScanIncomplete: m.pluginScanIncomplete,
+      },
+    }));
     m.toggle.mockReset().mockResolvedValue(true);
     m.bulkToggle
       .mockReset()
@@ -1177,7 +1184,6 @@ describe("UnifiedSkillsPanel", () => {
     it("opens the import dialog with importable Skills only", async () => {
       m.installed = [makeSkill()];
       m.unmanaged = [SHARED_SKILL, ...PLUGIN_SKILLS];
-      m.scanUnmanaged.mockResolvedValue({ data: m.unmanaged });
       renderPanel();
 
       await userEvent.click(
@@ -1208,7 +1214,6 @@ describe("UnifiedSkillsPanel", () => {
       // 只装了插件、没有任何托管 skill 的机器：页面走空状态，只读段仍要出现
       m.installed = [];
       m.unmanaged = PLUGIN_SKILLS;
-      m.scanUnmanaged.mockResolvedValue({ data: PLUGIN_SKILLS });
       renderPanel();
 
       expect(screen.getByText("skillsPage.emptyTitle")).toBeInTheDocument();
@@ -1245,7 +1250,7 @@ describe("UnifiedSkillsPanel", () => {
         m.scanUnmanaged.mockResolvedValue({
           isError: true,
           error: new Error("Scan unavailable"),
-          data,
+          data: { skills: data, pluginScanIncomplete: false },
         });
         renderPanel();
         await userEvent.click(
@@ -1269,10 +1274,64 @@ describe("UnifiedSkillsPanel", () => {
       },
     );
 
+    it.each([[], PLUGIN_SKILLS].map((skills) => ({ skills })))(
+      "warns on an incomplete plugin scan with $skills.length known skills",
+      async ({ skills }) => {
+        m.installed = [];
+        m.unmanaged = skills;
+        m.pluginScanIncomplete = true;
+        renderPanel();
+        expect(
+          screen.getByText("skillsPage.pluginSkills.scanIncomplete"),
+        ).toBeInTheDocument();
+        if (skills.length)
+          expect(screen.getByTestId("claude-plugin-skills")).toHaveTextContent(
+            skills[0].name,
+          );
+        await userEvent.click(
+          screen.getByRole("button", { name: "skillsPage.addMenu.import" }),
+        );
+        await waitFor(() =>
+          expect(m.toastWarning).toHaveBeenCalledWith(
+            "skillsPage.pluginSkills.scanIncomplete",
+            expect.anything(),
+          ),
+        );
+        expect(m.toastSuccess).not.toHaveBeenCalled();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      },
+    );
+
+    it("still imports ordinary skills when the plugin list is incomplete", async () => {
+      m.installed = [makeSkill()];
+      m.unmanaged = [SHARED_SKILL, ...PLUGIN_SKILLS];
+      m.pluginScanIncomplete = true;
+      renderPanel();
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: "skillsPage.banner.reviewImport",
+        }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Shared Skill")).toBeInTheDocument();
+      expect(
+        within(dialog).queryByText(PLUGIN_SKILLS[0].name),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        within(dialog).getByRole("button", {
+          name: "skillsPage.import.submit",
+        }),
+      );
+      await waitFor(() =>
+        expect(m.importSkills).toHaveBeenCalledWith([
+          expect.objectContaining({ directory: "shared-skill" }),
+        ]),
+      );
+    });
+
     it("keeps the original message when the scan finds nothing at all", async () => {
       m.installed = [];
       m.unmanaged = [];
-      m.scanUnmanaged.mockResolvedValue({ data: [] });
       renderPanel();
 
       expect(
@@ -1329,7 +1388,6 @@ describe("UnifiedSkillsPanel", () => {
       try {
         m.installed = [];
         m.unmanaged = PLUGIN_SKILLS;
-        m.scanUnmanaged.mockResolvedValue({ data: PLUGIN_SKILLS });
         renderPanel();
         await screen.findByTestId("claude-plugin-skills");
         await userEvent.click(

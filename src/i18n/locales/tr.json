@@ -5226,6 +5226,7 @@
       "lead": "Bu beceriler Claude Code eklenti sistemiyle yüklenir ve Claude Code tarafından yönetilir. CC Switch bunları yalnızca listeler.",
       "helpTitle": "Bunlar neden içe aktarılamaz",
       "help": "Bir kopya Claude Code’da iki kez yüklenir ve eklenti güncellendiğinde eskir. Bunları Claude Code’da /plugin ile yönetin.",
+      "scanIncomplete": "Claude Code eklenti listesi tam olarak okunamadı. Bazı eklenti becerileri görünmeyebilir. installed_plugins.json dosyasını kontrol edip tekrar deneyin.",
       "noImportable": "İçe aktarılacak beceri bulunamadı. Claude Code eklentilerinden gelen beceriler ({{count}}) Claude Code tarafından yönetilir."
     },
     "import": {

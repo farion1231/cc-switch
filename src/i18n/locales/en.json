@@ -5313,6 +5313,7 @@
       "lead": "These skills are installed through Claude Code's plugin system and managed by Claude Code. CC Switch only lists them.",
       "helpTitle": "Why these can't be imported",
       "help": "A copy here would load twice in Claude Code. Use /plugin in Claude Code to enable or remove them.",
+      "scanIncomplete": "Couldn’t read the full Claude Code plugin list. Some plugin skills may be missing. Check installed_plugins.json and try again.",
       "noImportable": "No skills to import found. Skills from Claude Code plugins ({{count}}) are managed by Claude Code."
     },
     "import": {

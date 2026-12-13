@@ -7,6 +7,7 @@ import type { UnmanagedSkill } from "@/lib/api/skills";
 interface ClaudePluginSkillsSectionProps {
   /** 扫描结果里 `readOnly` 的条目：由 Claude Code 插件提供 */
   skills: UnmanagedSkill[];
+  incomplete?: boolean;
 }
 
 /**
@@ -19,6 +20,7 @@ interface ClaudePluginSkillsSectionProps {
  */
 export function ClaudePluginSkillsSection({
   skills,
+  incomplete,
 }: ClaudePluginSkillsSectionProps) {
   const { t } = useTranslation();
 
@@ -38,7 +40,14 @@ export function ClaudePluginSkillsSection({
       }));
   }, [skills]);
 
-  if (skills.length === 0) return null;
+  const warning = incomplete && (
+    <p role="status" className="m-0 text-caption text-warning-text">
+      {t("skillsPage.pluginSkills.scanIncomplete")}
+    </p>
+  );
+  if (skills.length === 0) {
+    return warning ? <div className="mt-4 shrink-0">{warning}</div> : null;
+  }
 
   return (
     <section
@@ -58,9 +67,11 @@ export function ClaudePluginSkillsSection({
           {t("skillsPage.pluginSkills.help")}
         </HelpTip>
       </div>
-      <p className="m-0 text-caption text-fg-2">
-        {t("skillsPage.pluginSkills.lead")}
-      </p>
+      {warning || (
+        <p className="m-0 text-caption text-fg-2">
+          {t("skillsPage.pluginSkills.lead")}
+        </p>
+      )}
       <ul className="m-0 flex min-h-0 max-h-[240px] list-none flex-col overflow-y-auto rounded-panel border border-border bg-surface p-0">
         {groups.map((group, index) => (
           <li

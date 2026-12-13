@@ -5,12 +5,13 @@
 //! - SSOT 存储在 ~/.cc-switch/skills/
 
 use super::run_db_task;
-use crate::app_config::{AppType, InstalledSkill, UnmanagedSkill};
+use crate::app_config::{AppType, InstalledSkill};
 use crate::error::AppError;
 use crate::services::skill::{
     DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillAppSyncOutcome,
     SkillBackupEntry, SkillDiscoveryResult, SkillRepo, SkillService, SkillStorageLocation,
-    SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult, ZipInstallResult,
+    SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult, UnmanagedSkillScan,
+    ZipInstallResult,
 };
 use crate::services::skill_repo_tokens::RepoTokenList;
 use crate::store::AppState;
@@ -130,7 +131,7 @@ pub async fn toggle_skill_app(
 #[tauri::command]
 pub async fn scan_unmanaged_skills(
     app_state: State<'_, AppState>,
-) -> Result<Vec<UnmanagedSkill>, String> {
+) -> Result<UnmanagedSkillScan, String> {
     run_db_task(&app_state, |state| {
         SkillService::scan_unmanaged(&state.db).map_err(|e| e.to_string())
     })

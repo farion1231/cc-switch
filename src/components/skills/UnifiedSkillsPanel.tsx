@@ -234,8 +234,10 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const uninstallMutation = useUninstallSkill();
   const restoreBackupMutation = useRestoreSkillBackup();
   // 进入页面时静默扫描一次「本机已有但未管理」的 Skill
-  const { data: unmanagedSkills, refetch: scanUnmanaged } =
-    useScanUnmanagedSkills({ enabled: true });
+  const { data: scan, refetch: scanUnmanaged } = useScanUnmanagedSkills({
+    enabled: true,
+  });
+  const unmanagedSkills = scan?.skills;
   // 插件提供的 skill（readOnly）由 Claude Code 自行加载，CC Switch 只展示不管理：
   // 不能算进「未管理 / 可导入」的数量，也不能进导入对话框，单独在只读段里列出
   const importableSkills = useMemo(
@@ -734,10 +736,16 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     try {
       const result = await scanUnmanaged();
       // refetch 失败时仍可能带着上次的 data，不能用它打开导入框或报告成功。
-      if (result.isError) throw result.error;
-      if (!result.data?.some((skill) => !skill.readOnly)) {
+      if (result.isError || !result.data) throw result.error;
+      if (!result.data.skills.some((skill) => !skill.readOnly)) {
+        if (result.data.pluginScanIncomplete) {
+          toast.warning(t("skillsPage.pluginSkills.scanIncomplete"), {
+            closeButton: true,
+          });
+          return;
+        }
         // 只扫到插件 skill 时不能说「都已由 CC Switch 管理」：它们归 Claude Code 管
-        const nPlugin = result.data?.length ?? 0;
+        const nPlugin = result.data.skills.length;
         toast.success(
           nPlugin > 0
             ? t("skillsPage.pluginSkills.noImportable", { count: nPlugin })
@@ -1770,7 +1778,12 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
             )}
           >
             {renderInstalledBody()}
-            {loadOk && <ClaudePluginSkillsSection skills={pluginSkills} />}
+            {loadOk && (
+              <ClaudePluginSkillsSection
+                skills={pluginSkills}
+                incomplete={scan?.pluginScanIncomplete}
+              />
+            )}
           </div>
         </div>
       </div>

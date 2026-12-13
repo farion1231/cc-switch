@@ -1613,11 +1613,76 @@ fn write_plugin_manifest(root: &Path, skills: serde_json::Value) {
 fn scanned_skill_names(db: &Arc<Database>) -> Vec<String> {
     let mut names: Vec<String> = SkillService::scan_unmanaged(db)
         .expect("scan")
+        .skills
         .into_iter()
         .map(|s| s.name)
         .collect();
     names.sort();
     names
+}
+
+#[test]
+#[serial_test::serial]
+fn plugin_scan_distinguishes_missing_broken_and_repaired_install_records() {
+    let temp = tempdir().unwrap();
+    let _home = TestHomeGuard::set(temp.path());
+    let db = Arc::new(Database::memory().unwrap());
+    let file = temp.path().join(".claude/plugins/installed_plugins.json");
+    let scan = || SkillService::scan_unmanaged(&db).unwrap();
+
+    assert!(!scan().plugin_scan_incomplete);
+    write_installed_plugins(temp.path(), &[]);
+    assert!(!scan().plugin_scan_incomplete);
+
+    fs::write(&file, r#"{"plugins":{"#).unwrap();
+    let broken = scan();
+    assert!(broken.skills.is_empty());
+    assert!(serde_json::to_value(broken).unwrap()["pluginScanIncomplete"] == true);
+
+    write_skill(&temp.path().join(".claude/skills/local"), "local");
+    for invalid in [r#"{"plugins":[]}"#, "{}", "not json"] {
+        fs::write(&file, invalid).unwrap();
+        let partial = scan();
+        assert!(partial.plugin_scan_incomplete);
+        assert_eq!(partial.skills.len(), 1);
+        assert!(!partial.skills[0].read_only);
+    }
+    let root = temp.path().join("demo");
+    write_skill(&root, "demo");
+    write_installed_plugins(temp.path(), &[("demo@m", &root)]);
+    let repaired = scan();
+    assert!(!repaired.plugin_scan_incomplete);
+    assert_eq!(repaired.skills.len(), 2);
+}
+
+#[test]
+#[serial_test::serial]
+fn malformed_plugin_records_do_not_hide_valid_installs() {
+    let temp = tempdir().unwrap();
+    let _home = TestHomeGuard::set(temp.path());
+    let db = Arc::new(Database::memory().unwrap());
+    let file = temp.path().join(".claude/plugins/installed_plugins.json");
+    fs::create_dir_all(&file).unwrap();
+    assert!(
+        SkillService::scan_unmanaged(&db)
+            .unwrap()
+            .plugin_scan_incomplete
+    );
+    fs::remove_dir(&file).unwrap();
+    let root = temp.path().join("demo");
+    write_skill(&root, "demo");
+    fs::write(
+        &file,
+        serde_json::json!({"plugins":{
+            "bad@m": null, "demo@m":[{}, {"installPath":root}]
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let scan = SkillService::scan_unmanaged(&db).unwrap();
+    assert!(scan.plugin_scan_incomplete);
+    assert_eq!(scan.skills.len(), 1);
+    assert!(scan.skills[0].read_only);
 }
 
 #[test]
@@ -1651,7 +1716,7 @@ fn scan_unmanaged_reports_installed_plugin_skills_and_skips_the_marketplace_cata
     write_installed_plugins(temp.path(), &[("demo-skills@official", &install)]);
 
     let db = Arc::new(Database::memory().expect("memory db"));
-    let found = SkillService::scan_unmanaged(&db).expect("scan");
+    let found = SkillService::scan_unmanaged(&db).expect("scan").skills;
 
     assert_eq!(
         found.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
@@ -1682,7 +1747,8 @@ fn scan_unmanaged_resolves_claude_plugin_install_path_under_wsl_root() {
 
     let db = Arc::new(Database::memory().expect("memory db"));
     let found = SkillService::scan_unmanaged_with_claude_wsl_root(&db, Some(distro.path()))
-        .expect("scan WSL skills");
+        .expect("scan WSL skills")
+        .skills;
 
     assert_eq!(found.len(), 1);
     let skill = &found[0];
@@ -1720,7 +1786,7 @@ fn root_plugin_skill_is_read_only_but_an_independent_skill_is_importable() {
     .unwrap();
 
     let db = Arc::new(Database::memory().unwrap());
-    let found = SkillService::scan_unmanaged(&db).unwrap();
+    let found = SkillService::scan_unmanaged(&db).unwrap().skills;
     assert_eq!(found.len(), 2);
     let plugin = found.iter().find(|s| s.read_only).unwrap();
     assert_eq!(plugin.plugin_id.as_deref(), Some("demo@m"));
@@ -1740,7 +1806,7 @@ fn root_plugin_skill_is_read_only_but_an_independent_skill_is_importable() {
     let imported = SkillService::import_from_apps(&db, selections).unwrap();
     assert_eq!(imported.len(), 1);
     assert_eq!(imported[0].directory, "note");
-    let after = SkillService::scan_unmanaged(&db).unwrap();
+    let after = SkillService::scan_unmanaged(&db).unwrap().skills;
     assert_eq!(after.len(), 1);
     assert!(after[0].read_only);
     assert_eq!(Path::new(&after[0].path), root);
@@ -1918,7 +1984,7 @@ fn import_from_apps_never_copies_a_plugin_skill() {
     write_installed_plugins(temp.path(), &[("demo@m", &install)]);
 
     let db = Arc::new(Database::memory().expect("memory db"));
-    let scanned = SkillService::scan_unmanaged(&db).expect("scan");
+    let scanned = SkillService::scan_unmanaged(&db).expect("scan").skills;
     assert_eq!(scanned.len(), 1);
     assert!(scanned[0].read_only);
     let key = scanned[0].directory.clone();

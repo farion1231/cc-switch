@@ -619,9 +619,10 @@ describe("PluginsPage", () => {
         defaultOptions: { queries: { retry: false } },
       });
       const scanKey = ["skills", "unmanaged"];
-      client.setQueryData(scanKey, [
-        { pluginId: "frontend-design@official", readOnly: true },
-      ]);
+      client.setQueryData(scanKey, {
+        skills: [{ pluginId: "frontend-design@official", readOnly: true }],
+        pluginScanIncomplete: false,
+      });
       renderPage({ apps: [app] }, client);
       await screen.findByText("frontend-design");
       await userEvent.click(

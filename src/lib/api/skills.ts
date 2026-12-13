@@ -96,6 +96,11 @@ export interface DiscoverableSkill {
   repoBranch: string;
 }
 
+export interface UnmanagedSkillScan {
+  skills: UnmanagedSkill[];
+  pluginScanIncomplete: boolean;
+}
+
 /** 未管理的 Skill（用于导入） */
 export interface UnmanagedSkill {
   directory: string;
@@ -258,7 +263,7 @@ export const skillsApi = {
   },
 
   /** 扫描未管理的 Skills */
-  async scanUnmanaged(): Promise<UnmanagedSkill[]> {
+  async scanUnmanaged(): Promise<UnmanagedSkillScan> {
     return await invoke("scan_unmanaged_skills");
   },
 
