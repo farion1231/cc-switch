@@ -25,9 +25,10 @@ use crate::codex_config::{
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
     codex_disables_web_search, codex_live_auth_is_managed_chatgpt_login,
-    codex_managed_oauth_marker_bytes, codex_uses_remote_model_catalog, extract_codex_auth_api_key,
-    get_codex_auth_path, get_codex_config_path, get_codex_managed_oauth_live_auth_marker_path,
-    get_codex_model_catalog_path, plan_codex_model_catalog, CodexAuthStoreMode,
+    codex_managed_oauth_marker_bytes, codex_model_catalog_from_settings,
+    extract_codex_auth_api_key, get_codex_auth_path, get_codex_config_path,
+    get_codex_managed_oauth_live_auth_marker_path, get_codex_model_catalog_path,
+    plan_codex_model_catalog, CodexAuthStoreMode,
 };
 use crate::config::sorted_json_bytes;
 use crate::database::Database;
@@ -398,10 +399,6 @@ fn auth_target<'a>(goal: &'a AuthGoal, op_name: &str) -> AuthTarget<'a> {
         AuthGoal::ThirdParty => AuthTarget::ThirdParty {
             preserve: preserve_login(op_name),
         },
-        AuthGoal::ThirdPartyApiKey(key) => AuthTarget::ThirdPartyApiKey {
-            api_key: key,
-            preserve: preserve_login(op_name),
-        },
         AuthGoal::KeepNative => AuthTarget::ProxyThirdParty {
             restore_last: op_name == op::ENTER || op_name == op::ATTACH,
         },
@@ -563,8 +560,6 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
 #[derive(Debug, Clone)]
 enum AuthGoal {
     ThirdParty,
-    /// 第三方 + 远程模型目录：live 写 `auth_mode: apikey` 的 `auth.json`（合并盘上字段）。
-    ThirdPartyApiKey(String),
     /// 代理的第三方路由，或者没有直连供应商：不动原生登录，只清托管账号的登录。
     KeepNative,
     Official(Value),
@@ -642,10 +637,6 @@ pub(crate) fn plan(
             let auth = match &managed_login {
                 Some(login) => AuthGoal::Managed(login.clone()),
                 None if official => AuthGoal::Official(row_auth(provider)),
-                None if codex_uses_remote_model_catalog(&provider.settings_config) => {
-                    extract_codex_auth_api_key(&row_auth(provider))
-                        .map_or(AuthGoal::ThirdParty, AuthGoal::ThirdPartyApiKey)
-                }
                 None => AuthGoal::ThirdParty,
             };
             match &projection.route {
@@ -758,14 +749,6 @@ pub(crate) fn plan(
                         }
                     }
                 }
-                if codex_uses_remote_model_catalog(&route.settings_config) {
-                    if let Ok(catalog_url) =
-                        crate::codex_config::codex_remote_model_catalog_url_for_base(base_url)
-                    {
-                        proxy_table.insert("model_catalog_url", toml_edit::value(catalog_url));
-                    }
-                    proxy_table.remove("model_catalog_json");
-                }
                 (
                     RouteWrite::Custom(proxy_table),
                     // 暂停使用官方登录时不按盘上的登录补 `requires_openai_auth`，恒为 false。
@@ -813,12 +796,15 @@ pub(crate) fn plan(
             Some(catalog)
         }
         (None, Some(provider), Some(projection)) => {
-            plan_codex_model_catalog(
-                &provider.settings_config,
-                &projection.catalog_input_text(),
-                crate::proxy::providers::resolve_codex_catalog_tool_profile(provider),
-            )?
-            .catalog
+            let settings = &provider.settings_config;
+            let config = projection.catalog_input_text();
+            let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
+            match target {
+                Target::Proxy { .. } => {
+                    codex_model_catalog_from_settings(settings, &config, profile)?
+                }
+                Target::Direct(_) => plan_codex_model_catalog(settings, &config, profile)?.catalog,
+            }
         }
         _ => None,
     };
@@ -1374,10 +1360,7 @@ pub(crate) fn run_with_edits(
         CodexAuthStoreMode::File => auth_plan.login_on_disk,
         CodexAuthStoreMode::Ephemeral => false,
         CodexAuthStoreMode::Keyring | CodexAuthStoreMode::Auto | CodexAuthStoreMode::Unknown => {
-            !matches!(
-                planned.auth,
-                AuthGoal::ThirdParty | AuthGoal::ThirdPartyApiKey(_)
-            ) || preserve
+            !matches!(planned.auth, AuthGoal::ThirdParty) || preserve
         }
     };
     let mut config = planned.config;
@@ -1504,8 +1487,59 @@ pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppErr
 
 #[cfg(test)]
 mod tests {
-    use super::{is_proxy_base_url, official_subagent_choices, stack_subagent_nested, Provider};
+    use super::{
+        is_proxy_base_url, official_subagent_choices, plan, stack_subagent_nested, Database, Owner,
+        Prepared, Provider, Target, ROUTE_ID,
+    };
+    use crate::live::project::codex::CATALOG_FILENAME;
     use serde_json::json;
+    use std::path::Path;
+    use toml_edit::DocumentMut;
+
+    #[test]
+    fn proxy_generates_a_local_catalog_with_remote_catalog_enabled() {
+        let provider = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "sk-relay" },
+                "config": concat!(
+                    "model_provider = 'relay'\nmodel = 'relay-model'\n",
+                    "[model_providers.relay]\nbase_url = 'https://relay.example/v1'\n",
+                ),
+                "modelCatalog": {
+                    "useRemoteCatalogUrl": true,
+                    "models": [{ "model": "relay-model" }],
+                },
+            }),
+            None,
+        );
+        let planned = plan(
+            &Database::memory().unwrap(),
+            &Owner::None,
+            &Target::Proxy {
+                route: &provider,
+                base_url: "http://127.0.0.1:15721/v1",
+                stack: &[],
+            },
+            &Prepared::default(),
+        )
+        .unwrap();
+
+        let catalog: serde_json::Value =
+            serde_json::from_slice(planned.catalog.as_deref().unwrap()).unwrap();
+        assert_eq!(catalog["models"][0]["slug"], "relay-model");
+
+        let mut doc = DocumentMut::new();
+        planned
+            .config()
+            .apply_to(Path::new("config.toml"), &mut doc)
+            .unwrap();
+        assert!(doc["model_providers"][ROUTE_ID]
+            .get("model_catalog_url")
+            .is_none());
+        assert_eq!(doc["model_catalog_json"].as_str(), Some(CATALOG_FILENAME));
+    }
 
     #[test]
     fn official_subagent_choices_only_offer_published_usable_native_models() {

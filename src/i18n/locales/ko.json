@@ -2415,7 +2415,7 @@
     "addCatalogModel": "수동으로 추가",
     "modelListTitle": "모델 목록",
     "useRemoteCatalogUrlLabel": "업스트림 주소에서 모델 목록 가져오기",
-    "useRemoteCatalogUrlHint": "켜면 model_catalog_url과 experimental_bearer_token을 기록하고 auth.json(apikey)을 동기화합니다. 로컬 cc-switch-model-catalog.json은 생성하지 않습니다. 변경 후 Codex를 다시 시작하세요.",
+    "useRemoteCatalogUrlHint": "켜면 model_catalog_url과 experimental_bearer_token을 기록합니다. 로컬 cc-switch-model-catalog.json은 생성하지 않습니다. 변경 후 Codex를 다시 시작하세요.",
     "remoteCatalogChecking": "업스트림이 Codex 모델 목록을 지원하는지 확인하는 중…",
     "remoteCatalogUnsupported": "이 업스트림은 Codex 모델 목록을 지원하지 않습니다(응답이 Codex 모델 카탈로그가 아님). 켤 수 없습니다.",
     "remoteCatalogAuthFailed": "API 키가 유효하지 않거나 권한이 없어 지원 여부를 확인할 수 없습니다.",

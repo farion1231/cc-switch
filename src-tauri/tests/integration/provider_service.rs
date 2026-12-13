@@ -706,7 +706,7 @@ requires_openai_auth = true
 }
 
 #[test]
-fn provider_service_switch_codex_remote_catalog_writes_url_auth_and_skips_json_catalog() {
+fn provider_service_switch_codex_remote_catalog_writes_url_and_skips_auth_and_json_catalog() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
     let _home = ensure_test_home();
@@ -747,18 +747,8 @@ requires_openai_auth = false
         .expect("switch to third-party with remote catalog should succeed");
 
     assert!(
-        cc_switch_lib::get_codex_auth_path().exists(),
-        "remote catalog mode must write auth.json"
-    );
-    let auth_value: serde_json::Value =
-        read_json_file(&cc_switch_lib::get_codex_auth_path()).expect("read auth.json");
-    assert_eq!(
-        auth_value.get("auth_mode").and_then(|v| v.as_str()),
-        Some("apikey")
-    );
-    assert_eq!(
-        auth_value.get("OPENAI_API_KEY").and_then(|v| v.as_str()),
-        Some("third-party-key")
+        !cc_switch_lib::get_codex_auth_path().exists(),
+        "remote catalog mode must not write the third-party key into auth.json"
     );
 
     let live_config =

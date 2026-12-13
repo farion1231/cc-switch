@@ -2024,14 +2024,6 @@ function ProviderFormFull({
         const authJson = shouldStripCodexOfficialAuth
           ? {}
           : JSON.parse(codexAuth);
-        if (
-          category !== "official" &&
-          codexUseRemoteCatalogUrl &&
-          codexApiKey.trim()
-        ) {
-          authJson.auth_mode = "apikey";
-          authJson.OPENAI_API_KEY = codexApiKey.trim();
-        }
         const codexConfigForSave = codexConfig ?? "";
         let normalizedCodexConfig =
           category !== "official" && codexConfigForSave.trim()
@@ -2043,7 +2035,7 @@ function ProviderFormFull({
         //（Chat 生成兼容路由、原生 Responses 生成 model-catalogs.json），
         // 留空归一化为 [] 即不写。后端只看 modelCatalog.models 是否非空。
         const normalizedCatalogModels =
-          category !== "official" && !useRemoteCatalog
+          category !== "official"
             ? normalizeCodexCatalogModelsForSave(codexCatalogModels)
             : [];
         // The default-model field writes the top-level `model` into the TOML
@@ -2051,6 +2043,7 @@ function ProviderFormFull({
         // first catalog row so "fill mapping only" keeps its old behavior.
         // Stack 布局的 ★ 也是当场写 `model`，这里一样只补空的。
         if (
+          !useRemoteCatalog &&
           normalizedCatalogModels.length > 0 &&
           !extractCodexModelName(normalizedCodexConfig)
         ) {
@@ -2071,9 +2064,7 @@ function ProviderFormFull({
             useRemoteCatalogUrl?: boolean;
           };
         };
-        if (useRemoteCatalog) {
-          configObj.modelCatalog = { useRemoteCatalogUrl: true };
-        } else if (normalizedCatalogModels.length > 0) {
+        if (normalizedCatalogModels.length > 0) {
           configObj.modelCatalog = { models: normalizedCatalogModels };
           // 自动审批模型只能是列表里的（列表里删掉了就不再存，后端也只认列表里的）
           const autoReviewModel = codexAutoReviewModel.trim();
@@ -2085,6 +2076,18 @@ function ProviderFormFull({
           ) {
             configObj.modelCatalog.autoReviewModel = autoReviewModel;
           }
+        }
+        if (useRemoteCatalog) {
+          const savedCatalog = initialData?.settingsConfig?.modelCatalog;
+          const { models, autoReviewModel, ...savedCatalogFields } =
+            savedCatalog && typeof savedCatalog === "object"
+              ? (savedCatalog as NonNullable<typeof configObj.modelCatalog>)
+              : {};
+          configObj.modelCatalog = {
+            ...savedCatalogFields,
+            ...configObj.modelCatalog,
+            useRemoteCatalogUrl: true,
+          };
         }
         settingsConfig = JSON.stringify(configObj);
       } catch (err) {

@@ -580,31 +580,51 @@ export function CodexFormFields({
     !isXaiOauthPreset &&
     firstRowIsDefault &&
     Boolean(onUseRemoteCatalogUrlChange);
-  const [remoteCatalogProbe, setRemoteCatalogProbe] = useState<
-    CodexRemoteCatalogProbe | "checking" | "idle"
-  >("idle");
+  const probeInputs = useMemo(
+    () => ({ baseUrl: codexBaseUrl.trim(), apiKey: codexApiKey.trim() }),
+    [codexBaseUrl, codexApiKey],
+  );
+  const [openingProbeInputs] = useState(() =>
+    probeRemoteCatalog ? probeInputs : undefined,
+  );
+  const [probeStatus, setProbeStatus] = useState<{
+    inputs: typeof probeInputs;
+    result: CodexRemoteCatalogProbe | "checking";
+  }>();
+  const activeProbe = useRef<symbol | null>(null);
+  const runRemoteCatalogProbe = useCallback(
+    async (inputs: typeof probeInputs, onAllowed?: () => void) => {
+      const probe = Symbol();
+      activeProbe.current = probe;
+      setProbeStatus({ inputs, result: "checking" });
+      const result = await probeCodexRemoteModelCatalog(
+        inputs.baseUrl,
+        inputs.apiKey,
+      ).catch(() => "unreachable" as const);
+      if (activeProbe.current !== probe) return;
+      setProbeStatus({ inputs, result });
+      if (result === "supported" || result === "unreachable") onAllowed?.();
+    },
+    [],
+  );
   useEffect(() => {
-    const baseUrl = codexBaseUrl.trim();
-    const apiKey = codexApiKey.trim();
-    if (!probeRemoteCatalog || !baseUrl || !apiKey) {
-      setRemoteCatalogProbe("idle");
-      return;
-    }
-    let cancelled = false;
-    setRemoteCatalogProbe("checking");
-    probeCodexRemoteModelCatalog(baseUrl, apiKey)
-      .then((result) => {
-        if (!cancelled) setRemoteCatalogProbe(result);
-      })
-      .catch((error) => {
-        console.warn("[ModelFetch] Codex catalog probe failed:", error);
-        if (!cancelled) setRemoteCatalogProbe("unreachable");
-      });
     return () => {
-      cancelled = true;
+      activeProbe.current = null;
     };
-  }, [probeRemoteCatalog, codexBaseUrl, codexApiKey]);
+  }, [probeInputs, probeRemoteCatalog]);
+  useEffect(() => {
+    if (!openingProbeInputs?.baseUrl || !openingProbeInputs.apiKey) return;
+    // The timer lets Strict Mode clean up its first mount before sending a request.
+    const timer = window.setTimeout(() => {
+      if (!activeProbe.current) void runRemoteCatalogProbe(openingProbeInputs);
+    });
+    return () => window.clearTimeout(timer);
+  }, [openingProbeInputs, runRemoteCatalogProbe]);
+  const remoteCatalogProbe =
+    probeStatus?.inputs === probeInputs ? probeStatus.result : "idle";
   const remoteCatalogBlocked =
+    !probeInputs.baseUrl ||
+    !probeInputs.apiKey ||
     remoteCatalogProbe === "checking" ||
     ((remoteCatalogProbe === "unsupported" ||
       remoteCatalogProbe === "authFailed") &&
@@ -2310,7 +2330,7 @@ export function CodexFormFields({
       {apiKeySection}
       {endpointSection}
 
-      {firstRowIsDefault && onUseRemoteCatalogUrlChange && (
+      {probeRemoteCatalog && (
         <div className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
           <div className="space-y-1 pr-2">
             <FormLabel>
@@ -2321,7 +2341,7 @@ export function CodexFormFields({
             <p className="text-xs leading-relaxed text-fg-2">
               {t("codexConfig.useRemoteCatalogUrlHint", {
                 defaultValue:
-                  "开启后写入 model_catalog_url 与 experimental_bearer_token，并同步 auth.json（apikey）；不再生成本地的 cc-switch-model-catalog.json。修改后需要重启 Codex。",
+                  "开启后写入 model_catalog_url 与 experimental_bearer_token，不再生成本地的 cc-switch-model-catalog.json。修改后需要重启 Codex。",
               })}
             </p>
             {remoteCatalogProbe !== "idle" &&
@@ -2338,7 +2358,15 @@ export function CodexFormFields({
           <Switch
             checked={useRemoteCatalogUrl}
             disabled={remoteCatalogBlocked}
-            onCheckedChange={onUseRemoteCatalogUrlChange}
+            onCheckedChange={(enabled) => {
+              if (!enabled) {
+                onUseRemoteCatalogUrlChange?.(false);
+                return;
+              }
+              void runRemoteCatalogProbe(probeInputs, () =>
+                onUseRemoteCatalogUrlChange?.(true),
+              );
+            }}
             aria-label={t("codexConfig.useRemoteCatalogUrlLabel", {
               defaultValue: "从上游地址拉取模型列表",
             })}
@@ -2348,7 +2376,7 @@ export function CodexFormFields({
 
       {/* 模型列表 —— 生成 Codex 的模型目录（model_catalog_json）：/model 菜单列哪些模型，
           各自的窗口和思考等级。留空不生成。第一行是默认模型，子代理也从这里选。 */}
-      {firstRowIsDefault && !useRemoteCatalogUrl && (
+      {firstRowIsDefault && !(probeRemoteCatalog && useRemoteCatalogUrl) && (
         <div className="space-y-3">
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-3">

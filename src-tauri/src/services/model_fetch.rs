@@ -430,7 +430,7 @@ fn ends_with_version_segment(url: &str) -> bool {
 
 /// Codex「从上游地址拉取模型列表」的探测结果。
 ///
-/// 打开表单时请求 `{base}/models?client_version=<本机 CLI 版本>`。
+/// 探测请求使用 `{base}/models?format=codex&client_version=<本机 CLI 版本>`。
 /// 只有 `models[]` 每条都带上游目录正文里的共有字段才算支持。
 /// Codex 本地补上的 `base_instructions` 等不要求。普通模型列表算不支持。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -446,6 +446,9 @@ fn classify_codex_remote_catalog_response(
     status: StatusCode,
     body: &str,
 ) -> CodexRemoteCatalogProbe {
+    if status.is_server_error() {
+        return CodexRemoteCatalogProbe::Unreachable;
+    }
     if status == StatusCode::UNAUTHORIZED
         || status == StatusCode::FORBIDDEN
         || body.contains("API_KEY_INVALID")
@@ -567,7 +570,13 @@ pub async fn probe_codex_remote_model_catalog(
         }
     };
     let status = response.status();
-    let body = response.text().await.unwrap_or_default();
+    let body = match response.text().await {
+        Ok(body) => body,
+        Err(error) => {
+            log::debug!("[ModelFetch] Codex catalog probe could not read response: {error}");
+            return CodexRemoteCatalogProbe::Unreachable;
+        }
+    };
     classify_codex_remote_catalog_response(status, &body)
 }
 
@@ -697,6 +706,10 @@ mod tests {
         assert_eq!(
             classify_codex_remote_catalog_response(StatusCode::NOT_FOUND, "missing"),
             CodexRemoteCatalogProbe::Unsupported
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::BAD_GATEWAY, "API_KEY_INVALID"),
+            CodexRemoteCatalogProbe::Unreachable
         );
         assert_eq!(
             classify_codex_remote_catalog_response(StatusCode::UNAUTHORIZED, "nope"),

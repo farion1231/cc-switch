@@ -2415,7 +2415,7 @@
     "addCatalogModel": "手动添加",
     "modelListTitle": "模型列表",
     "useRemoteCatalogUrlLabel": "从上游地址拉取模型列表",
-    "useRemoteCatalogUrlHint": "开启后写入 model_catalog_url 与 experimental_bearer_token，并同步 auth.json（apikey）；不再生成本地的 cc-switch-model-catalog.json。修改后需要重启 Codex。",
+    "useRemoteCatalogUrlHint": "开启后写入 model_catalog_url 与 experimental_bearer_token，不再生成本地的 cc-switch-model-catalog.json。修改后需要重启 Codex。",
     "remoteCatalogChecking": "正在确认上游是否支持 Codex 的模型列表…",
     "remoteCatalogUnsupported": "该上游不支持 Codex 的模型列表（返回的不是 Codex 模型目录），无法打开。",
     "remoteCatalogAuthFailed": "API Key 无效或无权限，暂时无法确认上游是否支持。",

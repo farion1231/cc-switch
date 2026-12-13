@@ -228,13 +228,7 @@ pub async fn probe_codex_remote_model_catalog(
 
 /// 本机 Codex CLI 的版本。探测请求的 `client_version` 用它，和 Codex 自己发的一致。
 async fn codex_probe_client_version() -> String {
-    use std::sync::OnceLock;
-
-    static CACHED: OnceLock<String> = OnceLock::new();
-    if let Some(version) = CACHED.get() {
-        return version.clone();
-    }
-    let resolved = tokio::task::spawn_blocking(|| {
+    tokio::task::spawn_blocking(|| {
         crate::commands::local_tool_version("codex").filter(|version| {
             crate::services::provider::codex_official_models::usable_version(version)
         })
@@ -244,8 +238,7 @@ async fn codex_probe_client_version() -> String {
     .flatten()
     .unwrap_or_else(|| {
         crate::proxy::providers::codex_oauth_auth::CODEX_OAUTH_CLIENT_VERSION.to_string()
-    });
-    CACHED.get_or_init(|| resolved).clone()
+    })
 }
 
 #[cfg(test)]

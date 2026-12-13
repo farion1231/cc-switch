@@ -4486,7 +4486,20 @@ fn remote_model_catalog_url_derives_from_base_url() {
     assert_eq!(
         codex_models_probe_url_for_base("https://api.relay.example/v1", "0.177.3")
             .expect("probe url"),
-        "https://api.relay.example/v1/models?client_version=0.177.3"
+        "https://api.relay.example/v1/models?format=codex&client_version=0.177.3"
+    );
+}
+
+#[test]
+fn remote_model_catalog_urls_preserve_base_query() {
+    let base = "https://api.relay.example/v1/?tenant=team%2Fone&region=us";
+    assert_eq!(
+        codex_remote_model_catalog_url_for_base(base).unwrap(),
+        "https://api.relay.example/v1/models?tenant=team%2Fone&region=us&format=codex"
+    );
+    assert_eq!(
+        codex_models_probe_url_for_base(base, "0.177.3").unwrap(),
+        "https://api.relay.example/v1/models?tenant=team%2Fone&region=us&format=codex&client_version=0.177.3"
     );
 }
 
@@ -4503,17 +4516,4 @@ fn remote_model_catalog_skips_json_catalog_plan() {
     )
     .expect("plan");
     assert!(plan.catalog.is_none());
-}
-
-#[test]
-fn merged_apikey_auth_updates_mode_and_key_only() {
-    let live = json!({
-        "auth_mode": "chatgpt",
-        "OPENAI_API_KEY": null,
-        "last_refresh": "2026-01-01T00:00:00Z"
-    });
-    let merged = codex_merged_apikey_auth(Some(&live), "sk-new");
-    assert_eq!(merged["auth_mode"], "apikey");
-    assert_eq!(merged["OPENAI_API_KEY"], "sk-new");
-    assert_eq!(merged["last_refresh"], "2026-01-01T00:00:00Z");
 }

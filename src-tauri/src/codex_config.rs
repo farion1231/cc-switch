@@ -2788,7 +2788,7 @@ fn codex_auto_virtual_spec() -> CodexCatalogModelSpec {
 /// User-configured model catalogue plus the top-level Copilot model. Auto is included only
 /// when explicitly present in the model catalogue or selected as the top-level model; the
 /// account-specific capability gate is applied by the form when it builds that catalogue.
-fn codex_model_catalog_from_settings(
+pub(crate) fn codex_model_catalog_from_settings(
     settings: &Value,
     config_text: &str,
     profile: CodexCatalogToolProfile,
@@ -3296,7 +3296,7 @@ pub(crate) fn codex_uses_remote_model_catalog(settings: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// `{base}/models`，保留 base 上原有的查询参数。
+/// `{base}/models?format=codex`，保留 base 上原有的查询参数。
 fn codex_models_list_url(base_url: &str) -> Result<url::Url, AppError> {
     let trimmed = base_url.trim();
     if trimmed.is_empty() {
@@ -3314,18 +3314,16 @@ fn codex_models_list_url(base_url: &str) -> Result<url::Url, AppError> {
         format!("{path}/models")
     };
     url.set_path(&models_path);
+    url.query_pairs_mut().append_pair("format", "codex");
     Ok(url)
 }
 
 /// 从供应商 `base_url` 推导 Codex 兼容的模型目录 URL（与 Deep Link / 上游示例一致）。
 pub(crate) fn codex_remote_model_catalog_url_for_base(base_url: &str) -> Result<String, AppError> {
-    let mut url = codex_models_list_url(base_url)?;
-    url.set_query(Some("format=codex"));
-    Ok(url.to_string())
+    Ok(codex_models_list_url(base_url)?.to_string())
 }
 
-/// 打开表单时探测的地址。Codex 拉 `{base}/models` 时会带上本机 CLI 的 `client_version`，
-/// 不写 `format=codex`。
+/// 探测目录时带上本机 CLI 的 `client_version`。
 pub(crate) fn codex_models_probe_url_for_base(
     base_url: &str,
     client_version: &str,
@@ -3334,17 +3332,6 @@ pub(crate) fn codex_models_probe_url_for_base(
     url.query_pairs_mut()
         .append_pair("client_version", client_version);
     Ok(url.to_string())
-}
-
-/// 写入 live `auth.json` 的 API Key 形态：显式 `auth_mode`，并与盘上已有字段合并。
-pub(crate) fn codex_merged_apikey_auth(live: Option<&Value>, api_key: &str) -> Value {
-    let mut map = live.and_then(Value::as_object).cloned().unwrap_or_default();
-    map.insert("auth_mode".to_string(), Value::String("apikey".to_string()));
-    map.insert(
-        "OPENAI_API_KEY".to_string(),
-        Value::String(api_key.to_string()),
-    );
-    Value::Object(map)
 }
 
 /// 在内存里算出模型目录，不写盘。`config_text` 是归一化后的配置（选路、路由表地址、

@@ -209,13 +209,55 @@ describe("Codex remote catalog support", () => {
       />,
     );
 
+    await waitFor(() =>
+      expect(probeCodexRemoteModelCatalog).toHaveBeenCalledTimes(1),
+    );
     await waitFor(() => expect(remoteCatalogSwitch()).toBeEnabled());
     fireEvent.click(remoteCatalogSwitch());
-    expect(onUseRemoteCatalogUrlChange).toHaveBeenCalledWith(true);
+    await waitFor(() =>
+      expect(onUseRemoteCatalogUrlChange).toHaveBeenCalledWith(true),
+    );
+    expect(probeCodexRemoteModelCatalog).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
-  it("does not probe Copilot or xAI accounts", () => {
+  it("uses edited credentials only after the user enables the switch", async () => {
+    const probe = vi.mocked(probeCodexRemoteModelCatalog);
+    probe.mockResolvedValueOnce("authFailed").mockResolvedValue("unreachable");
+    const props = {
+      ...makeProps("config"),
+      onUseRemoteCatalogUrlChange: vi.fn(),
+    };
+    const { rerender } = render(<Harness {...props} />);
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(remoteCatalogSwitch()).toBeDisabled());
+
+    rerender(<Harness {...props} codexApiKey=" " />);
+    expect(remoteCatalogSwitch()).toBeDisabled();
+    rerender(<Harness {...props} codexBaseUrl=" " />);
+    expect(remoteCatalogSwitch()).toBeDisabled();
+    rerender(
+      <Harness
+        {...props}
+        codexBaseUrl="https://other.example/v1"
+        codexApiKey="new-key"
+      />,
+    );
+    expect(remoteCatalogSwitch()).toBeEnabled();
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(remoteCatalogSwitch());
+    await waitFor(() =>
+      expect(props.onUseRemoteCatalogUrlChange).toHaveBeenCalledWith(true),
+    );
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenLastCalledWith(
+      "https://other.example/v1",
+      "new-key",
+    );
+  });
+
+  it("hides the switch and skips probing for Copilot and xAI accounts", () => {
     vi.mocked(probeCodexRemoteModelCatalog).mockResolvedValue("supported");
     const { rerender } = render(
       <Harness
@@ -223,9 +265,15 @@ describe("Codex remote catalog support", () => {
         onUseRemoteCatalogUrlChange={vi.fn()}
       />,
     );
+    expect(
+      screen.queryByRole("switch", { name: "从上游地址拉取模型列表" }),
+    ).not.toBeInTheDocument();
     rerender(
       <Harness {...makeProps("xai")} onUseRemoteCatalogUrlChange={vi.fn()} />,
     );
+    expect(
+      screen.queryByRole("switch", { name: "从上游地址拉取模型列表" }),
+    ).not.toBeInTheDocument();
     expect(probeCodexRemoteModelCatalog).not.toHaveBeenCalled();
   });
 });

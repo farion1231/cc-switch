@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_auth_has_login_material,
     codex_auth_has_openai_account_material, codex_live_auth_is_stale_third_party_residue,
-    codex_merged_apikey_auth, extract_codex_auth_api_key, extract_codex_auth_user_identity,
+    extract_codex_auth_api_key, extract_codex_auth_user_identity,
 };
 
 pub(crate) const STASH_FILENAME: &str = "codex-login-stash.json";
@@ -200,8 +200,6 @@ fn access_token_expired(auth: &Value, now: i64) -> bool {
 pub(crate) enum AuthTarget<'a> {
     /// 直连的第三方：保留登录开关关闭时删掉 `auth.json`。
     ThirdParty { preserve: bool },
-    /// 直连第三方且用远程模型目录：写 `auth_mode: apikey` 的 `auth.json`（合并盘上字段）。
-    ThirdPartyApiKey { api_key: &'a str, preserve: bool },
     /// 代理的第三方路由：不动用户的原生登录（请求凭据由代理注入）。`restore_last`：进入或
     /// 接上代理时 `auth.json` 里没有登录，就把最近暂存的那份还回去。Codex 桌面版续会话要
     /// ChatGPT 登录，旧版退出 CC Switch 时分离会把它暂存走，接上时又不还（#8431）。
@@ -277,16 +275,6 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
             }
             // 保留登录关闭时第三方路由旁边不留任何 auth.json（写 `{}` 不等于登出）。
             (managed || residue || (!preserve && input.live.is_some())).then_some(None)
-        }
-        AuthTarget::ThirdPartyApiKey { api_key, preserve } => {
-            if let Some(live) = native.filter(|_| !preserve) {
-                stash.put(live);
-            }
-            if managed {
-                Some(None)
-            } else {
-                Some(Some(codex_merged_apikey_auth(input.live, api_key)))
-            }
         }
         AuthTarget::ProxyThirdParty { restore_last } => {
             let restored = (restore_last && !managed && native.is_none())
