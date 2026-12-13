@@ -1,396 +1,199 @@
-//! Images use saved ChatGPT accounts, independently of the text route.
-mod browser;
-#[cfg(test)]
-mod tests;
-
+//! Pin each image request to one destination without changing the text route.
 use super::{
-    handler_context::RequestContext,
-    hyper_client::ProxyResponse,
-    providers::{codex_provider_uses_anthropic, CodexAdapter, ProviderAdapter},
+    providers::{
+        codex_provider_uses_anthropic, is_codex_official_provider, CodexAdapter, ProviderAdapter,
+    },
     server::ProxyState,
     ProxyError,
 };
-use crate::{
-    app_config::AppType, commands::CodexOAuthState, mode::stack::StackTarget, provider::Provider,
-};
-use axum::{
-    body::Body,
-    http::{Extensions, HeaderMap, Method, StatusCode},
-    response::Response,
-};
+use crate::{app_config::AppType, mode::stack::StackTarget, provider::Provider};
+use axum::http::{header, HeaderMap};
 use bytes::Bytes;
-use serde_json::{json, Value};
-use tauri::Manager;
+use serde_json::Value;
 
-fn api_eligible(provider: &Provider) -> bool {
-    !provider.uses_managed_account_auth()
-        && !super::providers::is_codex_official_provider(provider)
-        && !codex_provider_uses_anthropic(provider)
-        && CodexAdapter.extract_auth(provider).is_some()
+#[derive(Clone)]
+pub(super) struct Multipart(pub Bytes);
+
+pub(super) fn is_multipart(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case("multipart/form-data")
+        })
 }
 
-fn api_candidates(state: &ProxyState) -> Result<Vec<Provider>, ProxyError> {
-    let current = crate::mode::current::provider_in_use(&state.db, &AppType::Codex)
-        .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
-    let mut providers: Vec<_> = state
-        .db
-        .get_all_providers(&AppType::Codex)
-        .map_err(|e| ProxyError::DatabaseError(e.to_string()))?
-        .into_values()
-        .filter(api_eligible)
-        .collect();
-    providers.sort_by_key(|p| {
-        (
-            Some(&p.id) != current.as_ref().map(|p| &p.id),
-            p.sort_index.unwrap_or(usize::MAX),
-            p.id.clone(),
-        )
-    });
-    Ok(providers)
-}
-
-/// Retry only rejected requests. Policy refusals and exhausted quota must not
-/// launch the page adapter; an accepted or ambiguous generation is never replayed.
-fn page_fallback(status: StatusCode, body: &[u8]) -> bool {
-    if !matches!(status.as_u16(), 400 | 403 | 404 | 405 | 501) {
-        return false;
+fn select(
+    current: Option<Provider>,
+    signed_in: bool,
+    paused: bool,
+) -> Result<Provider, ProxyError> {
+    let provider = current.ok_or(ProxyError::NoAvailableProvider)?;
+    if is_codex_official_provider(&provider) {
+        return Ok(provider);
     }
-    let text = String::from_utf8_lossy(body).to_lowercase();
-    if [
-        "policy",
-        "safety",
-        "moderation",
-        "content_filter",
-        "refusal",
-        "quota",
-        "limit",
-        "credits",
-    ]
-    .iter()
-    .any(|s| text.contains(s))
+    if signed_in && !paused {
+        // The Codex client already chose the account. The official forwarder
+        // validates its authorization and enforces quota protection.
+        let seed = crate::database::official_seed_for_app(&AppType::Codex)
+            .ok_or(ProxyError::NoAvailableProvider)?;
+        return Ok(Provider::with_id(
+            seed.id.into(),
+            seed.name.into(),
+            serde_json::from_str(seed.settings_config_json)
+                .map_err(|e| ProxyError::ConfigError(e.to_string()))?,
+            None,
+        ));
+    }
+    if provider.uses_managed_account_auth()
+        || codex_provider_uses_anthropic(&provider)
+        || CodexAdapter.extract_auth(&provider).is_none()
+        || CodexAdapter.extract_base_url(&provider).is_err()
     {
-        return false;
+        return Err(ProxyError::NoAvailableProvider);
     }
-    matches!(status.as_u16(), 404 | 405 | 501)
-        || text.contains("image_generation_not_supported")
-        || text.contains("image_generation_unavailable")
-        || text.contains("unsupported_plan")
-        || text.contains("plan_not_supported")
-        || status == StatusCode::FORBIDDEN
+    Ok(provider)
 }
 
-fn next_candidate(status: StatusCode, body: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(body).to_lowercase();
-    ![
-        "policy",
-        "safety",
-        "moderation",
-        "content_filter",
-        "refusal",
-    ]
-    .iter()
-    .any(|s| text.contains(s))
-        && (matches!(status.as_u16(), 401 | 402 | 429) || page_fallback(status, body))
-}
-
-async fn finish(
+pub(super) async fn target(
     state: &ProxyState,
-    provider: Provider,
     headers: &HeaderMap,
     body: &Value,
-    response: ProxyResponse,
-) -> Result<Response, ProxyError> {
+) -> Result<StackTarget, ProxyError> {
+    if !body.is_object() {
+        return Err(ProxyError::InvalidRequest(
+            "Expected an image request object".into(),
+        ));
+    }
+    let current = state
+        .db
+        .run_blocking(|db| crate::mode::current::provider_in_use(db, &AppType::Codex))
+        .await
+        .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
+    let signed_in = headers
+        .get("chatgpt-account-id")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| !v.trim().is_empty());
+    let provider = select(
+        current,
+        signed_in,
+        crate::settings::codex_proxy_without_official_login(),
+    )?;
     let model = body
         .get("model")
         .and_then(Value::as_str)
-        .unwrap_or("chatgpt-account")
-        .to_string();
-    let ctx = RequestContext::new(
-        state,
-        body,
-        headers,
-        AppType::Codex,
-        "Codex",
-        "codex",
-        Some(StackTarget {
-            provider,
-            original_model: model.clone(),
-            upstream_model: model,
-        }),
-    )
-    .await?;
-    super::response_processor::process_response(
-        response,
-        &ctx,
-        state,
-        &super::handler_config::CODEX_PARSER_CONFIG,
-        false,
-        None,
-    )
-    .await
+        .unwrap_or("unknown")
+        .to_owned();
+    Ok(StackTarget {
+        provider,
+        original_model: model.clone(),
+        upstream_model: model,
+    })
 }
 
-pub(super) async fn handle(
-    state: &ProxyState,
-    method: Method,
-    endpoint: &str,
-    headers: HeaderMap,
-    extensions: Extensions,
-    raw: Bytes,
-) -> Result<Response, ProxyError> {
-    let mut headers = headers;
-    headers.remove("x-openai-actor-authorization");
-    let mime = headers
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/json");
-    let multipart = mime.starts_with("multipart/form-data");
-    let body: Value = if multipart {
-        json!({})
-    } else {
-        serde_json::from_slice::<Value>(&raw)
-            .map_err(|e| ProxyError::InvalidRequest(e.to_string()))?
-    };
-    if !body.is_object() {
-        return Err(ProxyError::InvalidRequest(
-            "Images request must be a JSON object".into(),
-        ));
-    }
-    let mut last = None;
-    // The text login pause follows text quota; saved image accounts have their own quota.
-    if let Some(manager) = state
-        .app_handle
-        .as_ref()
-        .and_then(|app| app.try_state::<CodexOAuthState>())
-        .map(|s| s.0.clone())
-    {
-        for account in manager
-            .list_accounts()
-            .await
-            .into_iter()
-            .filter(|a| !a.reauth_required)
-        {
-            let Ok(token) = manager.get_valid_token_for_account(&account.id).await else {
-                continue;
-            };
-            let Ok(workspace) = manager.chatgpt_account_id_for_account(&account.id).await else {
-                continue;
-            };
-            let provider = Provider::with_id(
-                format!("chatgpt-image:{}", account.id),
-                account.login,
-                json!({}),
-                None,
-            );
-            let mut result = None;
-            for prefix in ["codex", "wham"] {
-                let url = format!("https://chatgpt.com/backend-api/{prefix}{endpoint}");
-                let mut request = super::http_client::no_redirect()
-                    .map_err(ProxyError::ConfigError)?
-                    .request(method.clone(), url)
-                    .bearer_auth(&token)
-                    .header("chatgpt-account-id", &workspace)
-                    .header("content-type", mime)
-                    .header("accept", "application/json")
-                    .body(raw.clone());
-                for name in [
-                    "originator",
-                    "user-agent",
-                    "x-codex-image-turn-id",
-                    "x-codex-turn-metadata",
-                ] {
-                    if let Some(value) = headers.get(name) {
-                        request = request.header(name, value);
-                    }
-                }
-                let response = request
-                    .send()
-                    .await
-                    .map_err(|_| ProxyError::Internal("Image account request failed".into()))?;
-                let status = response.status();
-                if status.is_success() {
-                    return finish(
-                        state,
-                        provider,
-                        &headers,
-                        &body,
-                        ProxyResponse::Reqwest(response),
-                    )
-                    .await;
-                }
-                let (_, _, bytes) = super::response_processor::read_decoded_body(
-                    ProxyResponse::Reqwest(response),
-                    "Codex images",
-                    std::time::Duration::from_secs(120),
-                )
-                .await?;
-                let fallback = page_fallback(status, &bytes);
-                result = Some((status, bytes));
-                if !fallback {
-                    break;
-                }
-            }
-            let (status, bytes) = result.expect("account endpoint was attempted");
-            if page_fallback(status, &bytes) {
-                let turn = headers
-                    .get("x-codex-image-turn-id")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or_default();
-                let page = browser::generate(&token, &workspace, endpoint, mime, &raw, turn).await;
-                if page.status.is_success()
-                    || page.submitted
-                    || !next_candidate(page.status, &page.body)
-                {
-                    return finish(
-                        state,
-                        provider,
-                        &headers,
-                        &body,
-                        ProxyResponse::buffered(page.status, json_headers(), page.body),
-                    )
-                    .await;
-                }
-                last = Some((page.status, page.body));
-            } else {
-                if !next_candidate(status, &bytes) {
-                    return finish(
-                        state,
-                        provider,
-                        &headers,
-                        &body,
-                        ProxyResponse::buffered(status, json_headers(), bytes),
-                    )
-                    .await;
-                }
-                last = Some((status, bytes));
-            }
-        }
-    }
-    // API providers retain the existing authentication, URL rewriting and usage
-    // path. A fixed target keeps image errors out of the text circuit breaker.
-    for provider in api_candidates(state)? {
-        if multipart {
-            let adapter = CodexAdapter;
-            let url = super::forwarder::standalone_image_url(&provider, endpoint)?;
-            let (address, port) = {
-                let status = state.status.read().await;
-                (status.address.clone(), status.port)
-            };
-            super::upstream_guard::reject_self_forwarding(&url, &address, port).await?;
-            let auth = adapter.extract_auth(&provider).ok_or_else(|| {
-                ProxyError::AuthError("Image provider credentials are missing".into())
-            })?;
-            let mut request = super::http_client::get_for_url(&url)
-                .request(method.clone(), &url)
-                .header("content-type", mime)
-                .body(raw.clone());
-            for (name, value) in adapter.get_auth_headers(&auth)? {
-                request = request.header(name, value);
-            }
-            let response = request
-                .send()
-                .await
-                .map_err(|_| ProxyError::Internal("Image edit request failed".into()))?;
-            if response.status().is_success() {
-                return finish(
-                    state,
-                    provider,
-                    &headers,
-                    &body,
-                    ProxyResponse::Reqwest(response),
-                )
-                .await;
-            }
-            let status = response.status();
-            let (_, _, bytes) = super::response_processor::read_decoded_body(
-                ProxyResponse::Reqwest(response),
-                "Codex images",
-                std::time::Duration::from_secs(120),
-            )
-            .await?;
-            if !next_candidate(status, &bytes) {
-                return finish(
-                    state,
-                    provider,
-                    &headers,
-                    &body,
-                    ProxyResponse::buffered(status, json_headers(), bytes),
-                )
-                .await;
-            }
-            last = Some((status, bytes));
-            continue;
-        }
-        let model = body
-            .get("model")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_string();
-        let ctx = RequestContext::new(
-            state,
-            &body,
-            &headers,
-            AppType::Codex,
-            "Codex",
-            "codex",
-            Some(StackTarget {
-                provider,
-                original_model: model.clone(),
-                upstream_model: model,
-            }),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::ProviderMeta;
+    use serde_json::json;
+
+    fn api() -> Provider {
+        Provider::with_id(
+            "text".into(),
+            "Relay".into(),
+            json!({"base_url":"https://relay.example/v1","auth":{"OPENAI_API_KEY":"test"}}),
+            None,
         )
-        .await?;
-        match ctx
-            .create_forwarder(state)
-            .forward_with_retry(
-                &AppType::Codex,
-                method.clone(),
-                endpoint,
-                super::forwarder::ForwardBody::from_parsed(body.clone(), raw.clone()),
-                headers.clone(),
-                extensions.clone(),
-                ctx.get_providers(),
-            )
-            .await
-        {
-            Ok(result) => {
-                return super::response_processor::process_response(
-                    result.response,
-                    &ctx,
-                    state,
-                    &super::handler_config::CODEX_PARSER_CONFIG,
-                    false,
-                    result.connection_guard,
-                )
-                .await
-            }
-            Err(err) => match err.error {
-                ProxyError::UpstreamError { status, ref body }
-                    if StatusCode::from_u16(status).is_ok_and(|status| {
-                        next_candidate(status, body.as_deref().unwrap_or_default().as_bytes())
-                    }) =>
-                {
-                    last = Some((
-                        StatusCode::from_u16(status).unwrap(),
-                        Bytes::from(body.clone().unwrap_or_default()),
-                    ));
-                }
-                error => return Err(error),
-            },
+    }
+
+    #[test]
+    fn native_login_routes_only_images_to_the_official_endpoint() {
+        let selected = select(Some(api()), true, false).unwrap();
+        assert!(is_codex_official_provider(&selected));
+        assert_eq!(
+            CodexAdapter.extract_base_url(&selected).unwrap(),
+            super::super::providers::CHATGPT_CODEX_BASE_URL
+        );
+        assert_eq!(select(Some(api()), true, true).unwrap().id, "text");
+        assert_eq!(select(Some(api()), false, false).unwrap().id, "text");
+    }
+
+    #[test]
+    fn unsupported_text_routes_never_select_an_unrelated_provider() {
+        for kind in ["github_copilot", "xai_oauth", "codex_oauth", "anthropic"] {
+            let mut p = api();
+            p.meta = Some(ProviderMeta {
+                provider_type: Some(kind.into()),
+                api_format: (kind == "anthropic").then(|| kind.into()),
+                ..Default::default()
+            });
+            assert!(select(Some(p), false, false).is_err(), "{kind}");
         }
     }
-    let (status, bytes) = last.unwrap_or((StatusCode::SERVICE_UNAVAILABLE, Bytes::from_static(br#"{"error":{"message":"Add a ChatGPT account or an OpenAI-compatible image provider to use images."}}"#)));
-    Response::builder()
-        .status(status)
-        .header("content-type", "application/json")
-        .body(Body::from(bytes))
-        .map_err(|e| ProxyError::Internal(e.to_string()))
-}
-fn json_headers() -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        "content-type",
-        http::HeaderValue::from_static("application/json"),
-    );
-    headers
+
+    #[tokio::test]
+    async fn rejected_edit_is_sent_once_with_the_original_form_and_no_local_marker() {
+        use axum::{
+            body::Body,
+            extract::State,
+            http::{Request, StatusCode},
+            routing::post,
+            Router,
+        };
+        use std::sync::Arc;
+        let calls = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let server = Router::new().route(
+            "/v1/images/edits",
+            post({
+                let calls = calls.clone();
+                move |headers: HeaderMap, bytes: Bytes| async move {
+                    calls.lock().await.push((headers, bytes));
+                    (StatusCode::TOO_MANY_REQUESTS, "quota")
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let db = Arc::new(crate::database::Database::memory().unwrap());
+        let mut p = api();
+        p.settings_config["base_url"] = json!(url);
+        db.save_provider(&AppType::Codex, &p).unwrap();
+        db.set_current_provider(&AppType::Codex, &p.id).unwrap();
+        p.id = "other".into();
+        db.save_provider(&AppType::Codex, &p).unwrap();
+        let mut config = db.get_proxy_config_for_app(&AppType::Codex).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+        let state = ProxyState::for_test(db.clone());
+        let form = b"--abc\r\nContent-Disposition: form-data; name=\"image\"; filename=\"a.png\"\r\n\r\n\x89PNG\r\n--abc--\r\n";
+        let mime = "multipart/form-data; boundary=abc";
+        let request = Request::post("/v1/images/edits")
+            .header(header::CONTENT_TYPE, mime)
+            .header("x-openai-actor-authorization", "local-image-extension")
+            .body(Body::from(form.as_slice()))
+            .unwrap();
+        let response = super::super::handlers::handle_images_edits(State(state.clone()), request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let calls = calls.lock().await;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0[header::CONTENT_TYPE], mime);
+        assert!(!calls[0].0.contains_key("x-openai-actor-authorization"));
+        assert_eq!(calls[0].1.as_ref(), form.as_slice());
+        assert!(state.current_providers.read().await.is_empty());
+        assert_eq!(
+            crate::mode::current::provider_in_use(&db, &AppType::Codex)
+                .unwrap()
+                .unwrap()
+                .id,
+            "text"
+        );
+        server.abort();
+    }
 }

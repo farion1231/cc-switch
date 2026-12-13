@@ -80,27 +80,6 @@ pub enum CodexUpstreamFormat {
     Anthropic,
 }
 
-pub(super) fn standalone_image_url(
-    provider: &Provider,
-    endpoint: &str,
-) -> Result<String, ProxyError> {
-    let adapter = super::providers::CodexAdapter;
-    let base = adapter.extract_base_url(provider)?;
-    let standalone = CodexStandaloneEndpoint::from_effective_endpoint(endpoint)
-        .ok_or_else(|| ProxyError::InvalidRequest("Invalid image endpoint".into()))?;
-    if provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.is_full_url)
-        .unwrap_or(false)
-        || standalone.base_url_is_source_endpoint(&base)
-    {
-        rewrite_codex_standalone_full_url(&base, split_endpoint_and_query(endpoint).1, standalone)
-    } else {
-        Ok(adapter.build_url(&base, endpoint))
-    }
-}
-
 pub struct ForwardResult {
     pub response: ProxyResponse,
     pub provider: Provider,
@@ -2602,6 +2581,8 @@ impl RequestForwarder {
         // 强行附带 JSON body 会让某些上游（如 Google Gemini 的 models.list）拒绝请求。
         let body_bytes = if matches!(method, &http::Method::GET | &http::Method::HEAD) {
             Vec::new()
+        } else if let Some(form) = extensions.get::<super::image_route::Multipart>() {
+            form.0.to_vec()
         } else {
             serde_json::to_vec(&filtered_body).map_err(|e| {
                 ProxyError::Internal(format!("Failed to serialize request body: {e}"))

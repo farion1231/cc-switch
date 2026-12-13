@@ -1558,30 +1558,26 @@ async fn handle_codex_standalone_passthrough(
     let method = parts.method.clone();
     let uri = parts.uri;
     let mut headers = parts.headers;
-    let extensions = parts.extensions;
+    let mut extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
     let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
-    if canonical_endpoint.starts_with("/images/") {
-        return super::image_route::handle(
-            &state,
-            method,
-            &endpoint_with_query(&uri, canonical_endpoint),
-            headers,
-            extensions,
-            body_bytes,
-        )
-        .await;
-    }
-    let mut body: Value = serde_json::from_slice(&body_bytes)
-        .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
+    let image = canonical_endpoint.starts_with("/images/");
+    let mut body = if image && super::image_route::is_multipart(&headers) {
+        extensions.insert(super::image_route::Multipart(body_bytes.clone()));
+        json!({})
+    } else {
+        serde_json::from_slice::<Value>(&body_bytes)
+            .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?
+    };
 
-    let stack = if canonical_endpoint == "/alpha/search" {
+    let stack = if image {
+        headers.remove("x-openai-actor-authorization");
+        Some(super::image_route::target(&state, &headers, &body).await?)
+    } else {
         match resolve_stack_target(&state, &AppType::Codex, &mut body) {
             Ok(stack) => stack,
             Err(rejected) => return Ok(*rejected),
         }
-    } else {
-        None
     };
 
     let mut ctx = RequestContext::new(

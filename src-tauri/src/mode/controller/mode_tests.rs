@@ -5026,7 +5026,6 @@ async fn check_codex_proxy_compaction_preference(name: &str, capability: Option<
                 headers["x-openai-actor-authorization"].as_str(),
                 Some("local-image-extension")
             );
-            assert_eq!(doc["features"]["image_generation"].as_bool(), Some(true));
             assert!(proxy
                 .get("capabilities")
                 .and_then(|v| v.get("external_web_access"))
