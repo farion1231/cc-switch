@@ -13,6 +13,8 @@ import {
   ChevronDown,
   ListFilter,
   Folders,
+  LayoutGrid,
+  PanelsTopLeft,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -23,6 +25,9 @@ import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Switch } from "@/components/ui/switch";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { AppScopeFilter, SkillAppPicker, type AppScope } from "./SkillAppView";
 import { PageTabs } from "@/components/ui/page-tabs";
 import {
   DropdownMenu,
@@ -107,7 +112,7 @@ const matrixMinWidth = (appCount: number) =>
   8 + 24 + 8 + NAME_MIN_WIDTH + appCount * APP_COLUMN_WIDTH + 40 + 8;
 
 type SkillsView = "installed" | "repos" | "skillssh";
-type StatusFilter = "all" | "updates" | "none" | `app:${AppId}`;
+type StatusFilter = "all" | "failed" | "updates" | "none" | `app:${AppId}`;
 
 interface WriteFailure {
   desired: boolean;
@@ -339,6 +344,31 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   }, [updatesCheckedAt, i18n.language, t]);
 
   // ─── 来源 / 筛选 ────────────────────────────────────────────────────
+  const [focusedApp, setFocusedApp] = useState<AppId | null>(null);
+  const [appScope, setAppScope] = useState<AppScope>("enabled");
+  const [groupInApp, setGroupInApp] = useState(false);
+  const lastApp = useRef<AppId | null>(null);
+  const matrixRef = useRef<HTMLDivElement>(null);
+  const activeApp = appIds.find((app) => app === focusedApp) ?? null;
+  useEffect(() => {
+    if (matrixRef.current) matrixRef.current.scrollTop = 0;
+  }, [activeApp, appScope]);
+  const columns = activeApp ? [activeApp] : appIds;
+  const focusApp = (app: AppId | null) => {
+    if (app === focusedApp) return;
+    if (app) lastApp.current = app;
+    setSelected(new Set());
+    setStatusFilter("all");
+    setAppScope("enabled");
+    setFocusedApp(app);
+  };
+  useEffect(() => {
+    if (focusedApp && !activeApp) {
+      setFocusedApp(null);
+      setSelected(new Set());
+      setStatusFilter("all");
+    }
+  }, [focusedApp, activeApp]);
   const [bySource, setBySource] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const expandSource = (key: string, open: boolean) =>
@@ -359,14 +389,19 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const canGroup =
     sources.length > 1 &&
     sources.some(([key, rows]) => key !== "local" && rows.length > 1);
-  const grouped = canGroup && bySource;
+  const grouped = canGroup && (activeApp ? groupInApp : bySource);
 
   const enabledCount = (skill: InstalledSkill) =>
     APP_IDS_WITH.skills.filter((app) => skill.apps[app]).length;
 
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
-  const filteredSkills = useMemo(() => {
+  const matchingSkills = useMemo(() => {
     return installedSkills.filter((skill) => {
+      if (
+        statusFilter === "failed" &&
+        !columns.some((app) => fails[failKey(skill.id, app)])
+      )
+        return false;
       if (statusFilter === "updates" && !updatesMap[skill.id]) return false;
       if (statusFilter === "none" && enabledCount(skill) > 0) return false;
       if (statusFilter.startsWith("app:")) {
@@ -395,8 +430,18 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     sourceFilter,
     normalizedQuery,
     updatesMap,
+    fails,
+    activeApp,
+    appIds,
     t,
   ]);
+
+  const filteredSkills = useMemo(() => {
+    if (!activeApp || appScope === "all") return matchingSkills;
+    return matchingSkills.filter(
+      (row) => Boolean(row.apps[activeApp]) === (appScope === "enabled"),
+    );
+  }, [activeApp, appScope, matchingSkills]);
 
   // 「可更新」筛选下把最后一个也更新完：回到全部，免得停在空表上
   const nApplicableUpdates = applicableSkillUpdates.length;
@@ -413,7 +458,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   }, [nApplicableUpdates, statusFilter]);
 
   const filtersActive = statusFilter !== "all" || sourceFilter !== "all";
-  const narrowed = Boolean(normalizedQuery || filtersActive);
+  const revealMatches = Boolean(normalizedQuery || filtersActive);
+  const narrowed = revealMatches || Boolean(activeApp);
   const visibleSources = useMemo(() => {
     if (!grouped) return [];
     const visible = new Set(filteredSkills.map((row) => row.id));
@@ -429,16 +475,18 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const scope = resolveBulkScope(
     installedSkills,
     filteredSkills,
-    normalizedQuery ? "search" : filtersActive ? "filter" : null,
+    normalizedQuery ? "search" : narrowed ? "filter" : null,
   );
 
-  // 已经不在列表里的勾选自动丢掉
+  // 总览支持跨搜索勾选；单应用视图只操作当前结果。
   useEffect(() => {
     if (selected.size === 0) return;
-    const ids = new Set(installedSkills.map((skill) => skill.id));
+    const ids = new Set(
+      (activeApp ? filteredSkills : installedSkills).map((skill) => skill.id),
+    );
     const next = new Set([...selected].filter((id) => ids.has(id)));
     if (next.size !== selected.size) setSelected(next);
-  }, [installedSkills, selected]);
+  }, [installedSkills, selected, activeApp, filteredSkills]);
 
   // 从「发现」跳回来时定位到那一行
   useEffect(() => {
@@ -579,7 +627,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   };
 
   const handleSelectionToggle = (app: AppId, enabled: boolean) => {
-    const chosen = installedSkills.filter((skill) => selected.has(skill.id));
+    const chosen = (activeApp ? filteredSkills : installedSkills).filter(
+      (skill) => selected.has(skill.id),
+    );
     const ids = chosen
       .filter((skill) => Boolean(skill.apps[app]) !== enabled)
       .map((skill) => skill.id);
@@ -976,6 +1026,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   };
 
   const showInstalled = (skillId: string) => {
+    focusApp(null);
     setSearchQuery("");
     setStatusFilter("all");
     setSourceFilter("all");
@@ -1146,6 +1197,37 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     <PageTabs<SkillsView>
       aria-label={t("skillsPage.viewAria")}
       idPrefix="skills-view"
+      trailing={
+        view === "installed" &&
+        loadOk &&
+        nInstalled > 0 &&
+        appIds.length > 0 && (
+          <SegmentedControl<"matrix" | "app">
+            size="sm"
+            aria-label={t("skillsPage.viewAria")}
+            value={activeApp ? "app" : "matrix"}
+            onValueChange={(mode) =>
+              focusApp(
+                mode === "app"
+                  ? (appIds.find((id) => id === lastApp.current) ?? appIds[0])
+                  : null,
+              )
+            }
+            items={[
+              {
+                value: "matrix",
+                icon: LayoutGrid,
+                label: t("skillsPage.appView.overview"),
+              },
+              {
+                value: "app",
+                icon: PanelsTopLeft,
+                label: t("skillsPage.appView.byApp"),
+              },
+            ]}
+          />
+        )
+      }
       className="h-11"
       value={view}
       onValueChange={(next) => {
@@ -1173,6 +1255,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
   // ─── 渲染：已安装段 ─────────────────────────────────────────────────
   const statusLabel = (value: StatusFilter) => {
+    if (value === "failed") return t("skillsPage.appView.failed");
     if (value === "updates") return t("skillsPage.filter.updates");
     if (value === "none") return t("skillsPage.filter.none");
     if (value.startsWith("app:"))
@@ -1247,7 +1330,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         key={skill.id}
         skill={skill}
         first={!grouped && index === 0}
-        appIds={appIds}
+        appIds={columns}
+        focused={Boolean(activeApp)}
         checked={selected.has(skill.id)}
         hasUpdate={Boolean(updatesMap[skill.id])}
         isUpdating={
@@ -1304,12 +1388,13 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       filteredSkills.length > 0 && nVisibleSelected === filteredSkills.length;
     return (
       <div
+        ref={matrixRef}
         data-testid="skills-matrix"
-        className="min-h-0 scroll-pt-[84px] overflow-auto scroll-stable rounded-panel border border-border bg-surface"
+        className="min-h-0 min-w-0 scroll-pt-[84px] overflow-auto scroll-stable rounded-panel border border-border bg-surface"
       >
         <MatrixColumnHighlight>
           {/* 应用列多、窗口窄时整张表横向滚动；名称一栏钉在左边，不跟着被挤掉 */}
-          <div style={{ minWidth: matrixMinWidth(appIds.length) }}>
+          <div style={{ minWidth: matrixMinWidth(columns.length) }}>
             <div className="sticky top-0 z-20 flex h-11 items-center border-b border-border bg-subtle pe-2">
               <div className="sticky left-0 z-10 flex min-w-0 flex-1 items-center self-stretch bg-subtle ps-2">
                 <span className="flex w-6 shrink-0 justify-center">
@@ -1327,11 +1412,34 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                   />
                 </span>
                 <span className="ms-2 min-w-0 flex-1 truncate text-caption font-semibold text-fg-2">
-                  {grouped
-                    ? t("skillsPage.filter.sourceHeading")
-                    : t("mcpPage.columnName")}
+                  {activeApp ? (
+                    <span className="flex items-center gap-2 text-body text-fg-1">
+                      <AppGlyph
+                        app={activeApp}
+                        size={16}
+                        badgeClassName="bg-subtle"
+                      />
+                      <span className="truncate">
+                        {APP_DISPLAY_NAME[activeApp]}
+                      </span>
+                      {activeApp === "pi" && (
+                        <HelpTip title={t("skillsPage.piHelpTitle")}>
+                          {t("skillsPage.piHelp")}
+                        </HelpTip>
+                      )}
+                      {activeApp === "omp" && (
+                        <HelpTip title={t("appMatrix.ompDiscovery.title")}>
+                          {t("appMatrix.ompDiscovery.help")}
+                        </HelpTip>
+                      )}
+                    </span>
+                  ) : grouped ? (
+                    t("skillsPage.filter.sourceHeading")
+                  ) : (
+                    t("mcpPage.columnName")
+                  )}
                 </span>
-                {grouped && !narrowed && expanded.size > 0 && (
+                {grouped && !revealMatches && expanded.size > 0 && (
                   <Button
                     type="button"
                     variant="quiet"
@@ -1343,69 +1451,108 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                   </Button>
                 )}
               </div>
-              <div className="flex shrink-0">
-                {appIds.map((app) => {
-                  const isPi = app === "pi";
-                  const onInScope = scope.rows.filter(
-                    (skill) => skill.apps[app],
-                  ).length;
-                  const appFilter: StatusFilter = `app:${app}`;
-                  return (
-                    <MatrixColumnHeader
-                      key={app}
-                      app={app}
-                      enabledCount={onInScope}
-                      totalCount={scope.rows.length}
-                      scopeTotal={scope.rows.length}
-                      scopeEnabled={onInScope}
-                      scopeFailed={
-                        scope.rows.filter(
-                          (skill) => fails[failKey(skill.id, app)],
-                        ).length
-                      }
-                      scopeKind={scope.kind}
-                      noun={noun}
-                      disabled={controlsDisabled}
-                      title={isPi ? t("skillsPage.piColumnTitle") : undefined}
-                      help={
-                        isPi
-                          ? {
-                              title: t("skillsPage.piHelpTitle"),
-                              body: t("skillsPage.piHelp"),
-                            }
-                          : undefined
-                      }
-                      {...ompDiscoveryColumnNote(app, t)}
-                      extraAction={{
-                        label:
-                          statusFilter === appFilter
-                            ? t("skillsPage.pop.showAll")
-                            : t("skillsPage.pop.onlyApp", {
-                                app: APP_DISPLAY_NAME[app],
-                              }),
-                        onClick: () =>
-                          setStatusFilter(
-                            statusFilter === appFilter ? "all" : appFilter,
-                          ),
-                      }}
-                      onEnableRest={() => handleColumnBulk(app, true)}
-                      onDisableAll={() => handleColumnBulk(app, false)}
-                    />
-                  );
-                })}
-              </div>
-              <span aria-hidden="true" className="w-10 shrink-0" />
+              {activeApp ? (
+                <AppScopeFilter
+                  app={activeApp}
+                  rows={matchingSkills}
+                  scope={appScope}
+                  onChange={setAppScope}
+                />
+              ) : (
+                <>
+                  <div className="flex shrink-0">
+                    {appIds.map((app) => {
+                      const isPi = app === "pi";
+                      const onInScope = scope.rows.filter(
+                        (skill) => skill.apps[app],
+                      ).length;
+                      const appFilter: StatusFilter = `app:${app}`;
+                      return (
+                        <MatrixColumnHeader
+                          key={app}
+                          app={app}
+                          inspect={{
+                            label: t("skillsPage.appView.inspect", {
+                              app: APP_DISPLAY_NAME[app],
+                            }),
+                            onClick: () => focusApp(app),
+                          }}
+                          enabledCount={onInScope}
+                          totalCount={scope.rows.length}
+                          scopeTotal={scope.rows.length}
+                          scopeEnabled={onInScope}
+                          scopeFailed={
+                            scope.rows.filter(
+                              (skill) => fails[failKey(skill.id, app)],
+                            ).length
+                          }
+                          scopeKind={scope.kind}
+                          noun={noun}
+                          disabled={controlsDisabled}
+                          title={
+                            isPi ? t("skillsPage.piColumnTitle") : undefined
+                          }
+                          help={
+                            isPi
+                              ? {
+                                  title: t("skillsPage.piHelpTitle"),
+                                  body: t("skillsPage.piHelp"),
+                                }
+                              : undefined
+                          }
+                          {...ompDiscoveryColumnNote(app, t)}
+                          extraAction={{
+                            label:
+                              statusFilter === appFilter
+                                ? t("skillsPage.pop.showAll")
+                                : t("skillsPage.pop.onlyApp", {
+                                    app: APP_DISPLAY_NAME[app],
+                                  }),
+                            onClick: () =>
+                              setStatusFilter(
+                                statusFilter === appFilter ? "all" : appFilter,
+                              ),
+                          }}
+                          onEnableRest={() => handleColumnBulk(app, true)}
+                          onDisableAll={() => handleColumnBulk(app, false)}
+                        />
+                      );
+                    })}
+                  </div>
+                  <span aria-hidden="true" className="w-10 shrink-0" />
+                </>
+              )}
             </div>
 
             {filteredSkills.length === 0 ? (
               <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
                 <h2 className="m-0 text-section">
-                  {normalizedQuery
-                    ? t("skillsPage.noMatch", { query: searchQuery.trim() })
-                    : t("skillsPage.noFilterMatch")}
+                  {activeApp && matchingSkills.length
+                    ? t("skillsPage.noFilterMatch")
+                    : normalizedQuery
+                      ? t("skillsPage.noMatch", { query: searchQuery.trim() })
+                      : t("skillsPage.noFilterMatch")}
                 </h2>
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
-                  {normalizedQuery ? (
+                  {activeApp && matchingSkills.length > 0 ? (
+                    <Button
+                      type="button"
+                      variant="neutral"
+                      size="regular"
+                      onClick={() =>
+                        setAppScope(
+                          appScope === "enabled" ? "disabled" : "enabled",
+                        )
+                      }
+                    >
+                      {t(
+                        appScope === "enabled"
+                          ? "skillsPage.appView.disabled"
+                          : "skillsPage.appView.enabled",
+                      )}{" "}
+                      · {matchingSkills.length}
+                    </Button>
+                  ) : normalizedQuery ? (
                     <>
                       <Button
                         type="button"
@@ -1437,6 +1584,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                       size="regular"
                       onClick={() => {
                         setStatusFilter("all");
+                        setAppScope("all");
                         setSourceFilter("all");
                       }}
                     >
@@ -1455,6 +1603,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                       <SkillSourceGroup
                         key={JSON.stringify([
                           key,
+                          activeApp,
+                          appScope,
                           normalizedQuery,
                           statusFilter,
                           sourceFilter,
@@ -1466,21 +1616,21 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                         }
                         rows={rows}
                         total={total}
-                        apps={key === "local" ? [] : appIds}
+                        apps={key === "local" ? [] : columns}
                         selected={selected}
                         updates={
                           rows.filter((row) => updatesMap[row.id]).length
                         }
                         failed={
                           rows.filter((row) =>
-                            appIds.some((app) => fails[failKey(row.id, app)]),
+                            columns.some((app) => fails[failKey(row.id, app)]),
                           ).length
                         }
                         onFilter={() =>
                           setSourceFilter(sourceFilter === key ? "all" : key)
                         }
                         focused={sourceFilter === key}
-                        filtered={narrowed}
+                        filtered={revealMatches}
                         expanded={expanded.has(key)}
                         disabled={controlsDisabled}
                         onExpand={(open) => expandSource(key, open)}
@@ -1588,14 +1738,22 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               />
               <InstalledFilterMenu
                 active={filtersActive}
-                statusItems={(["all", "updates", "none"] as StatusFilter[]).map(
-                  (value) => ({
-                    key: value,
-                    label: statusLabel(value),
-                    checked: statusFilter === value,
-                    onSelect: () => setStatusFilter(value),
-                  }),
-                )}
+                statusItems={(
+                  [
+                    "all",
+                    "updates",
+                    ...(activeApp ? [] : ["none"]),
+                    "failed",
+                  ] as StatusFilter[]
+                ).map((value) => ({
+                  key: value,
+                  label: statusLabel(value),
+                  checked: statusFilter === value,
+                  onSelect: () => {
+                    setStatusFilter(value);
+                    if (activeApp && value !== "all") setAppScope("all");
+                  },
+                }))}
                 sourceItems={[
                   {
                     key: "all",
@@ -1618,9 +1776,11 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                   type="button"
                   size="compact"
                   variant="quiet"
-                  aria-pressed={bySource}
+                  aria-pressed={grouped}
                   className="shrink-0 px-2 text-fg-2 aria-pressed:bg-subtle aria-pressed:text-fg-1"
-                  onClick={() => setBySource((value) => !value)}
+                  onClick={() =>
+                    (activeApp ? setGroupInApp : setBySource)((value) => !value)
+                  }
                 >
                   <Folders className="h-4 w-4" aria-hidden />
                   {t("skillsPage.groups.toggle")}
@@ -1687,6 +1847,41 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     total: updateProgress.total,
                   })}
                 </Button>
+              ) : selectionActive && activeApp ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="pe-2 text-body font-medium tabular-nums">
+                    {t("skillsPage.bulk.selected", { count: selected.size })}
+                  </span>
+                  {[true, false].map((enabled) => (
+                    <Button
+                      type="button"
+                      key={String(enabled)}
+                      variant="neutral"
+                      size="compact"
+                      disabled={
+                        controlsDisabled ||
+                        !filteredSkills.some(
+                          (row) =>
+                            selected.has(row.id) &&
+                            Boolean(row.apps[activeApp]) !== enabled,
+                        )
+                      }
+                      onClick={() => handleSelectionToggle(activeApp, enabled)}
+                    >
+                      {enabled
+                        ? t("skillsPage.appView.enable")
+                        : t("skillsPage.bulk.disable")}
+                    </Button>
+                  ))}
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="compact"
+                    onClick={() => setSelected(new Set())}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                </div>
               ) : selectionActive ? (
                 <div className="flex shrink-0 flex-wrap items-center gap-0.5">
                   <span className="shrink-0 whitespace-nowrap pe-2 text-body font-medium tabular-nums">
@@ -1751,7 +1946,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     {t("common.cancel")}
                   </Button>
                 </div>
-              ) : nUpdates > 0 && !isCheckingUpdates ? (
+              ) : !activeApp && nUpdates > 0 && !isCheckingUpdates ? (
                 <Button
                   type="button"
                   variant="neutral"
@@ -1834,7 +2029,21 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               !showInstalledToolbar && !showNotices && "pt-3",
             )}
           >
-            {renderInstalledBody()}
+            {activeApp && showInstalledToolbar ? (
+              <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+                <SkillAppPicker
+                  apps={appIds}
+                  active={activeApp}
+                  skills={installedSkills}
+                  onPick={focusApp}
+                />
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  {renderInstalledBody()}
+                </div>
+              </div>
+            ) : (
+              renderInstalledBody()
+            )}
           </div>
         </div>
       </div>
@@ -1978,6 +2187,7 @@ UnifiedSkillsPanel.displayName = "UnifiedSkillsPanel";
 
 // ─── 已安装的一行 ────────────────────────────────────────────────────────
 interface InstalledRowProps {
+  focused: boolean;
   skill: InstalledSkill;
   first: boolean;
   appIds: AppId[];
@@ -2002,6 +2212,7 @@ interface InstalledRowProps {
 }
 
 function InstalledRow({
+  focused,
   skill,
   first,
   appIds,
@@ -2093,7 +2304,10 @@ function InstalledRow({
               </span>
             )}
             {/* 「可更新」本身就是更新按钮，不用再去「⋯」里找 */}
-            {hasUpdate && (
+            {hasUpdate && focused && (
+              <NeutralBadge>{t("skills.updateAvailable")}</NeutralBadge>
+            )}
+            {hasUpdate && !focused && (
               <HoverTip content={t("skills.update")}>
                 <button
                   type="button"
@@ -2113,7 +2327,9 @@ function InstalledRow({
                 </button>
               </HoverTip>
             )}
-            {!enabled && <NeutralBadge>{t("mcpPage.notEnabled")}</NeutralBadge>}
+            {!focused && !enabled && (
+              <NeutralBadge>{t("mcpPage.notEnabled")}</NeutralBadge>
+            )}
           </div>
           {/* 写入失败时整行第二行换成失败原因：接在描述后面会先被截掉 */}
           {failure && failedApp ? (
@@ -2123,10 +2339,15 @@ function InstalledRow({
                 className="min-w-0 truncate"
                 title={failure.error}
               >
-                {t("skillsPage.rowFail", {
-                  app: APP_DISPLAY_NAME[failedApp],
-                  error: failure.error,
-                })}
+                {failure.desired
+                  ? t("skillsPage.rowFail", {
+                      app: APP_DISPLAY_NAME[failedApp],
+                      error: failure.error,
+                    })
+                  : t("skillsPage.appView.disableFailed", {
+                      app: APP_DISPLAY_NAME[failedApp],
+                      error: failure.error,
+                    })}
               </span>
               <span aria-hidden="true" className="shrink-0">
                 &nbsp;·&nbsp;
@@ -2156,6 +2377,22 @@ function InstalledRow({
           const fail = fails[failKey(skill.id, app)];
           const on = Boolean(skill.apps[app]);
           const state = fail ? "fail" : on ? "on" : "off";
+          if (focused && !fail) {
+            return (
+              <span key={app} className="flex w-9 shrink-0 justify-center">
+                <Switch
+                  size="sm"
+                  checked={on}
+                  disabled={disabled}
+                  onCheckedChange={() => onCell(app)}
+                  aria-label={t("skillsPage.appView.switch", {
+                    name: skill.name,
+                    app: APP_DISPLAY_NAME[app],
+                  })}
+                />
+              </span>
+            );
+          }
           return (
             <MatrixCell
               key={app}
@@ -2199,13 +2436,17 @@ function InstalledRow({
             <DropdownMenuItem onSelect={onOpenDir}>
               {t("skillsPage.openDir")}
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-danger-text focus:text-danger-text"
-              onSelect={onUninstall}
-            >
-              {t("skillsPage.uninstallEllipsis")}
-            </DropdownMenuItem>
+            {!focused && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-danger-text focus:text-danger-text"
+                  onSelect={onUninstall}
+                >
+                  {t("skillsPage.uninstallEllipsis")}
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

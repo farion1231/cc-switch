@@ -232,6 +232,130 @@ describe("UnifiedSkillsPanel", () => {
     }
   });
 
+  describe("app view", () => {
+    const enterCodex = async () => {
+      m.installed = [
+        makeSkill({
+          id: "one",
+          name: "Translate",
+          apps: { codex: true, claude: true },
+        }),
+        makeSkill({ id: "two", name: "Illustrate", apps: { claude: true } }),
+        makeSkill({ id: "three", name: "Compress" }),
+      ];
+      renderPanel();
+      await userEvent.click(
+        screen.getAllByRole("button", {
+          name: "skillsPage.appView.inspect",
+        })[1],
+      );
+    };
+    const button = (name: string | RegExp) =>
+      screen.getByRole("button", { name });
+    const picker = () =>
+      within(
+        screen.getByRole("navigation", { name: "skillsPage.appView.byApp" }),
+      );
+    const selection = () =>
+      screen.getAllByRole("checkbox", { name: "skillsPage.selectAria" });
+
+    it("inspects an app without writing and remembers it when returning from the matrix", async () => {
+      await enterCodex();
+      expect(screen.getByRole("switch")).toBeChecked();
+      expect(screen.getByText("Translate")).toBeInTheDocument();
+      expect(screen.queryByText("Illustrate")).toBeNull();
+      expect(button(/skillsPage.appView.disabled/)).toHaveTextContent("2");
+      await userEvent.click(button("skillsPage.appView.overview"));
+      expect(columns()).toHaveLength(3);
+      await userEvent.click(button("skillsPage.appView.byApp"));
+      expect(picker().getByRole("button", { name: /Codex/ })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(m.toggle).not.toHaveBeenCalled();
+      expect(m.bulkToggle).not.toHaveBeenCalled();
+    });
+
+    it("finds disabled matches without clearing the search and only enables the chosen app", async () => {
+      await enterCodex();
+      await userEvent.type(screen.getByRole("textbox"), "Illustrate");
+      await userEvent.click(button(/skillsPage.appView.disabled · 1/));
+      expect(screen.getByRole("switch")).not.toBeChecked();
+      await userEvent.click(screen.getByRole("switch"));
+      expect(m.toggle).toHaveBeenCalledTimes(1);
+      expect(m.toggle).toHaveBeenCalledWith({
+        id: "two",
+        app: "codex",
+        enabled: true,
+      });
+    });
+
+    it("drops selection when changing apps and limits bulk changes to the filtered rows", async () => {
+      await enterCodex();
+      await userEvent.click(selection()[0]);
+      await userEvent.click(picker().getByRole("button", { name: /Claude/ }));
+      expect(selection()).toHaveLength(2);
+      expect(selection()[0]).not.toBeChecked();
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "skillsPage.selectAllAria" }),
+      );
+      await userEvent.type(screen.getByRole("textbox"), "Translate");
+      await userEvent.click(button("skillsPage.bulk.disable"));
+      expect(m.bulkToggle).toHaveBeenCalledTimes(1);
+      expect(m.bulkToggle).toHaveBeenCalledWith({
+        ids: ["one"],
+        app: "claude",
+        enabled: false,
+      });
+    });
+
+    it("starts grouped app results collapsed and only toggles the matching members", async () => {
+      m.installed = [
+        makeSkill({ id: "a", name: "A", apps: { codex: true } }),
+        makeSkill({ id: "b", name: "B" }),
+        makeSkill({
+          id: "c",
+          name: "C",
+          repoName: "other",
+          apps: { codex: true },
+        }),
+      ];
+      renderPanel();
+      await userEvent.click(
+        screen.getAllByRole("button", {
+          name: "skillsPage.appView.inspect",
+        })[1],
+      );
+      await userEvent.click(button("skillsPage.groups.toggle"));
+      expect(screen.queryByRole("switch")).toBeNull();
+      await userEvent.click(button(/^owner\/repo · Codex/));
+      expect(m.bulkToggle).toHaveBeenCalledWith({
+        ids: ["a"],
+        app: "codex",
+        enabled: false,
+      });
+    });
+
+    it("keeps a failed disable scoped to the app and retries the intended action", async () => {
+      await enterCodex();
+      m.toggle.mockRejectedValueOnce(new Error("permission denied"));
+      await userEvent.click(screen.getByRole("switch"));
+      expect(
+        await screen.findByText(/skillsPage.appView.disableFailed/),
+      ).toBeInTheDocument();
+      await userEvent.click(picker().getByRole("button", { name: /Claude/ }));
+      expect(screen.queryByText(/skillsPage.appView.disableFailed/)).toBeNull();
+      await userEvent.click(picker().getByRole("button", { name: /Codex/ }));
+      await userEvent.click(button("appMatrix.cell.fail"));
+      expect(m.toggle).toHaveBeenLastCalledWith({
+        id: "one",
+        app: "codex",
+        enabled: false,
+      });
+      expect(await screen.findByRole("switch")).toBeInTheDocument();
+    });
+  });
+
   describe("source groups", () => {
     beforeEach(() => {
       m.installed = [
