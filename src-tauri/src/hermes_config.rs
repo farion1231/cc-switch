@@ -32,7 +32,7 @@
 
 use crate::config::{atomic_write, get_app_config_dir};
 use crate::error::AppError;
-use crate::settings::{effective_backup_retain_count, get_hermes_override_dir};
+use crate::settings::{effective_backup_retain_count, get_override_dir};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -48,13 +48,22 @@ use std::sync::{Mutex, OnceLock};
 ///
 /// 解析顺序对齐 Hermes 自身的 `get_hermes_home()`:
 ///   1. CCS 设置 `hermes_config_dir`(显式覆盖)
-///   2. `HERMES_HOME` 环境变量(trim 后非空;按原样,不展开 `~`,与 Hermes `Path(val)` 一致)
-///   3. 平台默认(Windows: `%LOCALAPPDATA%\hermes`,Mac/Linux: `~/.hermes`)
+///   2. 设了 `CC_SWITCH_TEST_HOME` 时是 `<test home>/.hermes`:测试不能读写真实的 Hermes 目录
+///      (Windows 的平台默认不在 home 下,跟着 home 覆盖走不进临时目录)
+///   3. `HERMES_HOME` 环境变量(trim 后非空;按原样,不展开 `~`,与 Hermes `Path(val)` 一致)
+///   4. 平台默认(Windows: `%LOCALAPPDATA%\hermes`,Mac/Linux: `~/.hermes`)
 pub fn get_hermes_dir() -> PathBuf {
-    if let Some(override_dir) = get_hermes_override_dir() {
+    if let Some(override_dir) = get_override_dir(&crate::app_config::AppType::Hermes) {
         return override_dir;
     }
+    if let Some(test_home) = crate::config::test_home_override() {
+        return test_home.join(".hermes");
+    }
+    hermes_dir_from_env()
+}
 
+/// 没有设置覆盖时 Hermes 自己用的目录:`HERMES_HOME`,否则平台默认。
+fn hermes_dir_from_env() -> PathBuf {
     if let Some(raw) = std::env::var_os("HERMES_HOME") {
         let value = raw.to_string_lossy();
         let trimmed = value.trim();
@@ -424,7 +433,7 @@ fn write_yaml_section_to_config(
     section_key: &str,
     value: &serde_yaml::Value,
 ) -> Result<HermesWriteOutcome, AppError> {
-    let _guard = hermes_write_lock().lock()?;
+    let _guard = crate::sync_utils::lock_file_operation(hermes_write_lock());
     write_yaml_section_to_config_locked(section_key, value)
 }
 
@@ -793,7 +802,7 @@ pub fn set_provider(
     name: &str,
     provider_config: serde_json::Value,
 ) -> Result<HermesWriteOutcome, AppError> {
-    let _guard = hermes_write_lock().lock()?;
+    let _guard = crate::sync_utils::lock_file_operation(hermes_write_lock());
 
     let config = read_hermes_config()?;
     ensure_provider_writable(&config, name, "edit")?;
@@ -866,25 +875,47 @@ pub fn set_provider(
 /// No-op if the section is missing or no entry matches. The entire
 /// read-modify-write is done under the write lock to prevent TOCTOU races.
 pub fn remove_provider(name: &str) -> Result<HermesWriteOutcome, AppError> {
-    let _guard = hermes_write_lock().lock()?;
-    let config = read_hermes_config()?;
+    let removed_title_model = get_provider(name)?
+        .as_ref()
+        .and_then(declared_title_generation_model)
+        .map(String::from);
 
-    ensure_provider_writable(&config, name, "remove")?;
+    let outcome = {
+        let _guard = crate::sync_utils::lock_file_operation(hermes_write_lock());
+        let config = read_hermes_config()?;
 
-    let mut providers: Vec<serde_yaml::Value> = config
-        .get("custom_providers")
-        .and_then(|v| v.as_sequence())
-        .cloned()
-        .unwrap_or_default();
+        ensure_provider_writable(&config, name, "remove")?;
 
-    let original_len = providers.len();
-    providers.retain(|p| p.get("name").and_then(|n| n.as_str()) != Some(name));
-    if providers.len() == original_len {
-        return Ok(HermesWriteOutcome::default());
+        let mut providers: Vec<serde_yaml::Value> = config
+            .get("custom_providers")
+            .and_then(|v| v.as_sequence())
+            .cloned()
+            .unwrap_or_default();
+
+        let original_len = providers.len();
+        providers.retain(|p| p.get("name").and_then(|n| n.as_str()) != Some(name));
+        if providers.len() == original_len {
+            return Ok(HermesWriteOutcome::default());
+        }
+
+        let providers_value = serde_yaml::Value::Sequence(providers);
+        write_yaml_section_to_config_locked("custom_providers", &providers_value)?
+    };
+
+    // The deleted card may have been the only one declaring the current title
+    // pin; release it unless the active provider still wants that model.
+    if let Some(removed) = removed_title_model {
+        let wanted = get_model_config()?
+            .and_then(|m| m.provider)
+            .map(|active| get_provider(&active))
+            .transpose()?
+            .flatten();
+        let wanted = wanted.as_ref().and_then(declared_title_generation_model);
+        if let Err(e) = sync_title_generation_model(wanted, Some(&removed)) {
+            log::warn!("Failed to release Hermes auxiliary.title_generation.model: {e}");
+        }
     }
-
-    let providers_value = serde_yaml::Value::Sequence(providers);
-    write_yaml_section_to_config_locked("custom_providers", &providers_value)
+    Ok(outcome)
 }
 
 // ============================================================================
@@ -943,7 +974,88 @@ pub fn apply_switch_defaults(
         provider: Some(provider_id.to_string()),
         ..current
     };
-    set_model_config(&merged)
+    let outcome = set_model_config(&merged)?;
+    let wanted = declared_title_generation_model(settings_config);
+    if let Err(e) = sync_title_generation_model(wanted, None) {
+        log::warn!("Failed to sync Hermes auxiliary.title_generation.model: {e}");
+    }
+    Ok(outcome)
+}
+
+/// The `title_generation_model` a provider card declares, if any.
+fn declared_title_generation_model(provider: &serde_json::Value) -> Option<&str> {
+    provider
+        .get("title_generation_model")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// Pin `auxiliary.title_generation.model` to `wanted` (the active provider's
+/// `title_generation_model`; e.g. MiniMax M3.1 rejects the `reasoning_effort: none`
+/// that Hermes' title request sends, so titles use a model that accepts it), or
+/// release the pin when `wanted` is `None`.
+///
+/// Only a pin CC Switch could have written is touched: the current value must be
+/// empty or equal to a value some provider card declares (or `released`, the
+/// value of a card being deleted). A title model the user picked, or a title
+/// route pointed at its own provider / endpoint, is left alone.
+fn sync_title_generation_model(
+    wanted: Option<&str>,
+    released: Option<&str>,
+) -> Result<(), AppError> {
+    let config = read_hermes_config()?;
+    let mut aux = config
+        .get("auxiliary")
+        .and_then(|v| v.as_mapping())
+        .cloned()
+        .unwrap_or_default();
+    let k_title = serde_yaml::Value::from("title_generation");
+    let mut title = aux
+        .get(&k_title)
+        .and_then(|v| v.as_mapping())
+        .cloned()
+        .unwrap_or_default();
+    let text = |key: &str| {
+        title
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    if text("provider").is_some_and(|p| p != "auto") || text("base_url").is_some() {
+        return Ok(());
+    }
+    let current = text("model");
+    let owned = |model: &str| -> Result<bool, AppError> {
+        Ok(released == Some(model)
+            || get_providers()?
+                .values()
+                .any(|p| declared_title_generation_model(p) == Some(model)))
+    };
+    let next = match (wanted, current.as_deref()) {
+        (Some(w), Some(cur)) if w == cur => return Ok(()),
+        (Some(w), None) => Some(w),
+        (Some(w), Some(cur)) if owned(cur)? => Some(w),
+        (None, Some(cur)) if owned(cur)? => None,
+        _ => return Ok(()),
+    };
+    let k_model = serde_yaml::Value::from("model");
+    match next {
+        Some(model) => {
+            title.insert(k_model, serde_yaml::Value::from(model));
+        }
+        None => {
+            title.remove(&k_model);
+        }
+    }
+    if title.is_empty() {
+        aux.remove(&k_title);
+    } else {
+        aux.insert(k_title, serde_yaml::Value::Mapping(title));
+    }
+    write_yaml_section_to_config("auxiliary", &serde_yaml::Value::Mapping(aux)).map(|_| ())
 }
 
 // ============================================================================
@@ -967,7 +1079,7 @@ pub fn update_mcp_servers_yaml<F>(updater: F) -> Result<(), AppError>
 where
     F: FnOnce(&mut serde_yaml::Mapping) -> Result<(), AppError>,
 {
-    let _guard = hermes_write_lock().lock()?;
+    let _guard = crate::sync_utils::lock_file_operation(hermes_write_lock());
     let config = read_hermes_config()?;
     let mut servers = config
         .get("mcp_servers")
@@ -1087,7 +1199,7 @@ impl Default for HermesMemoryLimits {
 /// `user_profile_enabled` (not `user_enabled`), so the mapping to on-disk keys
 /// lives here rather than leaking to callers.
 pub fn set_memory_enabled(kind: MemoryKind, enabled: bool) -> Result<HermesWriteOutcome, AppError> {
-    let _guard = hermes_write_lock().lock()?;
+    let _guard = crate::sync_utils::lock_file_operation(hermes_write_lock());
     let config = read_hermes_config()?;
 
     let mut memory = match config.get("memory") {
@@ -1140,14 +1252,13 @@ pub fn read_memory_limits() -> Result<HermesMemoryLimits, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync_utils::MutexExt;
     use serial_test::serial;
     use std::sync::{Mutex, OnceLock};
 
     fn test_guard() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
+        LOCK.get_or_init(|| Mutex::new(())).lock_recover()
     }
 
     /// Run a test with an isolated temp home directory.
@@ -1157,28 +1268,9 @@ mod tests {
     fn with_test_home<T>(test_fn: impl FnOnce() -> T) -> T {
         let _guard = test_guard();
         let tmp = tempfile::tempdir().unwrap();
-        let old_test_home = std::env::var_os("CC_SWITCH_TEST_HOME");
-        std::env::set_var("CC_SWITCH_TEST_HOME", tmp.path());
-        // Neutralize the env vars get_hermes_dir() consults, so an ambient
-        // HERMES_HOME / LOCALAPPDATA (e.g. set by a Hermes install) can't make
-        // tests escape the temp home. Restored below.
-        let old_hermes_home = std::env::var_os("HERMES_HOME");
-        let old_local_appdata = std::env::var_os("LOCALAPPDATA");
-        std::env::remove_var("HERMES_HOME");
-        std::env::remove_var("LOCALAPPDATA");
+        let env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", tmp.path());
         let result = test_fn();
-        match old_local_appdata {
-            Some(value) => std::env::set_var("LOCALAPPDATA", value),
-            None => std::env::remove_var("LOCALAPPDATA"),
-        }
-        match old_hermes_home {
-            Some(value) => std::env::set_var("HERMES_HOME", value),
-            None => std::env::remove_var("HERMES_HOME"),
-        }
-        match old_test_home {
-            Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-            None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-        }
+        drop(env);
         result
     }
 
@@ -2010,6 +2102,118 @@ custom_providers:
 
     #[test]
     #[serial]
+    fn title_generation_model_is_pinned_and_removed_only_when_owned() {
+        with_test_home(|| {
+            let mm = serde_json::json!({
+                "base_url": "https://api.minimax.cn/v1",
+                "models": [{ "id": "MiniMax-M3.1-Flash" }, { "id": "MiniMax-M3" }],
+                "title_generation_model": "MiniMax-M3",
+            });
+            let other = serde_json::json!({ "models": [{ "id": "x" }] });
+            set_provider("minimax", mm.clone()).unwrap();
+            set_provider("other", other.clone()).unwrap();
+            let read = || {
+                read_hermes_config()
+                    .unwrap()
+                    .get("auxiliary")
+                    .and_then(|a| a.get("title_generation"))
+                    .and_then(|t| t.get("model"))
+                    .and_then(|m| m.as_str().map(String::from))
+            };
+            // user's other auxiliary settings must survive
+            write_yaml_section_to_config(
+                "auxiliary",
+                &serde_yaml::from_str(
+                    "title_generation:\n  timeout: 9\ncompression:\n  model: keep\n",
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+            apply_switch_defaults("minimax", &mm).unwrap();
+            assert_eq!(read().as_deref(), Some("MiniMax-M3"));
+            apply_switch_defaults("other", &other).unwrap();
+            assert_eq!(read(), None);
+            let cfg = read_hermes_config().unwrap();
+            assert_eq!(
+                cfg["auxiliary"]["title_generation"]["timeout"].as_i64(),
+                Some(9)
+            );
+            assert_eq!(
+                cfg["auxiliary"]["compression"]["model"].as_str(),
+                Some("keep")
+            );
+
+            // a pin the user set by hand is not removed
+            apply_switch_defaults("minimax", &mm).unwrap();
+            write_yaml_section_to_config(
+                "auxiliary",
+                &serde_yaml::from_str("title_generation:\n  model: mine\n").unwrap(),
+            )
+            .unwrap();
+            apply_switch_defaults("other", &other).unwrap();
+            assert_eq!(read().as_deref(), Some("mine"));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn title_generation_model_leaves_user_choice_and_follows_deleted_cards() {
+        with_test_home(|| {
+            let mm = serde_json::json!({
+                "models": [{ "id": "MiniMax-M3.1-Flash" }],
+                "title_generation_model": "MiniMax-M3",
+            });
+            let other = serde_json::json!({ "models": [{ "id": "x" }] });
+            set_provider("minimax", mm.clone()).unwrap();
+            set_provider("minimax_en", mm.clone()).unwrap();
+            set_provider("other", other.clone()).unwrap();
+            let title = || read_hermes_config().unwrap()["auxiliary"]["title_generation"].clone();
+            let set_title = |yaml: &str| {
+                write_yaml_section_to_config(
+                    "auxiliary",
+                    &serde_yaml::from_str(&format!("title_generation:\n{yaml}")).unwrap(),
+                )
+                .unwrap();
+            };
+
+            // a title route the user pointed at its own provider is never touched
+            set_title("  provider: openrouter\n  model: google/gemini-flash\n");
+            apply_switch_defaults("minimax", &mm).unwrap();
+            assert_eq!(title()["model"].as_str(), Some("google/gemini-flash"));
+            apply_switch_defaults("other", &other).unwrap();
+            assert_eq!(title()["model"].as_str(), Some("google/gemini-flash"));
+
+            // nor is a title model the user picked for the auto route
+            set_title("  model: my-model\n");
+            apply_switch_defaults("minimax", &mm).unwrap();
+            assert_eq!(title()["model"].as_str(), Some("my-model"));
+
+            // deleting a card that declares the pin keeps it while the active card wants it
+            set_title("  timeout: 9\n");
+            apply_switch_defaults("minimax_en", &mm).unwrap();
+            remove_provider("minimax").unwrap();
+            assert_eq!(title()["model"].as_str(), Some("MiniMax-M3"));
+            // ...and releases it once no card wants it any more
+            remove_provider("minimax_en").unwrap();
+            assert!(title()["model"].is_null());
+            assert_eq!(title()["timeout"].as_i64(), Some(9));
+
+            // a provider switched in Hermes itself leaves no pin behind on the next switch
+            set_provider("minimax", mm.clone()).unwrap();
+            apply_switch_defaults("minimax", &mm).unwrap();
+            set_model_config(&HermesModelConfig {
+                provider: Some("other".into()),
+                ..Default::default()
+            })
+            .unwrap();
+            apply_switch_defaults("other", &other).unwrap();
+            assert!(title()["model"].is_null());
+        });
+    }
+
+    #[test]
+    #[serial]
     fn apply_switch_defaults_sets_default_and_provider() {
         with_test_home(|| {
             let settings = serde_json::json!({
@@ -2263,7 +2467,7 @@ user_profile_enabled: false
             let custom = std::env::temp_dir().join("ccs-hermes-home-precedence");
             std::env::set_var("HERMES_HOME", &custom);
 
-            let dir = get_hermes_dir();
+            let dir = hermes_dir_from_env();
 
             match old {
                 Some(v) => std::env::set_var("HERMES_HOME", v),
@@ -2319,7 +2523,7 @@ user_profile_enabled: false
             let old = std::env::var_os("HERMES_HOME");
             std::env::set_var("HERMES_HOME", "   ");
 
-            let dir = get_hermes_dir();
+            let dir = hermes_dir_from_env();
 
             match old {
                 Some(v) => std::env::set_var("HERMES_HOME", v),
@@ -2344,7 +2548,7 @@ user_profile_enabled: false
             let old = std::env::var_os("HERMES_HOME");
             std::env::remove_var("HERMES_HOME");
 
-            let dir = get_hermes_dir();
+            let dir = hermes_dir_from_env();
 
             if let Some(v) = old {
                 std::env::set_var("HERMES_HOME", v);
@@ -2405,40 +2609,23 @@ user_profile_enabled: false
         );
     }
 
+    /// A test home must keep every Hermes path inside it, whatever HERMES_HOME
+    /// or the platform default (`%LOCALAPPDATA%\hermes` on Windows) says; otherwise
+    /// a test run writes into the real Hermes config and the next run reads it back.
     #[test]
     #[serial]
-    fn with_test_home_neutralizes_hermes_env_vars() {
-        // An ambient HERMES_HOME / LOCALAPPDATA (e.g. set by a Hermes install)
-        // must not leak into the test home — otherwise other tests in this
-        // module would read/write a real Hermes config via get_hermes_config_path().
-        let saved_hh = std::env::var_os("HERMES_HOME");
-        let saved_la = std::env::var_os("LOCALAPPDATA");
-        std::env::set_var("HERMES_HOME", "/ambient/hermes-home");
-        std::env::set_var("LOCALAPPDATA", "/ambient/local-appdata");
+    fn test_home_keeps_hermes_inside_it() {
+        with_test_home(|| {
+            let mut s = crate::settings::get_settings();
+            s.hermes_config_dir = None;
+            crate::settings::update_settings(s).unwrap();
+            let _env = crate::test_support::EnvVars::new()
+                .set("HERMES_HOME", "/ambient/hermes-home")
+                .set("LOCALAPPDATA", "/ambient/local-appdata");
 
-        let inside = with_test_home(|| {
-            (
-                std::env::var_os("HERMES_HOME"),
-                std::env::var_os("LOCALAPPDATA"),
-            )
+            let home = crate::config::test_home_override().unwrap();
+            assert_eq!(get_hermes_dir(), home.join(".hermes"));
+            assert!(get_hermes_config_path().starts_with(&home));
         });
-
-        match saved_hh {
-            Some(v) => std::env::set_var("HERMES_HOME", v),
-            None => std::env::remove_var("HERMES_HOME"),
-        }
-        match saved_la {
-            Some(v) => std::env::set_var("LOCALAPPDATA", v),
-            None => std::env::remove_var("LOCALAPPDATA"),
-        }
-
-        assert_eq!(
-            inside.0, None,
-            "with_test_home must clear ambient HERMES_HOME"
-        );
-        assert_eq!(
-            inside.1, None,
-            "with_test_home must clear ambient LOCALAPPDATA"
-        );
     }
 }

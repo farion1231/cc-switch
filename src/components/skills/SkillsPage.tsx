@@ -1,663 +1,1177 @@
-import {
-  useState,
-  useMemo,
-  useEffect,
-  forwardRef,
-  useImperativeHandle,
-} from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  RefreshCw,
-  Search,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  ListFilter,
   Loader2,
-  Settings,
-  type LucideIcon,
+  X,
 } from "lucide-react";
-import { toast } from "sonner";
-import { SkillCard } from "./SkillCard";
-import { RepoManagerPanel } from "./RepoManagerPanel";
+import { toast } from "@/lib/toast";
+import { settingsApi } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
+import { Notice } from "@/components/ui/notice";
+import { HoverTip } from "@/components/ui/hover-tip";
 import {
-  useDiscoverableSkills,
-  useInstalledSkills,
-  useInstallSkill,
-  useSkillRepos,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import {
   useAddSkillRepo,
+  useDiscoverableSkills,
+  useDiscoverableSkillsFailures,
+  useInstallSkill,
+  useInstalledSkills,
+  useRefreshDiscoverableSkills,
   useRemoveSkillRepo,
   useSearchSkillsSh,
+  useSkillRepos,
 } from "@/hooks/useSkills";
 import type { AppId } from "@/lib/api/types";
 import type {
   DiscoverableSkill,
+  InstalledSkill,
   SkillRepo,
+  SkillRepoFailure,
   SkillsShDiscoverableSkill,
 } from "@/lib/api/skills";
-import { formatSkillError } from "@/lib/errors/skillErrorParser";
+import {
+  formatSkillError,
+  skillErrorReason,
+} from "@/lib/errors/skillErrorParser";
+import { cn } from "@/lib/utils";
+import { MatrixSearch } from "@/components/mcp/AppMatrix";
+import { CHECKBOX_CLASS } from "@/components/mcp/formBits";
+import { countRepoSkills, displayRepoBranch } from "./RepoManagerPanel";
+import { describeRepoFailures, repoFailureKey } from "./repoFailures";
+import { GITHUB_HOST, repoWebUrl } from "./repoUrl";
+import { APP_IDS_WITH } from "@/config/appSpecs";
 
+/** 发现列表每行高度（h-14），虚拟化按这个算 */
+const ROW_HEIGHT = 56;
 export type SkillsPageSource = "repos" | "skillssh";
 
-interface SkillsPageProps {
-  initialApp?: AppId;
-  onSourceChange?: (source: SkillsPageSource) => void;
-}
-
-export interface SkillsPageHandle {
-  refresh: () => void;
-  openRepoManager: () => void;
-}
-
-type SkillsPageHeaderAction = {
-  key: string;
-  sources: readonly SkillsPageSource[];
-  labelKey: string;
-  Icon: LucideIcon;
-  execute: (page: SkillsPageHandle | null) => void;
-};
-
-const SKILLS_PAGE_HEADER_ACTIONS: readonly SkillsPageHeaderAction[] = [
-  {
-    key: "refresh-repos",
-    sources: ["repos"],
-    labelKey: "skills.refresh",
-    Icon: RefreshCw,
-    execute: (page) => page?.refresh(),
-  },
-  {
-    key: "manage-repos",
-    sources: ["repos", "skillssh"],
-    labelKey: "skills.repoManager",
-    Icon: Settings,
-    execute: (page) => page?.openRepoManager(),
-  },
-];
-
-export const getSkillsPageHeaderActions = (source: SkillsPageSource) =>
-  SKILLS_PAGE_HEADER_ACTIONS.filter((action) =>
-    action.sources.includes(source),
-  );
+type InstallRunner = <T extends { id: string }>(
+  install: (firstApp: AppId) => Promise<T[]>,
+  apps?: AppId[],
+) => Promise<{
+  installed: T[];
+  failures: Array<{ id: string; app: AppId; error: unknown }>;
+}>;
 
 const SKILLSSH_PAGE_SIZE = 20;
+const POPOVER_CLASS =
+  "z-[110] rounded-panel border border-border bg-surface p-1 text-fg-1 shadow-v7-md outline-none";
+
+/** 仓库的增删和停用（发现段的「仓库」弹层和仓库管理抽屉共用） */
+export function useSkillRepoActions() {
+  const { t } = useTranslation();
+  const addRepoMutation = useAddSkillRepo();
+  const removeRepoMutation = useRemoveSkillRepo();
+
+  const addRepo = async (repo: SkillRepo) => {
+    const discovery = await addRepoMutation.mutateAsync(repo);
+    // 已入库但没读到（下载失败、不是压缩包…）：别报「识别到 0 个」，把原因说出来（#9812）
+    const failures = discovery?.failures ?? [];
+    if (failures.length > 0) {
+      toast.warning(
+        t("skillsPage.repoFail.title", {
+          count: failures.length,
+          repos: describeRepoFailures(failures, t),
+        }),
+        { closeButton: true },
+      );
+      return;
+    }
+    toast.success(
+      t("skills.repo.addSuccess", {
+        owner: repo.owner,
+        name: repo.name,
+        count: discovery?.skills.length ?? 0,
+      }),
+      { closeButton: true },
+    );
+  };
+
+  const removeRepo = async (owner: string, name: string) => {
+    try {
+      await removeRepoMutation.mutateAsync({ owner, name });
+      toast.success(t("skills.repo.removeSuccess", { owner, name }), {
+        closeButton: true,
+      });
+    } catch (error) {
+      toast.error(t("common.error"), { description: String(error) });
+    }
+  };
+
+  /** 勾掉 = 停用：add_skill_repo 是 INSERT OR REPLACE，带 enabled=false 写回即可 */
+  const setRepoEnabled = async (repo: SkillRepo, enabled: boolean) => {
+    try {
+      await addRepoMutation.mutateAsync({ ...repo, enabled });
+    } catch (error) {
+      toast.error(t("common.error"), { description: String(error) });
+    }
+  };
+
+  return { addRepo, removeRepo, setRepoEnabled };
+}
+
+export interface SkillsShRefreshHandle {
+  canRefresh: boolean;
+  refreshing: boolean;
+  refresh: () => void;
+}
+
+interface SkillsPageProps {
+  /** 平铺一级页签传入的来源：仓库 或 skills.sh */
+  source: SkillsPageSource;
+  visibleAppIds: AppId[];
+  installTargets: AppId[];
+  onInstallTargetsChange: (apps: AppId[]) => void;
+  installTo: InstallRunner;
+  /** 「已安装 · 3 个应用 ›」：切到已安装段并定位到那一行 */
+  onShowInstalled: (skillId: string) => void;
+  onOpenRepoManager: () => void;
+  /** 没配置仓库时在空状态提供切到 skills.sh 的入口 */
+  onOpenSkillsSh?: () => void;
+  /** 安装后有应用没能启用：交给已安装段标 ⚠ */
+  onEnableFailures: (
+    failures: Array<{ id: string; app: AppId; error: unknown }>,
+  ) => void;
+  /** 把 skills.sh 的刷新状态同步给外层页头统一的刷新按钮 */
+  onSkillsShRefreshChange?: (handle: SkillsShRefreshHandle) => void;
+  initialQuery?: string;
+}
+
+interface DiscoverRow {
+  key: string;
+  name: string;
+  directory: string;
+  description: string;
+  repoOwner: string;
+  repoName: string;
+  installs?: number;
+  skill: DiscoverableSkill;
+}
+
+/** 发现行的文档地址：优先 SKILL.md 所在目录，缺省回落到仓库首页 */
+function discoverDocsUrl(row: DiscoverRow): string | undefined {
+  if (row.skill.readmeUrl) return row.skill.readmeUrl;
+  if (row.repoOwner && row.repoName) {
+    return repoWebUrl({
+      host: row.skill.repoHost,
+      owner: row.repoOwner,
+      name: row.repoName,
+    });
+  }
+  return undefined;
+}
 
 /**
- * Skills 发现面板
- * 用于浏览和安装来自仓库或 skills.sh 的 Skills
+ * 主机也算进去：仓库只按 owner/name 定位，同一路径换了主机（GitHub → GitLab）后，
+ * 之前装的那个不是同一个技能。后端把这种情况当目录冲突，这里对不上键就会落到
+ * `installedByDir` 给出同样的「目录被占用」。
  */
-export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
-  ({ initialApp = "claude", onSourceChange }, ref) => {
-    const { t } = useTranslation();
-    const [repoManagerOpen, setRepoManagerOpen] = useState(false);
-    const [searchQuery, setSearchQuery] = useState("");
-    const [filterRepo, setFilterRepo] = useState<string>("all");
-    const [filterStatus, setFilterStatus] = useState<
-      "all" | "installed" | "uninstalled"
-    >("all");
+function installedKey(
+  directory: string,
+  owner?: string,
+  name?: string,
+  host?: string,
+) {
+  const dir = directory.split(/[/\\]/).pop()?.toLowerCase() ?? "";
+  const repo = owner && name ? `${host || GITHUB_HOST}/${owner}/${name}` : "";
+  return `${dir}:${repo.toLowerCase()}`;
+}
 
-    // skills.sh 搜索状态
-    const [searchSource, setSearchSource] = useState<SkillsPageSource>("repos");
-    const [skillsShInput, setSkillsShInput] = useState("");
-    const [skillsShQuery, setSkillsShQuery] = useState("");
-    const [skillsShOffset, setSkillsShOffset] = useState(0);
-    const [accumulatedResults, setAccumulatedResults] = useState<
-      SkillsShDiscoverableSkill[]
-    >([]);
+function formatInstalls(count: number, locale: string): string {
+  try {
+    return new Intl.NumberFormat(locale, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(count);
+  } catch {
+    return String(count);
+  }
+}
 
-    // currentApp 用于安装时的默认应用
-    const currentApp = initialApp;
+/**
+ * Skills 的「仓库」与「skills.sh」平铺页：统一工具栏（左搜索 + 筛选 + 计数，右安装到）+ 纯平铺列表。
+ */
+export function SkillsPage({
+  source,
+  visibleAppIds,
+  installTargets,
+  onInstallTargetsChange,
+  installTo,
+  onShowInstalled,
+  onOpenRepoManager,
+  onOpenSkillsSh,
+  onEnableFailures,
+  onSkillsShRefreshChange,
+  initialQuery = "",
+}: SkillsPageProps) {
+  const { t, i18n } = useTranslation();
+  const [query, setQuery] = useState(initialQuery);
+  const [statusFilter, setStatusFilter] = useState<"all" | "uninstalled">(
+    "all",
+  );
+  const [skillsShQuery, setSkillsShQuery] = useState("");
+  const [skillsShOffset, setSkillsShOffset] = useState(0);
+  const [skillsShPages, setSkillsShPages] = useState<
+    Map<number, SkillsShDiscoverableSkill[]>
+  >(() => new Map());
+  const [installing, setInstalling] = useState<Set<string>>(new Set());
+  const [failed, setFailed] = useState<Record<string, string>>({});
 
-    // Queries
-    const {
-      data: discoverableSkills,
-      isLoading: loadingDiscoverable,
-      isFetching: fetchingDiscoverable,
-      refetch: refetchDiscoverable,
-    } = useDiscoverableSkills();
-    const { data: installedSkills } = useInstalledSkills();
-    const { data: repos = [], refetch: refetchRepos } = useSkillRepos();
+  const {
+    data: discoverable,
+    isLoading: loadingDiscoverable,
+    isFetching: fetchingDiscoverable,
+    isError: discoverError,
+    error: discoverErrorValue,
+  } = useDiscoverableSkills();
+  const refreshDiscoverable = useRefreshDiscoverableSkills();
+  const { data: repoFailures = [] } = useDiscoverableSkillsFailures();
+  const { data: installedSkills = [] } = useInstalledSkills();
+  const {
+    data: repos = [],
+    isLoading: loadingRepos,
+    refetch: refetchRepos,
+  } = useSkillRepos();
+  const {
+    data: skillsShResult,
+    isLoading: loadingSkillsSh,
+    isFetching: fetchingSkillsSh,
+    isPlaceholderData: placeholderSkillsSh,
+    isError: skillsShError,
+    dataUpdatedAt: skillsShUpdatedAt,
+    refetch: refetchSkillsSh,
+  } = useSearchSkillsSh(skillsShQuery, SKILLSSH_PAGE_SIZE, skillsShOffset);
+  const installMutation = useInstallSkill();
+  const { setRepoEnabled } = useSkillRepoActions();
 
-    // skills.sh 搜索
-    const {
-      data: skillsShResult,
-      isLoading: loadingSkillsSh,
-      isFetching: fetchingSkillsSh,
-      isPlaceholderData: placeholderSkillsSh,
-    } = useSearchSkillsSh(skillsShQuery, SKILLSSH_PAGE_SIZE, skillsShOffset);
+  // 按 offset 存每一页：同一页后台重拉（窗口聚焦/重连）时原地替换，不重复追加；
+  // 带上 skillsShUpdatedAt 确保返回相同数据时也同步更新。
+  useEffect(() => {
+    if (skillsShResult && !placeholderSkillsSh) {
+      setSkillsShPages((prev) => {
+        const next = skillsShOffset === 0 ? new Map() : new Map(prev);
+        next.set(skillsShOffset, skillsShResult.skills);
+        return next;
+      });
+    }
+  }, [skillsShResult, skillsShOffset, placeholderSkillsSh, skillsShUpdatedAt]);
 
-    // 当搜索结果返回时累积
-    useEffect(() => {
-      if (skillsShResult && !placeholderSkillsSh) {
-        if (skillsShOffset === 0) {
-          setAccumulatedResults(skillsShResult.skills);
-        } else {
-          setAccumulatedResults((prev) => [...prev, ...skillsShResult.skills]);
-        }
+  const accumulated = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: SkillsShDiscoverableSkill[] = [];
+    const offsets = [...skillsShPages.keys()].sort((a, b) => a - b);
+    for (const offset of offsets) {
+      for (const item of skillsShPages.get(offset) ?? []) {
+        if (seen.has(item.key)) continue;
+        seen.add(item.key);
+        merged.push(item);
       }
-    }, [skillsShResult, skillsShOffset, placeholderSkillsSh]);
+    }
+    return merged;
+  }, [skillsShPages]);
 
-    // 手动提交搜索
-    const handleSkillsShSearch = () => {
-      const trimmed = skillsShInput.trim();
-      if (trimmed.length < 2) return;
-      if (trimmed === skillsShQuery && skillsShOffset === 0) return;
+  const isSkillsSh = source === "skillssh";
+  const enabledRepos = repos.filter((repo) => repo.enabled);
+  const refetchPageZeroRef = useRef(false);
+
+  useEffect(() => {
+    if (skillsShOffset === 0 && refetchPageZeroRef.current) {
+      refetchPageZeroRef.current = false;
+      void refetchSkillsSh();
+    }
+  }, [skillsShOffset, refetchSkillsSh]);
+
+  const submitSkillsSh = () => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return;
+    if (trimmed === skillsShQuery && skillsShOffset === 0) return;
+    setSkillsShOffset(0);
+    setSkillsShPages(new Map());
+    setSkillsShQuery(trimmed);
+  };
+
+  // 第一页失败时 query key 没变，光把 offset 设回 0 什么都不会发生，要显式重新请求
+  const retrySkillsSh = () => {
+    setSkillsShPages(new Map());
+    if (skillsShOffset === 0) {
+      void refetchSkillsSh();
+    } else {
+      refetchPageZeroRef.current = true;
       setSkillsShOffset(0);
-      setAccumulatedResults([]);
-      setSkillsShQuery(trimmed);
-    };
+    }
+  };
 
-    // Mutations
-    const installMutation = useInstallSkill();
-    const addRepoMutation = useAddSkillRepo();
-    const removeRepoMutation = useRemoveSkillRepo();
+  // 页头刷新：不先清空已展示的列表；翻过页时回到第一页并强制重拉（不吃 5 分钟缓存）
+  const refreshSkillsSh = () => {
+    if (skillsShQuery.length < 2) return;
+    if (skillsShOffset === 0) {
+      void refetchSkillsSh();
+    } else {
+      refetchPageZeroRef.current = true;
+      setSkillsShOffset(0);
+    }
+  };
 
-    // 已安装的 skill key 集合（使用 directory + repoOwner + repoName 组合判断）
-    const installedKeys = useMemo(() => {
-      if (!installedSkills) return new Set<string>();
-      return new Set(
-        installedSkills.map((s) => {
-          // 构建唯一 key：directory + repoOwner + repoName
-          const owner = s.repoOwner?.toLowerCase() || "";
-          const name = s.repoName?.toLowerCase() || "";
-          return `${s.directory.toLowerCase()}:${owner}:${name}`;
-        }),
-      );
-    }, [installedSkills]);
+  const refreshSkillsShRef = useRef(refreshSkillsSh);
+  refreshSkillsShRef.current = refreshSkillsSh;
 
-    type DiscoverableSkillItem = DiscoverableSkill & { installed: boolean };
-
-    // 从可发现技能中提取所有仓库选项
-    const repoOptions = useMemo(() => {
-      if (!discoverableSkills) return [];
-      const repoSet = new Set<string>();
-      discoverableSkills.forEach((s) => {
-        if (s.repoOwner && s.repoName) {
-          repoSet.add(`${s.repoOwner}/${s.repoName}`);
-        }
-      });
-      return Array.from(repoSet).sort();
-    }, [discoverableSkills]);
-
-    // 为发现列表补齐 installed 状态，供 SkillCard 使用
-    const skills: DiscoverableSkillItem[] = useMemo(() => {
-      if (!discoverableSkills) return [];
-      return discoverableSkills.map((d) => {
-        // 同时处理 / 和 \ 路径分隔符（兼容 Windows 和 Unix）
-        const installName =
-          d.directory.split(/[/\\]/).pop()?.toLowerCase() ||
-          d.directory.toLowerCase();
-        // 使用 directory + repoOwner + repoName 组合判断是否已安装
-        const key = `${installName}:${d.repoOwner.toLowerCase()}:${d.repoName.toLowerCase()}`;
-        return {
-          ...d,
-          installed: installedKeys.has(key),
-        };
-      });
-    }, [discoverableSkills, installedKeys]);
-
-    // 检查 skills.sh 结果的安装状态
-    const isSkillsShInstalled = (skill: SkillsShDiscoverableSkill): boolean => {
-      const key = `${skill.directory.toLowerCase()}:${skill.repoOwner.toLowerCase()}:${skill.repoName.toLowerCase()}`;
-      return installedKeys.has(key);
-    };
-
-    const loading =
-      searchSource === "repos"
-        ? loadingDiscoverable || fetchingDiscoverable
-        : false;
-
-    useImperativeHandle(ref, () => ({
-      refresh: () => {
-        refetchDiscoverable();
-        refetchRepos();
-      },
-      openRepoManager: () => setRepoManagerOpen(true),
-    }));
-
-    // skills.sh 结果转为 DiscoverableSkill（复用现有安装流程）
-    const toDiscoverableSkill = (
-      s: SkillsShDiscoverableSkill,
-    ): DiscoverableSkill => ({
-      key: s.key,
-      name: s.name,
-      description: "",
-      directory: s.directory,
-      repoOwner: s.repoOwner,
-      repoName: s.repoName,
-      repoBranch: s.repoBranch,
-      readmeUrl: s.readmeUrl,
+  useEffect(() => {
+    if (!isSkillsSh || !onSkillsShRefreshChange) return;
+    onSkillsShRefreshChange({
+      canRefresh: skillsShQuery.length >= 2,
+      refreshing: fetchingSkillsSh,
+      refresh: () => refreshSkillsShRef.current(),
     });
+  }, [isSkillsSh, skillsShQuery, fetchingSkillsSh, onSkillsShRefreshChange]);
 
-    const handleInstall = async (key: string) => {
-      let skill: DiscoverableSkill | undefined;
+  // ─── 已安装 / 目录名占用 ────────────────────────────────────────────
+  const installedByKey = useMemo(() => {
+    const map = new Map<string, InstalledSkill>();
+    for (const skill of installedSkills) {
+      map.set(
+        installedKey(
+          skill.directory,
+          skill.repoOwner,
+          skill.repoName,
+          skill.repoHost,
+        ),
+        skill,
+      );
+    }
+    return map;
+  }, [installedSkills]);
 
-      if (searchSource === "skillssh") {
-        const found = accumulatedResults.find((s) => s.key === key);
-        if (found) {
-          skill = toDiscoverableSkill(found);
-        }
-      } else {
-        skill = discoverableSkills?.find((s) => s.key === key);
-      }
+  const installedByDir = useMemo(() => {
+    const map = new Map<string, InstalledSkill>();
+    for (const skill of installedSkills) {
+      map.set(skill.directory.toLowerCase(), skill);
+    }
+    return map;
+  }, [installedSkills]);
 
-      if (!skill) {
-        toast.error(t("skills.notFound"));
-        return;
-      }
+  const enabledAppCount = (skill: InstalledSkill) =>
+    APP_IDS_WITH.skills.filter((app) => skill.apps[app]).length;
 
-      try {
+  const sourceLabel = (skill: InstalledSkill) =>
+    skill.repoOwner && skill.repoName
+      ? `${skill.repoOwner}/${skill.repoName}`
+      : t("skillsPage.source.local");
+
+  // ─── 行数据 ─────────────────────────────────────────────────────────
+  const repoRows: DiscoverRow[] = useMemo(
+    () =>
+      (discoverable ?? []).map((skill) => ({
+        key: skill.key,
+        name: skill.name,
+        directory: skill.directory,
+        description: skill.description,
+        repoOwner: skill.repoOwner,
+        repoName: skill.repoName,
+        skill,
+      })),
+    [discoverable],
+  );
+
+  const skillsShRows: DiscoverRow[] = useMemo(
+    () =>
+      accumulated.map((item) => ({
+        key: item.key,
+        name: item.name,
+        directory: item.directory,
+        description: "",
+        repoOwner: item.repoOwner,
+        repoName: item.repoName,
+        installs: item.installs,
+        skill: {
+          key: item.key,
+          name: item.name,
+          description: "",
+          directory: item.directory,
+          repoOwner: item.repoOwner,
+          repoName: item.repoName,
+          repoBranch: item.repoBranch,
+          readmeUrl: item.readmeUrl,
+        },
+      })),
+    [accumulated],
+  );
+
+  const statusOf = (row: DiscoverRow) => {
+    const installed = installedByKey.get(
+      installedKey(
+        row.directory,
+        row.repoOwner,
+        row.repoName,
+        row.skill.repoHost,
+      ),
+    );
+    if (installed) return { kind: "installed" as const, skill: installed };
+    const dir = row.directory.split(/[/\\]/).pop()?.toLowerCase() ?? "";
+    const owner = installedByDir.get(dir);
+    if (owner) return { kind: "conflict" as const, skill: owner };
+    return { kind: "available" as const };
+  };
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleRows = isSkillsSh
+    ? skillsShRows
+    : repoRows.filter((row) => {
+        if (
+          statusFilter === "uninstalled" &&
+          statusOf(row).kind !== "available"
+        )
+          return false;
+        if (!normalizedQuery) return true;
+        return [
+          row.name,
+          row.directory,
+          row.description,
+          `${row.repoOwner}/${row.repoName}`,
+        ].some((value) => value?.toLowerCase().includes(normalizedQuery));
+      });
+
+  // 列表虚拟化：几个仓库加起来上千行，只渲染可视区域和前后各几行（每行固定 56）
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: visibleRows.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    getItemKey: (index) => visibleRows[index]?.key ?? index,
+    overscan: 8,
+  });
+
+  // ─── 安装 ───────────────────────────────────────────────────────────
+  const names = (apps: AppId[]) =>
+    apps.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
+
+  const handleInstall = async (row: DiscoverRow) => {
+    if (installing.has(row.key)) return;
+    setInstalling((prev) => new Set(prev).add(row.key));
+    setFailed((prev) => {
+      const next = { ...prev };
+      delete next[row.key];
+      return next;
+    });
+    try {
+      const { failures } = await installTo(async (firstApp) => [
         await installMutation.mutateAsync({
-          skill,
-          currentApp,
-        });
-        toast.success(t("skills.installSuccess", { name: skill.name }), {
-          closeButton: true,
-        });
-      } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : String(error);
-        const { title, description } = formatSkillError(
-          errorMessage,
-          t,
-          "skills.installFailed",
-        );
-        toast.error(title, {
-          description,
-          duration: 10000,
-        });
-        console.error("Install skill failed:", error);
-      }
-    };
-
-    const handleUninstall = async (_directory: string) => {
-      // 在发现面板中，不支持卸载，需要在主面板中操作
-      toast.info(t("skills.uninstallInMainPanel"));
-    };
-
-    const handleAddRepo = async (repo: SkillRepo) => {
-      try {
-        await addRepoMutation.mutateAsync(repo);
-        // Await discovery so we can report the real count
-        const { data: freshSkills } = await refetchDiscoverable();
-        const count =
-          freshSkills?.filter(
-            (s) =>
-              s.repoOwner === repo.owner &&
-              s.repoName === repo.name &&
-              (s.repoBranch || "main") === (repo.branch || "main"),
-          ).length ?? 0;
-        toast.success(
-          t("skills.repo.addSuccess", {
-            owner: repo.owner,
-            name: repo.name,
-            count,
+          skill: row.skill,
+          currentApp: firstApp,
+        }),
+      ]);
+      toast.success(
+        t("skillsPage.toast.installed", {
+          name: row.name,
+          apps: names(installTargets),
+        }),
+        { closeButton: true },
+      );
+      if (failures.length) {
+        onEnableFailures(failures);
+        toast.warning(
+          t("skillsPage.toast.enableFailed", {
+            apps: names(failures.map((failure) => failure.app)),
           }),
           { closeButton: true },
         );
-      } catch (error) {
-        toast.error(t("common.error"), {
-          description: String(error),
-        });
       }
-    };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const { title, description } = formatSkillError(
+        message,
+        t,
+        "skills.installFailed",
+      );
+      setFailed((prev) => ({ ...prev, [row.key]: description || title }));
+    } finally {
+      setInstalling((prev) => {
+        const next = new Set(prev);
+        next.delete(row.key);
+        return next;
+      });
+    }
+  };
 
-    const handleRemoveRepo = async (owner: string, name: string) => {
-      try {
-        await removeRepoMutation.mutateAsync({ owner, name });
-        toast.success(t("skills.repo.removeSuccess", { owner, name }), {
-          closeButton: true,
+  const reload = () => {
+    void refreshDiscoverable();
+    void refetchRepos();
+  };
+
+  // ─── 渲染 ───────────────────────────────────────────────────────────
+  const installToLabel =
+    installTargets.length <= 2
+      ? names(installTargets)
+      : t("skillsPage.installTo.many", {
+          first: APP_DISPLAY_NAME[installTargets[0]],
+          count: installTargets.length,
         });
-      } catch (error) {
-        toast.error(t("common.error"), {
-          description: String(error),
-        });
+
+  const loadingList = isSkillsSh
+    ? (loadingSkillsSh || fetchingSkillsSh) && accumulated.length === 0
+    : loadingDiscoverable || (fetchingDiscoverable && !discoverable?.length);
+
+  const hasMoreSkillsSh =
+    isSkillsSh &&
+    skillsShResult &&
+    accumulated.length < skillsShResult.totalCount;
+
+  const renderEmpty = () => {
+    let title = "";
+    let body = "";
+    let buttons: Array<{ label: string; onClick: () => void }> = [];
+    if (isSkillsSh) {
+      if (skillsShQuery.length < 2) {
+        body = t("skillsPage.discover.skillsShHint");
+      } else if (skillsShError) {
+        title = t("skills.skillssh.error");
+        buttons = [{ label: t("common.retry"), onClick: retrySkillsSh }];
+      } else {
+        title = t("skillsPage.discover.skillsShNone", { query: skillsShQuery });
       }
-    };
-
-    // 过滤技能列表（仓库模式）
-    const filteredSkills = useMemo(() => {
-      // 按仓库筛选
-      const byRepo = skills.filter((skill) => {
-        if (filterRepo === "all") return true;
-        const skillRepo = `${skill.repoOwner}/${skill.repoName}`;
-        return skillRepo === filterRepo;
-      });
-
-      // 按安装状态筛选
-      const byStatus = byRepo.filter((skill) => {
-        if (filterStatus === "installed") return skill.installed;
-        if (filterStatus === "uninstalled") return !skill.installed;
-        return true;
-      });
-
-      // 按搜索关键词筛选
-      if (!searchQuery.trim()) return byStatus;
-
-      const query = searchQuery.toLowerCase();
-      return byStatus.filter((skill) => {
-        const name = skill.name?.toLowerCase() || "";
-        const repo =
-          skill.repoOwner && skill.repoName
-            ? `${skill.repoOwner}/${skill.repoName}`.toLowerCase()
-            : "";
-
-        return name.includes(query) || repo.includes(query);
-      });
-    }, [skills, searchQuery, filterRepo, filterStatus]);
-
-    // 是否有更多 skills.sh 结果
-    const hasMoreSkillsSh =
-      skillsShResult && accumulatedResults.length < skillsShResult.totalCount;
-    const searchingSkillsSh =
-      (loadingSkillsSh || fetchingSkillsSh) && accumulatedResults.length === 0;
-
-    // 无仓库配置时默认切换到 skills.sh；仓库发现结果为空时仍保留仓库视图，方便手动刷新重试。
-    const effectiveSource =
-      searchSource === "repos" && repos.length === 0 && !loading
-        ? "skillssh"
-        : searchSource;
-
-    useEffect(() => {
-      onSourceChange?.(effectiveSource);
-    }, [effectiveSource, onSourceChange]);
-
+    } else if (discoverError) {
+      title = t("skillsPage.discover.loadFailed");
+      body = String(discoverErrorValue ?? "");
+      buttons = [
+        { label: t("common.retry"), onClick: reload },
+        {
+          label: t("skillsPage.discover.manageRepos"),
+          onClick: onOpenRepoManager,
+        },
+      ];
+    } else if (!loadingRepos && repos.length === 0) {
+      title = t("skills.repo.empty");
+      buttons = [
+        {
+          label: t("skillsPage.discover.manageRepos"),
+          onClick: onOpenRepoManager,
+        },
+        ...(onOpenSkillsSh
+          ? [{ label: "skills.sh", onClick: onOpenSkillsSh }]
+          : []),
+      ];
+    } else if (repoRows.length === 0) {
+      // 后端逐仓库报告了失败：如实写哪些没读到、为什么；否则是读到了但里面没有 Skill
+      title =
+        repoFailures.length > 0
+          ? t("skillsPage.discover.loadFailed")
+          : t("skillsPage.discover.noneRead");
+      body =
+        repoFailures.length > 0
+          ? t("skillsPage.repoFail.title", {
+              count: repoFailures.length,
+              repos: describeRepoFailures(repoFailures, t),
+            })
+          : t("skillsPage.discover.noneReadBody", {
+              count: enabledRepos.length,
+            });
+      buttons = [
+        { label: t("common.retry"), onClick: reload },
+        {
+          label: t("skillsPage.discover.manageRepos"),
+          onClick: onOpenRepoManager,
+        },
+      ];
+    } else if (statusFilter === "uninstalled" && !normalizedQuery) {
+      title = t("skillsPage.discover.allInstalled");
+      buttons = [
+        {
+          label: t("skillsPage.discover.showAll"),
+          onClick: () => setStatusFilter("all"),
+        },
+      ];
+    } else {
+      title = t("skillsPage.noMatch", { query: query.trim() });
+      buttons = [
+        {
+          label: t("mcpPage.clearSearch"),
+          onClick: () => {
+            setQuery("");
+            setStatusFilter("all");
+          },
+        },
+      ];
+    }
     return (
-      <div className="px-6 flex flex-col flex-1 min-h-0 overflow-hidden bg-background/50">
-        {/* 技能网格（可滚动详情区域） */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden animate-fade-in">
-          <div className="py-4">
-            {/* 搜索来源切换 + 搜索框 */}
-            <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-center">
-              {/* 来源切换 */}
-              <div className="inline-flex gap-1 rounded-md border border-border-default bg-background p-1 shrink-0">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={effectiveSource === "repos" ? "default" : "ghost"}
-                  className={
-                    effectiveSource === "repos"
-                      ? "shadow-sm min-w-[64px]"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted min-w-[64px]"
-                  }
-                  onClick={() => setSearchSource("repos")}
-                >
-                  {t("skills.searchSource.repos")}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={effectiveSource === "skillssh" ? "default" : "ghost"}
-                  className={
-                    effectiveSource === "skillssh"
-                      ? "shadow-sm min-w-[80px]"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted min-w-[80px]"
-                  }
-                  onClick={() => setSearchSource("skillssh")}
-                >
-                  skills.sh
-                </Button>
-              </div>
-
-              {effectiveSource === "repos" ? (
-                <>
-                  {/* 仓库模式搜索框 */}
-                  <div className="relative flex-1 min-w-0">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      type="text"
-                      placeholder={t("skills.searchPlaceholder")}
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="pl-9 pr-3"
-                    />
-                  </div>
-                  {/* 仓库筛选 */}
-                  <div className="w-full md:w-56">
-                    <Select value={filterRepo} onValueChange={setFilterRepo}>
-                      <SelectTrigger className="bg-card border shadow-sm text-foreground">
-                        <SelectValue
-                          placeholder={t("skills.filter.repo")}
-                          className="text-left truncate"
-                        />
-                      </SelectTrigger>
-                      <SelectContent className="bg-card text-foreground shadow-lg max-h-64 min-w-[var(--radix-select-trigger-width)]">
-                        <SelectItem
-                          value="all"
-                          className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                        >
-                          {t("skills.filter.allRepos")}
-                        </SelectItem>
-                        {repoOptions.map((repo) => (
-                          <SelectItem
-                            key={repo}
-                            value={repo}
-                            className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                            title={repo}
-                          >
-                            <span className="truncate block max-w-[200px]">
-                              {repo}
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {/* 安装状态筛选 */}
-                  <div className="w-full md:w-36">
-                    <Select
-                      value={filterStatus}
-                      onValueChange={(val) =>
-                        setFilterStatus(
-                          val as "all" | "installed" | "uninstalled",
-                        )
-                      }
-                    >
-                      <SelectTrigger className="bg-card border shadow-sm text-foreground">
-                        <SelectValue
-                          placeholder={t("skills.filter.placeholder")}
-                          className="text-left"
-                        />
-                      </SelectTrigger>
-                      <SelectContent className="bg-card text-foreground shadow-lg">
-                        <SelectItem
-                          value="all"
-                          className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                        >
-                          {t("skills.filter.all")}
-                        </SelectItem>
-                        <SelectItem
-                          value="installed"
-                          className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                        >
-                          {t("skills.filter.installed")}
-                        </SelectItem>
-                        <SelectItem
-                          value="uninstalled"
-                          className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                        >
-                          {t("skills.filter.uninstalled")}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {searchQuery && (
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      {t("skills.count", { count: filteredSkills.length })}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <>
-                  {/* skills.sh 搜索框 */}
-                  <div className="relative flex-1 min-w-0">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      type="text"
-                      placeholder={t("skills.skillssh.searchPlaceholder")}
-                      value={skillsShInput}
-                      onChange={(e) => setSkillsShInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleSkillsShSearch();
-                      }}
-                      className="pl-9 pr-3"
-                    />
-                  </div>
-                  <Button
-                    size="sm"
-                    onClick={handleSkillsShSearch}
-                    disabled={
-                      skillsShInput.trim().length < 2 || fetchingSkillsSh
-                    }
-                    className="shrink-0"
-                  >
-                    {fetchingSkillsSh ? (
-                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                    ) : (
-                      <Search className="h-3.5 w-3.5 mr-1.5" />
-                    )}
-                    {t("skills.search")}
-                  </Button>
-                </>
-              )}
-            </div>
-
-            {/* 内容区域 */}
-            {effectiveSource === "repos" ? (
-              /* ===== 仓库模式 ===== */
-              loading ? (
-                <div className="flex items-center justify-center h-64">
-                  <RefreshCw className="h-8 w-8 animate-spin text-muted-foreground" />
-                </div>
-              ) : skills.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-64 text-center">
-                  <p className="text-lg font-medium text-foreground">
-                    {t("skills.empty")}
-                  </p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {t("skills.emptyDescription")}
-                  </p>
-                  <Button
-                    variant="link"
-                    onClick={() => setRepoManagerOpen(true)}
-                    className="mt-3 text-sm font-normal"
-                  >
-                    {t("skills.addRepo")}
-                  </Button>
-                </div>
-              ) : filteredSkills.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-48 text-center">
-                  <p className="text-lg font-medium text-foreground">
-                    {t("skills.noResults")}
-                  </p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {t("skills.emptyDescription")}
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {filteredSkills.map((skill) => (
-                    <SkillCard
-                      key={skill.key}
-                      skill={skill}
-                      onInstall={handleInstall}
-                      onUninstall={handleUninstall}
-                    />
-                  ))}
-                </div>
-              )
-            ) : (
-              /* ===== skills.sh 模式 ===== */
-              <>
-                {searchingSkillsSh ? (
-                  <div className="flex items-center justify-center h-64">
-                    <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                    <span className="ml-3 text-sm text-muted-foreground">
-                      {t("skills.skillssh.loading")}
-                    </span>
-                  </div>
-                ) : skillsShQuery.length < 2 ? (
-                  <div className="flex flex-col items-center justify-center h-64 text-center">
-                    <Search className="h-12 w-12 text-muted-foreground/30 mb-4" />
-                    <p className="text-sm text-muted-foreground">
-                      {t("skills.skillssh.searchPlaceholder")}
-                    </p>
-                  </div>
-                ) : accumulatedResults.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center h-48 text-center">
-                    <p className="text-lg font-medium text-foreground">
-                      {t("skills.skillssh.noResults", {
-                        query: skillsShQuery,
-                      })}
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {accumulatedResults.map((skill) => {
-                        const installed = isSkillsShInstalled(skill);
-                        return (
-                          <SkillCard
-                            key={skill.key}
-                            skill={{
-                              ...toDiscoverableSkill(skill),
-                              installed,
-                            }}
-                            installs={skill.installs}
-                            onInstall={handleInstall}
-                            onUninstall={handleUninstall}
-                          />
-                        );
-                      })}
-                    </div>
-
-                    {/* 加载更多 + 底部信息 */}
-                    <div className="mt-6 flex flex-col items-center gap-2">
-                      {hasMoreSkillsSh && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={fetchingSkillsSh}
-                          onClick={() =>
-                            setSkillsShOffset(
-                              (prev) => prev + SKILLSSH_PAGE_SIZE,
-                            )
-                          }
-                        >
-                          {fetchingSkillsSh ? (
-                            <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                          ) : null}
-                          {t("skills.skillssh.loadMore")}
-                        </Button>
-                      )}
-                      <p className="text-xs text-muted-foreground">
-                        {t("skills.skillssh.poweredBy")}
-                      </p>
-                    </div>
-                  </>
-                )}
-              </>
-            )}
+      <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+        {title && <h2 className="m-0 text-section">{title}</h2>}
+        {body && (
+          <p className="m-0 max-w-[460px] text-body text-fg-2">{body}</p>
+        )}
+        {buttons.length > 0 && (
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
+            {buttons.map((button) => (
+              <Button
+                key={button.label}
+                type="button"
+                variant="neutral"
+                size="regular"
+                onClick={button.onClick}
+              >
+                {button.label}
+              </Button>
+            ))}
           </div>
-        </div>
-
-        {/* 仓库管理面板 */}
-        {repoManagerOpen && (
-          <RepoManagerPanel
-            repos={repos}
-            skills={skills}
-            onAdd={handleAddRepo}
-            onRemove={handleRemoveRepo}
-            onClose={() => setRepoManagerOpen(false)}
-          />
         )}
       </div>
     );
-  },
-);
+  };
 
-SkillsPage.displayName = "SkillsPage";
+  const hasActiveFilter =
+    !isSkillsSh &&
+    (statusFilter === "uninstalled" || enabledRepos.length < repos.length);
+
+  const formatSkillCount = (count: number) =>
+    count === 1
+      ? t("skillsPage.countOne", { count })
+      : t("skillsPage.count", { count });
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* 统一平铺工具栏（min-h-14 可换行，对齐 MCP / Plugins / 已安装）：左搜索 + 筛选 + 计数，右安装到 */}
+      <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2">
+        <MatrixSearch
+          className="w-[320px] min-w-[180px] shrink"
+          inputId={`sk-${source}-search`}
+          value={query}
+          onValueChange={setQuery}
+          onEnter={isSkillsSh ? submitSkillsSh : undefined}
+          placeholder={
+            isSkillsSh
+              ? t("skillsPage.discover.skillsShPlaceholder")
+              : t("skillsPage.discover.searchPlaceholder")
+          }
+          ariaLabel={
+            isSkillsSh
+              ? t("skillsPage.discover.skillsShAria")
+              : t("skillsPage.discover.searchAria")
+          }
+          status={
+            normalizedQuery && !isSkillsSh
+              ? t("appMatrix.found", { count: visibleRows.length })
+              : ""
+          }
+        />
+        {!isSkillsSh && (
+          <>
+            <ReposFilterPopover
+              repos={repos}
+              discoverable={discoverable ?? []}
+              failures={repoFailures}
+              onlyUninstalled={statusFilter === "uninstalled"}
+              active={hasActiveFilter}
+              onOnlyUninstalledChange={(checked) =>
+                setStatusFilter(checked ? "uninstalled" : "all")
+              }
+              onToggleRepo={setRepoEnabled}
+              onManage={onOpenRepoManager}
+            />
+            {statusFilter === "uninstalled" && (
+              <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-control bg-subtle px-2 text-caption text-fg-1">
+                <span>{t("skillsPage.discover.onlyUninstalled")}</span>
+                <button
+                  type="button"
+                  aria-label={t("skillsPage.clearFilters")}
+                  onClick={() => setStatusFilter("all")}
+                  className="rounded-sm text-fg-3 transition-colors hover:text-fg-1"
+                >
+                  <X className="h-3 w-3" strokeWidth={2} />
+                </button>
+              </span>
+            )}
+            {repos.length > 0 && enabledRepos.length < repos.length && (
+              <span className="inline-flex h-6 shrink-0 items-center rounded-control bg-subtle px-2 text-caption tabular-nums text-fg-1">
+                {t("skillsPage.repos.buttonSome", {
+                  count: enabledRepos.length,
+                  total: repos.length,
+                })}
+              </span>
+            )}
+          </>
+        )}
+        {!loadingList &&
+          (isSkillsSh ? accumulated.length > 0 : repoRows.length > 0) && (
+            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-2">
+              {isSkillsSh
+                ? formatSkillCount(
+                    skillsShResult?.totalCount ?? accumulated.length,
+                  )
+                : visibleRows.length === repoRows.length
+                  ? formatSkillCount(repoRows.length)
+                  : t("skillsPage.countFiltered", {
+                      shown: visibleRows.length,
+                      count: repoRows.length,
+                    })}
+            </span>
+          )}
+        <div className="flex-1" />
+        <InstallToPopover
+          label={installToLabel}
+          fullLabel={t("skillsPage.installTo.button", {
+            apps: names(installTargets),
+          })}
+          visibleAppIds={visibleAppIds}
+          targets={installTargets}
+          onChange={onInstallTargetsChange}
+        />
+      </div>
+
+      {/* 部分仓库没读到：列表照常显示读到的，横幅如实说哪些没读到。全部没读到时由空状态说明。 */}
+      {!isSkillsSh && repoFailures.length > 0 && repoRows.length > 0 && (
+        <div className="px-6 pb-3">
+          <Notice
+            tone="warning"
+            title={t("skillsPage.repoFail.title", {
+              count: repoFailures.length,
+              repos: describeRepoFailures(repoFailures, t),
+            })}
+            actions={
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                disabled={fetchingDiscoverable}
+                onClick={reload}
+              >
+                {t("common.retry")}
+              </Button>
+            }
+          >
+            {t("skillsPage.repoFail.discoverBody")}
+          </Notice>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 flex-col px-6 pb-5">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface">
+          <div
+            ref={listScrollRef}
+            className="min-h-0 overflow-auto scroll-stable"
+          >
+            {loadingList ? (
+              <div className="flex items-center justify-center gap-2 py-16 text-body text-fg-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {isSkillsSh
+                  ? t("skills.skillssh.loading")
+                  : t("skills.loading")}
+              </div>
+            ) : visibleRows.length === 0 ? (
+              renderEmpty()
+            ) : (
+              <ul
+                aria-label={t("skillsPage.discover.listLabel")}
+                className="relative m-0 min-w-[520px] list-none p-0"
+                style={{ height: rowVirtualizer.getTotalSize() }}
+              >
+                {rowVirtualizer.getVirtualItems().map((item) => {
+                  const index = item.index;
+                  const row = visibleRows[index];
+                  const status = statusOf(row);
+                  const isInstalling = installing.has(row.key);
+                  const failure = failed[row.key];
+                  const line2Id = `sk-d-${index}-line2`;
+                  const repo = `${row.repoOwner}/${row.repoName}`;
+                  const docsUrl = discoverDocsUrl(row);
+                  return (
+                    <li
+                      key={item.key}
+                      aria-setsize={visibleRows.length}
+                      aria-posinset={index + 1}
+                      className={cn(
+                        "absolute inset-x-0 top-0 flex h-14 items-center gap-3 pe-3 ps-4",
+                        index > 0 && "border-t border-border",
+                      )}
+                      style={{ transform: `translateY(${item.start}px)` }}
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate text-body font-medium">
+                            {row.name}
+                          </span>
+                          {!isSkillsSh && (
+                            <span
+                              title={repo}
+                              className="min-w-0 shrink truncate font-mono text-caption text-fg-3"
+                            >
+                              {repo}
+                            </span>
+                          )}
+                          {typeof row.installs === "number" && (
+                            <span
+                              className="inline-flex shrink-0 items-center gap-0.5 text-caption text-fg-2"
+                              title={t("skills.skillssh.installs", {
+                                count: row.installs,
+                              })}
+                            >
+                              <Download
+                                aria-hidden="true"
+                                className="h-3 w-3"
+                                strokeWidth={2}
+                              />
+                              {formatInstalls(row.installs, i18n.language)}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          id={line2Id}
+                          className={cn(
+                            "truncate text-caption",
+                            failure ? "text-danger-text" : "text-fg-2",
+                          )}
+                          title={failure ?? row.description}
+                        >
+                          {failure
+                            ? t("skillsPage.discover.installFailed", {
+                                reason: failure,
+                              })
+                            : isSkillsSh
+                              ? `skills.sh · ${repo}`
+                              : row.description}
+                        </span>
+                      </div>
+                      <div className="flex max-w-[180px] shrink-0 justify-end">
+                        {status.kind === "installed" ? (
+                          <button
+                            type="button"
+                            onClick={() => onShowInstalled(status.skill.id)}
+                            aria-label={t("skillsPage.discover.installedAria", {
+                              name: row.name,
+                              count: enabledAppCount(status.skill),
+                            })}
+                            className="inline-flex h-7 items-center gap-0.5 rounded-control px-2 text-body text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                          >
+                            {t("skillsPage.discover.installed")}
+                            <ChevronRight
+                              className="h-3.5 w-3.5"
+                              strokeWidth={2}
+                            />
+                          </button>
+                        ) : status.kind === "conflict" ? (
+                          <button
+                            type="button"
+                            onClick={() => onShowInstalled(status.skill.id)}
+                            className="inline-flex min-w-0 items-center gap-0.5 rounded-control px-1 text-right text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                          >
+                            <span className="min-w-0 truncate">
+                              {t("skillsPage.discover.dirTaken", {
+                                name: status.skill.name,
+                                source: sourceLabel(status.skill),
+                              })}
+                            </span>
+                            <ChevronRight
+                              className="h-3.5 w-3.5 shrink-0"
+                              strokeWidth={2}
+                            />
+                          </button>
+                        ) : isInstalling ? (
+                          <Button
+                            type="button"
+                            variant="neutral"
+                            size="compact"
+                            aria-disabled="true"
+                            aria-label={t(
+                              "skillsPage.discover.installingAria",
+                              {
+                                name: row.name,
+                              },
+                            )}
+                            className="cursor-not-allowed ps-2.5"
+                          >
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            {t("skillsPage.discover.installing")}
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="neutral"
+                            size="compact"
+                            disabled={!row.repoOwner}
+                            aria-label={
+                              failure
+                                ? t("skillsPage.discover.retryAria", {
+                                    name: row.name,
+                                  })
+                                : t("skillsPage.discover.installAria", {
+                                    name: row.name,
+                                  })
+                            }
+                            aria-describedby={failure ? line2Id : undefined}
+                            onClick={() => void handleInstall(row)}
+                          >
+                            {failure ? t("common.retry") : t("skills.install")}
+                          </Button>
+                        )}
+                      </div>
+                      {docsUrl ? (
+                        <HoverTip content={t("mcpPage.openDocs")}>
+                          <Button
+                            type="button"
+                            variant="quiet"
+                            size="icon-compact"
+                            className="shrink-0"
+                            aria-label={t("mcpPage.openDocs")}
+                            onClick={() =>
+                              void settingsApi
+                                .openExternal(docsUrl)
+                                .catch(() => undefined)
+                            }
+                          >
+                            <ExternalLink
+                              className="h-[15px] w-[15px]"
+                              strokeWidth={1.5}
+                            />
+                          </Button>
+                        </HoverTip>
+                      ) : (
+                        <span aria-hidden="true" className="w-7 shrink-0" />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+        {isSkillsSh && accumulated.length > 0 && (
+          <div className="mt-3 flex shrink-0 flex-col items-center gap-2">
+            {hasMoreSkillsSh && (
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                disabled={fetchingSkillsSh}
+                onClick={() =>
+                  setSkillsShOffset((prev) => prev + SKILLSSH_PAGE_SIZE)
+                }
+              >
+                {fetchingSkillsSh && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                {t("skills.skillssh.loadMore")}
+              </Button>
+            )}
+            <span className="text-caption text-fg-3">
+              {t("skills.skillssh.poweredBy")}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── 「安装到」弹层 ──────────────────────────────────────────────────────
+function InstallToPopover({
+  label,
+  fullLabel,
+  visibleAppIds,
+  targets,
+  onChange,
+}: {
+  label: string;
+  fullLabel: string;
+  visibleAppIds: AppId[];
+  targets: AppId[];
+  onChange: (apps: AppId[]) => void;
+}) {
+  const { t } = useTranslation();
+  const apps = APP_IDS_WITH.skills.filter((app) => visibleAppIds.includes(app));
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="neutral"
+          size="compact"
+          title={fullLabel}
+          className="min-w-0 shrink pe-2.5"
+        >
+          <span className="min-w-0 truncate">
+            {t("skillsPage.installTo.prefix")}
+            {label}
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        sideOffset={6}
+        collisionPadding={8}
+        className={cn(POPOVER_CLASS, "flex w-[280px] flex-col gap-2.5 p-3")}
+      >
+        <div className="flex items-center gap-0.5">
+          <h3 className="m-0 text-caption font-semibold text-fg-2">
+            {t("skillsPage.installTo.title")}
+          </h3>
+          <HelpTip title={t("skillsPage.installTo.helpTitle")}>
+            {t("skillsPage.installTo.help")}
+          </HelpTip>
+        </div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+          {apps.map((app) => {
+            const checked = targets.includes(app);
+            return (
+              <label
+                key={app}
+                className="flex h-6 cursor-pointer items-center gap-2 text-body"
+              >
+                <input
+                  type="checkbox"
+                  className={CHECKBOX_CLASS}
+                  checked={checked}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                      ? [...targets, app]
+                      : targets.filter((item) => item !== app);
+                    // 至少留一个：后端安装必须落到某个应用
+                    if (next.length) onChange(next);
+                  }}
+                />
+                <AppGlyph app={app} size={16} badgeClassName="bg-surface" />
+                <span className="truncate">{APP_DISPLAY_NAME[app]}</span>
+              </label>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+// ─── 「仓库」页统一筛选弹层：仅未安装 + 仓库开关 + 管理仓库 ──────────────
+function ReposFilterPopover({
+  repos,
+  discoverable,
+  failures,
+  onlyUninstalled,
+  active,
+  onOnlyUninstalledChange,
+  onToggleRepo,
+  onManage,
+}: {
+  repos: SkillRepo[];
+  discoverable: DiscoverableSkill[];
+  failures: SkillRepoFailure[];
+  onlyUninstalled: boolean;
+  active: boolean;
+  onOnlyUninstalledChange: (checked: boolean) => void;
+  onToggleRepo: (repo: SkillRepo, enabled: boolean) => Promise<void>;
+  onManage: () => void;
+}) {
+  const { t } = useTranslation();
+  const failureByRepo = new Map(
+    failures.map((failure) => [repoFailureKey(failure), failure]),
+  );
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="quiet"
+          size="compact"
+          className={cn(
+            "shrink-0 px-2.5",
+            active ? "bg-subtle text-fg-1" : "text-fg-2",
+          )}
+        >
+          <ListFilter className="h-3.5 w-3.5" strokeWidth={2} />
+          {t("skillsPage.filter.button")}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        collisionPadding={8}
+        aria-label={t("skillsPage.repos.popoverAria")}
+        className={cn(POPOVER_CLASS, "flex w-[300px] flex-col")}
+      >
+        <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-control px-2 py-1 text-body transition-colors hover:bg-subtle">
+          <input
+            type="checkbox"
+            className={CHECKBOX_CLASS}
+            checked={onlyUninstalled}
+            onChange={(event) => onOnlyUninstalledChange(event.target.checked)}
+          />
+          {t("skillsPage.discover.onlyUninstalled")}
+        </label>
+        {repos.length > 0 && (
+          <>
+            <div aria-hidden="true" className="mx-1.5 my-1 h-px bg-border" />
+            <div className="px-2 py-1 text-caption font-medium text-fg-3">
+              {t("skillsPage.filter.sourceHeading")}
+            </div>
+            <div className="flex max-h-[240px] flex-col overflow-y-auto">
+              {repos.map((repo) => {
+                const id = `${repo.owner}/${repo.name}`;
+                const failure = repo.enabled
+                  ? failureByRepo.get(repoFailureKey(repo))
+                  : undefined;
+                return (
+                  <label
+                    key={id}
+                    className="flex min-h-8 cursor-pointer items-center gap-2 rounded-control px-2 py-1 transition-colors hover:bg-subtle"
+                  >
+                    <input
+                      type="checkbox"
+                      className={CHECKBOX_CLASS}
+                      checked={repo.enabled}
+                      aria-label={t("skillsPage.repos.enableAria", {
+                        repo: id,
+                      })}
+                      onChange={(event) =>
+                        void onToggleRepo(repo, event.target.checked)
+                      }
+                    />
+                    <span className="min-w-0 flex-1 truncate font-mono text-caption">
+                      {id}
+                    </span>
+                    <span className="shrink-0 text-caption text-fg-3">
+                      {displayRepoBranch(discoverable, repo)}
+                    </span>
+                    {failure ? (
+                      <span
+                        className="shrink-0 text-right text-caption text-warning-text"
+                        title={skillErrorReason(failure.error, t)}
+                      >
+                        {t("skillsPage.repos.readFailed")}
+                      </span>
+                    ) : (
+                      <span className="w-12 shrink-0 text-right text-caption tabular-nums text-fg-2">
+                        {repo.enabled
+                          ? countRepoSkills(discoverable, repo)
+                          : t("skillsPage.repos.disabledShort")}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          </>
+        )}
+        <div aria-hidden="true" className="mx-1.5 my-1 h-px bg-border" />
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            onManage();
+          }}
+          className="flex h-8 items-center rounded-control px-2.5 text-left text-body transition-colors hover:bg-subtle"
+        >
+          {t("skillsPage.repos.manage")}
+        </button>
+      </PopoverContent>
+    </Popover>
+  );
+}
