@@ -2062,3 +2062,19 @@ fn agy_wsl_shares_route_mcp_prompt_and_skills_copy() {
             .is_symlink());
     });
 }
+
+#[test]
+#[serial]
+fn claude_wsl_primary_reports_wsl_blocked_reason() {
+    with_home(|_state, home| {
+        let dir = home.join("wsl").join(".claude");
+        let mut config = windows_plus_wsl("Ubuntu", &dir);
+        config.windows.enabled = false;
+        config.primary = "wsl:Ubuntu".into();
+        crate::settings::set_app_targets(&AppType::Claude, config, Some(path_of(&dir))).unwrap();
+        assert_eq!(
+            crate::services::claude_account::snapshot::blocked_reason(),
+            Some("wsl")
+        );
+    });
+}

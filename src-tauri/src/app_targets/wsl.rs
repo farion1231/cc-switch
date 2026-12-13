@@ -7,6 +7,8 @@
 //! - 结果缓存在设备状态目录（`wsl-environments.json`），不同步。
 
 use std::collections::BTreeMap;
+#[cfg(any(windows, test))]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
 #[cfg(windows)]
@@ -36,6 +38,9 @@ const UNRESOLVED_ENV_MAX_AGE_SECS: i64 = 5 * 60;
 
 #[cfg(any(windows, test))]
 fn is_env_cache_fresh(cached: &CachedEnv, now: i64) -> bool {
+    if cached.env.home.is_some() && cached.env.installed_apps.is_none() {
+        return false;
+    }
     let max_age = if cached.env.home.is_some() {
         ENV_MAX_AGE_SECS
     } else {
@@ -276,8 +281,157 @@ fn probe_running(distro: &str) -> LinuxEnv {
     if let Ok(routes) = routes {
         env.gateway = parse_default_gateway(&routes);
     }
+    env.installed_apps = Some(detect_installed_apps(&root, &env));
     store_cache(distro, &env);
     env
+}
+
+#[cfg(any(windows, test))]
+fn linux_path_under(root: &Path, linux_path: &str) -> PathBuf {
+    let mut out = root.to_path_buf();
+    for segment in linux_path.split('/').filter(|s| !s.is_empty()) {
+        out.push(segment);
+    }
+    out
+}
+
+#[cfg(any(windows, test))]
+fn candidate_bin_dirs(root: &Path, home: Option<&str>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = [
+        "/usr/local/bin",
+        "/usr/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/sbin",
+    ]
+    .into_iter()
+    .map(|p| linux_path_under(root, p))
+    .collect();
+
+    if let Some(home) = home.filter(|h| h.starts_with('/')) {
+        for rel in [
+            ".local/bin",
+            ".npm-global/bin",
+            ".bun/bin",
+            ".cargo/bin",
+            ".opencode/bin",
+            ".antigravity/bin",
+            ".volta/bin",
+            ".asdf/shims",
+            ".mise/shims",
+            ".local/share/pnpm",
+            ".local/share/fnm/aliases/default/bin",
+            ".nvm/current/bin",
+        ] {
+            dirs.push(linux_path_under(
+                root,
+                &format!("{}/{rel}", home.trim_end_matches('/')),
+            ));
+        }
+
+        let nvm_versions = linux_path_under(
+            root,
+            &format!("{}/.nvm/versions/node", home.trim_end_matches('/')),
+        );
+        if let Ok(entries) = std::fs::read_dir(nvm_versions) {
+            for entry in entries.flatten() {
+                let bin = entry.path().join("bin");
+                if bin.is_dir() {
+                    dirs.push(bin);
+                }
+            }
+        }
+
+        let fnm_versions = linux_path_under(
+            root,
+            &format!("{}/.fnm/node-versions", home.trim_end_matches('/')),
+        );
+        if let Ok(entries) = std::fs::read_dir(fnm_versions) {
+            for entry in entries.flatten() {
+                let bin = entry.path().join("installation").join("bin");
+                if bin.is_dir() {
+                    dirs.push(bin);
+                }
+            }
+        }
+    }
+
+    dirs
+}
+
+/// 仅通过发行版文件系统（零 shell）探测多环境应用是否已安装（存在可执行文件或配置目录/文件）。
+#[cfg(any(windows, test))]
+pub(crate) fn detect_installed_apps(root: &Path, env: &LinuxEnv) -> Vec<String> {
+    use crate::app_config::AppType;
+
+    let home = env.home.as_deref().filter(|h| h.starts_with('/'));
+    let bin_dirs = candidate_bin_dirs(root, home);
+    let has_bin = |name: &str| {
+        bin_dirs.iter().any(|dir| {
+            let candidate = dir.join(name);
+            candidate.is_file()
+                || candidate
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.file_type().is_symlink())
+        })
+    };
+    let under_home = |suffix: &str| {
+        home.map(|h| {
+            let trimmed = h.trim_end_matches('/');
+            let full = if trimmed.is_empty() {
+                format!("/{suffix}")
+            } else {
+                format!("{trimmed}/{suffix}")
+            };
+            linux_path_under(root, &full)
+        })
+    };
+
+    super::model::supported_apps()
+        .into_iter()
+        .filter(|app| {
+            let default_dir =
+                super::model::linux_default_dir(app, env).map(|p| linux_path_under(root, &p));
+            match app {
+                AppType::Claude => {
+                    has_bin("claude")
+                        || default_dir.is_some_and(|p| p.is_dir())
+                        || under_home(".claude.json").is_some_and(|p| p.is_file())
+                }
+                AppType::Codex => has_bin("codex") || default_dir.is_some_and(|p| p.is_dir()),
+                AppType::Gemini => {
+                    has_bin("gemini")
+                        || default_dir.is_some_and(|dir| {
+                            [
+                                "settings.json",
+                                ".env",
+                                "oauth_creds.json",
+                                "GEMINI.md",
+                                "google_accounts.json",
+                            ]
+                            .iter()
+                            .any(|file| dir.join(file).is_file())
+                        })
+                }
+                AppType::OpenCode => {
+                    has_bin("opencode")
+                        || default_dir.is_some_and(|p| p.is_dir())
+                        || under_home(".local/share/opencode").is_some_and(|p| p.is_dir())
+                }
+                AppType::Agy => {
+                    has_bin("agy")
+                        || under_home(".gemini/antigravity-cli").is_some_and(|p| p.is_dir())
+                        || under_home(".gemini/antigravity").is_some_and(|p| p.is_dir())
+                        || under_home(".gemini/config").is_some_and(|dir| {
+                            ["config.json", "mcp_config.json", "AGENTS.md"]
+                                .iter()
+                                .any(|file| dir.join(file).is_file())
+                        })
+                }
+                _ => false,
+            }
+        })
+        .map(|app| app.as_str().to_string())
+        .collect()
 }
 
 #[cfg(any(windows, test))]
@@ -564,11 +718,21 @@ eth1\t00000000\t0101A8C0\t0003\t0\t0\t281\t00000000\t0\t0\t0
         let resolved = CachedEnv {
             env: LinuxEnv {
                 home: Some("/home/me".into()),
+                installed_apps: Some(vec!["claude".into()]),
                 ..Default::default()
             },
             detected_at: now - (ENV_MAX_AGE_SECS - 1),
         };
         assert!(is_env_cache_fresh(&resolved, now));
+        let legacy_without_apps = CachedEnv {
+            env: LinuxEnv {
+                home: Some("/home/me".into()),
+                installed_apps: None,
+                ..Default::default()
+            },
+            detected_at: now - (ENV_MAX_AGE_SECS - 1),
+        };
+        assert!(!is_env_cache_fresh(&legacy_without_apps, now));
         let resolved_expired = CachedEnv {
             detected_at: now - ENV_MAX_AGE_SECS,
             ..resolved
@@ -592,5 +756,46 @@ eth1\t00000000\t0101A8C0\t0003\t0\t0\t281\t00000000\t0\t0\t0
             },
             now
         ));
+    }
+
+    #[test]
+    fn detect_installed_apps_distinguishes_agy_and_gemini_and_nvm_bins() {
+        let root = tempfile::tempdir().unwrap();
+        let env = LinuxEnv {
+            home: Some("/home/me".into()),
+            ..Default::default()
+        };
+        assert!(detect_installed_apps(root.path(), &env).is_empty());
+
+        // Antigravity 文件不会误判成 Gemini CLI
+        let agy_cfg = root.path().join("home/me/.gemini/config/config.json");
+        std::fs::create_dir_all(agy_cfg.parent().unwrap()).unwrap();
+        std::fs::write(&agy_cfg, "{}").unwrap();
+        assert_eq!(detect_installed_apps(root.path(), &env), vec!["agy"]);
+
+        // Gemini CLI 自身文件不会误判成其它未装工具
+        let gemini_only = tempfile::tempdir().unwrap();
+        let gem_settings = gemini_only.path().join("home/me/.gemini/settings.json");
+        std::fs::create_dir_all(gem_settings.parent().unwrap()).unwrap();
+        std::fs::write(&gem_settings, "{}").unwrap();
+        assert_eq!(
+            detect_installed_apps(gemini_only.path(), &env),
+            vec!["gemini"]
+        );
+
+        // .local/bin 与 .nvm/versions/node/*/bin 中的二进制都能探测到
+        let bins = tempfile::tempdir().unwrap();
+        let claude_bin = bins.path().join("home/me/.local/bin/claude");
+        let codex_bin = bins
+            .path()
+            .join("home/me/.nvm/versions/node/v22.0.0/bin/codex");
+        std::fs::create_dir_all(claude_bin.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(codex_bin.parent().unwrap()).unwrap();
+        std::fs::write(&claude_bin, "").unwrap();
+        std::fs::write(&codex_bin, "").unwrap();
+        assert_eq!(
+            detect_installed_apps(bins.path(), &env),
+            vec!["claude", "codex"]
+        );
     }
 }

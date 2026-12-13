@@ -17,8 +17,18 @@ vi.mock("@/lib/authBinding", () => ({
 }));
 
 vi.mock("@/components/providers/forms/ClaudeOfficialSection", () => ({
-  ClaudeOfficialSection: ({ helpSide }: { helpSide?: string }) => (
-    <div data-testid="claude" data-help-side={helpSide} />
+  ClaudeOfficialSection: ({
+    helpSide,
+    wslSubtitle,
+  }: {
+    helpSide?: string;
+    wslSubtitle?: string;
+  }) => (
+    <div
+      data-testid="claude"
+      data-help-side={helpSide}
+      data-wsl-subtitle={wslSubtitle}
+    />
   ),
 }));
 vi.mock("@/components/providers/forms/CopilotAuthSection", () => ({
@@ -27,8 +37,18 @@ vi.mock("@/components/providers/forms/CopilotAuthSection", () => ({
   ),
 }));
 vi.mock("@/components/providers/forms/CodexOAuthSection", () => ({
-  CodexOAuthSection: ({ helpSide }: { helpSide?: string }) => (
-    <div data-testid="codex" data-help-side={helpSide} />
+  CodexOAuthSection: ({
+    helpSide,
+    wslSubtitle,
+  }: {
+    helpSide?: string;
+    wslSubtitle?: string;
+  }) => (
+    <div
+      data-testid="codex"
+      data-help-side={helpSide}
+      data-wsl-subtitle={wslSubtitle}
+    />
   ),
 }));
 vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
@@ -37,8 +57,21 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
   ),
 }));
 vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
-  AgyOAuthSection: ({ helpSide }: { helpSide?: string }) => (
-    <div data-testid="agy" data-help-side={helpSide} />
+  AgyOAuthSection: ({
+    helpSide,
+    wslActive,
+    wslSubtitle,
+  }: {
+    helpSide?: string;
+    wslActive?: boolean;
+    wslSubtitle?: string;
+  }) => (
+    <div
+      data-testid="agy"
+      data-help-side={helpSide}
+      data-wsl-active={wslActive ? "true" : undefined}
+      data-wsl-subtitle={wslSubtitle}
+    />
   ),
 }));
 vi.mock("@/components/providers/KimiAccountLogin", () => ({
@@ -408,5 +441,48 @@ describe("AuthCenterPanel card order and visibility", () => {
     };
     rerender(<AuthCenterPanel />);
     expect(cardHelpSides()).toEqual([["workbuddy", "bottom"]]);
+  });
+
+  it("shows Windows-only WSL notice and section subtitles only when WSL targets are configured", () => {
+    mocks.settings = undefined;
+    const { rerender } = render(<AuthCenterPanel />);
+    expect(
+      screen.queryByText("授权中心的官方登录仅作用于 Windows 本机"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("claude")).not.toHaveAttribute(
+      "data-wsl-subtitle",
+    );
+    expect(screen.getByTestId("agy")).not.toHaveAttribute("data-wsl-active");
+
+    mocks.settings = {
+      appTargets: {
+        claude: {
+          primary: "windows",
+          windows: { enabled: true },
+          wsl: [{ distro: "Alpine", enabled: true }],
+        },
+        agy: {
+          primary: "windows",
+          windows: { enabled: true },
+          wsl: [{ distro: "Alpine", enabled: true }],
+        },
+      },
+    };
+    rerender(<AuthCenterPanel />);
+    expect(
+      screen.getByText("授权中心的官方登录仅作用于 Windows 本机"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("claude")).toHaveAttribute(
+      "data-wsl-subtitle",
+      "仅作用于 Windows 本机登录，不会同步到 WSL。",
+    );
+    expect(screen.getByTestId("codex")).not.toHaveAttribute(
+      "data-wsl-subtitle",
+    );
+    expect(screen.getByTestId("agy")).toHaveAttribute("data-wsl-active", "true");
+    expect(screen.getByTestId("agy")).toHaveAttribute(
+      "data-wsl-subtitle",
+      "仅作用于 Windows 本机登录，不会同步到 WSL。",
+    );
   });
 });

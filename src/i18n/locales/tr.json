@@ -5535,6 +5535,15 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
+    },
+    "wsl": {
+      "noticeTitle": "Yetkilendirme Merkezi resmi oturumları yalnızca Windows için geçerlidir",
+      "noticeBody": "WSL çoklu ortam eşitlemesi etkin olduğunda yönetilen hesaplar WSL'ye kopyalanmaz; her WSL dağıtımı kendi oturumunu kullanır. Yerel yönlendirme modunda GitHub Copilot / ChatGPT / xAI ön ayarları ve Claude Code / Codex rotaları paylaşılan Windows yönlendiricisi üzerinden WSL'den kullanılabilir.",
+      "windowsOnlySubtitle": "Yalnızca Windows yerel oturumu için geçerlidir; WSL'ye eşitlenmez.",
+      "codexSubtitle": "Yönetilen bağlama Windows ve yerel yönlendirme içindir (ortak rotada WSL tarafından kullanılabilir; WSL doğrudan modunda kendi oturumunu kullanır).",
+      "agyWslPrimaryNotice": "Antigravity şu anda yalnızca WSL'yi hedefliyor: buradaki hesaplar Windows Kimlik Bilgisi Yöneticisi oturumunu yönetir ve WSL tarafından kullanılmaz.",
+      "agyInUseWindows": "Antigravity (Windows) kullanıyor",
+      "agySwitchWindows": "Windows Antigravity'yi bu hesaba geçir"
     }
   },
   "kimi": {
@@ -5816,12 +5825,14 @@
     },
     "env": {
       "unavailable": "Dağıtım kullanılamıyor · özgün dizin korunur; yeniden algılayın veya işareti kaldırın",
-      "running": "Çalışıyor",
-      "stopped": "Durdu",
+      "running": "WSL çalışıyor",
+      "stopped": "WSL durduruldu",
       "noHome": "Ana dizin bulunamadı; özel bir dizin girin",
       "cached": "son algılama",
       "willStart": "yazarken başlatılacak",
-      "probeFailed": "bu kez algılama başarısız"
+      "probeFailed": "bu kez algılama başarısız",
+      "installedRunning": "Algılandı · WSL çalışıyor",
+      "notInstalled": "WSL içinde algılanmadı"
     },
     "legacyWsl": "Mevcut WSL yolu korunur. Kaydettikten sonra Windows’tan WSL’ye tek yönlü eşitleme yapılır.",
     "legacyUnresolved": "Mevcut dizinin WSL dağıtımı tanınamadı, tek dizin davranışı korunuyor. Dizini ilgili dağıtım satırına girip kaydedin.",

@@ -20,6 +20,7 @@ import { settingsApi } from "@/lib/api/settings";
 import {
   appTargetsApi,
   dirFor,
+  isAppInstalledInWsl,
   isTargetRunning,
   recordFor,
   visibleTargetKeys,
@@ -425,14 +426,21 @@ export function AppTargetsEditor({
         text: t("appTargets.env.unavailable"),
       };
     }
-    const parts = [
-      env.running ? t("appTargets.env.running") : t("appTargets.env.stopped"),
-    ];
+    const installed = isAppInstalledInWsl(env, app);
+    const baseText = !env.running
+      ? t("appTargets.env.stopped")
+      : installed === false
+        ? t("appTargets.env.notInstalled")
+        : installed === true
+          ? t("appTargets.env.installedRunning")
+          : t("appTargets.env.running");
+    const parts = [baseText];
     if (!env.home && !dirFor(view.resolvedDirs, key))
       parts.push(t("appTargets.env.noHome"));
     else if (env.cached) parts.push(t("appTargets.env.cached"));
     if (env.error) parts.push(t("appTargets.env.probeFailed"));
-    return { tone: env.running ? "ok" : "off", text: parts.join(" · ") };
+    const tone = env.running && installed !== false ? "ok" : "off";
+    return { tone, text: parts.join(" · ") };
   };
 
   const summary =

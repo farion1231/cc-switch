@@ -5622,6 +5622,15 @@
     "autoQuota": {
       "title": "할당량 자동 조회",
       "description": "이 옵션을 끄면 새로고침을 클릭할 때만 공식 계정의 할당량을 조회합니다. 인증 센터를 열거나 카드가 정기적으로 새로고침되거나 트레이 아이콘에 마우스 포인터를 올려도 자동으로 조회하지 않습니다."
+    },
+    "wsl": {
+      "noticeTitle": "인증 센터의 공식 로그인은 Windows 로컬에만 적용됩니다",
+      "noticeBody": "WSL 다중 환경 동기화가 활성화된 경우에도 관리 계정은 WSL로 복사되지 않으며 각 WSL 배포판은 자체 로그인을 유지합니다. 로컬 라우팅 모드에서는 Windows 공유 라우터를 통해 WSL에서도 GitHub Copilot / ChatGPT / xAI 프리셋 및 Claude Code / Codex 라우트를 사용할 수 있습니다.",
+      "windowsOnlySubtitle": "Windows 로컬 로그인에만 적용되며 WSL에는 동기화되지 않습니다.",
+      "codexSubtitle": "관리 바인딩은 Windows 로컬 및 로컬 라우팅에만 적용됩니다(공유 라우팅 시 WSL에서 사용 가능, WSL 직접 모드에서는 자체 로그인 사용).",
+      "agyWslPrimaryNotice": "현재 Antigravity 대상은 WSL에서만 활성화되어 있습니다. 여기서는 Windows 자격 증명 관리자 로그인을 관리하며 WSL에서는 사용되지 않습니다.",
+      "agyInUseWindows": "Antigravity (Windows) 사용 중",
+      "agySwitchWindows": "Windows의 Antigravity를 이 계정으로 전환"
     }
   },
   "kimi": {
@@ -5816,12 +5825,14 @@
     },
     "env": {
       "unavailable": "배포판을 사용할 수 없음 · 원래 디렉터리는 유지됩니다. 다시 감지하거나 체크를 해제하세요",
-      "running": "실행 중",
-      "stopped": "중지됨",
+      "running": "WSL 실행 중",
+      "stopped": "WSL 중지됨",
       "noHome": "홈 디렉터리를 찾을 수 없습니다. 사용자 지정 디렉터리를 입력하세요",
       "cached": "마지막 감지",
       "willStart": "기록할 때 시작됨",
-      "probeFailed": "이번 감지에 실패함"
+      "probeFailed": "이번 감지에 실패함",
+      "installedRunning": "감지됨 · WSL 실행 중",
+      "notInstalled": "WSL에서 감지되지 않음"
     },
     "legacyWsl": "기존 WSL 경로는 유지됩니다. 저장 후 Windows에서 WSL로만 동기화합니다.",
     "legacyUnresolved": "기존 디렉터리의 WSL 배포판을 알 수 없어 단일 디렉터리 동작을 유지합니다. 해당 배포판 행에 디렉터리를 입력하고 저장하세요.",

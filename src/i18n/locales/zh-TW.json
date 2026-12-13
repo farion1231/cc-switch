@@ -5622,6 +5622,15 @@
     "autoQuota": {
       "title": "自動查詢額度",
       "description": "關掉後，官方帳號的額度只在你點重新整理時查詢，開啟授權中心、卡片定時重新整理和懸停系統匣都不會自動去查。"
+    },
+    "wsl": {
+      "noticeTitle": "授權中心的官方登入僅作用於 Windows 本機",
+      "noticeBody": "已啟用 WSL 多環境同步時，受管帳號不會複製到 WSL，WSL 繼續使用各自環境內的登入；若使用本機路由模式，GitHub Copilot / ChatGPT / xAI 預設與 Claude Code / Codex 路由可由 WSL 經 Windows 共用路由存取。",
+      "windowsOnlySubtitle": "僅作用於 Windows 本機登入，不會同步到 WSL。",
+      "codexSubtitle": "受管綁定僅用於 Windows 本機與本機路由（WSL 共用路由時可用；WSL 直連使用各自環境內的登入）。",
+      "agyWslPrimaryNotice": "目前 Antigravity 目標僅在 WSL 中啟用：此處管理的是 Windows 認證管理員登入，不會用於 WSL。",
+      "agyInUseWindows": "Antigravity (Windows) 使用中",
+      "agySwitchWindows": "切換 Windows 的 Antigravity 到這個帳號"
     }
   },
   "kimi": {
@@ -5816,12 +5825,14 @@
     },
     "env": {
       "unavailable": "發行版無法使用 · 保留原目錄，請重新偵測或取消勾選",
-      "running": "執行中",
-      "stopped": "未執行",
+      "running": "WSL 執行中",
+      "stopped": "WSL 未執行",
       "noHome": "未取得使用者目錄，請填寫自訂目錄",
       "cached": "上次偵測",
       "willStart": "寫入時將啟動",
-      "probeFailed": "本次偵測失敗"
+      "probeFailed": "本次偵測失敗",
+      "installedRunning": "已偵測 · WSL 執行中",
+      "notInstalled": "未在 WSL 中偵測到"
     },
     "legacyWsl": "已保留原 WSL 路徑。儲存後以 Windows 為設定來源，單向同步至 WSL。",
     "legacyUnresolved": "無法辨識原目錄對應的 WSL 發行版，暫時保留原單目錄行為。請在對應發行版一列填寫目錄後儲存。",

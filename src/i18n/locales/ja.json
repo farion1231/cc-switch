@@ -5622,6 +5622,15 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
+    },
+    "wsl": {
+      "noticeTitle": "認証センターの公式ログインは Windows 本機にのみ適用されます",
+      "noticeBody": "WSL マルチ環境同期が有効な場合でも、管理アカウントは WSL にコピーされず、各 WSL ディストリビューションは独自のログインを維持します。ローカルルーティングモードでは、GitHub Copilot / ChatGPT / xAI プリセットや Claude Code / Codex ルートに Windows の共有ルーター経由で WSL からアクセスできます。",
+      "windowsOnlySubtitle": "Windows 本機のログインにのみ適用され、WSL には同期されません。",
+      "codexSubtitle": "管理バインドは Windows 本機およびローカルルーティング専用です（共有ルート時は WSL からも利用可、WSL 直接接続時は環境内のログインを使用）。",
+      "agyWslPrimaryNotice": "現在 Antigravity は WSL のみを対象にしています。ここで管理されるのは Windows 資格情報マネージャーのログインであり、WSL では使用されません。",
+      "agyInUseWindows": "Antigravity (Windows) で使用中",
+      "agySwitchWindows": "Windows の Antigravity をこのアカウントに切り替え"
     }
   },
   "kimi": {
@@ -5816,12 +5825,14 @@
     },
     "env": {
       "unavailable": "ディストリビューションを利用できません · 元のディレクトリは保持されます。再検出するかチェックを外してください",
-      "running": "実行中",
-      "stopped": "停止中",
+      "running": "WSL 実行中",
+      "stopped": "WSL 停止中",
       "noHome": "ホームディレクトリを取得できません。カスタムディレクトリを入力してください",
       "cached": "前回の検出",
       "willStart": "書き込み時に起動します",
-      "probeFailed": "今回の検出に失敗しました"
+      "probeFailed": "今回の検出に失敗しました",
+      "installedRunning": "検出済み · WSL 実行中",
+      "notInstalled": "WSL 内で未検出"
     },
     "legacyWsl": "既存の WSL パスは保持されます。保存後は Windows から WSL への一方向同期になります。",
     "legacyUnresolved": "既存ディレクトリの WSL ディストリビューションを特定できないため、単一ディレクトリの動作を維持しています。対応するディストリビューションの行にディレクトリを入力して保存してください。",

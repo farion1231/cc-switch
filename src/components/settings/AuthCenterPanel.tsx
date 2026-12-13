@@ -15,9 +15,15 @@ import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
+import { Notice } from "@/components/ui/notice";
 import type { AppId } from "@/lib/api/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettingsQuery } from "@/lib/query";
+import {
+  hasAnyWslTargetConfigured,
+  hasWslTargetConfigured,
+  isWslPrimaryConfigured,
+} from "@/lib/api/appTargets";
 
 interface AuthCenterPanelProps {
   authScrollTarget?: AuthCenterTarget | null;
@@ -79,62 +85,116 @@ interface AuthCard {
   available?: () => boolean;
 }
 
+interface AuthCardWslHints {
+  claudeWsl: boolean;
+  codexWsl: boolean;
+  agyWsl: boolean;
+  agyWslPrimary: boolean;
+  t: (key: string, options?: Record<string, unknown>) => string;
+}
+
 /** 没拖过侧栏顺序时按这张表的顺序排；排在同一位置的卡片之间也按它排 */
-const AUTH_CARDS: readonly AuthCard[] = [
-  {
-    target: "claude_official",
-    apps: ["claude"],
-    render: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
-  },
-  {
-    target: "github_copilot",
-    apps: ["copilot", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
-  },
-  {
-    target: "codex_oauth",
-    apps: ["codex", "claude", "claude-desktop"],
-    render: (helpSide) => (
-      <CodexOAuthSection showAccountQuota helpSide={helpSide} />
-    ),
-  },
-  {
-    target: "xai_oauth",
-    apps: ["grokbuild", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
-  },
-  {
-    target: "kimi_oauth",
-    apps: ["kimi"],
-    render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
-  },
-  {
-    target: "dsh_account",
-    apps: ["dsh"],
-    render: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
-  },
-  {
-    target: "agy_oauth",
-    apps: ["agy"],
-    render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
-    available: canSwitchAgyAccount,
-  },
-  {
-    target: "workbuddy_account",
-    apps: ["workbuddy"],
-    render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    target: "codebuddy_oauth",
-    apps: ["codebuddy"],
-    render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    target: "qoder_oauth",
-    apps: ["qoder"],
-    render: () => <QoderAuthSection />,
-  },
-];
+function buildAuthCards(wsl: AuthCardWslHints): readonly AuthCard[] {
+  const { claudeWsl, codexWsl, agyWsl, agyWslPrimary, t } = wsl;
+  return [
+    {
+      target: "claude_official",
+      apps: ["claude"],
+      render: (helpSide) => (
+        <ClaudeOfficialSection
+          helpSide={helpSide}
+          wslSubtitle={
+            claudeWsl
+              ? t("authCenter.wsl.windowsOnlySubtitle", {
+                  defaultValue: "仅作用于 Windows 本机登录，不会同步到 WSL。",
+                })
+              : undefined
+          }
+        />
+      ),
+    },
+    {
+      target: "github_copilot",
+      apps: ["copilot", "claude", "claude-desktop", "codex"],
+      render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
+    },
+    {
+      target: "codex_oauth",
+      apps: ["codex", "claude", "claude-desktop"],
+      render: (helpSide) => (
+        <CodexOAuthSection
+          showAccountQuota
+          helpSide={helpSide}
+          wslSubtitle={
+            codexWsl
+              ? t("authCenter.wsl.codexSubtitle", {
+                  defaultValue:
+                    "托管绑定仅用于 Windows 本机与本地路由（WSL 共用路由时可用；WSL 直连使用各自环境内的登录）。",
+                })
+              : undefined
+          }
+        />
+      ),
+    },
+    {
+      target: "xai_oauth",
+      apps: ["grokbuild", "claude", "claude-desktop", "codex"],
+      render: (helpSide) => (
+        <XaiOAuthSection mode="manage" helpSide={helpSide} />
+      ),
+    },
+    {
+      target: "kimi_oauth",
+      apps: ["kimi"],
+      render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
+    },
+    {
+      target: "dsh_account",
+      apps: ["dsh"],
+      render: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
+    },
+    {
+      target: "agy_oauth",
+      apps: ["agy"],
+      render: (helpSide) => (
+        <AgyOAuthSection
+          helpSide={helpSide}
+          wslActive={agyWsl}
+          wslSubtitle={
+            agyWsl
+              ? t(
+                  agyWslPrimary
+                    ? "authCenter.wsl.agyWslPrimaryNotice"
+                    : "authCenter.wsl.windowsOnlySubtitle",
+                  {
+                    defaultValue: agyWslPrimary
+                      ? "当前 Antigravity 目标仅在 WSL 中启用：此处管理的是 Windows 凭据管理器登录，不会用于 WSL。"
+                      : "仅作用于 Windows 本机登录，不会同步到 WSL。",
+                  },
+                )
+              : undefined
+          }
+        />
+      ),
+      available: canSwitchAgyAccount,
+    },
+    {
+      target: "workbuddy_account",
+      apps: ["workbuddy"],
+      render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
+    },
+    {
+      target: "codebuddy_oauth",
+      apps: ["codebuddy"],
+      render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
+    },
+    {
+      target: "qoder_oauth",
+      apps: ["qoder"],
+      render: () => <QoderAuthSection />,
+    },
+  ];
+}
 
 /**
  * 跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏的卡片不显示。
@@ -142,8 +202,9 @@ const AUTH_CARDS: readonly AuthCard[] = [
  */
 function useOrderedAuthCards(
   pinned: AuthCenterTarget | null | undefined,
+  settings: ReturnType<typeof useSettingsQuery>["data"],
+  wsl: AuthCardWslHints,
 ): AuthCard[] {
-  const { data: settings } = useSettingsQuery();
   const appOrder = settings?.appOrder;
   const visibleApps = settings?.visibleApps;
   return useMemo(() => {
@@ -151,20 +212,21 @@ function useOrderedAuthCards(
     const rank = new Map(orderAppIds(appOrder).map((app, i) => [app, i]));
     const position = (apps: readonly AppId[]) =>
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
-    return AUTH_CARDS.flatMap((card) => {
-      if (card.available && !card.available()) return [];
-      const shownApps = card.apps.filter((app) => visible[app]);
-      if (shownApps.length === 0 && card.target !== pinned) return [];
-      return [
-        {
-          card,
-          position: position(shownApps.length ? shownApps : card.apps),
-        },
-      ];
-    })
+    return buildAuthCards(wsl)
+      .flatMap((card) => {
+        if (card.available && !card.available()) return [];
+        const shownApps = card.apps.filter((app) => visible[app]);
+        if (shownApps.length === 0 && card.target !== pinned) return [];
+        return [
+          {
+            card,
+            position: position(shownApps.length ? shownApps : card.apps),
+          },
+        ];
+      })
       .sort((a, b) => a.position - b.position)
       .map(({ card }) => card);
-  }, [appOrder, visibleApps, pinned]);
+  }, [appOrder, visibleApps, pinned, wsl]);
 }
 
 /**
@@ -179,9 +241,19 @@ export function AuthCenterPanel({
   showIntro = true,
 }: AuthCenterPanelProps) {
   const { t } = useTranslation();
+  const { data: settings } = useSettingsQuery();
+  const anyWsl = hasAnyWslTargetConfigured(settings);
+  const claudeWsl = hasWslTargetConfigured(settings, "claude");
+  const codexWsl = hasWslTargetConfigured(settings, "codex");
+  const agyWsl = hasWslTargetConfigured(settings, "agy");
+  const agyWslPrimary = isWslPrimaryConfigured(settings, "agy");
+  const wslHints = useMemo<AuthCardWslHints>(
+    () => ({ claudeWsl, codexWsl, agyWsl, agyWslPrimary, t }),
+    [claudeWsl, codexWsl, agyWsl, agyWslPrimary, t],
+  );
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef(new Map<AuthCenterTarget, HTMLDivElement>());
-  const cards = useOrderedAuthCards(authScrollTarget);
+  const cards = useOrderedAuthCards(authScrollTarget, settings, wslHints);
 
   useEffect(() => {
     if (!authScrollTarget) return;
@@ -265,6 +337,18 @@ export function AuthCenterPanel({
         <p className="m-0 max-w-[700px] text-caption text-fg-2">
           {t("settings.authCenter.description")}
         </p>
+      )}
+      {anyWsl && (
+        <Notice
+          title={t("authCenter.wsl.noticeTitle", {
+            defaultValue: "授权中心的官方登录仅作用于 Windows 本机",
+          })}
+        >
+          {t("authCenter.wsl.noticeBody", {
+            defaultValue:
+              "已启用 WSL 多环境同步时，托管账号不会复制到 WSL，WSL 继续使用各自环境内的登录；若使用本地路由模式，GitHub Copilot / ChatGPT / xAI 预设与 Claude Code / Codex 路由可由 WSL 经 Windows 共用路由访问。",
+          })}
+        </Notice>
       )}
       <div data-tour="auth-toggles" className="flex flex-col gap-3">
         <OpenBrowserToggle />

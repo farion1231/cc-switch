@@ -117,6 +117,10 @@ function AgyPasteBox({ flowId }: { flowId: string }) {
 interface AgyOAuthSectionProps {
   /** 授权中心里最后一组的「?」向上弹 */
   helpSide?: "top" | "bottom";
+  /** 已启用 WSL 多环境同步时标明仅作用于 Windows */
+  wslActive?: boolean;
+  /** 已启用 WSL 多环境同步时的作用域提示 */
+  wslSubtitle?: string;
 }
 
 /**
@@ -128,6 +132,8 @@ interface AgyOAuthSectionProps {
  */
 export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
   helpSide,
+  wslActive = false,
+  wslSubtitle,
 }) => {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -263,6 +269,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
           "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       })}
       helpSide={helpSide}
+      subtitle={wslSubtitle}
       accounts={rows}
       status={isStatusError ? "error" : isStatusSuccess ? "ready" : "loading"}
       statusErrorText={t("authCenter.agy.statusLoadFailed", {
@@ -275,14 +282,26 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
           "还没有 Antigravity 账号。点「添加账号」在 agy 里登录，或收录 Antigravity 当前登录的号。",
       })}
       onAdd={addAccount}
-      defaultLabel={t("authCenter.inUseBy", {
-        defaultValue: "{{app}} 在用",
-        app: "Antigravity",
-      })}
-      setDefaultLabel={t("authCenter.switchAppTo", {
-        defaultValue: "切换 {{app}} 到这个账号",
-        app: "Antigravity",
-      })}
+      defaultLabel={
+        wslActive
+          ? t("authCenter.wsl.agyInUseWindows", {
+              defaultValue: "Antigravity (Windows) 在用",
+            })
+          : t("authCenter.inUseBy", {
+              defaultValue: "{{app}} 在用",
+              app: "Antigravity",
+            })
+      }
+      setDefaultLabel={
+        wslActive
+          ? t("authCenter.wsl.agySwitchWindows", {
+              defaultValue: "切换 Windows 的 Antigravity 到这个账号",
+            })
+          : t("authCenter.switchAppTo", {
+              defaultValue: "切换 {{app}} 到这个账号",
+              app: "Antigravity",
+            })
+      }
       canReauth
       onReauth={reauthAccount}
       onSetDefault={(accountId) =>

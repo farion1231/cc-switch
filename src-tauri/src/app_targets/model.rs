@@ -426,6 +426,10 @@ pub struct LinuxEnv {
     /// 发行版里的默认网关：NAT 模式下通常就是 Windows 主机的地址。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<String>,
+    /// 在该发行版里检测到已安装（存在二进制或配置）的多环境应用 ID（如 `["claude", "codex"]`）。
+    /// `None` 表示尚未探测。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_apps: Option<Vec<String>>,
 }
 
 fn absolute_linux(value: Option<&str>) -> Option<String> {

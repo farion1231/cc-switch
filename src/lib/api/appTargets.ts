@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Provider } from "@/types";
+import type { Provider, Settings } from "@/types";
 
 /** 支持多环境写入的应用；其他应用沿用单目录。 */
 export const APP_TARGET_APPS = [
@@ -73,6 +73,7 @@ export interface WslEnvironment {
   claudeConfigDir?: string;
   codexHome?: string;
   xdgConfigHome?: string;
+  installedApps?: string[];
   cached: boolean;
   detectedAt?: number;
   error?: string;
@@ -290,3 +291,54 @@ export const dirFor = (
   key: TargetKey,
 ): string | undefined =>
   Object.entries(dirs ?? {}).find(([k]) => sameTarget(k, key))?.[1];
+
+export function isAppInstalledInWsl(
+  env: WslEnvironment | undefined,
+  app: string,
+): boolean | undefined {
+  if (!env || env.installedApps === undefined) return undefined;
+  return env.installedApps.includes(app);
+}
+
+const LEGACY_DIR_FIELD: Record<AppTargetAppId, keyof Settings> = {
+  claude: "claudeConfigDir",
+  codex: "codexConfigDir",
+  gemini: "geminiConfigDir",
+  opencode: "opencodeConfigDir",
+  agy: "agyConfigDir",
+};
+
+export function looksLikeWslUnc(path?: string | null): boolean {
+  if (!path) return false;
+  const normalized = path.trim().replace(/\//g, "\\");
+  return /^(?:\\\\\?\\unc\\|\\\\)(?:wsl\$|wsl\.localhost)(?:\\|$)/i.test(
+    normalized,
+  );
+}
+
+export function isWslPrimaryConfigured(
+  settings: Partial<Settings> | undefined,
+  app: AppTargetAppId,
+): boolean {
+  const saved = settings?.appTargets?.[app];
+  if (saved) {
+    return Boolean(saved.primary?.startsWith("wsl:"));
+  }
+  const legacyDir = settings?.[LEGACY_DIR_FIELD[app]];
+  return typeof legacyDir === "string" && looksLikeWslUnc(legacyDir);
+}
+
+export function hasWslTargetConfigured(
+  settings: Partial<Settings> | undefined,
+  app: AppTargetAppId,
+): boolean {
+  if (isWslPrimaryConfigured(settings, app)) return true;
+  const saved = settings?.appTargets?.[app];
+  return Boolean(saved?.wsl?.some((target) => target.enabled));
+}
+
+export function hasAnyWslTargetConfigured(
+  settings: Partial<Settings> | undefined,
+): boolean {
+  return APP_TARGET_APPS.some((app) => hasWslTargetConfigured(settings, app));
+}

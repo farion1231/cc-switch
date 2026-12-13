@@ -5622,6 +5622,15 @@
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
       "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
+    },
+    "wsl": {
+      "noticeTitle": "Offizielle Anmeldungen im Auth-Center gelten nur für Windows",
+      "noticeBody": "Bei aktivierter WSL-Mehrumgebungssynchronisierung werden verwaltete Konten nicht nach WSL kopiert; jede WSL-Distribution behält ihre eigene Anmeldung. Im lokalen Routing-Modus sind GitHub Copilot / ChatGPT / xAI-Voreinstellungen sowie Claude Code / Codex-Routen über den gemeinsamen Windows-Router auch aus WSL erreichbar.",
+      "windowsOnlySubtitle": "Gilt nur für die native Windows-Anmeldung; wird nicht nach WSL synchronisiert.",
+      "codexSubtitle": "Die verwaltete Bindung gilt für Windows und lokales Routing (beim gemeinsamen Routing in WSL verfügbar; im Direktmodus nutzt WSL seine eigene Anmeldung).",
+      "agyWslPrimaryNotice": "Antigravity zielt derzeit nur auf WSL ab: Konten hier verwalten die Windows-Anmeldeinformationsverwaltung und werden von WSL nicht verwendet.",
+      "agyInUseWindows": "Von Antigravity (Windows) verwendet",
+      "agySwitchWindows": "Windows-Antigravity zu diesem Konto wechseln"
     }
   },
   "kimi": {
@@ -5816,12 +5825,14 @@
     },
     "env": {
       "unavailable": "Distribution nicht verfügbar · ursprüngliches Verzeichnis bleibt erhalten; erneut erkennen oder abwählen",
-      "running": "Läuft",
-      "stopped": "Gestoppt",
+      "running": "WSL läuft",
+      "stopped": "WSL gestoppt",
       "noHome": "Home-Verzeichnis nicht gefunden; eigenes Verzeichnis eingeben",
       "cached": "letzte Erkennung",
       "willStart": "wird beim Schreiben gestartet",
-      "probeFailed": "Erkennung diesmal fehlgeschlagen"
+      "probeFailed": "Erkennung diesmal fehlgeschlagen",
+      "installedRunning": "Erkannt · WSL läuft",
+      "notInstalled": "In WSL nicht erkannt"
     },
     "legacyWsl": "Der vorhandene WSL-Pfad bleibt erhalten. Nach dem Speichern wird nur von Windows nach WSL synchronisiert.",
     "legacyUnresolved": "Die WSL-Distribution des bisherigen Verzeichnisses wurde nicht erkannt, daher bleibt das Verhalten mit einem Verzeichnis erhalten. Geben Sie das Verzeichnis in der passenden Distributionszeile ein und speichern Sie.",

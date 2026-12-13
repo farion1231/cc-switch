@@ -437,4 +437,59 @@ describe("AppTargetsEditor", () => {
       }),
     );
   });
+
+  it("distinguishes detected WSL apps from uninstalled apps in a running distro", () => {
+    const withInstalledApps: WslInventory = {
+      ...inventory,
+      distros: [
+        {
+          ...inventory.distros[0],
+          installedApps: ["claude"],
+        },
+      ],
+    };
+    const client = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <AppTargetsEditor
+          app="claude"
+          appName="Claude Code"
+          view={legacyView}
+          inventory={withInstalledApps}
+          detecting={false}
+          onDetect={vi.fn()}
+          renderBlock={(actions, body) => (
+            <div>
+              {actions}
+              {body}
+            </div>
+          )}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("appTargets.env.installedRunning")).toBeInTheDocument();
+    expect(screen.queryByText("appTargets.env.notInstalled")).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <AppTargetsEditor
+          app="agy"
+          appName="Antigravity"
+          view={{ ...legacyView, app: "agy" }}
+          inventory={withInstalledApps}
+          detecting={false}
+          onDetect={vi.fn()}
+          renderBlock={(actions, body) => (
+            <div>
+              {actions}
+              {body}
+            </div>
+          )}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("appTargets.env.notInstalled")).toBeInTheDocument();
+    expect(screen.queryByText("appTargets.env.installedRunning")).toBeNull();
+    expect(screen.queryByText("appTargets.env.running")).toBeNull();
+  });
 });

@@ -5622,6 +5622,15 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
+    },
+    "wsl": {
+      "noticeTitle": "Official sign-ins in Auth Center apply only to Windows",
+      "noticeBody": "When WSL multi-environment sync is enabled, managed credentials are never copied to WSL and each WSL distro keeps its own sign-in. In local routing mode, GitHub Copilot / ChatGPT / xAI presets and Claude Code / Codex routes can be reached from WSL through the shared Windows router.",
+      "windowsOnlySubtitle": "Applies only to Windows native sign-in; not synced to WSL.",
+      "codexSubtitle": "Managed binding applies to Windows and local routing (available to WSL when sharing the route; direct mode in WSL uses its own sign-in).",
+      "agyWslPrimaryNotice": "Antigravity currently targets WSL only: accounts here manage Windows Credential Manager sign-in and are not used by WSL.",
+      "agyInUseWindows": "In use by Antigravity (Windows)",
+      "agySwitchWindows": "Switch Windows Antigravity to this account"
     }
   },
   "kimi": {
@@ -5816,12 +5825,14 @@
     },
     "env": {
       "unavailable": "Distro unavailable · original directory kept; detect again or uncheck it",
-      "running": "Running",
-      "stopped": "Stopped",
+      "running": "WSL running",
+      "stopped": "WSL stopped",
       "noHome": "Home directory not found; enter a custom directory",
       "cached": "last detection",
       "willStart": "will be started when writing",
-      "probeFailed": "detection failed this time"
+      "probeFailed": "detection failed this time",
+      "installedRunning": "Detected · WSL running",
+      "notInstalled": "Not detected in WSL"
     },
     "legacyWsl": "The existing WSL path is preserved. Saving uses Windows as the source for one-way sync to WSL.",
     "legacyUnresolved": "The WSL distro of the existing directory could not be recognised, so the single-directory behaviour is kept. Enter the directory on the matching distro row and save.",
