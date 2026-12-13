@@ -2415,7 +2415,7 @@
     "addCatalogModel": "Добавить вручную",
     "modelListTitle": "Модели",
     "useRemoteCatalogUrlLabel": "Загружать список моделей с адреса upstream",
-    "useRemoteCatalogUrlHint": "При включении записывает model_catalog_url и experimental_bearer_token. Локальный cc-switch-model-catalog.json больше не создаётся. После изменения перезапустите Codex.",
+    "useRemoteCatalogUrlHint": "При включении в прямом режиме записываются model_catalog_url и experimental_bearer_token: Codex загружает список моделей у вышестоящего сервиса при запуске, локальный cc-switch-model-catalog.json больше не создаётся. Локальная маршрутизация по-прежнему использует список моделей ниже. После изменения перезапустите Codex.",
     "remoteCatalogChecking": "Проверяем, поддерживает ли upstream список моделей Codex…",
     "remoteCatalogUnsupported": "Этот upstream не поддерживает список моделей Codex (ответ не является каталогом моделей Codex), включить нельзя.",
     "remoteCatalogAuthFailed": "API-ключ недействителен или нет прав, пока нельзя подтвердить поддержку.",

@@ -2415,7 +2415,7 @@
     "addCatalogModel": "Manuell hinzufügen",
     "modelListTitle": "Modelle",
     "useRemoteCatalogUrlLabel": "Modellliste von der Upstream-Adresse laden",
-    "useRemoteCatalogUrlHint": "Wenn aktiviert, werden model_catalog_url und experimental_bearer_token geschrieben. Die lokale cc-switch-model-catalog.json wird nicht mehr erzeugt. Starten Sie Codex nach der Änderung neu.",
+    "useRemoteCatalogUrlHint": "Wenn aktiviert, werden im Direktmodus model_catalog_url und experimental_bearer_token geschrieben: Codex lädt die Modellliste beim Start vom Upstream, die lokale cc-switch-model-catalog.json wird nicht mehr erzeugt. Lokales Routing verwendet weiterhin die Modellliste unten. Starten Sie Codex nach der Änderung neu.",
     "remoteCatalogChecking": "Es wird geprüft, ob der Upstream die Modellliste von Codex unterstützt…",
     "remoteCatalogUnsupported": "Dieser Upstream unterstützt die Modellliste von Codex nicht (die Antwort ist kein Codex-Modellkatalog) und kann nicht eingeschaltet werden.",
     "remoteCatalogAuthFailed": "Der API-Schlüssel ist ungültig oder ohne Berechtigung. Die Unterstützung kann vorerst nicht bestätigt werden.",

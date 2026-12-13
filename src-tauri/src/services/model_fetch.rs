@@ -442,18 +442,25 @@ pub enum CodexRemoteCatalogProbe {
     Unreachable,
 }
 
+/// 只看状态码就能定的结果：5xx 是暂时连不上，401 / 403 是鉴权失败。
+fn classify_codex_remote_catalog_status(status: StatusCode) -> Option<CodexRemoteCatalogProbe> {
+    if status.is_server_error() {
+        Some(CodexRemoteCatalogProbe::Unreachable)
+    } else if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        Some(CodexRemoteCatalogProbe::AuthFailed)
+    } else {
+        None
+    }
+}
+
 fn classify_codex_remote_catalog_response(
     status: StatusCode,
     body: &str,
 ) -> CodexRemoteCatalogProbe {
-    if status.is_server_error() {
-        return CodexRemoteCatalogProbe::Unreachable;
+    if let Some(result) = classify_codex_remote_catalog_status(status) {
+        return result;
     }
-    if status == StatusCode::UNAUTHORIZED
-        || status == StatusCode::FORBIDDEN
-        || body.contains("API_KEY_INVALID")
-        || body.contains("未提供令牌")
-    {
+    if body.contains("API_KEY_INVALID") || body.contains("未提供令牌") {
         return CodexRemoteCatalogProbe::AuthFailed;
     }
     if !status.is_success() {
@@ -565,15 +572,26 @@ pub async fn probe_codex_remote_model_catalog(
     {
         Ok(response) => response,
         Err(error) => {
-            log::debug!("[ModelFetch] Codex catalog probe failed: {error}");
+            // 地址上的查询参数可能带令牌，日志里不留 URL。
+            log::debug!(
+                "[ModelFetch] Codex catalog probe failed: {}",
+                error.without_url()
+            );
             return CodexRemoteCatalogProbe::Unreachable;
         }
     };
     let status = response.status();
+    // 状态码已经说明结果的，不必等正文（正文读到一半断了也不该把 401 当成连不上）。
+    if let Some(result) = classify_codex_remote_catalog_status(status) {
+        return result;
+    }
     let body = match response.text().await {
         Ok(body) => body,
         Err(error) => {
-            log::debug!("[ModelFetch] Codex catalog probe could not read response: {error}");
+            log::debug!(
+                "[ModelFetch] Codex catalog probe could not read response: {}",
+                error.without_url()
+            );
             return CodexRemoteCatalogProbe::Unreachable;
         }
     };
@@ -711,6 +729,12 @@ mod tests {
             classify_codex_remote_catalog_response(StatusCode::BAD_GATEWAY, "API_KEY_INVALID"),
             CodexRemoteCatalogProbe::Unreachable
         );
+        // 401 / 403 / 5xx 不看正文就能定（正文读不完也一样）。
+        assert_eq!(
+            classify_codex_remote_catalog_status(StatusCode::FORBIDDEN),
+            Some(CodexRemoteCatalogProbe::AuthFailed)
+        );
+        assert_eq!(classify_codex_remote_catalog_status(StatusCode::OK), None);
         assert_eq!(
             classify_codex_remote_catalog_response(StatusCode::UNAUTHORIZED, "nope"),
             CodexRemoteCatalogProbe::AuthFailed

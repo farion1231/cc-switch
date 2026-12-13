@@ -257,6 +257,26 @@ describe("Codex remote catalog support", () => {
     );
   });
 
+  it("keeps the model list and lets an enabled switch turn off without credentials", async () => {
+    vi.mocked(probeCodexRemoteModelCatalog).mockResolvedValue("supported");
+    const onUseRemoteCatalogUrlChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps("config")}
+        codexApiKey=""
+        useRemoteCatalogUrl
+        onUseRemoteCatalogUrlChange={onUseRemoteCatalogUrlChange}
+      />,
+    );
+
+    // 路由模式仍用这份列表生成本地目录，开关开着也要能编辑。
+    expect(screen.getAllByText("模型列表").length).toBeGreaterThan(0);
+    expect(remoteCatalogSwitch()).toBeEnabled();
+    fireEvent.click(remoteCatalogSwitch());
+    expect(onUseRemoteCatalogUrlChange).toHaveBeenCalledWith(false);
+    expect(probeCodexRemoteModelCatalog).not.toHaveBeenCalled();
+  });
+
   it("hides the switch and skips probing for Copilot and xAI accounts", () => {
     vi.mocked(probeCodexRemoteModelCatalog).mockResolvedValue("supported");
     const { rerender } = render(

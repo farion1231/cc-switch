@@ -2415,7 +2415,7 @@
     "addCatalogModel": "手動で追加",
     "modelListTitle": "モデル一覧",
     "useRemoteCatalogUrlLabel": "上流のアドレスからモデル一覧を取得",
-    "useRemoteCatalogUrlHint": "オンにすると model_catalog_url と experimental_bearer_token を書き込みます。ローカルの cc-switch-model-catalog.json は生成しません。変更後は Codex を再起動してください。",
+    "useRemoteCatalogUrlHint": "オンにすると、直接接続では model_catalog_url と experimental_bearer_token を書き込み、Codex が起動時に上流からモデル一覧を取得します。ローカルの cc-switch-model-catalog.json は生成しません。ローカルルーティングでは引き続き下のモデル一覧を使います。変更後は Codex を再起動してください。",
     "remoteCatalogChecking": "上流が Codex のモデル一覧に対応しているか確認しています…",
     "remoteCatalogUnsupported": "この上流は Codex のモデル一覧に対応していません（応答が Codex のモデルカタログではありません）。オンにできません。",
     "remoteCatalogAuthFailed": "API キーが無効か権限がないため、対応状況を確認できません。",

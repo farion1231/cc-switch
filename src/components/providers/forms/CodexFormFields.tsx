@@ -622,13 +622,14 @@ export function CodexFormFields({
   }, [openingProbeInputs, runRemoteCatalogProbe]);
   const remoteCatalogProbe =
     probeStatus?.inputs === probeInputs ? probeStatus.result : "idle";
+  // 只拦打开：已经开着的随时能关。
   const remoteCatalogBlocked =
-    !probeInputs.baseUrl ||
-    !probeInputs.apiKey ||
     remoteCatalogProbe === "checking" ||
-    ((remoteCatalogProbe === "unsupported" ||
-      remoteCatalogProbe === "authFailed") &&
-      !useRemoteCatalogUrl);
+    (!useRemoteCatalogUrl &&
+      (!probeInputs.baseUrl ||
+        !probeInputs.apiKey ||
+        remoteCatalogProbe === "unsupported" ||
+        remoteCatalogProbe === "authFailed"));
   const canEditReasoning = Boolean(onCodexChatReasoningChange);
   const supportsThinking =
     codexChatReasoning.supportsThinking === true ||
@@ -2341,7 +2342,7 @@ export function CodexFormFields({
             <p className="text-xs leading-relaxed text-fg-2">
               {t("codexConfig.useRemoteCatalogUrlHint", {
                 defaultValue:
-                  "开启后写入 model_catalog_url 与 experimental_bearer_token，不再生成本地的 cc-switch-model-catalog.json。修改后需要重启 Codex。",
+                  "开启后，直连时写入 model_catalog_url 与 experimental_bearer_token，由 Codex 启动时从上游拉取模型列表，不再生成本地的 cc-switch-model-catalog.json；本地路由模式下仍使用下方的模型列表。修改后需要重启 Codex。",
               })}
             </p>
             {remoteCatalogProbe !== "idle" &&
@@ -2376,7 +2377,7 @@ export function CodexFormFields({
 
       {/* 模型列表 —— 生成 Codex 的模型目录（model_catalog_json）：/model 菜单列哪些模型，
           各自的窗口和思考等级。留空不生成。第一行是默认模型，子代理也从这里选。 */}
-      {firstRowIsDefault && !(probeRemoteCatalog && useRemoteCatalogUrl) && (
+      {firstRowIsDefault && (
         <div className="space-y-3">
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-3">

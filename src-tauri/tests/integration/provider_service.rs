@@ -776,6 +776,106 @@ requires_openai_auth = false
     );
 }
 
+/// 开关打开保存、再关掉保存：投影生成的 `model_catalog_url` 不进行，关掉后 live 也不再有；
+/// 行里本来就写着的地址（深链接导入、手写）关掉开关照样留着。
+#[test]
+fn codex_editor_remote_catalog_toggle_off_drops_only_the_generated_url() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let config = |extra: &str| {
+        format!(
+            "model_provider = \"custom\"\nmodel = \"gpt-5.4\"\n\n[model_providers.custom]\nname = \"Relay\"\nbase_url = \"https://api.relay.example/v1\"\nwire_api = \"responses\"\n{extra}"
+        )
+    };
+    let generated = "model_catalog_url = \"https://api.relay.example/v1/models?format=codex\"\n";
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        for (id, extra) in [("generated", ""), ("own-url", generated)] {
+            manager.providers.insert(
+                id.to_string(),
+                Provider::with_id(
+                    id.to_string(),
+                    "Relay".to_string(),
+                    json!({
+                        "auth": {"OPENAI_API_KEY": "third-party-key"},
+                        "config": config(extra),
+                        "modelCatalog": { "useRemoteCatalogUrl": true }
+                    }),
+                    None,
+                ),
+            );
+        }
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+
+    let save = |id: &str, remote: bool| {
+        let row = state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists");
+        let view = ProviderService::editor_view(&state, AppType::Codex, &row.settings_config, None)
+            .expect("editor view");
+        let mut edited = view.settings.clone();
+        edited["modelCatalog"] = if remote {
+            json!({ "useRemoteCatalogUrl": true })
+        } else {
+            json!({})
+        };
+        let mut provider = row.clone();
+        provider.settings_config = edited;
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            provider,
+            Some(editor_save(&view.settings, "refuse")),
+        )
+        .expect("save editor");
+        state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists")
+            .settings_config["config"]
+            .as_str()
+            .expect("config text")
+            .to_string()
+    };
+    let live = || {
+        std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml")
+    };
+
+    ProviderService::switch(&state, AppType::Codex, "generated").expect("switch");
+    assert!(live().contains("model_catalog_url"), "{}", live());
+    let row = save("generated", true);
+    assert!(
+        !row.contains("model_catalog_url"),
+        "generated URL stays out of the row:\n{row}"
+    );
+    assert!(live().contains("model_catalog_url"), "{}", live());
+    let row = save("generated", false);
+    assert!(!row.contains("model_catalog_url"), "{row}");
+    assert!(
+        !live().contains("model_catalog_url"),
+        "turning the switch off stops the remote catalog:\n{}",
+        live()
+    );
+
+    ProviderService::switch(&state, AppType::Codex, "own-url").expect("switch");
+    let row = save("own-url", false);
+    assert!(
+        row.contains("model_catalog_url"),
+        "the row's own URL is kept:\n{row}"
+    );
+    assert!(live().contains("model_catalog_url"), "{}", live());
+}
+
 #[test]
 fn provider_service_switch_codex_default_injects_bearer_token_into_config() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());

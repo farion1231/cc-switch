@@ -2043,7 +2043,6 @@ function ProviderFormFull({
         // first catalog row so "fill mapping only" keeps its old behavior.
         // Stack 布局的 ★ 也是当场写 `model`，这里一样只补空的。
         if (
-          !useRemoteCatalog &&
           normalizedCatalogModels.length > 0 &&
           !extractCodexModelName(normalizedCodexConfig)
         ) {
