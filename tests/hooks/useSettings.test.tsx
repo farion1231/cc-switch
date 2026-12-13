@@ -927,4 +927,44 @@ describe("useSettings hook", () => {
     expect(secondPayload.showInTray).toBe(false);
     expect(setAutoLaunchMock).not.toHaveBeenCalled();
   });
+
+  it("uses refreshed settings as the autosave baseline before the form rerenders", async () => {
+    serverSettings = {
+      ...serverSettings,
+      skillStorageLocation: "cc_switch",
+      skillSyncMethod: "auto",
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    getQueryDataMock.mockReturnValue(serverSettings);
+    const staleFormSettings = { ...serverSettings, language: "zh" };
+    settingsFormMock = createSettingsFormMock({
+      settings: staleFormSettings,
+    });
+
+    const { result, rerender } = renderHook(() => useSettings());
+
+    // Simulate a successful Skills migration updating the settings cache while
+    // the form still holds the pre-migration snapshot.
+    serverSettings = {
+      ...serverSettings,
+      skillStorageLocation: "unified",
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    getQueryDataMock.mockReturnValue(serverSettings);
+    rerender();
+
+    await act(async () => {
+      await result.current.autoSaveSettings({ skillSyncMethod: "copy" });
+    });
+
+    const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    expect(payload.skillStorageLocation).toBe("unified");
+    expect(payload.skillSyncMethod).toBe("copy");
+  });
 });
