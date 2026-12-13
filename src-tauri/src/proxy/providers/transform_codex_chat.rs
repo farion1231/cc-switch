@@ -1997,33 +1997,30 @@ fn responses_input_file_to_chat_file(part: &Value) -> Option<Value> {
 /// private-extension carrier). The xAI Responses passthrough already promotes
 /// the same carriers (`promote_additional_tools`); the Chat and Anthropic
 /// converters go through this registry so they keep the carried tools too.
+///
+/// Only direct `input[]` items are scanned: the carriers live at the top
+/// level of the request input, and a structured tool output that merely
+/// contains this shape must not inject tools (#6159's direct-item scan).
 fn collect_input_declared_tools(
-    value: &Value,
+    input: &Value,
     seen_identities: &mut HashSet<(Option<String>, String)>,
     out: &mut Vec<PendingCodexTool>,
 ) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                collect_input_declared_tools(item, seen_identities, out);
-            }
-        }
-        Value::Object(obj) => {
-            if matches!(
-                obj.get("type").and_then(|v| v.as_str()),
-                Some("tool_search_output" | "additional_tools")
-            ) {
-                if let Some(tools) = obj.get("tools").and_then(|v| v.as_array()) {
-                    for tool in tools {
-                        collect_response_tool(tool, seen_identities, out);
-                    }
+    let Some(items) = input.as_array() else {
+        return;
+    };
+    for item in items {
+        let declares_tools = matches!(
+            item.get("type").and_then(|v| v.as_str()),
+            Some("tool_search_output" | "additional_tools")
+        );
+        if declares_tools {
+            if let Some(tools) = item.get("tools").and_then(|v| v.as_array()) {
+                for tool in tools {
+                    collect_response_tool(tool, seen_identities, out);
                 }
             }
-            for value in obj.values() {
-                collect_input_declared_tools(value, seen_identities, out);
-            }
         }
-        _ => {}
     }
 }
 
