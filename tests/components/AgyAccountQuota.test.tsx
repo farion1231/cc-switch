@@ -1127,6 +1127,32 @@ describe("AgyAccountQuota", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("explains why a manual refresh only returns the snapshot when Enterprise Gateway is in use", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+    mocks.getAgyAccountQuota.mockResolvedValue({
+      ...makeQuota(),
+      gatewayInUse: true,
+    });
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    );
+    await waitFor(() =>
+      expect(mocks.toastInfo).toHaveBeenCalledWith(
+        zh.authCenter.agy.quotaRefreshGatewayInUse,
+        { duration: 5000 },
+      ),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(screen.getByText("剩余 70%")).toBeInTheDocument();
+  });
+
   it("shows stored local snapshot as a placeholder while auto-refreshing the current account in auto mode", async () => {
     mocks.getSettings.mockResolvedValue({});
     mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());

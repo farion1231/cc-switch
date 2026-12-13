@@ -5438,6 +5438,7 @@
       "openDesktop": "Antigravity'yi aç",
       "quotaNotCurrent": "Kotasını görmek için bu hesaba geçin",
       "quotaRefreshNotCurrent": "agy yalnızca oturum açık olan hesabın kotasını sorgulayabilir. Burada, başka hesaba geçmeden önce en son sorgulanan değer gösterilir. Bu hesaba geçip ardından yenileyin.",
+      "quotaRefreshGatewayInUse": "Antigravity şu anda üçüncü taraf bir ağ geçidi kullanıyor; resmi kota ancak resmi karta geri geçince yenilenebilir. Son alınan sonuç gösteriliyor.",
       "quotaRefreshDisabledHint": "Güncel kotasını görmek için bu hesaba geçin",
       "quotaNotFound": "agy bulunamadı veya oturum durumu değişti. Yeniden deneyin."
     },

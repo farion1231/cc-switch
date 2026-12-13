@@ -673,6 +673,18 @@ function CurrentAgyAccountQuota({
     if (!settledError && !settledData) return;
     if (settledError && isCancelledError(result.error)) return;
 
+    // 网关在用时后端不起 agy，只读回上次的快照：照原样会「闪一下」毫无反应，这里说明原因
+    if (settledData && result.data?.gatewayInUse) {
+      toast.info(
+        t("authCenter.agy.quotaRefreshGatewayInUse", {
+          defaultValue:
+            "Antigravity 现在用的是第三方网关，官方额度要切回官方卡后才能刷新。这里显示的是上次查到的。",
+        }),
+        { duration: 5000 },
+      );
+      return;
+    }
+
     const reason = settledError
       ? extractErrorMessage(result.error) || t("subscription.queryFailed")
       : agyRefreshFailureReason(t, result.data);

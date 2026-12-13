@@ -5525,6 +5525,7 @@
       "openDesktop": "Open Antigravity",
       "quotaNotCurrent": "Switch to this account to check its quota",
       "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
+      "quotaRefreshGatewayInUse": "Antigravity is currently using a third-party gateway, so the official quota can only be refreshed after switching back to the official card. Showing the last result.",
       "quotaRefreshDisabledHint": "Switch to this account to check its latest quota",
       "quotaNotFound": "agy was not found or the sign-in state changed. Try again."
     },
