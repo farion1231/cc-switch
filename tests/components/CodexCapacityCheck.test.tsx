@@ -17,7 +17,8 @@ it("checks only the selected account and clears stale results on model change", 
     </>,
   );
   fireEvent.click(screen.getByRole("button", { name: /second/ }));
-  const input = screen.getByLabelText("Model ID");
+  const input = screen.getByLabelText("usage.modelId");
+  expect(input).toHaveAttribute("placeholder", "usage.modelId");
   fireEvent.change(input, { target: { value: " test-model " } });
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "codexProbe.run" }));
@@ -29,4 +30,7 @@ it("checks only the selected account and clears stale results on model change", 
   });
   fireEvent.change(input, { target: { value: "other" } });
   expect(screen.queryByText("codexProbe.capacity")).toBeNull();
+  vi.mocked(invoke).mockResolvedValueOnce("rejected");
+  fireEvent.click(screen.getByRole("button", { name: "codexProbe.run" }));
+  expect(await screen.findByText("codexProbe.rejected")).toBeInTheDocument();
 });

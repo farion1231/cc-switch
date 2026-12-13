@@ -1,5 +1,6 @@
 {
   "codexProbe": {
+    "rejected": "Anfrage abgelehnt. Modell-ID und Kontoberechtigungen prüfen.",
     "policyCapacity": "Richtlinienbedingt keine Kapazität verfügbar",
     "title": "Kapazität prüfen",
     "hint": "Modell-ID eingeben. Eine echte Anfrage kann Kontingent verbrauchen. Ein Kapazitätsfehler belegt keine Kontosperre.",

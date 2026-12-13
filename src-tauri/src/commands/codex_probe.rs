@@ -1,6 +1,6 @@
-use super::codex_oauth::CodexOAuthState;
+use super::codex_oauth::{is_transient_token_error, CodexOAuthState};
 use crate::proxy::providers::codex_oauth_auth::{
-    CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR,
+    CodexOAuthError, CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR,
 };
 use crate::proxy::sse::{split_sse_lines, strip_sse_field, SseBuffer};
 use serde_json::{json, Value};
@@ -16,7 +16,22 @@ pub enum Probe {
     Rate,
     Auth,
     Network,
+    Rejected,
     Unknown,
+}
+
+fn token_failure(error: &CodexOAuthError) -> Probe {
+    if is_transient_token_error(error) {
+        Probe::Network
+    } else {
+        Probe::Auth
+    }
+}
+
+// Never log the upstream body, OAuth errors, account identifiers or headers.
+fn unknown(status: u16, stage: &'static str) -> Probe {
+    log::debug!("[CodexProbe] inconclusive result: status={status}, stage={stage}");
+    Probe::Unknown
 }
 
 fn failure(status: u16, body: &Value) -> Probe {
@@ -52,12 +67,18 @@ fn failure(status: u16, body: &Value) -> Probe {
         || text.contains("no available capacity")
     {
         Probe::Capacity
-    } else if status == 429 || text.contains("rate_limit") {
-        Probe::Rate
     } else if text.contains("invalid_token") || text.contains("token_expired") {
         Probe::Auth
+    } else if status == 429 || text.contains("rate_limit") {
+        Probe::Rate
+    } else if matches!(status, 400 | 422)
+        || text.contains("model_not_found")
+        || text.contains("unsupported_model")
+        || (text.contains("model") && text.contains("not supported"))
+    {
+        Probe::Rejected
     } else {
-        Probe::Unknown
+        unknown(status, "unclassified_error")
     }
 }
 
@@ -90,7 +111,7 @@ async fn read_probe(mut response: reqwest::Response) -> reqwest::Result<Probe> {
     while let Some(chunk) = response.chunk().await? {
         size += chunk.len();
         if size > 256 * 1024 {
-            return Ok(Probe::Unknown);
+            return Ok(unknown(status.as_u16(), "response_too_large"));
         }
         if !status.is_success() {
             raw.extend_from_slice(&chunk);
@@ -105,8 +126,12 @@ async fn read_probe(mut response: reqwest::Response) -> reqwest::Result<Probe> {
     }
     if status.is_success() {
         let tail = stream.pending();
-        return Ok(event(tail)
-            .unwrap_or_else(|| failure(200, &serde_json::from_str(tail).unwrap_or_default())));
+        return Ok(
+            event(tail).unwrap_or_else(|| match serde_json::from_str::<Value>(tail) {
+                Ok(body) => failure(status.as_u16(), &body),
+                Err(_) => unknown(status.as_u16(), "no_terminal_event"),
+            }),
+        );
     }
     let body = serde_json::from_slice(&raw)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).into_owned()));
@@ -127,11 +152,25 @@ pub async fn check_codex_capacity(
     let Ok(account) = manager.chatgpt_account_id_for_account(&account_id).await else {
         return Ok(Probe::Auth);
     };
-    let Ok(token) = manager.get_valid_token_for_account(&account_id).await else {
-        return Ok(Probe::Unknown);
+    let token = match manager.get_valid_token_for_account(&account_id).await {
+        Ok(token) => token,
+        Err(error) => return Ok(token_failure(&error)),
     };
+    let request = probe_request(&crate::proxy::http_client::get(), &token, &account, model);
+    Ok(match request.send().await {
+        Ok(response) => read_probe(response).await.unwrap_or(Probe::Network),
+        Err(_) => Probe::Network,
+    })
+}
+
+fn probe_request(
+    client: &reqwest::Client,
+    token: &str,
+    account: &str,
+    model: &str,
+) -> reqwest::RequestBuilder {
     // Direct request: no provider routing, failover or default-account fallback.
-    let request = crate::proxy::http_client::get()
+    client
         .post("https://chatgpt.com/backend-api/codex/responses")
         .bearer_auth(token)
         .header("chatgpt-account-id", account)
@@ -140,19 +179,63 @@ pub async fn check_codex_capacity(
         .header("accept", "text/event-stream")
         .timeout(Duration::from_secs(20))
         .json(&json!({
-            "model": model, "store": false, "stream": true,
+            "model": model,
+            "store": false,
+            "stream": true,
+            "tools": [],
+            "parallel_tool_calls": true,
+            "include": ["reasoning.encrypted_content"],
             "instructions": "Reply only OK.",
-            "input": [{"role":"user","content":[{"type":"input_text","text":"OK"}]}]
-        }));
-    Ok(match request.send().await {
-        Ok(response) => read_probe(response).await.unwrap_or(Probe::Network),
-        Err(_) => Probe::Network,
-    })
+            "input": [{"type":"message","role":"user","content":[{"type":"input_text","text":"OK"}]}]
+        }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_reauthentication_from_transient_token_errors() {
+        use CodexOAuthError::*;
+        for error in [
+            RefreshTokenInvalid,
+            AccountUnavailable("test".into()),
+            AccountNotFound("test".into()),
+        ] {
+            assert_eq!(token_failure(&error), Probe::Auth);
+        }
+        for error in [
+            NetworkError("test".into()),
+            TokenFetchFailed("test".into()),
+            IoError("test".into()),
+        ] {
+            assert_eq!(token_failure(&error), Probe::Network);
+        }
+    }
+
+    #[test]
+    fn builds_direct_codex_request_for_selected_account() {
+        let client = reqwest::Client::new();
+        let req = probe_request(&client, "test", "chosen", "test-model")
+            .build()
+            .unwrap();
+        assert_eq!(
+            req.url().as_str(),
+            "https://chatgpt.com/backend-api/codex/responses"
+        );
+        assert_eq!(req.headers()["chatgpt-account-id"], "chosen");
+        assert_eq!(req.headers()["authorization"], "Bearer test");
+        assert_eq!(req.headers()["accept"], "text/event-stream");
+        let body: Value = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["model"], "test-model");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["store"], false);
+        assert_eq!(body["tools"], json!([]));
+        assert_eq!(body["parallel_tool_calls"], true);
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(body["input"][0]["role"], "user");
+        assert!(!body["instructions"].as_str().unwrap().is_empty());
+    }
 
     #[test]
     fn distinguishes_limits() {
@@ -161,6 +244,11 @@ mod tests {
         assert_eq!(failure(403, &busy), Probe::Auth);
         assert_eq!(failure(429, &Value::Null), Probe::Rate);
         assert_eq!(failure(503, &Value::Null), Probe::Unknown);
+        assert_eq!(failure(400, &Value::Null), Probe::Rejected);
+        assert_eq!(
+            failure(404, &json!({"error":{"code":"model_not_found"}})),
+            Probe::Rejected
+        );
         let overload = json!({"error":{"code":"server_is_overloaded"}});
         assert_eq!(failure(503, &overload), Probe::Capacity);
         let policy = json!({"code":"policy_capacity_unavailable"});

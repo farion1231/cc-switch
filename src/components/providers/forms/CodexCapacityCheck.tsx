@@ -18,6 +18,7 @@ type Result =
   | "rate"
   | "auth"
   | "network"
+  | "rejected"
   | "unknown";
 let lastModel = "";
 
@@ -50,9 +51,11 @@ export function CodexCapacityCheck({
   }
   return (
     <>
-      <button
+      <Button
         type="button"
-        className="text-primary hover:underline"
+        variant="neutral"
+        size="compact"
+        className="shrink-0"
         aria-label={t("codexProbe.title") + " " + login}
         onClick={() => {
           if (!pending) {
@@ -63,7 +66,7 @@ export function CodexCapacityCheck({
         }}
       >
         {t(pending ? "codexProbe.pending" : "codexProbe.title")}
-      </button>
+      </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           zIndex="alert"
@@ -81,8 +84,8 @@ export function CodexCapacityCheck({
             }}
           >
             <Input
-              aria-label="Model ID"
-              placeholder="Model ID"
+              aria-label={t("usage.modelId")}
+              placeholder={t("usage.modelId")}
               maxLength={128}
               disabled={pending}
               value={model}

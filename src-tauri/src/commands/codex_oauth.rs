@@ -88,7 +88,7 @@ async fn query_codex_oauth_quota_for(
     .await
 }
 
-fn is_transient_token_error(error: &CodexOAuthError) -> bool {
+pub(super) fn is_transient_token_error(error: &CodexOAuthError) -> bool {
     matches!(
         error,
         CodexOAuthError::NetworkError(_)

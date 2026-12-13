@@ -1,5 +1,6 @@
 {
   "codexProbe": {
+    "rejected": "Request rejected. Check the model ID and account access.",
     "policyCapacity": "Policy-restricted capacity unavailable",
     "title": "Check capacity",
     "hint": "Enter a model ID. One real request may use some quota. A capacity error does not establish an account restriction.",

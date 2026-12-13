@@ -435,11 +435,6 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
             ),
           ]
         : [
-            <CodexCapacityCheck
-              key={account.id}
-              accountId={account.id}
-              login={account.login}
-            />,
             plans[account.id],
             date
               ? t("authCenter.signedInOn", {
@@ -451,6 +446,9 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
       isDefault: defaultAccountId === account.id,
       needsReauth,
       users: accountUsers([account.id]),
+      action: !needsReauth ? (
+        <CodexCapacityCheck accountId={account.id} login={account.login} />
+      ) : undefined,
       quota:
         showAccountQuota && !needsReauth ? (
           <CodexOauthAccountQuota
