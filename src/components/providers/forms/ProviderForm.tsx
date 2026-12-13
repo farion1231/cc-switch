@@ -227,15 +227,21 @@ function getPresetProviderType(
     : undefined;
 }
 
-// 上下文窗口 token 归一化：接受纯数字与 K/k/M/m 后缀（"1M"/"256k"/"500000"），
-// 在保存层单点换算为正整数后落库。后端 parse_codex_positive_u64 的字符串分支
-// 只收纯数字（codex_config.rs），数值由 Number 分支直接接受——K/M 换算由前端
-// 保存层负责，落库形态后端两侧都兼容。旧实现用 [^\d] 剥字符，会把手编 JSON
-// 里的 "1M" 静默剥成数值 1 并直达 live 配置；这里对整 token 校验，解析失败
-// 整字段丢弃，宁缺毋假。
+// 上下文窗口 token 归一化：接受十进制正整数与 K/k/M/m 后缀（"1M"/"256k"/"500000"），
+// 在保存层单点换算为正整数后落库。十进制字符串兼容单个前导 "+"——后端
+// parse_codex_positive_u64 的字符串分支用 s.trim().parse::<u64>()，u64::from_str
+// 接受前导正号（codex_config.rs），旧版剥字实现也会把它变成正确数值；这里若
+// 丢弃，手编的 "+128000" 会在只改供应商名称保存一次后静默消失。
+// K/M 换算由前端保存层负责，数值由后端 Number 分支直接接受。旧实现用 [^\d]
+// 剥字符，会把手编 JSON 里的 "1M" 静默剥成数值 1 并直达 live 配置；这里对整
+// token 校验，解析失败整字段丢弃，宁缺毋假。
 const normalizeContextWindowToken = (value: unknown): number | undefined => {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const match = /^(\d+)([KkMm])?$/.exec(String(value).trim());
+  // 只剥离"整串为十进制且带单个前导 +"的那一个符号：++128、+ 128、+1M 都不匹配。
+  const token = String(value)
+    .trim()
+    .replace(/^\+(?=\d+$)/, "");
+  const match = /^(\d+)([KkMm])?$/.exec(token);
   if (!match) return undefined;
   const scale =
     match[2] === undefined
