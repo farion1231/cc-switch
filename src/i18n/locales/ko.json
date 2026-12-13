@@ -901,8 +901,6 @@
     "s3Sync": {
       "presets": {
         "label": "공급자",
-        "gcs": "Google Cloud Storage",
-        "gcsHint": "상호 운용 HMAC 키, 엔드포인트 storage.googleapis.com, 리전 auto를 사용하세요.",
         "awsS3": "AWS S3",
         "awsS3Hint": "s3:PutObject/GetObject/HeadObject 권한이 있는 IAM 액세스 키를 사용하세요. 리전: us-east-1, ap-northeast-1 등",
         "minio": "MinIO",

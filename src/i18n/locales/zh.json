@@ -901,8 +901,6 @@
     "s3Sync": {
       "presets": {
         "label": "服务商",
-        "gcs": "Google Cloud Storage",
-        "gcsHint": "使用互操作性 HMAC 密钥，地址 storage.googleapis.com，区域 auto。",
         "awsS3": "AWS S3",
         "awsS3Hint": "使用 IAM Access Key，需要 s3:PutObject/GetObject/HeadObject 权限。Region 示例：us-east-1, ap-northeast-1",
         "minio": "MinIO",

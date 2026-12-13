@@ -901,8 +901,6 @@
     "s3Sync": {
       "presets": {
         "label": "サービス",
-        "gcs": "Google Cloud Storage",
-        "gcsHint": "相互運用用 HMAC キー、エンドポイント storage.googleapis.com、リージョン auto を使用します。",
         "awsS3": "AWS S3",
         "awsS3Hint": "IAM Access Keyを使用。s3:PutObject/GetObject/HeadObject権限が必要です。Region例: us-east-1, ap-northeast-1",
         "minio": "MinIO",

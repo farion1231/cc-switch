@@ -901,8 +901,6 @@
     "s3Sync": {
       "presets": {
         "label": "Sağlayıcı",
-        "gcs": "Google Cloud Storage",
-        "gcsHint": "Birlikte çalışabilirlik HMAC anahtarlarını, storage.googleapis.com adresini ve auto bölgesini kullanın.",
         "awsS3": "AWS S3",
         "awsS3Hint": "IAM Erişim Anahtarını s3:PutObject/GetObject/HeadObject izinleriyle kullanın. Bölge: us-east-1, ap-northeast-1 vb.",
         "minio": "MinIO",

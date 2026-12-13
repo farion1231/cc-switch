@@ -901,8 +901,6 @@
     "s3Sync": {
       "presets": {
         "label": "Provider",
-        "gcs": "Google Cloud Storage",
-        "gcsHint": "Use interoperability HMAC keys, endpoint storage.googleapis.com and region auto.",
         "awsS3": "AWS S3",
         "awsS3Hint": "Use IAM Access Key with s3:PutObject/GetObject/HeadObject permissions. Region: us-east-1, ap-northeast-1, etc.",
         "minio": "MinIO",

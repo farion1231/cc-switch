@@ -901,8 +901,6 @@
     "s3Sync": {
       "presets": {
         "label": "Сервис",
-        "gcs": "Google Cloud Storage",
-        "gcsHint": "Используйте ключи HMAC для совместимости, адрес storage.googleapis.com и регион auto.",
         "awsS3": "AWS S3",
         "awsS3Hint": "Используйте IAM Access Key с правами s3:PutObject/GetObject/HeadObject. Примеры региона: us-east-1, ap-northeast-1.",
         "minio": "MinIO",
