@@ -2054,6 +2054,58 @@ exit 2
 
         #[tokio::test]
         #[serial_test::serial]
+        #[cfg(target_os = "linux")]
+        async fn wsl_acp_login_follows_custom_gemini_dir() {
+            let home = crate::test_support::TestHome::new();
+            let root = home.path().join("custom root");
+            let mut settings = crate::settings::get_settings();
+            settings.agy_config_dir =
+                Some(root.join("antigravity-cli").to_string_lossy().into_owned());
+            crate::settings::update_settings(settings).unwrap();
+
+            let default_path = home
+                .path()
+                .join(".gemini/antigravity-cli/antigravity-oauth-token");
+            let manager = AgyAccountManager::with_login_store(
+                home.path().join("accounts"),
+                Arc::new(keychain::SystemKeychain::wsl_for_test()),
+            );
+
+            let bob = super::super::switching::agy15_credential("bob", "b1");
+            let bin = mock_agy(
+                home.path(),
+                &format!(
+                    r#"
+set -e
+printf '%s\n' '{VALID_URL}'
+IFS= read -r _line
+root="${{3#--gemini_dir=}}"
+[ "$root" = '{}' ]
+mkdir -p "$root/antigravity-cli"
+printf '%s' '{bob}' > "$root/antigravity-cli/antigravity-oauth-token"
+exit 0
+"#,
+                    root.display(),
+                ),
+                true,
+            );
+            let start = manager.start_login_acp(&bin).await.unwrap();
+            assert_eq!(start.auth_url.as_deref(), Some(VALID_URL));
+            manager
+                .submit_paste(&start.flow_id, "4/0AeanS0_test")
+                .await
+                .unwrap();
+            let account = wait_poll(&manager, &start.flow_id).await.unwrap().unwrap();
+            assert_eq!(account.email.as_deref(), Some("bob@example.com"));
+            assert_eq!(
+                manager.current_account_id().await.as_deref(),
+                Some(account.id.as_str())
+            );
+            assert!(!default_path.exists());
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
         async fn happy_path_submit_paste_writes_stdin_absorbs_account_and_syncs_desktop() {
             let dir = tempfile::tempdir().unwrap();
             let desktop_dir = tempfile::tempdir().unwrap();

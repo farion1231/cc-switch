@@ -589,7 +589,8 @@ impl RunningAcpLogin {
     /// 启动 `agy acp --login`，等到 stdout 给出合法 Google OAuth 链接再返回。
     pub async fn start(bin: &Path, data_dir: &Path, timeout: Duration) -> Result<Self, AppError> {
         let mut command = crate::agy_config::background_command(bin);
-        // 显式移除 SSH_* 与强制文件存储开关，确保 agy 1.5 把令牌写回系统钥匙串而不是文件。
+        // 显式移除 SSH_* 与强制文件存储开关，确保 agy 1.5 使用本机默认存储（非 WSL 写系统钥匙串，
+        // WSL 写 CLI 令牌文件）；配置了自定义目录时同步传 `--gemini_dir` 与凭据读写路径对齐。
         // 无 SSH 环境时 agy 1.5 的 `acp --login` 仍会按 $PATH 调起系统浏览器，
         // 这里始终通过 `apply_browser_suppression` 拦截，让前端 `deliverLoginLink()`
         // （配合 `browser_opened: false`）成为打开浏览器的唯一控制点。
@@ -604,6 +605,11 @@ impl RunningAcpLogin {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(dir) = crate::agy_config::override_root_dir() {
+            let mut arg = std::ffi::OsString::from("--gemini_dir=");
+            arg.push(dir.as_os_str());
+            command.arg(arg);
+        }
         apply_browser_suppression(&mut command, bin, data_dir);
         apply_neutral_current_dir(&mut command);
 

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use secret_service::{
     blocking::{Collection, Item, SecretService},
@@ -14,51 +14,56 @@ use crate::error::AppError;
 const LOGIN_COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
 const CONTENT_TYPE: &str = "text/plain; charset=utf-8";
 
-/// agy 在 WSL 下即使有 Secret Service 也使用 CLI 自己的令牌文件。
-pub(super) struct WslToken(PathBuf);
+/// agy 在 WSL 下即使有 Secret Service 也使用 CLI 自己的令牌文件，并跟随 `--gemini_dir`。
+pub(super) struct WslToken;
 
 impl WslToken {
     pub(super) fn for_kernel(release: &str) -> Option<Self> {
-        release.to_ascii_lowercase().contains("microsoft").then(|| {
-            Self(
-                crate::config::get_home_dir()
-                    .join(".gemini/antigravity-cli/antigravity-oauth-token"),
-            )
-        })
+        release
+            .to_ascii_lowercase()
+            .contains("microsoft")
+            .then_some(Self)
+    }
+
+    fn path(&self) -> PathBuf {
+        crate::agy_config::agy_dir().join("antigravity-oauth-token")
     }
 
     // 原子写会跟随软链接，删除却会移除链接本身，统一只接受普通文件。
-    fn validate(&self) -> Result<(), AppError> {
-        match fs::symlink_metadata(&self.0) {
+    fn validate(path: &Path) -> Result<(), AppError> {
+        match fs::symlink_metadata(path) {
             Ok(meta) if meta.is_file() => Ok(()),
-            Ok(_) => Err(AppError::io(&self.0, ErrorKind::InvalidInput.into())),
+            Ok(_) => Err(AppError::io(path, ErrorKind::InvalidInput.into())),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(AppError::io(&self.0, e)),
+            Err(e) => Err(AppError::io(path, e)),
         }
     }
 }
 
 impl AgyLoginStore for WslToken {
     fn read(&self) -> Result<Option<String>, AppError> {
-        self.validate()?;
-        match fs::read_to_string(&self.0) {
-            Ok(raw) => Ok(Some(raw)),
+        let path = self.path();
+        Self::validate(&path)?;
+        match fs::read_to_string(&path) {
+            Ok(raw) => Ok((!raw.trim().is_empty()).then_some(raw)),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(AppError::io(&self.0, e)),
+            Err(e) => Err(AppError::io(&path, e)),
         }
     }
 
     fn write(&self, value: &str) -> Result<(), AppError> {
-        self.validate()?;
-        crate::config::write_text_file_private(&self.0, value)
+        let path = self.path();
+        Self::validate(&path)?;
+        crate::config::write_text_file_private(&path, value)
     }
 
     fn delete(&self) -> Result<(), AppError> {
-        self.validate()?;
-        match fs::remove_file(&self.0) {
+        let path = self.path();
+        Self::validate(&path)?;
+        match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(AppError::io(&self.0, e)),
+            Err(e) => Err(AppError::io(&path, e)),
         }
     }
 }
@@ -224,6 +229,14 @@ mod tests {
             .path()
             .join(".gemini/antigravity-cli/antigravity-oauth-token");
         assert!(login.read_for_switch().unwrap().is_none());
+
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "").unwrap();
+        assert!(login.read().unwrap().is_none());
+        assert!(login.read_for_switch().unwrap().is_none());
+        fs::write(&path, "  \n\t\r\n ").unwrap();
+        assert!(login.read().unwrap().is_none());
+
         let token = r#"{"token":{"refresh_token":"fixture"}}"#;
         login.write(token).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), token);
@@ -234,8 +247,50 @@ mod tests {
         assert_eq!(login.read().unwrap().as_deref(), Some(token));
         login.delete().unwrap();
         assert!(!path.exists());
-        symlink(home.path().join(".gemini/oauth_creds.json"), path).unwrap();
+        login.delete().unwrap();
+
+        symlink(home.path().join(".gemini/oauth_creds.json"), &path).unwrap();
+        assert!(login.read().is_err());
         assert!(login.write(token).is_err());
+        assert!(login.delete().is_err());
+        assert!(fs::symlink_metadata(&path).is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn wsl_login_follows_custom_agy_config_dir_dynamically() {
+        let home = crate::test_support::TestHome::new();
+        // 先实例化再改设置，验证运行时修改 agy_config_dir 立即生效。
+        let login = super::super::SystemKeychain::wsl_for_test();
+
+        let default_path = home
+            .path()
+            .join(".gemini/antigravity-cli/antigravity-oauth-token");
+        let default_token = r#"{"token":{"refresh_token":"default-home"}}"#;
+        login.write(default_token).unwrap();
+        assert_eq!(fs::read_to_string(&default_path).unwrap(), default_token);
+
+        let custom_root = home.path().join("custom root");
+        let mut settings = crate::settings::get_settings();
+        settings.agy_config_dir = Some(
+            custom_root
+                .join("antigravity-cli")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        crate::settings::update_settings(settings).unwrap();
+
+        let custom_path = custom_root.join("antigravity-cli/antigravity-oauth-token");
+        assert!(login.read().unwrap().is_none());
+        let custom_token = r#"{"token":{"refresh_token":"custom-dir"}}"#;
+        login.write(custom_token).unwrap();
+        assert_eq!(fs::read_to_string(&custom_path).unwrap(), custom_token);
+        assert_eq!(login.read().unwrap().as_deref(), Some(custom_token));
+        assert_eq!(fs::read_to_string(&default_path).unwrap(), default_token);
+
+        login.delete().unwrap();
+        assert!(!custom_path.exists());
+        assert_eq!(fs::read_to_string(&default_path).unwrap(), default_token);
     }
 
     #[test]

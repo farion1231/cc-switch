@@ -7,7 +7,7 @@
 //! Windows 上 go-keyring 存在「凭据管理器」里：普通凭据，目标名 `gemini:antigravity`，
 //! 用户名 `antigravity`，值是裸 JSON 的 UTF-8 字节，最长 2560 字节（系统上限，go-keyring 也这么拦）。
 //! Linux 用 D-Bus Secret Service，条目按 `service` 和 `username` 匹配，值是裸 JSON。
-//! WSL 下 agy 直接读写 ~/.gemini/antigravity-cli/antigravity-oauth-token。
+//! WSL 下 agy 直接读写 CLI 目录下的 `antigravity-oauth-token`（默认 `~/.gemini/antigravity-cli/antigravity-oauth-token`，配置了自定义目录时跟随 `--gemini_dir`）。
 //! agy 1.5 起自己写入时不再带 `id_token`，改成 `id_token_email`（可能带 `writer_id`，1.5.2 有、1.5.3 已去掉），
 //! 认账号的办法见 `AgyAccountManager::read_live`。旧格式 agy 1.5 照样能读（切过去的号 agy
 //! 续期后会改写成新格式），这里不转换，原样读写。
@@ -292,6 +292,16 @@ impl SystemKeychain {
     #[cfg(all(test, any(target_os = "macos", windows)))]
     pub fn named(service: &'static str, account: &'static str) -> Self {
         Self { service, account }
+    }
+
+    /// 非 WSL 的 Linux CI 下测试 WSL 令牌文件分支用。
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn wsl_for_test() -> Self {
+        Self {
+            service: "gemini",
+            account: "antigravity",
+            wsl_token: linux::WslToken::for_kernel("6.18.58.1-microsoft-standard-WSL2"),
+        }
     }
 }
 
