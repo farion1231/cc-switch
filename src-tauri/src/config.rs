@@ -53,6 +53,145 @@ pub(crate) fn is_wsl_path(_path: &Path) -> bool {
     false
 }
 
+fn strip_ascii_prefix_ignore_case<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
+    let bytes = raw.as_bytes().get(..prefix.len())?;
+    bytes
+        .eq_ignore_ascii_case(prefix.as_bytes())
+        .then(|| &raw[prefix.len()..])
+}
+
+/// Convert a WSL UNC path (`\\wsl.localhost\<distro>\...`, `\\wsl$\<distro>\...`,
+/// `//wsl.localhost/<distro>/...`, or `\\?\UNC\wsl.localhost\<distro>\...`) into
+/// `(distro, linux_path)`. Safe for arbitrary UTF-8 (including characters whose
+/// lowercase form changes byte length, such as `İ`), validates the distro name,
+/// and rejects `.` / `..` / control characters.
+pub(crate) fn wsl_unc_to_linux(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+
+    let after_unc = strip_ascii_prefix_ignore_case(trimmed, r"\\?\UNC\")
+        .or_else(|| strip_ascii_prefix_ignore_case(trimmed, "//?/UNC/"))
+        .or_else(|| trimmed.strip_prefix(r"\\"))
+        .or_else(|| trimmed.strip_prefix("//"))?;
+
+    let mut parts = after_unc.split(['\\', '/']);
+    let server = parts.next()?;
+    if !(server.eq_ignore_ascii_case("wsl.localhost") || server.eq_ignore_ascii_case("wsl$")) {
+        return None;
+    }
+
+    let distro = parts.next()?;
+    if distro.is_empty()
+        || distro.len() > 64
+        || !distro
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return None;
+    }
+
+    let mut linux = String::new();
+    for segment in parts {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == "." || segment == ".." {
+            return None;
+        }
+        linux.push('/');
+        linux.push_str(segment);
+    }
+    if linux.is_empty() {
+        linux.push('/');
+    }
+    Some((distro.to_string(), linux))
+}
+
+/// Cross-platform check for a WSL UNC path string (including `\\?\UNC\wsl...`).
+pub(crate) fn is_wsl_unc_str(raw: &str) -> bool {
+    wsl_unc_to_linux(raw).is_some()
+}
+
+/// Map a Windows path (either a WSL UNC path for `distro`, or a local drive path
+/// like `C:\Users\...` / `\\?\C:\...`) into a Linux path inside `distro`.
+/// Returns `None` for paths belonging to a different WSL distro or unsupported UNC shares.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn path_into_wsl(raw: &str, distro: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+
+    if let Some((path_distro, linux)) = wsl_unc_to_linux(trimmed) {
+        return path_distro.eq_ignore_ascii_case(distro).then_some(linux);
+    }
+
+    let without_verbatim = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+        .unwrap_or(trimmed);
+    let bytes = without_verbatim.as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    if bytes.len() > 2 && bytes[2] != b'\\' && bytes[2] != b'/' {
+        return None;
+    }
+    let drive = (bytes[0] as char).to_ascii_lowercase();
+    let rest = &without_verbatim[2..];
+
+    let mut linux = format!("/mnt/{drive}");
+    for segment in rest.split(['\\', '/']) {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == "." || segment == ".." {
+            return None;
+        }
+        linux.push('/');
+        linux.push_str(segment);
+    }
+    Some(linux)
+}
+
+/// Verify that `path` stays inside `root`. Uses `canonicalize()` first (protecting
+/// against symlink escapes on local filesystems), and falls back to lexical containment
+/// only when `root` is a WSL UNC path whose 9P share fails `canonicalize()`.
+pub(crate) fn path_stays_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    match (root.canonicalize(), path.canonicalize()) {
+        (Ok(canon_root), Ok(canon_path)) => {
+            if canon_path.starts_with(&canon_root) {
+                Ok(canon_path)
+            } else {
+                Err(format!(
+                    "Path {} is outside {}",
+                    path.display(),
+                    root.display()
+                ))
+            }
+        }
+        (root_res, path_res) => {
+            let is_wsl = is_wsl_path(root) || is_wsl_unc_str(&root.to_string_lossy());
+            if is_wsl
+                && !path
+                    .components()
+                    .any(|component| matches!(component, Component::ParentDir))
+                && path_is_within(root, path)
+            {
+                return Ok(path.to_path_buf());
+            }
+            let err = root_res
+                .err()
+                .or_else(|| path_res.err())
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "canonicalize failed".to_string());
+            Err(err)
+        }
+    }
+}
+
 /// 临时目录在 WSL 共享路径上时（WSL2 夜间测试），SQLite 拿不到文件锁，
 /// 在磁盘上建 SQLite 夹具的测试只能跳过。
 #[cfg(test)]
@@ -1377,6 +1516,69 @@ mod tests {
             dir, expected,
             "测试 home 优先：不得回退到 HOME 下的旧库目录"
         );
+    }
+
+    #[test]
+    fn non_ascii_paths_do_not_panic_and_parse_wsl_unc_roots() {
+        assert_eq!(
+            wsl_unc_to_linux(r"\\wsl.localhost\Ubuntu-26.04\home\İ_用户\.gemini"),
+            Some(("Ubuntu-26.04".into(), "/home/İ_用户/.gemini".into()))
+        );
+        assert_eq!(
+            wsl_unc_to_linux(r"\\wsl$\Ubuntu\home\alice\.gemini\"),
+            Some(("Ubuntu".into(), "/home/alice/.gemini".into()))
+        );
+        assert_eq!(
+            wsl_unc_to_linux(r"\\?\UNC\WSL.LOCALHOST\Ubuntu-24.04\home\中文\.gemini"),
+            Some(("Ubuntu-24.04".into(), "/home/中文/.gemini".into()))
+        );
+        assert_eq!(
+            wsl_unc_to_linux(r"\\wsl.localhost\Ubuntu-24.04"),
+            Some(("Ubuntu-24.04".into(), "/".into()))
+        );
+        assert_eq!(
+            wsl_unc_to_linux(r"\\wsl.localhost\Ubuntu\home\..\etc"),
+            None
+        );
+        assert_eq!(
+            wsl_unc_to_linux(r"\\wsl.localhost\bad distro\home\alice"),
+            None
+        );
+        assert_eq!(wsl_unc_to_linux(r"C:\Users\İ_用户\.gemini"), None);
+
+        assert_eq!(
+            path_into_wsl(r"C:\Users\İ_用户\项目", "Ubuntu-24.04"),
+            Some("/mnt/c/Users/İ_用户/项目".into())
+        );
+        assert_eq!(
+            path_into_wsl(r"\\?\D:\work\repo", "Ubuntu-24.04"),
+            Some("/mnt/d/work/repo".into())
+        );
+        assert_eq!(
+            path_into_wsl(
+                r"\\wsl.localhost\Ubuntu-24.04\home\alice\repo",
+                "ubuntu-24.04"
+            ),
+            Some("/home/alice/repo".into())
+        );
+        assert_eq!(
+            path_into_wsl(r"\\wsl.localhost\Debian\home\alice\repo", "Ubuntu-24.04"),
+            None
+        );
+        assert_eq!(path_into_wsl(r"C:\Users\..\Windows", "Ubuntu-24.04"), None);
+    }
+
+    #[test]
+    fn path_stays_inside_allows_lexical_wsl_unc_and_rejects_escape() {
+        let root = Path::new(r"\\wsl.localhost\Ubuntu-24.04\home\alice\.gemini\antigravity-cli");
+        let inside = root.join("conversations").join("abc.db");
+        assert_eq!(path_stays_inside(root, &inside).unwrap(), inside);
+
+        let escape = root.join("..").join("secret.db");
+        assert!(path_stays_inside(root, &escape).is_err());
+
+        let outside = Path::new(r"\\wsl.localhost\Ubuntu-24.04\home\alice\other.db");
+        assert!(path_stays_inside(root, outside).is_err());
     }
 }
 

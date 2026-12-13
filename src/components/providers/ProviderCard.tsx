@@ -51,6 +51,7 @@ import {
 } from "@/utils/providerCapabilities";
 import { useProviderHealth } from "@/lib/query/failover";
 import { useUsageQuery } from "@/lib/query/queries";
+import { useAgyRunsInWsl } from "@/lib/query/settings";
 import { resolveProviderIcon } from "@/utils/providerIcon";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
@@ -359,9 +360,11 @@ export function ProviderCard({
         PROVIDER_TYPES.XAI_OAUTH,
       )?.trim() || undefined
     : undefined;
-  // 支持 agy 切号的平台上，Antigravity 官方卡查询所绑定账号的额度与在用状态（由条件挂载的子组件订阅缓存）。
+  // 支持 agy 切号的平台上，Antigravity 官方卡查询所绑定账号的额度与在用状态（由条件挂载的子组件订阅缓存）；
+  // Windows 上 agyConfigDir 指向 WSL 时不走 Windows 凭据管理器，改展示 WSL 当前登录账号额度。
+  const agyRunsInWsl = useAgyRunsInWsl(appId === "agy" && isOfficial);
   const canShowAgyAccount =
-    appId === "agy" && isOfficial && canSwitchAgyAccount();
+    appId === "agy" && isOfficial && canSwitchAgyAccount() && !agyRunsInWsl;
   const agyBoundAccountId = canShowAgyAccount
     ? resolveManagedAccountId(provider.meta, "agy_oauth")?.trim() || null
     : null;

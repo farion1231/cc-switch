@@ -85,6 +85,19 @@ struct LiveQuery {
 
 static LAST_LIVE_QUERY: LazyLock<Mutex<Option<LiveQuery>>> = LazyLock::new(|| Mutex::new(None));
 
+/// WSL 当前登录账号的最近一次 `/usage` 缓存：以 `(distro, linux_root)` 为键，
+/// 防止卡片挂载、窗口聚焦与托盘刷新并发拉起多个慢速 `wsl.exe --exec ... agy /usage`。
+#[cfg(any(target_os = "windows", test))]
+struct WslLiveQuery {
+    target: (String, String),
+    at: Instant,
+    result: Result<SubscriptionQuota, String>,
+}
+
+#[cfg(target_os = "windows")]
+static LAST_WSL_LIVE_QUERY: LazyLock<Mutex<Option<WslLiveQuery>>> =
+    LazyLock::new(|| Mutex::new(None));
+
 /// 授权中心 / 绑号卡的 Antigravity 账号额度：Enterprise Gateway 在用时附带 `gatewayInUse: true`，
 /// 供界面区分「未检测到 agy」与「网关在用且无快照」，避免对网关在用状态给出无效重试提示。
 #[derive(Debug, Clone, Serialize)]
@@ -231,12 +244,93 @@ async fn snapshot_quota(
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+async fn agy_wsl_quota_with_cache<G, GFut, F, Fut>(
+    cache: &Mutex<Option<WslLiveQuery>>,
+    target: (String, String),
+    reuse: Duration,
+    force: bool,
+    is_gateway_in_use: G,
+    fetch: F,
+) -> Result<AgyAccountQuota, String>
+where
+    G: Fn() -> GFut,
+    GFut: Future<Output = bool>,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<SubscriptionQuota, String>>,
+{
+    let mut last = match cache.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            if is_gateway_in_use().await {
+                return Ok(AgyAccountQuota {
+                    quota: SubscriptionQuota::not_found(TOOL),
+                    gateway_in_use: true,
+                });
+            }
+            cache.lock().await
+        }
+    };
+    if is_gateway_in_use().await {
+        return Ok(AgyAccountQuota {
+            quota: SubscriptionQuota::not_found(TOOL),
+            gateway_in_use: true,
+        });
+    }
+    if !force {
+        if let Some(query) = last.as_ref() {
+            let succeeded = query.result.as_ref().is_ok_and(|quota| quota.success);
+            let effective_reuse = if succeeded {
+                reuse
+            } else {
+                reuse.min(QUOTA_FAILURE_REUSE)
+            };
+            if query.target == target && query.at.elapsed() < effective_reuse {
+                return Ok(AgyAccountQuota {
+                    quota: query.result.clone()?,
+                    gateway_in_use: false,
+                });
+            }
+        }
+    }
+    let result = fetch().await;
+    if is_gateway_in_use().await {
+        return Ok(AgyAccountQuota {
+            quota: SubscriptionQuota::not_found(TOOL),
+            gateway_in_use: true,
+        });
+    }
+    *last = Some(WslLiveQuery {
+        target,
+        at: Instant::now(),
+        result: result.clone(),
+    });
+    Ok(AgyAccountQuota {
+        quota: result?,
+        gateway_in_use: false,
+    })
+}
+
 async fn agy_quota_with_gateway(
     manager: &AgyAccountManager,
     account_id: Option<&str>,
     reuse: Duration,
     force: bool,
 ) -> Result<AgyAccountQuota, String> {
+    #[cfg(target_os = "windows")]
+    if account_id.is_none() {
+        if let Some(target) = crate::commands::agy_wsl::agy_wsl_target() {
+            return agy_wsl_quota_with_cache(
+                &LAST_WSL_LIVE_QUERY,
+                target,
+                reuse,
+                force,
+                crate::services::subscription_agy::gateway_in_use,
+                crate::services::subscription_agy::get_agy_subscription_quota,
+            )
+            .await;
+        }
+    }
     if !crate::services::agy_account::keychain::supported() {
         let gateway = crate::services::subscription_agy::gateway_in_use().await;
         let quota = if gateway {
@@ -255,8 +349,8 @@ async fn agy_quota_with_gateway(
         account_id,
         reuse,
         force,
-        crate::services::subscription_agy::gateway_in_use,
-        crate::services::subscription_agy::get_agy_subscription_quota,
+        crate::services::subscription_agy::local_gateway_in_use,
+        crate::services::subscription_agy::get_agy_local_subscription_quota,
     )
     .await
 }
@@ -1611,5 +1705,111 @@ mod tests {
             CredentialStatus::NotFound
         ));
         assert!(!without_gateway.gateway_in_use);
+    }
+
+    #[tokio::test]
+    async fn agy_wsl_quota_with_cache_dedups_and_invalidates_on_target_or_gateway() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let cache = Mutex::new(None);
+        let calls = AtomicUsize::new(0);
+        let gateway = AtomicBool::new(false);
+        let target_a = (
+            "Ubuntu-24.04".to_string(),
+            "/home/alice/.gemini".to_string(),
+        );
+        let target_b = (
+            "Ubuntu-26.04".to_string(),
+            "/home/alice/.gemini".to_string(),
+        );
+
+        let first = agy_wsl_quota_with_cache(
+            &cache,
+            target_a.clone(),
+            Duration::from_secs(60),
+            false,
+            || async { gateway.load(Ordering::Relaxed) },
+            || async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(ok_quota(20.0))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.quota.tiers[0].utilization, 20.0);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        // Reuse within window hits cache without spawning another WSL call.
+        let cached = agy_wsl_quota_with_cache(
+            &cache,
+            target_a.clone(),
+            Duration::from_secs(60),
+            false,
+            || async { gateway.load(Ordering::Relaxed) },
+            || async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(ok_quota(99.0))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(cached.quota.tiers[0].utilization, 20.0);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        // Switching distro/root invalidates cache immediately.
+        let switched = agy_wsl_quota_with_cache(
+            &cache,
+            target_b.clone(),
+            Duration::from_secs(60),
+            false,
+            || async { gateway.load(Ordering::Relaxed) },
+            || async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(ok_quota(55.0))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(switched.quota.tiers[0].utilization, 55.0);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+        // Force bypasses cache.
+        let forced = agy_wsl_quota_with_cache(
+            &cache,
+            target_b.clone(),
+            Duration::from_secs(60),
+            true,
+            || async { gateway.load(Ordering::Relaxed) },
+            || async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(ok_quota(70.0))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(forced.quota.tiers[0].utilization, 70.0);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+        // Enabling gateway short-circuits to not_found + gateway_in_use = true.
+        gateway.store(true, Ordering::Relaxed);
+        let gw = agy_wsl_quota_with_cache(
+            &cache,
+            target_b,
+            Duration::from_secs(60),
+            false,
+            || async { gateway.load(Ordering::Relaxed) },
+            || async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(ok_quota(80.0))
+            },
+        )
+        .await
+        .unwrap();
+        assert!(gw.gateway_in_use);
+        assert!(matches!(
+            gw.quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
     }
 }

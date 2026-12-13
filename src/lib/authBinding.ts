@@ -64,6 +64,15 @@ export function canSwitchAgyAccount(): boolean {
   return isMac() || isWindows() || isLinux();
 }
 
+const WSL_UNC_PREFIX_RE =
+  /^(?:(?:\\\\\?\\UNC\\|\/\/\?\/UNC\/)|(?:\\\\|\/\/))(?:wsl\.localhost|wsl\$)[\\/][A-Za-z0-9._-]{1,64}(?:[\\/]|$)/i;
+
+/** 路径是否为 WSL UNC 共享路径（如 `\\wsl.localhost\Ubuntu\...` / `\\wsl$\...` / `\\?\UNC\wsl...`）。 */
+export function isWslUncPath(path?: string | null): boolean {
+  if (!path) return false;
+  return WSL_UNC_PREFIX_RE.test(path.trim());
+}
+
 export function resolveManagedAccountId(
   meta: ProviderMeta | undefined,
   authProvider: string,

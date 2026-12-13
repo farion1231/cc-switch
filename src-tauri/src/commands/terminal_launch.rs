@@ -301,11 +301,36 @@ pub async fn open_provider_terminal(
     if skipPermissions == Some(true) {
         launch.skip_permissions();
     }
-    if let Err(e) = launch.append_user_args(extra_args) {
+    #[cfg(target_os = "windows")]
+    let agy_wsl_target = (app_type == AppType::Agy)
+        .then(crate::commands::agy_wsl::agy_wsl_target)
+        .flatten();
+    #[cfg(not(target_os = "windows"))]
+    let agy_wsl_target: Option<(String, String)> = None;
+
+    if agy_wsl_target.is_some() {
+        if extra_args.len() > USER_ARG_BATCH_VARS.len() {
+            for file in &launch.cleanup {
+                let _ = std::fs::remove_file(file);
+            }
+            return Err(format!(
+                "附加参数过多（最多 {} 个）",
+                USER_ARG_BATCH_VARS.len()
+            ));
+        }
+        launch.args.extend(extra_args);
+    } else if let Err(e) = launch.append_user_args(extra_args) {
         for file in &launch.cleanup {
             let _ = std::fs::remove_file(file);
         }
         return Err(e);
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Some((distro, shared_linux_root)) = agy_wsl_target {
+        launch_agy_wsl_terminal(&launch, launch_cwd.as_deref(), &distro, &shared_linux_root)
+            .map_err(|e| format!("启动终端失败: {e}"))?;
+        return Ok(true);
     }
 
     launch_provider_terminal(&launch, launch_cwd.as_deref())
@@ -869,7 +894,60 @@ pub(crate) fn open_agy_resume_terminal(
     launch.args.push(resume.clone());
     launch.batch_command = format!("{} {resume}", launch.batch_command);
     let cwd = resolve_launch_cwd(cwd)?;
+    #[cfg(target_os = "windows")]
+    if let Some((distro, shared_linux_root)) = crate::commands::agy_wsl::agy_wsl_target() {
+        return launch_agy_wsl_terminal(&launch, cwd.as_deref(), &distro, &shared_linux_root)
+            .map_err(|e| format!("启动终端失败: {e}"));
+    }
     launch_provider_terminal(&launch, cwd.as_deref()).map_err(|e| format!("启动终端失败: {e}"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn agy_wsl_official_resume_conversation(command: &str, shared_linux_root: &str) -> Option<String> {
+    let prefix = crate::agy_config::resume_command(Some(Path::new(shared_linux_root)), "");
+    let id = command.strip_prefix(&prefix)?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| id.to_string())
+}
+
+/// 恢复 WSL 中 Antigravity 官方登录目录的会话：命令里带的是 Linux `--gemini_dir`，
+/// 在 Windows 上经 `wsl.exe --exec` 拉起发行版里的 `agy` 继续该会话。
+#[cfg(target_os = "windows")]
+pub(crate) fn try_open_agy_wsl_official_resume_terminal(
+    command: &str,
+    cwd: Option<String>,
+) -> Result<bool, String> {
+    let Some((distro, shared_linux_root)) = crate::commands::agy_wsl::agy_wsl_target() else {
+        return Ok(false);
+    };
+    let Some(conversation) = agy_wsl_official_resume_conversation(command, &shared_linux_root)
+    else {
+        return Ok(false);
+    };
+    let mut launch = ProviderLaunch {
+        title: "Starting Antigravity CLI with your signed-in account",
+        detail: None,
+        program: "agy",
+        args: vec![
+            format!("--gemini_dir={shared_linux_root}"),
+            format!("--conversation={conversation}"),
+        ],
+        batch_command: String::new(),
+        env: Vec::new(),
+        batch_vars: Vec::new(),
+        cleanup: Vec::new(),
+        proxy_env: Vec::new(),
+    };
+    add_global_proxy_env(
+        &mut launch,
+        &AppType::Agy,
+        std::iter::empty(),
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
+    let cwd = resolve_launch_cwd(cwd)?;
+    launch_agy_wsl_terminal(&launch, cwd.as_deref(), &distro, &shared_linux_root)
+        .map_err(|e| format!("启动终端失败: {e}"))?;
+    Ok(true)
 }
 
 /// 官方卡绑定的授权中心 GitHub 账号的 Token 和域名；没绑时为 `None`，跟着 Copilot CLI 自己的登录走。
@@ -1883,6 +1961,81 @@ fn launch_windows_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Resul
     };
 
     // If preferred terminal fails and it's not the default, try cmd as fallback
+    if result.is_err() && terminal != "cmd" {
+        log::warn!(
+            "首选终端 {} 启动失败，回退到 cmd: {:?}",
+            terminal,
+            result.as_ref().err()
+        );
+        return run_windows_start_command_with_env(&["cmd", "/K", &bat_path], "cmd", &launch_env);
+    }
+
+    result
+}
+
+/// Windows: 在指定 WSL 发行版内启动 Antigravity CLI（`.bat` 仅含纯 ASCII `wsl.exe --exec` 行，
+/// 全部用户路径、参数、代理与 POSIX 载荷经 `WslEnvCarrier` / `WSLENV/u` 透传）。
+#[cfg(target_os = "windows")]
+fn launch_agy_wsl_terminal(
+    launch: &ProviderLaunch,
+    cwd: Option<&Path>,
+    distro: &str,
+    shared_linux_root: &str,
+) -> Result<(), String> {
+    let cleared_env: Vec<&str> = launch
+        .env
+        .iter()
+        .filter_map(|(name, value)| value.is_none().then_some(*name))
+        .collect();
+    let base_wslenv = std::env::var("WSLENV").ok();
+    let spec = crate::commands::agy_wsl::build_agy_wsl_terminal_spec(
+        distro,
+        shared_linux_root,
+        launch.detail.as_deref(),
+        &launch.args,
+        &cleared_env,
+        &launch.proxy_env,
+        cwd,
+        base_wslenv.as_deref(),
+    )?;
+
+    let preferred = crate::settings::get_preferred_terminal();
+    let terminal = preferred.as_deref().unwrap_or("cmd");
+    let bat_file = unique_temp_path("cc_switch_launcher", "bat");
+    let content = format!(
+        "@echo off\r\nsetlocal DisableDelayedExpansion\r\necho {title}\r\n{command}\r\nendlocal\r\ndel \"%~f0\" >nul 2>&1\r\n",
+        title = escape_windows_batch_value(launch.title),
+        command = spec.batch_line,
+    );
+    std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
+
+    let launch_env: Vec<(&str, &str)> = spec
+        .env
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let bat_path = bat_file.to_string_lossy();
+    let ps_cmd = format!("& '{}'", bat_path.replace('\'', "''"));
+
+    let result = match terminal {
+        "powershell" => run_windows_start_command_with_env(
+            &[
+                windows_powershell_program(&effective_path_string()),
+                "-NoExit",
+                "-Command",
+                &ps_cmd,
+            ],
+            "PowerShell",
+            &launch_env,
+        ),
+        "wt" => run_windows_start_command_with_env(
+            &["wt", "cmd", "/K", &bat_path],
+            "Windows Terminal",
+            &launch_env,
+        ),
+        _ => run_windows_start_command_with_env(&["cmd", "/K", &bat_path], "cmd", &launch_env),
+    };
+
     if result.is_err() && terminal != "cmd" {
         log::warn!(
             "首选终端 {} 启动失败，回退到 cmd: {:?}",
@@ -4442,5 +4595,30 @@ mod tests {
         assert_eq!(accounts.current_account_id().await, Some(alice));
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
+    }
+
+    #[test]
+    fn agy_wsl_official_resume_matches_exact_linux_root_only() {
+        assert_eq!(
+            agy_wsl_official_resume_conversation(
+                "agy --gemini_dir=/home/alice/.gemini --conversation=conv-123",
+                "/home/alice/.gemini"
+            ),
+            Some("conv-123".to_string())
+        );
+        assert_eq!(
+            agy_wsl_official_resume_conversation(
+                "agy --gemini_dir=/home/other/.gemini --conversation=conv-123",
+                "/home/alice/.gemini"
+            ),
+            None
+        );
+        assert_eq!(
+            agy_wsl_official_resume_conversation(
+                "agy --gemini_dir=/home/alice/.gemini --conversation=../escape",
+                "/home/alice/.gemini"
+            ),
+            None
+        );
     }
 }

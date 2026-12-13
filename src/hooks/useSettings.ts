@@ -10,6 +10,7 @@ import {
   useSaveSettingsMutation,
 } from "@/lib/query";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { subscriptionKeys } from "@/lib/query/subscription";
 import { pluginKeys } from "@/hooks/usePlugins";
 import { qoderKeys } from "@/lib/api/qoder";
 import { promptKeys } from "@/lib/query/prompts";
@@ -521,6 +522,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["providers", "agy"]);
           invalidate(pluginKeys.installed("agy"));
           invalidate(["agy-desktop-status"]);
+          invalidate(subscriptionKeys.quota("agy"));
           invalidateSkillsAndSessions = true;
         }
         if (dirChanged("copilotConfigDir")) {

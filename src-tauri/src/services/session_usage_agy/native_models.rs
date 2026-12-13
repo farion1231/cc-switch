@@ -1,10 +1,9 @@
 //! Read per-generation model names from Antigravity's native conversation database.
 use prost::Message;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    time::Duration,
 };
 
 // Only the fields needed for the step -> generation -> model association are decoded.
@@ -130,12 +129,9 @@ pub(super) fn native_database_path(
     if !path.is_file() {
         return Ok(None);
     }
-    let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let path = path.canonicalize().map_err(|error| error.to_string())?;
-    if !path.starts_with(root) {
-        return Err("Conversation database is outside the Antigravity root".into());
-    }
-    Ok(Some(path))
+    let resolved = crate::config::path_stays_inside(root, &path)
+        .map_err(|_| "Conversation database is outside the Antigravity root".to_string())?;
+    Ok(Some(resolved))
 }
 
 /// Fingerprint of the companion `conversations/<id>.db` (and its WAL file when present) so
@@ -173,17 +169,18 @@ pub(super) fn generations_for_transcript(
     let Some(path) = native_database_path(transcript)? else {
         return Ok(HashMap::new());
     };
-    read_generations(&path, steps).map_err(|error| error.to_string())
+    read_generations(&path, steps)
 }
 
-fn read_generations(path: &Path, steps: &[u64]) -> rusqlite::Result<HashMap<u64, Generation>> {
-    let mut conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    // A busy native writer must not hold up the usage refresh. Normal SQLite reads
-    // include the WAL; immutable mode would miss live generations.
-    conn.busy_timeout(Duration::ZERO)?;
+fn read_generations(path: &Path, steps: &[u64]) -> Result<HashMap<u64, Generation>, String> {
+    let mut db = crate::agy_sqlite::open_read_only(path)?;
+    read_generations_conn(db.conn_mut(), steps).map_err(|error| error.to_string())
+}
+
+fn read_generations_conn(
+    conn: &mut Connection,
+    steps: &[u64],
+) -> rusqlite::Result<HashMap<u64, Generation>> {
     let tx = conn.transaction()?;
     let mut step_query = tx.prepare("SELECT metadata FROM steps WHERE idx=?1 AND step_type=15")?;
     let mut generation_query = tx.prepare("SELECT data FROM gen_metadata WHERE idx=?1")?;
@@ -306,9 +303,9 @@ pub(super) fn missing_usage(
     session: &str,
     counted: &HashSet<u64>,
 ) -> Result<Vec<RecoveredStep>, String> {
-    let mut conn = crate::session_manager::providers::agy::open_db(path)
+    let mut db = crate::session_manager::providers::agy::open_db(path)
         .ok_or("cannot open native conversation database")?;
-    read_missing_usage(&mut conn, session, counted).map_err(|error| error.to_string())
+    read_missing_usage(db.conn_mut(), session, counted).map_err(|error| error.to_string())
 }
 
 fn read_missing_usage(
@@ -399,7 +396,7 @@ fn is_schema_gap(error: &rusqlite::Error) -> bool {
 }
 
 #[cfg(test)]
-fn read_models(path: &Path, steps: &[u64]) -> rusqlite::Result<HashMap<u64, String>> {
+fn read_models(path: &Path, steps: &[u64]) -> Result<HashMap<u64, String>, String> {
     Ok(read_generations(path, steps)?
         .into_iter()
         .filter_map(|(step, generation)| Some((step, generation.model?)))
@@ -714,7 +711,7 @@ mod tests {
         .unwrap();
         let start = std::time::Instant::now();
         assert!(read_models(&path, &[1]).is_err());
-        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
         conn.execute_batch("ROLLBACK").unwrap();
     }
 

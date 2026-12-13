@@ -83,7 +83,11 @@ fn sort_order(name: &str) -> usize {
 }
 
 fn parse_usage(stdout: &[u8]) -> Option<Vec<QuotaTier>> {
-    let output: UsageOutput = serde_json::from_slice(stdout).ok()?;
+    let payload = crate::commands::agy_wsl::after_sentinel(
+        stdout,
+        crate::commands::agy_wsl::USAGE_OUTPUT_SENTINEL,
+    );
+    let output: UsageOutput = serde_json::from_slice(payload).ok()?;
     if output.status.as_deref() != Some("SUCCESS") {
         return None;
     }
@@ -123,7 +127,7 @@ fn collect_tiers(
 }
 
 #[derive(Debug)]
-enum CommandExecError {
+pub(crate) enum CommandExecError {
     Io(std::io::Error),
     Timeout,
 }
@@ -159,7 +163,7 @@ fn wrap_background_command(mut command: tokio::process::Command) -> CommandWrap 
     wrapped
 }
 
-async fn run_command_output(
+pub(crate) async fn run_command_output(
     command: tokio::process::Command,
     timeout: Duration,
 ) -> Result<Output, CommandExecError> {
@@ -211,11 +215,24 @@ pub(crate) async fn gateway_in_use() -> bool {
         .unwrap_or(false)
 }
 
+/// 本机（非 WSL）`agy` 对应的网关状态，供 Windows 授权中心显式账号查询使用。
+pub(crate) async fn local_gateway_in_use() -> bool {
+    tokio::task::spawn_blocking(crate::agy_config::local_gateway_enabled)
+        .await
+        .unwrap_or(false)
+}
+
+fn local_override_root_for_cli(
+    override_dir: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    override_dir.filter(|dir| !crate::agy_sqlite::needs_local_snapshot(dir))
+}
+
 /// 构造后台查询 Antigravity 额度的命令：带全局代理与自动更新禁用，固定中性工作目录，
 /// 并在 Windows 上对原生 `.exe` 清空 `PATH` 与当前目录回退以防拉起外部控制台子进程。
 fn build_usage_command(bin: &std::path::Path) -> tokio::process::Command {
     let mut command = crate::agy_config::background_command(bin);
-    if let Some(dir) = crate::agy_config::override_root_dir() {
+    if let Some(dir) = local_override_root_for_cli(crate::agy_config::override_root_dir()) {
         command.arg(format!("--gemini_dir={}", dir.display()));
     }
     command
@@ -280,10 +297,30 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
 /// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
 /// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
 /// 都写成查询失败，错误里不带 agy 的原始输出。
+///
+/// 在 Windows 上当 `agyConfigDir` 指向 WSL UNC 目录时，改为通过 `wsl.exe --exec` 在对应
+/// 发行版内查询 WSL 当前登录账号的 `/usage`（不检查 Windows 凭据管理器）。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
     if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
     }
+    #[cfg(target_os = "windows")]
+    if let Some(command) = crate::commands::agy_wsl::build_wsl_usage_command()? {
+        return quota_from_command_result(run_command_output(command, TIMEOUT).await);
+    }
+    get_agy_local_subscription_quota_unchecked_gateway().await
+}
+
+/// 始终查询本机（非 WSL）`agy` 的官方登录额度，供 Windows 授权中心显式账号查询使用，
+/// 避免 WSL 模式的额度或 WSL 网关/目录设置混入本机授权中心账号快照。
+pub(crate) async fn get_agy_local_subscription_quota() -> Result<SubscriptionQuota, String> {
+    if local_gateway_in_use().await {
+        return Ok(SubscriptionQuota::not_found(TOOL));
+    }
+    get_agy_local_subscription_quota_unchecked_gateway().await
+}
+
+async fn get_agy_local_subscription_quota_unchecked_gateway() -> Result<SubscriptionQuota, String> {
     let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
         .await
         .map_err(|e| e.to_string())?
@@ -583,6 +620,45 @@ mod tests {
         assert_eq!(
             quota.error.as_deref(),
             Some("Failed to run agy to query quota. Check your agy installation and try again.")
+        );
+    }
+
+    #[test]
+    fn parses_usage_after_login_shell_startup_noise_and_sentinel() {
+        let noisy = concat!(
+            "Welcome to Ubuntu 24.04.2 LTS\r\n",
+            "\x1b]0;user@host: ~\x07\n",
+            "__CCSWITCH_AGY_USAGE__\n",
+            "{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[{\"buckets\":[",
+            "{\"id\":\"gemini-5h\",\"remaining_fraction\":0.75,\"reset_time\":\"2026-12-13T12:00:00Z\"}",
+            "]}]}}}\n"
+        );
+        let tiers = parse_usage(noisy.as_bytes()).expect("should parse JSON after sentinel");
+        assert_eq!(tiers.len(), 1);
+        assert_eq!(tiers[0].name, TIER_AGY_GEMINI_FIVE_HOUR);
+        assert!((tiers[0].utilization - 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn local_cli_override_filters_out_wsl_unc_roots() {
+        use std::path::PathBuf;
+
+        assert_eq!(
+            local_override_root_for_cli(Some(PathBuf::from(
+                r"\\wsl.localhost\Ubuntu-24.04\home\alice\.gemini"
+            ))),
+            None
+        );
+        assert_eq!(
+            local_override_root_for_cli(Some(PathBuf::from(
+                r"\\?\UNC\wsl.localhost\Ubuntu-24.04\home\alice\.gemini"
+            ))),
+            None
+        );
+        let local = PathBuf::from(r"C:\Users\alice\.gemini-alt");
+        assert_eq!(
+            local_override_root_for_cli(Some(local.clone())),
+            Some(local)
         );
     }
 }

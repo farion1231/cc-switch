@@ -52,9 +52,23 @@ impl ResumeMode {
     fn command(&self, conversation_id: &str) -> Option<String> {
         match self {
             Self::Default => Some(crate::agy_config::resume_command(None, conversation_id)),
-            Self::CustomRoot(dir) | Self::PrivateProfile(dir) => Some(
-                crate::agy_config::resume_command(Some(dir.as_path()), conversation_id),
-            ),
+            Self::CustomRoot(dir) => {
+                if let Some((_, linux)) = crate::config::wsl_unc_to_linux(&dir.to_string_lossy()) {
+                    Some(crate::agy_config::resume_command(
+                        Some(Path::new(&linux)),
+                        conversation_id,
+                    ))
+                } else {
+                    Some(crate::agy_config::resume_command(
+                        Some(dir.as_path()),
+                        conversation_id,
+                    ))
+                }
+            }
+            Self::PrivateProfile(dir) => Some(crate::agy_config::resume_command(
+                Some(dir.as_path()),
+                conversation_id,
+            )),
             Self::Unsupported => None,
         }
     }
@@ -263,8 +277,13 @@ pub(crate) fn transcript_files() -> Vec<(String, PathBuf)> {
 pub(crate) fn native_usage_files() -> Vec<(String, PathBuf)> {
     let mut files = Vec::new();
     for root in session_roots() {
-        let Some(base) = root.parent().and_then(|base| base.canonicalize().ok()) else {
+        let Some(raw_base) = root.parent() else {
             continue;
+        };
+        let base = match raw_base.canonicalize() {
+            Ok(canonical) => canonical,
+            Err(_) if crate::agy_sqlite::needs_local_snapshot(raw_base) => raw_base.to_path_buf(),
+            Err(_) => continue,
         };
         let conversations = base.join("conversations");
         for entry in fs::read_dir(&conversations).into_iter().flatten().flatten() {
@@ -322,13 +341,15 @@ fn valid_transcript(root: &Path, canonical_root: Option<&Path>, id: &str) -> Opt
     let path = root
         .join(id)
         .join(".system_generated/logs/transcript_full.jsonl");
-    (path.is_file()
-        && path
-            .canonicalize()
-            .ok()
-            .zip(canonical_root)
-            .is_some_and(|(path, root)| path.starts_with(root)))
-    .then_some(path)
+    if !path.is_file() {
+        return None;
+    }
+    if let (Ok(canon_path), Some(canon_root)) = (path.canonicalize(), canonical_root) {
+        return canon_path.starts_with(canon_root).then_some(path);
+    }
+    crate::config::path_stays_inside(root, &path)
+        .ok()
+        .map(|_| path)
 }
 
 /// Missing roots are tolerated; a session id found in several roots is reported once. The first
@@ -495,7 +516,10 @@ fn has_nonempty_wal(path: &Path) -> bool {
         .is_some_and(|canonical| wal_nonempty(&canonical))
 }
 
-pub(crate) fn open_db(path: &Path) -> Option<rusqlite::Connection> {
+pub(crate) fn open_db(path: &Path) -> Option<crate::agy_sqlite::AgyReadDb> {
+    if crate::agy_sqlite::needs_local_snapshot(path) {
+        return crate::agy_sqlite::open_read_only(path).ok();
+    }
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     match rusqlite::Connection::open_with_flags(path, flags) {
@@ -503,7 +527,7 @@ pub(crate) fn open_db(path: &Path) -> Option<rusqlite::Connection> {
             let _ = conn.busy_timeout(Duration::ZERO);
             let probe = conn.prepare("SELECT 1 FROM sqlite_master LIMIT 1").err();
             match probe {
-                None => return Some(conn),
+                None => return Some(crate::agy_sqlite::AgyReadDb::from_connection(conn)),
                 Some(rusqlite::Error::SqliteFailure(err, _))
                     if err.code == rusqlite::ErrorCode::CannotOpen => {}
                 Some(_) => return None,
@@ -513,7 +537,7 @@ pub(crate) fn open_db(path: &Path) -> Option<rusqlite::Connection> {
             if err.code == rusqlite::ErrorCode::CannotOpen && path.is_file() => {}
         Err(_) => return None,
     }
-    open_db_immutable(path, flags)
+    open_db_immutable(path, flags).map(crate::agy_sqlite::AgyReadDb::from_connection)
 }
 
 /// Fallback for checkpointed WAL databases without a `-shm` sibling that fail in
@@ -601,10 +625,13 @@ fn db_file(conv_dir: &Path, canonical_base: Option<&Path>, id: &str) -> Option<P
     if !path.is_file() {
         return None;
     }
-    let canonical = path.canonicalize().ok()?;
-    canonical_base
-        .is_none_or(|base| canonical.starts_with(base))
-        .then_some(canonical)
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical_base
+            .is_none_or(|base| canonical.starts_with(base))
+            .then_some(canonical);
+    }
+    let guard_base = canonical_base.or_else(|| conv_dir.parent())?;
+    crate::config::path_stays_inside(guard_base, &path).ok()
 }
 
 const SIDE_QUESTION_TRAJECTORY_TYPE: i64 = 22;
@@ -655,10 +682,10 @@ fn is_non_main_trajectory(canonical_db_path: &Path) -> bool {
             }
         }
     }
-    let Some(conn) = open_db(canonical_db_path) else {
+    let Some(db) = open_db(canonical_db_path) else {
         return false;
     };
-    let result = conn.query_row(
+    let result = db.conn().query_row(
         "SELECT trajectory_type FROM trajectory_meta LIMIT 1",
         [],
         |r| r.get::<_, Option<i64>>(0),
@@ -692,9 +719,10 @@ fn read_summaries(
     let mut index = SummaryIndex::default();
     let conv_dir = base.join("conversations");
     let has_conv_dir = conv_dir.is_dir();
-    let Some(conn) = open_db(&base.join("conversation_summaries.db")) else {
+    let Some(db) = open_db(&base.join("conversation_summaries.db")) else {
         return index;
     };
+    let conn = db.conn();
     let sql = "SELECT conversation_id, title, workspace_uris, preview, last_modified_time, step_count, nesting_depth, agent_name FROM conversation_summaries";
     let fallback = "SELECT conversation_id, title, workspace_uris, preview, last_modified_time, 1, 0, '' FROM conversation_summaries";
     let Ok(mut query) = conn.prepare(sql).or_else(|_| conn.prepare(fallback)) else {
@@ -1545,6 +1573,14 @@ fn agy_tool_call(
 pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
     if !valid_session_id(session_id) {
         return Err("Invalid Antigravity session ID".into());
+    }
+    if crate::agy_sqlite::needs_local_snapshot(root)
+        || crate::agy_sqlite::needs_local_snapshot(path)
+    {
+        return Err(
+            "Cannot delete WSL Antigravity sessions from Windows; delete this session inside agy in WSL."
+                .into(),
+        );
     }
     let expected = root
         .join(session_id)
@@ -3939,5 +3975,35 @@ mod tests {
         }
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    fn wsl_unc_custom_root_emits_linux_resume_command_and_refuses_delete() {
+        let unc_root = PathBuf::from(r"\\wsl.localhost\Ubuntu-24.04\home\alice\.gemini");
+        let mode = ResumeMode::CustomRoot(unc_root.clone());
+        assert_eq!(
+            mode.command("abc-123").as_deref(),
+            Some("agy --gemini_dir=/home/alice/.gemini --conversation=abc-123")
+        );
+
+        let wsl_brain = unc_root.join("antigravity-cli").join("brain");
+        let wsl_transcript = wsl_brain
+            .join("abc-123")
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript_full.jsonl");
+        let err = delete_session(&wsl_brain, &wsl_transcript, "abc-123").unwrap_err();
+        assert!(err.contains("WSL"), "unexpected error: {err}");
+
+        let verbatim_brain = PathBuf::from(
+            r"\\?\UNC\wsl.localhost\Ubuntu-24.04\home\alice\.gemini\antigravity-cli\brain",
+        );
+        let verbatim_transcript = verbatim_brain
+            .join("abc-123")
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript_full.jsonl");
+        let err = delete_session(&verbatim_brain, &verbatim_transcript, "abc-123").unwrap_err();
+        assert!(err.contains("WSL"), "unexpected error: {err}");
     }
 }
