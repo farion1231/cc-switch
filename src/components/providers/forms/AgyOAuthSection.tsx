@@ -1,26 +1,15 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { authApi } from "@/lib/api";
 import { readAuthOpenBrowser } from "@/lib/authLoginLink";
-import {
-  agyAuthStatusQuery,
-  invalidateAgyLoginCaches,
-} from "@/lib/query/subscription";
+import { invalidateAgyLoginCaches } from "@/lib/query/subscription";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useManagedAuth } from "./hooks/useManagedAuth";
 import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
 import {
@@ -271,7 +260,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       iconName="antigravity"
       help={t("authCenter.group.agyHelp", {
         defaultValue:
-          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度仅在手动刷新时用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
+          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       })}
       helpSide={helpSide}
       accounts={rows}
@@ -388,84 +377,3 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
     </ManagedAccountsGroup>
   );
 };
-
-interface AgyAccountSelectProps {
-  value: string | null;
-  onChange: (accountId: string | null) => void;
-}
-
-/**
- * 绑定变更在保存时生效。没绑定账号的卡跟着 agy 当前登录。
- */
-export function AgyAccountSelect({ value, onChange }: AgyAccountSelectProps) {
-  const { t } = useTranslation();
-  const { data } = useQuery(agyAuthStatusQuery);
-  const accounts = data?.accounts ?? [];
-  const activeAccount = accounts.find(
-    (account) => account.id === data?.default_account_id,
-  );
-  const inUse = t("authCenter.inUseBy", { app: "Antigravity" });
-  // 绑的号在这台电脑上不存在（别的设备同步来的、或已删掉）时也要显示出来，别悄悄改成「跟随」
-  const missing = value !== null && !accounts.some((a) => a.id === value);
-
-  return (
-    <div className="space-y-2">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <Label htmlFor="agy-account">
-          {t("provider.form.agy.account", { defaultValue: "账号" })}
-        </Label>
-        {activeAccount && (
-          <span
-            className="truncate text-caption text-fg-2"
-            title={activeAccount.login}
-          >
-            {inUse} · {activeAccount.login}
-          </span>
-        )}
-      </div>
-      <Select
-        value={value ?? FOLLOW}
-        onValueChange={(next) => {
-          // Radix Select 在表单里可能回报空串，忽略
-          if (!next) return;
-          onChange(next === FOLLOW ? null : next);
-        }}
-      >
-        <SelectTrigger id="agy-account">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={FOLLOW}>
-            {t("provider.form.agy.accountFollow", {
-              defaultValue: "跟随 agy 当前登录",
-            })}
-          </SelectItem>
-          {accounts.map((account) => (
-            <SelectItem
-              key={account.id}
-              value={account.id}
-              disabled={account.requires_reauth}
-            >
-              {account.login}
-            </SelectItem>
-          ))}
-          {missing && (
-            <SelectItem value={value}>
-              {t("provider.form.agy.accountMissing", {
-                defaultValue: "不在这台电脑上的账号",
-              })}
-            </SelectItem>
-          )}
-        </SelectContent>
-      </Select>
-      <p className="text-caption text-fg-2">
-        {t("provider.form.agy.accountHelp", {
-          defaultValue:
-            "保存新的绑定账号后，新开的 agy 会使用它。用这张卡打开终端时也会切回绑定账号。账号在授权中心添加。",
-        })}
-      </p>
-    </div>
-  );
-}
-
-const FOLLOW = "__follow__";

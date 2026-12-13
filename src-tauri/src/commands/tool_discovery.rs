@@ -283,7 +283,7 @@ fn extend_mise_node_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home:
         return;
     }
 
-    let mise_base = home.join(".local/share/mise");
+    let mise_base = home.join(".local").join("share").join("mise");
     push_unique_path(paths, mise_base.join("shims"));
 
     let node_installs = mise_base.join("installs").join("node");
@@ -545,10 +545,12 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
     if !home.as_os_str().is_empty() {
-        push_unique_path(&mut search_paths, home.join(".local/bin"));
-        push_unique_path(&mut search_paths, home.join(".npm-global/bin"));
-        push_unique_path(&mut search_paths, home.join("n/bin"));
-        push_unique_path(&mut search_paths, home.join(".volta/bin"));
+        // One segment per join: on Windows `join(".local/bin")` keeps the `/`
+        // and the Apps page shows `C:\Users\me\.local/bin\claude.exe` (#10454).
+        push_unique_path(&mut search_paths, home.join(".local").join("bin"));
+        push_unique_path(&mut search_paths, home.join(".npm-global").join("bin"));
+        push_unique_path(&mut search_paths, home.join("n").join("bin"));
+        push_unique_path(&mut search_paths, home.join(".volta").join("bin"));
         extend_mise_node_search_paths(&mut search_paths, &home);
     }
 
@@ -690,7 +692,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         extend_windows_cli_manager_search_paths(&mut search_paths, &home);
     }
 
-    let fnm_base = home.join(".local/state/fnm_multishells");
+    let fnm_base = home.join(".local").join("state").join("fnm_multishells");
     if fnm_base.exists() {
         if let Ok(entries) = std::fs::read_dir(&fnm_base) {
             for entry in entries.flatten() {
@@ -702,7 +704,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
 
-    let nvm_base = home.join(".nvm/versions/node");
+    let nvm_base = home.join(".nvm").join("versions").join("node");
     if nvm_base.exists() {
         if let Ok(entries) = std::fs::read_dir(&nvm_base) {
             for entry in entries.flatten() {

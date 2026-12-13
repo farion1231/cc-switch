@@ -56,6 +56,36 @@ pub(crate) fn strip_leading_anthropic_billing_header(text: &str) -> &str {
     }
 }
 
+/// Render an Anthropic plain-text `document` block (`source.type = "text"`)
+/// as prompt text for upstreams that have no text-document part.
+///
+/// Claude Code sends attached text files (`.log`, `.txt`, ...) this way, with
+/// the full body in `source.data` (#10327). The title (file name) is kept so
+/// the model can still tell which file it is reading. Other document sources
+/// (base64 PDF, URL) return `None` and keep their protocol-specific handling.
+pub(crate) fn anthropic_text_document_as_text(block: &Value) -> Option<String> {
+    let source = block.get("source")?;
+    if source.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let data = source.get("data").and_then(Value::as_str)?;
+    let title = block
+        .get("title")
+        .or_else(|| block.get("filename"))
+        .and_then(Value::as_str)
+        .filter(|title| !title.is_empty());
+    let open = match title {
+        Some(title) => format!("<document title=\"{title}\">\n"),
+        None => "<document>\n".to_string(),
+    };
+    let separator = if data.ends_with('\n') || data.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    Some(format!("{open}{data}{separator}</document>"))
+}
+
 /// Detect OpenAI o-series reasoning models (o1, o3, o4-mini, etc.)
 /// These models require `max_completion_tokens` instead of `max_tokens`.
 pub fn is_openai_o_series(model: &str) -> bool {
@@ -511,6 +541,11 @@ fn convert_message_to_openai(
                         chat_media_part_from_tool_part(block, ToolMediaScope::ImagesOnly)
                     {
                         content_parts.push(image);
+                    }
+                }
+                "document" => {
+                    if let Some(text) = anthropic_text_document_as_text(block) {
+                        content_parts.push(json!({"type": "text", "text": text}));
                     }
                 }
                 "tool_use" => {
@@ -1594,6 +1629,31 @@ mod tests {
         assert_eq!(messages[1]["role"], "tool");
         assert_eq!(messages[2]["role"], "user");
         assert_eq!(messages[2]["content"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn test_anthropic_to_openai_keeps_text_document_body() {
+        // Claude Code sends attached text files as text documents (#10327).
+        let input = json!({
+            "model": "claude-3-opus",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "document", "title": "app.log", "source": {
+                        "type": "text", "media_type": "text/plain", "data": "boot ok"
+                    }},
+                    {"type": "text", "text": "Read the log."}
+                ]
+            }]
+        });
+
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
+        let content = result["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(
+            content[0],
+            json!({"type": "text", "text": "<document title=\"app.log\">\nboot ok\n</document>"})
+        );
+        assert_eq!(content[1]["text"], "Read the log.");
     }
 
     #[test]

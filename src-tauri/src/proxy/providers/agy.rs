@@ -2,7 +2,8 @@
 //!
 //! agy 只讲两种上游协议，代理不转格式：
 //! - genai（Gemini 原生）：和直连时 agy 发出去的一样，带 `Authorization: Bearer` 和
-//!   `x-goog-api-key` 两个头（直连时后一个由 `live::project::agy` 写进网关的请求头）；
+//!   `x-goog-api-key` 两个头（直连时后一个由 `live::project::agy` 写进网关的请求头）；上游是
+//!   Google 自己的 API 时只带 `x-goog-api-key`（[`key_only_in_goog_header`]）；
 //! - openai（Chat Completions）：只带 `Authorization: Bearer`。
 //!
 //! 地址按直连的规则处理：去掉末尾的 `/v1beta` 或 `/v1`，再拼 agy 请求里的 `/v1beta/...` 或
@@ -10,15 +11,15 @@
 //! （[`upstream_headers`]）。
 //!
 //! 唯一会改请求的是推理强度变体（[`rewrite_effort_variant`]）：只对用户主动选的
-//! `<模型>@<档位>` 生效，去掉标记、覆盖一个生成参数，不碰对话内容，没选变体的请求一个
+//! `<模型>@effort-<档位>` 生效，去掉标记、覆盖一个生成参数，不碰对话内容，没选变体的请求一个
 //! 字节都不改。用量记录用的 ID 从请求的 `labels` 里读（[`session_usage_id`]），只读不改。
 
 use serde_json::{json, Value};
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::live::project::agy::{
-    gateway_url, row_custom_headers, row_wire_protocol, split_effort_marker, GOOGLE_GEMINI_API_URL,
-    GOOG_API_KEY_HEADER, WIRE_OPENAI,
+    gateway_url, key_only_in_goog_header, row_custom_headers, row_wire_protocol,
+    split_effort_marker, GOOGLE_GEMINI_API_URL, GOOG_API_KEY_HEADER, WIRE_OPENAI,
 };
 use crate::provider::Provider;
 use crate::proxy::error::ProxyError;
@@ -145,11 +146,12 @@ pub fn session_usage_id(path: &str, body: &Value) -> Option<String> {
     Some(format!("agy:{session}:{}", last.checked_add(1)?))
 }
 
-/// genai 的 `thinkingLevel` 只有 LOW / MEDIUM / HIGH；更高的档不发布，手写的也压到 HIGH。
+/// genai 的 `thinkingLevel` 支持 LOW / MEDIUM / HIGH / XHIGH；`max` 不发布，手写的压到 HIGH。
 fn set_thinking_level(body: &mut Value, level: &str) {
     let level = match level {
         "low" => "LOW",
         "medium" => "MEDIUM",
+        "xhigh" => "XHIGH",
         _ => "HIGH",
     };
     let Some(object) = body.as_object_mut() else {
@@ -189,10 +191,13 @@ impl ProviderAdapter for AgyAdapter {
 
     fn extract_auth(&self, provider: &Provider) -> Option<AuthInfo> {
         let key = env_text(provider, "GEMINI_API_KEY")?.to_string();
-        let strategy = if row_wire_protocol(&provider.settings_config) == WIRE_OPENAI {
+        let protocol = row_wire_protocol(&provider.settings_config);
+        let strategy = if protocol == WIRE_OPENAI {
             AuthStrategy::Bearer
-        } else {
+        } else if key_only_in_goog_header(protocol, &self.extract_base_url(provider).ok()?) {
             AuthStrategy::Google
+        } else {
+            AuthStrategy::GoogleWithBearer
         };
         Some(AuthInfo::new(key, strategy))
     }
@@ -210,11 +215,17 @@ impl ProviderAdapter for AgyAdapter {
         auth: &AuthInfo,
     ) -> Result<Vec<(http::HeaderName, http::HeaderValue)>, ProxyError> {
         use super::adapter::auth_header_value as hv;
-        let mut headers = vec![(
-            http::header::AUTHORIZATION,
-            hv(&format!("Bearer {}", auth.api_key))?,
-        )];
-        if auth.strategy == AuthStrategy::Google {
+        let mut headers = Vec::new();
+        if auth.strategy != AuthStrategy::Google {
+            headers.push((
+                http::header::AUTHORIZATION,
+                hv(&format!("Bearer {}", auth.api_key))?,
+            ));
+        }
+        if matches!(
+            auth.strategy,
+            AuthStrategy::Google | AuthStrategy::GoogleWithBearer
+        ) {
             headers.push((
                 http::HeaderName::from_static(GOOG_API_KEY_HEADER),
                 hv(&auth.api_key)?,
@@ -298,12 +309,24 @@ mod tests {
     }
 
     #[test]
-    fn genai_sends_both_key_headers_and_openai_only_bearer() {
-        let genai = row(json!({"env": {"GEMINI_API_KEY": "k"}}));
-        assert_eq!(header_names(&genai), ["authorization", "x-goog-api-key"]);
-        let openai = row(json!({"env": {"GEMINI_API_KEY": "k"},
-            "gateway": {"wireProtocol": "openai"}}));
-        assert_eq!(header_names(&openai), ["authorization"]);
+    fn key_headers_follow_the_protocol_and_the_upstream() {
+        let names = |url: &str, protocol: &str| {
+            header_names(&row(json!({
+                "env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": url},
+                "gateway": {"wireProtocol": protocol},
+            })))
+        };
+        assert_eq!(
+            names("https://relay.test/v1beta", "genai"),
+            ["authorization", "x-goog-api-key"]
+        );
+        // Google 自己的 API 收到 Bearer 就按 OAuth 校验，带着正确的 x-goog-api-key 也 401（#10365）。
+        for url in ["", "https://generativelanguage.googleapis.com/v1beta"] {
+            assert_eq!(names(url, "genai"), ["x-goog-api-key"], "{url}");
+        }
+        for url in ["", "https://relay.test/v1"] {
+            assert_eq!(names(url, "openai"), ["authorization"], "{url}");
+        }
         assert!(AgyAdapter::new()
             .extract_auth(&row(json!({"env": {"GEMINI_API_KEY": " "}})))
             .is_none());
@@ -316,7 +339,7 @@ mod tests {
                 "thinkingConfig": {"thinkingBudget": 4000, "includeThoughts": true}}});
         let original_contents = body["contents"].clone();
         let (path, level) = rewrite_effort_variant(
-            "/v1beta/models/gemini-4-argon%40high:streamGenerateContent",
+            "/v1beta/models/gemini-4-argon%40effort-high:streamGenerateContent",
             &mut body,
         )
         .unwrap();
@@ -329,12 +352,30 @@ mod tests {
         );
         assert_eq!(body["contents"], original_contents, "对话内容不动");
 
-        // 没有 generationConfig 时补上；countTokens 只去标记。
+        // 没有 generationConfig 时补上；xhigh 发 XHIGH，未发布的 max 压到 HIGH；countTokens 只去标记。
         let mut bare = json!({});
         rewrite_effort_variant("/v1beta/models/m@low:generateContent", &mut bare).unwrap();
         assert_eq!(
             bare,
             json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "LOW"}}})
+        );
+        let mut xhigh = json!({});
+        let (path, level) = rewrite_effort_variant(
+            "/v1beta/models/gemini-4-neon@effort-xhigh:streamGenerateContent",
+            &mut xhigh,
+        )
+        .unwrap();
+        assert_eq!(path, "/v1beta/models/gemini-4-neon:streamGenerateContent");
+        assert_eq!(level, "xhigh");
+        assert_eq!(
+            xhigh,
+            json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "XHIGH"}}})
+        );
+        let mut max = json!({});
+        rewrite_effort_variant("/v1beta/models/m@effort-max:generateContent", &mut max).unwrap();
+        assert_eq!(
+            max,
+            json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "HIGH"}}})
         );
         let mut count = json!({"contents": []});
         let (path, _) =
@@ -345,7 +386,7 @@ mod tests {
 
     #[test]
     fn openai_variants_set_reasoning_effort() {
-        let mut body = json!({"model": "deepseek-v4@max", "reasoning_effort": "low",
+        let mut body = json!({"model": "deepseek-v4@effort-max", "reasoning_effort": "low",
             "messages": [{"role": "user", "content": "hi"}]});
         let (path, level) = rewrite_effort_variant("/v1/chat/completions", &mut body).unwrap();
         assert_eq!((path.as_str(), level), ("/v1/chat/completions", "max"));

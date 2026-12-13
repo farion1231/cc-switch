@@ -1,4 +1,6 @@
 import { piProviderPresets, type PiProviderPreset } from "./piProviderPresets";
+import type { PresetFamilyFields } from "./presetFamilies";
+import { workbuddyChatPresets } from "./workbuddyChatPresets";
 import {
   PI_THINKING_LEVELS,
   clonePiThinkingLevelMap,
@@ -180,40 +182,58 @@ export function chatCompletionsUrl(baseUrl: string): string {
     : `${trimmed}/chat/completions`;
 }
 
-// 复用 Pi 预设的端点与模型元数据。只取 OpenAI Chat Completions 协议的预设，其余协议跳过；
+// Pi 里走 Responses、但同一地址也支持 Chat Completions 的预设，按预设名登记：
+// - FastAIToken：GPT 走 Chat Completions 见 docs.fastaitoken.com/docs/api-manual 的示例
+const CHAT_COMPLETIONS_CAPABLE_PRESETS = new Set(["FastAIToken"]);
+
+// Pi 里这几家只有一个套餐，没标全版本；WorkBuddy 补了同一家的其他套餐，要标上才分得清。
+const FAMILY_FIELDS: Record<string, PresetFamilyFields> = {
+  "OpenCode Go": { family: "opencode", planKey: "coding" },
+  StepFun: { planKey: "stepPlan" },
+  "StepFun en": { planKey: "stepPlan" },
+};
+
+// 复用 Pi 预设的端点与模型元数据，再加上 workbuddyChatPresets 里只给 WorkBuddy 的。只取 OpenAI Chat Completions 协议的预设和上面登记的，其余跳过；
 // 依赖 Pi 供应商级兼容开关的预设 WorkBuddy 表达不了，也跳过。
 // 模型不带 `name`：WorkBuddy 菜单把自定义模型显示成 `name:id`，写入时用厂商标签补上名字，
 // 显示成「Kimi:kimi-k3.1-pro」，而不是「Kimi K3.1 Pro:kimi-k3.1-pro」把同一个模型说两遍。
-export const workbuddyProviderPresets: WorkBuddyProviderPreset[] =
-  piProviderPresets.flatMap((preset) => {
-    const config = preset.settingsConfig;
-    if (config.compat || config.headers) return [];
-    if (config.api !== "openai-completions") return [];
-    if (config.models.length === 0) return [];
-    return [
-      {
-        ...preset,
-        settingsConfig: {
-          vendor: preset.name,
-          url: chatCompletionsUrl(config.baseUrl),
-          apiKey: "",
-          models: config.models.map((model) => ({
-            id: model.id,
-            ...(model.contextWindow
-              ? { maxInputTokens: model.contextWindow }
-              : {}),
-            ...(model.maxTokens ? { maxOutputTokens: model.maxTokens } : {}),
-            supportsToolCall: true,
-            supportsImages: model.input?.includes("image") ?? false,
-            supportsReasoning: Boolean(model.reasoning),
-            ...(model.reasoning
-              ? workbuddyThinkingFields(model.thinkingLevelMap)
-              : {}),
-          })),
-        },
+export const workbuddyProviderPresets: WorkBuddyProviderPreset[] = [
+  ...piProviderPresets,
+  ...workbuddyChatPresets,
+].flatMap((preset) => {
+  const config = preset.settingsConfig;
+  if (config.compat || config.headers) return [];
+  if (
+    config.api !== "openai-completions" &&
+    !CHAT_COMPLETIONS_CAPABLE_PRESETS.has(preset.name)
+  )
+    return [];
+  if (config.models.length === 0) return [];
+  return [
+    {
+      ...preset,
+      ...FAMILY_FIELDS[preset.name],
+      settingsConfig: {
+        vendor: preset.name,
+        url: chatCompletionsUrl(config.baseUrl),
+        apiKey: "",
+        models: config.models.map((model) => ({
+          id: model.id,
+          ...(model.contextWindow
+            ? { maxInputTokens: model.contextWindow }
+            : {}),
+          ...(model.maxTokens ? { maxOutputTokens: model.maxTokens } : {}),
+          supportsToolCall: true,
+          supportsImages: model.input?.includes("image") ?? false,
+          supportsReasoning: Boolean(model.reasoning),
+          ...(model.reasoning
+            ? workbuddyThinkingFields(model.thinkingLevelMap)
+            : {}),
+        })),
       },
-    ];
-  });
+    },
+  ];
+});
 
 export { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "./workbuddyOfficialMeta";
 

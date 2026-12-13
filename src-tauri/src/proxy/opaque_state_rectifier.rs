@@ -33,6 +33,10 @@ use serde_json::{json, Value};
 const ENCRYPTED_FUNCTION_OUTPUT_REJECTION: &str =
     "Encrypted function output content could not be decrypted or decoded.";
 
+/// Bedrock 验不了别家签发的推理密文时的原话（HTTP 400，错误码是笼统的 `validation_error`）。
+/// 经 LiteLLM 转发时整段包在 "litellm.BadRequestError: BedrockException - {...}" 里（#10421）。
+const INVALID_ENCRYPTED_REASONING: &str = "invalid encrypted reasoning";
+
 /// 函数输出、agent_message 里去掉的加密片段换成这句。
 const ENCRYPTED_PART_PLACEHOLDER: &str = "[encrypted content omitted]";
 
@@ -104,9 +108,7 @@ pub fn detect_opaque_state_rejection(
             return Some(OpaqueStateRejection {
                 reasoning: true,
                 compaction: codex_third_party
-                    || messages
-                        .iter()
-                        .any(|message| message.contains("compaction")),
+                    || messages.iter().any(|message| names_compaction(message)),
                 item_ids: messages
                     .iter()
                     .any(|message| is_foreign_resource_rejection(message)),
@@ -142,6 +144,8 @@ fn is_self_identified_rejection(
     is_encrypted_function_output_rejection(body, messages)
         || payload.is_some_and(is_coded_rejection)
         || messages.iter().any(|message| is_rejection_message(message))
+        // 不是 JSON 的错误体（中转直接回异常文本）只认 Bedrock 这一句。
+        || (payload.is_none() && body.contains(INVALID_ENCRYPTED_REASONING))
         || (messages
             .iter()
             .any(|message| is_content_array_rejection(message))
@@ -284,6 +288,15 @@ fn is_rejection_message(message: &str) -> bool {
         // "Item with id 'rs_…' not found. Items are not persisted when `store` is set to false. ..."
         || (message.contains("not found") && message.contains("Items are not persisted when"))
         || is_foreign_resource_rejection(message)
+        // Bedrock："invalid encrypted reasoning"（LiteLLM 转述时原话在包装文本里，按包含认）
+        || message.contains(INVALID_ENCRYPTED_REASONING)
+}
+
+/// 错误点名了压缩：直接提到 compaction，或按 id 点名一个压缩条目（`cmp_…`）。官方验不了
+/// 别家转来的压缩条目时只说 "The encrypted content for item cmp_… could not be verified.
+/// Reason: Encrypted content item_id did not match the target item id."（#10459）
+fn names_compaction(message: &str) -> bool {
+    message.contains("compaction") || message.contains("item cmp_")
 }
 
 /// Azure 的条目（含推理密文）属于签发它的资源，换了资源就不认：
@@ -565,6 +578,47 @@ mod tests {
         assert!(detect(&function_output).is_some());
     }
 
+    /// Bedrock 验不了别家的推理密文（#10421）：直接返回、经 LiteLLM 包装成 JSON、包装成纯文本
+    /// 三种形状都认；错误码 `validation_error` 本身太笼统，不单独认。
+    #[test]
+    fn detects_bedrock_invalid_encrypted_reasoning() {
+        let bedrock = json!({ "error": { "message": "invalid encrypted reasoning",
+            "type": "invalid_request_error", "param": null, "code": "validation_error" } });
+        assert_eq!(
+            detect(&upstream(400, bedrock.clone())),
+            Some(REASONING_ONLY)
+        );
+        assert_eq!(
+            detect_with(&upstream(400, bedrock.clone()), &json!({}), THIRD_PARTY),
+            Some(ALL_STATE)
+        );
+
+        let litellm = json!({ "error": {
+            "message": format!("litellm.BadRequestError: BedrockException - {bedrock}"),
+            "type": null, "param": null, "code": "400" } });
+        assert_eq!(detect(&upstream(400, litellm)), Some(REASONING_ONLY));
+
+        let plain_text = ProxyError::UpstreamError {
+            status: 400,
+            body: Some(format!(
+                "litellm.BadRequestError: BedrockException\n{bedrock}"
+            )),
+        };
+        assert_eq!(detect(&plain_text), Some(REASONING_ONLY));
+
+        let other_validation = upstream(
+            400,
+            json!({ "error": { "message": "max_output_tokens must be positive",
+                "type": "invalid_request_error", "param": null, "code": "validation_error" } }),
+        );
+        assert_eq!(detect(&other_validation), None);
+        let other_text = ProxyError::UpstreamError {
+            status: 400,
+            body: Some("litellm.BadRequestError: BedrockException\nmodel not found".to_string()),
+        };
+        assert_eq!(detect(&other_text), None);
+    }
+
     /// MiniMax 的推理条目把思考原文放在 `content` 里，OpenAI 系上游不收（实测：packycode 转
     /// gpt-6-astra，2026-10-03）。只有请求里真带着这种条目才认，同一句话碰上别的 content 不算。
     #[test]
@@ -665,6 +719,38 @@ mod tests {
             None
         );
         assert_eq!(detect(&ProxyError::Timeout("slow".to_string())), None);
+    }
+
+    /// 官方按 id 点名一个验不了的压缩条目（#10459）：不提 compaction 这个词，也要换掉压缩条目，
+    /// 否则只去掉推理条目的重试还是同一个错。
+    #[test]
+    fn official_rejection_naming_a_compaction_item_replaces_compaction() {
+        let named = upstream(
+            400,
+            json!({ "error": { "type": "invalid_request_error", "code": null,
+                               "message": "The encrypted content for item cmp_0b7a29ad463f84d9016b1a6dd17a9887d08f94a9e705348116 could not be verified. Reason: Encrypted content item_id did not match the target item id." } }),
+        );
+        assert_eq!(detect(&named), Some(ALL_STATE));
+
+        let mut body = json!({ "input": [
+            { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "hi" }] },
+            { "type": "compaction", "id": "cmp_0b7a29ad463f84d9016b1a6dd17a9887d08f94a9e705348116",
+              "encrypted_content": "gAAAA-elsewhere" },
+            { "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "gAAAA" }
+        ] });
+        let result = rectify_opaque_state(&mut body, detect(&named).unwrap());
+        assert_eq!(result.replaced_compaction_items, 1);
+        assert_eq!(result.removed_reasoning_items, 1);
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[1]["content"][0]["text"], OPAQUE_COMPACTION_NOTE);
+
+        // 点名的是推理条目时照旧只去推理。
+        let reasoning = upstream(
+            400,
+            json!({ "error": { "message": "The encrypted content for item rs_0b7a could not be verified. Reason: Encrypted content could not be decrypted or parsed." } }),
+        );
+        assert_eq!(detect(&reasoning), Some(REASONING_ONLY));
     }
 
     #[test]

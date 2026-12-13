@@ -199,9 +199,9 @@ pub fn maybe_migrate_codex_provider_template_bucket(
 ///
 /// 仅当用户在开启弹窗里勾选了"迁入既有官方会话"（`unify_codex_migrate_existing`）时执行；
 /// 开关关闭时标记与勾选意愿都会被清除（见 `save_settings`）。
-/// 勾选后不只跑一次：开启时一次、之后每次启动一次。Codex 桌面版 26.1103（CLI 0.167）起，
-/// 线程记的 provider id 和当前选中的不一致就只读，开关开着（live 选 custom）时之后又落进
-/// openai 桶的会话（开关关过又开、绕过 CC Switch 用过 Codex）也得跟着迁，否则打不开。
+/// 勾选后不只跑一次：开启时一次、之后每次启动一次。Codex 续聊用线程自己记的 provider id，
+/// 开关开着（live 选 custom）时之后又落进 openai 桶的会话（开关关过又开、绕过 CC Switch
+/// 用过 Codex）也得跟着迁，否则切到第三方后它们仍走官方，不跟着切换。
 /// 为免每次启动都扫一遍会话目录（几千个文件、还要解压 .zst），先查 state DB：
 /// 没有 openai 线程就跳过；读不到 state DB 时退回「每个 Codex 目录只全扫一次」。
 /// custom 桶里官方与第三方会话无法区分，自动逻辑绝不反向搬回；
@@ -302,8 +302,8 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
 }
 
 /// 一次 Codex 切换让新会话换了组（openai ↔ custom），而统一会话开关关着。
-/// Codex 桌面版 26.1103（CLI 0.167）起只允许续聊 provider id 与当前相同的线程，
-/// 原来那组的会话从此只读，前端据此提示开启统一会话历史。
+/// Codex 0.168 起续聊用线程自己记的 provider id（0.167 是直接只读），所以原来那组的
+/// 旧会话不会跟着换到新供应商，前端据此提示开启统一会话历史。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexHistorySplitHint {
@@ -311,7 +311,7 @@ pub struct CodexHistorySplitHint {
     pub previous_bucket: String,
     /// 切换后新会话记的 provider id
     pub current_bucket: String,
-    /// state DB 里记在切换前那组的线程数（现在会被锁成只读）
+    /// state DB 里记在切换前那组的线程数（这些不会跟着切换）
     pub locked_threads: usize,
 }
 
@@ -950,7 +950,7 @@ fn migration_backup_root(migration_name: &str) -> PathBuf {
         .join(Local::now().format("%Y%m%d_%H%M%S").to_string())
 }
 
-fn is_known_cc_switch_legacy_codex_model_provider_id(provider_id: &str) -> bool {
+pub(crate) fn is_known_cc_switch_legacy_codex_model_provider_id(provider_id: &str) -> bool {
     CC_SWITCH_LEGACY_CODEX_MODEL_PROVIDER_IDS
         .iter()
         .any(|known| known.eq_ignore_ascii_case(provider_id))
@@ -2455,6 +2455,7 @@ base_url = "https://proxy.example/v1"
             paths,
             vec![
                 codex_dir.join(CODEX_STATE_DB_FILENAME),
+                codex_dir.join("sqlite").join(CODEX_STATE_DB_FILENAME),
                 sqlite_home.join(CODEX_STATE_DB_FILENAME),
             ]
         );
@@ -2477,6 +2478,7 @@ base_url = "https://proxy.example/v1"
             paths,
             vec![
                 codex_dir.join(CODEX_STATE_DB_FILENAME),
+                codex_dir.join("sqlite").join(CODEX_STATE_DB_FILENAME),
                 config_sqlite_home.join(CODEX_STATE_DB_FILENAME),
             ]
         );

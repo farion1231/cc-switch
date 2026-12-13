@@ -280,7 +280,7 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ["DeepInfra", "zai-org/GLM-5.3", ["low", "high", "max"]],
     // Vercel AI Gateway（原生 Responses 直连）：GET ai-gateway.vercel.sh/codex/
     // v1/models 的 supported_reasoning_levels（2026-10-14）；GPT-6 Astra /
-    // 6.1 Sol 另声明的 ultra 不放
+    // 6.2 Sol（2026-12-07）另声明的 ultra 不放
     [
       "Vercel AI Gateway",
       "openai/gpt-6-astra",
@@ -288,7 +288,7 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ],
     [
       "Vercel AI Gateway",
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.2-sol",
       ["low", "medium", "high", "xhigh", "max"],
     ],
     [

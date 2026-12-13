@@ -531,7 +531,7 @@ impl AppType {
             AppType::Agy => "Antigravity",
             AppType::Omp => "Oh My Pi",
             AppType::Copilot => "Copilot CLI",
-            AppType::Codebuddy => "CodeBuddy",
+            AppType::Codebuddy => "CodeBuddy CLI",
             AppType::ZCode => "ZCode",
             AppType::Qoder => "Qoder CLI",
         }
