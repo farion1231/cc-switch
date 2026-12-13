@@ -1671,6 +1671,30 @@ fn scan_unmanaged_reports_installed_plugin_skills_and_skips_the_marketplace_cata
 
 #[test]
 #[serial_test::serial]
+fn scan_unmanaged_resolves_claude_plugin_install_path_under_wsl_root() {
+    let distro = tempdir().expect("tempdir");
+    let home = distro.path().join("home/jane");
+    let _home = TestHomeGuard::set(&home);
+    let install = "/home/jane/.claude/plugins/cache/official/demo/1.0";
+    let skill_dir = home.join(".claude/plugins/cache/official/demo/1.0/skills/alpha");
+    write_skill(&skill_dir, "alpha");
+    write_installed_plugins(&home, &[("demo@official", Path::new(install))]);
+
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let found = SkillService::scan_unmanaged_with_claude_wsl_root(&db, Some(distro.path()))
+        .expect("scan WSL skills");
+
+    assert_eq!(found.len(), 1);
+    let skill = &found[0];
+    assert_eq!(skill.name, "alpha");
+    assert_eq!(Path::new(&skill.path), skill_dir);
+    assert_eq!(skill.directory, "demo@official/skills/alpha");
+    assert_eq!(skill.plugin_id.as_deref(), Some("demo@official"));
+    assert!(skill.read_only);
+}
+
+#[test]
+#[serial_test::serial]
 fn plugin_manifest_skills_add_to_the_default_skills_directory() {
     // plugin.json 的 skills 字段是追加到默认 skills/ 扫描，而不是替换它
     // （官方 manifest reference: "Adds to the default `skills/` scan"；

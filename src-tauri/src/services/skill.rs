@@ -21,6 +21,7 @@ use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
 use crate::config::get_app_config_dir;
 use crate::database::Database;
 use crate::error::format_skill_error;
+use crate::services::plugin_manager::{resolve_cli_path, wsl_root_for_app, PluginApp};
 use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 
 mod backup;
@@ -1805,7 +1806,7 @@ impl SkillService {
     ///
     /// 保留插件标识是必要的：Claude Code 的插件组件各有命名空间，两个插件
     /// 可以各自提供同名 skill，它们是不同的技能而非同一技能的多份副本。
-    fn claude_plugin_skill_roots() -> Vec<(String, PathBuf)> {
+    fn claude_plugin_skill_roots(wsl_root: Option<&Path>) -> Vec<(String, PathBuf)> {
         let manifest = crate::config::get_claude_config_dir()
             .join("plugins")
             .join("installed_plugins.json");
@@ -1833,7 +1834,10 @@ impl SkillService {
                 let Some(path) = install.get("installPath").and_then(|v| v.as_str()) else {
                     continue;
                 };
-                let path = PathBuf::from(path);
+                // WSL 写入的是 Linux 绝对路径，检查目录前先映射到对应发行版。
+                let Some(path) = resolve_cli_path(path, wsl_root) else {
+                    continue;
+                };
                 if path.is_dir() {
                     roots.push((plugin_id.clone(), path));
                 }
@@ -1846,6 +1850,14 @@ impl SkillService {
     ///
     /// 扫描各应用目录，找出未被 CC Switch 管理的 Skills
     pub fn scan_unmanaged(db: &Arc<Database>) -> Result<Vec<UnmanagedSkill>> {
+        let wsl_root = wsl_root_for_app(PluginApp::Claude);
+        Self::scan_unmanaged_with_claude_wsl_root(db, wsl_root.as_deref())
+    }
+
+    fn scan_unmanaged_with_claude_wsl_root(
+        db: &Arc<Database>,
+        claude_wsl_root: Option<&Path>,
+    ) -> Result<Vec<UnmanagedSkill>> {
         let _state_guard = skill_state_read_guard();
         let managed_skills = db.get_all_installed_skills()?;
         let managed_dirs: HashSet<String> = managed_skills
@@ -1909,7 +1921,7 @@ impl SkillService {
         // 以 `plugin@marketplace` + 插件内相对路径作键，两个插件各自提供的同名
         // skill 是不同的技能（Claude 插件组件各有命名空间），不能按末级目录名合并。
         // 同理也不按 SSOT 目录名判定"已托管"——那是另一套命名空间。
-        for (plugin_id, root) in Self::claude_plugin_skill_roots() {
+        for (plugin_id, root) in Self::claude_plugin_skill_roots(claude_wsl_root) {
             for skill_dir in Self::claude_plugin_skill_dirs(&root) {
                 let Some(dir_name) = skill_dir
                     .file_name()
