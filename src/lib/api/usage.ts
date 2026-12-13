@@ -12,12 +12,27 @@ import type {
   ModelsDevSyncState,
   PaginatedLogs,
   SessionSyncResult,
+  HermesUsageProfile,
+  HermesDailyProfile,
 } from "@/types/usage";
 import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
 import type { TemplateType } from "@/config/constants";
 
 export const usageApi = {
+  getHermesUsage: () => invoke<HermesUsageProfile[]>("get_hermes_usage"),
+  getHermesDailyUsage: ({
+    profile,
+    allProfiles,
+  }: {
+    profile: string | null;
+    allProfiles: boolean;
+  }) =>
+    invoke<HermesDailyProfile[]>("get_hermes_daily_usage", {
+      profile,
+      allProfiles,
+    }),
+
   // Provider usage script methods
   query: async (providerId: string, appId: AppId): Promise<UsageResult> => {
     return invoke("queryProviderUsage", { providerId, app: appId });

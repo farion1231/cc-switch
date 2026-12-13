@@ -70,6 +70,7 @@ import { resolveRequestLogColumns } from "./requestLogColumns";
 import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { UsageHeatmap } from "./UsageHeatmap";
+import { HermesUsagePanel, useHermesUsage } from "./HermesUsagePanel";
 import {
   LOG_PAGE_SIZES,
   type LogPageSize,
@@ -161,7 +162,7 @@ function MenuMeta({ children }: { children: React.ReactNode }) {
 }
 
 /** 级联菜单第二级：某个供应商（或全部供应商）名下的模型，展开时才查 */
-function ScopeModelItems({
+function QueriedScopeModelItems({
   range,
   appType,
   providerName,
@@ -181,7 +182,6 @@ function ScopeModelItems({
   locale: string;
   onPick: (model: string | undefined) => void;
 }) {
-  const { t } = useTranslation();
   const { data } = useModelStats(
     range,
     { appType, providerName },
@@ -202,6 +202,36 @@ function ScopeModelItems({
   }, [data, selectedModel]);
 
   return (
+    <ScopeModelItems
+      options={options}
+      providerCount={providerCount}
+      active={active}
+      selectedModel={selectedModel}
+      locale={locale}
+      onPick={onPick}
+    />
+  );
+}
+
+type ScopeOption = { name: string; count: number };
+type ScopeModelProps = {
+  providerCount: number;
+  active: boolean;
+  selectedModel: string | undefined;
+  locale: string;
+  onPick: (model: string | undefined) => void;
+};
+
+function ScopeModelItems({
+  options,
+  providerCount,
+  active,
+  selectedModel,
+  locale,
+  onPick,
+}: ScopeModelProps & { options: ScopeOption[] }) {
+  const { t } = useTranslation();
+  return (
     <>
       <DropdownMenuItem
         className={menuItemClass}
@@ -220,12 +250,129 @@ function ScopeModelItems({
         >
           <MenuCheck checked={active && selectedModel === option.name} />
           <span className="min-w-0 truncate font-mono text-caption">
-            {option.name}
+            {option.name || "—"}
           </span>
           <MenuMeta>{fmtInt(option.count, locale)}</MenuMeta>
         </DropdownMenuItem>
       ))}
     </>
+  );
+}
+
+function UsageScopeMenu({
+  providerOptions,
+  providerName,
+  model,
+  locale,
+  onPick,
+  providerLabel,
+  providerPlaceholder,
+  renderModels,
+}: {
+  providerOptions: ScopeOption[];
+  providerName?: string;
+  model?: string;
+  locale: string;
+  onPick: (provider: string | undefined, model: string | undefined) => void;
+  providerLabel: (
+    name: string,
+  ) => Pick<ReturnType<typeof getUsageProviderLabel>, "label" | "hint">;
+  providerPlaceholder?: string;
+  renderModels: (
+    provider: string | undefined,
+    props: ScopeModelProps,
+  ) => React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const pick = (provider: string | undefined, model: string | undefined) => {
+    onPick(provider, model);
+    setOpen(false);
+  };
+  const providerTotal = providerOptions.reduce((sum, p) => sum + p.count, 0);
+  // 触发器：「供应商 / 模型」，哪一级选了就换成选中的名字
+  const providerText =
+    providerName !== undefined
+      ? providerLabel(providerName).label
+      : (providerPlaceholder ?? t("usage.providerFilter.label"));
+  const scopeLabel = `${providerText} / ${model === undefined ? t("usage.modelFilter.label") : model || "—"}`;
+  const scopeTitle = `${
+    providerName !== undefined
+      ? usageProviderTitle(providerLabel(providerName))
+      : t("usage.providerFilter.all")
+  } / ${model === undefined ? t("usage.allModels") : model || "—"}`;
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="neutral"
+          size="regular"
+          className="min-w-0 max-w-[260px] shrink gap-1.5 pe-2 ps-2.5"
+          title={scopeTitle}
+        >
+          <ListTree aria-hidden="true" className="h-4 w-4 shrink-0 text-fg-3" />
+          <span className="min-w-0 truncate">{scopeLabel}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-2" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        aria-label={t("usage.providerFilter.title")}
+        className={cn(menuContentClass, "max-h-[360px] overflow-y-auto")}
+      >
+        {[{ name: undefined, count: providerTotal }, ...providerOptions].map(
+          (option) => {
+            const label =
+              option.name == null ? null : providerLabel(option.name);
+            const active = providerName === option.name;
+            return (
+              <DropdownMenuSub
+                key={
+                  option.name === undefined ? "all" : `provider:${option.name}`
+                }
+              >
+                <DropdownMenuSubTrigger
+                  className={menuItemClass}
+                  title={label ? usageProviderTitle(label) : undefined}
+                  onClick={() => pick(option.name, undefined)}
+                >
+                  <MenuCheck checked={active} />
+                  <span className="min-w-0 truncate">
+                    {label ? label.label : t("usage.providerFilter.all")}
+                  </span>
+                  <MenuMeta>{fmtInt(option.count, locale)}</MenuMeta>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="-me-0.5 h-3.5 w-3.5 shrink-0 text-fg-3"
+                  />
+                </DropdownMenuSubTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuSubContent
+                    // 子菜单默认顶边对齐触发项；减去自身 1px 边框 + 4px 内边距，第一项才和触发项同一行
+                    alignOffset={-5}
+                    aria-label={t("usage.modelFilter.title")}
+                    className={cn(
+                      menuContentClass,
+                      "max-h-[360px] overflow-y-auto",
+                    )}
+                  >
+                    {renderModels(option.name, {
+                      providerCount: option.count,
+                      active,
+                      selectedModel: active ? model : undefined,
+                      locale,
+                      onPick: (next) => pick(option.name, next),
+                    })}
+                  </DropdownMenuSubContent>
+                </DropdownMenuPortal>
+              </DropdownMenuSub>
+            );
+          },
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -308,6 +455,8 @@ export function UsageDashboard({
   const logPageSize = Number(logPageSizeChoice);
   // 定价对话框：抽屉里和空状态都能打开，新装的人往往先配好 models.dev 同步再开始用
   const [pricingOpen, setPricingOpen] = useState(false);
+  const [showHermes, setShowHermes] = useState(false);
+  const hermes = useHermesUsage(showHermes);
   const [refreshIntervalMs, setRefreshIntervalMs] = useState(() =>
     normalizeRefreshInterval(savedRefreshIntervalMs),
   );
@@ -350,6 +499,8 @@ export function UsageDashboard({
   // 切应用时清掉下游筛选，避免留下一个在新范围内查无数据的"幽灵"组合；
   // 切供应商同理清掉模型（模型选项随供应商级联）。
   const changeAppType = (next: AppTypeFilter) => {
+    if (showHermes) hermes.changeProfile(undefined);
+    setShowHermes(false);
     setAppType(next);
     if (next !== appType) {
       setProviderName(undefined);
@@ -357,14 +508,12 @@ export function UsageDashboard({
     }
   };
   // 供应商和模型一次选定（级联菜单）
-  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const pickScope = (
     nextProvider: string | undefined,
     nextModel: string | undefined,
   ) => {
     setProviderName(nextProvider);
     setModel(nextModel);
-    setScopeMenuOpen(false);
   };
 
   // 后端写入新日志时 emit `usage-log-recorded`，立刻 invalidate 所有 usage 查询
@@ -489,18 +638,6 @@ export function UsageDashboard({
     );
   }, [providerOptionsData, providerName]);
 
-  const providerTotal = providerOptions.reduce((sum, p) => sum + p.count, 0);
-  // 触发器：「供应商 / 模型」，哪一级选了就换成选中的名字
-  const providerText = providerName
-    ? getUsageProviderLabel(providerName, t).label
-    : t("usage.providerFilter.label");
-  const scopeLabel = `${providerText} / ${model ?? t("usage.modelFilter.label")}`;
-  const scopeTitle = `${
-    providerName
-      ? usageProviderTitle(getUsageProviderLabel(providerName, t))
-      : t("usage.providerFilter.all")
-  } / ${model ?? t("usage.allModels")}`;
-
   // ── 页头 ─────────────────────────────────────────────────────────────
   // 同步按钮只说一件事：最近一次同步是什么时候；自动扫描关着时悬停提示里说明
   const syncedLabel = useMemo(() => {
@@ -592,7 +729,7 @@ export function UsageDashboard({
   }, [settings?.visibleApps, orderedApps, appType]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
-    `${appType}:${filterApps.join(",")}`,
+    `${showHermes ? "hermes" : appType}:${filterApps.join(",")}`,
   );
   const chipClass = (pressed: boolean) =>
     cn(
@@ -608,17 +745,21 @@ export function UsageDashboard({
       data-tour="usage-filters"
       className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-6 py-2"
     >
-      <UsageDateRangePicker
-        selection={range}
-        triggerLabel={rangeLabel}
-        onApply={applyRange}
-      />
-      <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
+      {!showHermes && (
+        <>
+          <UsageDateRangePicker
+            selection={range}
+            triggerLabel={rangeLabel}
+            onApply={applyRange}
+          />
+          <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
+        </>
+      )}
       <div
         ref={appFilterIndicator.ref}
         role="group"
         aria-label={t("usage.appFilter.label")}
-        className="relative flex h-8 shrink-0 items-center gap-0.5 rounded-[8px] border border-border-strong bg-surface p-[2px]"
+        className="relative flex min-h-8 max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-[8px] border border-border-strong bg-surface p-[2px]"
       >
         <SegmentThumb
           rect={appFilterIndicator.rect}
@@ -629,8 +770,8 @@ export function UsageDashboard({
         />
         <button
           type="button"
-          aria-pressed={appType === "all"}
-          className={chipClass(appType === "all")}
+          aria-pressed={!showHermes && appType === "all"}
+          className={chipClass(!showHermes && appType === "all")}
           onClick={() => changeAppType("all")}
         >
           {t("usage.appFilter.all")}
@@ -640,10 +781,10 @@ export function UsageDashboard({
           <HoverTip key={app} content={APP_DISPLAY_NAME[app]}>
             <button
               type="button"
-              aria-pressed={appType === app}
+              aria-pressed={!showHermes && appType === app}
               aria-label={APP_DISPLAY_NAME[app]}
               className={cn(
-                chipClass(appType === app),
+                chipClass(!showHermes && appType === app),
                 "w-[30px] justify-center px-0",
               )}
               onClick={() => changeAppType(app)}
@@ -651,88 +792,108 @@ export function UsageDashboard({
               <AppGlyph
                 app={app}
                 size={16}
-                badgeClassName={appType === app ? "bg-subtle" : "bg-surface"}
+                badgeClassName={
+                  !showHermes && appType === app ? "bg-subtle" : "bg-surface"
+                }
               />
             </button>
           </HoverTip>
         ))}
+        <HoverTip content={APP_DISPLAY_NAME.hermes}>
+          <button
+            type="button"
+            aria-pressed={showHermes}
+            aria-label={APP_DISPLAY_NAME.hermes}
+            className={cn(
+              chipClass(showHermes),
+              "w-[30px] justify-center px-0",
+            )}
+            onClick={() => setShowHermes(true)}
+          >
+            <AppGlyph
+              app="hermes"
+              size={16}
+              badgeClassName={showHermes ? "bg-subtle" : "bg-surface"}
+            />
+          </button>
+        </HoverTip>
       </div>
       {/* 供应商 / 模型是上下级：级联菜单，悬停供应商展开它名下的模型；
           点供应商本身＝只按供应商筛（全部模型） */}
-      <DropdownMenu open={scopeMenuOpen} onOpenChange={setScopeMenuOpen}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            variant="neutral"
-            size="regular"
-            className="min-w-0 max-w-[260px] shrink gap-1.5 pe-2 ps-2.5"
-            title={scopeTitle}
+      {showHermes && hermes.profiles.length > 1 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="neutral"
+              size="regular"
+              className="min-w-0 max-w-full gap-1.5 pe-2 ps-2.5"
+              aria-label={`${t("usage.hermesUsage.profile")}: ${hermes.profileLabel}`}
+            >
+              <span className="truncate">{hermes.profileLabel}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 text-fg-2"
+              />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className={cn(menuContentClass, "max-h-[360px] overflow-y-auto")}
           >
-            <ListTree
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-fg-3"
+            {hermes.profileOptions.map(({ name, label }) => (
+              <DropdownMenuItem
+                key={name === undefined ? "all" : JSON.stringify(name)}
+                className={menuItemClass}
+                onSelect={() => hermes.changeProfile(name)}
+              >
+                <MenuCheck
+                  checked={
+                    hermes.profile !== undefined
+                      ? hermes.profile.name === name
+                      : name === undefined
+                  }
+                />
+                <span className="min-w-0 truncate">{label}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {showHermes && hermes.providerOptions.length > 0 && (
+        <UsageScopeMenu
+          providerOptions={hermes.providerOptions}
+          providerName={hermes.activeProvider}
+          model={hermes.activeModel}
+          locale={locale}
+          onPick={hermes.pickScope}
+          providerPlaceholder={t("usage.hermesUsage.billingProvider")}
+          providerLabel={(name) => ({ label: name || "—" })}
+          renderModels={(provider, props) => (
+            <ScopeModelItems
+              {...props}
+              options={hermes.modelOptions(provider)}
             />
-            <span className="min-w-0 truncate">{scopeLabel}</span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-2" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          aria-label={t("usage.providerFilter.title")}
-          className={cn(menuContentClass, "max-h-[360px] overflow-y-auto")}
-        >
-          {[{ name: undefined, count: providerTotal }, ...providerOptions].map(
-            (option) => {
-              const label =
-                option.name == null
-                  ? null
-                  : getUsageProviderLabel(option.name, t);
-              const active = providerName === option.name;
-              return (
-                <DropdownMenuSub key={option.name ?? ""}>
-                  <DropdownMenuSubTrigger
-                    className={menuItemClass}
-                    title={label ? usageProviderTitle(label) : undefined}
-                    onClick={() => pickScope(option.name, undefined)}
-                  >
-                    <MenuCheck checked={active} />
-                    <span className="min-w-0 truncate">
-                      {label ? label.label : t("usage.providerFilter.all")}
-                    </span>
-                    <MenuMeta>{fmtInt(option.count, locale)}</MenuMeta>
-                    <ChevronRight
-                      aria-hidden="true"
-                      className="-me-0.5 h-3.5 w-3.5 shrink-0 text-fg-3"
-                    />
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuPortal>
-                    <DropdownMenuSubContent
-                      // 子菜单默认顶边对齐触发项；减去自身 1px 边框 + 4px 内边距，第一项才和触发项同一行
-                      alignOffset={-5}
-                      aria-label={t("usage.modelFilter.title")}
-                      className={cn(
-                        menuContentClass,
-                        "max-h-[360px] overflow-y-auto",
-                      )}
-                    >
-                      <ScopeModelItems
-                        range={range}
-                        appType={appType}
-                        providerName={option.name}
-                        providerCount={option.count}
-                        active={active}
-                        selectedModel={active ? model : undefined}
-                        locale={locale}
-                        onPick={(next) => pickScope(option.name, next)}
-                      />
-                    </DropdownMenuSubContent>
-                  </DropdownMenuPortal>
-                </DropdownMenuSub>
-              );
-            },
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        />
+      )}
+      {!showHermes && (
+        <UsageScopeMenu
+          providerOptions={providerOptions}
+          providerName={providerName}
+          model={model}
+          locale={locale}
+          onPick={pickScope}
+          providerLabel={(name) => getUsageProviderLabel(name, t)}
+          renderModels={(provider, props) => (
+            <QueriedScopeModelItems
+              {...props}
+              range={range}
+              appType={appType}
+              providerName={provider}
+            />
+          )}
+        />
+      )}
     </div>
   );
 
@@ -991,12 +1152,55 @@ export function UsageDashboard({
         icon={<ChartColumn className="h-5 w-5" strokeWidth={1.5} />}
         title={t("nav.usage")}
         titleExtra={
-          <HelpTip title={t("nav.usage")}>{t("usage.subtitle")}</HelpTip>
+          <HelpTip
+            title={showHermes ? t("usage.hermesUsage.title") : t("nav.usage")}
+          >
+            {showHermes ? (
+              <>
+                <p>{t("usage.hermesUsage.scope")}</p>
+                <p>{t("usage.hermesUsage.daily.scope")}</p>
+              </>
+            ) : (
+              t("usage.subtitle")
+            )}
+          </HelpTip>
         }
-        actions={headerActions}
+        actions={
+          showHermes ? (
+            <HoverTip content={t("usage.hermesUsage.refresh")}>
+              <Button
+                variant="neutral"
+                size="regular"
+                aria-label={t("usage.hermesUsage.refresh")}
+                disabled={hermes.query.isFetching}
+                onClick={hermes.refreshUsage}
+              >
+                <RefreshCw
+                  aria-hidden="true"
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    hermes.query.isFetching && "motion-safe:animate-spin",
+                  )}
+                />
+                <span className="hidden sm:inline">{t("common.refresh")}</span>
+              </Button>
+            </HoverTip>
+          ) : (
+            headerActions
+          )
+        }
       />
       {filterRow}
-      {body}
+      {showHermes ? (
+        <div
+          id="main-content"
+          className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto scroll-stable px-6 pb-6 pt-1"
+        >
+          <HermesUsagePanel usage={hermes} />
+        </div>
+      ) : (
+        body
+      )}
 
       <RequestDetailPanel
         requestId={detailRequestId}

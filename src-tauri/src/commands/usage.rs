@@ -1,10 +1,38 @@
 //! 使用统计相关命令
 
 use crate::error::AppError;
+use crate::services::hermes_usage::{self, daily::DailyProfile, HermesUsageProfile};
 use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState};
 use crate::services::usage_stats::*;
 use crate::store::AppState;
 use tauri::State;
+
+#[tauri::command]
+pub(crate) async fn get_hermes_usage() -> Result<Vec<HermesUsageProfile>, AppError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        hermes_usage::read_profiles(&crate::hermes_config::get_hermes_dir())
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("Hermes usage query failed: {error}")))?
+    .map_err(|error| AppError::Message(format!("Could not enumerate Hermes profiles: {error}")))
+}
+
+#[tauri::command]
+pub(crate) async fn get_hermes_daily_usage(
+    profile: Option<String>,
+    all_profiles: bool,
+) -> Result<Vec<DailyProfile>, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hermes_usage::daily::read_daily_profiles(
+            &crate::hermes_config::get_hermes_dir(),
+            profile.as_deref(),
+            all_profiles,
+        )
+    })
+    .await
+    .map_err(|_| AppError::Message("Hermes daily usage query failed".into()))?
+    .map_err(|_| AppError::Message("Hermes daily usage query failed".into()))
+}
 
 /// 数据库操作放到阻塞线程池里跑：同步命令在 Tauri 2 里跑在主线程上。
 /// 不仅聚合扫描会卡窗口，启动定价同步等小查询等待会话同步持有的锁时也会。

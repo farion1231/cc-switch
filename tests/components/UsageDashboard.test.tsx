@@ -9,6 +9,7 @@ import {
   resetUsageSyncClockForTests,
 } from "@/components/usage/UsageDashboard";
 import { APP_IDS } from "@/config/appSpecs";
+import { USAGE_CHOICE_KEYS } from "@/components/usage/rememberedChoice";
 import { writeInstalledAppsCache } from "@/hooks/useAppDisplayOrder";
 import type { AppId } from "@/lib/api/types";
 import type { VisibleApps } from "@/types";
@@ -23,6 +24,7 @@ const usageHeroMock = vi.hoisted(() => vi.fn());
 const requestLogTableMock = vi.hoisted(() => vi.fn());
 const detailPanelMock = vi.hoisted(() => vi.fn());
 const usageApiMock = vi.hoisted(() => ({
+  getHermesUsage: vi.fn().mockResolvedValue([]),
   getUsageSummary: vi.fn(),
   syncSessionUsage: vi.fn(),
   getSessionUsageLastSync: vi.fn(),
@@ -190,6 +192,8 @@ const syncButton = () =>
 
 describe("UsageDashboard", () => {
   beforeEach(() => {
+    for (const key of Object.values(USAGE_CHOICE_KEYS))
+      localStorage.removeItem(key);
     resetUsageSyncClockForTests();
     useProviderStatsMock.mockReset();
     useModelStatsMock.mockReset();
@@ -230,6 +234,7 @@ describe("UsageDashboard", () => {
     renderDashboard();
 
     expect(await screen.findByTestId("usage-trend")).toBeInTheDocument();
+    expect(usageApiMock.getHermesUsage).not.toHaveBeenCalled();
     expect(screen.queryByTestId("usage-heatmap")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "pick-all" }));
@@ -431,10 +436,13 @@ describe("UsageDashboard", () => {
 
   const appFilterNames = () => {
     const group = screen.getByRole("group", { name: "usage.appFilter.label" });
-    return within(group)
+    const names = within(group)
       .getAllByRole("button")
       .slice(1)
       .map((button) => button.getAttribute("aria-label"));
+    // Hermes has an independent source and remains after the ordered log-backed apps.
+    expect(names.pop()).toBe(APP_DISPLAY_NAME.hermes);
+    return names;
   };
 
   it("orders app filter chips in the default sidebar order before appOrder is customized", async () => {
@@ -573,7 +581,7 @@ describe("UsageDashboard", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders only the All chip when no usage apps are visible", async () => {
+  it("keeps All and Hermes when no log-backed usage apps are visible", async () => {
     setSettings({
       visibleApps: onlyVisibleApps("openclaw", "hermes"),
     });
