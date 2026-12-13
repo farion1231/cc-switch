@@ -101,7 +101,7 @@ impl ProxyReadCache {
         }
     }
 
-    pub(super) fn invalidate_all(&self) {
+    pub(crate) fn invalidate_all(&self) {
         for table in ["proxy_config", "settings", "model_pricing", "providers"] {
             self.invalidate_table(table);
         }
