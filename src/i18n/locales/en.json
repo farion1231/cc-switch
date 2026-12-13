@@ -1,4 +1,17 @@
 {
+  "codexProbe": {
+    "title": "Check capacity",
+    "hint": "Enter a model ID. One real request may use some quota. A capacity error does not establish an account restriction.",
+    "run": "Run check",
+    "pending": "Checking…",
+    "available": "Request succeeded",
+    "capacity": "At capacity",
+    "quota": "Quota exhausted",
+    "rate": "Rate limited (429)",
+    "auth": "Authentication or access error",
+    "network": "Network error or timeout",
+    "unknown": "Inconclusive"
+  },
   "app": {
     "title": "CC Switch",
     "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI"

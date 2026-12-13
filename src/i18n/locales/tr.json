@@ -1,4 +1,17 @@
 {
+  "codexProbe": {
+    "title": "Kapasiteyi denetle",
+    "hint": "Model kimliğini girin. Tek bir gerçek istek kota tüketebilir. Kapasite hatası hesap kısıtlamasını kanıtlamaz.",
+    "run": "Denetle",
+    "pending": "Denetleniyor…",
+    "available": "İstek başarılı",
+    "capacity": "Kapasite dolu",
+    "quota": "Kota tükendi",
+    "rate": "İstek sınırı (429)",
+    "auth": "Oturum veya erişim hatası",
+    "network": "Ağ hatası veya zaman aşımı",
+    "unknown": "Belirsiz"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code, Codex ve Gemini CLI için Hepsi Bir Arada Asistan"

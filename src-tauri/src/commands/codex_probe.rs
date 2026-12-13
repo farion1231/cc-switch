@@ -1,0 +1,168 @@
+use super::codex_oauth::CodexOAuthState;
+use crate::proxy::providers::codex_oauth_auth::{
+    CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR,
+};
+use crate::proxy::sse::{split_sse_lines, strip_sse_field, SseBuffer};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Probe {
+    Available,
+    Capacity,
+    Quota,
+    Rate,
+    Auth,
+    Network,
+    Unknown,
+}
+
+fn failure(status: u16, body: &Value) -> Probe {
+    if matches!(status, 401 | 403) {
+        return Probe::Auth;
+    }
+    let error = body
+        .pointer("/response/error")
+        .or_else(|| body.get("error"))
+        .or_else(|| body.get("detail"))
+        .unwrap_or(body);
+    let text = ["code", "type", "message"]
+        .iter()
+        .filter_map(|key| error.get(*key)?.as_str())
+        .chain(error.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if text.contains("usage_limit_reached")
+        || text.contains("usage limit")
+        || text.contains("insufficient_quota")
+    {
+        Probe::Quota
+    } else if text.contains("at capacity")
+        || text.contains("capacity_exceeded")
+        || text.contains("capacity_limit")
+        || text.contains("capacity_unavailable")
+        || text.contains("no available capacity")
+    {
+        Probe::Capacity
+    } else if status == 429 || text.contains("rate_limit") {
+        Probe::Rate
+    } else if text.contains("invalid_token") || text.contains("token_expired") {
+        Probe::Auth
+    } else {
+        Probe::Unknown
+    }
+}
+
+fn event(block: &str) -> Option<Probe> {
+    let data = split_sse_lines(block)
+        .into_iter()
+        .filter_map(|line| strip_sse_field(line, "data"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let body: Value = serde_json::from_str(&data).ok()?;
+    match body["type"].as_str() {
+        Some("response.completed") if body["response"]["error"].is_null() => Some(Probe::Available),
+        Some("error" | "response.failed" | "response.incomplete" | "response.completed") => {
+            Some(failure(200, &body))
+        }
+        _ if !body["error"].is_null() => Some(failure(200, &body)),
+        _ => None,
+    }
+}
+
+async fn read_probe(mut response: reqwest::Response) -> reqwest::Result<Probe> {
+    let status = response.status();
+    let mut stream = SseBuffer::new();
+    let mut raw = Vec::new();
+    let mut size = 0;
+    while let Some(chunk) = response.chunk().await? {
+        size += chunk.len();
+        if size > 256 * 1024 {
+            return Ok(Probe::Unknown);
+        }
+        if !status.is_success() {
+            raw.extend_from_slice(&chunk);
+            continue;
+        }
+        stream.push_bytes(&chunk);
+        while let Some(block) = stream.next_block() {
+            if let Some(result) = event(block) {
+                return Ok(result);
+            }
+        }
+    }
+    if status.is_success() {
+        let tail = stream.pending();
+        return Ok(event(tail).unwrap_or_else(|| {
+            failure(200, &serde_json::from_str(tail).unwrap_or_default())
+        }));
+    }
+    let body = serde_json::from_slice(&raw)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).into_owned()));
+    Ok(failure(status.as_u16(), &body))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn check_codex_capacity(
+    account_id: String,
+    model: String,
+    state: tauri::State<'_, CodexOAuthState>,
+) -> Probe {
+    let model = model.trim();
+    if account_id.trim().is_empty() || model.is_empty() || model.len() > 128 {
+        return Probe::Unknown;
+    }
+    let manager = &state.0;
+    let Ok(account) = manager.chatgpt_account_id_for_account(&account_id).await else {
+        return Probe::Auth;
+    };
+    let Ok(token) = manager.get_valid_token_for_account(&account_id).await else {
+        return Probe::Unknown;
+    };
+    // Direct request: no provider routing, failover or default-account fallback.
+    let request = crate::proxy::http_client::get()
+        .post("https://chatgpt.com/backend-api/codex/responses")
+        .bearer_auth(token)
+        .header("chatgpt-account-id", account)
+        .header("originator", CODEX_OAUTH_ORIGINATOR)
+        .header("version", CODEX_OAUTH_CLIENT_VERSION)
+        .header("accept", "text/event-stream")
+        .timeout(Duration::from_secs(20))
+        .json(&json!({
+            "model": model, "store": false, "stream": true,
+            "instructions": "Reply only OK.",
+            "input": [{"role":"user","content":[{"type":"input_text","text":"OK"}]}]
+        }));
+    match request.send().await {
+        Ok(response) => read_probe(response).await.unwrap_or(Probe::Network),
+        Err(_) => Probe::Network,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_limits() {
+        let busy = json!({"error":{"message":"Model is at capacity"}});
+        assert_eq!(failure(429, &busy), Probe::Capacity);
+        assert_eq!(failure(403, &busy), Probe::Auth);
+        assert_eq!(failure(429, &Value::Null), Probe::Rate);
+        assert_eq!(failure(503, &Value::Null), Probe::Unknown);
+        let quota = json!({"detail":{"code":"usage_limit_reached"}});
+        assert_eq!(failure(429, &quota), Probe::Quota);
+    }
+
+    #[test]
+    fn waits_for_terminal_event() {
+        assert_eq!(event(r#"data: {"type":"response.created"}"#), None);
+        assert_eq!(event("data: [DONE]"), None);
+        let failed = r#"data: {"type":"response.failed","response":{"error":{"code":"capacity_exceeded"}}}"#;
+        assert_eq!(event(failed), Some(Probe::Capacity));
+        let done = r#"data: {"type":"response.completed","response":{"status":"completed"}}"#;
+        assert_eq!(event(done), Some(Probe::Available));
+    }
+}

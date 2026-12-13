@@ -1,4 +1,17 @@
 {
+  "codexProbe": {
+    "title": "检测容量",
+    "hint": "输入模型名。向此账号发送一次真实请求，可能消耗少量额度。容量不足不代表账号被风控。",
+    "run": "开始检测",
+    "pending": "检测中…",
+    "available": "本次请求成功",
+    "capacity": "容量不足 (capacity)",
+    "quota": "额度已用尽",
+    "rate": "请求受限 (429)",
+    "auth": "登录或权限异常",
+    "network": "网络异常或超时",
+    "unknown": "无法判断"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI 全方位辅助工具"

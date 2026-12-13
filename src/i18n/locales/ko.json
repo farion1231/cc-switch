@@ -1,4 +1,17 @@
 {
+  "codexProbe": {
+    "title": "용량 확인",
+    "hint": "모델 ID를 입력하세요. 실제 요청을 한 번 보내며 사용량이 차감될 수 있습니다. 용량 부족만으로 계정 제한을 판단할 수 없습니다.",
+    "run": "확인 시작",
+    "pending": "확인 중…",
+    "available": "요청 성공",
+    "capacity": "용량 부족",
+    "quota": "할당량 소진",
+    "rate": "요청 제한 (429)",
+    "auth": "인증 또는 권한 오류",
+    "network": "네트워크 오류 또는 시간 초과",
+    "unknown": "판단 불가"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI용 종합 지원 도구"

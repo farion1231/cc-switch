@@ -20,6 +20,7 @@ import {
 } from "./ManagedAccountRemoveDialog";
 import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
 import CodexOauthAccountQuota from "@/components/CodexOauthAccountQuota";
+import { CodexCapacityCheck } from "./CodexCapacityCheck";
 import { cn } from "@/lib/utils";
 import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
 import {
@@ -434,6 +435,11 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
             ),
           ]
         : [
+            <CodexCapacityCheck
+              key={account.id}
+              accountId={account.id}
+              login={account.login}
+            />,
             plans[account.id],
             date
               ? t("authCenter.signedInOn", {
