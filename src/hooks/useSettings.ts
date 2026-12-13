@@ -24,7 +24,11 @@ import {
   sanitizeDirectoryFields,
 } from "@/config/directoryApps";
 import { workbuddyEdition } from "@/config/workbuddy";
-import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
+import {
+  normalizeSettings,
+  useSettingsForm,
+  type SettingsFormState,
+} from "./useSettingsForm";
 import {
   useDirectorySettings,
   type ResolvedDirectories,
@@ -90,10 +94,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     settings,
     isLoading: isFormLoading,
     initialLanguage,
+    readPersistedLanguage,
     updateSettings,
     resetSettings: resetForm,
     syncLanguage,
   } = useSettingsForm();
+  const normalizedServerSettings = useMemo(
+    () => (data ? normalizeSettings(data, readPersistedLanguage) : null),
+    [data, readPersistedLanguage],
+  );
 
   // 2️⃣ 目录管理
   const {
@@ -124,15 +133,14 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     setRequiresRestart,
   } = useSettingsMetadata({ enabled: loadMetadata });
 
-  // 跟踪最新渲染值和自动保存队列：同一渲染帧连续触发 autoSaveSettings 时，
-  // 排队的保存基于上一次成功的最新状态累加，副作用也按最新持久化状态比较，
-  // 避免后一次保存用旧快照把前一个开关写回去或误判系统副作用。
+  // 队列从最近确认持久化的快照累加更新，副作用也基于最新持久化状态比较。
+  // 表单状态可能包含乐观更新，不能让未确认的值进入后续全量保存。
   const settingsRef = useRef(settings);
   const dataRef = useRef(data);
   const lastSettingsPropRef = useRef(settings);
   const lastDataPropRef = useRef(data);
-  const latestAutoSaveRef = useRef<SettingsFormState | null>(null);
-  const lastPersistedRef = useRef<Settings | null>(null);
+  const latestAutoSaveRef = useRef<Settings | null>(null);
+  const lastPersistedRef = useRef<Settings | null>(normalizedServerSettings);
   const inFlightAutoSavesRef = useRef(0);
   const autoSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -147,14 +155,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
   if (data !== lastDataPropRef.current) {
     lastDataPropRef.current = data;
     if (inFlightAutoSavesRef.current === 0) {
-      lastPersistedRef.current = null;
+      latestAutoSaveRef.current = null;
+      lastPersistedRef.current = normalizedServerSettings;
     }
   }
 
   // 重置设置
   const resetSettings = useCallback(() => {
     latestAutoSaveRef.current = null;
-    lastPersistedRef.current = null;
+    lastPersistedRef.current = normalizedServerSettings;
     resetForm(data ?? null);
     syncLanguage(initialLanguage);
     resetAllDirectories(
@@ -170,6 +179,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     data,
     i18n?.language,
     initialLanguage,
+    normalizedServerSettings,
     resetForm,
     syncLanguage,
     resetAllDirectories,
@@ -265,7 +275,10 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       inFlightAutoSavesRef.current += 1;
       const run = async (): Promise<SaveResult | null> => {
         try {
-          const baseSettings = latestAutoSaveRef.current ?? settingsRef.current;
+          const baseSettings =
+            latestAutoSaveRef.current ??
+            lastPersistedRef.current ??
+            settingsRef.current;
           const mergedSettings = baseSettings
             ? { ...baseSettings, ...updates }
             : null;

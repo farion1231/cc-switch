@@ -32,7 +32,8 @@ vi.mock("sonner", () => ({
   },
 }));
 
-vi.mock("@/hooks/useSettingsForm", () => ({
+vi.mock("@/hooks/useSettingsForm", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useSettingsForm")>()),
   useSettingsForm: () => settingsFormMock,
 }));
 
@@ -105,6 +106,7 @@ const createSettingsFormMock = (overrides: Record<string, unknown> = {}) => ({
   },
   isLoading: false,
   initialLanguage: "zh",
+  readPersistedLanguage: vi.fn(() => "zh"),
   updateSettings: vi.fn(),
   resetSettings: vi.fn(),
   syncLanguage: vi.fn(),
@@ -856,6 +858,70 @@ describe("useSettings hook", () => {
 
     expect(firstError).toBeInstanceOf(Error);
     expect(mutateAsyncMock).toHaveBeenCalledTimes(2);
+    const secondPayload = mutateAsyncMock.mock.calls[1][0] as Settings;
+    expect(secondPayload.launchOnStartup).toBe(false);
+    expect(secondPayload.showInTray).toBe(false);
+    expect(setAutoLaunchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not save an optimistic value after a failed save crosses a render", async () => {
+    serverSettings = {
+      ...serverSettings,
+      launchOnStartup: false,
+      showInTray: true,
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+
+    let formSettings = { ...serverSettings, language: "zh" };
+    settingsFormMock = createSettingsFormMock({
+      settings: formSettings,
+      updateSettings: (updates: Partial<typeof formSettings>) => {
+        formSettings = { ...formSettings, ...updates };
+        settingsFormMock.settings = formSettings;
+      },
+    });
+
+    let rejectFirstSave!: (error: Error) => void;
+    mutateAsyncMock.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((_resolve, reject) => {
+          rejectFirstSave = reject;
+        }),
+    );
+
+    const { result, rerender } = renderHook(() => useSettings());
+    let firstSave!: Promise<unknown>;
+    act(() => {
+      result.current.updateSettings({ launchOnStartup: true });
+      firstSave = result.current
+        .autoSaveSettings({ launchOnStartup: true })
+        .catch(() => {
+          // Match SettingsPage's optimistic rollback without forcing a render
+          // before the next queued save starts.
+          result.current.updateSettings({ launchOnStartup: false });
+        });
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    rerender();
+
+    let secondSave!: Promise<unknown>;
+    act(() => {
+      result.current.updateSettings({ showInTray: false });
+      secondSave = result.current.autoSaveSettings({ showInTray: false });
+    });
+    rerender();
+
+    await act(async () => {
+      rejectFirstSave(new Error("disk full"));
+      await Promise.all([firstSave, secondSave]);
+    });
+
     const secondPayload = mutateAsyncMock.mock.calls[1][0] as Settings;
     expect(secondPayload.launchOnStartup).toBe(false);
     expect(secondPayload.showInTray).toBe(false);
