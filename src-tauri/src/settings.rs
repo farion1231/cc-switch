@@ -1562,6 +1562,7 @@ pub fn set_app_targets(
             AppType::Codex => settings.codex_config_dir = legacy_dir,
             AppType::Gemini => settings.gemini_config_dir = legacy_dir,
             AppType::OpenCode => settings.opencode_config_dir = legacy_dir,
+            AppType::Agy => settings.agy_config_dir = legacy_dir,
             _ => {}
         }
     })

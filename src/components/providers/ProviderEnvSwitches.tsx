@@ -36,6 +36,15 @@ export function isManagedLogin(app: string, provider: Provider): boolean {
       resolveManagedAccountId(provider.meta, "codex_oauth")?.trim(),
     );
   }
+  if (app === "agy") {
+    const official =
+      provider.category === "official" ||
+      provider.meta?.partnerPromotionKey === "google-official";
+    return (
+      official &&
+      Boolean(resolveManagedAccountId(provider.meta, "agy_oauth")?.trim())
+    );
+  }
   return false;
 }
 

@@ -19,16 +19,17 @@ pub const WSL_PREFIX: &str = "wsl:";
 pub fn supports(app: &AppType) -> bool {
     matches!(
         app,
-        AppType::Claude | AppType::Codex | AppType::Gemini | AppType::OpenCode
+        AppType::Claude | AppType::Codex | AppType::Gemini | AppType::OpenCode | AppType::Agy
     )
 }
 
-pub fn supported_apps() -> [AppType; 4] {
+pub fn supported_apps() -> [AppType; 5] {
     [
         AppType::Claude,
         AppType::Codex,
         AppType::Gemini,
         AppType::OpenCode,
+        AppType::Agy,
     ]
 }
 
@@ -463,6 +464,7 @@ pub fn linux_default_dir(app: &AppType, env: &LinuxEnv) -> Option<String> {
         AppType::OpenCode => absolute_linux(env.xdg_config_home.as_deref())
             .map(|xdg| format!("{}/opencode", xdg.trim_end_matches('/')))
             .or_else(|| under_home(".config/opencode")),
+        AppType::Agy => under_home(".gemini/config"),
         _ => None,
     }
 }
@@ -932,5 +934,23 @@ mod tests {
         assert!(!is_valid_distro_name("Ubuntu."));
         assert!(!is_valid_distro_name("Ubuntu 24"));
         assert!(!is_valid_distro_name(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn agy_is_supported_and_uses_gemini_config_subdir_on_linux() {
+        assert!(supports(&AppType::Agy));
+        assert!(supported_apps().contains(&AppType::Agy));
+        let env = LinuxEnv {
+            home: Some("/home/me".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            linux_default_dir(&AppType::Agy, &env).as_deref(),
+            Some("/home/me/.gemini/config")
+        );
+        assert_eq!(
+            linux_default_dir(&AppType::Gemini, &env).as_deref(),
+            Some("/home/me/.gemini")
+        );
     }
 }

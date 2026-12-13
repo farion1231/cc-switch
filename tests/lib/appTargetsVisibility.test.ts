@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isAppTargetApp,
   runningWslDistros,
   isTargetRunning,
   visibleTargetKeys,
@@ -9,6 +10,7 @@ import {
   type AppTargetsOverview,
   type AppTargetsView,
 } from "@/lib/api/appTargets";
+import { isManagedLogin } from "@/components/providers/ProviderEnvSwitches";
 import type { Provider } from "@/types";
 
 const config: AppTargetsConfig = {
@@ -227,5 +229,48 @@ describe("WSL imported provider visibility", () => {
         sharedIds,
       ),
     ).toBe(true);
+  });
+});
+
+describe("Antigravity appTargets and managed login", () => {
+  it("recognizes agy as an app-target app and detects agy_oauth bound official cards", () => {
+    expect(isAppTargetApp("agy")).toBe(true);
+
+    const boundOfficial: Provider = {
+      id: "agy-official-bound",
+      name: "Google",
+      category: "official",
+      settingsConfig: { env: {} },
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "agy_oauth",
+          accountId: "acct-1",
+        },
+      },
+    };
+    const unboundOfficial: Provider = {
+      id: "agy-official",
+      name: "Google",
+      category: "official",
+      settingsConfig: { env: {} },
+    };
+    const gatewayCard: Provider = {
+      id: "agy-gateway",
+      name: "Gateway",
+      category: "custom",
+      settingsConfig: { env: { GEMINI_API_KEY: "sk-test" } },
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "agy_oauth",
+          accountId: "acct-1",
+        },
+      },
+    };
+
+    expect(isManagedLogin("agy", boundOfficial)).toBe(true);
+    expect(isManagedLogin("agy", unboundOfficial)).toBe(false);
+    expect(isManagedLogin("agy", gatewayCard)).toBe(false);
   });
 });

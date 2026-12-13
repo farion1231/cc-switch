@@ -119,7 +119,7 @@ export function AppTargetsIndicator({
     }
   };
 
-  // 路由 / 聚合按应用共用一套；Claude Code、Codex、Gemini 的其他环境可以选择接入。
+  // 路由 / 聚合按应用共用一套；Claude Code、Codex、Gemini、Antigravity 的其他环境可以选择接入。
   const routeCapable = app !== "opencode";
 
   const providerName = (id?: string) =>

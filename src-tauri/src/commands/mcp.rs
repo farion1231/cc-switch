@@ -72,7 +72,19 @@ pub async fn upsert_mcp_server(
     state: State<'_, AppState>,
     server: McpServer,
 ) -> Result<(), AppError> {
+    let server_id = server.id.clone();
+    let was_agy = state
+        .db
+        .get_all_mcp_servers()
+        .ok()
+        .and_then(|servers| servers.get(&server_id).map(|prev| prev.apps.agy))
+        .unwrap_or(false);
+    let now_agy = server.apps.agy;
+    let skip_wsl = crate::services::mcp::windows_only_mcp_spec(&server.server);
     McpService::upsert_server(&state, server)?;
+    if was_agy && !now_agy {
+        crate::app_targets::sync::spawn_remove_mcp(&state, server_id, vec![AppType::Agy], skip_wsl);
+    }
     crate::app_targets::sync::spawn_after_change(
         &state,
         crate::app_targets::sync::all_supported(),

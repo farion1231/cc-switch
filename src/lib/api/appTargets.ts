@@ -1,12 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Provider } from "@/types";
 
-/** 第一阶段支持多环境写入的应用；其他应用沿用单目录。 */
+/** 支持多环境写入的应用；其他应用沿用单目录。 */
 export const APP_TARGET_APPS = [
   "claude",
   "codex",
   "gemini",
   "opencode",
+  "agy",
 ] as const;
 export type AppTargetAppId = (typeof APP_TARGET_APPS)[number];
 

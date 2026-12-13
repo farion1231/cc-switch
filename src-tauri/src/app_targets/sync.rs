@@ -101,6 +101,7 @@ fn legacy_dir(settings: &crate::settings::AppSettings, app: &AppType) -> Option<
         AppType::Codex => settings.codex_config_dir.clone(),
         AppType::Gemini => settings.gemini_config_dir.clone(),
         AppType::OpenCode => settings.opencode_config_dir.clone(),
+        AppType::Agy => settings.agy_config_dir.clone(),
         _ => None,
     }
 }
@@ -200,6 +201,7 @@ fn app_dir(app: &AppType) -> PathBuf {
         AppType::Codex => crate::codex_config::get_codex_config_dir(),
         AppType::Gemini => crate::gemini_config::get_gemini_dir(),
         AppType::OpenCode => crate::opencode_config::get_opencode_dir(),
+        AppType::Agy => crate::agy_config::customizations_dir(),
         _ => PathBuf::new(),
     }
 }
@@ -321,6 +323,34 @@ pub fn identity_from_settings(app: &AppType, settings: &Value) -> Option<Value> 
                 .and_then(|c| c.pointer("/security/auth/selectedType"));
             out.insert("authType".into(), text_field(selected));
         }
+        AppType::Agy => {
+            let env = settings.get("env");
+            let get = |key: &str| env.and_then(|env| env.get(key));
+            let key = get("GEMINI_API_KEY")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            key?;
+            let raw_url = get("GOOGLE_GEMINI_BASE_URL")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(crate::live::project::agy::GOOGLE_GEMINI_API_URL);
+            let normalized_url = crate::live::project::agy::gateway_url(raw_url);
+            let protocol = settings
+                .pointer("/gateway/wireProtocol")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(crate::live::project::agy::WIRE_GENAI);
+            out.insert("baseUrl".into(), text_field(Some(&json!(normalized_url))));
+            out.insert("apiKey".into(), secret_field(get("GEMINI_API_KEY")));
+            out.insert("wireProtocol".into(), text_field(Some(&json!(protocol))));
+            out.insert(
+                "caCertPath".into(),
+                text_field(settings.pointer("/gateway/caCertPath")),
+            );
+        }
         _ => return None,
     }
     non_empty(out)
@@ -379,6 +409,14 @@ fn read_live_shaped(app: &AppType) -> Result<Option<Value>, AppError> {
                 json!({ "provider": config.get("provider").cloned().unwrap_or(Value::Null) }),
             ))
         }
+        AppType::Agy => {
+            if !crate::agy_config::gateway_config_path().exists() {
+                return Ok(None);
+            }
+            Ok(Some(
+                crate::agy_config::read_gateway_settings()?.unwrap_or_else(|| json!({ "env": {} })),
+            ))
+        }
         _ => Ok(None),
     }
 }
@@ -415,6 +453,7 @@ pub fn is_managed_login(app: &AppType, provider: &Provider) -> bool {
             crate::services::provider::ProviderService::managed_codex_oauth_account_id(provider)
                 .is_some()
         }
+        AppType::Agy => crate::services::provider::agy_direct::bound_account_id(provider).is_some(),
         _ => false,
     }
 }
@@ -581,6 +620,7 @@ pub fn import_target(
         }
         AppType::Codex => json!({ "auth": live["auth"].clone(), "config": live["config"].clone() }),
         AppType::Gemini => json!({ "env": live["env"].clone(), "config": live["config"].clone() }),
+        AppType::Agy => live,
         _ => return Ok(None),
     };
     let name = match host_of(&identity) {
@@ -616,6 +656,7 @@ fn managed_files(app: &AppType) -> Vec<PathBuf> {
         AppType::OpenCode => crate::opencode_config::get_opencode_config_path()
             .into_iter()
             .collect(),
+        AppType::Agy => vec![crate::agy_config::gateway_config_path()],
         _ => Vec::new(),
     }
 }
@@ -1391,7 +1432,7 @@ pub fn spawn_after_change(state: &AppState, apps: Vec<AppType>, kind: SyncKind) 
     });
 }
 
-/// 四个支持多环境的应用。
+/// 支持多环境的应用。
 pub fn all_supported() -> Vec<AppType> {
     model::supported_apps().to_vec()
 }

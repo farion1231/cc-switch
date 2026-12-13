@@ -90,13 +90,20 @@ pub async fn add_provider(
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type == AppType::Agy && add_to_live {
-            return agy_direct::save_from_editor(
+            let provider_id = provider.id.clone();
+            let added = agy_direct::save_from_editor(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
                 editorSave,
             )
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string())?;
+            crate::app_targets::sync::after_provider_edit(
+                state.inner(),
+                &app_type,
+                Some(&provider_id),
+            );
+            return Ok(added);
         }
         let provider_id = provider.id.clone();
         let added = ProviderService::add_from_editor(
@@ -128,13 +135,27 @@ pub async fn update_provider<R: tauri::Runtime>(
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type == AppType::Agy && originalId.as_ref().is_none_or(|id| id == &provider.id) {
-            return agy_direct::save_from_editor(
+            let provider_id = provider.id.clone();
+            let prev_provider = state
+                .db
+                .get_provider_by_id(&provider_id, &app_type)
+                .ok()
+                .flatten();
+            let updated = agy_direct::save_from_editor(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
                 editorSave,
             )
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string())?;
+            crate::app_targets::sync::after_provider_edit_with_prev(
+                state.inner(),
+                &app_type,
+                Some(&provider_id),
+                prev_provider.as_ref(),
+                None,
+            );
+            return Ok(updated);
         }
         let provider_id = provider.id.clone();
         let lookup_id = originalId.as_deref().unwrap_or(&provider_id);

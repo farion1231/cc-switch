@@ -642,7 +642,7 @@ pub fn read_live_settings() -> Result<Value, AppError> {
 /// `config.json` 里开着的网关读回成行；没有文件、没开网关或没有 Key 时为 `None`。
 /// 投影时自动补的 `x-goog-api-key`（值就是 Key）不读回，下次投影会再补上。直连 Google 的 Key 只在
 /// 这个头里（`apiKey` 为空），从头里取。
-fn read_gateway_settings() -> Result<Option<Value>, AppError> {
+pub(crate) fn read_gateway_settings() -> Result<Option<Value>, AppError> {
     use crate::live::project::agy as project;
     let path = gateway_config_path();
     let raw = match fs::read(&path) {

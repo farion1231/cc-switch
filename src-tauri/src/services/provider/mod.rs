@@ -78,6 +78,9 @@ pub(crate) fn apply_to_follower(
         (AppType::Gemini, Some(target)) => {
             gemini_direct::reapply(state.db.as_ref(), target)?;
         }
+        (AppType::Agy, Some(target)) => {
+            agy_direct::reapply(state.db.as_ref(), prev, target)?;
+        }
         (AppType::OpenCode, _) => live::sync_all_providers_to_live(state, app)?,
         _ => {}
     }

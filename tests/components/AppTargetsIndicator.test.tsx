@@ -107,6 +107,19 @@ describe("AppTargetsIndicator routing toggle", () => {
     fireEvent.click(toggle);
   });
 
+  it("shows routing toggle for Antigravity as well", async () => {
+    view.app = "agy";
+    render(<AppTargetsIndicator app="agy" currentProviderId="a" />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "appTargets.indicator.title" }),
+    );
+    const toggle = await screen.findByRole("switch", {
+      name: "appTargets.route.joinFor:WSL · Alpine",
+    });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+  });
+
   it("has no routing toggle for OpenCode", async () => {
     view.app = "opencode";
     render(<AppTargetsIndicator app="opencode" />);

@@ -1744,3 +1744,321 @@ fn resolve_dir_guards_stopped_wsl_unc_without_blocking_test_dirs() {
         ));
     }
 }
+
+fn agy(id: &str, base: &str, key: &str, ca: Option<&str>) -> Provider {
+    let mut settings = json!({
+        "env": {
+            "GEMINI_API_KEY": key,
+            "GOOGLE_GEMINI_BASE_URL": base,
+        }
+    });
+    if let Some(ca) = ca {
+        settings["gateway"] = json!({ "caCertPath": ca });
+    }
+    Provider::with_id(id.to_string(), id.to_uppercase(), settings, None)
+}
+
+#[test]
+#[serial]
+fn agy_wsl_follows_windows_provider_preserves_unmanaged_fields_and_clears_exclusive() {
+    with_home(|state, home| {
+        for provider in [
+            agy("a", "https://a.example/v1", "sk-a", Some("/tmp/a.pem")),
+            agy("b", "https://b.example", "sk-b", None),
+        ] {
+            state.db.save_provider(&AppType::Agy, &provider).unwrap();
+        }
+        let mut official =
+            Provider::with_id("official".into(), "Google".into(), json!({"env": {}}), None);
+        official.category = Some("official".into());
+        state.db.save_provider(&AppType::Agy, &official).unwrap();
+
+        ProviderService::switch(state, AppType::Agy, "a").expect("switch a");
+        let wsl_dir = home.join("wsl").join(".gemini").join("config");
+        write(
+            &wsl_dir.join("config.json"),
+            r#"{"sidecars":{"keep":true},"gateway":{"enabled":true,"url":"https://old.example","apiKey":"sk-old"}}"#,
+        );
+        let mut config = windows_plus_wsl("Ubuntu", &wsl_dir);
+        let inspect = service::inspect(state, "agy", config.clone()).unwrap();
+        assert_eq!(inspect.conflicts.len(), 1, "{inspect:?}");
+        assert_eq!(
+            inspect.conflicts[0].existing_host.as_deref(),
+            Some("old.example")
+        );
+
+        let saved = service::save(
+            state,
+            "agy",
+            config.clone(),
+            BTreeMap::from([("wsl:Ubuntu".into(), Resolution::Overwrite)]),
+        )
+        .unwrap();
+        assert!(saved.saved, "{saved:?}");
+        assert_eq!(
+            saved.targets[0].record.status,
+            TargetStatus::Ok,
+            "{saved:?}"
+        );
+
+        // 备份保存了原 config.json，目标切到 A 且保留了未托管字段，caCertPath 也写进去了。
+        let follower = read_json(&wsl_dir.join("config.json"));
+        assert_eq!(follower["sidecars"]["keep"], true);
+        assert_eq!(follower["gateway"]["url"], "https://a.example");
+        assert_eq!(follower["gateway"]["apiKey"], "sk-a");
+        assert_eq!(follower["caCertPath"], "/tmp/a.pem");
+
+        // 切到 B：去掉 A 独有的 caCertPath，更新网关，继续保留 sidecars。
+        let res = ProviderService::switch(state, AppType::Agy, "b").unwrap();
+        assert_eq!(res.targets[0].record.status, TargetStatus::Ok, "{res:?}");
+        let follower = read_json(&wsl_dir.join("config.json"));
+        assert_eq!(follower["sidecars"]["keep"], true);
+        assert_eq!(follower["gateway"]["url"], "https://b.example");
+        assert_eq!(follower["gateway"]["apiKey"], "sk-b");
+        assert!(follower.get("caCertPath").is_none());
+
+        // 外部修改检测到后立即标 external；重同步后恢复。
+        write(
+            &wsl_dir.join("config.json"),
+            r#"{"sidecars":{"keep":true},"gateway":{"enabled":true,"url":"https://tampered.example","apiKey":"sk-b"}}"#,
+        );
+        sync::refresh_external(&AppType::Agy, &config, true, &|_| true);
+        assert_eq!(
+            status::get("agy", "wsl:Ubuntu").unwrap().status,
+            TargetStatus::External
+        );
+        let retry = service::sync_now(state, "agy", Some(vec!["wsl:Ubuntu".into()])).unwrap();
+        assert_eq!(retry.targets[0].record.status, TargetStatus::Ok);
+        assert_eq!(
+            read_json(&wsl_dir.join("config.json"))["gateway"]["url"],
+            "https://b.example"
+        );
+
+        // 切到未绑定账号的官方卡：清除 gateway，保留用户字段，可在 WSL 使用。
+        let res = ProviderService::switch(state, AppType::Agy, "official").unwrap();
+        assert_eq!(res.targets[0].record.status, TargetStatus::Ok, "{res:?}");
+        let follower = read_json(&wsl_dir.join("config.json"));
+        assert_eq!(follower["sidecars"]["keep"], true);
+        assert!(follower.get("gateway").is_none());
+
+        // 也可切回 B 后再测试导入无冲突和取消目标不删文件。
+        config.wsl[0].enabled = false;
+        let off = service::save(state, "agy", config, BTreeMap::new()).unwrap();
+        assert!(off.saved);
+        assert!(wsl_dir.join("config.json").exists());
+    });
+}
+
+#[test]
+#[serial]
+fn agy_managed_login_skips_wsl_and_blocks_wsl_primary() {
+    with_home(|state, home| {
+        let third = agy("a", "https://a.example", "sk-a", None);
+        state.db.save_provider(&AppType::Agy, &third).unwrap();
+        let mut bound = Provider::with_id(
+            "bound".into(),
+            "Google Bound".into(),
+            json!({"env": {}}),
+            None,
+        );
+        bound.category = Some("official".into());
+        bound.meta = Some(crate::provider::ProviderMeta {
+            auth_binding: Some(crate::provider::AuthBinding {
+                source: crate::provider::AuthBindingSource::ManagedAccount,
+                auth_provider: Some("agy_oauth".into()),
+                account_id: Some("acct-agy-1".into()),
+            }),
+            ..Default::default()
+        });
+        state.db.save_provider(&AppType::Agy, &bound).unwrap();
+
+        ProviderService::switch(state, AppType::Agy, "a").unwrap();
+        let wsl_dir = home.join("wsl").join(".gemini").join("config");
+        set_targets(&AppType::Agy, windows_plus_wsl("Ubuntu", &wsl_dir));
+        activate(state, "agy", "wsl:Ubuntu", "a");
+        assert_eq!(
+            read_json(&wsl_dir.join("config.json"))["gateway"]["apiKey"],
+            "sk-a"
+        );
+
+        // 切到绑定了 agy_oauth 托管账号的官方卡：WSL 跳过（保持原配置），Windows 正常。
+        let res = ProviderService::switch(state, AppType::Agy, "bound").unwrap();
+        assert_eq!(
+            res.targets[0].record.status,
+            TargetStatus::Skipped,
+            "{res:?}"
+        );
+        assert_eq!(
+            res.targets[0].record.reason.as_deref(),
+            Some("managed_login")
+        );
+        assert_eq!(
+            read_json(&wsl_dir.join("config.json"))["gateway"]["apiKey"],
+            "sk-a"
+        );
+
+        // WSL 为主环境时拒绝切换到绑定托管账号的官方卡。
+        let mut wsl_primary = windows_plus_wsl("Ubuntu", &wsl_dir);
+        wsl_primary.windows.enabled = false;
+        wsl_primary.primary = "wsl:Ubuntu".into();
+        set_targets(&AppType::Agy, wsl_primary);
+        assert!(ProviderService::switch(state, AppType::Agy, "bound").is_err());
+    });
+}
+
+#[test]
+#[serial]
+fn agy_wsl_shares_route_mcp_prompt_and_skills_copy() {
+    with_home(|state, home| {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(
+            state
+                .db
+                .update_global_proxy_config(crate::proxy::types::GlobalProxyConfig {
+                    proxy_enabled: false,
+                    listen_address: "127.0.0.1".to_string(),
+                    listen_port: 0,
+                    enable_logging: true,
+                }),
+        )
+        .unwrap();
+
+        let p = agy("a", "https://a.example", "sk-a", None);
+        state.db.save_provider(&AppType::Agy, &p).unwrap();
+        ProviderService::switch(state, AppType::Agy, "a").unwrap();
+
+        let wsl_dir = home.join("wsl").join(".gemini").join("config");
+        // 预置一个原生未托管 MCP 和一个不同的网关供 import 测试去重。
+        write(
+            &wsl_dir.join("mcp_config.json"),
+            r#"{"mcpServers":{"wsl-native":{"command":"echo","args":["ok"]}}}"#,
+        );
+        write(
+            &wsl_dir.join("config.json"),
+            r#"{"gateway":{"enabled":true,"url":"https://native.example","apiKey":"sk-native","wireProtocol":"genai"}}"#,
+        );
+        let spec = super::model::TargetSpec {
+            id: TargetId::Wsl("Ubuntu".into()),
+            enabled: true,
+            dir: Some(path_of(&wsl_dir)),
+            route: false,
+        };
+        let imported_id = sync::import_target(state, &AppType::Agy, &spec, Some(wsl_dir.clone()))
+            .unwrap()
+            .expect("import agy card");
+        assert_eq!(
+            sync::import_target(state, &AppType::Agy, &spec, Some(wsl_dir.clone())).unwrap(),
+            Some(imported_id.clone()),
+            "import should deduplicate"
+        );
+
+        set_targets(&AppType::Agy, windows_plus_wsl("Ubuntu", &wsl_dir));
+        crate::settings::set_proxy_wsl_client_host("Ubuntu", "172.24.0.1").unwrap();
+        activate(state, "agy", "wsl:Ubuntu", "a");
+
+        // 1. 共享路由接入与退出
+        rt.block_on(crate::mode::controller::enter(state, &AppType::Agy, false))
+            .expect("enter agy proxy");
+        let routed = sync::sync_follower_routes(state, &AppType::Agy, false);
+        assert_eq!(routed[0].record.status, TargetStatus::Ok, "{routed:?}");
+        assert!(routed[0].record.routed);
+        let follower = read_json(&wsl_dir.join("config.json"));
+        let gateway_url = follower["gateway"]["url"].as_str().unwrap();
+        assert!(
+            gateway_url.starts_with("http://172.24.0.1:"),
+            "{gateway_url}"
+        );
+        assert!(gateway_url.ends_with("/agy"), "{gateway_url}");
+        assert_eq!(
+            follower["gateway"]["apiKey"],
+            crate::live::project::claude::PROXY_TOKEN_PLACEHOLDER
+        );
+
+        rt.block_on(crate::mode::controller::exit(state, &AppType::Agy))
+            .expect("exit agy proxy");
+        sync::sync_follower_routes(state, &AppType::Agy, false);
+        assert!(!sync::follower_routed(
+            &AppType::Agy,
+            &TargetId::Wsl("Ubuntu".into())
+        ));
+        assert_eq!(
+            read_json(&wsl_dir.join("config.json"))["gateway"]["apiKey"],
+            "sk-a"
+        );
+
+        // 2. MCP 同步：跨平台命令写入、Windows 专用命令跳过、原生条目保留
+        let linux_ok: McpServer = serde_json::from_value(json!({
+            "id": "fetch", "name": "Fetch",
+            "server": {"command": "npx", "args": ["-y", "mcp-fetch"]},
+            "apps": {"agy": true}
+        }))
+        .unwrap();
+        let win_only: McpServer = serde_json::from_value(json!({
+            "id": "win-tool", "name": "WinTool",
+            "server": {"command": "powershell.exe", "args": ["-NoProfile"]},
+            "apps": {"agy": true}
+        }))
+        .unwrap();
+        state.db.save_mcp_server(&linux_ok).unwrap();
+        state.db.save_mcp_server(&win_only).unwrap();
+        let mcp_reports = sync::after_change(state, &AppType::Agy, SyncKind::Mcp);
+        assert!(mcp_reports[0]
+            .record
+            .warnings
+            .iter()
+            .any(|w| w == "mcp_skipped_windows_only:win-tool"));
+        let wsl_mcp = read_json(&wsl_dir.join("mcp_config.json"));
+        assert_eq!(wsl_mcp["mcpServers"]["fetch"]["command"], "npx");
+        assert_eq!(wsl_mcp["mcpServers"]["wsl-native"]["command"], "echo");
+        assert!(wsl_mcp["mcpServers"].get("win-tool").is_none());
+
+        // 3. Prompt (AGENTS.md) 同步与清空
+        let prompt: crate::prompt::Prompt = serde_json::from_value(json!({
+            "id": "p1", "name": "P1", "content": "# Agy WSL Prompt", "enabled": true
+        }))
+        .unwrap();
+        state.db.save_prompt(&AppType::Agy, &prompt).unwrap();
+        sync::after_change(state, &AppType::Agy, SyncKind::Prompt);
+        assert_eq!(
+            fs::read_to_string(wsl_dir.join("AGENTS.md")).unwrap(),
+            "# Agy WSL Prompt"
+        );
+        let mut disabled_prompt = prompt;
+        disabled_prompt.enabled = false;
+        state
+            .db
+            .save_prompt(&AppType::Agy, &disabled_prompt)
+            .unwrap();
+        sync::after_change(state, &AppType::Agy, SyncKind::PromptClear);
+        assert_eq!(fs::read_to_string(wsl_dir.join("AGENTS.md")).unwrap(), "");
+
+        // 4. Skills (Symlink 设置下也强制 Copy 到 WSL skills/)
+        let mut settings = crate::settings::get_settings();
+        settings.skill_sync_method = crate::services::skill::SyncMethod::Symlink;
+        crate::settings::update_settings(settings).unwrap();
+        let skill: crate::app_config::InstalledSkill = serde_json::from_value(json!({
+            "id": "local:agy-skill", "name": "Agy Skill", "directory": "agy-skill",
+            "apps": {"agy": true}, "installedAt": 0
+        }))
+        .unwrap();
+        state.db.save_skill(&skill).unwrap();
+        let source = crate::services::SkillService::get_ssot_dir()
+            .unwrap()
+            .join("agy-skill");
+        write(&source.join("SKILL.md"), "# Agy Skill");
+        let skill_reports = sync::after_change(state, &AppType::Agy, SyncKind::Skills);
+        assert_eq!(
+            skill_reports[0].record.status,
+            TargetStatus::Ok,
+            "{skill_reports:?}"
+        );
+        assert!(wsl_dir.join("skills/agy-skill/SKILL.md").exists());
+        assert!(!fs::symlink_metadata(wsl_dir.join("skills/agy-skill"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    });
+}
