@@ -927,6 +927,60 @@ describe("UsageDashboard", () => {
     ).toHaveTextContent("usage.refreshMenu.label:10");
   });
 
+  it("returns to the last persisted interval when consecutive saves both fail", async () => {
+    const user = userEvent.setup();
+    let finishFirst!: (saved: boolean) => void;
+    let finishSecond!: (saved: boolean) => void;
+    const firstSave = new Promise<boolean>((resolve) => {
+      finishFirst = resolve;
+    });
+    const secondSave = new Promise<boolean>((resolve) => {
+      finishSecond = resolve;
+    });
+    const onRefreshIntervalChange = vi
+      .fn()
+      .mockReturnValueOnce(firstSave)
+      .mockReturnValueOnce(secondSave);
+    renderDashboard({ onRefreshIntervalChange });
+
+    await openSettings(user);
+    await pickInterval(user, "usage.refreshMenu.label:5");
+    await pickInterval(user, "usage.refreshMenu.label:10");
+    expect(onRefreshIntervalChange.mock.calls).toEqual([[5000], [10000]]);
+
+    // The latest request fails first, then the earlier request fails too.
+    await act(async () => finishSecond(false));
+    await act(async () => finishFirst(false));
+
+    expect(
+      screen.getByRole("combobox", { name: "usage.refreshInterval" }),
+    ).toHaveTextContent("usage.refreshMenu.label:60");
+  });
+
+  it("rolls back to an earlier interval that was successfully persisted", async () => {
+    const user = userEvent.setup();
+    let finishSecond!: (saved: boolean) => void;
+    const secondSave = new Promise<boolean>((resolve) => {
+      finishSecond = resolve;
+    });
+    const onRefreshIntervalChange = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(secondSave);
+    renderDashboard({ onRefreshIntervalChange });
+
+    await openSettings(user);
+    await pickInterval(user, "usage.refreshMenu.label:5");
+    await pickInterval(user, "usage.refreshMenu.label:10");
+    expect(onRefreshIntervalChange.mock.calls).toEqual([[5000], [10000]]);
+
+    await act(async () => finishSecond(false));
+
+    expect(
+      screen.getByRole("combobox", { name: "usage.refreshInterval" }),
+    ).toHaveTextContent("usage.refreshMenu.label:5");
+  });
+
   it("syncs session logs from the header and shows when it last synced", async () => {
     const user = userEvent.setup();
     renderDashboard();
