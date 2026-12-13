@@ -974,23 +974,21 @@ fn parse_usage_record(
 
     let identity = pi_request_identity(flavor, entry, kind, usage_value, carrier);
 
-    // Oh My Pi writes the measured request duration (`duration`, milliseconds,
-    // first-token wait included) on the call itself. Pi initializes an assistant message's timestamp
-    // before the request and appends the entry on message_end, so there the
-    // difference between the two is an estimate that includes first-token
-    // waiting; other usage carriers have no equivalent request-start timestamp.
+    // Oh My Pi writes `duration` (milliseconds) and Pi (v1.10.0+) writes `durationMs`
+    // (monotonic clock from stream creation to finalization) on the message itself;
+    // both include first-token waiting, so they remain estimated latencies. Older Pi
+    // sessions omit both, in which case we fall back to `entry.timestamp - message.timestamp`.
+    // Other usage carriers have no equivalent request-start timestamp.
     let latency_ms = if attributed {
-        carrier
-            .and_then(|value| value.get("duration"))
-            .and_then(Value::as_f64)
-            .filter(|duration| *duration > 0.0)
-            .and_then(|duration| estimated_latency_ms(0, duration.round() as i64))
-            .or_else(|| {
+        match carrier.and_then(measured_duration_ms) {
+            Some(measured) => measured.unwrap_or(0),
+            None => (|| {
                 let start = carrier?.get("timestamp").and_then(parse_timestamp_millis)?;
                 let end = entry.get("timestamp").and_then(parse_timestamp_millis)?;
                 estimated_latency_ms(start, end)
-            })
-            .unwrap_or(0)
+            })()
+            .unwrap_or(0),
+        }
     } else {
         0
     };
@@ -1012,6 +1010,20 @@ fn parse_usage_record(
         error_message,
         created_at,
         session_id: session_id.to_string(),
+    })
+}
+
+fn measured_duration_ms(carrier: &Value) -> Option<Option<i64>> {
+    ["duration", "durationMs"].into_iter().find_map(|key| {
+        let duration = carrier.get(key)?.as_f64()?;
+        if !duration.is_finite() || duration <= 0.0 {
+            return None;
+        }
+        let rounded = duration.round();
+        let bounded = (rounded <= i64::MAX as f64)
+            .then(|| estimated_latency_ms(0, rounded as i64))
+            .flatten();
+        Some(bounded)
     })
 }
 
@@ -2994,5 +3006,79 @@ mod tests {
         assert!(second.errors.is_empty(), "{:?}", second.errors);
         assert_eq!(recorded(&db)?, 42);
         Ok(())
+    }
+
+    #[test]
+    fn prefers_pi_duration_ms_over_timestamp_delta_and_validates_bounds() {
+        let mut entry: Value =
+            serde_json::from_str(&assistant_line("dur-ms", "2023-11-14T22:13:24Z", 10))
+                .expect("assistant entry");
+        // entry.timestamp - message.timestamp is 4_000 ms, while monotonic durationMs is 5_660 ms.
+        entry["message"]["durationMs"] = Value::from(5_660);
+        let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+        assert_eq!(record.latency_ms, 5_660);
+
+        // Fractional durationMs rounds cleanly.
+        entry["message"]["durationMs"] = Value::from(7_501.6);
+        let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+        assert_eq!(record.latency_ms, 7_502);
+
+        // Out-of-bounds positive measured duration rejects timing instead of falling back to wall clock.
+        for out_of_bounds in [Value::from(50), Value::from(3_600_001), Value::from(1e30)] {
+            entry["message"]["durationMs"] = out_of_bounds;
+            let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+            assert_eq!(record.latency_ms, 0, "{entry}");
+        }
+
+        // Missing / null / zero durationMs falls back to entry.timestamp - message.timestamp.
+        for absent in [Value::Null, Value::from(0)] {
+            entry["message"]["durationMs"] = absent;
+            let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+            assert_eq!(record.latency_ms, 4_000, "{entry}");
+        }
+    }
+
+    #[test]
+    fn subagent_child_messages_use_pi_duration_ms_when_present() {
+        let entry = json!({
+            "type": "message",
+            "id": "subagent-call",
+            "timestamp": "2023-11-14T22:14:00Z",
+            "message": {
+                "role": "toolResult",
+                "toolName": "subagent",
+                "details": {
+                    "mode": "single",
+                    "results": [
+                        {
+                            "messages": [
+                                {
+                                    "role": "assistant",
+                                    "provider": "google-ai-ultra",
+                                    "model": "gemini-4-neon",
+                                    "timestamp": 1_700_000_000_000i64,
+                                    "durationMs": 7_501,
+                                    "stopReason": "stop",
+                                    "usage": {"input": 100, "output": 250}
+                                },
+                                {
+                                    "role": "assistant",
+                                    "provider": "google-ai-ultra",
+                                    "model": "gemini-4-neon",
+                                    "timestamp": 1_700_000_010_000i64,
+                                    "stopReason": "stop",
+                                    "usage": {"input": 100, "output": 250}
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let records =
+            parse_subagent_records(&PI, &entry, "session", None, 0).expect("subagent records");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].latency_ms, 7_501);
+        assert_eq!(records[1].latency_ms, 0);
     }
 }
