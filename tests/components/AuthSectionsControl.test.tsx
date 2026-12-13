@@ -1,0 +1,271 @@
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DragEndEvent } from "@dnd-kit/core";
+import { AuthSectionsControl } from "@/components/settings/auth/AuthSectionsControl";
+import {
+  reorderAuthSections,
+  resolveAuthSections,
+  toggleAuthSectionHidden,
+} from "@/components/settings/auth/authSectionOrder";
+import { APP_IDS } from "@/config/appSpecs";
+import type { Settings } from "@/types";
+
+const mocks = vi.hoisted(() => ({
+  getSettings: vi.fn(),
+  saveSettings: vi.fn(),
+  toastError: vi.fn(),
+  lastOnDragEnd: null as ((event: DragEndEvent) => void) | null,
+}));
+
+vi.mock("@dnd-kit/core", async () => {
+  const actual =
+    await vi.importActual<typeof import("@dnd-kit/core")>("@dnd-kit/core");
+  return {
+    ...actual,
+    DndContext: ({
+      children,
+      onDragEnd,
+    }: {
+      children: ReactNode;
+      onDragEnd?: (event: DragEndEvent) => void;
+    }) => {
+      mocks.lastOnDragEnd = onDragEnd ?? null;
+      return <>{children}</>;
+    },
+  };
+});
+
+vi.mock("@/lib/api", () => ({
+  settingsApi: {
+    get: (...args: unknown[]) => mocks.getSettings(...args),
+    save: (...args: unknown[]) => mocks.saveSettings(...args),
+  },
+}));
+
+vi.mock("@/lib/api/settings", () => ({
+  settingsApi: {
+    get: (...args: unknown[]) => mocks.getSettings(...args),
+    save: (...args: unknown[]) => mocks.saveSettings(...args),
+  },
+}));
+
+vi.mock("@/lib/toast", () => ({
+  toast: {
+    error: (...args: unknown[]) => mocks.toastError(...args),
+  },
+}));
+
+vi.mock("@/lib/authBinding", () => ({
+  canSwitchAgyAccount: () => true,
+}));
+
+function onlyVisibleApps(
+  ...shown: (typeof APP_IDS)[number][]
+): Settings["visibleApps"] {
+  const shownSet = new Set(shown);
+  return Object.fromEntries(
+    APP_IDS.map((app) => [app, shownSet.has(app)]),
+  ) as Settings["visibleApps"];
+}
+
+function renderControl(initialSettings: Settings) {
+  let persistedSettings: Settings = { ...initialSettings };
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+    },
+  });
+  queryClient.setQueryData(["settings"], persistedSettings);
+  mocks.getSettings.mockImplementation(async () => persistedSettings);
+  mocks.saveSettings.mockImplementation(async (next: Settings) => {
+    persistedSettings = { ...next };
+  });
+
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthSectionsControl />
+    </QueryClientProvider>,
+  );
+
+  return { ...utils, queryClient };
+}
+
+describe("authSectionOrder helpers", () => {
+  it("toggles section visibility and omits empty hidden list", () => {
+    expect(toggleAuthSectionHidden(undefined, "github_copilot", false)).toEqual(
+      ["github_copilot"],
+    );
+    expect(
+      toggleAuthSectionHidden(
+        ["github_copilot", "unknown"],
+        "xai_oauth",
+        false,
+      ),
+    ).toEqual(["github_copilot", "xai_oauth"]);
+    expect(
+      toggleAuthSectionHidden(["github_copilot"], "github_copilot", true),
+    ).toBeUndefined();
+  });
+
+  it("reorders sections while preserving previously saved hidden-app tail", () => {
+    expect(
+      reorderAuthSections(
+        ["claude_official", "github_copilot", "codex_oauth"],
+        "codex_oauth",
+        "claude_official",
+        ["kimi_oauth", "unknown_id"],
+      ),
+    ).toEqual([
+      "codex_oauth",
+      "claude_official",
+      "github_copilot",
+      "kimi_oauth",
+    ]);
+
+    expect(
+      reorderAuthSections(
+        ["claude_official", "codex_oauth"],
+        "claude_official",
+        "claude_official",
+      ),
+    ).toBeNull();
+
+    expect(
+      reorderAuthSections(
+        ["claude_official", "codex_oauth"],
+        "kimi_oauth",
+        "claude_official",
+      ),
+    ).toBeNull();
+  });
+
+  it("resolves orderedEligible and visibleSections consistently", () => {
+    const { orderedEligible, visibleSections } = resolveAuthSections({
+      visibleApps: onlyVisibleApps("claude", "codex"),
+      authSectionOrder: ["codex_oauth", "claude_official"],
+      hiddenAuthSections: ["github_copilot"],
+    });
+    expect(orderedEligible.map((s) => s.target)).toEqual([
+      "codex_oauth",
+      "claude_official",
+      "github_copilot",
+      "xai_oauth",
+    ]);
+    expect(visibleSections.map((s) => s.target)).toEqual([
+      "codex_oauth",
+      "claude_official",
+      "xai_oauth",
+    ]);
+  });
+});
+
+describe("AuthSectionsControl", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.lastOnDragEnd = null;
+  });
+
+  it("renders nothing when no auth sections are eligible", () => {
+    const { container } = renderControl({
+      visibleApps: onlyVisibleApps(),
+    } as Settings);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("toggles a section off and saves hiddenAuthSections", async () => {
+    const { queryClient } = renderControl({
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+    } as Settings);
+
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+    const copilotSwitch = screen.getByRole("switch", {
+      name: "Show GitHub Copilot",
+    });
+    expect(copilotSwitch).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(copilotSwitch);
+
+    await waitFor(() => {
+      expect(mocks.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hiddenAuthSections: ["github_copilot"],
+        }),
+      );
+    });
+    expect(
+      queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
+    ).toEqual(["github_copilot"]);
+    expect(screen.getByText("4/5")).toBeInTheDocument();
+  });
+
+  it("reorders sections via drag-and-drop and supports Reset", async () => {
+    const settings = {
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+    } as Settings;
+    renderControl(settings);
+
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+    expect(mocks.lastOnDragEnd).toBeTypeOf("function");
+
+    act(() => {
+      mocks.lastOnDragEnd?.({
+        active: { id: "agy_oauth" },
+        over: { id: "claude_official" },
+      } as DragEndEvent);
+    });
+
+    await waitFor(() => {
+      expect(mocks.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          authSectionOrder: [
+            "agy_oauth",
+            "claude_official",
+            "github_copilot",
+            "codex_oauth",
+            "xai_oauth",
+          ],
+        }),
+      );
+    });
+
+    const resetBtn = await screen.findByRole("button", { name: /Reset/i });
+    fireEvent.click(resetBtn);
+
+    await waitFor(() => {
+      expect(mocks.saveSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          hiddenAuthSections: undefined,
+          authSectionOrder: undefined,
+        }),
+      );
+    });
+  });
+
+  it("rolls back optimistic cache and toasts on save failure", async () => {
+    const initial = {
+      visibleApps: onlyVisibleApps("claude", "codex"),
+    } as Settings;
+    const { queryClient } = renderControl(initial);
+    mocks.saveSettings.mockRejectedValueOnce(new Error("disk full"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Show GitHub Copilot" }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalled();
+    });
+    expect(
+      queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
+    ).toBeUndefined();
+  });
+});

@@ -5621,6 +5621,15 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
+    },
+    "sections": {
+      "button": "Customize",
+      "title": "Displayed services",
+      "hint": "Drag to reorder, toggle to show or hide.",
+      "reset": "Reset",
+      "dragHandle": "Reorder {{service}}",
+      "toggleLabel": "Show {{service}}",
+      "allHidden": "All services are hidden. Use Customize to show them again."
     }
   },
   "kimi": {
