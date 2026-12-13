@@ -510,4 +510,103 @@ describe("AppTargetsEditor", () => {
     expect(screen.queryByText("appTargets.env.installedRunning")).toBeNull();
     expect(screen.queryByText("appTargets.env.running")).toBeNull();
   });
+
+  it("hides checkbox/badge/detect when all WSL distros are stopped, allows resetting Windows dir, and surfaces hidden target errors", async () => {
+    const stoppedInventory: WslInventory = {
+      hostWindows: true,
+      wslAvailable: true,
+      distros: [
+        {
+          distro: "Ubuntu",
+          available: true,
+          running: false,
+          home: "/home/me",
+          cached: true,
+        },
+      ],
+    };
+    const savedWithCustomWin: AppTargetsView = {
+      app: "agy",
+      source: "saved",
+      config: {
+        primary: "windows",
+        windows: { enabled: true, dir: "C:\\Users\\me\\.gemini\\antigravity-cli" },
+        wsl: [{ distro: "Ubuntu", enabled: true, dir: null }],
+      },
+      resolvedDirs: {
+        windows: "C:\\Users\\me\\.gemini\\config",
+      },
+      records: {},
+    };
+
+    inspectMock.mockResolvedValue({
+      errors: [],
+      resolvedDirs: { windows: "C:\\Users\\me\\.gemini\\config" },
+      conflicts: [],
+      primaryTarget: "windows",
+    });
+    saveMock.mockResolvedValue({
+      saved: true,
+      needsResolution: false,
+      errors: [],
+      resolvedDirs: {},
+      conflicts: [],
+      imported: [],
+      targets: [],
+    });
+
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AppTargetsEditor
+          app="agy"
+          appName="Antigravity"
+          view={savedWithCustomWin}
+          inventory={stoppedInventory}
+          detecting={false}
+          onDetect={vi.fn()}
+          renderBlock={(actions, body) => (
+            <div>
+              {actions}
+              {body}
+            </div>
+          )}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText("Windows")).toBeNull();
+    expect(screen.queryByText(/appTargets\.summary/)).toBeNull();
+    expect(screen.queryByText("appTargets.detect")).toBeNull();
+
+    // 恢复默认目录后保存，保留未运行的 WSL 目标配置
+    fireEvent.click(screen.getByRole("button", { name: "settings.resetDefault" }));
+    await act(async () => {
+      fireEvent.click(screen.getByText("common.save"));
+    });
+    await waitFor(() => expect(saveMock).toHaveBeenCalled());
+    expect(saveMock.mock.calls[0][1]).toMatchObject({
+      primary: "windows",
+      windows: { enabled: true, dir: null },
+      wsl: [{ distro: "Ubuntu", enabled: true, dir: null }],
+    });
+
+    // 若后端仍返回隐藏目标的校验错误，不应被吞掉，应可见展示
+    inspectMock.mockResolvedValueOnce({
+      errors: [{ target: "wsl:Ubuntu", code: "homeUnresolved" }],
+      resolvedDirs: {},
+      conflicts: [],
+      primaryTarget: "windows",
+    });
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "C:\\Users\\me\\.gemini\\other" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("common.save"));
+    });
+    expect(
+      await screen.findByText("WSL · Ubuntu: appTargets.errors.homeUnresolved"),
+    ).toBeInTheDocument();
+  });
 });

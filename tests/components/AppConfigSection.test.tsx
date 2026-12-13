@@ -87,6 +87,9 @@ it("saves the Windows directory through app targets while all WSL targets are st
     </QueryClientProvider>,
   );
   expect(screen.queryByText("WSL · Ubuntu")).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByText("Windows")).toBeNull();
+  expect(screen.queryByText("appTargets.detect")).toBeNull();
   fireEvent.change(screen.getByDisplayValue("C:/before"), {
     target: { value: "C:/after" },
   });

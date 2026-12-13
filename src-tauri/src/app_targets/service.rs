@@ -193,9 +193,28 @@ fn check(state: &AppState, app: &AppType, draft: AppTargetsConfig) -> Result<Che
             .find(|p| p.distro.eq_ignore_ascii_case(&target.distro))
             .is_some_and(|p| p.route);
     }
-    // 已启用的目标允许为解析 HOME 启动发行版（写入时本来就要启动）。
-    let resolved_dirs = sync::resolved_dirs(app, &config, &|spec| spec.enabled);
-    let errors = model::validate(&config, &resolved_dirs);
+    let changed = changed_targets(&previous, &config);
+    // 只有本次新启用或改了目录的目标才要求实时探测运行中的发行版；未改动且已停止的 WSL 目标读缓存即可。
+    let resolved_dirs = sync::resolved_dirs(app, &config, &|spec| {
+        changed.iter().any(|c| c.id.same(&spec.id))
+    });
+    let mut errors = model::validate(&config, &resolved_dirs);
+    errors.retain(|err| {
+        if err.code != "homeUnresolved" {
+            return true;
+        }
+        let Some(target_key) = err.target.as_deref() else {
+            return true;
+        };
+        let Some(id) = TargetId::parse(target_key) else {
+            return true;
+        };
+        let TargetId::Wsl(ref distro) = id else {
+            return true;
+        };
+        // 本次未改动且当前已停止的 WSL 目标不阻断 Windows 目录修改/恢复默认。
+        changed.iter().any(|c| c.id.same(&id)) || wsl::is_running(distro)
+    });
     let mut result = InspectResult {
         errors,
         resolved_dirs,
@@ -216,7 +235,6 @@ fn check(state: &AppState, app: &AppType, draft: AppTargetsConfig) -> Result<Che
     {
         result.blocked = Some("managed_login_requires_windows_primary".to_string());
     }
-    let changed = changed_targets(&previous, &config);
     let mut inspected: Vec<TargetSpec> = changed.clone();
     // 主环境换了（比如取消了 Windows）：新主环境里原有的配置也要先问，不能悄悄覆盖。
     if primary_changed(&previous, &config) {

@@ -410,9 +410,13 @@ export function AppTargetsEditor({
     setNotice(null);
   };
 
+  const hasWslRows = rows.length > 1;
+  const visibleKeys = new Set(rows.map((r) => r.key.toLowerCase()));
   const errorFor = (key: TargetKey) =>
     errors.find((e) => e.target && sameTarget(e.target, key));
-  const generalErrors = errors.filter((e) => !e.target);
+  const generalErrors = errors.filter(
+    (e) => !e.target || !visibleKeys.has(e.target.toLowerCase()),
+  );
 
   const envFor = (key: TargetKey) =>
     inventory.distros.find((d) => sameTarget(wslTargetKey(d.distro), key));
@@ -491,22 +495,28 @@ export function AppTargetsEditor({
               {t("settings.appConfig.configDir")}
             </span>
             <HelpTip title={t("settings.appConfig.configDir")}>
-              {t("appTargets.help")}
+              {hasWslRows
+                ? t("appTargets.help")
+                : t("settings.configDirectoryDescription")}
             </HelpTip>
           </div>
-          <div className="mt-0.5 text-caption text-fg-2">{summary}</div>
+          {hasWslRows && summary && (
+            <div className="mt-0.5 text-caption text-fg-2">{summary}</div>
+          )}
         </div>
-        <Button
-          variant="quiet"
-          size="compact"
-          disabled={detecting}
-          onClick={onDetect}
-        >
-          <RefreshCw
-            className={cn("h-3.5 w-3.5", detecting && "animate-spin")}
-          />
-          {detecting ? t("appTargets.detecting") : t("appTargets.detect")}
-        </Button>
+        {hasWslRows && (
+          <Button
+            variant="quiet"
+            size="compact"
+            disabled={detecting}
+            onClick={onDetect}
+          >
+            <RefreshCw
+              className={cn("h-3.5 w-3.5", detecting && "animate-spin")}
+            />
+            {detecting ? t("appTargets.detecting") : t("appTargets.detect")}
+          </Button>
+        )}
       </div>
 
       <div className="mt-2.5 space-y-2">
@@ -520,28 +530,32 @@ export function AppTargetsEditor({
             <div
               key={row.key}
               className={cn(
-                "rounded-control border border-border px-2.5 py-2",
-                !row.enabled && "bg-subtle/40",
-                error && "border-danger",
+                hasWslRows && "rounded-control border border-border px-2.5 py-2",
+                hasWslRows && !row.enabled && "bg-subtle/40",
+                hasWslRows && error && "border-danger",
               )}
             >
               <div className="flex items-center gap-2">
-                <Checkbox
-                  checked={row.enabled}
-                  disabled={busy || row.key === WINDOWS_TARGET}
-                  aria-label={t("appTargets.writeTo", {
-                    app: appName,
-                    target: targetLabel(row.key),
-                  })}
-                  onCheckedChange={(checked) => toggle(row.key, checked)}
-                />
-                <HoverTip content={targetLabel(row.key)}>
-                  <span className="inline-flex h-[18px] w-[124px] shrink-0 items-center rounded-full border border-border-strong px-1.5 text-badge text-fg-2">
-                    <span className="min-w-0 truncate">
-                      {targetLabel(row.key)}
-                    </span>
-                  </span>
-                </HoverTip>
+                {hasWslRows && (
+                  <>
+                    <Checkbox
+                      checked={row.enabled}
+                      disabled={busy || row.key === WINDOWS_TARGET}
+                      aria-label={t("appTargets.writeTo", {
+                        app: appName,
+                        target: targetLabel(row.key),
+                      })}
+                      onCheckedChange={(checked) => toggle(row.key, checked)}
+                    />
+                    <HoverTip content={targetLabel(row.key)}>
+                      <span className="inline-flex h-[18px] w-[124px] shrink-0 items-center rounded-full border border-border-strong px-1.5 text-badge text-fg-2">
+                        <span className="min-w-0 truncate">
+                          {targetLabel(row.key)}
+                        </span>
+                      </span>
+                    </HoverTip>
+                  </>
+                )}
                 <HoverTip content={row.dir ?? auto} disableHoverableContent>
                   <div className="relative min-w-0 flex-1">
                     <Input
@@ -593,7 +607,7 @@ export function AppTargetsEditor({
                   </Button>
                 </HoverTip>
               </div>
-              {(info || record) && (
+              {hasWslRows && (info || record) && (
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 ps-7 text-caption text-fg-2">
                   {info && (
                     <span className="inline-flex items-center gap-1.5">
@@ -613,7 +627,12 @@ export function AppTargetsEditor({
                 </div>
               )}
               {error && (
-                <div className="mt-1 ps-7 text-caption text-danger-text">
+                <div
+                  className={cn(
+                    "mt-1 text-caption text-danger-text",
+                    hasWslRows && "ps-7",
+                  )}
+                >
                   {t(`appTargets.errors.${error.code}`, {
                     distro: targetLabel(row.key),
                   })}
@@ -648,8 +667,13 @@ export function AppTargetsEditor({
         <p className="mt-2 text-caption text-warning-text">{notice}</p>
       )}
       {generalErrors.map((error) => (
-        <p key={error.code} className="mt-2 text-caption text-danger-text">
-          {t(`appTargets.errors.${error.code}`)}
+        <p
+          key={`${error.target ?? "general"}:${error.code}`}
+          className="mt-2 text-caption text-danger-text"
+        >
+          {error.target
+            ? `${targetLabel(error.target)}: ${t(`appTargets.errors.${error.code}`, { distro: targetLabel(error.target) })}`
+            : t(`appTargets.errors.${error.code}`)}
         </p>
       ))}
 

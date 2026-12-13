@@ -2078,3 +2078,72 @@ fn claude_wsl_primary_reports_wsl_blocked_reason() {
         );
     });
 }
+
+#[test]
+#[serial]
+fn resetting_windows_dir_succeeds_when_saved_wsl_auto_target_is_stopped() {
+    with_home(|state, home| {
+        let custom_agy = home.join("custom-agy");
+        let stopped_wsl = WslTarget {
+            distro: "StoppedTestDistro".into(),
+            enabled: true,
+            route: false,
+            dir: None,
+        };
+        // 1. 新启用未运行且无缓存 HOME 的 WSL 自动目录目标时，仍应报 homeUnresolved。
+        let fresh_draft = AppTargetsConfig {
+            primary: "windows".into(),
+            windows: WindowsTarget {
+                enabled: true,
+                route: false,
+                dir: Some(path_of(&custom_agy)),
+            },
+            wsl: vec![stopped_wsl.clone()],
+            ..Default::default()
+        };
+        let fresh_inspect = service::inspect(state, "agy", fresh_draft).unwrap();
+        assert_eq!(
+            fresh_inspect.errors,
+            vec![super::model::FieldError {
+                target: Some("wsl:StoppedTestDistro".into()),
+                code: "homeUnresolved",
+            }]
+        );
+
+        // 2. 已保存过的未运行 WSL 自动目录目标保持不变时，恢复 Windows 默认目录不应被阻断。
+        let saved_config = AppTargetsConfig {
+            primary: "windows".into(),
+            windows: WindowsTarget {
+                enabled: true,
+                route: false,
+                dir: Some(path_of(&custom_agy)),
+            },
+            wsl: vec![stopped_wsl],
+            ..Default::default()
+        };
+        crate::settings::set_app_targets(
+            &AppType::Agy,
+            saved_config.clone(),
+            Some(path_of(&custom_agy)),
+        )
+        .unwrap();
+
+        let reset_draft = AppTargetsConfig {
+            windows: WindowsTarget {
+                enabled: true,
+                route: false,
+                dir: None,
+            },
+            ..saved_config
+        };
+        let inspect = service::inspect(state, "agy", reset_draft.clone()).unwrap();
+        assert!(inspect.errors.is_empty(), "{:?}", inspect.errors);
+
+        let saved = service::save(state, "agy", reset_draft, BTreeMap::new()).unwrap();
+        assert!(saved.saved, "{saved:?}");
+        let (effective_cfg, _) = sync::app_config(&AppType::Agy);
+        assert_eq!(effective_cfg.windows.dir, None);
+        assert_eq!(effective_cfg.wsl.len(), 1);
+        assert!(effective_cfg.wsl[0].enabled);
+    });
+}
