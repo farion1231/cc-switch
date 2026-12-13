@@ -83,4 +83,15 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 );
 Button.displayName = "Button";
 
-export { Button, buttonVariants };
+type IconButtonProps = Omit<ButtonProps, "aria-label" | "asChild"> & {
+  label: string;
+};
+
+const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
+  ({ label, size = "icon", type = "button", ...props }, ref) => (
+    <Button {...props} ref={ref} size={size} type={type} aria-label={label} />
+  ),
+);
+IconButton.displayName = "IconButton";
+
+export { Button, IconButton, buttonVariants };

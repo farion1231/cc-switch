@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { FormProvider, useForm } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
@@ -68,6 +69,193 @@ const DRAG_HANDLE = /^(provider\.dragHandle|拖拽排序)$/;
 
 const rows = (...models: string[]) =>
   models.map((model, i) => ({ rowId: `r${i}`, model }));
+
+describe("per-model capabilities", () => {
+  // jsdom 没有 scrollIntoView，Radix 下拉打开时会调。
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it.each(["auto", "openai_chat", "openai_responses"] as const)(
+    "hides unsupported Fast and Lite for Copilot %s",
+    (copilotApiFormat) => {
+      render(
+        <Harness
+          {...makeProps({
+            isCopilotPreset: true,
+            copilotApiFormat,
+            apiFormat: "openai_responses",
+            catalogModels: [{ model: "model-1", fast: true, lite: true }],
+          })}
+        />,
+      );
+      expect(screen.queryByRole("combobox", { name: "Fast" })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Lite" })).toBeNull();
+    },
+  );
+  it("shows stored Fast and Lite and updates the selected row", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1", fast: true, lite: true }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "Fast" })).toHaveTextContent(
+      "开启",
+    );
+    await user.click(screen.getByRole("combobox", { name: "Lite" }));
+    await user.click(await screen.findByRole("option", { name: "关闭" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ model: "model-1", fast: true, lite: false }),
+      ]),
+    );
+  });
+
+  it("sets and resets the tool mode of a row", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1" }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    const box = screen.getByRole("combobox", { name: "工具模式" });
+    expect(box).toHaveTextContent("默认");
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: "Code Mode" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ model: "model-1", toolMode: "code_mode_only" }),
+    ]);
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: "默认" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ model: "model-1", toolMode: undefined }),
+    ]);
+  });
+
+  // 转换协议、Copilot 不认它；xAI 登录经路由会丢掉 Code Mode 用的自定义工具。
+  it.each([
+    { apiFormat: "openai_chat" },
+    { apiFormat: "anthropic" },
+    { isCopilotPreset: true },
+    { isXaiOauthPreset: true },
+  ] as Partial<Props>[])("hides the tool mode for %o", (overrides) => {
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1", toolMode: "code_mode_only" }],
+          ...overrides,
+        })}
+      />,
+    );
+    expect(screen.queryByRole("combobox", { name: "工具模式" })).toBeNull();
+  });
+
+  it("says the default is off and resets overrides", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1" }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    const fast = screen.getByRole("combobox", { name: "Fast" });
+    const lite = screen.getByRole("combobox", { name: "Lite" });
+    expect(fast).toHaveTextContent("默认（关）");
+    expect(lite).toHaveTextContent("默认（关）");
+    expect(
+      screen.queryByRole("switch", { name: /保留官方 Fast 档/ }),
+    ).toBeNull();
+
+    const choose = async (box: HTMLElement, option: string) => {
+      await user.click(box);
+      await user.click(await screen.findByRole("option", { name: option }));
+    };
+    await choose(fast, "开启");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ fast: true })]),
+    );
+    await choose(fast, "默认（关）");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ fast: undefined })]),
+    );
+    await choose(lite, "开启");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ lite: true })]),
+    );
+  });
+});
+
+// #7688：glm-5.3 行改名成 glm-5.3-flash 后沿用了它隐藏的 ["text"]，Codex 拦下图片；
+// 界面上又没有改回来的地方。
+describe("hidden image-input declaration", () => {
+  const textOnlyRow = {
+    model: "glm-5.3",
+    displayName: "GLM-5.3",
+    contextWindow: "1048576",
+    inputModalities: ["text"],
+  };
+
+  it("drops it when the row's model changes", async () => {
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          codexModel: "glm-5.3",
+          catalogModels: [textOnlyRow],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "实际请求模型" }), {
+      target: { value: "glm-5.3-flash" },
+    });
+    await waitFor(() =>
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ model: "glm-5.3-flash" }),
+      ]),
+    );
+    expect(onCatalogModelsChange.mock.calls.at(-1)?.[0][0]).not.toHaveProperty(
+      "inputModalities",
+    );
+  });
+
+  it("keeps it when only other fields change", async () => {
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          codexModel: "glm-5.3",
+          catalogModels: [textOnlyRow],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "菜单显示名" }), {
+      target: { value: "GLM 5.3" },
+    });
+    await waitFor(() =>
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          model: "glm-5.3",
+          displayName: "GLM 5.3",
+          inputModalities: ["text"],
+        }),
+      ]),
+    );
+  });
+});
 
 describe("reorderCatalogRows", () => {
   it("makes the row moved to the top the new default model", () => {

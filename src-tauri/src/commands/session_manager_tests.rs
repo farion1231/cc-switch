@@ -85,3 +85,31 @@ fn failed_session_stream_still_sends_an_error_packet() {
         [json!({"type":"error", "message":error})]
     );
 }
+
+#[test]
+fn resume_command_carries_the_global_proxy() {
+    let http = "http://127.0.0.1:7890";
+    assert_eq!(
+        with_resume_proxy("claude --resume abc", Some(http)),
+        "HTTPS_PROXY='http://127.0.0.1:7890' https_proxy='http://127.0.0.1:7890' \
+         HTTP_PROXY='http://127.0.0.1:7890' http_proxy='http://127.0.0.1:7890' \
+         NO_PROXY='localhost,127.0.0.1,::1' no_proxy='localhost,127.0.0.1,::1' claude --resume abc"
+    );
+    // agy (Go) takes SOCKS5 too and needs no NO_PROXY; Node clients skip a SOCKS-only proxy
+    assert_eq!(
+        with_resume_proxy("agy --conversation=x", Some("socks5h://127.0.0.1:1080")),
+        "HTTPS_PROXY='socks5://127.0.0.1:1080' https_proxy='socks5://127.0.0.1:1080' \
+         HTTP_PROXY='socks5://127.0.0.1:1080' http_proxy='socks5://127.0.0.1:1080' \
+         agy --conversation=x"
+    );
+    assert_eq!(
+        with_resume_proxy("codex resume x", Some("socks5://127.0.0.1:1080")),
+        "codex resume x"
+    );
+    // No proxy, or one carrying credentials that would show in the terminal: unchanged
+    assert_eq!(with_resume_proxy("codex resume x", None), "codex resume x");
+    assert_eq!(
+        with_resume_proxy("codex resume x", Some("http://user:secret@127.0.0.1:7890")),
+        "codex resume x"
+    );
+}

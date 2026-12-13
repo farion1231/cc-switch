@@ -34,6 +34,7 @@ export function useSidebarStatus() {
     queries: ROUTE_MODE_APP_IDS.map((app) => ({
       queryKey: ["providers", app, "mode"],
       queryFn: () => proxyApi.getAppMode(app),
+      staleTime: 30_000,
     })),
   });
   const { data: todaySummary } = useUsageSummary(TODAY, undefined, {

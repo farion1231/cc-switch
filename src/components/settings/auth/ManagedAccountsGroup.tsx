@@ -23,7 +23,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ManagedAccountUsage } from "@/components/providers/forms/ManagedAccountRemoveDialog";
 import type { ManagedAccountUser } from "@/lib/managedAccountUsage";
-import type { ManagedAuthDeviceCodeResponse } from "@/lib/api";
+import type {
+  ManagedAuthAccount,
+  ManagedAuthDeviceCodeResponse,
+} from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { settingsApi } from "@/lib/api";
 import { readAuthOpenBrowser } from "@/lib/authLoginLink";
@@ -60,9 +63,21 @@ export interface GroupLoginFlow {
   > | null;
   error: string | null;
   onCancel: () => void;
+  /** 等待块里取消按钮的文案（CodeBuddy 退出过原登录时是「恢复原来的登录」） */
+  cancelLabel?: string;
   onRetry: () => void;
+  /** 没有验证码时等待块里的说明（默认是「已在浏览器打开登录页」；CodeBuddy 是在终端里登录） */
+  pendingNote?: string;
+  /** 等待块里「重新打开」按钮的文案和动作（默认重新打开登录页） */
+  reopenLabel?: string;
+  onReopen?: () => void;
   /** 等待块里浏览器说明下面的附加内容（Claude 官方账号：浏览器回不到本机时粘贴代码） */
   extra?: React.ReactNode;
+  /** 最近一次完成的登录（用于校验重登是否登回目标账号） */
+  completedLogin?: {
+    account: Pick<ManagedAuthAccount, "id" | "login">;
+    created: boolean;
+  } | null;
 }
 
 interface ManagedAccountsGroupProps {
@@ -74,6 +89,8 @@ interface ManagedAccountsGroupProps {
   /** 「?」里的说明：这个服务的账号用在哪些预设上、没指定账号时用哪个 */
   help: string;
   helpSide?: "top" | "bottom";
+  /** 标题行下方的说明（如版本提示） */
+  subtitle?: React.ReactNode;
   accounts: GroupAccountRow[];
   status: "loading" | "error" | "ready";
   statusErrorText: string;
@@ -97,7 +114,7 @@ interface ManagedAccountsGroupProps {
   /** 只给「需要重新登录」的账号显示（Claude 官方账号：重新登录会替换掉原来的登录，凭据好好的时候不该点到） */
   reauthOnlyWhenExpired?: boolean;
   onReauth: (accountId: string) => void;
-  /** 不传就没有「设为默认」（Claude 官方账号：用哪个号由卡片决定） */
+  /** 不传就没有「设为默认」（Claude 官方账号用哪个号由卡片决定；CodeBuddy 在供应商列表里切换） */
   onSetDefault?: (accountId: string) => void;
   settingDefault: boolean;
   onRemove: (accountId: string, login: string) => void;
@@ -121,6 +138,7 @@ export function ManagedAccountsGroup({
   iconName,
   help,
   helpSide,
+  subtitle,
   accounts,
   status,
   statusErrorText,
@@ -146,13 +164,16 @@ export function ManagedAccountsGroup({
   const { t } = useTranslation();
   const pendingId = `auth-pending-${slug}`;
   // 正在重新登录哪个账号（等待块的标题、成功后的 toast 用）
-  const [reauthTarget, setReauthTarget] = useState<string | null>(null);
+  const [reauthTarget, setReauthTarget] = useState<{
+    id: string;
+    login: string;
+  } | null>(null);
   const busy = login.starting || login.polling;
   const blockedId = `auth-blocked-${slug}`;
   const loginBlocked = Boolean(loginDisabledReason);
 
   const targetAccount = reauthTarget
-    ? accounts.find((account) => account.id === reauthTarget)
+    ? accounts.find((account) => account.id === reauthTarget.id)
     : undefined;
 
   // 登录成功的 toast：pollingState 走到 success 时报一次
@@ -161,19 +182,54 @@ export function ManagedAccountsGroup({
     const prev = prevPolling.current;
     prevPolling.current = login.pollingState;
     if (prev === "success" || login.pollingState !== "success") return;
-    toast.success(
-      targetAccount
-        ? t("authCenter.toast.reauthed", {
+    const completed = login.completedLogin;
+    if (reauthTarget) {
+      if (!completed || completed.account.id === reauthTarget.id) {
+        toast.success(
+          t("authCenter.toast.reauthed", {
             defaultValue: "{{login}} 已重新登录。",
-            login: targetAccount.login,
-          })
-        : t("authCenter.toast.added", {
-            defaultValue: "已添加 {{service}} 账号。",
-            service: name,
+            login:
+              completed?.account.login ??
+              targetAccount?.login ??
+              reauthTarget.login,
           }),
-    );
+        );
+      } else {
+        const values = {
+          target: targetAccount?.login ?? reauthTarget.login,
+          login: completed.account.login,
+        };
+        toast.warning(
+          completed.created
+            ? t("authCenter.toast.reauthOtherAdded", {
+                defaultValue:
+                  "登录的不是 {{target}}，已把 {{login}} 作为新账号收录。",
+                ...values,
+              })
+            : t("authCenter.toast.reauthOtherUpdated", {
+                defaultValue:
+                  "登录的不是 {{target}}，{{login}} 已在列表里，副本已更新。",
+                ...values,
+              }),
+        );
+      }
+    } else {
+      toast.success(
+        t("authCenter.toast.added", {
+          defaultValue: "已添加 {{service}} 账号。",
+          service: name,
+        }),
+      );
+    }
     setReauthTarget(null);
-  }, [login.pollingState, name, t, targetAccount]);
+  }, [
+    login.completedLogin,
+    login.pollingState,
+    name,
+    reauthTarget,
+    t,
+    targetAccount,
+  ]);
 
   const add = () => {
     if (busy || loginBlocked) return;
@@ -183,14 +239,20 @@ export function ManagedAccountsGroup({
 
   const reauth = (accountId: string) => {
     if (busy || loginBlocked) return;
-    setReauthTarget(accountId);
+    const account = accounts.find((item) => item.id === accountId);
+    setReauthTarget({ id: accountId, login: account?.login ?? accountId });
     onReauth(accountId);
   };
 
-  const pendingTitle = targetAccount
+  const cancel = () => {
+    setReauthTarget(null);
+    login.onCancel();
+  };
+
+  const pendingTitle = reauthTarget
     ? t("authCenter.pending.reauth", {
         defaultValue: "重新登录 {{login}} · 等待授权中…",
-        login: targetAccount.login,
+        login: targetAccount?.login ?? reauthTarget.login,
       })
     : t("authCenter.pending.add", {
         defaultValue: "添加 {{service}} 账号 · 等待授权中…",
@@ -286,6 +348,9 @@ export function ManagedAccountsGroup({
         )}
       </div>
 
+      {subtitle && (
+        <p className="m-0 px-4 pb-2.5 text-caption text-fg-2">{subtitle}</p>
+      )}
       {notice && <div className="px-3 pb-3">{notice}</div>}
       {loginDisabledReason && (
         <div id={blockedId} className="px-3 pb-3">
@@ -369,49 +434,54 @@ export function ManagedAccountsGroup({
                 type="button"
                 variant="neutral"
                 size="compact"
-                onClick={login.onCancel}
+                onClick={cancel}
               >
-                {t("common.cancel", { defaultValue: "取消" })}
+                {login.cancelLabel ??
+                  t("common.cancel", { defaultValue: "取消" })}
               </Button>
             </div>
             {login.deviceCode && !login.deviceCode.user_code && (
               <div className="flex flex-wrap items-center gap-2 text-caption text-fg-2">
                 <span className="min-w-0 flex-1">
-                  {linkOnly
-                    ? t("authCenter.pending.linkNote", {
-                        defaultValue:
-                          "登录链接已复制。在你要用的浏览器里打开，登录并同意授权后这里会自动更新。",
-                      })
-                    : t("authCenter.pending.browserNote", {
-                        defaultValue:
-                          "已在浏览器打开 {{service}} 的登录页，登录并同意授权后这里会自动更新。",
-                        service: name,
-                      })}
+                  {login.pendingNote ??
+                    (linkOnly
+                      ? t("authCenter.pending.linkNote", {
+                          defaultValue:
+                            "登录链接已复制。在你要用的浏览器里打开，登录并同意授权后这里会自动更新。",
+                        })
+                      : t("authCenter.pending.browserNote", {
+                          defaultValue:
+                            "已在浏览器打开 {{service}} 的登录页，登录并同意授权后这里会自动更新。",
+                          service: name,
+                        }))}
                 </span>
-                <Button
-                  type="button"
-                  variant="quiet"
-                  size="compact"
-                  className="gap-1"
-                  onClick={() => void copyLink()}
-                >
-                  <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  {t("authCenter.pending.copyLink", {
-                    defaultValue: "复制登录链接",
-                  })}
-                </Button>
-                {!linkOnly && (
+                {verificationUri && (
                   <Button
                     type="button"
                     variant="quiet"
                     size="compact"
                     className="gap-1"
-                    onClick={openPage}
+                    onClick={() => void copyLink()}
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    {t("authCenter.pending.copyLink", {
+                      defaultValue: "复制登录链接",
+                    })}
+                  </Button>
+                )}
+                {(login.onReopen || !linkOnly) && (
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="compact"
+                    className="gap-1"
+                    onClick={login.onReopen ?? openPage}
                   >
                     <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    {t("authCenter.pending.reopen", {
-                      defaultValue: "重新打开登录页",
-                    })}
+                    {login.reopenLabel ??
+                      t("authCenter.pending.reopen", {
+                        defaultValue: "重新打开登录页",
+                      })}
                   </Button>
                 )}
               </div>
@@ -523,7 +593,7 @@ export function ManagedAccountsGroup({
                     type="button"
                     variant="quiet"
                     size="compact"
-                    onClick={login.onCancel}
+                    onClick={cancel}
                   >
                     {t("common.close", { defaultValue: "关闭" })}
                   </Button>
@@ -541,6 +611,64 @@ export function ManagedAccountsGroup({
   );
 }
 
+const AVATAR_RETRY_DELAYS_MS = [1000, 3000] as const;
+
+type AvatarLoadState = {
+  url: string;
+  attempt: number;
+  status: "loading" | "waiting" | "failed";
+};
+
+/**
+ * 头像加载状态：URL 变化时重置失败标记；加载失败后先回退到占位内容，
+ * 静默退避重试最多 2 次，耗尽后停留在占位内容。
+ */
+export function useAvatarImage(avatarUrl?: string | null) {
+  const url = avatarUrl?.trim() || null;
+  const [state, setState] = useState<AvatarLoadState | null>(null);
+
+  // URL 变化时立刻丢弃旧地址状态，避免 A -> B -> A 残留旧的失败/重试记录
+  if (state && state.url !== url) {
+    setState(null);
+  }
+  const active = url && state?.url === url ? state : null;
+  const attempt = active?.attempt ?? 0;
+  const status = active?.status ?? "loading";
+
+  useEffect(() => {
+    if (!url || status !== "waiting") return;
+    const delay = AVATAR_RETRY_DELAYS_MS[attempt];
+    if (delay === undefined) return;
+    const timer = window.setTimeout(() => {
+      setState((prev) =>
+        prev?.url === url &&
+        prev.status === "waiting" &&
+        prev.attempt === attempt
+          ? { url, attempt: attempt + 1, status: "loading" }
+          : prev,
+      );
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [attempt, status, url]);
+
+  const onError = () => {
+    if (!url) return;
+    setState((prev) => {
+      const currentAttempt = prev?.url === url ? prev.attempt : 0;
+      if (currentAttempt < AVATAR_RETRY_DELAYS_MS.length) {
+        return { url, attempt: currentAttempt, status: "waiting" };
+      }
+      return { url, attempt: currentAttempt, status: "failed" };
+    });
+  };
+
+  return {
+    src: status === "loading" ? url : null,
+    imageKey: `${url ?? ""}#${attempt}`,
+    onError,
+  };
+}
+
 function AccountAvatar({
   login,
   avatarUrl,
@@ -548,20 +676,21 @@ function AccountAvatar({
   login: string;
   avatarUrl?: string | null;
 }) {
-  const [failed, setFailed] = useState(false);
+  const { src, imageKey, onError } = useAvatarImage(avatarUrl);
   return (
     <span
       aria-hidden="true"
       className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-subtle text-caption font-semibold text-fg-2"
     >
-      {avatarUrl && !failed ? (
+      {src ? (
         <img
-          src={avatarUrl}
+          key={imageKey}
+          src={src}
           alt=""
           className="h-full w-full object-cover"
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={onError}
         />
       ) : (
         login.charAt(0).toUpperCase()
@@ -691,7 +820,7 @@ function AccountRow({
         >
           {canSetDefault && (
             <DropdownMenuItem
-              disabled={settingDefault}
+              disabled={settingDefault || busy}
               onSelect={() => onSetDefault?.(account.id)}
               className="h-[30px] rounded-control px-2.5 text-body"
             >

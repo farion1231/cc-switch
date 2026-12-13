@@ -84,6 +84,9 @@ const createDefaultProviders = (): ProvidersByApp => ({
   omp: {},
   copilot: {},
   workbuddy: {},
+  codebuddy: {},
+  zcode: {},
+  qoder: {},
 });
 
 const createDefaultCurrent = (): CurrentProviderState => ({
@@ -103,6 +106,9 @@ const createDefaultCurrent = (): CurrentProviderState => ({
   omp: "",
   copilot: "",
   workbuddy: "",
+  codebuddy: "",
+  zcode: "",
+  qoder: "",
 });
 
 let providers = createDefaultProviders();

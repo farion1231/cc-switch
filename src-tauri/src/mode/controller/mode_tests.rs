@@ -604,15 +604,179 @@ async fn failover_moves_the_route_without_writing_client_files() {
     )
     .await;
     enter(&state, &AppType::Claude, false).await.expect("enter");
+    let app = AppType::Claude;
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    let revision = state.db.route_revision(&app);
     let before = settled_bytes();
 
-    assert!(record_failover_route(&state, &AppType::Claude, "b")
+    assert!(record_failover_route(&state, &app, "b", revision)
         .await
         .expect("record failover"));
     assert_eq!(settled_bytes(), before);
     assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("b"));
     assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
     exit(&state, &AppType::Claude).await.expect("exit");
+}
+
+#[tokio::test]
+#[serial]
+async fn in_flight_failover_cannot_override_a_manual_route_while_enabled() {
+    check_in_flight_failover_preserves_manual_route(false).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn in_flight_failover_cannot_override_a_manual_route_after_disabling() {
+    check_in_flight_failover_preserves_manual_route(true).await;
+}
+
+async fn check_in_flight_failover_preserves_manual_route(disable_failover: bool) {
+    use crate::proxy::{
+        failover_switch::FailoverSwitchManager, forwarder::ForwardBody,
+        handler_context::RequestContext, server::ProxyState,
+    };
+    use axum::{http::StatusCode, routing::post, Json, Router};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    // 应用启动时会安装 rustls provider；测试进程里手动装一次（同 forwarder 测试）。
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let reached_b = Arc::new(Notify::new());
+    let release_b = Arc::new(Notify::new());
+    let response = || Json(json!({"id":"msg_test","type":"message","content":[],"usage":{}}));
+    let upstream = Router::new()
+        .route(
+            "/a/v1/messages",
+            post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        )
+        .route(
+            "/b/v1/messages",
+            post({
+                let reached_b = reached_b.clone();
+                let release_b = release_b.clone();
+                move || {
+                    let reached_b = reached_b.clone();
+                    let release_b = release_b.clone();
+                    async move {
+                        reached_b.notify_one();
+                        release_b.notified().await;
+                        response()
+                    }
+                }
+            }),
+        )
+        .route("/c/v1/messages", post(move || async move { response() }));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+
+    let app = AppType::Claude;
+    let rows = ["a", "b", "c"].map(|id| claude(id, &format!("{origin}/{id}"), json!({})));
+    let state = state_with(app.clone(), &rows, "a").await;
+    enter(&state, &app, false).await.unwrap();
+    for id in ["a", "b"] {
+        state.db.add_to_failover_queue(&app, id).unwrap();
+    }
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    config.max_retries = 1;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+
+    let (manager, mut completed) = FailoverSwitchManager::for_test(state.clone());
+    let mut proxy = ProxyState::for_test(state.db.clone());
+    proxy.failover_manager = Arc::new(manager);
+    let body = json!({"model":"claude-sonnet-4-6","messages":[]});
+    let headers = axum::http::HeaderMap::new();
+    let context = || {
+        RequestContext::new(
+            &proxy,
+            &body,
+            &headers,
+            app.clone(),
+            "Claude",
+            "claude",
+            None,
+        )
+    };
+    let forward = async |ctx: &RequestContext| {
+        ctx.create_forwarder(&proxy)
+            .forward_with_retry(
+                &app,
+                http::Method::POST,
+                "/v1/messages",
+                ForwardBody::from_parsed(body.clone(), bytes::Bytes::from(body.to_string())),
+                headers.clone(),
+                http::Extensions::new(),
+                ctx.get_providers(),
+            )
+            .await
+            .map_err(|failure| failure.error)
+            .expect("forward request")
+    };
+    let old_context = context().await.unwrap();
+    assert_eq!(old_context.current_provider_id, "a");
+    assert!(old_context.app_config.auto_failover_enabled);
+    let switch = async {
+        reached_b.notified().await;
+        if disable_failover {
+            let _guard = lock_settled(&state, &app).await.unwrap();
+            let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+            config.auto_failover_enabled = false;
+            state.db.update_proxy_config_for_app(config).await.unwrap();
+        }
+        set_route(&state, &app, "c").await.unwrap();
+        release_b.notify_one();
+    };
+    let (old_response, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(forward(&old_context), switch)
+    })
+    .await
+    .expect("B receives the old request before C is selected");
+    assert_eq!(old_response.provider.id, "b");
+    assert_eq!(old_response.response.status(), StatusCode::OK);
+
+    let mut writeback = async || {
+        tokio::time::timeout(Duration::from_secs(10), completed.recv())
+            .await
+            .expect("the forwarder runs the background route writeback")
+            .expect("writeback completion channel is open")
+            .expect("record failover route")
+    };
+    let changed = writeback().await;
+    assert_eq!(
+        mode(&app).proxy_route.as_deref(),
+        Some("c"),
+        "B's success cannot replace C"
+    );
+    assert!(!changed);
+
+    let new_context = context().await.unwrap();
+    assert_eq!(
+        new_context.app_config.auto_failover_enabled,
+        !disable_failover
+    );
+    if !disable_failover {
+        // A fresh request may still fail over to B and persist its route.
+        release_b.notify_one();
+    }
+    let next = tokio::time::timeout(Duration::from_secs(10), forward(&new_context))
+        .await
+        .expect("forward the next request");
+    if disable_failover {
+        assert_eq!(next.provider.id, "c");
+    } else {
+        assert_eq!(next.provider.id, "b");
+        assert!(writeback().await, "fresh failover persists B");
+        assert_eq!(mode(&app).proxy_route.as_deref(), Some("b"));
+    }
+    exit(&state, &app).await.unwrap();
+    upstream.abort();
 }
 
 #[tokio::test]
@@ -1093,6 +1257,7 @@ async fn codex_official_route_keeps_the_direct_session_bucket() {
 
 // ---------- Codex：只替换关键字段 ----------
 
+/// CC Switch 建的第三方卡（预设、表单、深链接都写成 custom）。
 fn codex_row(id: &str, url: &str, extra: &str) -> Provider {
     Provider::with_id(
         id.to_string(),
@@ -1100,7 +1265,7 @@ fn codex_row(id: &str, url: &str, extra: &str) -> Provider {
         json!({
             "auth": { "OPENAI_API_KEY": format!("sk-{id}") },
             "config": format!(
-                "model_provider = \"{id}\"\nmodel = \"gpt-{id}\"\n{extra}\n[model_providers.{id}]\nname = \"{id}\"\nbase_url = \"{url}\"\nwire_api = \"responses\"\n"
+                "model_provider = \"custom\"\nmodel = \"gpt-{id}\"\n{extra}\n[model_providers.custom]\nname = \"{id}\"\nbase_url = \"{url}\"\nwire_api = \"responses\"\n"
             ),
         }),
         None,
@@ -1454,26 +1619,24 @@ async fn codex_a_profile_selecting_the_built_in_openai_allows_the_official_card(
 
 #[tokio::test]
 #[serial]
-async fn codex_migration_retires_only_tables_cc_switch_wrote() {
+async fn codex_switch_keeps_tables_cc_switch_cannot_prove_it_wrote() {
     let _home = Home::new();
     set_preservation(true);
-    // 旧版按行的 id 整份写进来的表：a（id 和地址都对得上 a 的行）、b 的地址被用户改过、
-    // 被 profile 引用的 c、代理占位残留、用户自己的 ollama_local。
-    let live = r#"model_provider = "a"
-model = "gpt-a"
+    // 首启导入的手写配置（mine，用户自己的 id），旧版把顶层 openai_base_url 归一成的
+    // cc-switch 表，代理占位残留，用户自己的 ollama_local。
+    let live = r#"model_provider = "mine"
+model = "gpt-mine"
 
-[model_providers.a]
-name = "a"
-base_url = "https://a.example/v1"
-experimental_bearer_token = "sk-a"
+[model_providers.mine]
+name = "Mine"
+base_url = "https://mine.example/v1"
+wire_api = "responses"
+experimental_bearer_token = "sk-mine"
 
-[model_providers.b]
-name = "b"
-base_url = "https://my-own-b.example/v1"
-
-[model_providers.c]
-name = "c"
-base_url = "https://c.example/v1"
+[model_providers.cc-switch]
+name = "Custom"
+base_url = "https://legacy.example/v1"
+experimental_bearer_token = "sk-legacy"
 
 [model_providers.deepseek]
 name = "deepseek"
@@ -1483,33 +1646,68 @@ experimental_bearer_token = "PROXY_MANAGED"
 [model_providers.ollama_local]
 name = "Ollama"
 base_url = "http://localhost:11434/v1"
-
-[profiles.side]
-model_provider = "c"
 "#;
     seed_codex(live, None);
-    let [a, b] = codex_a_b();
-    let c = codex_row("c", "https://c.example/v1", "");
-    let state = state_with(AppType::Codex, &[a, b, c], "a").await;
+    let mine = Provider::with_id(
+        "default".to_string(),
+        "default".to_string(),
+        json!({ "auth": {}, "config": live }),
+        None,
+    );
+    let legacy = Provider::with_id(
+        "legacy".to_string(),
+        "Legacy".to_string(),
+        json!({
+            "auth": { "OPENAI_API_KEY": "sk-legacy" },
+            "config": "model = \"gpt-legacy\"\nopenai_base_url = \"https://legacy.example/v1\"\n",
+        }),
+        None,
+    );
+    let [_, b] = codex_a_b();
+    let state = state_with(AppType::Codex, &[mine, b, legacy], "default").await;
+
+    // 切回当前这张导入的卡：选路和表都留在用户自己的 id 下。
+    ProviderService::switch(&state, AppType::Codex, "default").expect("reselect mine");
+    let doc = codex_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+    assert_eq!(
+        doc["model_providers"]["mine"]["base_url"].as_str(),
+        Some("https://mine.example/v1")
+    );
 
     ProviderService::switch(&state, AppType::Codex, "b").expect("switch to b");
     let text = codex_text();
-    let providers = codex_doc()["model_providers"].as_table().unwrap().clone();
-    assert!(!providers.contains_key("a"), "provably ours: {text}");
+    let doc = codex_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    let providers = doc["model_providers"].as_table().unwrap().clone();
+    assert_eq!(
+        providers["mine"]["base_url"].as_str(),
+        Some("https://mine.example/v1"),
+        "sessions recorded under the user's id still resume: {text}"
+    );
+    assert!(
+        !providers.contains_key("cc-switch"),
+        "CC Switch's own legacy reroute table: {text}"
+    );
     assert!(
         !providers.contains_key("deepseek"),
         "placeholder leftover: {text}"
     );
     assert!(
-        providers.contains_key("b"),
-        "address differs, not provably ours"
-    );
-    assert!(providers.contains_key("c"), "a profile still selects it");
-    assert!(
         providers.contains_key("ollama_local"),
         "the user's own table"
     );
-    assert!(!text.contains("sk-a"), "{text}");
+
+    // 再切回用户自己的 id：上一家的 custom 表改成休眠形态，不留它的真实 Key。
+    ProviderService::switch(&state, AppType::Codex, "default").expect("back to mine");
+    let text = codex_text();
+    let doc = codex_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+    assert_eq!(
+        doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
+        Some("PROXY_MANAGED")
+    );
+    assert!(!text.contains("sk-b"), "{text}");
 }
 
 #[tokio::test]
@@ -1960,7 +2158,7 @@ async fn codex_official_routes_for_different_accounts_swap_the_login() {
         json!("acct-b"),
         "Codex signs in as the route's account"
     );
-    switch_route_checked(&state, &AppType::Codex, "acct-a", false)
+    set_route(&state, &AppType::Codex, "acct-a")
         .await
         .expect("route back to a");
     assert_eq!(account(), json!("acct-a"));
@@ -2955,6 +3153,58 @@ async fn grok_switch_deletes_the_written_table_even_after_the_client_changed_the
     // 切回去照样能用。
     ProviderService::switch(&state, AppType::GrokBuild, "a").expect("back to a");
     assert_eq!(grok_tables(), vec!["grok-4.5", "mine"]);
+}
+
+/// #7724：用户手写的 config.toml（这台设备没有 CC Switch 的写入记录，指针就在官方卡上）
+/// 切到官方不得清空文件。旧版 v3.20.4 会把官方行的空 config 整份写进 live；现在的边界
+/// 是：官方态激活只拿走 `models.default`，用户的表和其余内容原样保留。
+#[tokio::test]
+#[serial]
+async fn grok_switch_to_official_keeps_user_content_without_a_write_record() {
+    let _home = Home::new();
+    let user_live = "# mine\n[ui]\ntheme = \"dark\"\n\n[models]\ndefault = \"mine\"\nweb_search = \"grok-4.6\"\n\n[model.mine]\nmodel = \"m\"\nname = \"Mine\"\n\n[mcp_servers.fs]\ncommand = \"fs\"\n";
+    seed_grok(user_live);
+    let state = state_with(AppType::GrokBuild, &[grok_official()], "grok-official").await;
+
+    ProviderService::switch(&state, AppType::GrokBuild, "grok-official").expect("to official");
+
+    let text = grok_text();
+    assert!(
+        text.starts_with("# mine\n[ui]\ntheme = \"dark\"\n"),
+        "user content before the model tables must survive: {text}"
+    );
+    assert_eq!(
+        grok_doc()["model"]["mine"]["model"].as_str(),
+        Some("m"),
+        "{text}"
+    );
+    assert_eq!(
+        grok_doc()["models"]["web_search"].as_str(),
+        Some("grok-4.6"),
+        "{text}"
+    );
+    assert!(text.contains("[mcp_servers.fs]"), "{text}");
+    // 官方态激活：models.default 移除（Grok 回落内置模型 + 自带 OAuth）。
+    assert!(grok_doc()["models"].get("default").is_none(), "{text}");
+}
+
+/// #7724：live 已经是官方态（没有自定义模型表，只有用户的其它设置）时，切到官方
+/// 对文件零改动——旧版会用官方行的空 config 重写整个文件。
+#[tokio::test]
+#[serial]
+async fn grok_switch_to_official_leaves_an_already_official_live_untouched() {
+    let _home = Home::new();
+    let user_live = "# mine\n[ui]\ntheme = \"dark\"\n\n[mcp_servers.fs]\ncommand = \"fs\"\n";
+    seed_grok(user_live);
+    let state = state_with(AppType::GrokBuild, &[grok_official()], "grok-official").await;
+
+    ProviderService::switch(&state, AppType::GrokBuild, "grok-official").expect("to official");
+
+    assert_eq!(
+        grok_text(),
+        user_live,
+        "an official switch without anything to change must not touch the file"
+    );
 }
 
 #[tokio::test]
@@ -4361,11 +4611,17 @@ async fn a_failover_finishing_after_entering_stack_mode_is_dropped() {
     let _home = Home::new();
     seed_settings(USER_SETTINGS);
     let state = state_with(AppType::Claude, &stack_rows(), "a").await;
-    enter(&state, &AppType::Claude, true).await.expect("enter");
+    let app = AppType::Claude;
+    enter(&state, &app, false).await.expect("enter route");
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    let revision = state.db.route_revision(&app);
+    enter(&state, &app, true).await.expect("enter Stack");
     let before = settled_bytes();
 
     // 进入 Stack 模式之前发出的路由请求，这时才转移到 kimi 成功。
-    assert!(!record_failover_route(&state, &AppType::Claude, "kimi")
+    assert!(!record_failover_route(&state, &app, "kimi", revision)
         .await
         .expect("record failover"));
     assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("a"));
@@ -4392,9 +4648,13 @@ async fn enabling_failover_cannot_move_the_default_in_stack_mode() {
     failpoint::crash_at(None);
     assert!(!crate::mode::stack::stack_mode_now(&AppType::Claude));
 
-    switch_route_for_failover(&state, &AppType::Claude, "kimi")
-        .await
-        .expect_err("stack mode");
+    let switch = async {
+        let _guard = lock_settled(&state, &AppType::Claude)
+            .await
+            .map_err(String::from)?;
+        switch_route_for_failover_locked(&state, &AppType::Claude, "kimi").await
+    };
+    switch.await.expect_err("stack mode");
     assert!(crate::mode::stack::stack_mode_now(&AppType::Claude));
     assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("a"));
 
@@ -4402,7 +4662,8 @@ async fn enabling_failover_cannot_move_the_default_in_stack_mode() {
     enter(&state, &AppType::Claude, false)
         .await
         .expect("routing");
-    switch_route_for_failover(&state, &AppType::Claude, "kimi")
+    let _guard = lock_settled(&state, &AppType::Claude).await.unwrap();
+    switch_route_for_failover_locked(&state, &AppType::Claude, "kimi")
         .await
         .expect("switch");
     assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("kimi"));
@@ -4722,7 +4983,7 @@ async fn check_codex_proxy_compaction_preference(name: &str, capability: Option<
             .unwrap()
             .parse::<toml_edit::DocumentMut>()
             .unwrap();
-        let provider = &mut config["model_providers"]["relay"];
+        let provider = &mut config["model_providers"]["custom"];
         provider["name"] = toml_edit::value(name);
         provider["http_headers"]["X-Upstream-Only"] = toml_edit::value("private");
         provider["capabilities"]["external_web_access"] = toml_edit::value(false);
@@ -5991,7 +6252,7 @@ async fn codex_a_broken_stacked_provider_is_skipped_and_cannot_be_stacked() {
         catalog_slugs(),
         vec!["gpt-a", "ccs-deepseek/deepseek-v4-pro"]
     );
-    switch_route_checked(&state, &AppType::Codex, "deepseek", false)
+    set_route(&state, &AppType::Codex, "deepseek")
         .await
         .expect("switch route");
     assert_eq!(
@@ -6174,6 +6435,97 @@ async fn codex_a_fallback_recovers_from_a_fresh_entry_once_the_login_is_back() {
         .unwrap()
         .notice
         .is_none());
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_stack_subagents_can_use_the_official_default_provider() {
+    let _home = Home::new();
+    seed_codex("", Some(&chatgpt("ws", "alice")));
+    let mut response = official_list(&[]);
+    if let Fetch::Models { models, .. } = &mut response {
+        models[0]["supported_reasoning_levels"] = json!([{"effort": "high"}]);
+    }
+    let _fake = fake_models(vec![response], CodexKeychainLogin::Missing, None);
+    let official = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
+    let mut rows = codex_official_stack_rows();
+    rows.push(codex_native(
+        "relay",
+        "https://relay.example/v1",
+        "",
+        Some(json!({ "models": [{ "model": "gpt-6-sol" }] })),
+    ));
+    let state = state_with(AppType::Codex, &rows, official).await;
+    enter(&state, &AppType::Codex, true).await.expect("enter");
+    set_codex_member(&state, "deepseek", true).await;
+    // 官方默认供应商的原生模型可以显式指定给子代理，保留其目录能力。
+    let choices = stack_views(&state, &AppType::Codex)
+        .unwrap()
+        .subagent_models;
+    let choice = choices.iter().find(|m| m.id == "gpt-6-sol").unwrap();
+    assert_eq!(choice.provider_id, official);
+    let effort = choice.efforts.last().unwrap().clone();
+    set_stack_subagent(Some(&choice.id), Some(&effort));
+    resync_codex_stack_catalog(&state)
+        .await
+        .expect("official subagent");
+    assert_eq!(
+        codex_doc()["agents"]["default_subagent_model"].as_str(),
+        Some("gpt-6-sol")
+    );
+    assert_eq!(
+        codex_doc()["agents"]["default_subagent_reasoning_effort"].as_str(),
+        Some(effort.as_str())
+    );
+    set_stack_subagent(Some("missing-official-model"), None);
+    resync_codex_stack_catalog(&state)
+        .await
+        .expect("missing official subagent");
+    assert!(codex_doc()
+        .get("agents")
+        .and_then(|a| a.get("default_subagent_model"))
+        .is_none());
+    // 保留官方选择：新默认供应商即使发布同名原生 slug，也不能接替官方子代理。
+    set_stack_subagent(Some(&choice.id), Some(&effort));
+    resync_codex_stack_catalog(&state)
+        .await
+        .expect("restore official subagent");
+    enter_with_route(&state, &AppType::Codex, true, Some("relay"))
+        .await
+        .expect("third-party route");
+    assert!(catalog_slugs().contains(&choice.id));
+    assert!(stack_views(&state, &AppType::Codex)
+        .unwrap()
+        .subagent_models
+        .iter()
+        .all(|m| m.id.starts_with("ccs-")));
+    let doc = codex_doc();
+    for key in [
+        "default_subagent_model",
+        "default_subagent_reasoning_effort",
+    ] {
+        assert!(doc
+            .get("agents")
+            .and_then(|agents| agents.get(key))
+            .is_none());
+    }
+    assert_eq!(
+        crate::settings::codex_stack_subagent(),
+        (Some(choice.id.clone()), Some(effort.clone()))
+    );
+
+    // 回到官方默认供应商后，之前记住的选择重新生效。
+    enter_with_route(&state, &AppType::Codex, true, Some(official))
+        .await
+        .expect("official route again");
+    assert_eq!(
+        codex_doc()["agents"]["default_subagent_model"].as_str(),
+        Some(choice.id.as_str())
+    );
+    assert_eq!(
+        codex_doc()["agents"]["default_subagent_reasoning_effort"].as_str(),
+        Some(effort.as_str())
+    );
 }
 
 #[tokio::test]

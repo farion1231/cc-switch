@@ -72,6 +72,37 @@ function renderModal(
 }
 
 describe("UsageScriptModal Sub2API template", () => {
+  it.each(["qoder"] as const)(
+    "reads %s credentials from its native provider",
+    async (appId) => {
+      const client = createTestQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <UsageScriptModal
+            provider={{
+              ...provider,
+              settingsConfig: {
+                baseUrl: "https://native.example/v1",
+                apiKey: "native-key",
+              },
+            }}
+            appId={appId}
+            isOpen
+            onClose={() => {}}
+            onSave={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.templateCustom" }),
+      );
+      expect(screen.getByText("https://native.example/v1")).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "apiKeyInput.show" }),
+      );
+      expect(screen.getByText("native-key")).toBeInTheDocument();
+    },
+  );
   it("fills the /v1/usage script and saves it as the sub2api template", async () => {
     const onSave = vi.fn();
     renderModal(onSave);
@@ -478,6 +509,66 @@ describe("UsageScriptModal WorkBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-workbuddy",
+      );
+    } finally {
+      getBalance.mockRestore();
+    }
+  });
+});
+
+describe("UsageScriptModal CodeBuddy credentials", () => {
+  const codebuddyProvider: Provider = {
+    id: "codebuddy-deepseek",
+    name: "DeepSeek",
+    settingsConfig: {
+      id: "deepseek-chat",
+      name: "DeepSeek",
+      vendor: "DeepSeek",
+      url: "https://api.deepseek.com/v1/chat/completions",
+      apiKey: "sk-test-codebuddy",
+    },
+    meta: {
+      usage_script: {
+        enabled: true,
+        language: "javascript",
+        code: "",
+      },
+    },
+  };
+
+  it("passes the entry's key and endpoint without /chat/completions to the balance test", async () => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const getBalance = vi
+      .spyOn(subscriptionApi, "getBalance")
+      .mockResolvedValue({
+        success: true,
+        data: [{ isValid: true, remaining: 1, unit: "CNY" }],
+      });
+
+    try {
+      const client = createTestQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <UsageScriptModal
+            provider={codebuddyProvider}
+            appId="codebuddy"
+            isOpen
+            onClose={() => {}}
+            onSave={() => {}}
+          />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByText("usageScript.balanceHint")).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.templateBalance" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+
+      expect(getBalance).toHaveBeenCalledWith(
+        "https://api.deepseek.com/v1",
+        "sk-test-codebuddy",
       );
     } finally {
       getBalance.mockRestore();

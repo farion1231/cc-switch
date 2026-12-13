@@ -7,6 +7,7 @@
 use crate::live::engine::sha256_hex;
 use serde_json::{json, Map, Value};
 
+use crate::live::project::agy::AgyProjection;
 use crate::live::project::claude::ClaudeProjection;
 use crate::live::project::gemini::GeminiProjection;
 use crate::live::project::grok::GrokProjection;
@@ -60,6 +61,20 @@ pub fn grok(projection: &GrokProjection) -> Contract {
             "app": "grokbuild",
             "version": CONTRACT_VERSION,
             "projection": projection.to_value(),
+        })),
+        exclusive: Map::new(),
+    }
+}
+
+/// Antigravity：网关块（代理地址、占位 Key、协议）和 openai 协议下的模型表。genai 的模型表由
+/// 代理现场返回，不在契约里，所以同协议换路由契约不变、不碰文件。
+pub fn agy(projection: &AgyProjection) -> Contract {
+    Contract {
+        version: CONTRACT_VERSION,
+        key: key_of(&json!({
+            "app": "agy",
+            "version": CONTRACT_VERSION,
+            "top": sorted(&projection.top),
         })),
         exclusive: Map::new(),
     }

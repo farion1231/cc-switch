@@ -9,6 +9,39 @@ use crate::settings;
 use crate::store::AppState;
 use crate::usage_script;
 
+/// 日志用的错误文本：HTTP 错误只留状态（正文是上游回显、截断过，没法可靠脱敏）；其余
+/// 文本里的 URL 只留 origin（请求错误会带上完整地址，凭据可能在路径或查询参数里），
+/// 再按已知凭据精确脱敏。
+fn usage_error_for_log(
+    text: &str,
+    api_key: &str,
+    access_token: Option<&str>,
+    user_id: Option<&str>,
+) -> String {
+    // 从协议头一直吃到下一个空白：路径和查询里可能有括号、引号，提前截断会把后面的
+    // 凭据漏出去。宁可把紧跟的标点一起吞掉，日志只剩 origin。
+    static URL_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)[a-z][a-z0-9+.-]*://\S+").expect("valid regex")
+    });
+    let text = match text.strip_prefix("HTTP ") {
+        Some(rest) => {
+            let status = rest.split(" : ").next().unwrap_or(rest);
+            return format!("HTTP {status}（响应正文未记录）");
+        }
+        None => text,
+    };
+    let without_urls = URL_RE.replace_all(text, |caps: &regex::Captures<'_>| {
+        crate::redact_url_origin_for_log(&caps[0])
+    });
+    let secrets: Vec<String> = [Some(api_key), access_token, user_id]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    crate::redact_known_secrets_strict(&without_urls, &secrets)
+}
+
 /// Execute usage script and format result (private helper method)
 pub(crate) async fn execute_and_format_usage_result(
     script_code: &str,
@@ -31,22 +64,22 @@ pub(crate) async fn execute_and_format_usage_result(
     .await
     {
         Ok(data) => {
+            let format_error = |e: serde_json::Error| {
+                log::warn!(
+                    "[Usage] 用量脚本返回的数据格式错误 ({}): {}",
+                    crate::redact_url_origin_for_log(base_url),
+                    usage_error_for_log(&e.to_string(), api_key, access_token, user_id)
+                );
+                AppError::localized(
+                    "usage_script.data_format_error",
+                    format!("数据格式错误: {e}"),
+                    format!("Data format error: {e}"),
+                )
+            };
             let usage_list: Vec<UsageData> = if data.is_array() {
-                serde_json::from_value(data).map_err(|e| {
-                    AppError::localized(
-                        "usage_script.data_format_error",
-                        format!("数据格式错误: {e}"),
-                        format!("Data format error: {e}"),
-                    )
-                })?
+                serde_json::from_value(data).map_err(format_error)?
             } else {
-                let single: UsageData = serde_json::from_value(data).map_err(|e| {
-                    AppError::localized(
-                        "usage_script.data_format_error",
-                        format!("数据格式错误: {e}"),
-                        format!("Data format error: {e}"),
-                    )
-                })?;
+                let single: UsageData = serde_json::from_value(data).map_err(format_error)?;
                 vec![single]
             };
 
@@ -57,6 +90,14 @@ pub(crate) async fn execute_and_format_usage_result(
             })
         }
         Err(err) => {
+            // 失败原因前端已经显示，这里留一条日志方便事后排查（#7098）。只记 origin，
+            // 错误文本按已知凭据脱敏。
+            log::warn!(
+                "[Usage] 用量脚本查询失败 ({}): {}",
+                crate::redact_url_origin_for_log(base_url),
+                usage_error_for_log(&err.to_string(), api_key, access_token, user_id)
+            );
+
             // 瞬时传输失败（send 失败/超时、读体中断）以 Err 传播，让前端 invoke
             // reject → react-query retry 并保留上次成功值；按错误 key 判定而非
             // 文案匹配。其余脚本/配置/HTTP 业务错误折叠成 success:false 展示文案。
@@ -120,7 +161,37 @@ fn resolve_script_credentials(
         .map(|value| value.trim_end_matches('/').to_owned())
         .unwrap_or(provider_base_url);
 
+    // Qoder 的 Key 可以写成 `${VAR}` 引用环境变量，脚本里显式填的也按同样规则解析。
+    let api_key = if matches!(app_type, AppType::Qoder) {
+        crate::qoder_config::resolve_credential(&api_key)
+    } else {
+        api_key
+    };
     (api_key, base_url)
+}
+
+fn load_usage_provider(
+    state: &AppState,
+    app_type: &AppType,
+    provider_id: &str,
+) -> Result<Option<crate::provider::Provider>, AppError> {
+    let mut provider = state
+        .db
+        .get_provider_rows(app_type)?
+        .get(provider_id)?
+        .cloned();
+    // Qoder 的地址和 Key 以 settings.json 为准：在 Qoder 里改过之后，不等刷新列表也按新的查。
+    if matches!(app_type, AppType::Qoder) {
+        if let Some(provider) = provider.as_mut() {
+            if let Some(native) =
+                crate::qoder_models::providers(crate::qoder_config::current_edition())?
+                    .shift_remove(provider_id)
+            {
+                provider.settings_config = native;
+            }
+        }
+    }
+    Ok(provider)
 }
 
 /// Query provider usage (using saved script configuration)
@@ -130,8 +201,8 @@ pub async fn query_usage(
     provider_id: &str,
 ) -> Result<UsageResult, AppError> {
     let (script_code, timeout, api_key, base_url, access_token, user_id, template_type) = {
-        let providers = state.db.get_provider_rows(&app_type)?;
-        let provider = providers.get(provider_id)?.ok_or_else(|| {
+        let provider = load_usage_provider(state, &app_type, provider_id)?;
+        let provider = provider.as_ref().ok_or_else(|| {
             AppError::localized(
                 "provider.not_found",
                 format!("供应商不存在: {provider_id}"),
@@ -203,8 +274,8 @@ pub async fn test_usage_script(
     user_id: Option<&str>,
     template_type: Option<&str>,
 ) -> Result<UsageResult, AppError> {
-    let providers = state.db.get_provider_rows(&app_type)?;
-    let provider = providers.get(provider_id)?.ok_or_else(|| {
+    let provider = load_usage_provider(state, &app_type, provider_id)?;
+    let provider = provider.as_ref().ok_or_else(|| {
         AppError::localized(
             "provider.not_found",
             format!("供应商不存在: {provider_id}"),
@@ -316,5 +387,35 @@ base_url = "https://other.example.com/v1"
             resolve_script_credentials(&AppType::Codex, &provider, None, None);
         assert_eq!(api_key, "openai-key");
         assert_eq!(base_url, "https://azure.example.com/v1");
+    }
+}
+
+#[cfg(test)]
+mod usage_log_tests {
+    use super::usage_error_for_log;
+
+    #[test]
+    fn usage_error_log_drops_url_path_query_and_known_secrets() {
+        let text = "error sending request for url (https://relay.example/sk-path-secret/v1/usage?token=q-secret): connection refused; key sk-live-123";
+        let logged = usage_error_for_log(text, "sk-live-123", None, None);
+        assert!(!logged.contains("sk-path-secret"), "{logged}");
+        assert!(!logged.contains("q-secret"), "{logged}");
+        assert!(!logged.contains("sk-live-123"), "{logged}");
+        assert!(logged.contains("https://relay.example"), "{logged}");
+        assert!(logged.contains("connection refused"), "{logged}");
+
+        let with_parens = "error sending request for url (https://relay.example/v1/usage?label=(default)&token=q-secret)";
+        let logged = usage_error_for_log(with_parens, "unrelated-key", None, None);
+        assert!(!logged.contains("q-secret"), "{logged}");
+        assert!(logged.contains("https://relay.example"), "{logged}");
+
+        let cjk = "请求https://relay.example/path-secret/usage?token=query-secret失败";
+        let logged = usage_error_for_log(cjk, "unrelated-key", None, None);
+        assert!(!logged.contains("path-secret"), "{logged}");
+        assert!(!logged.contains("query-secret"), "{logged}");
+
+        let http = "HTTP 401 Unauthorized : {\"error\":\"bad key sk-live-1234567890abc";
+        let logged = usage_error_for_log(http, "sk-live-1234567890abcdef", None, None);
+        assert_eq!(logged, "HTTP 401 Unauthorized（响应正文未记录）");
     }
 }

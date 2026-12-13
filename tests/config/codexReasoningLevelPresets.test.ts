@@ -96,18 +96,23 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // DeepSeek 直连照抄官方 catalog 镜像（Jason 2026-08-15 拍板：表单可见性
     // 优先，接受快照过时风险——官方目录变更时须同步）
     ["DeepSeek", "deepseek-flash", ["low", "high", "max"]],
-    // MiniMax-M3 官方 catalog=none/high；M3.1 Flash 思考不可关，实测 low–max 可用、none 报 2013；MiMo 2026-09-23 官方目录为四档、默认 low。
-    ["MiniMax", "MiniMax-M3", ["none", "high"]],
+    // 官方 MiniMax 现只有 M4 和 M3.1-Flash，思考不可关，effort 为 low–max，none 报 2013；MiMo 2026-09-23 官方目录为四档、默认 low。
     [
       "MiniMax",
       "MiniMax-M3.1-Flash",
       ["low", "medium", "high", "xhigh", "max"],
     ],
-    ["MiniMax en", "MiniMax-M3", ["none", "high"]],
+    ["MiniMax", "MiniMax-M4", ["low", "medium", "high", "xhigh", "max"], "max"],
     [
       "MiniMax en",
       "MiniMax-M3.1-Flash",
       ["low", "medium", "high", "xhigh", "max"],
+    ],
+    [
+      "MiniMax en",
+      "MiniMax-M4",
+      ["low", "medium", "high", "xhigh", "max"],
+      "max",
     ],
     ["Xiaomi MiMo", "mimo-v2.6-pro", ["none", "low", "medium", "high"], "low"],
     [
@@ -275,7 +280,7 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ["DeepInfra", "zai-org/GLM-5.3", ["low", "high", "max"]],
     // Vercel AI Gateway（原生 Responses 直连）：GET ai-gateway.vercel.sh/codex/
     // v1/models 的 supported_reasoning_levels（2026-10-14）；GPT-6 Astra /
-    // 6.1 Sol 另声明的 ultra 不放
+    // 6.2 Sol（2026-12-07）另声明的 ultra 不放
     [
       "Vercel AI Gateway",
       "openai/gpt-6-astra",
@@ -283,7 +288,7 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ],
     [
       "Vercel AI Gateway",
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.2-sol",
       ["low", "medium", "high", "xhigh", "max"],
     ],
     [
@@ -338,6 +343,11 @@ describe("Codex preset pre-filled reasoning levels", () => {
       "accounts/fireworks/models/glm-5p3-flash",
       ["low", "high", "max"],
     ],
+    // Google Gemini（Chat 路由）：Carbon 支持 low/medium/high，Hydrogen/Neon 额外支持 xhigh，
+    // 均含 high，无需显式默认
+    ["Gemini", "gemini-4-carbon", ["low", "medium", "high"]],
+    ["Gemini", "gemini-4-hydrogen", ["low", "medium", "high", "xhigh"]],
+    ["Gemini", "gemini-4-neon", ["low", "medium", "high", "xhigh"]],
   ];
 
   it.each(EXPECTED)(

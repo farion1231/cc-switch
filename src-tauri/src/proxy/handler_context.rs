@@ -50,6 +50,7 @@ pub struct RequestContext {
     /// 这里使用本地 settings 的设备级 current provider。
     /// 代理模式下如果实际使用的 provider 与此不一致，会触发切换以确保 UI 始终准确。
     pub current_provider_id: String,
+    pub(crate) route_revision: u64,
     /// 请求中的模型名称
     pub request_model: String,
     /// 实际发往上游的模型名（路由接管/模型映射后的真值，forward 成功后回填）。
@@ -57,6 +58,8 @@ pub struct RequestContext {
     /// usage 归因的兜底顺序：上游响应回显 → outbound_model → request_model。
     /// 不能直接用 request_model 兜底：接管场景下它是映射前的客户端别名。
     pub outbound_model: Option<String>,
+    /// Fallback for Codex responses that do not report the tier actually served.
+    pub(crate) requested_fast: bool,
     /// 日志标签（如 "Claude"、"Codex"、"Gemini"）
     pub tag: &'static str,
     /// 应用类型字符串（如 "claude"、"codex"、"gemini"）
@@ -77,6 +80,9 @@ pub struct RequestContext {
     pub privacy_filter_config: PrivacyFilterConfig,
     /// Stack 模型的请求（`mode::stack`）：直达 Stack 里的那一家，不读也不写任何路由状态。
     pub is_stack: bool,
+    /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
+    /// `agy:<会话>:<步骤>`，和会话日志导入的 ID 一样，两边才不会各记一份。
+    pub usage_request_id: Option<String>,
 }
 
 impl RequestContext {
@@ -103,6 +109,7 @@ impl RequestContext {
         stack: Option<StackTarget>,
     ) -> Result<Self, ProxyError> {
         let start_time = Instant::now();
+        let route_revision = state.db.route_revision(&app_type);
 
         // 从数据库读取应用级代理配置（per-app）
         let mut app_config = state
@@ -119,24 +126,24 @@ impl RequestContext {
             optimizer_config,
             copilot_optimizer_config,
             privacy_filter_config,
-            current_provider,
+            (current_provider, queue),
             stack_mode,
         ) = state
             .db
             .run_blocking(move |db| {
+                let stack_mode = check_stack && crate::mode::stack::stack_mode_now(&app);
+                let providers = if needs_route {
+                    crate::mode::current::routing_providers(db, &app, check_stack && !stack_mode)?
+                } else {
+                    (None, Vec::new())
+                };
                 Ok((
                     db.get_rectifier_config().unwrap_or_default(),
                     db.get_optimizer_config().unwrap_or_default(),
                     db.get_copilot_optimizer_config().unwrap_or_default(),
                     db.get_privacy_filter_config().unwrap_or_default(),
-                    if needs_route {
-                        crate::mode::current::provider_in_use(db, &app)
-                            .ok()
-                            .flatten()
-                    } else {
-                        None
-                    },
-                    check_stack && crate::mode::stack::stack_mode_now(&app),
+                    providers,
+                    stack_mode,
                 ))
             })
             .await
@@ -200,9 +207,10 @@ impl RequestContext {
                     // 注意：只在这里调用一次，结果传递给 forwarder，避免重复消耗 HalfOpen 名额
                     state
                         .provider_router
-                        .select_providers_with_current(
+                        .select_providers_from_snapshot(
                             &app_type,
                             current_provider,
+                            queue,
                             app_config.auto_failover_enabled,
                         )
                         .await
@@ -240,8 +248,11 @@ impl RequestContext {
             provider,
             providers,
             current_provider_id,
+            route_revision,
             request_model,
             outbound_model: None,
+            requested_fast: app_type_str == "codex"
+                && super::usage::codex_pricing::fast_tier(body).unwrap_or(false),
             tag,
             app_type_str,
             app_type,
@@ -252,6 +263,7 @@ impl RequestContext {
             copilot_optimizer_config,
             privacy_filter_config,
             is_stack,
+            usage_request_id: None,
         })
     }
 
@@ -323,7 +335,9 @@ impl RequestContext {
         )
         .stack_request(self.is_stack)
         .failover_chain(self.app_config.auto_failover_enabled)
+        .route_revision(self.route_revision)
         .privacy_filter(self.privacy_filter_config.clone())
+        .copilot_auto_sessions(state.copilot_auto_sessions.clone())
     }
 
     /// 获取 Provider 列表（用于故障转移）

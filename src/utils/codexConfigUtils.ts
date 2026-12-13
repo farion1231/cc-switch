@@ -47,6 +47,7 @@ const TOML_PROVIDER_NAME_REPLACE_PATTERN =
 export const CODEX_RESERVED_MODEL_PROVIDER_IDS = new Set([
   "amazon-bedrock",
   "amazon-bedrock-runtime",
+  "gcp",
   "openai",
   "ollama",
   "lmstudio",

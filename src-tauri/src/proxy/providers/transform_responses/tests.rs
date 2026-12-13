@@ -1314,6 +1314,57 @@ fn test_anthropic_to_responses_url_image_and_document() {
 }
 
 #[test]
+fn test_anthropic_to_responses_keeps_text_document_body_and_title() {
+    // Claude Code sends attached .log/.txt files as text documents (#10327).
+    let input = json!({
+        "model":"gpt-5",
+        "messages":[{"role":"user","content":[
+            {"type":"document","title":"attachment-test.log","source":{
+                "type":"text","media_type":"text/plain",
+                "data":"ATTACHMENT_MARKER_7F3A\nThis is a plain-text attachment.\n"
+            }},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"abc123"}},
+            {"type":"text","text":"Return the marker."}
+        ]}]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let content = result["input"][0]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 3);
+    assert_eq!(
+        content[0],
+        json!({
+            "type":"input_text",
+            "text":"<document title=\"attachment-test.log\">\nATTACHMENT_MARKER_7F3A\nThis is a plain-text attachment.\n</document>"
+        })
+    );
+    assert_eq!(content[1]["type"], "input_image");
+    assert_eq!(content[2]["text"], "Return the marker.");
+}
+
+#[test]
+fn test_anthropic_to_responses_tool_result_text_document_becomes_text() {
+    let input = json!({
+        "model":"gpt-5",
+        "messages":[{"role":"user","content":[{
+            "type":"tool_result",
+            "tool_use_id":"call_1",
+            "is_error":true,
+            "content":[
+                {"type":"document","source":{"type":"text","media_type":"text/plain","data":"line one"}}
+            ]
+        }]}]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let output = result["input"][0]["output"].as_array().unwrap();
+    assert_eq!(
+        output[1],
+        json!({"type":"input_text","text":"<document>\nline one\n</document>"})
+    );
+}
+
+#[test]
 fn test_responses_to_anthropic_simple() {
     let input = json!({
         "id": "resp_123",
@@ -1783,7 +1834,11 @@ fn test_responses_to_anthropic_with_function_call() {
             "arguments": "{\"location\": \"Tokyo\"}",
             "status": "completed"
         }],
-        "usage": {"input_tokens": 10, "output_tokens": 15}
+        "usage": {
+            "input_tokens": 10,
+            "input_tokens_details": {"cached_tokens": 4},
+            "output_tokens": 15
+        }
     });
 
     let result = responses_to_anthropic_with_web_search_options(input, None, None).unwrap();
@@ -1792,6 +1847,10 @@ fn test_responses_to_anthropic_with_function_call() {
     assert_eq!(result["content"][0]["name"], "get_weather");
     assert_eq!(result["content"][0]["input"]["location"], "Tokyo");
     assert_eq!(result["stop_reason"], "tool_use");
+    assert_eq!(
+        result["usage"],
+        json!({"input_tokens": 6, "output_tokens": 15, "cache_read_input_tokens": 4})
+    );
 }
 
 #[test]
@@ -2521,14 +2580,110 @@ fn test_codex_oauth_gpt61_keeps_top_level_instructions() {
 }
 
 #[test]
-fn test_non_oauth_gpt62_keeps_top_level_instructions() {
-    // 回归护栏：第三方 Responses 端点即使部署了同名 gpt-6.2 模型，
-    // 非 OAuth 路径行为必须与今日字节级一致
+fn test_standard_responses_gpt62_moves_instructions_to_leading_developer_message() {
+    // 标准 openai_responses API 路由上 GPT-6.2 Sol / Astra 同样不缓存顶层
+    // instructions，必须移入 input[0] 结构化 developer 消息并移除顶层 instructions。
+    for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
+        let input = json!({
+            "model": model,
+            "max_tokens": 1024,
+            "system": "You are Claude Code.",
+            "messages": [{"role": "user", "content": "Hello"}]
+        });
+
+        let result = anthropic_to_responses(input, None, false, false).unwrap();
+
+        assert!(
+            result.get("instructions").is_none(),
+            "top-level instructions must be removed for model={model}"
+        );
+        let input_items = result["input"].as_array().unwrap();
+        assert_eq!(input_items.len(), 2, "model={model}");
+        assert_eq!(
+            input_items[0],
+            json!({
+                "type": "message",
+                "role": "developer",
+                "content": [{ "type": "input_text", "text": "You are Claude Code." }]
+            }),
+            "model={model}"
+        );
+        assert_eq!(input_items[1]["role"], json!("user"), "model={model}");
+        // 标准 Responses 字段不受 Codex OAuth 约束影响
+        assert_eq!(result["max_output_tokens"], json!(1024), "model={model}");
+        assert!(result.get("store").is_none(), "model={model}");
+    }
+}
+
+#[test]
+fn test_standard_responses_gpt62_moves_array_system_with_billing_header() {
     let input = json!({
         "model": "gpt-6.2-sol",
         "max_tokens": 1024,
-        "system": "You are Claude Code.",
+        "system": [
+            {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.119.47e; cc_entrypoint=sdk-cli; cch=a7754;\n\nYou are Claude Code."},
+            {"type": "text", "text": ""},
+            {"type": "text", "text": "Follow the tool contract."}
+        ],
         "messages": [{"role": "user", "content": "Hello"}]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+
+    assert!(result.get("instructions").is_none());
+    assert_eq!(
+        result["input"][0],
+        json!({
+            "type": "message",
+            "role": "developer",
+            "content": [{
+                "type": "input_text",
+                "text": "You are Claude Code.\n\nFollow the tool contract."
+            }]
+        })
+    );
+    let serialized = result.to_string();
+    assert!(!serialized.contains("x-anthropic-billing-header"));
+    assert_eq!(serialized.matches("You are Claude Code.").count(), 1);
+}
+
+#[test]
+fn test_standard_responses_gpt62_without_system_omits_developer_and_instructions() {
+    for system in [
+        None,
+        Some(json!("")),
+        Some(json!(
+            "x-anthropic-billing-header: cc_version=2.1.119.47e; cch=abc;\n"
+        )),
+    ] {
+        let mut input = json!({
+            "model": "gpt-6.2-sol",
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": "Hello"}]
+        });
+        if let Some(sys) = system {
+            input["system"] = sys;
+        }
+
+        let result = anthropic_to_responses(input, None, false, false).unwrap();
+
+        assert!(result.get("instructions").is_none());
+        let input_items = result["input"].as_array().unwrap();
+        assert_eq!(input_items.len(), 1);
+        assert_eq!(input_items[0]["role"], json!("user"));
+    }
+}
+
+#[test]
+fn test_standard_responses_gpt62_skips_developer_promotion_with_previous_response_id() {
+    // 1) anthropic_to_responses 检测到 previous_response_id 时，保留顶层 instructions，
+    //    避免向续接增量 input 注入重复的 developer 消息。
+    let input = json!({
+        "model": "gpt-6.2-sol",
+        "max_tokens": 1024,
+        "previous_response_id": "resp_prev_123",
+        "system": "You are Claude Code.",
+        "messages": [{"role": "user", "content": "Continue"}]
     });
 
     let result = anthropic_to_responses(input, None, false, false).unwrap();
@@ -2537,6 +2692,242 @@ fn test_non_oauth_gpt62_keeps_top_level_instructions() {
     let input_items = result["input"].as_array().unwrap();
     assert_eq!(input_items.len(), 1);
     assert_eq!(input_items[0]["role"], json!("user"));
+
+    // 2) 直接对含 previous_response_id 的 Responses 请求体调用 helper 同样受保护。
+    let mut responses_body = json!({
+        "model": "gpt-6.2-astra",
+        "previous_response_id": "resp_prev_456",
+        "instructions": "You are Claude Code.",
+        "input": [{"role": "user", "content": [{"type": "input_text", "text": "Continue"}]}]
+    });
+
+    assert!(!promote_gpt62_instructions_to_developer(
+        &mut responses_body,
+        false
+    ));
+    assert_eq!(
+        responses_body["instructions"],
+        json!("You are Claude Code.")
+    );
+    assert_eq!(responses_body["input"].as_array().unwrap().len(), 1);
+    assert_eq!(responses_body["input"][0]["role"], json!("user"));
+}
+
+#[test]
+fn test_responses_non_gpt62_models_keep_top_level_instructions() {
+    // 对照组与兼容性：gpt-6.1-terra / gpt-6.1-sol / gpt-6-luna / gpt-5.4
+    // 均保持顶层 instructions 不动。
+    for model in ["gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.4"] {
+        for is_codex_oauth in [false, true] {
+            let input = json!({
+                "model": model,
+                "max_tokens": 1024,
+                "system": "You are Claude Code.",
+                "messages": [{"role": "user", "content": "Hello"}]
+            });
+
+            let result = anthropic_to_responses(input, None, is_codex_oauth, false).unwrap();
+
+            assert_eq!(
+                result["instructions"],
+                json!("You are Claude Code."),
+                "model={model}, is_codex_oauth={is_codex_oauth}"
+            );
+            let input_items = result["input"].as_array().unwrap();
+            assert_eq!(
+                input_items.len(),
+                1,
+                "model={model}, is_codex_oauth={is_codex_oauth}"
+            );
+            assert_eq!(
+                input_items[0]["role"],
+                json!("user"),
+                "model={model}, is_codex_oauth={is_codex_oauth}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_derive_stable_responses_prompt_cache_key_reuses_and_isolates_prefixes() {
+    let tools_a = json!([{
+        "name": "read_file",
+        "description": "Read a file",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "limit": {"type": "integer"}
+            },
+            "required": ["path"]
+        }
+    }]);
+    // 相同工具定义但对象键顺序不同，应产出完全一致的稳定 key
+    let tools_a_reordered = json!([{
+        "name": "read_file",
+        "description": "Read a file",
+        "input_schema": {
+            "required": ["path"],
+            "properties": {
+                "limit": {"type": "integer"},
+                "path": {"type": "string"}
+            },
+            "type": "object"
+        }
+    }]);
+    let tools_b = json!([{
+        "name": "bash",
+        "description": "Run shell command",
+        "input_schema": {"type": "object"}
+    }]);
+
+    let turn_1 = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-sol",
+            "system": "x-anthropic-billing-header: cc_version=2.1; cch=11111;\n\nYou are Claude Code.",
+            "tools": tools_a,
+            "messages": [{"role": "user", "content": "First session question"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let new_session = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-sol",
+            "system": "x-anthropic-billing-header: cc_version=2.1; cch=99999;\n\nYou are Claude Code.",
+            "tools": tools_a_reordered,
+            "messages": [{"role": "user", "content": "Subagent unrelated prompt"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+
+    let key_1 = derive_stable_responses_prompt_cache_key(&turn_1).unwrap();
+    let key_2 = derive_stable_responses_prompt_cache_key(&new_session).unwrap();
+    assert_eq!(key_1, key_2);
+    assert!(key_1.starts_with("ccs-pck-"));
+    assert_eq!(key_1.len(), 40);
+    assert!(key_1.len() <= 64);
+
+    // 不同模型、不同工具集、不同 developer 提示词必须隔离到不同 key
+    let diff_model = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-astra",
+            "system": "You are Claude Code.",
+            "tools": tools_a,
+            "messages": [{"role": "user", "content": "Hello"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let diff_tools = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-sol",
+            "system": "You are Claude Code.",
+            "tools": tools_b,
+            "messages": [{"role": "user", "content": "Hello"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let diff_system = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-sol",
+            "system": "You are Claude Desktop.",
+            "tools": tools_a,
+            "messages": [{"role": "user", "content": "Hello"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+
+    assert_ne!(
+        key_1,
+        derive_stable_responses_prompt_cache_key(&diff_model).unwrap()
+    );
+    assert_ne!(
+        key_1,
+        derive_stable_responses_prompt_cache_key(&diff_tools).unwrap()
+    );
+    assert_ne!(
+        key_1,
+        derive_stable_responses_prompt_cache_key(&diff_system).unwrap()
+    );
+
+    // 超长多字节 UTF-8 developer 提示词：仅取 4096 字节安全前缀，
+    // 末尾动态附注变化不影响稳定 key 且不会在多字节字符边界 panic。
+    let shared_cjk_prefix = "缓存前缀".repeat(400); // 4800 bytes (> 4096)
+    let long_a = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-sol",
+            "system": format!("{shared_cjk_prefix}\nDynamic tail A"),
+            "messages": [{"role": "user", "content": "Hi"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let long_b = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-sol",
+            "system": format!("{shared_cjk_prefix}\nDynamic tail B"),
+            "messages": [{"role": "user", "content": "Bye"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        derive_stable_responses_prompt_cache_key(&long_a),
+        derive_stable_responses_prompt_cache_key(&long_b)
+    );
+
+    // 对照模型、previous_response_id 以及无静态前缀请求均返回 None
+    for model in ["gpt-6.1-terra", "gpt-6-luna"] {
+        let non_gpt62 = anthropic_to_responses(
+            json!({
+                "model": model,
+                "system": "You are Claude Code.",
+                "messages": [{"role": "user", "content": "Hello"}]
+            }),
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(
+            derive_stable_responses_prompt_cache_key(&non_gpt62).is_none(),
+            "model={model}"
+        );
+    }
+
+    let mut with_prev = turn_1.clone();
+    with_prev["previous_response_id"] = json!("resp_prev_999");
+    assert!(derive_stable_responses_prompt_cache_key(&with_prev).is_none());
+
+    let bare_gpt62 = anthropic_to_responses(
+        json!({
+            "model": "gpt-6.2-sol",
+            "messages": [{"role": "user", "content": "Hello"}]
+        }),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(derive_stable_responses_prompt_cache_key(&bare_gpt62).is_none());
 }
 
 #[test]
@@ -3034,4 +3425,52 @@ fn test_build_usage_cache_tokens_without_input_output() {
     assert_eq!(result["output_tokens"], json!(0));
     assert_eq!(result["cache_read_input_tokens"], json!(60));
     assert_eq!(result["cache_creation_input_tokens"], json!(20));
+}
+
+#[test]
+fn demote_mid_conversation_system_messages_keeps_leading_and_tool_outputs_adjacent() {
+    let mut result = json!({
+        "model": "gemini-4-hydrogen",
+        "instructions": "You are Claude Code.",
+        "input": [
+            { "role": "system", "content": [{ "type": "input_text", "text": "leading" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hello" }] },
+            { "type": "function_call", "call_id": "call_1", "name": "read", "arguments": "{}" },
+            { "role": "system", "content": [{ "type": "input_text", "text": "between" }] },
+            { "type": "function_call_output", "call_id": "call_1", "output": "ok" },
+            { "role": "system", "content": [{ "type": "input_text", "text": "" }] },
+            { "role": "system", "content": "" },
+            { "role": "system", "content": [{ "type": "input_text", "text": "tail" }] }
+        ]
+    });
+
+    demote_mid_conversation_system_messages(&mut result);
+
+    assert_eq!(result["instructions"], "You are Claude Code.");
+    assert_eq!(
+        result["input"],
+        json!([
+            { "role": "system", "content": [{ "type": "input_text", "text": "leading" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hello" }] },
+            { "type": "function_call", "call_id": "call_1", "name": "read", "arguments": "{}" },
+            { "type": "function_call_output", "call_id": "call_1", "output": "ok" },
+            { "role": "user", "content": [{ "type": "input_text", "text": "between" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "tail" }] }
+        ])
+    );
+}
+
+#[test]
+fn demote_mid_conversation_system_messages_leaves_requests_without_mid_system_untouched() {
+    let original = json!({
+        "model": "gemini-4-hydrogen",
+        "instructions": "You are Claude Code.",
+        "input": [
+            { "role": "system", "content": [{ "type": "input_text", "text": "leading" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hello" }] }
+        ]
+    });
+    let mut result = original.clone();
+    demote_mid_conversation_system_messages(&mut result);
+    assert_eq!(result, original);
 }

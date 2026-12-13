@@ -13,10 +13,13 @@ use crate::services::s3::{self, S3Credentials};
 use crate::settings::{update_s3_sync_status, S3SyncSettings, WebDavSyncStatus};
 
 use super::sync_protocol::{
-    apply_snapshot, build_local_snapshot, localized, persist_sync_success_best_effort, sha256_hex,
-    validate_artifact_size_limit, validate_manifest_compat, verify_artifact, ArtifactMeta,
-    RemoteLayout, SyncManifest, DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_ARTIFACT_BYTES,
-    PROTOCOL_VERSION, REMOTE_DB_SQL, REMOTE_MANIFEST, REMOTE_SKILLS_ZIP,
+    apply_snapshot, build_local_snapshot, decrypt_artifact_from_download,
+    encrypt_artifact_for_upload, inspect_remote_encryption, localized,
+    persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
+    validate_download_against_remote_encryption, validate_manifest_compat,
+    validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, RemoteLayout,
+    SyncManifest, DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
+    REMOTE_DB_SQL, REMOTE_MANIFEST, REMOTE_SKILLS_ZIP,
 };
 
 #[cfg(test)]
@@ -37,20 +40,47 @@ pub async fn check_connection(settings: &S3SyncSettings) -> Result<(), AppError>
 pub async fn upload(
     db: &crate::database::Database,
     settings: &mut S3SyncSettings,
+    allow_plaintext_overwrite: bool,
 ) -> Result<Value, AppError> {
     settings.validate()?;
     let creds = creds_for(settings);
+    let enc_key = settings.encryption_key.trim();
 
-    let snapshot = build_local_snapshot(db)?;
+    // Check existing remote manifest before uploading so a device without
+    // the key (or with a mismatched key) never overwrites an encrypted snapshot.
+    let manifest_key = s3_key(settings, REMOTE_MANIFEST);
+    let existing_manifest: Option<SyncManifest> =
+        match s3::get_object(&creds, &manifest_key, MAX_MANIFEST_BYTES).await? {
+            Some((bytes, _)) => {
+                Some(serde_json::from_slice(&bytes).map_err(|e| AppError::Json {
+                    path: REMOTE_MANIFEST.to_string(),
+                    source: e,
+                })?)
+            }
+            None => None,
+        };
+    validate_upload_against_remote_encryption(
+        existing_manifest.as_ref(),
+        enc_key,
+        allow_plaintext_overwrite,
+    )?;
+
+    let snapshot = build_local_snapshot(db, enc_key)?;
+
+    // Optionally encrypt artifacts before upload (content type becomes opaque
+    // binary when encryption is active).
+    let (db_bytes, db_mime) =
+        encrypt_artifact_for_upload(snapshot.db_sql, "application/sql", enc_key)?;
+    let (skills_bytes, skills_mime) =
+        encrypt_artifact_for_upload(snapshot.skills_zip, "application/zip", enc_key)?;
 
     // Upload order: artifacts first, manifest last (best-effort consistency)
     let db_key = s3_key(settings, REMOTE_DB_SQL);
-    s3::put_object(&creds, &db_key, snapshot.db_sql, "application/sql").await?;
+    s3::put_object(&creds, &db_key, db_bytes, db_mime).await?;
 
     let skills_key = s3_key(settings, REMOTE_SKILLS_ZIP);
-    s3::put_object(&creds, &skills_key, snapshot.skills_zip, "application/zip").await?;
+    s3::put_object(&creds, &skills_key, skills_bytes, skills_mime).await?;
 
-    let manifest_key = s3_key(settings, REMOTE_MANIFEST);
     s3::put_object(
         &creds,
         &manifest_key,
@@ -103,6 +133,7 @@ pub async fn download(
         })?;
 
     validate_manifest_compat(&manifest, RemoteLayout::Current)?;
+    validate_download_against_remote_encryption(&manifest, settings.encryption_key.trim())?;
 
     // Download and verify artifacts
     let db_sql = download_and_verify(settings, &creds, REMOTE_DB_SQL, &manifest.artifacts).await?;
@@ -134,6 +165,8 @@ pub async fn fetch_remote_info(settings: &S3SyncSettings) -> Result<Option<Value
     })?;
 
     let compatible = validate_manifest_compat(&manifest, RemoteLayout::Current).is_ok();
+    let encryption_status =
+        inspect_remote_encryption(Some(&manifest), settings.encryption_key.trim());
 
     let payload = serde_json::json!({
         "deviceName": manifest.device_name,
@@ -146,6 +179,8 @@ pub async fn fetch_remote_info(settings: &S3SyncSettings) -> Result<Option<Value
         "artifacts": manifest.artifacts.keys().collect::<Vec<_>>(),
         "layout": RemoteLayout::Current.as_str(),
         "remotePath": s3_dir_display(settings),
+        "encrypted": manifest.encryption.is_some(),
+        "encryptionStatus": encryption_status.as_str(),
     });
 
     Ok(Some(payload))
@@ -188,7 +223,7 @@ async fn download_and_verify(
     validate_artifact_size_limit(artifact_name, meta.size)?;
 
     let key = s3_key(settings, artifact_name);
-    let (bytes, _) = s3::get_object(creds, &key, MAX_SYNC_ARTIFACT_BYTES as usize)
+    let (bytes, _) = s3::get_object(creds, &key, MAX_SYNC_DOWNLOAD_BYTES)
         .await?
         .ok_or_else(|| {
             localized(
@@ -197,6 +232,10 @@ async fn download_and_verify(
                 format!("Remote artifact file missing: {artifact_name}"),
             )
         })?;
+
+    // Decrypt if encrypted and key is configured
+    let bytes =
+        decrypt_artifact_from_download(bytes, settings.encryption_key.trim(), artifact_name)?;
 
     verify_artifact(&bytes, artifact_name, meta)?;
     Ok(bytes)

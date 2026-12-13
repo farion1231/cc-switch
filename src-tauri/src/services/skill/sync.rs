@@ -8,7 +8,10 @@ impl SkillService {
     /// 创建符号链接（跨平台）
     ///
     /// - Unix: 使用 std::os::unix::fs::symlink
-    /// - Windows: 使用 std::os::windows::fs::symlink_dir
+    /// - Windows: 先用 std::os::windows::fs::symlink_dir；没开开发者模式、也不是管理员时
+    ///   它报缺权限，这时退回目录联接（junction），普通用户也能建。std 把 junction 也当
+    ///   符号链接（`is_symlink` 为真、`read_link` 读得出目标、`remove_dir` 只删链接），
+    ///   所以检测、校验和删除不用另写分支。
     ///
     /// 命令层用 `to_string()` 把错误交给前端，只显示最外层 context，所以系统错误
     /// （如 Windows 的 `os error 5`）必须写进消息本身，否则用户只看到「失败」。
@@ -16,7 +19,26 @@ impl SkillService {
         #[cfg(unix)]
         let result = std::os::unix::fs::symlink(src, dest);
         #[cfg(windows)]
-        let result = std::os::windows::fs::symlink_dir(src, dest);
+        let result = match std::os::windows::fs::symlink_dir(src, dest) {
+            Ok(()) => Ok(()),
+            // 1314 = ERROR_PRIVILEGE_NOT_HELD：缺建符号链接的权限。其他错误（目标已存在、
+            // WSL 共享拒绝等）junction 一样建不成，原样报出。
+            Err(error) if error.raw_os_error() != Some(1314) => Err(error),
+            Err(error) => match Self::create_junction(src, dest) {
+                Ok(()) => {
+                    log::info!(
+                        "目录符号链接创建失败（{error}），已改用目录联接: {} -> {}",
+                        src.display(),
+                        dest.display()
+                    );
+                    Ok(())
+                }
+                Err(junction_error) => {
+                    log::warn!("目录联接也创建失败: {junction_error}");
+                    Err(error)
+                }
+            },
+        };
         result.map_err(|error| {
             anyhow!(
                 "创建符号链接失败: {} -> {}: {error}",
@@ -24,6 +46,49 @@ impl SkillService {
                 dest.display()
             )
         })
+    }
+
+    /// 用 `mklink /J` 建目录联接。junction 只认绝对路径，目标先转成绝对路径。
+    ///
+    /// 路径里有来自技能仓库的目录名，而 `cmd` 会解释 `&`、`|` 等元字符，`Command::arg`
+    /// 的转义防不住它，所以两个路径都自己加双引号、经 `raw_arg` 原样交给 cmd：引号里的
+    /// 元字符按字面处理；`/V:OFF` 关掉 `!` 延迟展开，`/D` 不跑注册表里的 AutoRun。引号里
+    /// 仍会展开的 `%` 直接拒绝（Windows 路径本来就不能含 `"`）。
+    #[cfg(windows)]
+    pub(super) fn create_junction(src: &Path, dest: &Path) -> std::io::Result<()> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        fn quoted(path: &Path) -> std::io::Result<String> {
+            match path.to_str() {
+                Some(text) if !text.contains(['"', '%']) => Ok(format!("\"{text}\"")),
+                _ => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("路径不能交给 mklink: {}", path.display()),
+                )),
+            }
+        }
+
+        let link = std::path::absolute(dest)?;
+        let target = std::path::absolute(src)?;
+        let output = std::process::Command::new("cmd")
+            .raw_arg(format!(
+                "/D /V:OFF /C mklink /J {} {}",
+                quoted(&link)?,
+                quoted(&target)?
+            ))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "mklink /J 失败（{}）: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
     }
 
     /// 检查路径是否为符号链接
@@ -60,12 +125,13 @@ impl SkillService {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::WorkBuddy
+                | AppType::Codebuddy
         ) {
             return Ok(());
         }
         let destination = app_dir.join(directory);
         if destination.exists() || Self::is_symlink(&destination) {
-            Self::ensure_pi_skill_destination_matches(source, &destination, directory)?;
+            Self::ensure_pi_skill_destination_matches(source, &destination, directory, app)?;
         }
         Ok(())
     }
@@ -94,8 +160,9 @@ impl SkillService {
         source: &Path,
         destination: &Path,
         directory: &str,
+        app: &AppType,
     ) -> Result<()> {
-        Self::inspect_pi_skill_destination(source, destination, directory).map(|_| ())
+        Self::inspect_pi_skill_destination(source, destination, directory, app).map(|_| ())
     }
 
     pub(super) fn link_points_to_managed_copy(resolved: &Path, source: &Path) -> bool {
@@ -109,6 +176,7 @@ impl SkillService {
         source: &Path,
         destination: &Path,
         directory: &str,
+        app: &AppType,
     ) -> Result<Option<PiSkillDeployment>> {
         if !destination.exists() && !Self::is_symlink(destination) {
             return Ok(None);
@@ -143,7 +211,8 @@ impl SkillService {
         }
 
         Err(anyhow!(
-            "Pi 中已存在同名但内容不同的 Skill，拒绝覆盖或删除: {directory}"
+            "{} 中已存在同名但内容不同的 Skill，拒绝覆盖或删除: {directory}",
+            app.display_name()
         ))
     }
 
@@ -151,8 +220,9 @@ impl SkillService {
         source: &Path,
         destination: &Path,
         directory: &str,
+        app: &AppType,
     ) -> Result<()> {
-        match Self::inspect_pi_skill_destination(source, destination, directory)? {
+        match Self::inspect_pi_skill_destination(source, destination, directory, app)? {
             Some(_) => Self::remove_path(destination),
             None => Ok(()),
         }
@@ -163,14 +233,16 @@ impl SkillService {
         destination: &Path,
         directory: &str,
         deployment: &PiSkillDeployment,
+        app: &AppType,
     ) -> Result<()> {
         Self::validate_sync_source_dir(source, directory)?;
+        let label = app.display_name();
 
         match deployment {
             PiSkillDeployment::Symlink { expected_target } => {
                 if !Self::is_symlink(destination) {
                     return Err(anyhow!(
-                        "Pi 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
+                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
                     ));
                 }
                 let target = fs::read_link(destination)?;
@@ -184,11 +256,15 @@ impl SkillService {
                 };
                 if &resolved != expected_target {
                     return Err(anyhow!(
-                        "Pi 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
+                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
                     ));
                 }
-                Self::remove_path(destination)?;
-                Self::create_symlink(source, destination)?;
+                if Self::app_requires_copy_sync(app) {
+                    Self::replace_dest_with_copy(source, destination, directory)?;
+                } else {
+                    Self::remove_path(destination)?;
+                    Self::create_symlink(source, destination)?;
+                }
             }
             PiSkillDeployment::Copy { expected_hash } => {
                 if Self::is_symlink(destination)
@@ -199,7 +275,7 @@ impl SkillService {
                     )
                 {
                     return Err(anyhow!(
-                        "Pi 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
+                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
                     ));
                 }
                 Self::replace_dest_with_copy(source, destination, directory)?;
@@ -212,6 +288,34 @@ impl SkillService {
     /// 获取当前同步方式配置
     pub(super) fn get_sync_method() -> SyncMethod {
         crate::settings::get_skill_sync_method()
+    }
+
+    /// Windows 上 Antigravity（AGY）扫描 skills 目录时会跳过 NTFS ReparsePoint（含符号链接和目录联接），
+    /// 只识别真实目录，因此必须始终以复制方式落盘。
+    pub(super) fn app_requires_copy_sync(app: &AppType) -> bool {
+        cfg!(windows) && matches!(app, AppType::Agy)
+    }
+
+    /// 计算应用与目标路径实际应采用的同步方式。
+    pub(super) fn effective_sync_method(app: &AppType, dest: &Path) -> SyncMethod {
+        let sync_method = Self::get_sync_method();
+        if Self::app_requires_copy_sync(app) {
+            if sync_method != SyncMethod::Copy {
+                log::debug!(
+                    "Windows 上 {:?} 无法识别符号链接/目录联接，改用真实目录复制: {}",
+                    app,
+                    dest.display()
+                );
+            }
+            return SyncMethod::Copy;
+        }
+        // WSL targets reject directory symlinks outright (ERROR_ACCESS_DENIED),
+        // so Auto skips the doomed symlink attempt and goes straight to copy.
+        if matches!(sync_method, SyncMethod::Auto) && crate::config::is_wsl_path(dest) {
+            SyncMethod::Copy
+        } else {
+            sync_method
+        }
     }
 
     /// 同步 Skill 到应用目录（使用 symlink 或 copy）
@@ -248,20 +352,13 @@ impl SkillService {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::WorkBuddy
+                | AppType::Codebuddy
         ) && (dest.exists() || Self::is_symlink(&dest))
         {
-            Self::ensure_pi_skill_destination_matches(&source, &dest, &directory)?;
+            Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
         }
 
-        let sync_method = Self::get_sync_method();
-        // WSL targets reject directory symlinks outright (ERROR_ACCESS_DENIED),
-        // so Auto skips the doomed symlink attempt and goes straight to copy.
-        let sync_method =
-            if matches!(sync_method, SyncMethod::Auto) && crate::config::is_wsl_path(&dest) {
-                SyncMethod::Copy
-            } else {
-                sync_method
-            };
+        let sync_method = Self::effective_sync_method(app, &dest);
 
         match sync_method {
             SyncMethod::Auto => {
@@ -456,9 +553,10 @@ impl SkillService {
                     | AppType::Omp
                     | AppType::Copilot
                     | AppType::WorkBuddy
+                    | AppType::Codebuddy
             ) {
                 let source = ssot_dir.join(&directory);
-                Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory)?;
+                Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
             }
             Self::remove_path(&skill_path)?;
             log::debug!("Skill {directory} 已从 {app:?} 删除");
@@ -528,7 +626,7 @@ impl SkillService {
             .map(|skill| (skill.directory.to_lowercase(), skill))
             .collect();
 
-        // Unselected MCode, Agy, Kimi, Copilot and WorkBuddy directories may have been installed outside CC Switch.
+        // Unselected MCode, Agy, Kimi, Copilot, WorkBuddy and CodeBuddy directories may have been installed outside CC Switch.
         // Explicit disable/uninstall handles removal of managed deployments.
         if app_dir.exists()
             && !matches!(
@@ -539,6 +637,7 @@ impl SkillService {
                     | AppType::Dsh
                     | AppType::Copilot
                     | AppType::WorkBuddy
+                    | AppType::Codebuddy
             )
         {
             for entry in fs::read_dir(&app_dir)? {
@@ -582,5 +681,67 @@ impl SkillService {
         }
 
         Ok(failed)
+    }
+
+    /// Windows 启动自愈：把 AGY skills 目录里旧版本遗留的符号链接/目录联接（ReparsePoint）
+    /// 替换为真实目录副本，避免 Antigravity 扫描时静默跳过。
+    /// 指向外部目录的链接会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
+    #[cfg(not(windows))]
+    pub fn repair_windows_agy_skill_links(_db: &Arc<Database>) -> Result<usize> {
+        Ok(0)
+    }
+
+    /// Windows 启动自愈：把 AGY skills 目录里旧版本遗留的符号链接/目录联接（ReparsePoint）
+    /// 替换为真实目录副本，避免 Antigravity 扫描时静默跳过。
+    /// 指向外部目录的链接会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
+    #[cfg(windows)]
+    pub fn repair_windows_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
+        let _state_guard = skill_state_write_guard();
+        let skills = db.get_all_installed_skills()?;
+        let agy_dirs: Vec<String> = skills
+            .into_values()
+            .filter(|skill| skill.apps.agy)
+            .map(|skill| skill.directory)
+            .collect();
+        if agy_dirs.is_empty() {
+            return Ok(0);
+        }
+
+        let ssot_dir = Self::get_ssot_dir()?;
+        let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, &AppType::Agy)?;
+        if !app_dir.exists() {
+            return Ok(0);
+        }
+
+        let mut repaired = 0usize;
+        for raw_dir in agy_dirs {
+            let directory = match Self::require_valid_directory(&raw_dir) {
+                Ok(dir) => dir,
+                Err(err) => {
+                    log::warn!("跳过非法 AGY Skill 目录名 {raw_dir}: {err}");
+                    continue;
+                }
+            };
+            let dest = app_dir.join(&directory);
+            if !Self::is_symlink(&dest) {
+                continue;
+            }
+            match Self::sync_to_app_dir(&directory, &AppType::Agy) {
+                Ok(()) => {
+                    repaired += 1;
+                    log::info!(
+                        "已将 Windows AGY Skill 链接修复为真实目录副本: {}",
+                        dest.display()
+                    );
+                }
+                Err(err) => {
+                    log::warn!(
+                        "修复 Windows AGY Skill 链接失败，已跳过 {}: {err:#}",
+                        dest.display()
+                    );
+                }
+            }
+        }
+        Ok(repaired)
     }
 }
