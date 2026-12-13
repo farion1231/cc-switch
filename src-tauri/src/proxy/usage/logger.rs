@@ -60,19 +60,22 @@ impl UsageSemantic {
     }
 
     fn sha256(&self) -> String {
-        let encoded = serde_json::to_vec(&(
-            &self.app_type,
-            &self.provider_id,
-            &self.model,
-            self.input_token_semantics,
-            self.input_tokens,
-            self.output_tokens,
-            self.cache_read_tokens,
-            self.cache_creation_tokens,
-            self.cache_creation_1h_tokens,
-            self.status_code,
-        ))
-        .expect("usage semantic tuple is serializable");
+        let mut fields: Vec<serde_json::Value> = vec![
+            self.app_type.as_str().into(),
+            self.provider_id.as_str().into(),
+            self.model.as_str().into(),
+            self.input_token_semantics.into(),
+            self.input_tokens.into(),
+            self.output_tokens.into(),
+            self.cache_read_tokens.into(),
+            self.cache_creation_tokens.into(),
+        ];
+        // 旧行补列后 1h 数量为 0，重放时必须保留原来的九字段后备 ID。
+        if self.cache_creation_1h_tokens != 0 {
+            fields.push(self.cache_creation_1h_tokens.into());
+        }
+        fields.push(self.status_code.into());
+        let encoded = serde_json::to_vec(&fields).expect("usage semantic fields are serializable");
         Sha256::digest(encoded)
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -677,6 +680,59 @@ mod tests {
         assert!(rows[1].0.starts_with("shared-id:collision:"));
         assert_eq!(rows[1].1, 20);
         assert_eq!(crate::usage_events::take_test_notify_count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_reuses_pre_upgrade_collision_id_without_notifying() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+        // The old writer hashed these nine fields, before the 1h column existed.
+        let legacy = br#"["codex","provider-1","gpt-5.6",1,20,5,2,0,200]"#;
+        let fallback = format!("shared-id:collision:{:x}", Sha256::digest(legacy));
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, app_type, provider_id, model, input_token_semantics,
+                    input_tokens, output_tokens, cache_read_tokens, latency_ms, status_code, created_at
+                 ) VALUES
+                    ('shared-id', 'codex', 'provider-1', 'gpt-5.6', 1, 10, 5, 2, 10, 200, 1),
+                    (?1, 'codex', 'provider-1', 'gpt-5.6', 1, 20, 5, 2, 10, 200, 1)",
+                [&fallback],
+            )?;
+        }
+        crate::usage_events::take_test_notify_count();
+        logger.log_request(&request_log("shared-id", 20))?;
+
+        let conn = crate::database::lock_conn!(db.conn);
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |row| {
+            row.get(0)
+        })?;
+        assert_eq!(count, 2);
+        assert_eq!(crate::usage_events::take_test_notify_count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn collision_ids_distinguish_one_hour_cache_writes() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+        let mut log = request_log("mixed-cache", 20);
+        log.app_type = "claude".to_string();
+        log.usage.cache_creation_tokens = 10;
+        for one_hour in [0, 3, 7, 3, 7] {
+            log.usage.cache_creation_1h_tokens = one_hour;
+            logger.log_request(&log)?;
+        }
+        let conn = crate::database::lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT cache_creation_1h_tokens FROM proxy_request_logs ORDER BY cache_creation_1h_tokens",
+        )?;
+        let counts = stmt
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(counts, [0, 3, 7]);
         Ok(())
     }
 
