@@ -13,6 +13,7 @@ import {
 type Result =
   | "available"
   | "capacity"
+  | "policyCapacity"
   | "quota"
   | "rate"
   | "auth"

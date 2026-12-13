@@ -1,5 +1,6 @@
 {
   "codexProbe": {
+    "policyCapacity": "Politika nedeniyle kapasite kullanılamıyor",
     "title": "Kapasiteyi denetle",
     "hint": "Model kimliğini girin. Tek bir gerçek istek kota tüketebilir. Kapasite hatası hesap kısıtlamasını kanıtlamaz.",
     "run": "Denetle",

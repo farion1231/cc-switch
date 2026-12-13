@@ -9,6 +9,7 @@ use std::time::Duration;
 pub enum Probe {
     Available,
     Capacity,
+    PolicyCapacity,
     Quota,
     Rate,
     Auth,
@@ -37,7 +38,12 @@ fn failure(status: u16, body: &Value) -> Probe {
         || text.contains("insufficient_quota")
     {
         Probe::Quota
+    } else if text.contains("policy_capacity_unavailable")
+        || text.contains("policy-restricted capacity")
+    {
+        Probe::PolicyCapacity
     } else if text.contains("at capacity")
+        || text.contains("server_is_overloaded")
         || text.contains("capacity_exceeded")
         || text.contains("capacity_limit")
         || text.contains("capacity_unavailable")
@@ -154,6 +160,10 @@ mod tests {
         assert_eq!(failure(403, &busy), Probe::Auth);
         assert_eq!(failure(429, &Value::Null), Probe::Rate);
         assert_eq!(failure(503, &Value::Null), Probe::Unknown);
+        let overload = json!({"error":{"code":"server_is_overloaded"}});
+        assert_eq!(failure(503, &overload), Probe::Capacity);
+        let policy = json!({"code":"policy_capacity_unavailable"});
+        assert_eq!(failure(429, &policy), Probe::PolicyCapacity);
         let quota = json!({"detail":{"code":"usage_limit_reached"}});
         assert_eq!(failure(429, &quota), Probe::Quota);
     }
