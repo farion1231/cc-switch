@@ -7,7 +7,10 @@ import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { SearchField } from "@/components/ui/search-field";
 import { CHECKBOX_CLASS, V7Dialog } from "@/components/mcp/formBits";
-import type { FetchedModel } from "@/lib/api/model-fetch";
+import {
+  previewCodexCatalogSwitch,
+  type FetchedModel,
+} from "@/lib/api/model-fetch";
 import {
   resolveModelMetadata,
   type PresetModelSource,
@@ -27,7 +30,13 @@ interface ModelMetadataSourceProps {
   presets?: () => readonly PresetModelSource[];
 }
 
+export interface CodexCatalogSource {
+  config: string;
+  onChange: (draft: string) => void;
+}
+
 interface FetchedModelPickerProps {
+  catalogSource?: CodexCatalogSource;
   models: FetchedModel[];
   /** 列表里已有的模型 ID（调用方按自己的规则归一，如去掉 [1m]） */
   configuredModelIds: string[];
@@ -65,6 +74,7 @@ export function FetchedModelPicker({
   onApply,
   onFetch,
   onFetchCatalog,
+  catalogSource,
   isFetching,
   metadataSource,
 }: FetchedModelPickerProps) {
@@ -140,6 +150,7 @@ export function FetchedModelPicker({
             setOpen(false);
           }}
           onCancel={() => setOpen(false)}
+          catalogSource={catalog ? catalogSource : undefined}
           onFetch={refresh}
           isFetching={isFetching}
           metadataSource={metadataSource}
@@ -154,6 +165,7 @@ function FetchedModelPickerBody({
   configuredModelIds,
   onApply,
   onCancel,
+  catalogSource,
   onFetch,
   isFetching,
   metadataSource,
@@ -168,6 +180,34 @@ function FetchedModelPickerBody({
   const [query, setQuery] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
   const [draft, setDraft] = useState<Set<string>>(() => new Set(configured));
+
+  // Read only the current draft, and only while the native picker is open.
+  // A late preview must never overwrite a newer edit.
+  const config = catalogSource?.config;
+  const [preview, setPreview] = useState<{
+    source: string;
+    next?: string | null;
+  }>();
+  useEffect(() => {
+    if (!config) return;
+    let active = true;
+    previewCodexCatalogSwitch(config).then(
+      (next) => {
+        if (active) setPreview({ source: config, next });
+      },
+      () => {
+        if (active) setPreview({ source: config });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [config]);
+  const checked = config && preview?.source === config ? preview : undefined;
+  const checkFailed = checked && checked.next === undefined;
+  const switchDraft = models.some((model) => model.codex && draft.has(model.id))
+    ? checked?.next
+    : null;
 
   const fetchedIds = new Set(models.map((model) => model.id));
   const extraIds = configured.filter((id) => !fetchedIds.has(id));
@@ -249,6 +289,8 @@ function FetchedModelPickerBody({
     });
 
   const apply = () => {
+    // Update the draft first so a simultaneous default-model edit applies on top.
+    if (switchDraft != null) catalogSource?.onChange(switchDraft);
     const configuredSet = new Set(configured);
     onApply({
       add: models
@@ -405,6 +447,18 @@ function FetchedModelPickerBody({
         )}
       </div>
 
+      {(checkFailed || switchDraft != null) && (
+        <p
+          role="alert"
+          className="shrink-0 rounded-md bg-warning-soft px-3 py-2 text-caption text-warning-text"
+        >
+          {t(
+            checkFailed
+              ? "providerForm.modelPicker.invalidConfig"
+              : "providerForm.modelPicker.externalCatalog",
+          )}
+        </p>
+      )}
       <div className="flex shrink-0 justify-end gap-2 pt-1">
         <Button
           type="button"
@@ -418,10 +472,14 @@ function FetchedModelPickerBody({
           type="button"
           variant="solid"
           size="regular"
-          disabled={isFetching}
+          disabled={isFetching || (!!config && checked?.next === undefined)}
           onClick={apply}
         >
-          {t("providerForm.modelPicker.apply")}
+          {t(
+            switchDraft != null
+              ? "providerForm.modelPicker.applyAndSwitch"
+              : "providerForm.modelPicker.apply",
+          )}
         </Button>
       </div>
     </>

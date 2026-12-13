@@ -651,10 +651,17 @@ fn catalog_pointer_for(config_dir: &Path, doc: &DocumentMut) -> String {
 /// 去掉行里自己指定的模型目录指针（[`row_catalog_pointer`]），其余内容原样；行里没有时为
 /// `None`。
 pub fn without_row_catalog(config_text: &str) -> Option<String> {
-    let mut doc = config_text.parse::<DocumentMut>().ok()?;
-    foreign_catalog(&doc)?;
+    try_without_row_catalog(config_text).ok().flatten()
+}
+
+/// The editor must distinguish an invalid draft from a provider with no override.
+pub fn try_without_row_catalog(config_text: &str) -> Result<Option<String>, toml_edit::TomlError> {
+    let mut doc = config_text.parse::<DocumentMut>()?;
+    if foreign_catalog(&doc).is_none() {
+        return Ok(None);
+    }
     doc.remove(MODEL_CATALOG_JSON);
-    Some(doc.to_string())
+    Ok(Some(doc.to_string()))
 }
 
 /// 顶层指向别的目录（不是 CC Switch 生成的那个）的 `model_catalog_json`。

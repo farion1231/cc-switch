@@ -2128,7 +2128,10 @@
     "modelMetadataSourceBoth": "预设和 models.dev",
     "modelPicker": {
       "syncCodex": "同步 Codex 目录",
-      "syncCodexHint": "应用时更新勾选模型的推理级别、上下文窗口和速度等能力。保留显示名和工具模式。",
+      "syncCodexHint": "应用时更新勾选模型的推理级别、上下文窗口和速度等能力。保留显示名和工具模式。Fast 等选项能否显示还取决于客户端和登录方式。",
+      "externalCatalog": "此供应商正在使用自定义模型目录。切换并保存后，Codex 将读取同步目录，原文件会保留。",
+      "applyAndSwitch": "应用并切换目录",
+      "invalidConfig": "无法检查模型目录，请先检查 config.toml。",
       "title": "选择模型",
       "lead": "勾选的模型会加入列表，取消勾选会从列表中移除。",
       "refresh": "重新获取",

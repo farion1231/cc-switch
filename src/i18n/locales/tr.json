@@ -2041,7 +2041,10 @@
     "modelMetadataSourceBoth": "ön ayar ve models.dev",
     "modelPicker": {
       "syncCodex": "Codex kataloğunu eşitle",
-      "syncCodexHint": "Uyguladığınızda seçili modellerin akıl yürütme düzeyleri, bağlam pencereleri ve hız seçenekleri güncellenir. Görünen adlar ve araç modları korunur.",
+      "syncCodexHint": "Uyguladığınızda seçili modellerin akıl yürütme düzeyleri, bağlam pencereleri ve hız seçenekleri güncellenir. Görünen adlar ve araç modları korunur. Fast gibi seçenekler istemciye ve oturum açma yöntemine de bağlıdır.",
+      "externalCatalog": "Bu sağlayıcı özel bir katalog kullanıyor. Geçişi kaydettiğinizde Codex eşitlenen kataloğu kullanır. Orijinal dosya korunur.",
+      "applyAndSwitch": "Uygula ve kataloğu değiştir",
+      "invalidConfig": "Katalog denetlenemedi. Önce config.toml dosyasını kontrol edin.",
       "title": "Modelleri seçin",
       "lead": "İşaretli modeller listeye eklenir; bir modelin işaretini kaldırmak onu listeden kaldırır.",
       "refresh": "Tekrar getir",

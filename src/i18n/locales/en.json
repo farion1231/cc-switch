@@ -2128,7 +2128,10 @@
     "modelMetadataSourceBoth": "preset and models.dev",
     "modelPicker": {
       "syncCodex": "Sync Codex catalog",
-      "syncCodexHint": "Apply updates capabilities such as reasoning levels, context windows and speed tiers for checked models. Display names and tool modes are preserved.",
+      "syncCodexHint": "Apply updates capabilities such as reasoning levels, context windows and speed tiers for checked models. Display names and tool modes are preserved. Options such as Fast also depend on the client and sign-in method.",
+      "externalCatalog": "This provider uses a custom catalog. Switch and save to use the synced catalog in Codex. The original file will be kept.",
+      "applyAndSwitch": "Apply and switch catalog",
+      "invalidConfig": "Unable to check the catalog. Check config.toml first.",
       "title": "Select models",
       "lead": "Checked models are added to the list; unchecking a model removes it from the list.",
       "refresh": "Fetch again",

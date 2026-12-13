@@ -1767,6 +1767,7 @@ pub fn run() {
             commands::apply_profile,
             // Fetch OpenAI-compatible and Anthropic model lists. Response data structure:
             // data[].id, data[]?.owned_by. Special: supports Zhipu OpenAI Responses models[].slug.
+            commands::preview_codex_catalog_switch,
             commands::fetch_models_for_config,
             commands::get_agy_models,
             commands::get_opencode_models,
