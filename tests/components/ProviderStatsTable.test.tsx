@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderStatsTable } from "@/components/usage/ProviderStatsTable";
 import {
@@ -29,8 +30,15 @@ const stat = (overrides: Partial<ProviderStats>): ProviderStats => ({
   totalCost: "1",
   successRate: 100,
   avgLatencyMs: 1_000,
+  cacheReadTokens: 0,
+  cacheableInputTokens: 0,
   ...overrides,
 });
+
+// 列顺序：…Tokens、命中率、成功率、速度、首字
+const hitRateCell = (row: HTMLElement) => row.children[row.children.length - 4];
+const speedCell = (row: HTMLElement) => row.children[row.children.length - 2];
+const firstTokenCell = (row: HTMLElement) => row.lastElementChild;
 
 describe("ProviderStatsTable", () => {
   it("computes speed as total output over total generation time", () => {
@@ -82,9 +90,9 @@ describe("ProviderStatsTable", () => {
     );
 
     const rows = screen.getAllByRole("row").slice(1);
-    expect(rows[0].lastElementChild).toHaveTextContent("≈100tok/s");
-    expect(rows[1].lastElementChild).toHaveTextContent("92tok/s");
-    expect(rows[1].lastElementChild).not.toHaveTextContent("≈");
+    expect(speedCell(rows[0])).toHaveTextContent("≈100tok/s");
+    expect(speedCell(rows[1])).toHaveTextContent("92tok/s");
+    expect(speedCell(rows[1])).not.toHaveTextContent("≈");
   });
 
   it("sorts by requests and replaces average latency with speed", () => {
@@ -116,9 +124,138 @@ describe("ProviderStatsTable", () => {
     ).toBeInTheDocument();
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows[0]).toHaveTextContent("DeepSeek");
-    expect(rows[0].lastElementChild).toHaveTextContent("92tok/s");
+    expect(speedCell(rows[0])).toHaveTextContent("92tok/s");
     expect(rows[1]).toHaveTextContent("Kimi For Coding");
-    expect(rows[1].lastElementChild).toHaveTextContent("—");
+    expect(speedCell(rows[1])).toHaveTextContent("—");
+  });
+
+  it("sorts by a clicked header like the model table, keeping — rows last", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [
+        stat({
+          providerId: "a",
+          providerName: "Kimi For Coding",
+          requestCount: 30,
+        }),
+        stat({
+          providerId: "b",
+          providerName: "DeepSeek",
+          requestCount: 2,
+          speedOutputTokens: 9_200,
+          speedGenerationMs: 100_000,
+        }),
+        stat({
+          providerId: "c",
+          providerName: "anyrouter",
+          requestCount: 9,
+          speedOutputTokens: 1_000,
+          speedGenerationMs: 100_000,
+        }),
+      ],
+    });
+
+    render(
+      <ProviderStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />,
+    );
+
+    const header = (label: string) =>
+      screen.getByRole("columnheader", { name: new RegExp(label) });
+    const click = (label: string) =>
+      fireEvent.click(
+        within(header(label)).getByRole("button", { name: label }),
+      );
+    const order = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.firstElementChild?.textContent);
+
+    expect(header("usage.requests")).toHaveAttribute("aria-sort", "descending");
+    expect(order()).toEqual(["Kimi For Coding", "anyrouter", "DeepSeek"]);
+
+    click("usage.speed");
+    expect(order()).toEqual(["DeepSeek", "anyrouter", "Kimi For Coding"]);
+    click("usage.speed");
+    expect(order()).toEqual(["anyrouter", "DeepSeek", "Kimi For Coding"]);
+    expect(header("usage.speed")).toHaveAttribute("aria-sort", "ascending");
+
+    // 名称不分大小写
+    click("usage.provider");
+    expect(order()).toEqual(["anyrouter", "DeepSeek", "Kimi For Coding"]);
+    click("usage.provider");
+    expect(order()).toEqual(["Kimi For Coding", "DeepSeek", "anyrouter"]);
+  });
+
+  it("shows the cache hit rate from summed counts, or — without cacheable input", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [
+        stat({
+          providerId: "a",
+          requestCount: 5,
+          cacheReadTokens: 873,
+          cacheableInputTokens: 1_000,
+        }),
+        stat({ providerId: "b", requestCount: 3 }),
+      ],
+    });
+
+    render(
+      <ProviderStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />,
+    );
+
+    expect(
+      screen.getByRole("columnheader", { name: /usage.logColumns.hitRate/ }),
+    ).toBeInTheDocument();
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(hitRateCell(rows[0])).toHaveTextContent("87.3%");
+    expect(hitRateCell(rows[0])).toHaveAttribute(
+      "title",
+      "usage.logColumns.hitRateTip",
+    );
+    expect(hitRateCell(rows[1])).toHaveTextContent("—");
+  });
+
+  it("shows the first-token median in seconds, or — without routed streams", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [
+        stat({ providerId: "a", requestCount: 5, firstTokenMedianMs: 2_640 }),
+        stat({ providerId: "b", requestCount: 3, firstTokenMedianMs: null }),
+        // 老后端没有这个字段
+        stat({ providerId: "c", requestCount: 1 }),
+        // 只有会话日志推出来的首字：带 ≈
+        stat({
+          providerId: "d",
+          requestCount: 0,
+          firstTokenMedianMs: null,
+          estFirstTokenMedianMs: 3_300,
+        }),
+        // 两种都有时用精确的
+        stat({
+          providerId: "e",
+          requestCount: 0,
+          firstTokenMedianMs: 1_200,
+          estFirstTokenMedianMs: 3_300,
+        }),
+      ],
+    });
+
+    render(
+      <ProviderStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />,
+    );
+
+    expect(
+      screen.getByRole("columnheader", { name: /usage.firstToken/ }),
+    ).toBeInTheDocument();
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(firstTokenCell(rows[0])).toHaveTextContent("2.6s");
+    expect(firstTokenCell(rows[1])).toHaveTextContent("—");
+    expect(firstTokenCell(rows[2])).toHaveTextContent("—");
+    expect(firstTokenCell(rows[3])).toHaveTextContent("≈3.3s");
+    expect(firstTokenCell(rows[4])).toHaveTextContent("1.2s");
+    expect(firstTokenCell(rows[4])).not.toHaveTextContent("≈");
   });
 
   it.each([false, true])(

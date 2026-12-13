@@ -1,16 +1,3 @@
-export interface ProxyConfig {
-  listen_address: string;
-  listen_port: number;
-  max_retries: number;
-  request_timeout: number;
-  enable_logging: boolean;
-  live_takeover_active?: boolean;
-  // 超时配置
-  streaming_first_byte_timeout: number;
-  streaming_idle_timeout: number;
-  non_streaming_timeout: number;
-}
-
 export interface ProxyStatus {
   running: boolean;
   address: string;
@@ -47,9 +34,13 @@ export interface ProxyTakeoverStatus {
   codex: boolean;
   gemini: boolean;
   grokbuild: boolean;
-  opencode: boolean;
-  openclaw: boolean;
-  hermes: boolean;
+  agy?: boolean;
+}
+
+/** Applied under the backend switch lock, not inferred from a possibly stale UI mode. */
+export interface RouteSwitchResult {
+  kind: "remembered" | "route" | "stack";
+  clientConfigChanged: boolean;
 }
 
 /** 应用当前的连接方式。 */
@@ -79,6 +70,10 @@ export interface ProxyStackMember {
   modelIds: string[];
   /** 这家是默认那家（代理路由）：模型走默认路由，`modelIds` 等默认换到别家后才发布。 */
   route: boolean;
+  /** 这家不做默认、只做成员时发布几个模型（换默认的预览用；默认那家的 `modelIds` 可能为空）。 */
+  memberModels: number;
+  /** Antigravity：这家作为成员发布不了模型的原因（默认那家没有）。 */
+  unpublished?: "cannotRoute" | "wireProtocol" | "noModels";
 }
 
 /**
@@ -92,6 +87,21 @@ export type ProxyStackNotice =
   | "officialModelsBundled"
   | "officialModelsUnavailable"
   | "officialModelsOutdated";
+
+/**
+ * 官方模型列表没取到的原因（`officialModelsBundled` / `officialModelsUnavailable` 时）：先是官方
+ * 列表的，不可用时再跟 Codex 自带列表的。
+ */
+export type ProxyStackNoticeReason =
+  | "noLogin"
+  | "loginStale"
+  | "loginIncomplete"
+  | "noVersion"
+  | "fetchFailed"
+  | "invalidList"
+  | "noCli"
+  | "cliFailed"
+  | "nothingUsable";
 
 /**
  * 还在用旧模型列表的 Codex 客户端（它们只在启动时读模型目录）：`daemon` 是 `codex` 命令行连的
@@ -109,15 +119,29 @@ export interface CodexStaleClients {
   unverified?: boolean;
 }
 
+/** Codex 聚合设置里「子代理模型」下拉的一项：发布的模型和它在合并目录里的推理强度档位。 */
+export interface ProxyStackSubagentModel {
+  /** 发布给客户端的模型 id（第三方为 `ccs-<key>/<model>`，官方为原生 ID），也是写进 `[agents]` 的值。 */
+  id: string;
+  providerId: string;
+  /** `<模型显示名>（<供应商名>）`，和 Codex 模型选择器里一样。 */
+  displayName: string;
+  efforts: string[];
+  defaultEffort?: string;
+}
+
 /** Stack 模式的状态、名单和提示。 */
 export interface ProxyStack {
   /** 在 Stack 模式（代理模式且 Stack 模式开着）。 */
   active: boolean;
   members: ProxyStackMember[];
   notice?: ProxyStackNotice;
+  noticeReasons?: ProxyStackNoticeReason[];
   staleClients?: CodexStaleClients;
   /** `staleClients` 对应的目录和登录：关掉提示后这个值变了（同一个供应商上又改了目录），重新显示。 */
   staleRevision?: string;
+  /** Codex：聚合设置里「子代理模型」下拉的选项，发布 Stack 模型的成员按名单顺序。 */
+  subagentModels?: ProxyStackSubagentModel[];
 }
 
 /** 重启 Codex 守护进程的结果：`notRunning` 表示它没在运行，什么都没做。 */
@@ -138,51 +162,6 @@ export interface ProviderHealth {
   last_failure_at: string | null;
   last_error: string | null;
   updated_at: string;
-}
-
-// 熔断器相关类型
-export interface CircuitBreakerConfig {
-  failureThreshold: number;
-  successThreshold: number;
-  timeoutSeconds: number;
-  errorRateThreshold: number;
-  minRequests: number;
-}
-
-export type CircuitState = "closed" | "open" | "half_open";
-
-export interface CircuitBreakerStats {
-  state: CircuitState;
-  consecutiveFailures: number;
-  consecutiveSuccesses: number;
-  totalRequests: number;
-  failedRequests: number;
-}
-
-// 供应商健康状态枚举
-export enum ProviderHealthStatus {
-  Healthy = "healthy",
-  Degraded = "degraded",
-  Failed = "failed",
-  Unknown = "unknown",
-}
-
-// 扩展 ProviderHealth 以包含前端计算的状态
-export interface ProviderHealthWithStatus extends ProviderHealth {
-  status: ProviderHealthStatus;
-  circuitState?: CircuitState;
-}
-
-export interface ProxyUsageRecord {
-  provider_id: string;
-  app_type: string;
-  endpoint: string;
-  request_tokens: number | null;
-  response_tokens: number | null;
-  status_code: number;
-  latency_ms: number;
-  error: string | null;
-  timestamp: string;
 }
 
 // 故障转移队列条目

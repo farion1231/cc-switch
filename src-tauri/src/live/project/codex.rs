@@ -1,9 +1,10 @@
 //! Codex 的投影：供应商行 → `config.toml` 的关键字段和独有字段。
 //!
-//! 行的形状是 `{auth, config}`（`config` 是 TOML 文本）。投影只取关键字段，第三方路由
-//! 一律写成 `[model_providers.custom]`：行里用别的 id（`deepseek`）、旧形态的顶层
-//! `openai_base_url` 或顶层 `base_url`、旧版留下的保留 id 表（`[model_providers.openai]`），
-//! 都在这里归一。
+//! 行的形状是 `{auth, config}`（`config` 是 TOML 文本）。投影只取关键字段。CC Switch 建的
+//! 第三方卡写成 `[model_providers.custom]`：旧形态的顶层 `openai_base_url` 或顶层
+//! `base_url`、旧版留下的保留 id 表（`[model_providers.openai]`）、旧版预设和旧版归一用过的
+//! id，都在这里归一。用户自己起的 id（首启导入的手写配置、编辑器里改的）原样写，不归一：
+//! Codex 0.168 起会话按自己记下的 id 续聊，换掉 id 就把这些会话和它们的表拆开了。
 //! 行里其余内容（旧版回填进来的 MCP、projects、插件）不投影，归用户和 Codex。
 //!
 //! Key 写成路由表的 `experimental_bearer_token`：Codex 0.149 起自定义 provider 不再读
@@ -37,25 +38,26 @@ pub const MODEL_CATALOG_JSON: &str = "model_catalog_json";
 const BUILT_IN_IDS: &[&str] = &[
     "amazon-bedrock",
     "amazon-bedrock-runtime",
+    "gcp",
     "openai",
     "ollama",
     "lmstudio",
 ];
-/// 这几个 id 的表会让 Codex 0.148 起整份拒绝加载（bedrock 两个允许覆盖）。
+/// 这几个 id 的表会让 Codex 0.148 起整份拒绝加载（bedrock 两个和 gcp 允许覆盖）。
 const RESERVED_TABLE_IDS: &[&str] = &["openai", "ollama", "lmstudio"];
 /// 不写 `model_provider` 时 Codex 用的内置 provider。
 const DEFAULT_PROVIDER_ID: &str = "openai";
-const BEDROCK_IDS: &[&str] = &["amazon-bedrock", "amazon-bedrock-runtime"];
+/// 允许带覆盖表的内置 provider（上游 `validate_reserved_model_provider_ids` 放行的那几个）。
+const OVERRIDABLE_BUILT_IN_IDS: &[&str] = &["amazon-bedrock", "amazon-bedrock-runtime", "gcp"];
 /// 旧版把顶层 `openai_base_url` 归一成的表 id（`cc-switch`、`cc-switch-2`…）。
 const LEGACY_REROUTE_ID: &str = "cc-switch";
 
 /// 顶层的关键字段里，直接取行里值的那几个（选路、凭据、模型目录指针另算）。
-const ROW_TOP_FIELDS: &[&str] = &[
+pub(crate) const ROW_TOP_FIELDS: &[&str] = &[
     "model",
     "review_model",
     "model_reasoning_effort",
     "plan_mode_reasoning_effort",
-    "disable_response_storage",
 ];
 
 fn is_built_in_id(id: &str) -> bool {
@@ -92,10 +94,15 @@ pub fn requires_openai_auth(auth: RouteAuth, login_on_disk: bool) -> bool {
 pub enum Route {
     /// 官方：不写选路，走 Codex 内置的 openai（统一会话历史时另写官方镜像表）。
     Official,
-    /// 第三方：写成 `[model_providers.custom]`。`table` 已带上 Key，`requires_openai_auth`
-    /// 在写入时按 [`requires_openai_auth`] 现算。
-    Custom { table: Table, auth: RouteAuth },
-    /// 选中 Codex 内置的其他 provider（ollama、lmstudio、bedrock），bedrock 可以带覆盖表。
+    /// 第三方：写成 `[model_providers.<id>]`，`id` 是 [`ROUTE_ID`] 或用户自己起的 id（见
+    /// [`is_cc_switch_route_id`]）。`table` 已带上 Key，`requires_openai_auth` 在写入时按
+    /// [`requires_openai_auth`] 现算。
+    Custom {
+        id: String,
+        table: Table,
+        auth: RouteAuth,
+    },
+    /// 选中 Codex 内置的其他 provider（ollama、lmstudio、bedrock、gcp），bedrock 和 gcp 可以带覆盖表。
     BuiltIn { id: String, table: Option<Table> },
     /// 第三方行里没有任何路由（只有 model、MCP 之类）：不写选路。
     Default,
@@ -105,7 +112,7 @@ pub enum Route {
 #[derive(Debug, Clone)]
 pub struct CodexProjection {
     pub route: Route,
-    /// 顶层关键字段（模型名、推理档位、`disable_response_storage`）。
+    /// 顶层关键字段（模型名、推理档位）。
     pub top: Vec<(String, TomlValue)>,
     /// 嵌在用户表里的模型名（`agents.default_subagent_model` 等）。
     pub nested: Vec<(Vec<String>, TomlValue)>,
@@ -198,11 +205,11 @@ impl CodexProjection {
         for (key, value) in self.top.iter().chain(&self.exclusive) {
             doc[key.as_str()] = Item::Value(value.clone());
         }
-        if let Route::Custom { table, .. } = &self.route {
-            doc["model_provider"] = toml_edit::value(ROUTE_ID);
+        if let Route::Custom { id, table, .. } = &self.route {
+            doc["model_provider"] = toml_edit::value(id.as_str());
             let mut providers = Table::new();
             providers.set_implicit(true);
-            providers.insert(ROUTE_ID, Item::Table(table.clone()));
+            providers.insert(id, Item::Table(table.clone()));
             doc["model_providers"] = Item::Table(providers);
         }
         doc.to_string()
@@ -280,6 +287,21 @@ fn declared_auth(table: &dyn TableLike) -> Option<RouteAuth> {
     None
 }
 
+/// 是不是 CC Switch 自己用过的路由 id：现在写的 `custom`、旧版代理官方路由、旧版把顶层
+/// `openai_base_url` 归一成的 `cc-switch`（`cc-switch-N`）、旧版预设的 id（会话已经被
+/// 迁到 custom 组，见 `codex_history_migration`）。行里选的是这些 id 时写成 custom；
+/// 别的 id 是用户自己起的，原样写。
+pub fn is_cc_switch_route_id(id: &str) -> bool {
+    id == ROUTE_ID
+        || id == OFFICIAL_PROXY_ROUTE_ID
+        || id == LEGACY_REROUTE_ID
+        || id
+            .strip_prefix(LEGACY_REROUTE_ID)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || crate::codex_history_migration::is_known_cc_switch_legacy_codex_model_provider_id(id)
+}
+
 fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, AppError> {
     // 配置整个是空的却带着 Key：没有地方放 Key，也不知道该发到哪。
     if doc.as_table().is_empty() && row_key(doc, None, input).is_some() {
@@ -293,9 +315,17 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
     let selector = non_empty_str(doc.get("model_provider"));
     let row_table = |id: &str| providers.and_then(|p| p.get(id)).and_then(to_table);
 
-    let (table, fallback_name) = match selector.as_deref() {
+    let (table, fallback_name, route_id) = match selector.as_deref() {
         Some(id) if !is_built_in_id(id) => match row_table(id) {
-            Some(table) => (table, id.to_string()),
+            Some(table) => {
+                // 代理注入登录的卡（Copilot、xAI…）是 CC Switch 管的，也写 custom。
+                let route_id = if input.proxy_injected_oauth || is_cc_switch_route_id(id) {
+                    ROUTE_ID
+                } else {
+                    id
+                };
+                (table, id.to_string(), route_id.to_string())
+            }
             None => {
                 return Err(AppError::localized(
                     "provider.codex.config.no_custom_provider",
@@ -308,7 +338,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
         Some(id) if RESERVED_TABLE_IDS.contains(&id) && row_table(id).is_some() => {
             let mut table = row_table(id).expect("checked above");
             table.insert("wire_api", toml_edit::value("responses"));
-            (table, "Custom".to_string())
+            (table, "Custom".to_string(), ROUTE_ID.to_string())
         }
         // 旧形态：内置 openai 加顶层 openai_base_url 改道。
         None | Some("openai") => match non_empty_str(doc.get("openai_base_url")) {
@@ -317,7 +347,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
                 table.insert("name", toml_edit::value("Custom"));
                 table.insert("base_url", toml_edit::value(base_url));
                 table.insert("wire_api", toml_edit::value("responses"));
-                (table, "Custom".to_string())
+                (table, "Custom".to_string(), ROUTE_ID.to_string())
             }
             // 旧形态：没有选路，地址直接写在顶层 `base_url`（Codex 不认，代理认）。不收进
             // 路由表的话，存行时它作为关键字段被剥掉、再也写不回来（#8039）。
@@ -327,7 +357,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
                     table.insert("name", toml_edit::value("Custom"));
                     table.insert("base_url", toml_edit::value(base_url));
                     table.insert("wire_api", toml_edit::value("responses"));
-                    (table, "Custom".to_string())
+                    (table, "Custom".to_string(), ROUTE_ID.to_string())
                 }
                 None => return default_route(doc, input),
             },
@@ -335,7 +365,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
         },
         Some(id) => return built_in_route(id, providers, doc, input),
     };
-    custom_route(table, &fallback_name, doc, input)
+    custom_route(route_id, table, &fallback_name, doc, input)
 }
 
 /// 行的 Key：`auth.OPENAI_API_KEY`，或者直接写在配置里的 `experimental_bearer_token`
@@ -369,6 +399,7 @@ fn keyless_fallback_error() -> AppError {
 }
 
 fn custom_route(
+    id: String,
     mut table: Table,
     fallback_name: &str,
     doc: &DocumentMut,
@@ -406,7 +437,7 @@ fn custom_route(
     if matches!(auth, RouteAuth::Headers | RouteAuth::None) {
         table.remove("requires_openai_auth");
     }
-    Ok(Route::Custom { table, auth })
+    Ok(Route::Custom { id, table, auth })
 }
 
 fn built_in_route(
@@ -422,7 +453,7 @@ fn built_in_route(
             None => Err(keyless_fallback_error()),
         };
     }
-    let table = BEDROCK_IDS
+    let table = OVERRIDABLE_BUILT_IN_IDS
         .contains(&id)
         .then(|| providers.and_then(|p| p.get(id)).and_then(to_table))
         .flatten();
@@ -456,6 +487,13 @@ pub enum RouteWrite {
     OfficialMirror,
     /// 第三方（直连或代理契约）：选路写 custom。
     Custom(Table),
+    /// 直连用户自己起 id 的第三方卡：选路和表都用这个 id。live 里已有 custom 表时和官方
+    /// 直连一样改成休眠形态（不留上一家的真实 Key）。
+    Own {
+        id: String,
+        table: Table,
+        dormant_base_url: String,
+    },
     /// Codex 内置的其他 provider。
     BuiltIn { id: String, table: Option<Table> },
     /// 第三方行没有路由：不写选路。
@@ -471,7 +509,7 @@ impl RouteWrite {
         match self {
             Self::Official { .. } | Self::Default => None,
             Self::OfficialMirror | Self::Custom(_) => Some(ROUTE_ID),
-            Self::BuiltIn { id, .. } => Some(id),
+            Self::BuiltIn { id, .. } | Self::Own { id, .. } => Some(id),
             Self::OfficialProxy { unified, .. } => unified.then_some(ROUTE_ID),
         }
     }
@@ -564,6 +602,50 @@ fn put_value(table: &mut dyn TableLike, key: &str, value: &TomlValue) {
 
 fn is_cc_switch_catalog(value: &str) -> bool {
     Path::new(value).file_name().and_then(|name| name.to_str()) == Some(CATALOG_FILENAME)
+}
+
+/// cc-switch 接管 `model_catalog_json` 时写入的指针值。
+///
+/// 新版 Codex 在解析自定义权限档位（如校验 `default_permissions`）时会重读
+/// config.toml，并把该字段按绝对路径反序列化——裸相对文件名在那里被拒
+/// （`AbsolutePathBuf deserialized without a base path`），对配了自定义
+/// default_permissions 的用户表现为 plan 模式 turn/start 硬失败。写绝对路径，
+/// 启动读取器（相对路径按配置目录解析）与严格重读器就都认这个指针。
+///
+/// 例外：对宿主 OS 不是绝对路径的目录、或只有 WSL 侧 Codex 会读的 Windows UNC
+/// 目录（`\\wsl.localhost\...`）——绝对形态对读取器无意义，保留裸文件名由
+/// Codex 按自己的配置目录解析（#3614）。
+pub(crate) fn catalog_pointer_value(config_dir: &Path) -> String {
+    let catalog_path = config_dir.join(CATALOG_FILENAME);
+    let text = catalog_path.to_string_lossy();
+    let is_unc = text.starts_with(r"\\") || text.starts_with("//");
+    if is_unc || !catalog_path.is_absolute() {
+        return CATALOG_FILENAME.to_string();
+    }
+    text.into_owned()
+}
+
+/// Codex 桌面端「在 WSL 中运行 Codex」的开关（`[desktop]` 表，桌面端自己写）。
+const DESKTOP_RUNS_CODEX_IN_WSL: &str = "runCodexInWindowsSubsystemForLinux";
+
+/// 按 live 文档决定指针值：桌面端开了「在 WSL 中运行」时，Windows 目录里的这份配置由
+/// WSL 里的 Linux 版 Codex 读（`CODEX_HOME` 经 `WSLENV` 转成 `/mnt/c/...`），
+/// `C:\...` 在那边是相对路径，拼到配置目录后找不到文件，桌面端启动即报 os error 2
+/// （#9375）。没有对两边都绝对的写法，只能保裸文件名；其余情况见 [`catalog_pointer_value`]。
+/// 只在 Windows 宿主上看这个开关：别的系统上没有 WSL 侧读取方，从 Windows 同步来的配置
+/// 带着开关也照写绝对指针，免得重新撞上 #7294。
+fn catalog_pointer_for(config_dir: &Path, doc: &DocumentMut) -> String {
+    let runs_in_wsl = cfg!(windows)
+        && doc
+            .get("desktop")
+            .and_then(Item::as_table_like)
+            .and_then(|desktop| desktop.get(DESKTOP_RUNS_CODEX_IN_WSL))
+            .and_then(Item::as_bool)
+            .unwrap_or(false);
+    if runs_in_wsl {
+        return CATALOG_FILENAME.to_string();
+    }
+    catalog_pointer_value(config_dir)
 }
 
 /// 去掉行里自己指定的模型目录指针（[`row_catalog_pointer`]），其余内容原样；行里没有时为
@@ -697,7 +779,17 @@ impl CodexConfigPatch {
         }
         let row_pointer = self.top.iter().any(|(key, _)| key == MODEL_CATALOG_JSON);
         if self.catalog && !row_pointer {
-            put_value(root, MODEL_CATALOG_JSON, &TomlValue::from(CATALOG_FILENAME));
+            // 见 [`catalog_pointer_for`]：原生绝对目录写绝对指针，WSL 形态或桌面端在 WSL 里
+            // 跑 Codex 时保裸文件名。
+            let pointer = path.parent().map_or_else(
+                || CATALOG_FILENAME.to_string(),
+                |dir| catalog_pointer_for(dir, doc),
+            );
+            put_value(
+                doc.as_table_mut(),
+                MODEL_CATALOG_JSON,
+                &TomlValue::from(pointer),
+            );
         }
 
         check_effective_route(doc, selector)
@@ -755,6 +847,7 @@ impl CodexConfigPatch {
             .iter()
             .filter(|(id, item)| {
                 *id != ROUTE_ID
+                    && Some(*id) != self.route.selector()
                     && !referenced.iter().any(|name| name == id)
                     && (*id == OFFICIAL_PROXY_ROUTE_ID
                         || holds_placeholder(item)
@@ -799,6 +892,17 @@ impl CodexConfigPatch {
             RouteWrite::Custom(table) => {
                 put_table(providers, ROUTE_ID, table.clone(), container_inline);
             }
+            RouteWrite::Own {
+                id,
+                table,
+                dormant_base_url,
+            } => {
+                put_table(providers, id, table.clone(), container_inline);
+                if providers.contains_key(ROUTE_ID) {
+                    let dormant = proxy_route_table(ROUTE_ID, dormant_base_url, false);
+                    put_table(providers, ROUTE_ID, dormant, container_inline);
+                }
+            }
             RouteWrite::OfficialProxy {
                 base_url,
                 unified: false,
@@ -840,7 +944,8 @@ impl CodexConfigPatch {
             RouteWrite::BuiltIn {
                 id,
                 table: Some(table),
-            } => Some((id.as_str(), table.clone())),
+            }
+            | RouteWrite::Own { id, table, .. } => Some((id.as_str(), table.clone())),
             _ => None,
         }
     }
@@ -973,7 +1078,7 @@ mod tests {
 
     fn custom(projection: &CodexProjection) -> (&Table, RouteAuth) {
         match &projection.route {
-            Route::Custom { table, auth } => (table, *auth),
+            Route::Custom { table, auth, .. } => (table, *auth),
             other => panic!("expected custom route, got {other:?}"),
         }
     }
@@ -1014,6 +1119,122 @@ mod tests {
         );
         assert_eq!(table.get("name").and_then(Item::as_str), Some("Relay"));
         assert_eq!(projection.top[0].0, "model");
+    }
+
+    #[test]
+    fn a_user_chosen_id_is_kept_and_cc_switch_ids_become_custom() {
+        let relay = |id: &str| {
+            format!(
+                "model_provider = \"{id}\"\n[model_providers.{id}]\nname = \"R\"\nbase_url = \"https://r.example/v1\"\n"
+            )
+        };
+        for (id, expected) in [
+            ("relay", "relay"),
+            ("my-private-relay", "my-private-relay"),
+            ("OpenAI", "OpenAI"),
+            ("custom", ROUTE_ID),
+            ("cc-switch", ROUTE_ID),
+            ("cc-switch-2", ROUTE_ID),
+            ("ccswitch", ROUTE_ID),
+            ("aihubmix", ROUTE_ID),
+            ("cc-switch-official", ROUTE_ID),
+            ("cc-switch-beta", "cc-switch-beta"),
+        ] {
+            let settings = row(json!({ "OPENAI_API_KEY": "sk" }), &relay(id));
+            match project(&settings).unwrap().route {
+                Route::Custom { id: route_id, .. } => assert_eq!(route_id, expected, "{id}"),
+                other => panic!("{id}: expected custom route, got {other:?}"),
+            }
+        }
+
+        // 代理注入登录的卡（Copilot 等）是 CC Switch 管的，不按行里的 id 分组。
+        let settings = row(json!({}), &relay("copilot"));
+        let projection = CodexProjection::of(&RowInput {
+            settings: &settings,
+            official: false,
+            proxy_injected_oauth: true,
+        })
+        .unwrap();
+        assert!(matches!(projection.route, Route::Custom { ref id, .. } if id == ROUTE_ID));
+    }
+
+    #[test]
+    fn gcp_is_a_built_in_provider_that_may_carry_an_override_table() {
+        // Codex 0.177 起 gcp 是内置 provider：不带表也能选，带的表是覆盖表（和 bedrock
+        // 一样放行），不能当成用户自己起的 id，否则不带表时报「缺表」、带表时塞进 Key。
+        let bare = row(
+            json!({}),
+            "model_provider = \"gcp\"\nmodel = \"gemini-4\"\n",
+        );
+        match project(&bare).unwrap().route {
+            Route::BuiltIn { id, table } => {
+                assert_eq!(id, "gcp");
+                assert!(table.is_none());
+            }
+            other => panic!("expected built-in route, got {other:?}"),
+        }
+
+        let overridden = row(
+            json!({}),
+            "model_provider = \"gcp\"\n\n[model_providers.gcp]\nbase_url = \"https://vertex.example.com/v1\"\n",
+        );
+        match project(&overridden).unwrap().route {
+            Route::BuiltIn { id, table } => {
+                assert_eq!(id, "gcp");
+                assert_eq!(
+                    table
+                        .and_then(|t| t.get("base_url").and_then(|v| v.as_str().map(String::from))),
+                    Some("https://vertex.example.com/v1".to_string())
+                );
+            }
+            other => panic!("expected built-in route, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn writing_a_user_id_leaves_its_table_and_puts_the_custom_table_to_sleep() {
+        let mut table = Table::new();
+        table.insert("name", toml_edit::value("Mine"));
+        table.insert("base_url", toml_edit::value("https://mine.example/v1"));
+        let live = "model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"Prev\"\nbase_url = \"https://prev.example/v1\"\nexperimental_bearer_token = \"sk-prev\"\n\n[model_providers.other]\nname = \"Other\"\nbase_url = \"https://other.example/v1\"\n";
+        let doc = apply(
+            RouteWrite::Own {
+                id: "mine".to_string(),
+                table,
+                dormant_base_url: "http://127.0.0.1:15721/v1".to_string(),
+            },
+            live,
+        );
+        assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+        assert_eq!(
+            doc["model_providers"]["mine"]["base_url"].as_str(),
+            Some("https://mine.example/v1")
+        );
+        assert_eq!(
+            doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
+            Some(PROXY_TOKEN_PLACEHOLDER)
+        );
+        assert_eq!(
+            doc["model_providers"]["other"]["base_url"].as_str(),
+            Some("https://other.example/v1")
+        );
+        assert!(!doc.to_string().contains("sk-prev"));
+    }
+
+    #[test]
+    fn disable_response_storage_from_old_rows_is_not_projected_and_is_cleared_from_live() {
+        // Codex 0.167 删了这个键，旧预设写进行里的那一行不再投影；它仍是关键字段，写入时
+        // live 里旧版留下的同名行会被清掉。
+        let settings = row(
+            json!({ "OPENAI_API_KEY": "sk" }),
+            &format!("disable_response_storage = true\n{RELAY}"),
+        );
+        let projection = project(&settings).unwrap();
+        assert!(projection
+            .top
+            .iter()
+            .all(|(key, _)| key != "disable_response_storage"));
+        assert!(floor::CODEX_FLOOR_TOP.contains(&"disable_response_storage"));
     }
 
     #[test]
@@ -1111,6 +1332,186 @@ mod tests {
             .apply_to(Path::new("config.toml"), &mut doc)
             .expect("apply");
         doc
+    }
+
+    #[test]
+    fn route_patch_preserves_codex_owned_and_user_mcp_servers() {
+        let live = r#"
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+        let doc = apply(RouteWrite::Default, live);
+        let servers = doc
+            .get("mcp_servers")
+            .and_then(Item::as_table_like)
+            .expect("mcp servers");
+
+        assert_eq!(
+            servers
+                .get("node_repl")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("C:/current-runtime/node_repl.exe")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("enabled"))
+                .and_then(Item::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            servers
+                .get("keep")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("keep")
+        );
+    }
+
+    fn apply_catalog(live: &str, config_path: &Path) -> DocumentMut {
+        let patch = CodexConfigPatch {
+            top: Vec::new(),
+            nested: Vec::new(),
+            exclusive: Vec::new(),
+            outgoing: Vec::new(),
+            route: RouteWrite::Default,
+            catalog: true,
+            retired: Vec::new(),
+        };
+        let mut doc = live.parse::<DocumentMut>().unwrap();
+        patch.apply_to(config_path, &mut doc).expect("apply");
+        doc
+    }
+
+    fn catalog_pointer(doc: &DocumentMut) -> &str {
+        doc.get(MODEL_CATALOG_JSON)
+            .and_then(Item::as_str)
+            .expect("model_catalog_json must be set")
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn catalog_pointer_is_absolute_for_a_native_config_dir() {
+        // 新版 Codex 解析自定义权限档位时重读 config.toml，把 model_catalog_json
+        // 按绝对路径反序列化；裸文件名在那里被拒（#7294）。
+        let doc = apply_catalog("", Path::new("/home/user/.codex/config.toml"));
+        assert_eq!(
+            catalog_pointer(&doc),
+            "/home/user/.codex/cc-switch-model-catalog.json"
+        );
+    }
+
+    #[test]
+    fn catalog_pointer_keeps_the_bare_filename_for_a_relative_config_path() {
+        // 占位路径不是绝对路径：保裸文件名，与 #3614 的解析语义一致。
+        let doc = apply_catalog("", Path::new("config.toml"));
+        assert_eq!(catalog_pointer(&doc), CATALOG_FILENAME);
+    }
+
+    #[test]
+    fn catalog_pointer_keeps_the_bare_filename_for_a_unc_config_dir() {
+        // 只有 WSL 侧的 Codex 会读 UNC 目录里的配置；绝对指针对它无意义（#3614）。
+        let doc = apply_catalog(
+            "",
+            Path::new(r"\\wsl.localhost\Ubuntu\home\user\.codex\config.toml"),
+        );
+        assert_eq!(catalog_pointer(&doc), CATALOG_FILENAME);
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn catalog_pointer_is_absolute_for_a_windows_config_dir() {
+        let doc = apply_catalog("", Path::new(r"C:\Users\user\.codex\config.toml"));
+        assert_eq!(
+            catalog_pointer(&doc),
+            r"C:\Users\user\.codex\cc-switch-model-catalog.json"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn catalog_pointer_keeps_the_bare_filename_when_the_desktop_runs_codex_in_wsl() {
+        // #9375：Windows 目录里的配置由 WSL 里的 Codex 读，`C:\...` 在那边是相对路径，
+        // 桌面端启动即报 os error 2。目录本身是原生绝对路径也要保裸文件名。
+        let live = "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n";
+        let doc = apply_catalog(live, Path::new(r"C:\Users\user\.codex\config.toml"));
+        assert_eq!(catalog_pointer(&doc), CATALOG_FILENAME);
+        assert_eq!(
+            doc["desktop"]["runCodexInWindowsSubsystemForLinux"].as_bool(),
+            Some(true),
+            "开关本身不动"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn catalog_pointer_rewrites_an_absolute_pointer_to_the_bare_filename_in_wsl_mode() {
+        // 4.0.27/4.0.28 已写下的绝对指针，下次写入时改回裸文件名。
+        let live = "model_catalog_json = 'C:\\Users\\user\\.codex\\cc-switch-model-catalog.json'\n\n[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n";
+        let doc = apply_catalog(live, Path::new(r"C:\Users\user\.codex\config.toml"));
+        assert_eq!(catalog_pointer(&doc), CATALOG_FILENAME);
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn catalog_pointer_stays_absolute_on_windows_when_the_wsl_switch_is_off() {
+        let live = "[desktop]\nrunCodexInWindowsSubsystemForLinux = false\n";
+        let doc = apply_catalog(live, Path::new(r"C:\Users\user\.codex\config.toml"));
+        assert_eq!(
+            catalog_pointer(&doc),
+            r"C:\Users\user\.codex\cc-switch-model-catalog.json"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn catalog_pointer_ignores_the_wsl_switch_on_a_non_windows_host() {
+        // 从 Windows 同步来的配置可能带着这个开关；本机没有 WSL 侧读取方，仍写绝对指针，
+        // 否则配了自定义权限档位的用户会重新撞上 #7294。
+        let live = "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n";
+        let doc = apply_catalog(live, Path::new("/home/user/.codex/config.toml"));
+        assert_eq!(
+            catalog_pointer(&doc),
+            "/home/user/.codex/cc-switch-model-catalog.json"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn catalog_pointer_keeps_the_bare_filename_for_a_wsl_style_config_dir() {
+        // Linux 形态目录对 Windows 宿主不是绝对路径；WSL 侧 Codex 需要裸文件名。
+        let doc = apply_catalog("", Path::new("/home/user/.codex/config.toml"));
+        assert_eq!(catalog_pointer(&doc), CATALOG_FILENAME);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn switching_away_removes_an_absolute_catalog_pointer() {
+        // 归属判定按文件名比较：绝对形态的指针同样被认成 cc-switch 的，
+        // 切到没有目录的供应商时照删（live 里两种形态都可能留下）。
+        let live = "model_catalog_json = \"/home/user/.codex/cc-switch-model-catalog.json\"\n";
+        let doc = apply(RouteWrite::Default, live);
+        assert!(doc.get(MODEL_CATALOG_JSON).is_none());
     }
 
     const PROXY: &str = "http://127.0.0.1:15721/v1";

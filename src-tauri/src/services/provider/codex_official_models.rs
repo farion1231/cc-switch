@@ -9,10 +9,11 @@
 //! 2. 本机 Codex 自带的列表（`codex debug models --bundled`）：和账号无关，可能缺账号专属
 //!    的模型。
 //!
-//! 不用 `~/.codex/models_cache.json`：它是哪个账号、哪个版本写的，CC Switch 证明不了。
+//! 不用 `~/.codex/models_cache.json` 里的模型：它是哪个账号写的，CC Switch 证明不了。只取
+//! 它记下的 `client_version`，当作「最近跑过的 Codex 是哪个版本」。
 //!
-//! 服务端按 `client_version` 裁剪列表，版本取本机在用的 Codex 里最新的那个（见
-//! [`newest_codex_version`]）。一个来源里没有一条能在模型选择器里选的模型（`visibility`
+//! 服务端按 `client_version` 裁剪列表（报旧了拉不到新模型，GPT-6.2 就是），版本取本机在用的
+//! Codex 里最新的那个（见 [`newest_codex_version`]）。一个来源里没有一条能在模型选择器里选的模型（`visibility`
 //! 都不是 `list`）就不算合格：照写的话官方模型全被藏起来，选择器里只剩第三方的（#8014）。
 //!
 //! 凭据取自操作之后 Codex 实际会用的登录（目标登录，见 `codex_direct`）。托管账号的
@@ -21,13 +22,14 @@
 //! 自己刷新。
 //!
 //! 缓存分两个问题：**能不能用**看身份和本机 Codex 版本；**新不新**看 `fetched_at` 是否在
-//! 6 小时内。切换时能用而过期的条目先照用，同时在后台刷新，不在切换锁里等网络；后台另有
+//! 1 小时内。切换时能用而过期的条目先照用，同时在后台刷新，不在切换锁里等网络；后台另有
 //! 启动时和每 15 分钟一次的检查（`controller::check_codex_official_models`）。
 //!
 //! 刷新存进了变化的列表之后，客户端文件要按它重写。重写可能失败（登录恰好变了、
 //! `config.toml` 暂时解析不了），而缓存这时已经是新的，之后的刷新只会得到 304 或同样的
 //! 列表。所以「客户端落后于缓存」单独记一个标记，重写成功才清掉，每个检查点都看它。
 
+use crate::sync_utils::MutexExt;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,8 +41,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::codex_config::{
-    extract_codex_auth_user_identity, get_codex_config_dir, load_codex_bundled_models,
-    normalize_codex_native_rows, read_codex_config_text,
+    codex_desktop_cli_versions, extract_codex_auth_user_identity, get_codex_config_dir,
+    load_codex_bundled_models, normalize_codex_native_rows, read_codex_config_text,
+    CodexBundledModelsError,
 };
 use crate::codex_state_db::{codex_state_db_is_lockable, codex_state_db_paths};
 use crate::database::Database;
@@ -50,8 +53,10 @@ use crate::services::subscription::{
 };
 
 pub(crate) const CACHE_FILENAME: &str = "codex-official-models.json";
-/// 离 `fetched_at` 不到这么久算新的。目录只在 Codex 启动时读，刷新得再勤也要重启才看得到。
-const FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+/// 离 `fetched_at` 不到这么久算新的。目录只在 Codex 启动时读，刷新得再勤也要重启才看得到；
+/// 但新模型分批开放时，过期之前拉到的列表一直缺它，用户只能关掉聚合才看得到（GPT-6.2）。
+/// 刷新带 `If-None-Match`，没变时服务端只回 304，短一点代价很小。
+const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// 后台检查的间隔（只读缓存文件；过期了才联网）。
@@ -74,17 +79,22 @@ impl OfficialLogin {
     /// 从登录 JSON 取：要有有效的 access token、工作区 ID 和稳定的用户身份。取不到稳定
     /// 用户身份（没有 id_token，或里面没有 `sub`）时不拉取，和 Codex「身份不可用就不复用
     /// 缓存」同一取向。
-    pub fn of(auth: &Value) -> Option<Self> {
+    pub fn of(auth: &Value) -> Result<Self, OfficialSkip> {
         let (access_token, account_id, status, _) = parse_codex_credentials_json(&auth.to_string());
-        if !matches!(status, CredentialStatus::Valid) {
-            return None;
+        match status {
+            CredentialStatus::Valid => {}
+            CredentialStatus::Expired => return Err(OfficialSkip::LoginStale),
+            _ => return Err(OfficialSkip::NoLogin),
         }
-        let access_token = access_token.filter(|token| !token.trim().is_empty())?;
+        let access_token = access_token
+            .filter(|token| !token.trim().is_empty())
+            .ok_or(OfficialSkip::NoLogin)?;
         let account_id = account_id
             .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty())?;
-        let user = extract_codex_auth_user_identity(auth)?;
-        Some(Self {
+            .filter(|id| !id.is_empty())
+            .ok_or(OfficialSkip::LoginIncomplete)?;
+        let user = extract_codex_auth_user_identity(auth).ok_or(OfficialSkip::LoginIncomplete)?;
+        Ok(Self {
             identity: format!("{account_id}|{user}"),
             access_token,
             account_id,
@@ -110,7 +120,7 @@ pub(crate) type FetchFn = dyn Fn(&OfficialLogin, &str, Option<&str>) -> Fetch + 
 pub(crate) struct Env {
     pub codex_version: Box<dyn Fn() -> Option<String> + Send + Sync>,
     pub fetch: Box<FetchFn>,
-    pub bundled: Box<dyn Fn() -> Option<Vec<Value>> + Send + Sync>,
+    pub bundled: Box<dyn Fn() -> Result<Vec<Value>, BundledSkip> + Send + Sync>,
     pub keychain: Box<dyn Fn() -> CodexKeychainLogin + Send + Sync>,
     /// Unix 秒。
     pub now: Box<dyn Fn() -> u64 + Send + Sync>,
@@ -122,11 +132,23 @@ impl Env {
             codex_version: Box::new(|| {
                 newest_codex_version(
                     crate::commands::local_tool_version("codex"),
-                    recent_thread_versions(),
+                    recent_thread_versions()
+                        .into_iter()
+                        .chain(codex_desktop_cli_versions())
+                        .chain(models_cache_client_version())
+                        .collect(),
                 )
             }),
             fetch: Box::new(fetch_models),
-            bundled: Box::new(load_codex_bundled_models),
+            bundled: Box::new(|| {
+                load_codex_bundled_models().map_err(|error| {
+                    log::warn!("读取 Codex 自带的模型列表失败: {error}");
+                    match error {
+                        CodexBundledModelsError::NoCli => BundledSkip::NoCli,
+                        CodexBundledModelsError::Failed(_) => BundledSkip::CliFailed,
+                    }
+                })
+            }),
             keychain: Box::new(crate::services::subscription::read_codex_keychain_login),
             now: Box::new(|| {
                 SystemTime::now()
@@ -144,30 +166,25 @@ fn env_slot() -> &'static Mutex<Option<Arc<Env>>> {
 }
 
 fn env() -> Arc<Env> {
-    let mut slot = env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = env_slot().lock_recover();
     slot.get_or_insert_with(|| Arc::new(Env::real())).clone()
 }
 
 #[cfg(test)]
 pub(crate) fn set_test_env(env: Env) {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(env));
+    *env_slot().lock_recover() = Some(Arc::new(env));
 }
 
 #[cfg(test)]
 pub(crate) fn reset_test_env() {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *env_slot().lock_recover() = None;
     CLIENT_BEHIND.store(false, Ordering::SeqCst);
+    *last_source_slot().lock_recover() = None;
 }
 
 /// 服务端按版本过滤列表：报低了少模型（`0.60.0` 返回 0 条），报高了会列出本机驱动不了的
 /// 模型。拿不到版本就不请求，不编一个默认值。
-fn usable_version(version: &str) -> bool {
+pub(crate) fn usable_version(version: &str) -> bool {
     let version = version.trim();
     let core = version.split(['-', '+']).next().unwrap_or_default();
     !core.is_empty()
@@ -178,14 +195,15 @@ fn usable_version(version: &str) -> bool {
         && core.split('.').any(|part| part.bytes().any(|b| b != b'0'))
 }
 
-/// 本机在用的 Codex 里最新的版本：PATH 上的 `codex`，和 Codex 最近创建的线程记下的版本
-/// （每个线程带创建它的客户端的 `cli_version`）。桌面版、编辑器插件自带的 Codex 不在 PATH
-/// 上，只装桌面版的人 PATH 上又常留着早年装的旧 CLI：只看它，`0.140` 及更早拉到的官方
-/// 模型全是隐藏的。目录是各个客户端共用的，按最新的拉；更旧的客户端读到驱动不了的模型时
-/// 该升级。
-fn newest_codex_version(path: Option<String>, threads: Vec<String>) -> Option<String> {
+/// 本机在用的 Codex 里最新的版本：PATH 上的 `codex`，加上别处记下的版本——Codex 最近创建的
+/// 线程（每个线程带创建它的客户端的 `cli_version`）、桌面版自带的 CLI、Codex 自己的模型缓存。
+/// 桌面版、编辑器插件自带的 Codex 不在 PATH 上，只装桌面版的人 PATH 上又常留着早年装的旧
+/// CLI：只看它，`0.140` 及更早拉到的官方模型全是隐藏的。线程要等用新版本建了对话才有，
+/// 桌面版刚自动更新时只有它自带的 CLI 是新的。目录是各个客户端共用的，按最新的拉；更旧的
+/// 客户端读到驱动不了的模型时该升级。
+fn newest_codex_version(path: Option<String>, others: Vec<String>) -> Option<String> {
     path.into_iter()
-        .chain(threads)
+        .chain(others)
         .map(|version| version.trim().to_string())
         .filter(|version| usable_version(version))
         .max_by(|a, b| compare_versions(a, b))
@@ -193,7 +211,7 @@ fn newest_codex_version(path: Option<String>, threads: Vec<String>) -> Option<St
 
 /// 按 semver 比较 Codex 版本：先比数字段，同一版本的预发布（`-alpha.2`）比正式版旧，
 /// 预发布之间逐段比（数字段按数值）。`+` 之后的构建信息不参与比较。
-fn compare_versions(a: &str, b: &str) -> CmpOrdering {
+pub(crate) fn compare_versions(a: &str, b: &str) -> CmpOrdering {
     fn split(version: &str) -> (Vec<u64>, Option<&str>) {
         let version = version.split('+').next().unwrap_or_default();
         let (core, pre) = match version.split_once('-') {
@@ -236,6 +254,17 @@ fn compare_versions(a: &str, b: &str) -> CmpOrdering {
         (Some(_), None) => CmpOrdering::Less,
         (Some(a), Some(b)) => compare_pre(a, b),
     })
+}
+
+/// Codex 自己的模型缓存记下的客户端版本：最近一次不带目录启动的 Codex 写的。聚合模式下
+/// Codex 读目录、不碰这个缓存，它停在进入聚合之前；关掉聚合跑过一次新版本之后再打开，就靠它。
+fn models_cache_client_version() -> Option<String> {
+    #[derive(Deserialize)]
+    struct Head {
+        client_version: Option<String>,
+    }
+    let bytes = std::fs::read(get_codex_config_dir().join("models_cache.json")).ok()?;
+    serde_json::from_slice::<Head>(&bytes).ok()?.client_version
 }
 
 /// Codex 最近创建的线程记下的客户端版本（各个 state DB 合起来）。读不了就是空的。
@@ -303,7 +332,12 @@ fn fetch_models(login: &OfficialLogin, version: &str, etag: Option<&str>) -> Fet
             }
             let response = match request.send().await {
                 Ok(response) => response,
-                Err(error) => return Fetch::Failed(format!("网络错误: {error}")),
+                Err(error) => {
+                    return Fetch::Failed(format!(
+                        "网络错误: {}",
+                        crate::proxy::error::describe_reqwest_error(error)
+                    ))
+                }
             };
             // 被重定向到别处（登录页之类）不算数。
             if response.url().host_str() != Some("chatgpt.com") {
@@ -324,7 +358,14 @@ fn fetch_models(login: &OfficialLogin, version: &str, etag: Option<&str>) -> Fet
             let bytes = match response.bytes().await {
                 Ok(bytes) if bytes.len() <= MAX_BODY_BYTES => bytes,
                 Ok(_) => return Fetch::Failed("响应过大".to_string()),
-                Err(error) => return Fetch::Failed(format!("读取响应失败: {error}")),
+                // reqwest 把读响应体时的任何错误（超时、连接被断开）都报成「error decoding
+                // response body」，真正的原因在原因链里。
+                Err(error) => {
+                    return Fetch::Failed(format!(
+                        "读取响应失败: {}",
+                        crate::proxy::error::describe_reqwest_error(error)
+                    ))
+                }
             };
             match serde_json::from_slice::<Value>(&bytes)
                 .ok()
@@ -375,9 +416,7 @@ fn read_cache() -> Cache {
 }
 
 fn store_entry(identity: &str, entry: Entry) {
-    let _guard = cache_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = cache_lock().lock_recover();
     let mut cache = read_cache();
     cache.insert(identity.to_string(), entry);
     let path = DeviceStore::for_device().file(CACHE_FILENAME);
@@ -424,12 +463,92 @@ impl NativeRows {
     }
 }
 
-/// 最近一次切换用的是哪种来源（界面提示用）。
+/// 没用上官方列表的原因（界面提示和日志用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfficialSkip {
+    /// 操作之后 Codex 没有能用的 ChatGPT 登录（没登录、用 API Key 登录、钥匙串读不出、
+    /// 登录只存在内存里）。
+    NoLogin,
+    /// 登录超过 8 天没刷新，access token 多半已过期，等 Codex 自己刷新。
+    LoginStale,
+    /// 登录里缺工作区 ID 或用户身份（`sub`）。
+    LoginIncomplete,
+    /// 拿不到本机 Codex 的版本（PATH 上没有 `codex`，也还没有线程记录）。
+    NoVersion,
+    /// 联网拉取失败（网络、HTTP 错误、被重定向）。
+    FetchFailed,
+    /// 拉到了，但列表不合格（缺必填字段或指令字段）。
+    InvalidList,
+}
+
+impl OfficialSkip {
+    /// 给前端的原因码（`provider.officialModelsReason.<码>`）。
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoLogin => "noLogin",
+            Self::LoginStale => "loginStale",
+            Self::LoginIncomplete => "loginIncomplete",
+            Self::NoVersion => "noVersion",
+            Self::FetchFailed => "fetchFailed",
+            Self::InvalidList => "invalidList",
+        }
+    }
+}
+
+impl std::fmt::Display for OfficialSkip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NoLogin => "没有能用的 ChatGPT 登录",
+            Self::LoginStale => "登录超过 8 天没有刷新",
+            Self::LoginIncomplete => "登录里缺工作区 ID 或用户身份",
+            Self::NoVersion => "拿不到本机 Codex 的版本",
+            Self::FetchFailed => "拉取失败",
+            Self::InvalidList => "列表不合格",
+        })
+    }
+}
+
+/// 没用上 Codex 自带列表的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BundledSkip {
+    /// 本机找不到 Codex 命令行。
+    NoCli,
+    /// 找到了命令行，但没跑出列表。
+    CliFailed,
+    /// 跑出来了，但不合格或者没有一条能选的模型。
+    NothingUsable,
+}
+
+impl BundledSkip {
+    /// 给前端的原因码（`provider.officialModelsReason.<码>`）。
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoCli => "noCli",
+            Self::CliFailed => "cliFailed",
+            Self::NothingUsable => "nothingUsable",
+        }
+    }
+}
+
+impl std::fmt::Display for BundledSkip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NoCli => "找不到 Codex 命令行",
+            Self::CliFailed => "Codex 命令行没有输出列表",
+            Self::NothingUsable => "列表里没有能用的模型",
+        })
+    }
+}
+
+/// 最近一次切换用的是哪种来源（界面提示用）。没用上的来源带着原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeSource {
     Fetched,
-    Bundled,
-    Unavailable,
+    Bundled(OfficialSkip),
+    Unavailable {
+        official: OfficialSkip,
+        bundled: BundledSkip,
+    },
     /// 拉到的官方列表里没有一条能选的模型：本机 Codex 太旧，服务端只回了隐藏条目。官方
     /// 行退回自带列表（也没有能选的就不写目录），界面提示升级 Codex。
     Outdated,
@@ -441,30 +560,49 @@ fn last_source_slot() -> &'static Mutex<Option<NativeSource>> {
 }
 
 pub(crate) fn last_source() -> Option<NativeSource> {
-    *last_source_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    *last_source_slot().lock_recover()
+}
+
+/// 最近一次写目录时官方列表没用上（登录过期、拿不到版本、拉取失败……）。
+fn fell_back_from_official() -> bool {
+    matches!(
+        last_source(),
+        Some(NativeSource::Bundled(_) | NativeSource::Unavailable { .. })
+    )
 }
 
 /// 切换时（拿着切换锁、在写锁之前）按目标登录取官方行。能用而新的条目直接用；能用而
 /// 过期的先照用、后台刷新；没有能用的就联网拉一次（10 秒），拉不到退回自带列表。
-pub(crate) fn rows_for_switch(login: Option<&OfficialLogin>) -> NativeRows {
+/// `login` 取不到时带着原因，和自带列表的失败原因一起记进 [`last_source`]。
+pub(crate) fn rows_for_switch(login: &Result<OfficialLogin, OfficialSkip>) -> NativeRows {
     let env = env();
-    let (rows, source) = match login.and_then(|login| official_rows(&env, login)) {
-        Some(Official::Listed(rows)) => (rows, NativeSource::Fetched),
-        Some(Official::NothingListed) => (bundled_rows(&env), NativeSource::Outdated),
-        None => {
-            let rows = bundled_rows(&env);
-            let source = match &rows {
-                NativeRows::Unavailable => NativeSource::Unavailable,
-                _ => NativeSource::Bundled,
-            };
-            (rows, source)
-        }
+    let official = match login {
+        Ok(login) => official_rows(&env, login),
+        Err(skip) => Err(*skip),
     };
-    *last_source_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(source);
+    let (rows, source) = match official {
+        Ok(Official::Listed(rows)) => (rows, NativeSource::Fetched),
+        Ok(Official::NothingListed) => (
+            bundled_rows(&env).unwrap_or(NativeRows::Unavailable),
+            NativeSource::Outdated,
+        ),
+        Err(official) => match bundled_rows(&env) {
+            Ok(rows) => {
+                log::warn!("没用上 Codex 官方模型列表（{official}），改用自带列表");
+                (rows, NativeSource::Bundled(official))
+            }
+            Err(bundled) => {
+                log::warn!(
+                    "Codex 模型列表都没取到，聚合的模型暂不可用：官方列表{official}，自带列表{bundled}"
+                );
+                (
+                    NativeRows::Unavailable,
+                    NativeSource::Unavailable { official, bundled },
+                )
+            }
+        },
+    };
+    *last_source_slot().lock_recover() = Some(source);
     rows
 }
 
@@ -482,8 +620,8 @@ fn has_listed_model(rows: &[Value]) -> bool {
         .any(|row| row.get("visibility").and_then(Value::as_str) == Some("list"))
 }
 
-fn official_rows(env: &Env, login: &OfficialLogin) -> Option<Official> {
-    let version = (env.codex_version)()?;
+fn official_rows(env: &Env, login: &OfficialLogin) -> Result<Official, OfficialSkip> {
+    let version = (env.codex_version)().ok_or(OfficialSkip::NoVersion)?;
     let now = (env.now)();
     let listed = |rows: Vec<Value>| {
         if has_listed_model(&rows) {
@@ -504,15 +642,15 @@ fn official_rows(env: &Env, login: &OfficialLogin) -> Option<Official> {
                 // 这次的目标登录：切换还没落定，事后重新预测会得到切换前的登录。
                 spawn_refresh(login.clone(), version.clone());
             }
-            return Some(listed(rows));
+            return Ok(listed(rows));
         }
         log::warn!("Codex 官方模型缓存里的列表不合格，重新拉取");
     }
     match (env.fetch)(login, &version, None) {
         Fetch::Models { models, etag } => {
-            let rows = normalize_codex_native_rows(models.clone()).or_else(|| {
+            let rows = normalize_codex_native_rows(models.clone()).ok_or_else(|| {
                 log::warn!("Codex 官方模型列表不合格（缺必填字段或指令字段），改用自带列表");
-                None
+                OfficialSkip::InvalidList
             })?;
             // 没有可选模型的列表也存：同一版本再拉还是这样，不必每次切换都等网络。
             store_entry(
@@ -524,29 +662,31 @@ fn official_rows(env: &Env, login: &OfficialLogin) -> Option<Official> {
                     models,
                 },
             );
-            Some(listed(rows))
+            Ok(listed(rows))
         }
-        Fetch::NotModified => None,
+        // 没带 etag，不该收到 304。
+        Fetch::NotModified => Err(OfficialSkip::FetchFailed),
         Fetch::Failed(error) => {
             log::warn!("拉取 Codex 官方模型列表失败，改用自带列表: {error}");
-            None
+            Err(OfficialSkip::FetchFailed)
         }
     }
 }
 
-fn bundled_rows(env: &Env) -> NativeRows {
-    match (env.bundled)()
-        .and_then(normalize_codex_native_rows)
+fn bundled_rows(env: &Env) -> Result<NativeRows, BundledSkip> {
+    let rows = (env.bundled)()?;
+    normalize_codex_native_rows(rows)
         .filter(|rows| has_listed_model(rows))
-    {
-        Some(rows) => NativeRows::Bundled { rows },
-        None => NativeRows::Unavailable,
-    }
+        .map(|rows| NativeRows::Bundled { rows })
+        .ok_or(BundledSkip::NothingUsable)
 }
 
 /// 刷新一个身份的条目：一定联网，带 `If-None-Match`。304 只更新 `fetched_at`；失败保留
 /// 旧条目和旧的 `fetched_at`，等下一个检查点再试。返回列表有没有变；变了同时记下客户端
 /// 落后于缓存（见 [`take_client_behind`]）。
+///
+/// 上次写目录时官方列表没用上，这次又取到了，列表没变也记下落后：比如当时 Codex 的登录
+/// 过期，之后它自己刷新了登录，缓存里的旧列表照样是 304，不这样客户端会一直停在自带列表上。
 pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, String> {
     let env = env();
     let now = (env.now)();
@@ -562,6 +702,9 @@ pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, Stri
                         ..entry
                     },
                 );
+                if fell_back_from_official() {
+                    mark_client_behind();
+                }
             }
             Ok(false)
         }
@@ -579,7 +722,7 @@ pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, Stri
                     models,
                 },
             );
-            if changed {
+            if changed || fell_back_from_official() {
                 mark_client_behind();
             }
             Ok(changed)
@@ -595,6 +738,25 @@ pub(crate) fn needs_refresh(login: &OfficialLogin) -> Option<String> {
     match usable_entry(&login.identity, &version) {
         Some(entry) if is_fresh(&entry, (env.now)()) => None,
         _ => Some(version),
+    }
+}
+
+/// 后台检查不用刷新时（条目还新，或拿不到版本）调：上次写目录时官方列表没用上，而这个
+/// 登录现在有能用的条目，就记下客户端落后，让检查按它重写。不联网。不补的话要等条目过了
+/// 新鲜期、刷新拿到 304 才重写（见 [`refresh`]），最多晚 1 小时：比如写目录那一刻钥匙串没读
+/// 出来，过一会儿又读得出了。
+pub(crate) fn catch_up_after_fallback(login: &OfficialLogin) {
+    if !fell_back_from_official() {
+        return;
+    }
+    let Some(version) = (env().codex_version)() else {
+        return;
+    };
+    let usable = usable_entry(&login.identity, &version)
+        .and_then(|entry| normalize_codex_native_rows(entry.models))
+        .is_some();
+    if usable {
+        mark_client_behind();
     }
 }
 
@@ -637,7 +799,7 @@ pub(crate) fn after_refresh() {
     });
 }
 
-/// CC Switch 启动时开始后台检查：先查一次，之后每 15 分钟一次。不是「每 6 小时」的
+/// CC Switch 启动时开始后台检查：先查一次，之后每 15 分钟一次。不是「每 1 小时」的
 /// 定时器：从进程启动开始计时的话，每次只运行几小时的用户永远等不到刷新。
 pub(crate) fn start_background_checks(state: crate::store::AppState) {
     let _ = state_slot().set(state.clone());
@@ -703,7 +865,7 @@ pub(crate) mod testing {
                     }
                     response
                 }),
-                bundled: Box::new(move || bundled.clone()),
+                bundled: Box::new(move || bundled.clone().ok_or(BundledSkip::NoCli)),
                 keychain: Box::new(move || {
                     keychain_reads.fetch_add(1, Ordering::SeqCst);
                     keychain.lock().unwrap().clone()
@@ -767,32 +929,31 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
+    use crate::test_support::EnvVars;
     use serde_json::json;
     use serial_test::serial;
     use std::sync::mpsc;
 
     /// 临时 home（缓存文件落在这里），结束时换回假依赖之前的状态。
     struct Scope {
+        _env: EnvVars,
         _dir: tempfile::TempDir,
-        saved: Option<std::ffi::OsString>,
     }
 
     impl Scope {
         fn new() -> Self {
             let dir = tempfile::TempDir::new().unwrap();
-            let saved = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            Self { _dir: dir, saved }
+            let env = EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+            Self {
+                _env: env,
+                _dir: dir,
+            }
         }
     }
 
     impl Drop for Scope {
         fn drop(&mut self) {
             reset_test_env();
-            match self.saved.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
         }
     }
 
@@ -884,13 +1045,31 @@ mod tests {
         // 没有 id_token：身份不稳定，不拉取。
         let mut no_id = login("ws-1", "alice");
         no_id["tokens"].as_object_mut().unwrap().remove("id_token");
-        assert!(OfficialLogin::of(&no_id).is_none());
+        assert_eq!(
+            OfficialLogin::of(&no_id).err(),
+            Some(OfficialSkip::LoginIncomplete)
+        );
+        let mut no_workspace = login("ws-1", "alice");
+        no_workspace["tokens"]
+            .as_object_mut()
+            .unwrap()
+            .remove("account_id");
+        assert_eq!(
+            OfficialLogin::of(&no_workspace).err(),
+            Some(OfficialSkip::LoginIncomplete)
+        );
         // 很久没刷新的 token 不用，等 Codex 自己刷新。
         let mut stale = login("ws-1", "alice");
         stale["last_refresh"] = json!("2026-01-01T00:00:00Z");
-        assert!(OfficialLogin::of(&stale).is_none());
+        assert_eq!(
+            OfficialLogin::of(&stale).err(),
+            Some(OfficialSkip::LoginStale)
+        );
         // API Key 登录没有官方列表。
-        assert!(OfficialLogin::of(&json!({ "OPENAI_API_KEY": "sk" })).is_none());
+        assert_eq!(
+            OfficialLogin::of(&json!({ "OPENAI_API_KEY": "sk" })).err(),
+            Some(OfficialSkip::NoLogin)
+        );
     }
 
     #[test]
@@ -900,7 +1079,7 @@ mod tests {
         let setup = install(Some("0.158.0"), vec![fetched(&["gpt-6-sol"])], None);
         let login = OfficialLogin::of(&login("ws", "alice")).unwrap();
 
-        let rows = rows_for_switch(Some(&login));
+        let rows = rows_for_switch(&Ok(login.clone()));
         assert_eq!(slugs(&rows), vec!["gpt-6-sol"]);
         assert_eq!(rows.identity(), Some("ws|sub:alice"));
         assert_eq!(
@@ -909,9 +1088,12 @@ mod tests {
         );
         assert_eq!(last_source(), Some(NativeSource::Fetched));
 
-        // 一小时后：新的，不联网。
-        *setup.now.lock().unwrap() = T0 + HOUR;
-        assert_eq!(slugs(&rows_for_switch(Some(&login))), vec!["gpt-6-sol"]);
+        // 半小时后：新的，不联网。
+        *setup.now.lock().unwrap() = T0 + HOUR / 2;
+        assert_eq!(
+            slugs(&rows_for_switch(&Ok(login.clone()))),
+            vec!["gpt-6-sol"]
+        );
         assert_eq!(setup.calls.lock().unwrap().len(), 1);
         assert!(needs_refresh(&login).is_none());
     }
@@ -924,7 +1106,7 @@ mod tests {
         seed_cache("ws|sub:bob", T0, "0.158.0", models(&["bobs"]));
         install(Some("0.158.0"), vec![fetched(&["alices"])], None);
         let alice = OfficialLogin::of(&login("ws", "alice")).unwrap();
-        assert_eq!(slugs(&rows_for_switch(Some(&alice))), vec!["alices"]);
+        assert_eq!(slugs(&rows_for_switch(&Ok(alice.clone()))), vec!["alices"]);
         // 各存各的，互不覆盖。
         assert_eq!(cache_fetched_at("ws|sub:bob"), Some(T0));
     }
@@ -949,7 +1131,7 @@ mod tests {
         let login = OfficialLogin::of(&login("ws", "alice")).unwrap();
 
         // 这次先用旧条目完成切换，不等网络。
-        assert_eq!(slugs(&rows_for_switch(Some(&login))), vec!["cached"]);
+        assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["cached"]);
         rx.recv_timeout(Duration::from_secs(5))
             .expect("background refresh");
         // 刷新带的是这次的目标登录和旧条目的 etag。
@@ -969,7 +1151,7 @@ mod tests {
         }
         assert_eq!(cache_fetched_at("ws|sub:alice"), Some(T0));
         assert_eq!(
-            slugs(&rows_for_switch(Some(&login))),
+            slugs(&rows_for_switch(&Ok(login.clone()))),
             vec!["cached", "new-model"]
         );
         // 后台检查还没开始（CC Switch 正在启动）时刷新完了：不重写，标记留给第一次检查。
@@ -1029,6 +1211,71 @@ mod tests {
         assert!(setup.responses.lock().unwrap().is_empty());
     }
 
+    /// 上次写目录时没用上官方列表，而登录恢复后缓存里的条目还新：后台检查不联网，直接按它
+    /// 重写；用上之后不再重写。
+    #[test]
+    #[serial]
+    fn a_fresh_entry_after_falling_back_rewrites_the_client_without_fetching() {
+        let _scope = Scope::new();
+        seed_cache(
+            "ws|sub:alice",
+            T0 - HOUR / 2,
+            "0.158.0",
+            models(&["cached"]),
+        );
+        let setup = install(Some("0.158.0"), Vec::new(), Some(models(&["bundled"])));
+        let bob = OfficialLogin::of(&login("ws", "bob")).unwrap();
+        let alice = OfficialLogin::of(&login("ws", "alice")).unwrap();
+
+        // 还没写过目录、上次用的就是官方列表：都不补。
+        catch_up_after_fallback(&alice);
+        assert!(!take_client_behind());
+        rows_for_switch(&Ok(alice.clone()));
+        assert_eq!(last_source(), Some(NativeSource::Fetched));
+        catch_up_after_fallback(&alice);
+        assert!(!take_client_behind());
+
+        rows_for_switch(&Err(OfficialSkip::NoLogin));
+        assert_eq!(needs_refresh(&alice), None, "the entry is still fresh");
+        catch_up_after_fallback(&alice);
+        assert!(take_client_behind());
+        assert!(setup.calls.lock().unwrap().is_empty());
+
+        // 别人的登录在缓存里没有条目：不补。
+        rows_for_switch(&Err(OfficialSkip::NoLogin));
+        catch_up_after_fallback(&bob);
+        assert!(!take_client_behind());
+    }
+
+    /// 上次写目录时登录过期、退回了自带列表；Codex 之后自己刷新了登录，后台刷新拿到的还是
+    /// 缓存里那份（304），客户端也要重写，不能一直停在自带列表上。
+    #[test]
+    #[serial]
+    fn a_refresh_after_falling_back_rewrites_the_client_even_if_nothing_changed() {
+        let _scope = Scope::new();
+        seed_cache(
+            "ws|sub:alice",
+            T0 - 7 * HOUR,
+            "0.158.0",
+            models(&["cached"]),
+        );
+        install(
+            Some("0.158.0"),
+            vec![Fetch::NotModified, fetched(&["cached"])],
+            Some(models(&["bundled"])),
+        );
+        let login = OfficialLogin::of(&login("ws", "alice")).unwrap();
+
+        rows_for_switch(&Err(OfficialSkip::LoginStale));
+        assert_eq!(refresh(&login, "0.158.0"), Ok(false));
+        assert!(take_client_behind(), "304 after a fallback");
+
+        // 重写之后用上了官方列表：再刷新到同样的列表就不必重写。
+        assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["cached"]);
+        assert_eq!(refresh(&login, "0.158.0"), Ok(false));
+        assert!(!take_client_behind());
+    }
+
     #[test]
     #[serial]
     fn without_a_usable_official_list_the_bundled_list_is_used() {
@@ -1038,25 +1285,43 @@ mod tests {
 
         // 拿不到版本：不请求。
         let setup = install(None, vec![fetched(&["x"])], bundled.clone());
-        assert_eq!(slugs(&rows_for_switch(Some(&login))), vec!["bundled"]);
+        assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["bundled"]);
         assert!(setup.calls.lock().unwrap().is_empty());
-        assert_eq!(last_source(), Some(NativeSource::Bundled));
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Bundled(OfficialSkip::NoVersion))
+        );
 
-        // 没有能用的登录、请求失败、列表不合格：都退回自带列表。
+        // 没有能用的登录、请求失败、列表不合格：都退回自带列表，记下原因。
         install(Some("0.158.0"), Vec::new(), bundled.clone());
-        assert_eq!(slugs(&rows_for_switch(None)), vec!["bundled"]);
+        assert_eq!(
+            slugs(&rows_for_switch(&Err(OfficialSkip::LoginStale))),
+            vec!["bundled"]
+        );
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Bundled(OfficialSkip::LoginStale))
+        );
         install(
             Some("0.158.0"),
             vec![Fetch::Failed("401".to_string())],
             bundled.clone(),
         );
-        assert_eq!(slugs(&rows_for_switch(Some(&login))), vec!["bundled"]);
+        assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["bundled"]);
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Bundled(OfficialSkip::FetchFailed))
+        );
         let invalid = Fetch::Models {
             models: vec![json!({ "slug": "no-instructions" })],
             etag: None,
         };
         install(Some("0.158.0"), vec![invalid], bundled);
-        assert_eq!(slugs(&rows_for_switch(Some(&login))), vec!["bundled"]);
+        assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["bundled"]);
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Bundled(OfficialSkip::InvalidList))
+        );
         assert!(
             cache_fetched_at("ws|sub:alice").is_none(),
             "an invalid list is not cached"
@@ -1064,8 +1329,14 @@ mod tests {
 
         // 两个来源都没有：不可用。
         install(Some("0.158.0"), Vec::new(), None);
-        assert_eq!(rows_for_switch(Some(&login)), NativeRows::Unavailable);
-        assert_eq!(last_source(), Some(NativeSource::Unavailable));
+        assert_eq!(rows_for_switch(&Ok(login.clone())), NativeRows::Unavailable);
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Unavailable {
+                official: OfficialSkip::FetchFailed,
+                bundled: BundledSkip::NoCli,
+            })
+        );
     }
 
     fn hidden(rows: Vec<Value>) -> Vec<Value> {
@@ -1094,10 +1365,10 @@ mod tests {
             vec![only_hidden],
             Some(models(&["bundled"])),
         );
-        assert_eq!(slugs(&rows_for_switch(Some(&login))), vec!["bundled"]);
+        assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["bundled"]);
         assert_eq!(last_source(), Some(NativeSource::Outdated));
         assert!(cache_fetched_at("ws|sub:alice").is_some());
-        assert_eq!(slugs(&rows_for_switch(Some(&login))), vec!["bundled"]);
+        assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["bundled"]);
         assert_eq!(setup.calls.lock().unwrap().len(), 1);
         assert_eq!(last_source(), Some(NativeSource::Outdated));
 
@@ -1107,12 +1378,21 @@ mod tests {
             Vec::new(),
             Some(hidden(models(&["bundled"]))),
         );
-        assert_eq!(rows_for_switch(Some(&login)), NativeRows::Unavailable);
+        assert_eq!(rows_for_switch(&Ok(login.clone())), NativeRows::Unavailable);
         assert_eq!(last_source(), Some(NativeSource::Outdated));
 
         // 没有登录、只有全隐藏的自带列表：不可用。
-        assert_eq!(rows_for_switch(None), NativeRows::Unavailable);
-        assert_eq!(last_source(), Some(NativeSource::Unavailable));
+        assert_eq!(
+            rows_for_switch(&Err(OfficialSkip::NoLogin)),
+            NativeRows::Unavailable
+        );
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Unavailable {
+                official: OfficialSkip::NoLogin,
+                bundled: BundledSkip::NothingUsable,
+            })
+        );
 
         // 有一行能选就算合格，隐藏的行照样保留（官方自己就这样发）。
         let mut mixed = hidden(models(&["codex-auto-review"]));
@@ -1126,7 +1406,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            slugs(&rows_for_switch(Some(&login))),
+            slugs(&rows_for_switch(&Ok(login.clone()))),
             vec!["codex-auto-review", "gpt-6-sol"]
         );
         assert_eq!(last_source(), Some(NativeSource::Fetched));
@@ -1223,6 +1503,25 @@ mod tests {
         assert!(thread_versions(&dir.path().join("missing.sqlite")).is_empty());
     }
 
+    /// 只取模型缓存记下的版本；文件没有或认不出就当没有。
+    #[test]
+    #[serial]
+    fn the_models_cache_only_contributes_its_client_version() {
+        let scope = Scope::new();
+        assert_eq!(models_cache_client_version(), None);
+        let codex_dir = scope._dir.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        let cache = codex_dir.join("models_cache.json");
+        std::fs::write(&cache, "not json").unwrap();
+        assert_eq!(models_cache_client_version(), None);
+        std::fs::write(
+            &cache,
+            json!({ "client_version": "0.169.0", "models": models(&["gpt-6.2-sol"]) }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(models_cache_client_version(), Some("0.169.0".to_string()));
+    }
+
     #[test]
     #[serial]
     fn codex_s_own_models_cache_is_never_read() {
@@ -1237,6 +1536,6 @@ mod tests {
         .unwrap();
         install(Some("0.158.0"), Vec::new(), None);
         let login = OfficialLogin::of(&login("ws", "alice")).unwrap();
-        assert_eq!(rows_for_switch(Some(&login)), NativeRows::Unavailable);
+        assert_eq!(rows_for_switch(&Ok(login.clone())), NativeRows::Unavailable);
     }
 }
