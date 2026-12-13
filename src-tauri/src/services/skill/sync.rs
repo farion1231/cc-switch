@@ -259,8 +259,12 @@ impl SkillService {
                         "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
                     ));
                 }
-                Self::remove_path(destination)?;
-                Self::create_symlink(source, destination)?;
+                if Self::app_requires_copy_sync(app) {
+                    Self::replace_dest_with_copy(source, destination, directory)?;
+                } else {
+                    Self::remove_path(destination)?;
+                    Self::create_symlink(source, destination)?;
+                }
             }
             PiSkillDeployment::Copy { expected_hash } => {
                 if Self::is_symlink(destination)
@@ -284,6 +288,34 @@ impl SkillService {
     /// 获取当前同步方式配置
     pub(super) fn get_sync_method() -> SyncMethod {
         crate::settings::get_skill_sync_method()
+    }
+
+    /// Windows 上 Antigravity（AGY）扫描 skills 目录时会跳过 NTFS ReparsePoint（含符号链接和目录联接），
+    /// 只识别真实目录，因此必须始终以复制方式落盘。
+    pub(super) fn app_requires_copy_sync(app: &AppType) -> bool {
+        cfg!(windows) && matches!(app, AppType::Agy)
+    }
+
+    /// 计算应用与目标路径实际应采用的同步方式。
+    pub(super) fn effective_sync_method(app: &AppType, dest: &Path) -> SyncMethod {
+        let sync_method = Self::get_sync_method();
+        if Self::app_requires_copy_sync(app) {
+            if sync_method != SyncMethod::Copy {
+                log::debug!(
+                    "Windows 上 {:?} 无法识别符号链接/目录联接，改用真实目录复制: {}",
+                    app,
+                    dest.display()
+                );
+            }
+            return SyncMethod::Copy;
+        }
+        // WSL targets reject directory symlinks outright (ERROR_ACCESS_DENIED),
+        // so Auto skips the doomed symlink attempt and goes straight to copy.
+        if matches!(sync_method, SyncMethod::Auto) && crate::config::is_wsl_path(dest) {
+            SyncMethod::Copy
+        } else {
+            sync_method
+        }
     }
 
     /// 同步 Skill 到应用目录（使用 symlink 或 copy）
@@ -326,15 +358,7 @@ impl SkillService {
             Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
         }
 
-        let sync_method = Self::get_sync_method();
-        // WSL targets reject directory symlinks outright (ERROR_ACCESS_DENIED),
-        // so Auto skips the doomed symlink attempt and goes straight to copy.
-        let sync_method =
-            if matches!(sync_method, SyncMethod::Auto) && crate::config::is_wsl_path(&dest) {
-                SyncMethod::Copy
-            } else {
-                sync_method
-            };
+        let sync_method = Self::effective_sync_method(app, &dest);
 
         match sync_method {
             SyncMethod::Auto => {
@@ -657,5 +681,67 @@ impl SkillService {
         }
 
         Ok(failed)
+    }
+
+    /// Windows 启动自愈：把 AGY skills 目录里旧版本遗留的符号链接/目录联接（ReparsePoint）
+    /// 替换为真实目录副本，避免 Antigravity 扫描时静默跳过。
+    /// 指向外部目录的链接会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
+    #[cfg(not(windows))]
+    pub fn repair_windows_agy_skill_links(_db: &Arc<Database>) -> Result<usize> {
+        Ok(0)
+    }
+
+    /// Windows 启动自愈：把 AGY skills 目录里旧版本遗留的符号链接/目录联接（ReparsePoint）
+    /// 替换为真实目录副本，避免 Antigravity 扫描时静默跳过。
+    /// 指向外部目录的链接会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
+    #[cfg(windows)]
+    pub fn repair_windows_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
+        let _state_guard = skill_state_write_guard();
+        let skills = db.get_all_installed_skills()?;
+        let agy_dirs: Vec<String> = skills
+            .into_values()
+            .filter(|skill| skill.apps.agy)
+            .map(|skill| skill.directory)
+            .collect();
+        if agy_dirs.is_empty() {
+            return Ok(0);
+        }
+
+        let ssot_dir = Self::get_ssot_dir()?;
+        let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, &AppType::Agy)?;
+        if !app_dir.exists() {
+            return Ok(0);
+        }
+
+        let mut repaired = 0usize;
+        for raw_dir in agy_dirs {
+            let directory = match Self::require_valid_directory(&raw_dir) {
+                Ok(dir) => dir,
+                Err(err) => {
+                    log::warn!("跳过非法 AGY Skill 目录名 {raw_dir}: {err}");
+                    continue;
+                }
+            };
+            let dest = app_dir.join(&directory);
+            if !Self::is_symlink(&dest) {
+                continue;
+            }
+            match Self::sync_to_app_dir(&directory, &AppType::Agy) {
+                Ok(()) => {
+                    repaired += 1;
+                    log::info!(
+                        "已将 Windows AGY Skill 链接修复为真实目录副本: {}",
+                        dest.display()
+                    );
+                }
+                Err(err) => {
+                    log::warn!(
+                        "修复 Windows AGY Skill 链接失败，已跳过 {}: {err:#}",
+                        dest.display()
+                    );
+                }
+            }
+        }
+        Ok(repaired)
     }
 }

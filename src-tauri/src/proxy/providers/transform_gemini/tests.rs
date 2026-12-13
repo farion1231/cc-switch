@@ -1024,6 +1024,31 @@ fn shadow_rebuild_keeps_parallel_signature_on_original_part() {
 }
 
 #[test]
+fn anthropic_to_gemini_sends_text_document_as_text_part() {
+    // Claude Code sends attached text files as text documents (#10327).
+    let input = json!({
+        "model": "gemini-3.8-flash",
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "document", "title": "app.log", "source": {
+                    "type": "text", "media_type": "text/plain", "data": "boot ok\n"
+                }},
+                {"type": "text", "text": "Read the log."}
+            ]
+        }]
+    });
+
+    let result = anthropic_to_gemini_with_shadow(input, None, None, None).unwrap();
+    let parts = result["contents"][0]["parts"].as_array().unwrap();
+    assert_eq!(
+        parts[0],
+        json!({"text": "<document title=\"app.log\">\nboot ok\n</document>"})
+    );
+    assert_eq!(parts[1], json!({"text": "Read the log."}));
+}
+
+#[test]
 fn anthropic_to_gemini_moves_mixed_tool_result_image_to_native_part() {
     let input = json!({
         "messages": [

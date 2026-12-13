@@ -111,6 +111,7 @@ pub(super) fn credential_plan(secret: &Secret) -> AccountPlan {
     AccountPlan {
         subscription_type: field("subscriptionType"),
         rate_limit_tier: field("rateLimitTier"),
+        display_name: None,
     }
 }
 

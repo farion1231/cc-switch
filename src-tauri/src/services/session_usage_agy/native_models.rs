@@ -298,22 +298,23 @@ pub(super) struct RecoveredStep {
     pub generation: Generation,
 }
 
-/// Read only completed steps that were never exported. Preserve the step's own
-/// counters; generation-level counters can aggregate multiple planner steps.
+/// Read only completed steps whose usage is not in `counted`: never exported, or exported
+/// without token counts. Preserve the step's own counters; generation-level counters can
+/// aggregate multiple planner steps.
 pub(super) fn missing_usage(
     path: &Path,
     session: &str,
-    exported: &HashSet<u64>,
+    counted: &HashSet<u64>,
 ) -> Result<Vec<RecoveredStep>, String> {
     let mut conn = crate::session_manager::providers::agy::open_db(path)
         .ok_or("cannot open native conversation database")?;
-    read_missing_usage(&mut conn, session, exported).map_err(|error| error.to_string())
+    read_missing_usage(&mut conn, session, counted).map_err(|error| error.to_string())
 }
 
 fn read_missing_usage(
     conn: &mut Connection,
     session: &str,
-    exported: &HashSet<u64>,
+    counted: &HashSet<u64>,
 ) -> rusqlite::Result<Vec<RecoveredStep>> {
     let tx = conn.transaction()?;
     // A build without these tables/columns has nothing to recover; deferring would
@@ -327,7 +328,7 @@ fn read_missing_usage(
     let mut recovered = Vec::new();
     while let Some(row) = rows.next()? {
         let index: u64 = row.get(0)?;
-        if exported.contains(&index) {
+        if counted.contains(&index) {
             continue;
         }
         let metadata: Option<Vec<u8>> = row.get(1)?;

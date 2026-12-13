@@ -143,10 +143,13 @@ export function GeminiFormFields({
                 })}
               </p>
               <p className="text-sm text-fg-1">
-                {t("provider.form.gemini.oauthHint", {
-                  defaultValue:
-                    "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
-                })}
+                {/* Gemini CLI 已对个人账号停服；agy 的官方登录不受影响，仍用原说明 */}
+                {appId === "gemini"
+                  ? t("provider.form.gemini.oauthHintGeminiCli")
+                  : t("provider.form.gemini.oauthHint", {
+                      defaultValue:
+                        "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
+                    })}
               </p>
             </div>
           </div>
