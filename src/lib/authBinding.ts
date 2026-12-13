@@ -41,12 +41,13 @@ export function officialAuthTargetForPreset(
   appId: AppId | undefined,
   category: string | undefined,
   claudeBlockedByWsl = false,
+  agyBlockedByWsl = false,
 ): AuthCenterTarget | null {
   if (!appId || category !== "official") {
     return null;
   }
   const target = OFFICIAL_AUTH_TARGET_BY_APP[appId] ?? null;
-  if (target === "agy_oauth" && !canSwitchAgyAccount()) {
+  if (target === "agy_oauth" && (!canSwitchAgyAccount() || agyBlockedByWsl)) {
     return null;
   }
   if (target === "claude_official" && claudeBlockedByWsl) {

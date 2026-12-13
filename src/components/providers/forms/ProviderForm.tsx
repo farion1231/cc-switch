@@ -205,6 +205,7 @@ import { useOpenClawLiveProviderIds } from "@/hooks/useOpenClaw";
 import { useHermesLiveProviderIds } from "@/hooks/useHermes";
 import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
 import { useProvidersQuery } from "@/lib/query/queries";
+import { useAgyRunsInWsl } from "@/lib/query/settings";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { normalizeEnabledCodexChatEffortParam } from "./helpers/codexChatReasoning";
 import { appHas } from "@/config/appSpecs";
@@ -1157,10 +1158,14 @@ function ProviderFormFull({
   }, [useStackLayout, onStackLayoutChange]);
   const requiresCodexOauthLogin = isClaudeCodexOauthProvider;
   const claudeBlockedByWsl = useClaudeOfficialAddBlockedByWsl(appId);
+  const agyRunsInWsl = useAgyRunsInWsl(appId === "agy");
   const officialManagedAuthProvider: ManagedAuthProvider | null =
     appId === "claude" && category === "official" && claudeBlockedByWsl !== true
       ? "claude_official"
-      : appId === "agy" && category === "official" && canSwitchAgyAccount()
+      : appId === "agy" &&
+          category === "official" &&
+          canSwitchAgyAccount() &&
+          !agyRunsInWsl
         ? "agy_oauth"
         : null;
   const isOfficialAccountAdd =
@@ -2805,6 +2810,7 @@ function ProviderFormFull({
       category={category}
       // 状态还没读到时先进表单：表单里仍有前往授权中心的入口，WSL 下也不会走进死路
       claudeOfficialBlocked={claudeBlockedByWsl !== false}
+      agyOfficialBlocked={agyRunsInWsl}
     />
   );
 
@@ -3344,7 +3350,7 @@ function ProviderFormFull({
             />
           )}
 
-          {appId === "agy" && category === "official" && (
+          {appId === "agy" && category === "official" && !agyRunsInWsl && (
             <OfficialAccountManagedInfo
               authProvider="agy_oauth"
               accountId={selectedAgyAccountId}
