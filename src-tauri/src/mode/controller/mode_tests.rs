@@ -6804,7 +6804,8 @@ async fn codex_the_login_comes_from_where_codex_keeps_it() {
     set_codex_member(&state, "deepseek", false).await;
     drop(fake);
 
-    // 登录超过 8 天没刷新：不拉取，提示里说清是登录过期，而不是笼统的「读取不到」。
+    // 登录超过 8 天没刷新：不拉取。alice 上面取过列表，照用她的缓存，自带列表取不到时
+    // 聚合的模型也照常发布（#10522）。
     let mut stale = chatgpt("ws", "alice");
     stale["last_refresh"] = serde_json::json!("2026-01-01T00:00:00Z");
     seed_codex("", Some(&stale));
@@ -6812,6 +6813,21 @@ async fn codex_the_login_comes_from_where_codex_keeps_it() {
     enter(&state, &AppType::Codex, true).await.expect("enter");
     set_codex_member(&state, "deepseek", true).await;
     assert!(fake.calls.lock().unwrap().is_empty());
+    assert!(codex_doc().get("model_catalog_json").is_some());
+    assert_eq!(stack_views(&state, &AppType::Codex).unwrap().notice, None);
+    exit(&state, &AppType::Codex).await.expect("exit");
+    set_codex_member(&state, "deepseek", false).await;
+    drop(fake);
+
+    // 没取过列表的账号：不拉取，提示里说清是登录过期，而不是笼统的「读取不到」。
+    let mut stale = chatgpt("ws", "carol");
+    stale["last_refresh"] = serde_json::json!("2026-01-01T00:00:00Z");
+    seed_codex("", Some(&stale));
+    let fake = fake_models(vec![official_list(&[])], CodexKeychainLogin::Missing, None);
+    enter(&state, &AppType::Codex, true).await.expect("enter");
+    set_codex_member(&state, "deepseek", true).await;
+    assert!(fake.calls.lock().unwrap().is_empty());
+    assert!(codex_doc().get("model_catalog_json").is_none());
     let view = stack_views(&state, &AppType::Codex).unwrap();
     assert_eq!(view.notice, Some("officialModelsUnavailable"));
     assert_eq!(view.notice_reasons, vec!["loginStale", "noCli"]);
