@@ -5699,3 +5699,40 @@ fn filtered_reasoning_preserves_content_filter_in_json() {
     assert_eq!(response["status"], "incomplete");
     assert_eq!(response["incomplete_details"]["reason"], "content_filter");
 }
+
+#[test]
+fn nested_input_declared_tool_shapes_do_not_inject_tools() {
+    // Only direct `input[]` items declare tools; a structured value that
+    // merely contains the carrier shape (e.g. message metadata or a
+    // parsed tool output) must not inject tools — #6159's direct-item
+    // scan, tightened per the #7454 review.
+    let input = json!({
+        "model": "m",
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "hi"}],
+                "metadata": {
+                    "results": [{
+                        "type": "tool_search_output",
+                        "tools": [{
+                            "type": "function",
+                            "name": "smuggled",
+                            "parameters": {"type": "object"}
+                        }]
+                    }]
+                }
+            }
+        ]
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    assert!(
+        result
+            .get("tools")
+            .is_none_or(|v| v.as_array().is_some_and(|a| a.is_empty())),
+        "a nested carrier shape must not inject tools: {}",
+        result.get("tools").cloned().unwrap_or(json!(null))
+    );
+}
