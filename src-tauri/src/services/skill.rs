@@ -1687,8 +1687,10 @@ impl SkillService {
         // 默认 skills/ 始终扫描，清单声明在其之上追加
         let mut scan_roots = vec![root.join("skills")];
         let manifest = root.join(".claude-plugin").join("plugin.json");
+        let mut implicit_root = !manifest.exists();
         if let Ok(content) = fs::read_to_string(&manifest) {
             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&content) {
+                implicit_root = parsed.is_object() && parsed.get("skills").is_none();
                 match parsed.get("skills") {
                     Some(serde_json::Value::String(single)) => {
                         scan_roots.extend(Self::resolve_plugin_skill_entry(root, single));
@@ -1704,6 +1706,12 @@ impl SkillService {
                     _ => {}
                 }
             }
+        }
+
+        // 单技能插件：没有 skills/ 且清单未声明 skills 时，只认根目录的 SKILL.md。
+        // 不能直接扫描根目录，否则会把 examples/ 等子目录也当成技能。
+        if implicit_root && !root.join("skills").is_dir() && root.join("SKILL.md").is_file() {
+            scan_roots.push(root.to_path_buf());
         }
 
         let mut skill_dirs = Vec::new();
@@ -1773,6 +1781,9 @@ impl SkillService {
     ///
     /// 词法层面的拦截之外，调用方还须用 [`Self::path_stays_inside`] 校验真实路径。
     fn resolve_plugin_skill_entry(root: &Path, raw: &str) -> Option<PathBuf> {
+        if raw != "." && !raw.starts_with("./") {
+            return None;
+        }
         let mut resolved = root.to_path_buf();
 
         for part in raw.split(['/', '\\']) {
@@ -1790,7 +1801,6 @@ impl SkillService {
             }
         }
 
-        // 空串、"." 与 "./" 都落回插件根，这是 skills 字段允许的形式
         Some(resolved)
     }
 
@@ -1830,6 +1840,7 @@ impl SkillService {
             let Some(installs) = installs.as_array() else {
                 continue;
             };
+            let mut candidates = Vec::new();
             for install in installs {
                 let Some(path) = install.get("installPath").and_then(|v| v.as_str()) else {
                     continue;
@@ -1839,9 +1850,19 @@ impl SkillService {
                     continue;
                 };
                 if path.is_dir() {
-                    roots.push((plugin_id.clone(), path));
+                    let is_user = install.get("scope").and_then(|v| v.as_str()) == Some("user");
+                    candidates.push((!is_user, path));
                 }
             }
+            // 全局列表中同一插件的同一路径只显示一次。先取用户范围，再按路径稳定排序；
+            // 其他安装独有的技能仍参与扫描。这里不推断 Claude 在具体项目中的加载优先级。
+            candidates.sort_unstable();
+            candidates.dedup();
+            roots.extend(
+                candidates
+                    .into_iter()
+                    .map(|(_, path)| (plugin_id.clone(), path)),
+            );
         }
         roots
     }

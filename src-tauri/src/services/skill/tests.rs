@@ -1695,6 +1695,125 @@ fn scan_unmanaged_resolves_claude_plugin_install_path_under_wsl_root() {
 
 #[test]
 #[serial_test::serial]
+fn root_plugin_skill_is_read_only_but_an_independent_skill_is_importable() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let root = temp.path().join(".claude/plugins/cache/m/demo/1.0");
+    write_skill(&root, "note");
+    fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+    fs::write(
+        root.join(".claude-plugin/plugin.json"),
+        r#"{"name":"demo"}"#,
+    )
+    .unwrap();
+    write_installed_plugins(temp.path(), &[("demo@m", &root)]);
+
+    // 同名独立 skill 仍可导入。仅有 plugin.json 不能证明它是已安装插件。
+    let local = temp.path().join(".claude/skills/note");
+    write_skill(&local, "note");
+    fs::create_dir_all(local.join(".claude-plugin")).unwrap();
+    fs::write(
+        local.join(".claude-plugin/plugin.json"),
+        r#"{"name":"demo"}"#,
+    )
+    .unwrap();
+
+    let db = Arc::new(Database::memory().unwrap());
+    let found = SkillService::scan_unmanaged(&db).unwrap();
+    assert_eq!(found.len(), 2);
+    let plugin = found.iter().find(|s| s.read_only).unwrap();
+    assert_eq!(plugin.plugin_id.as_deref(), Some("demo@m"));
+    assert_eq!(Path::new(&plugin.path), root);
+    assert!(found.iter().any(|s| !s.read_only && s.directory == "note"));
+
+    let selections = found
+        .into_iter()
+        .map(|skill| ImportSkillSelection {
+            directory: skill.directory,
+            apps: SkillApps {
+                claude: true,
+                ..Default::default()
+            },
+        })
+        .collect();
+    let imported = SkillService::import_from_apps(&db, selections).unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].directory, "note");
+    let after = SkillService::scan_unmanaged(&db).unwrap();
+    assert_eq!(after.len(), 1);
+    assert!(after[0].read_only);
+    assert_eq!(Path::new(&after[0].path), root);
+}
+
+#[test]
+fn plugin_root_fallback_requires_no_skills_directory_or_manifest_key() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write_skill(&root.join("examples"), "example");
+    assert!(SkillService::claude_plugin_skill_dirs(root).is_empty());
+    write_skill(root, "single");
+    assert_eq!(
+        SkillService::claude_plugin_skill_dirs(root),
+        vec![root.to_path_buf()]
+    );
+    for entry in [
+        serde_json::json!([]),
+        serde_json::json!(""),
+        serde_json::json!("examples"),
+    ] {
+        write_plugin_manifest(root, entry);
+        assert!(SkillService::claude_plugin_skill_dirs(root).is_empty());
+    }
+    for entry in [".", "./"] {
+        write_plugin_manifest(root, serde_json::json!(entry));
+        assert_eq!(
+            SkillService::claude_plugin_skill_dirs(root),
+            vec![root.to_path_buf()]
+        );
+    }
+    fs::write(
+        root.join(".claude-plugin/plugin.json"),
+        r#"{"name":"demo"}"#,
+    )
+    .unwrap();
+    let skills = root.join("skills");
+    fs::create_dir_all(&skills).unwrap();
+    assert!(SkillService::claude_plugin_skill_dirs(root).is_empty());
+    let nested = skills.join("nested");
+    write_skill(&nested, "nested");
+    assert_eq!(SkillService::claude_plugin_skill_dirs(root), vec![nested]);
+}
+
+#[test]
+#[serial_test::serial]
+fn plugin_skill_metadata_is_stable_across_install_order_and_keeps_unique_skills() {
+    let temp = tempdir().unwrap();
+    let _home = TestHomeGuard::set(temp.path());
+    let base = temp.path().join(".claude/plugins");
+    let project = base.join("cache/m/demo/1");
+    let user = base.join("cache/m/demo/2");
+    write_skill(&project.join("skills/note"), "project note");
+    write_skill(&project.join("skills/extra"), "project extra");
+    write_skill(&user.join("skills/note"), "user note");
+    let a = serde_json::json!({"scope":"project","installPath":project});
+    let b = serde_json::json!({"scope":"user","installPath":user});
+    let db = Arc::new(Database::memory().unwrap());
+    for entries in [[&a, &b], [&b, &a]] {
+        fs::write(
+            base.join("installed_plugins.json"),
+            serde_json::json!({
+                "version": 2, "plugins": {"demo@m": entries}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(scanned_skill_names(&db), vec!["project extra", "user note"]);
+    }
+}
+
+#[test]
+#[serial_test::serial]
 fn plugin_manifest_skills_add_to_the_default_skills_directory() {
     // plugin.json 的 skills 字段是追加到默认 skills/ 扫描，而不是替换它
     // （官方 manifest reference: "Adds to the default `skills/` scan"；
