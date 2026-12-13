@@ -266,6 +266,7 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     model: seed?.model ?? "",
     displayName: seed?.displayName ?? "",
     contextWindow: seed?.contextWindow ?? "",
+    ...(seed?.nativeCatalog ? { nativeCatalog: seed.nativeCatalog } : {}),
     ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
     ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
     ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
@@ -295,6 +296,19 @@ function withCatalogRowModel<T extends CodexCatalogModel>(
   model: string,
 ): T {
   if (model.trim() === row.model.trim()) return { ...row, model };
+  // Capabilities imported for one model must not be carried to another ID.
+  if (row.nativeCatalog) {
+    const next: T = { ...row, model };
+    delete next.nativeCatalog;
+    delete next.reasoningLevels;
+    delete next.defaultReasoningLevel;
+    delete next.contextWindow;
+    delete next.fast;
+    delete next.lite;
+    delete next.inputModalities;
+    delete next.supportsParallelToolCalls;
+    return next;
+  }
   const { inputModalities: _previousModel, ...rest } = row;
   return { ...rest, model } as T;
 }
@@ -402,6 +416,8 @@ function catalogRowsMatchModels(
       (row.displayName ?? "") === (incoming.displayName ?? "") &&
       String(row.contextWindow ?? "") ===
         String(incoming.contextWindow ?? "") &&
+      JSON.stringify(row.nativeCatalog) ===
+        JSON.stringify(incoming.nativeCatalog) &&
       (row.fast ?? null) === (incoming.fast ?? null) &&
       (row.lite ?? null) === (incoming.lite ?? null) &&
       (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
@@ -514,6 +530,7 @@ export function CodexFormFields({
     fetchModelsSeqRef.current += 1;
     setFetchedModels((prev) => (prev.length === 0 ? prev : []));
   }, [
+    apiFormat,
     codexBaseUrl,
     isFullUrl,
     codexApiKey,
@@ -709,6 +726,46 @@ export function CodexFormFields({
     [canEditCatalog, t],
   );
 
+  const fetchConfigModels = useCallback(
+    (catalog: boolean) => {
+      if (!codexBaseUrl || !codexApiKey) {
+        showFetchModelsError(null, t, {
+          hasApiKey: !!codexApiKey,
+          hasBaseUrl: !!codexBaseUrl,
+        });
+        return;
+      }
+      runModelFetch(
+        () =>
+          fetchModelsForConfig(
+            codexBaseUrl,
+            codexApiKey,
+            isFullUrl,
+            undefined,
+            customUserAgent,
+            {
+              ...(catalog ? { apiFormat: "codex-catalog" } : {}),
+              requestHeaders: modelFetchRequestHeaders(
+                localProxyHeadersOverride,
+              ),
+            },
+          ),
+        receiveFetchedModels,
+        "[ModelFetch] Failed:",
+      );
+    },
+    [
+      runModelFetch,
+      receiveFetchedModels,
+      codexBaseUrl,
+      codexApiKey,
+      isFullUrl,
+      customUserAgent,
+      localProxyHeadersOverride,
+      t,
+    ],
+  );
+
   const handleFetchModels = useCallback(() => {
     if (isCopilotPreset) {
       if (!isCopilotAuthenticated) {
@@ -841,44 +898,19 @@ export function CodexFormFields({
       return;
     }
 
-    if (!codexBaseUrl || !codexApiKey) {
-      showFetchModelsError(null, t, {
-        hasApiKey: !!codexApiKey,
-        hasBaseUrl: !!codexBaseUrl,
-      });
-      return;
-    }
-    runModelFetch(
-      () =>
-        fetchModelsForConfig(
-          codexBaseUrl,
-          codexApiKey,
-          isFullUrl,
-          undefined,
-          customUserAgent,
-          {
-            requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
-          },
-        ),
-      receiveFetchedModels,
-      "[ModelFetch] Failed:",
-    );
+    fetchConfigModels(false);
   }, [
+    fetchConfigModels,
     runModelFetch,
     receiveFetchedModels,
-    codexBaseUrl,
-    codexApiKey,
     codexModel,
     catalogModels,
-    isFullUrl,
-    customUserAgent,
     isCopilotPreset,
     copilotApiFormat,
     isCopilotAuthenticated,
     selectedGitHubAccountId,
     onCatalogModelsChange,
     onModelChange,
-    localProxyHeadersOverride,
     isXaiOauthPreset,
     isXaiOauthAuthenticated,
     selectedXaiAccountId,
@@ -990,6 +1022,16 @@ export function CodexFormFields({
     [linkedDefaultIndex, onModelChange],
   );
 
+  const fetchedCapabilities = useMemo(
+    () =>
+      new Map(
+        fetchedModels.flatMap(({ id, codex }) =>
+          codex ? [[id, codex] as const] : [],
+        ),
+      ),
+    [fetchedModels],
+  );
+
   const handleSelectFetchedCatalogModel = useCallback(
     (rowId: string, modelId: string) => {
       const rows = catalogRowsRef.current;
@@ -1001,6 +1043,7 @@ export function CodexFormFields({
           row.rowId === rowId
             ? {
                 ...withCatalogRowModel(row, modelId),
+                ...fetchedCapabilities.get(modelId),
                 displayName: row.displayName?.trim()
                   ? row.displayName
                   : modelId,
@@ -1008,9 +1051,11 @@ export function CodexFormFields({
             : row,
         ),
       );
-      fillCatalogRowMetadata(rowId, modelId);
+      if (!fetchedCapabilities.has(modelId))
+        fillCatalogRowMetadata(rowId, modelId);
     },
     [
+      fetchedCapabilities,
       catalogRowsRef,
       commitCatalogRows,
       fillCatalogRowMetadata,
@@ -1064,7 +1109,7 @@ export function CodexFormFields({
     ],
   );
 
-  // 按弹窗里的勾选增删列表行：留下的行原样不动，新勾的追加到末尾并补参数。
+  // 显式同步原生目录时，应用勾选行的能力；普通 /models 仍只增删行。
   const handleApplyFetchedCatalogRows = useCallback(
     ({ add, remove }: FetchedModelSelection) => {
       const current = catalogRowsRef.current;
@@ -1076,7 +1121,10 @@ export function CodexFormFields({
         .map((id) => createCatalogRow({ model: id, displayName: id }));
       const additions =
         current.length === 0 ? seedWithDefaultModel(picked) : picked;
-      const next = [...kept, ...additions];
+      const next = [...kept, ...additions].map((row) => {
+        const capabilities = fetchedCapabilities.get(row.model.trim());
+        return capabilities ? { ...row, ...capabilities } : row;
+      });
       // 默认模型那一行被取消：和删行一样改用新的第一行；删光了就留着 `model`。
       if (linkedDefaultIndex >= 0 && removed.has(trimmedDefaultModel)) {
         const first = next.map((row) => row.model.trim()).find(Boolean);
@@ -1085,10 +1133,12 @@ export function CodexFormFields({
       commitCatalogRows(next);
       // 弹窗里已经显示过这些参数，补完不再提示。
       for (const row of additions) {
-        fillCatalogRowMetadata(row.rowId, row.model, true);
+        if (!fetchedCapabilities.has(row.model.trim()))
+          fillCatalogRowMetadata(row.rowId, row.model, true);
       }
     },
     [
+      fetchedCapabilities,
       catalogRowsRef,
       commitCatalogRows,
       fillCatalogRowMetadata,
@@ -1236,6 +1286,14 @@ export function CodexFormFields({
         configuredModelIds={catalogRows.map((row) => row.model)}
         onApply={handleApplyFetchedCatalogRows}
         onFetch={handleFetchModels}
+        onFetchCatalog={
+          apiFormat === "openai_responses" &&
+          !isGrokBuild &&
+          !isCopilotPreset &&
+          !isXaiOauthPreset
+            ? () => fetchConfigModels(true)
+            : undefined
+        }
         isFetching={isFetchingModels}
         metadataSource={{
           baseUrl: codexBaseUrl,

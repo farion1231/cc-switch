@@ -693,6 +693,80 @@ describe("Codex model-fetch lifecycle", () => {
       expect(toast.error).toHaveBeenCalledTimes(1);
     }
   });
+  it("syncs capabilities on Apply even when model selection did not change", async () => {
+    const codex = {
+      contextWindow: 272_000,
+      inputModalities: ["text", "image", "audio"],
+      reasoningLevels: ["medium", "ultra", "persistent"],
+      defaultReasoningLevel: "medium",
+      fast: true,
+      lite: true,
+      nativeCatalog: {
+        max_context_window: 872000,
+        service_tiers: [],
+        additional_speed_tiers: ["fast"],
+      },
+    };
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      { id: "model-1", ownedBy: null, codex },
+    ]);
+    const props: Props = {
+      ...makeProps("config"),
+      apiFormat: "openai_responses",
+      catalogModels: [
+        {
+          model: "model-1",
+          displayName: "My alias",
+          toolMode: "direct",
+          contextWindow: 128000,
+        },
+      ],
+    };
+    render(<Harness {...props} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "providerForm.modelPicker.syncCodex",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchModelsForConfig).toHaveBeenCalledWith(
+      props.codexBaseUrl,
+      props.codexApiKey,
+      false,
+      undefined,
+      props.customUserAgent,
+      expect.objectContaining({ apiFormat: "codex-catalog" }),
+    );
+    expect(
+      within(dialog).getByText(/Ultra.*Persistent.*Fast.*Lite/),
+    ).toBeInTheDocument();
+    expect(props.onCatalogModelsChange).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "providerForm.modelPicker.apply",
+      }),
+    );
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          ...codex,
+          model: "model-1",
+          displayName: "My alias",
+          toolMode: "direct",
+        }),
+      ]),
+    );
+  });
+
+  it("does not offer native sync on a Chat Completions provider", () => {
+    render(<Harness {...makeProps("config")} />);
+    expect(
+      screen.queryByRole("button", {
+        name: "providerForm.modelPicker.syncCodex",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("removes unchecked catalog rows and moves the default to the new first row", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([
       { id: "model-1", ownedBy: null },

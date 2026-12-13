@@ -266,6 +266,7 @@ export const normalizeCodexCatalogModelsForSave = (
       model,
       ...(displayName ? { displayName } : {}),
       ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),
+      ...(item.nativeCatalog ? { nativeCatalog: item.nativeCatalog } : {}),
       ...(typeof item.fast === "boolean" ? { fast: item.fast } : {}),
       ...(typeof item.lite === "boolean" ? { lite: item.lite } : {}),
       ...(item.toolMode ? { toolMode: item.toolMode } : {}),

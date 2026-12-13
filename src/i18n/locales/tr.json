@@ -2040,6 +2040,8 @@
     "modelMetadataSourcePreset": "önceden ayarlanmış",
     "modelMetadataSourceBoth": "ön ayar ve models.dev",
     "modelPicker": {
+      "syncCodex": "Codex kataloğunu eşitle",
+      "syncCodexHint": "Uyguladığınızda seçili modellerin akıl yürütme düzeyleri, bağlam pencereleri ve hız seçenekleri güncellenir. Görünen adlar ve araç modları korunur.",
       "title": "Modelleri seçin",
       "lead": "İşaretli modeller listeye eklenir; bir modelin işaretini kaldırmak onu listeden kaldırır.",
       "refresh": "Tekrar getir",

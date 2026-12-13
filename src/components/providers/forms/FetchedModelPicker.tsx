@@ -33,6 +33,7 @@ interface FetchedModelPickerProps {
   configuredModelIds: string[];
   onApply: (selection: FetchedModelSelection) => void;
   onFetch: () => void;
+  onFetchCatalog?: () => void;
   isFetching: boolean;
   /**
    * 按这个地址和预设查每个模型的窗口、推理、图片输入，显示在行里（只读）。
@@ -63,6 +64,7 @@ export function FetchedModelPicker({
   configuredModelIds,
   onApply,
   onFetch,
+  onFetchCatalog,
   isFetching,
   metadataSource,
 }: FetchedModelPickerProps) {
@@ -77,12 +79,14 @@ export function FetchedModelPicker({
     if (models !== awaiting && models.length > 0) setOpen(true);
   }, [awaiting, isFetching, models]);
 
-  const startFetch = () => {
+  const startFetch = (fetch: () => void) => {
     setAwaiting(models);
-    onFetch();
+    fetch();
   };
 
   const hasModels = models.length > 0;
+  const catalog = models.some((model) => !!model.codex);
+  const refresh = (catalog && onFetchCatalog) || onFetch;
 
   return (
     <>
@@ -90,7 +94,7 @@ export function FetchedModelPicker({
         type="button"
         variant="outline"
         size="sm"
-        onClick={hasModels ? () => setOpen(true) : startFetch}
+        onClick={hasModels ? () => setOpen(true) : () => startFetch(onFetch)}
         disabled={isFetching}
         className="h-7 gap-1"
       >
@@ -106,19 +110,37 @@ export function FetchedModelPicker({
           : t("providerForm.fetchModels")}
       </Button>
 
+      {onFetchCatalog && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isFetching}
+          className="h-7 gap-1"
+          onClick={() => startFetch(onFetchCatalog)}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          {t("providerForm.modelPicker.syncCodex")}
+        </Button>
+      )}
+
       {/* 弹窗内容只在打开时挂载：每次打开按当时的列表重新起草勾选 */}
       <V7Dialog open={open} width={560} onOpenChange={setOpen}>
         <FetchedModelPickerBody
           models={models}
           configuredModelIds={configuredModelIds}
           onApply={(selection) => {
-            if (selection.add.length > 0 || selection.remove.length > 0) {
+            if (
+              catalog ||
+              selection.add.length > 0 ||
+              selection.remove.length > 0
+            ) {
               onApply(selection);
             }
             setOpen(false);
           }}
           onCancel={() => setOpen(false)}
-          onFetch={onFetch}
+          onFetch={refresh}
           isFetching={isFetching}
           metadataSource={metadataSource}
         />
@@ -174,8 +196,27 @@ function FetchedModelPickerBody({
   const summaries = useMemo(() => {
     const result = new Map<string, string>();
     if (baseUrl === undefined) return result;
+    const native = new Map(models.map((item) => [item.id, item.codex]));
     const presetSources = presets?.();
     for (const id of allIdsKey.split("\n")) {
+      const caps = native.get(id);
+      if (caps) {
+        const levels = caps.reasoningLevels ?? [];
+        result.set(
+          id,
+          [
+            caps.contextWindow &&
+              formatContextWindow(Number(caps.contextWindow)),
+            levels.includes("ultra") && "Ultra",
+            levels.includes("persistent") && "∞ Persistent",
+            caps.fast && "Fast",
+            caps.lite && "Lite",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+        continue;
+      }
       const metadata = resolveModelMetadata(id, {
         baseUrl,
         presets: presetSources,
@@ -195,7 +236,7 @@ function FetchedModelPickerBody({
       if (parts.length > 0) result.set(id, parts.join(" · "));
     }
     return result;
-  }, [allIdsKey, baseUrl, modelsDev, presets, t]);
+  }, [allIdsKey, baseUrl, models, modelsDev, presets, t]);
 
   const setChecked = (ids: string[], checked: boolean) =>
     setDraft((prev) => {
@@ -263,7 +304,11 @@ function FetchedModelPickerBody({
             {t("providerForm.modelPicker.title")}
           </DialogTitle>
           <DialogDescription className="text-caption text-fg-2">
-            {t("providerForm.modelPicker.lead")}
+            {t(
+              models.some((model) => !!model.codex)
+                ? "providerForm.modelPicker.syncCodexHint"
+                : "providerForm.modelPicker.lead",
+            )}
           </DialogDescription>
         </div>
         <HoverTip content={t("providerForm.modelPicker.refresh")}>

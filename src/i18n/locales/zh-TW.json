@@ -2127,6 +2127,8 @@
     "modelMetadataSourcePreset": "預設",
     "modelMetadataSourceBoth": "預設和 models.dev",
     "modelPicker": {
+      "syncCodex": "同步 Codex 目錄",
+      "syncCodexHint": "套用時更新勾選模型的推理等級、上下文視窗和速度等能力。保留顯示名稱和工具模式。",
       "title": "選擇模型",
       "lead": "勾選的模型會加入列表，取消勾選會從列表中移除。",
       "refresh": "重新取得",

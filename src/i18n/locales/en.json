@@ -2127,6 +2127,8 @@
     "modelMetadataSourcePreset": "preset",
     "modelMetadataSourceBoth": "preset and models.dev",
     "modelPicker": {
+      "syncCodex": "Sync Codex catalog",
+      "syncCodexHint": "Apply updates capabilities such as reasoning levels, context windows and speed tiers for checked models. Display names and tool modes are preserved.",
       "title": "Select models",
       "lead": "Checked models are added to the list; unchecking a model removes it from the list.",
       "refresh": "Fetch again",

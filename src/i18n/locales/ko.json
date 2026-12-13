@@ -2127,6 +2127,8 @@
     "modelMetadataSourcePreset": "프리셋",
     "modelMetadataSourceBoth": "프리셋 및 models.dev",
     "modelPicker": {
+      "syncCodex": "Codex 카탈로그 동기화",
+      "syncCodexHint": "적용하면 선택한 모델의 추론 수준, 컨텍스트 창, 속도 등이 업데이트됩니다. 표시 이름과 도구 모드는 유지됩니다.",
       "title": "모델 선택",
       "lead": "선택한 모델이 목록에 추가됩니다. 모델을 선택 취소하면 목록에서 해당 모델이 제거됩니다.",
       "refresh": "다시 가져오기",

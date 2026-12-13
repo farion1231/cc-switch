@@ -302,6 +302,11 @@ export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 export type CodexToolMode = "direct" | "code_mode_only";
 
 export interface CodexCatalogModel {
+  nativeCatalog?: {
+    max_context_window: number | null;
+    service_tiers: { id: string; name: string; description: string }[];
+    additional_speed_tiers: string[];
+  };
   model: string;
   displayName?: string;
   contextWindow?: string | number;

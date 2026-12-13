@@ -2127,6 +2127,8 @@
     "modelMetadataSourcePreset": "プリセット",
     "modelMetadataSourceBoth": "プリセットと models.dev",
     "modelPicker": {
+      "syncCodex": "Codex カタログを同期",
+      "syncCodexHint": "適用すると選択したモデルの推論レベル、コンテキスト長、速度などが更新されます。表示名とツールモードは保持されます。",
       "title": "モデルを選択",
       "lead": "チェックしたモデルはリストに追加され、チェックを外すとリストから削除されます。",
       "refresh": "再取得",

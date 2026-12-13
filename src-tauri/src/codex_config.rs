@@ -1396,7 +1396,7 @@ const CODEX_REASONING_LEVEL_DESCRIPTIONS: &[(&str, &str)] = &[
     ("ultra", "Ultra reasoning depth"),
 ];
 
-fn codex_reasoning_level_description(effort: &str) -> Option<&'static str> {
+pub(crate) fn codex_reasoning_level_description(effort: &str) -> Option<&'static str> {
     CODEX_REASONING_LEVEL_DESCRIPTIONS
         .iter()
         .find(|(candidate, _)| *candidate == effort)
@@ -1598,6 +1598,49 @@ fn codex_catalog_model_entry(
     entry
 }
 
+/// Additional native capabilities that cannot be represented by the Fast checkbox
+/// or the editable context window. Do not persist untrusted catalog instructions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CatalogExtras {
+    max_context_window: Option<u64>,
+    #[serde(default)]
+    service_tiers: Vec<CatalogTier>,
+    #[serde(default)]
+    additional_speed_tiers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CatalogTier {
+    id: String,
+    name: String,
+    description: String,
+}
+
+impl CatalogExtras {
+    pub(crate) fn valid(&self, window: u64) -> bool {
+        self.max_context_window
+            .is_none_or(|n| n >= window && n <= u32::MAX as u64)
+            && self.service_tiers.iter().all(|t| {
+                !t.id.is_empty()
+                    && t.id.len() <= 64
+                    && t.name.len() <= 256
+                    && t.description.len() <= 4096
+            })
+            && self
+                .additional_speed_tiers
+                .iter()
+                .all(|s| !s.is_empty() && s.len() <= 64)
+    }
+
+    pub(crate) fn supports_fast(&self) -> bool {
+        self.additional_speed_tiers.iter().any(|s| s == "fast")
+            || self
+                .service_tiers
+                .iter()
+                .any(|t| matches!(t.id.as_str(), "priority" | "fast"))
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct CodexCatalogModelSpec {
     model: String,
@@ -1632,6 +1675,7 @@ struct CodexCatalogModelSpec {
     /// template default is kept if it is still in the list, otherwise the last
     /// (highest) declared level wins.
     default_reasoning_level: Option<String>,
+    native_catalog: Option<CatalogExtras>,
     fast: Option<bool>,
     lite: Option<bool>,
     /// Per-row override for `tool_mode`, one of [`CODEX_CATALOG_TOOL_MODES`].
@@ -1738,6 +1782,10 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             base_instructions,
             reasoning_levels,
             default_reasoning_level,
+            native_catalog: model_config
+                .get("nativeCatalog")
+                .and_then(|v| serde_json::from_value::<CatalogExtras>(v.clone()).ok())
+                .filter(|extra| extra.valid(1)),
             fast: model_config.get("fast").and_then(Value::as_bool),
             lite: model_config.get("lite").and_then(Value::as_bool),
             tool_mode: model_config
@@ -2862,8 +2910,32 @@ fn apply_codex_per_model_tiers(
         if !native {
             continue;
         }
+        if let Some(extra) = &spec.native_catalog {
+            obj.insert("cc_switch_catalog".into(), json!(extra));
+            // The generic fallback infers only image support. Respect the native
+            // catalog's explicit modalities (including audio) on these rows.
+            if let Some(modalities) = &spec.input_modalities {
+                obj.insert("input_modalities".into(), json!(modalities));
+            }
+            if let Some(max) = extra.max_context_window {
+                if obj.get("context_window").and_then(Value::as_u64) == spec.context_window
+                    && spec.context_window.is_some_and(|window| window <= max)
+                {
+                    obj.insert("max_context_window".into(), json!(max));
+                }
+            }
+        }
         if let Some(fast) = spec.fast {
-            let (service_tiers, speed_tiers) = if fast {
+            let (service_tiers, speed_tiers) = if let Some(extra) = spec
+                .native_catalog
+                .as_ref()
+                .filter(|e| e.supports_fast() == fast)
+            {
+                (
+                    json!(extra.service_tiers),
+                    json!(extra.additional_speed_tiers),
+                )
+            } else if fast {
                 codex_fast_tiers_for(&spec.model, &official)
             } else {
                 (json!([]), json!([]))
@@ -3791,6 +3863,34 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
             crate::mode::stack::decode(&crate::app_config::AppType::Codex, model),
             crate::mode::stack::Decoded::Plain
         ) {
+            continue;
+        }
+        // A synchronized row has its own defaults, even when also in the local cache.
+        if let Some(extra) = entry
+            .get("cc_switch_catalog")
+            .and_then(|v| serde_json::from_value::<CatalogExtras>(v.clone()).ok())
+        {
+            let levels: Vec<_> = entry["supported_reasoning_levels"]
+                .as_array()?
+                .iter()
+                .filter_map(|v| v["effort"].as_str())
+                .collect();
+            let mut row = json!({"model":model,"nativeCatalog":extra,"reasoningLevels":levels});
+            for (source, dest) in [
+                ("display_name", "displayName"),
+                ("context_window", "contextWindow"),
+                ("default_reasoning_level", "defaultReasoningLevel"),
+                ("cc_switch_lite", "lite"),
+                ("cc_switch_fast", "fast"),
+                ("cc_switch_tool_mode", "toolMode"),
+                ("input_modalities", "inputModalities"),
+                ("supports_parallel_tool_calls", "supportsParallelToolCalls"),
+            ] {
+                if let Some(value) = entry.get(source) {
+                    row[dest] = value.clone();
+                }
+            }
+            entries.push(row);
             continue;
         }
         // 官方镜像只还原模型名及窗口、档位的显式差异，不能把官方能力当成用户填的存回库里。
