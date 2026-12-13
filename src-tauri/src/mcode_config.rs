@@ -5,11 +5,15 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use std::{
     fs,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Mcode) {
+        return dir;
+    }
     explicit_data_dir(
         std::env::var("MINIMAX_DATA_DIR").ok().as_deref(),
         std::env::var("MAVIS_DATA_DIR").ok().as_deref(),
@@ -26,28 +30,67 @@ fn explicit_data_dir(minimax: Option<&str>, mavis: Option<&str>) -> Option<PathB
         .map(PathBuf::from)
 }
 
-// Callers hold their feature lock across the native write and database commit.
+// Callers hold their feature lock across the native write, database commit and
+// rollback. A commit callback must return immediately after committing; an
+// already committed database transaction cannot be undone by file rollback.
 pub(crate) fn write_and_commit<T>(
     path: &Path,
     write: impl FnOnce() -> Result<(), AppError>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let previous = match fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(AppError::io(path, error)),
+    fn snapshot(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(AppError::io(path, error)),
+        }
+    }
+    let target = crate::config::resolve_symlink_target(path);
+    let previous = snapshot(path)?;
+    let mut written = None;
+    // The write callback can itself publish one file before a later step panics.
+    // Keep the existing error behavior, but protect both callbacks on unwind.
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<_, AppError> {
+        write()?;
+        written = match snapshot(path) {
+            Ok(snapshot) => Some(snapshot),
+            // The write already succeeded. A failed revision read must also
+            // restore the file instead of skipping the database commit alone.
+            Err(error) => return Ok(Err(error)),
+        };
+        Ok(commit())
+    }));
+    let rollback = || {
+        // Once write returned, do not overwrite a later external edit made
+        // during commit. A panicking write has no returned revision to compare.
+        if let Some(expected) = &written {
+            if snapshot(path)? != *expected {
+                return Err(AppError::Conflict(format!(
+                    "Config changed after CC Switch wrote it; refusing to roll back {}",
+                    path.display()
+                )));
+            }
+        }
+        match previous.as_deref() {
+            // 沿用文件现有权限：私有写入已是 0600，定价文件这类仍是 0644。
+            Some(bytes) if target.exists() => crate::config::atomic_write(path, bytes),
+            Some(bytes) => atomic_write_private(path, bytes),
+            None => match fs::remove_file(&target) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(AppError::io(&target, error))
+                }
+                _ => Ok(()),
+            },
+        }
     };
-    write()?;
-    match commit() {
+    // The inner result separates write validation errors from commit errors.
+    let result = crate::sync_utils::resume_after_rollback(outcome, rollback)?;
+    match result {
         Ok(result) => Ok(result),
         Err(error) => {
-            let rollback = match previous {
-                Some(bytes) => atomic_write_private(path, &bytes),
-                None => fs::remove_file(path).map_err(|error| AppError::io(path, error)),
-            };
-            if let Err(rollback_error) = rollback {
+            if let Err(rollback_error) = rollback() {
                 return Err(AppError::Message(format!(
-                    "MiniMax Code update failed ({error}); restoring {} also failed: {rollback_error}",
+                    "Config update failed ({error}); restoring {} also failed: {rollback_error}",
                     path.display()
                 )));
             }
@@ -101,6 +144,15 @@ pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
             Ok(providers)
         }
     }
+}
+
+/// Any `custom_provider` node under this key, including MCode's own account providers.
+pub(crate) fn provider_key_exists(id: &str) -> Result<bool, AppError> {
+    let document = read(&config_path())?;
+    Ok(document
+        .get("custom_provider")
+        .and_then(serde_yaml::Value::as_mapping)
+        .is_some_and(|providers| providers.contains_key(serde_yaml::Value::from(id))))
 }
 
 pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError> {
@@ -162,6 +214,16 @@ impl Drop for ConfigLock {
 }
 
 fn update(path: &Path, id: &str, provider: Option<Value>) -> Result<(), AppError> {
+    write_entry(path, id, provider, false)
+}
+
+/// `create_only` rejects a key that already exists, checked while holding MCode's lock.
+fn write_entry(
+    path: &Path,
+    id: &str,
+    provider: Option<Value>,
+    create_only: bool,
+) -> Result<(), AppError> {
     fs::create_dir_all(path.parent().expect("MCode configuration directory"))
         .map_err(|e| AppError::Message(format!("Cannot create MCode directory: {e}")))?;
     let path = if path.exists() {
@@ -221,6 +283,11 @@ fn update(path: &Path, id: &str, provider: Option<Value>) -> Result<(), AppError
     let providers = entry
         .as_mapping_mut()
         .ok_or_else(|| AppError::Config("Invalid MCode custom_provider configuration".into()))?;
+    if create_only && providers.contains_key(serde_yaml::Value::from(id)) {
+        return Err(AppError::InvalidInput(format!(
+            "MCode provider key '{id}' already exists"
+        )));
+    }
     if providers
         .get(serde_yaml::Value::from(id))
         .and_then(|value| value.get("kind"))
@@ -249,6 +316,11 @@ pub(crate) fn set_provider(id: &str, config: Value) -> Result<(), AppError> {
     validate_provider(id, &config)?;
     update(&config_path(), id, Some(config))
 }
+/// Like `set_provider`, but never replaces an existing node.
+pub(crate) fn add_provider(id: &str, config: Value) -> Result<(), AppError> {
+    validate_provider(id, &config)?;
+    write_entry(&config_path(), id, Some(config), true)
+}
 pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
     if !config_path().exists() {
         return Ok(());
@@ -260,6 +332,126 @@ pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn panic_after_file_write_rolls_back_file_and_sql_transaction_and_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, "original").unwrap();
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE value (content TEXT); INSERT INTO value VALUES ('original');",
+        )
+        .unwrap();
+        let gate = std::sync::Mutex::new(());
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = crate::sync_utils::lock_file_operation(&gate);
+            let _: Result<(), AppError> = write_and_commit(
+                &path,
+                || atomic_write_private(&path, b"interrupted"),
+                || {
+                    let transaction = conn.transaction().unwrap();
+                    transaction
+                        .execute("UPDATE value SET content = 'interrupted'", [])
+                        .unwrap();
+                    panic!("commit interrupted");
+                },
+            );
+        }));
+        assert_eq!(
+            panic.unwrap_err().downcast_ref::<&str>(),
+            Some(&"commit interrupted")
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert!(conn.is_autocommit());
+        assert_eq!(
+            conn.query_row("SELECT content FROM value", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
+            "original"
+        );
+        assert!(gate.is_poisoned());
+
+        let _guard = crate::sync_utils::lock_file_operation(&gate);
+        write_and_commit(
+            &path,
+            || atomic_write_private(&path, b"retried"),
+            || {
+                let transaction = conn.transaction()?;
+                transaction.execute("UPDATE value SET content = 'retried'", [])?;
+                transaction.commit()?;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"retried");
+        assert_eq!(
+            conn.query_row("SELECT content FROM value", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
+            "retried"
+        );
+    }
+
+    #[test]
+    fn panic_during_write_removes_a_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.yaml");
+        assert!(std::panic::catch_unwind(|| {
+            let _: Result<(), AppError> = write_and_commit(
+                &path,
+                || {
+                    atomic_write_private(&path, b"unfinished")?;
+                    panic!("write interrupted");
+                },
+                || Ok(()),
+            );
+        })
+        .is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn panicking_commit_preserves_external_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, "original").unwrap();
+        assert!(std::panic::catch_unwind(|| {
+            let _: Result<(), AppError> = write_and_commit(
+                &path,
+                || atomic_write_private(&path, b"ours"),
+                || {
+                    fs::write(&path, "external edit").unwrap();
+                    panic!("commit interrupted");
+                },
+            );
+        })
+        .is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"external edit");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn panicking_first_write_keeps_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        let target = dir.path().join("target.yaml");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(std::panic::catch_unwind(|| {
+            let _: Result<(), AppError> = write_and_commit(
+                &path,
+                || atomic_write_private(&path, b"ours"),
+                || panic!("commit interrupted"),
+            );
+        })
+        .is_err());
+        assert!(fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!target.exists());
+    }
+
     #[test]
     fn native_data_directory_precedence_and_blank_values() {
         assert_eq!(
@@ -292,6 +484,22 @@ mod tests {
         assert_eq!(
             read(&path).unwrap()["custom_provider"]["test"]["name"],
             "Recovered"
+        );
+    }
+
+    #[test]
+    fn create_only_writes_never_replace_a_node_that_appeared_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        let text = "custom_provider:\n  raced:\n    name: Theirs\n";
+        fs::write(&path, text).unwrap();
+        assert!(write_entry(&path, "raced", Some(json!({"name":"Ours"})), true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        assert!(!path.with_extension("yaml.lock").exists());
+        write_entry(&path, "fresh", Some(json!({"name":"Ours"})), true).unwrap();
+        assert_eq!(
+            read(&path).unwrap()["custom_provider"]["fresh"]["name"],
+            "Ours"
         );
     }
 
@@ -383,7 +591,11 @@ mod tests {
         let lock_path = config_path().with_extension("yaml.lock");
         fs::create_dir(&lock_path).unwrap();
         assert!(ProviderService::add(&state, AppType::Mcode, provider.clone(), true).is_err());
-        assert!(state.db.get_all_providers("mcode").unwrap().is_empty());
+        assert!(state
+            .db
+            .get_all_providers(&AppType::Mcode)
+            .unwrap()
+            .is_empty());
         fs::remove_dir(lock_path).unwrap();
         ProviderService::add(&state, AppType::Mcode, provider.clone(), false)
             .expect("Save catalog entry");
@@ -405,7 +617,7 @@ mod tests {
         fs::write(config_path(), serde_yaml::to_string(&document).unwrap()).unwrap();
         let previous = state
             .db
-            .get_provider_by_id(&provider.id, "mcode")
+            .get_provider_by_id(&provider.id, &AppType::Mcode)
             .unwrap()
             .unwrap();
         let mut rejected = provider.clone();
@@ -413,7 +625,7 @@ mod tests {
         assert!(ProviderService::update(&state, AppType::Mcode, None, rejected).is_err());
         let restored = state
             .db
-            .get_provider_by_id(&provider.id, "mcode")
+            .get_provider_by_id(&provider.id, &AppType::Mcode)
             .unwrap()
             .unwrap();
         assert!(restored.settings_config == previous.settings_config);
@@ -507,7 +719,7 @@ mod capability_tests {
             original
         );
         McpService::upsert_server(&state, server).unwrap();
-        crate::mcp::mcode::import(&state).unwrap();
+        crate::mcp::mcode::import(&state, None).unwrap();
         assert!(!db.get_all_mcp_servers().unwrap()["keep"].apps.mcode);
         let path = crate::prompt_files::prompt_file_path(&AppType::Mcode).unwrap();
         fs::write(
@@ -541,19 +753,19 @@ mod capability_tests {
             oversized.clone()
         )
         .is_err());
-        assert_eq!(db.get_prompts("mcode").unwrap().len(), 1);
+        assert_eq!(db.get_prompts(&AppType::Mcode).unwrap().len(), 1);
         oversized.enabled = false;
-        db.save_prompt("mcode", &oversized).unwrap();
+        db.save_prompt(&AppType::Mcode, &oversized).unwrap();
         assert!(PromptService::enable_prompt(&state, AppType::Mcode, "oversized").is_err());
-        assert!(db.get_prompts("mcode").unwrap()[id].enabled);
-        assert!(!db.get_prompts("mcode").unwrap()["oversized"].enabled);
-        db.delete_prompt("mcode", id).unwrap();
+        assert!(db.get_prompts(&AppType::Mcode).unwrap()[id].enabled);
+        assert!(!db.get_prompts(&AppType::Mcode).unwrap()["oversized"].enabled);
+        db.delete_prompt(&AppType::Mcode, id).unwrap();
         oversized.enabled = true;
-        db.save_prompt("mcode", &oversized).unwrap();
+        db.save_prompt(&AppType::Mcode, &oversized).unwrap();
         assert!(PromptService::sync_to_live(&state, AppType::Mcode).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), prompt.content);
-        db.delete_prompt("mcode", "oversized").unwrap();
-        db.save_prompt("mcode", prompt).unwrap();
+        db.delete_prompt(&AppType::Mcode, "oversized").unwrap();
+        db.save_prompt(&AppType::Mcode, prompt).unwrap();
         let mut disabled = prompt.clone();
         disabled.enabled = false;
         PromptService::upsert_prompt(&state, AppType::Mcode, id, disabled).unwrap();
@@ -572,5 +784,25 @@ mod capability_tests {
         SkillService::remove_from_app("cc-switch-validation", &AppType::Mcode).unwrap();
         assert!(!data_dir().join("skills/cc-switch-validation").exists());
         SkillService::sync_to_app_dir("cc-switch-validation", &AppType::Mcode).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("MINIMAX_DATA_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.mcode_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

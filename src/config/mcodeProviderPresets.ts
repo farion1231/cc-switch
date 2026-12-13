@@ -1,4 +1,11 @@
-import { piProviderPresets, type PiProviderPreset } from "./piProviderPresets";
+import {
+  piProviderPresets,
+  withoutPiKeyPrefix,
+  type PiPresetModel,
+  type PiProviderPreset,
+} from "./piProviderPresets";
+import { piModel } from "./piModelCatalog";
+import type { PiThinkingLevel } from "./piThinkingProfiles";
 
 export const MCODE_API_FORMATS = [
   "anthropic-messages",
@@ -6,7 +13,7 @@ export const MCODE_API_FORMATS = [
   "openai-responses",
 ] as const;
 
-// Reuse endpoint/model metadata only where the preset needs no Pi-specific compatibility options.
+// Reuse Pi's endpoint/model metadata; models whose compat MCode cannot express are skipped.
 export interface McodeProviderPreset
   extends Omit<PiProviderPreset, "settingsConfig"> {
   settingsConfig: {
@@ -23,37 +30,149 @@ export interface McodeProviderPreset
   };
 }
 
-export const mcodeProviderPresets: McodeProviderPreset[] = piProviderPresets
-  .filter(
-    ({ settingsConfig: config }) =>
-      MCODE_API_FORMATS.some((api) => api === config.api) &&
-      !config.compat &&
-      config.models.every((model) => !model.compat),
-  )
-  .map((preset) => ({
-    ...preset,
+// The `models.<id>.compat` keys MCode (0.5.x) reads from config.yaml and layers
+// over the compat it synthesizes itself. Older MCode ignores the block and falls
+// back to plain requests.
+const MCODE_COMPAT_FLAGS = new Set([
+  "supportsStore",
+  "supportsDeveloperRole",
+  "supportsReasoningEffort",
+  "supportsUsageInStreaming",
+  "requiresToolResultName",
+  "requiresAssistantAfterToolResult",
+  "requiresThinkingAsText",
+  "requiresReasoningContentOnAssistantMessages",
+  "supportsStrictMode",
+  "supportsLongCacheRetention",
+  "supportsEagerToolInputStreaming",
+  "supportsCacheControlOnTools",
+  "supportsTemperature",
+  "sendSessionAffinityHeaders",
+  "sendSessionIdHeader",
+  "zaiToolStream",
+  "forceAdaptiveThinking",
+  "allowEmptySignature",
+]);
+
+const MCODE_COMPAT_ENUMS: Record<string, readonly string[]> = {
+  maxTokensField: ["max_tokens", "max_completion_tokens"],
+  thinkingFormat: [
+    "openai",
+    "openrouter",
+    "together",
+    "deepseek",
+    "zai",
+    "qwen",
+    "qwen-chat-template",
+    "string-thinking",
+    "ant-ling",
+  ],
+  cacheControlFormat: ["anthropic"],
+};
+
+const isMcodeCompatEntry = ([key, value]: [string, unknown]) =>
+  MCODE_COMPAT_FLAGS.has(key)
+    ? typeof value === "boolean"
+    : typeof value === "string" &&
+      (MCODE_COMPAT_ENUMS[key]?.includes(value) ?? false);
+
+// MCode would silently drop any other key, so a model relying on one is skipped.
+const isMcodeCompatible = (model: PiPresetModel) =>
+  Object.entries(model.compat ?? {}).every(isMcodeCompatEntry);
+
+// MCode does not read Pi's thinkingLevelMap. Adaptive-thinking models get it as
+// `thinking.effortOptions` instead: with those, turning thinking on always picks
+// an effort, which keeps even compat-blind MCode versions off budget_tokens.
+// Values are Pi's Anthropic adaptive effort for levels the map leaves unset.
+const ADAPTIVE_EFFORT_FALLBACKS: [PiThinkingLevel, string][] = [
+  ["minimal", "low"],
+  ["low", "low"],
+  ["medium", "medium"],
+  ["high", "high"],
+  ["xhigh", "high"],
+  ["max", "high"],
+];
+
+function adaptiveEffortOptions(model: PiPresetModel): string[] {
+  const efforts = ADAPTIVE_EFFORT_FALLBACKS.flatMap(([level, fallback]) => {
+    const mapped = model.thinkingLevelMap?.[level];
+    return mapped === null ? [] : [mapped ?? fallback];
+  });
+  return [...new Set(efforts)];
+}
+
+// Presets for MCode alone, in Pi's shape so they go through the same mapping.
+// OpenAI API stays out of Pi: Pi ships its own OpenAI provider.
+export const mcodeOnlyPiPresets: PiProviderPreset[] = [
+  {
+    name: "OpenAI API",
+    providerKey: "cc-switch-openai-api",
+    websiteUrl: "https://platform.openai.com",
+    apiKeyUrl: "https://platform.openai.com/api-keys",
     settingsConfig: {
-      name: preset.name,
-      kind: "custom",
-      enabled: true,
-      api: preset.settingsConfig.api,
-      options: {
-        baseURL: preset.settingsConfig.baseUrl,
-        apiKey: "",
-        ...(preset.settingsConfig.headers
-          ? { headers: preset.settingsConfig.headers }
-          : {}),
-      },
-      models: Object.fromEntries(
-        preset.settingsConfig.models.map((model) => [
-          model.id,
-          {
-            name: model.name,
-            reasoning: model.reasoning,
-            modalities: { input: model.input, output: ["text"] },
-            limit: { context: model.contextWindow, output: model.maxTokens },
-          },
-        ]),
-      ),
+      name: "OpenAI API",
+      baseUrl: "https://api.openai.com/v1",
+      api: "openai-responses",
+      apiKey: "",
+      models: [
+        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        piModel("openai/gpt-6-luna", { id: "gpt-6-luna" }),
+      ],
     },
-  }));
+    category: "cn_official",
+    icon: "openai",
+    iconColor: "#00A67E",
+  },
+];
+
+const mcodeSourcePresets = [...piProviderPresets, ...mcodeOnlyPiPresets];
+
+export const mcodeProviderPresets: McodeProviderPreset[] =
+  mcodeSourcePresets.flatMap((preset) => {
+    const config = preset.settingsConfig;
+    const api = MCODE_API_FORMATS.find((format) => format === config.api);
+    if (!api || config.compat) return [];
+    const models = config.models.filter(isMcodeCompatible);
+    if (models.length === 0) return [];
+    return [
+      {
+        ...preset,
+        // MCode 的 custom_provider 和内置的 provider 分开，重名在添加时就被拦下，
+        // 选择器里显示 `custom_provider:deep-seek/<模型>`。
+        providerKey: withoutPiKeyPrefix(preset.providerKey),
+        settingsConfig: {
+          name: preset.name,
+          kind: "custom",
+          enabled: true,
+          api,
+          options: {
+            baseURL: config.baseUrl,
+            apiKey: "",
+            ...(config.headers ? { headers: config.headers } : {}),
+          },
+          models: Object.fromEntries(
+            models.map((model) => [
+              model.id,
+              {
+                name: model.name,
+                reasoning: model.reasoning,
+                modalities: { input: model.input, output: ["text"] },
+                limit: {
+                  context: model.contextWindow,
+                  output: model.maxTokens,
+                },
+                ...(model.compat ? { compat: model.compat } : {}),
+                ...(model.compat?.forceAdaptiveThinking === true
+                  ? {
+                      thinking: {
+                        effortOptions: adaptiveEffortOptions(model),
+                      },
+                    }
+                  : {}),
+              },
+            ]),
+          ),
+        },
+      },
+    ];
+  });

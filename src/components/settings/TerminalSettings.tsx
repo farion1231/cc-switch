@@ -16,6 +16,7 @@ const MACOS_TERMINALS = [
   { value: "kitty", labelKey: "settings.terminal.options.macos.kitty" },
   { value: "ghostty", labelKey: "settings.terminal.options.macos.ghostty" },
   { value: "otty", labelKey: "settings.terminal.options.macos.otty" },
+  { value: "oxideterm", labelKey: "settings.terminal.options.macos.oxideterm" },
   { value: "wezterm", labelKey: "settings.terminal.options.macos.wezterm" },
   { value: "kaku", labelKey: "settings.terminal.options.macos.kaku" },
   { value: "warp", labelKey: "settings.terminal.options.macos.warp" },
@@ -43,6 +44,14 @@ const LINUX_TERMINALS = [
   { value: "alacritty", labelKey: "settings.terminal.options.linux.alacritty" },
   { value: "kitty", labelKey: "settings.terminal.options.linux.kitty" },
   { value: "ghostty", labelKey: "settings.terminal.options.linux.ghostty" },
+  { value: "ptyxis", labelKey: "settings.terminal.options.linux.ptyxis" },
+  { value: "kgx", labelKey: "settings.terminal.options.linux.gnomeConsole" },
+  {
+    value: "terminator",
+    labelKey: "settings.terminal.options.linux.terminator",
+  },
+  { value: "wezterm", labelKey: "settings.terminal.options.linux.wezterm" },
+  { value: "foot", labelKey: "settings.terminal.options.linux.foot" },
 ] as const;
 
 // Get terminals for the current platform
@@ -79,37 +88,31 @@ export interface TerminalSettingsProps {
   onChange: (value: string) => void;
 }
 
-export function TerminalSettings({ value, onChange }: TerminalSettingsProps) {
+/** 首选终端的下拉框（设置 → 通用 → 窗口与终端那一行的控件）。 */
+export function TerminalSelect({
+  value,
+  onChange,
+  className,
+}: TerminalSettingsProps & { className?: string }) {
   const { t } = useTranslation();
   const terminals = getTerminalOptions();
-  const defaultTerminal = getDefaultTerminal();
-
-  // Use value or default
-  const currentValue = value || defaultTerminal;
+  const currentValue = value || getDefaultTerminal();
 
   return (
-    <section className="space-y-2">
-      <header className="space-y-1">
-        <h3 className="text-sm font-medium">{t("settings.terminal.title")}</h3>
-        <p className="text-xs text-muted-foreground">
-          {t("settings.terminal.description")}
-        </p>
-      </header>
-      <Select value={currentValue} onValueChange={onChange}>
-        <SelectTrigger className="w-[200px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {terminals.map((terminal) => (
-            <SelectItem key={terminal.value} value={terminal.value}>
-              {t(terminal.labelKey)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <p className="text-xs text-muted-foreground">
-        {t("settings.terminal.fallbackHint")}
-      </p>
-    </section>
+    <Select value={currentValue} onValueChange={onChange}>
+      <SelectTrigger
+        className={className ?? "w-[200px]"}
+        aria-label={t("settings.terminal.title")}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {terminals.map((terminal) => (
+          <SelectItem key={terminal.value} value={terminal.value}>
+            {t(terminal.labelKey)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

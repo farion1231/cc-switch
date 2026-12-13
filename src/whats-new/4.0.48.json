@@ -1,0 +1,33 @@
+{
+  "version": "4.0.48",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增 Qoder CLI，国际版和国内版作为一个应用管理",
+      "zh-TW": "新增 Qoder CLI，國際版和國內版作為一個應用程式管理",
+      "en": "Qoder CLI is supported, with its international and China editions as one app",
+      "ja": "Qoder CLI に対応。国際版と中国版を 1 つのアプリとして管理"
+    },
+    {
+      "type": "new",
+      "zh": "Antigravity 账号可以在应用内登录，不用再开终端",
+      "zh-TW": "Antigravity 帳號可以在應用程式內登入，不用再開終端機",
+      "en": "Add Antigravity accounts inside the app, no terminal needed",
+      "ja": "Antigravity アカウントをアプリ内でログイン可能に。ターミナル不要"
+    },
+    {
+      "type": "improve",
+      "zh": "托盘列出全部应用，共存式应用也能在托盘里添加供应商",
+      "zh-TW": "系統匣列出全部應用程式，共存式應用程式也能在系統匣裡新增供應商",
+      "en": "The tray lists every app, and additive apps can add providers from it",
+      "ja": "トレイに全アプリを表示。共存型アプリもトレイからプロバイダーを追加可能"
+    },
+    {
+      "type": "fix",
+      "zh": "系统代理软件退出后，本地路由不再一直报 502",
+      "zh-TW": "系統代理軟體結束後，本機路由不再一直回報 502",
+      "en": "The local route no longer returns 502 after your system proxy app quits",
+      "ja": "システムプロキシアプリ終了後にローカルルートが 502 を返し続ける問題を修正"
+    }
+  ]
+}
