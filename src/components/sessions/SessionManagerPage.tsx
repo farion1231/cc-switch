@@ -97,6 +97,10 @@ type ArchiveFilter = "all" | "archived" | "unarchived";
 type GroupMode = "time" | "project";
 type DeleteSource = "row" | "reader" | "bar";
 
+// 没有会话的应用（或明确传 "all"）落到「全部应用」
+const toAppFilter = (appId: string): AppFilter =>
+  isSessionAppId(appId) ? appId : "all";
+
 const readGroupMode = (): GroupMode => {
   try {
     const stored = window.localStorage.getItem(GROUP_MODE_STORAGE_KEY);
@@ -152,6 +156,7 @@ const linkButton =
   "h-[22px] rounded-[4px] px-0.5 text-caption text-fg-1 underline decoration-border-strong underline-offset-[3px] hover:decoration-fg-2";
 
 interface SessionManagerPageProps {
+  /** 初始的应用筛选：侧栏进来是 "all"，应用页 ⋯ 进来是那个应用 */
   appId: string;
   /** 侧栏上当前的应用（从 Claude Desktop 进来时要提示一句） */
   fromApp?: AppId;
@@ -176,8 +181,8 @@ export function SessionManagerPage({
   });
   const contentSearchEnabled = settings?.sessionContentSearchEnabled ?? false;
 
-  const [appFilter, setAppFilter] = useState<AppFilter>(
-    isSessionAppId(appId) ? appId : "claude",
+  const [appFilter, setAppFilter] = useState<AppFilter>(() =>
+    toAppFilter(appId),
   );
   const [query, setQuery] = useState("");
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("all");
@@ -215,7 +220,7 @@ export function SessionManagerPage({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setAppFilter(isSessionAppId(appId) ? appId : "claude");
+    setAppFilter(toAppFilter(appId));
   }, [appId]);
 
   useEffect(() => {

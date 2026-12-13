@@ -321,6 +321,16 @@ describe("SessionManagerPage", () => {
     );
   });
 
+  it("starts on all apps when opened without an app filter", async () => {
+    renderPage("all");
+
+    await screen.findByRole("button", { name: "Alpha Session" });
+    expect(screen.getByText("Claude Session")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
+      "全部应用",
+    );
+  });
+
   it("collapses a project group and remembers it", async () => {
     renderPage("codex");
 
