@@ -69,6 +69,9 @@ export function UsageDisplaySection({
   useEffect(() => setCurrency(savedCurrency), [savedCurrency]);
   const currencyRef = useRef(currency);
   currencyRef.current = currency;
+  const savedRateSource = resolveRateSource(value);
+  const [rateSource, setRateSource] = useState<RateSource>(savedRateSource);
+  useEffect(() => setRateSource(savedRateSource), [savedRateSource]);
 
   // 每次提交分配递增序号，较早的保存失败时不再把较新的用户选择回滚掉
   const currencySeqRef = useRef(0);
@@ -84,7 +87,7 @@ export function UsageDisplaySection({
   } | null>(null);
 
   // 选中币种的汇率（填过的，或预置值）；切币种时输入框跟着换
-  const rate = resolveMoneyDisplay({ ...value, currency }).rate;
+  const rate = resolveMoneyDisplay({ ...value, currency, rateSource }).rate;
   const [rateDraft, setRateDraft] = useState(String(rate));
   const [rateInvalid, setRateInvalid] = useState(false);
   const rateDraftCurrencyRef = useRef(currency);
@@ -166,11 +169,6 @@ export function UsageDisplaySection({
     };
   }, []);
 
-  // 汇率来源：保存要等设置重新读回来才生效，先按用户刚选的显示
-  const savedRateSource = resolveRateSource(value);
-  const [rateSource, setRateSource] = useState<RateSource>(savedRateSource);
-  useEffect(() => setRateSource(savedRateSource), [savedRateSource]);
-
   const [rateFetching, setRateFetching] = useState(false);
   const [rateFetchFailed, setRateFetchFailed] = useState(false);
 
@@ -198,6 +196,19 @@ export function UsageDisplaySection({
   const changeRateSource = async (next: RateSource) => {
     const seq = ++rateSourceSeqRef.current;
     rateSeqRef.current += 1;
+    const currentCurrency = currencyRef.current;
+    rateDraftCurrencyRef.current = currentCurrency;
+    rateDraftDirtyRef.current = false;
+    setRateInvalid(false);
+    setRateDraft(
+      String(
+        resolveMoneyDisplay({
+          ...getSavedValue(),
+          currency: currentCurrency,
+          rateSource: next,
+        }).rate,
+      ),
+    );
     setRateSource(next);
     if (!(await save({ rateSource: next }))) {
       if (mountedRef.current && rateSourceSeqRef.current === seq) {

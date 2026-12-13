@@ -699,6 +699,133 @@ describe("UsageDisplaySection", () => {
     );
   });
 
+  it("replaces an invalid manual draft when switching to automatic rates", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn().mockResolvedValue(true);
+    render(
+      <UsageDisplaySection
+        value={{
+          currency: "CNY",
+          rateSource: "manual",
+          exchangeRates: { CNY: 7 },
+          autoExchangeRates: { CNY: 7.1 },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "abc");
+    await user.tab();
+    expect(input).toHaveValue("abc");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+
+    const sourceTrigger = screen.getByRole("combobox", {
+      name: "usage.display.rateSource",
+    });
+    await user.click(sourceTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.rateSources.auto",
+      }),
+    );
+
+    expect(input).toHaveValue("7.1");
+    expect(input).toHaveAttribute("readonly");
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("clears an invalid draft when both rate sources have the same rate", async () => {
+    const user = userEvent.setup();
+    render(
+      <UsageDisplaySection
+        value={{
+          currency: "CNY",
+          rateSource: "manual",
+          exchangeRates: { CNY: 7 },
+          autoExchangeRates: { CNY: 7 },
+        }}
+        onChange={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "abc");
+    await user.tab();
+
+    const sourceTrigger = screen.getByRole("combobox", {
+      name: "usage.display.rateSource",
+    });
+    await user.click(sourceTrigger);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.rateSources.auto",
+      }),
+    );
+
+    expect(input).toHaveValue("7");
+    expect(input).toHaveAttribute("readonly");
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("shows the automatic rate when switching sources during a manual save", async () => {
+    const user = userEvent.setup();
+    const pending: Array<{
+      next: UsageDisplaySettings;
+      resolve: (saved: boolean) => void;
+    }> = [];
+    const Harness = () => {
+      const [value, setValue] = useState<UsageDisplaySettings>({
+        currency: "CNY",
+        rateSource: "manual",
+        exchangeRates: { CNY: 7 },
+        autoExchangeRates: { CNY: 7.1 },
+      });
+      return (
+        <UsageDisplaySection
+          value={value}
+          onChange={(next) =>
+            new Promise<boolean>((resolve) => {
+              pending.push({
+                next,
+                resolve: (saved) => {
+                  if (saved) setValue(next);
+                  resolve(saved);
+                },
+              });
+            })
+          }
+        />
+      );
+    };
+    render(<Harness />);
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "7.5");
+
+    const sourceTrigger = screen.getByRole("combobox", {
+      name: "usage.display.rateSource",
+    });
+    await user.click(sourceTrigger);
+    expect(pending).toHaveLength(1);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "usage.display.rateSources.auto",
+      }),
+    );
+
+    expect(input).toHaveValue("7.1");
+    expect(input).toHaveAttribute("readonly");
+
+    await act(async () => pending[0].resolve(true));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[1].resolve(true));
+    expect(input).toHaveValue("7.1");
+  });
+
   it("reverts the manual rate draft when saving fails", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn().mockResolvedValue(false);
