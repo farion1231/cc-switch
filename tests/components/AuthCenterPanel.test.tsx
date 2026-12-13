@@ -479,7 +479,10 @@ describe("AuthCenterPanel card order and visibility", () => {
     expect(screen.getByTestId("codex")).not.toHaveAttribute(
       "data-wsl-subtitle",
     );
-    expect(screen.getByTestId("agy")).toHaveAttribute("data-wsl-active", "true");
+    expect(screen.getByTestId("agy")).toHaveAttribute(
+      "data-wsl-active",
+      "true",
+    );
     expect(screen.getByTestId("agy")).toHaveAttribute(
       "data-wsl-subtitle",
       "仅作用于 Windows 本机登录，不会同步到 WSL。",

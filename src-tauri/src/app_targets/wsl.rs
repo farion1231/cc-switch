@@ -225,9 +225,16 @@ fn list(running_only: bool) -> Result<Vec<String>, String> {
 }
 
 /// 这个发行版现在是否在运行（不启动它）。
-#[cfg(windows)]
 pub fn is_running(distro: &str) -> bool {
-    list(true).is_ok_and(|running| running.iter().any(|r| r.eq_ignore_ascii_case(distro)))
+    #[cfg(windows)]
+    {
+        list(true).is_ok_and(|running| running.iter().any(|r| r.eq_ignore_ascii_case(distro)))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = distro;
+        false
+    }
 }
 
 /// 检查 WSL 发行版是否仍已注册；`wsl.exe -l -q` 成功时才返回 `Ok(bool)`，失败返回 `Err` 以免误判。

@@ -1090,7 +1090,6 @@ function ToolRow({
     </span>
   ) : null;
 
-
   const errorLine =
     !isVersionLoading && !info?.version && info?.error ? (
       <ToolErrorMessage message={info.error} />

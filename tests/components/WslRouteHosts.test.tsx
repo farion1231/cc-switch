@@ -30,7 +30,9 @@ vi.mock("@/hooks/useAppTargets", async (importOriginal) => ({
       inventory: {
         hostWindows: true,
         wslAvailable: true,
-        distros: [{ distro: "Alpine", available: true, running: true, cached: false }],
+        distros: [
+          { distro: "Alpine", available: true, running: true, cached: false },
+        ],
       },
       apps: [],
     },

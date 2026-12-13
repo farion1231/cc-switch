@@ -530,7 +530,8 @@ export function AppTargetsEditor({
             <div
               key={row.key}
               className={cn(
-                hasWslRows && "rounded-control border border-border px-2.5 py-2",
+                hasWslRows &&
+                  "rounded-control border border-border px-2.5 py-2",
                 hasWslRows && !row.enabled && "bg-subtle/40",
                 hasWslRows && error && "border-danger",
               )}

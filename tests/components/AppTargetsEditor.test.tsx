@@ -485,7 +485,9 @@ describe("AppTargetsEditor", () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.getByText("appTargets.env.installedRunning")).toBeInTheDocument();
+    expect(
+      screen.getByText("appTargets.env.installedRunning"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("appTargets.env.notInstalled")).toBeNull();
 
     rerender(
@@ -530,7 +532,10 @@ describe("AppTargetsEditor", () => {
       source: "saved",
       config: {
         primary: "windows",
-        windows: { enabled: true, dir: "C:\\Users\\me\\.gemini\\antigravity-cli" },
+        windows: {
+          enabled: true,
+          dir: "C:\\Users\\me\\.gemini\\antigravity-cli",
+        },
         wsl: [{ distro: "Ubuntu", enabled: true, dir: null }],
       },
       resolvedDirs: {
@@ -581,7 +586,9 @@ describe("AppTargetsEditor", () => {
     expect(screen.queryByText("appTargets.detect")).toBeNull();
 
     // 恢复默认目录后保存，保留未运行的 WSL 目标配置
-    fireEvent.click(screen.getByRole("button", { name: "settings.resetDefault" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.resetDefault" }),
+    );
     await act(async () => {
       fireEvent.click(screen.getByText("common.save"));
     });
