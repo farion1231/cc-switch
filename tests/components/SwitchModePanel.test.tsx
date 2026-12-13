@@ -139,6 +139,12 @@ describe("SwitchModePanel — Stack mode", () => {
           ],
           subagentModels: [
             {
+              id: "gpt-official",
+              providerId: "route",
+              displayName: "GPT Official",
+              efforts: ["high"],
+            },
+            {
               id: "ccs-deepseek/deepseek-v4-flash",
               providerId: "deepseek",
               displayName: "DeepSeek V4 Flash（deepseek）",
@@ -149,7 +155,7 @@ describe("SwitchModePanel — Stack mode", () => {
       ),
     );
     renderPanel("codex", {
-      route: provider("route"),
+      route: { ...provider("route"), category: "official" },
       deepseek: provider("deepseek"),
     });
 
@@ -161,6 +167,21 @@ describe("SwitchModePanel — Stack mode", () => {
         name: "mode.stackSettings.subagentModel",
       }),
     ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "mode.stackSettings.subagentModel",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "GPT Official" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", {
+          name: "mode.stackSettings.subagentModel",
+        }),
+      ).toHaveTextContent("GPT Official"),
+    );
   });
 
   it("has no aggregation settings for Claude Code", async () => {
@@ -488,6 +509,53 @@ describe("SwitchModePanel — Claude Desktop", () => {
     expect(
       await screen.findByText("claudeDesktop.statusMissingRouteMappings"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SwitchModePanel — Antigravity system-wide gateway", () => {
+  const mockAdminGateway = (path: string | null) => {
+    let reads = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_agy_admin_gateway_path`, () => {
+        reads += 1;
+        return HttpResponse.json(path);
+      }),
+    );
+    return () => reads;
+  };
+
+  it("warns that the system-wide file wins", async () => {
+    mockMode("direct", null, "a");
+    mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel("agy", { a: provider("a") });
+
+    expect(
+      await screen.findByText("mode.notice.agyAdminGateway"),
+    ).toBeInTheDocument();
+  });
+
+  it("stays quiet without one", async () => {
+    mockMode("direct", null, "a");
+    const reads = mockAdminGateway(null);
+    renderPanel("agy", { a: provider("a") });
+
+    await waitFor(() => expect(reads()).toBeGreaterThan(0));
+    await screen.findByLabelText("mode.status.directLead a");
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is not checked for other apps", async () => {
+    mockMode("direct", null, "a");
+    const reads = mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel("gemini", { a: provider("a") });
+
+    await screen.findByLabelText("mode.status.directLead a");
+    expect(reads()).toBe(0);
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
   });
 });
 

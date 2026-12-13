@@ -72,8 +72,13 @@ type HyperClient = Client<
 fn global_hyper_client() -> &'static HyperClient {
     static CLIENT: OnceLock<HyperClient> = OnceLock::new();
     CLIENT.get_or_init(|| {
+        // 和 raw TLS 路径用同一套根证书：只信 webpki 时，企业代理 / 杀软注入的、只装在
+        // 系统里的 CA 会让这条路径握手失败（#6581）。
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(tls_root_store().clone())
+            .with_no_client_auth();
         let connector = HttpsConnectorBuilder::new()
-            .with_webpki_roots()
+            .with_tls_config(config)
             .https_or_http()
             .enable_http1()
             .build();
@@ -816,6 +821,17 @@ async fn connect_via_proxy(
 fn global_tls_connector() -> &'static tokio_rustls::TlsConnector {
     static CONNECTOR: OnceLock<tokio_rustls::TlsConnector> = OnceLock::new();
     CONNECTOR.get_or_init(|| {
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(tls_root_store().clone())
+            .with_no_client_auth();
+        tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+    })
+}
+
+/// webpki 根证书 + 系统根证书（含用户自己装的代理 CA），两条 TLS 路径共用，只加载一次。
+fn tls_root_store() -> &'static rustls::RootCertStore {
+    static ROOTS: OnceLock<rustls::RootCertStore> = OnceLock::new();
+    ROOTS.get_or_init(|| {
         let mut root_store = rustls::RootCertStore::empty();
         // Baseline: Mozilla/webpki roots
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -823,10 +839,7 @@ fn global_tls_connector() -> &'static tokio_rustls::TlsConnector {
         let native = rustls_native_certs::load_native_certs();
         let (added, _errors) = root_store.add_parsable_certificates(native.certs);
         log::debug!("[HyperClient] TLS root store: webpki + {added} native certs");
-        let config = rustls::ClientConfig::builder()
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
-        tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+        root_store
     })
 }
 

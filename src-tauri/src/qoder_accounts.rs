@@ -474,6 +474,45 @@ impl AccountStore {
     pub(crate) fn mark_active(&mut self, scope: &str, id: &str) {
         self.active.insert(scope.into(), id.into());
     }
+    /// 最近一次确认是 Qoder 当前登录的号（没确认过、或已删除时为空）
+    pub(crate) fn active(&self, scope: &str) -> Option<&str> {
+        let id = self.active.get(scope)?;
+        self.scopes
+            .get(scope)?
+            .iter()
+            .any(|account| &account.id == id)
+            .then_some(id.as_str())
+    }
+}
+
+/// 所选版本收录的账号和最近确认在用的那个号，供应商列表据此生成官方账号卡。
+/// 只读本机账号文件，不调用 Qoder CLI。
+pub(crate) fn saved_accounts(
+    edition: QoderEdition,
+) -> Result<(Vec<QoderAccount>, Option<String>), String> {
+    let root = absolute_root(edition)?;
+    let scope = scope(edition, &root);
+    let store = AccountStore::load()?;
+    let active = store.active(&scope).map(str::to_string);
+    Ok((store.accounts(&scope, None), active))
+}
+
+impl QoderAccount {
+    /// 卡片上显示的账号名：邮箱优先，其次用户名
+    pub(crate) fn display_name(&self) -> Option<&str> {
+        [&self.profile.email, &self.profile.username]
+            .into_iter()
+            .flatten()
+            .map(|value| value.trim())
+            .find(|value| !value.is_empty())
+    }
+    pub(crate) fn plan(&self) -> Option<&str> {
+        self.profile
+            .plan
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }
 }
 
 #[cfg(test)]

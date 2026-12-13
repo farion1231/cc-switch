@@ -9,14 +9,21 @@ import {
   useSettingsQuery,
   useSaveSettingsMutation,
 } from "@/lib/query";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { pluginKeys } from "@/hooks/usePlugins";
+import { qoderKeys } from "@/lib/api/qoder";
+import { promptKeys } from "@/lib/query/prompts";
 import type { Settings } from "@/types";
 import {
+  ALL_DIRECTORY_FIELDS,
   DIRECTORY_APPS,
+  directoryFieldForApp,
   type DirectoryAppId,
   type DirectoryField,
   sanitizeDir,
   sanitizeDirectoryFields,
 } from "@/config/directoryApps";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
 import {
   useDirectorySettings,
@@ -71,7 +78,7 @@ export interface UseSettingsOptions {
  * - 重置设置逻辑
  */
 export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data } = useSettingsQuery();
   const saveMutation = useSaveSettingsMutation();
   const queryClient = useQueryClient();
@@ -123,15 +130,16 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     syncLanguage(initialLanguage);
     resetAllDirectories(
       Object.fromEntries(
-        DIRECTORY_APPS.map(({ app, field }) => [
+        DIRECTORY_APPS.map(({ app }) => [
           app,
-          sanitizeDir(data?.[field]),
+          sanitizeDir(data?.[directoryFieldForApp(app, data, i18n?.language)]),
         ]),
       ),
     );
     setRequiresRestart(false);
   }, [
     data,
+    i18n?.language,
     initialLanguage,
     resetForm,
     syncLanguage,
@@ -191,6 +199,36 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     [t],
   );
 
+  const invalidateWorkBuddyEditionCaches = useCallback(
+    async (previous: Settings | undefined, next: Settings) => {
+      if (
+        workbuddyEdition(next, i18n.language) ===
+        workbuddyEdition(previous, i18n.language)
+      ) {
+        return;
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["providers", "workbuddy"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["workbuddy", "modelOwners"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["config-status", "workbuddy"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "workbuddy_account"],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["workbuddy-account-live"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["workbuddy-account-quota"],
+        }),
+        queryClient.invalidateQueries({ queryKey: promptKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
+      ]);
+    },
+    [i18n.language, queryClient],
+  );
+
   // 即时保存设置（用于 General 标签页的实时更新）
   // 保存基础配置 + 独立的系统 API 调用（开机自启）
   const autoSaveSettings = useCallback(
@@ -199,7 +237,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       if (!mergedSettings) return null;
 
       // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值
-      for (const { field } of DIRECTORY_APPS) {
+      for (const field of ALL_DIRECTORY_FIELDS) {
         if (!(field in updates)) mergedSettings[field] = data?.[field];
       }
 
@@ -216,14 +254,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           language: mergedSettings.language,
         };
 
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
+        // 在 mutate 之前从实时缓存捕获上一次持久化的设置，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
+        const prevSettings =
+          queryClient.getQueryData<Settings>(["settings"]) ?? data;
+        const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
 
         // 保存到配置文件
         await saveMutation.mutateAsync(payload);
+        await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
         // 如果开机自启状态改变，调用系统 API
         if (
@@ -308,7 +347,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         throw error;
       }
     },
-    [data, queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
+    [
+      data,
+      invalidateWorkBuddyEditionCaches,
+      queryClient,
+      saveMutation,
+      settings,
+      syncClaudePluginIfChanged,
+      t,
+    ],
   );
 
   // 完整保存设置（用于 Advanced 标签页的手动保存）
@@ -335,13 +382,14 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           language: mergedSettings.language,
         };
 
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
+        // 在 mutate 之前从实时缓存捕获上一次持久化的设置，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
+        const prevSettings =
+          queryClient.getQueryData<Settings>(["settings"]) ?? data;
+        const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
 
         await saveMutation.mutateAsync(payload);
+        await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
         await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);
         // 基准值换成刚存的：设置页不卸载，下次比较和「需要重启」都只跟真正没保存的改动走
@@ -451,6 +499,64 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
             }),
           ]);
         }
+        const invalidations: Promise<void>[] = [];
+        const invalidate = (queryKey: readonly unknown[]) => {
+          invalidations.push(queryClient.invalidateQueries({ queryKey }));
+        };
+        let invalidateSkillsAndSessions = false;
+        if (dirChanged("claudeDesktopConfigDir")) {
+          invalidate(["providers", "claude-desktop"]);
+          invalidate(CLAUDE_DESKTOP_STATUS_QUERY_KEY);
+        }
+        if (dirChanged("mcodeConfigDir")) {
+          invalidate(["providers", "mcode"]);
+          invalidate(pluginKeys.installed("mcode"));
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("kimiConfigDir")) {
+          invalidate(["providers", "kimi"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("agyConfigDir")) {
+          invalidate(["providers", "agy"]);
+          invalidate(pluginKeys.installed("agy"));
+          invalidate(["agy-desktop-status"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("copilotConfigDir")) {
+          invalidate(["providers", "copilot"]);
+          invalidate(["copilot", "cli-signed-in-account"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (
+          dirChanged("workbuddyConfigDir") ||
+          dirChanged("workbuddyAiConfigDir")
+        ) {
+          invalidate(["providers", "workbuddy"]);
+          invalidate(["workbuddy", "modelOwners"]);
+          invalidate(["config-status", "workbuddy"]);
+          invalidate(["managed-auth-status", "workbuddy_account"]);
+          invalidate(["workbuddy-account-live"]);
+          invalidate(["workbuddy-account-quota"]);
+          invalidate(promptKeys.all);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("codebuddyConfigDir")) {
+          invalidate(["providers", "codebuddy"]);
+          invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("qoderConfigDir") || dirChanged("qoderCnConfigDir")) {
+          invalidate(["providers", "qoder"]);
+          invalidate(qoderKeys.all);
+          invalidateSkillsAndSessions = true;
+        }
+        if (invalidateSkillsAndSessions) {
+          invalidate(["skills", "installed"]);
+          invalidate(["sessions"]);
+        }
+        if (invalidations.length > 0) {
+          await Promise.all(invalidations);
+        }
 
         const appDirChanged = sanitizedAppDir !== (previousAppDir ?? undefined);
         setRequiresRestart(appDirChanged);
@@ -481,6 +587,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       commitAppConfigDir,
       data,
       initialAppConfigDir,
+      invalidateWorkBuddyEditionCaches,
       queryClient,
       saveMutation,
       settings,

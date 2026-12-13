@@ -92,6 +92,11 @@ pub(crate) fn save_from_editor(
     // 写文件前先校验，不合法的行连库都不进。
     projection(&provider)?;
     let previous = state.db.get_provider_by_id(&provider.id, &app)?;
+    super::official_account_cards::ensure_official_binding_unchanged(
+        &app,
+        previous.as_ref(),
+        &provider,
+    )?;
     let binding_changed = binding != previous.as_ref().and_then(bound_account_id);
     let current =
         crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?;
@@ -227,6 +232,37 @@ pub(crate) fn switch_with_login(
 ) -> Result<SwitchResult, AppError> {
     let _guard = lock_native_provider_operations(state, &AppType::Agy);
     switch(state, Some(accounts), id)
+}
+
+/// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
+pub(crate) fn switch_account(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    account_id: &str,
+) -> Result<bool, AppError> {
+    let app = AppType::Agy;
+    let _guard = lock_native_provider_operations(state, &app);
+    crate::mode::controller::settle_locked(state, &app)?;
+    if !crate::mode::current::is_proxy(&app) {
+        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
+            .as_ref()
+            .and_then(bound_account_id);
+        if current_binding.is_some_and(|id| id != account_id) {
+            let providers = state
+                .db
+                .get_provider_rows(&app)?
+                .into_readable("切换 Antigravity 登录");
+            if let Some(target) = providers
+                .values()
+                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+            {
+                switch(state, Some(accounts), &target.id)?;
+                return Ok(true);
+            }
+        }
+    }
+    tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+    Ok(false)
 }
 
 /// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
@@ -436,7 +472,10 @@ fn live_settings_of(row: &Value, official: bool) -> Result<Value, AppError> {
 /// 行里 `gateway` 选项的形状：都是单行字符串（模型是字符串数组，请求头是字符串到字符串的
 /// 对象）。agy 只认 `genai` / `openai`；OpenAI 协议必须填地址，Google 的默认地址不是
 /// Chat Completions。
-fn validate_gateway_options(options: Option<&Value>, has_endpoint: bool) -> Result<(), AppError> {
+pub(crate) fn validate_gateway_options(
+    options: Option<&Value>,
+    has_endpoint: bool,
+) -> Result<(), AppError> {
     let invalid = |what: &str| {
         AppError::localized(
             "agy.gateway.invalid",
@@ -590,7 +629,8 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
                 ))
             }
         }
-        // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（xhigh、max）发布时跳过，
+        // 推理强度变体在路由模式下发布，直连只有 Gemini 4 用得上；当前协议或模型用不到的档位
+        // （如 genai 的 max）发布时跳过，
         // 不在这里拦，换协议不会让已存的卡存不进去。
         let levels_ok = match options.get("effortVariants") {
             None | Some(Value::Null) => true,
@@ -625,7 +665,7 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
 pub(crate) fn terminal_launch(provider: &Provider) -> Result<agy_config::AgyLaunch, AppError> {
     let settings = live_settings(provider)?;
     let launch = agy_config::prepare_launch(&provider.id, &settings)?;
-    if launch.gemini_dir.is_none() && agy_config::live_gateway_enabled() {
+    if !launch.key_mode && agy_config::live_gateway_enabled() {
         return Err(AppError::localized(
             "agy.terminal.gateway_active",
             format!(

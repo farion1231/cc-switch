@@ -26,9 +26,7 @@ use crate::codex_config::{
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::floor::{CODEX_EXCLUSIVE_TOP, CODEX_FLOOR_NESTED, CODEX_FLOOR_TOP};
-use crate::live::project::codex::{
-    requires_openai_auth, row_catalog_pointer, Route, RouteAuth, ROUTE_ID,
-};
+use crate::live::project::codex::{requires_openai_auth, row_catalog_pointer, Route, RouteAuth};
 use crate::mode::current::{self, Purpose};
 use crate::provider::Provider;
 
@@ -125,7 +123,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     let mut uncovered = Vec::new();
 
     match &projection.route {
-        Route::Custom { table, auth } => {
+        Route::Custom { id, table, auth } => {
             let mut table = table.clone();
             if *auth == RouteAuth::Bearer {
                 let key = table
@@ -134,7 +132,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
                 table.insert("env_key", toml_edit::value(API_KEY_ENV));
                 launch.env.push((API_KEY_ENV, key));
             }
-            let base = provider_table(&live, ROUTE_ID);
+            let base = provider_table(&live, id);
             // 盘上有没有登录，live 的表在写入时已经按它算好了。
             let login = base
                 .and_then(|base| base.get("requires_openai_auth"))
@@ -154,15 +152,15 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
                 uncovered_keys(
                     base,
                     &table,
-                    &format!("model_providers.{ROUTE_ID}"),
+                    &format!("model_providers.{id}"),
                     true,
                     &mut uncovered,
                 );
             }
-            set(&mut launch, "model_provider", toml_string(ROUTE_ID));
+            set(&mut launch, "model_provider", toml_string(id));
             set(
                 &mut launch,
-                &format!("model_providers.{ROUTE_ID}"),
+                &format!("model_providers.{id}"),
                 render_table(&table),
             );
         }
@@ -578,9 +576,9 @@ http_headers = { "X-Api-Key" = "other-secret" }
     #[test]
     fn keyless_card_cannot_mask_a_leftover_bearer() {
         let config = r#"model = "llama"
-model_provider = "local"
+model_provider = "custom"
 
-[model_providers.local]
+[model_providers.custom]
 name = "Local"
 base_url = "http://localhost:8080/v1"
 "#;

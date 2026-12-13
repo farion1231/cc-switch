@@ -154,7 +154,10 @@ const ToolsPanel: React.FC = () => {
             setConfig((prev) => ({ ...prev, profile: value }));
           }}
         >
-          <SelectTrigger className="w-[220px]">
+          <SelectTrigger
+            className="w-[220px]"
+            aria-label={t("openclaw.tools.profile")}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

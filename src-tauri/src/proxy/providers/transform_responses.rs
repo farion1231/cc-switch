@@ -16,7 +16,9 @@ use crate::proxy::{
     },
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use super::reasoning_bridge::{
     anthropic_block_from_openai_reasoning_item, openai_reasoning_item_from_anthropic_block,
@@ -72,6 +74,8 @@ fn anthropic_document_to_responses_part(block: &Value) -> Option<Value> {
         .and_then(Value::as_str)
         .unwrap_or("document.pdf");
     match source.get("type").and_then(Value::as_str) {
+        Some("text") => super::transform::anthropic_text_document_as_text(block)
+            .map(|text| json!({"type":"input_text","text":text})),
         Some("url") => source
             .get("url")
             .and_then(Value::as_str)
@@ -1987,6 +1991,17 @@ pub fn anthropic_to_responses(
         result["prompt_cache_key"] = json!(key);
     }
 
+    // GPT-6.2 Sol / Astra 在 OpenAI Responses API（含 ChatGPT 反代与标准
+    // `/v1/responses` API）只缓存 `input` 前缀，不缓存顶层 `instructions`：
+    // 顶层 `instructions` 会拼在 `input` 之后，既不写缓存也不读缓存；放进
+    // `input[0]` 的 `developer` 消息后才能命中前缀缓存。
+    // `previous_response_id` 续接请求不可前置 `developer` 消息，以免破坏链式历史。
+    // 按转换后请求的精确模型 ID 判断：本地路由在格式转换前已完成模型映射与
+    // `[1m]` 后缀剥离，无需按 Claude 侧别名或 `gpt-6.2*` 前缀猜测。
+    if !has_non_empty_previous_response_id(&body) {
+        promote_gpt62_instructions_to_developer(&mut result, is_codex_oauth);
+    }
+
     // Codex OAuth (ChatGPT Plus/Pro 反代) 特殊协议约束：
     // 整体依据：OpenAI 官方 codex-rs 的 `ResponsesApiRequest` 结构体
     // (codex-rs/codex-api/src/common.rs) 是 ChatGPT 反代后端的协议契约。
@@ -2033,46 +2048,6 @@ pub fn anthropic_to_responses(
         }
         result["include"] = json!(includes);
 
-        // GPT-6.2 Sol / Astra 在 ChatGPT 反代后端只缓存 `input` 前缀，不缓存顶层
-        // `instructions`：同样的系统提示放在 instructions 里时 cached_tokens 恒为
-        // 0，放进首条 developer 消息后第二轮即可命中（OpenCode PR #64542 的 A/B：
-        // 9,672 tok 全价 → 9,663 tok 中 9,472 cached；GPT-6.1 Sol 两种形态都能
-        // 命中，Codex #62312 / #62109 跟踪该差异）。因此对这两个模型把已组装完
-        // 成（含上方搜索次数上限）的 instructions 移入 input 首条 developer 消息；
-        // 下方的必填字段兜底会把 instructions 重新填为 ""，沿用现有请求形态。
-        // 按转换后请求的精确模型 ID 判断：本地路由在格式转换前已完成模型映射与
-        // `[1m]` 后缀剥离，无需按 Claude 侧别名或 `gpt-6.2*` 前缀猜测。
-        let use_developer_instructions = matches!(
-            result.get("model").and_then(Value::as_str),
-            Some("gpt-6.2-sol" | "gpt-6.2-astra")
-        );
-
-        if use_developer_instructions {
-            if let Some(instructions) = result
-                .get("instructions")
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-            {
-                let developer_message = json!({
-                    "type": "message",
-                    "role": "developer",
-                    "content": instructions,
-                });
-
-                if let Some(input) = result.get_mut("input").and_then(Value::as_array_mut) {
-                    input.insert(0, developer_message);
-                } else {
-                    result["input"] = json!([developer_message]);
-                }
-
-                // The existing OAuth defaults below reinsert instructions as "".
-                if let Some(obj) = result.as_object_mut() {
-                    obj.remove("instructions");
-                }
-            }
-        }
-
         if let Some(obj) = result.as_object_mut() {
             // —— 删除 ChatGPT 反代不接受的字段 ——
             obj.remove("max_output_tokens");
@@ -2095,6 +2070,174 @@ pub fn anthropic_to_responses(
     }
 
     Ok(result)
+}
+
+/// 参与 `prompt_cache_key` 前缀哈希的 `developer` 消息最大字节数（~1,000 tokens）。
+///
+/// 远超 OpenAI 256-token 路由前缀以区分不同客户端/提示词，同时对长系统提示词
+/// 末尾偶发的动态附注（如子代理角色补充或日期）保持容忍。
+const PROMPT_CACHE_KEY_DEVELOPER_PREFIX_MAX_BYTES: usize = 4096;
+
+/// 精确匹配在 OpenAI Responses API 上不缓存顶层 `instructions` 的 GPT-6.2 模型。
+///
+/// `gpt-6.1-sol` / `gpt-6.1-terra` / `gpt-6-luna` 等模型保持顶层 `instructions` 不变。
+pub(crate) fn uses_gpt62_developer_instructions(model: Option<&str>) -> bool {
+    matches!(model, Some("gpt-6.2-sol" | "gpt-6.2-astra"))
+}
+
+pub(crate) fn has_non_empty_previous_response_id(body: &Value) -> bool {
+    body.get("previous_response_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty())
+}
+
+/// 将 GPT-6.2 请求中的非空顶层 `instructions` 移入 `input[0]` 的 `developer` 消息。
+///
+/// - 检测到非空 `previous_response_id` 时跳过，避免向续接增量 `input` 注入重复指令。
+/// - `is_codex_oauth = true`：保持字符串 `content`（随后由 OAuth 默认值补回
+///   `instructions: ""`）。
+/// - `is_codex_oauth = false`：使用标准 Responses 内容块
+///   `[{"type": "input_text", "text": ...}]`，并移除顶层 `instructions`。
+pub(crate) fn promote_gpt62_instructions_to_developer(
+    result: &mut Value,
+    is_codex_oauth: bool,
+) -> bool {
+    if !uses_gpt62_developer_instructions(result.get("model").and_then(Value::as_str)) {
+        return false;
+    }
+    if has_non_empty_previous_response_id(result) {
+        return false;
+    }
+
+    let Some(instructions) = result
+        .get("instructions")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+    else {
+        return false;
+    };
+
+    let developer_message = if is_codex_oauth {
+        json!({
+            "type": "message",
+            "role": "developer",
+            "content": instructions,
+        })
+    } else {
+        json!({
+            "type": "message",
+            "role": "developer",
+            "content": [{ "type": "input_text", "text": instructions }],
+        })
+    };
+
+    if let Some(input) = result.get_mut("input").and_then(Value::as_array_mut) {
+        input.insert(0, developer_message);
+    } else {
+        result["input"] = json!([developer_message]);
+    }
+
+    if let Some(obj) = result.as_object_mut() {
+        obj.remove("instructions");
+    }
+
+    true
+}
+
+fn extract_leading_developer_text(request: &Value) -> Option<String> {
+    let first = request.get("input")?.as_array()?.first()?;
+    if first.get("role").and_then(Value::as_str) != Some("developer") {
+        return None;
+    }
+    match first.get("content") {
+        Some(Value::String(text)) => (!text.is_empty()).then(|| text.clone()),
+        Some(Value::Array(parts)) => {
+            let mut joined = String::new();
+            for part in parts {
+                if let Some(text) = part.get("text").and_then(Value::as_str) {
+                    if !text.is_empty() {
+                        if !joined.is_empty() {
+                            joined.push('\n');
+                        }
+                        joined.push_str(text);
+                    }
+                }
+            }
+            (!joined.is_empty()).then_some(joined)
+        }
+        _ => None,
+    }
+}
+
+fn truncate_utf8_prefix(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// 按 `model + canonical(tools) + leading developer 前缀` 生成稳定的
+/// `prompt_cache_key`（格式 `ccs-pck-<32 hex>`，总长 40 字符 ≤ OpenAI 64 字符上限）。
+///
+/// 仅对非 `previous_response_id` 且存在静态前缀（`tools` 或首条 `developer`）的
+/// GPT-6.2 请求生效，让同模型/同客户端的新会话与 Subagent 复用已预热前缀缓存。
+pub(crate) fn derive_stable_responses_prompt_cache_key(request: &Value) -> Option<String> {
+    let model = request.get("model").and_then(Value::as_str)?;
+    if !uses_gpt62_developer_instructions(Some(model)) {
+        return None;
+    }
+    if has_non_empty_previous_response_id(request) {
+        return None;
+    }
+
+    let tools_value = request
+        .get("tools")
+        .filter(|value| value.as_array().is_some_and(|items| !items.is_empty()));
+    let developer_text = extract_leading_developer_text(request);
+
+    if tools_value.is_none() && developer_text.is_none() {
+        return None;
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"cc-switch:responses-pck:v1\0");
+
+    hasher.update(b"model:");
+    hasher.update((model.len() as u64).to_be_bytes());
+    hasher.update(model.as_bytes());
+    hasher.update(b"\0");
+
+    hasher.update(b"tools:");
+    if let Some(tools) = tools_value {
+        let canonical = canonical_json_string(tools);
+        hasher.update((canonical.len() as u64).to_be_bytes());
+        hasher.update(canonical.as_bytes());
+    } else {
+        hasher.update(0u64.to_be_bytes());
+    }
+    hasher.update(b"\0");
+
+    hasher.update(b"developer:");
+    if let Some(dev) = developer_text.as_deref() {
+        let prefix = truncate_utf8_prefix(dev, PROMPT_CACHE_KEY_DEVELOPER_PREFIX_MAX_BYTES);
+        hasher.update((prefix.len() as u64).to_be_bytes());
+        hasher.update(prefix.as_bytes());
+    } else {
+        hasher.update(0u64.to_be_bytes());
+    }
+
+    let digest = hasher.finalize();
+    let mut key = String::with_capacity(40);
+    key.push_str("ccs-pck-");
+    for byte in &digest[..16] {
+        let _ = write!(&mut key, "{byte:02x}");
+    }
+    Some(key)
 }
 
 fn map_tool_choice_to_responses(

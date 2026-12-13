@@ -11,7 +11,14 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
-  settings: undefined as { firstRunNoticeConfirmed?: boolean } | undefined,
+  settings: undefined as
+    | {
+        firstRunNoticeConfirmed?: boolean;
+        newLayoutNoticeConfirmed?: boolean;
+        onboardingTourSeen?: boolean;
+        whatsNewSeenVersion?: string;
+      }
+    | undefined,
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -39,7 +46,7 @@ const next = () =>
 
 describe("FirstRunNoticeDialog", () => {
   beforeEach(() => {
-    mocks.settings = { firstRunNoticeConfirmed: undefined };
+    mocks.settings = { onboardingTourSeen: undefined };
     mocks.save.mockReset().mockResolvedValue(true);
   });
 
@@ -92,10 +99,11 @@ describe("FirstRunNoticeDialog", () => {
     await waitFor(() =>
       expect(screen.queryByText("tutorial.more.title")).not.toBeInTheDocument(),
     );
-    // 新装用户看的就是当前版本，「界面改版了」和更新摘要一并记成已看
+    // 教程讲的就是当前版本，「界面改版了」和更新摘要一并记成已看
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({
+        onboardingTourSeen: true,
         firstRunNoticeConfirmed: true,
         newLayoutNoticeConfirmed: true,
         whatsNewSeenVersion: "4.0.25",
@@ -108,10 +116,41 @@ describe("FirstRunNoticeDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "tutorial.skip" }));
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
-        expect.objectContaining({ firstRunNoticeConfirmed: true }),
+        expect.objectContaining({ onboardingTourSeen: true }),
       ),
     );
     expect(screen.queryByText("firstRunNotice.title")).not.toBeInTheDocument();
+  });
+
+  it("leaves the update summary for 4.x users to see after the tour", async () => {
+    mocks.settings = {
+      firstRunNoticeConfirmed: true,
+      newLayoutNoticeConfirmed: true,
+      whatsNewSeenVersion: "4.0.20",
+    };
+    render(withClient(<FirstRunNoticeDialog />));
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.skip" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onboardingTourSeen: true,
+        whatsNewSeenVersion: "4.0.20",
+      }),
+    );
+  });
+
+  it("records the update summary as seen for 3.x upgraders", async () => {
+    mocks.settings = { firstRunNoticeConfirmed: true };
+    render(withClient(<FirstRunNoticeDialog />));
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.skip" }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          newLayoutNoticeConfirmed: true,
+          whatsNewSeenVersion: "4.0.25",
+        }),
+      ),
+    );
   });
 
   it("records the tour as seen when dismissed with Escape", async () => {
@@ -137,8 +176,17 @@ describe("FirstRunNoticeDialog", () => {
     expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
   });
 
-  it("stays hidden once confirmed", () => {
+  it("shows once to users who dismissed the old welcome dialog", () => {
     mocks.settings = { firstRunNoticeConfirmed: true };
+    render(withClient(<FirstRunNoticeDialog />));
+    expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
+  });
+
+  it("stays hidden once the tour was seen", () => {
+    mocks.settings = {
+      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
+    };
     render(withClient(<FirstRunNoticeDialog />));
     expect(screen.queryByText("firstRunNotice.title")).not.toBeInTheDocument();
   });
@@ -150,7 +198,7 @@ describe("FirstRunNoticeDialog", () => {
   });
 
   it("replays on request without touching settings", async () => {
-    mocks.settings = { firstRunNoticeConfirmed: true };
+    mocks.settings = { onboardingTourSeen: true };
     const onBeforeOpen = vi.fn();
     render(withClient(<FirstRunNoticeDialog onBeforeOpen={onBeforeOpen} />));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

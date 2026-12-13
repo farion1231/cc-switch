@@ -3,8 +3,13 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
 import { useSubscriptionQuota } from "@/lib/query/subscription";
-import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
+import {
+  GEMINI_CLI_DISCONTINUED,
+  type QuotaTier,
+  type SubscriptionQuota,
+} from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
+import { quotaLinePace } from "@/components/quota/quotaPace";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   creditsBreakdownItem,
@@ -94,18 +99,66 @@ const INLINE_TIER_GROUPS: Record<string, string> = {
   kimi_monthly_code: "subscription.monthly",
 };
 
+/**
+ * Antigravity 卡片按组合并后，使用各语言的短档名（`subscription.short.agy*`，
+ * 如中文「Gemini 每周 85%」「Claude 5 小时 100%」，英文「Gemini Wk 85%」「Claude 5h 100%」），
+ * 省掉「剩余」二字，既跟其他 App 保持 locale 一致，又能一眼分清窗口且不拉宽额度列。
+ */
+const AGY_COMPACT_INLINE_TIERS = new Set([
+  "agy_gemini_five_hour",
+  "agy_gemini_weekly",
+  "agy_gemini_argon_weekly",
+  "agy_third_party_five_hour",
+  "agy_third_party_weekly",
+]);
+
+/**
+ * 卡片按组折叠时优先保留的档位：Antigravity 卡片固定展示 5 小时档（每周 / Argon 放在下拉明细里），
+ * 避免两行在「5 小时」和「每周」之间来回跳动；若某组缺失 5 小时档则回退到组内剩余最少的一档。
+ */
+const PREFERRED_INLINE_GROUP_TIERS: Record<string, string> = {
+  "subscription.agyGemini": "agy_gemini_five_hour",
+  "subscription.agyThirdParty": "agy_third_party_five_hour",
+};
+
 export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
   const kept = new Map<string, QuotaTier>();
   for (const tier of tiers) {
     const group = INLINE_TIER_GROUPS[tier.name] ?? tier.name;
+    const preferred = PREFERRED_INLINE_GROUP_TIERS[group];
     const current = kept.get(group);
-    if (!current || tier.utilization > current.utilization) {
+    if (!current) {
+      kept.set(group, tier);
+      continue;
+    }
+    if (preferred) {
+      if (tier.name === preferred) {
+        kept.set(group, tier);
+      } else if (
+        current.name !== preferred &&
+        tier.utilization > current.utilization
+      ) {
+        kept.set(group, tier);
+      }
+      continue;
+    }
+    if (tier.utilization > current.utilization) {
       kept.set(group, tier);
     }
   }
   return tiers.filter((tier) =>
     [...kept.values()].some((keptTier) => keptTier === tier),
   );
+}
+
+/**
+ * 窗口档名仅靠离重置还有几天推断的服务（Grok 账单接口不返回周期总长，月额度剩 4–12 天会被归为 weekly_limit）；
+ * 在接口支持准确周期起止时间前，不为这类来源显示时间进度，避免给出错误的快慢判断。
+ */
+const INFERRED_WINDOW_TOOLS = new Set(["grokbuild", "xai_oauth"]);
+
+function isInferredWindowTool(tool: string | null | undefined): boolean {
+  return Boolean(tool && INFERRED_WINDOW_TOOLS.has(tool));
 }
 
 /**
@@ -116,21 +169,28 @@ export function tierBreakdown(
   t: TFunction,
   tiers: QuotaTier[],
   display: QuotaDisplay = "left",
+  {
+    queriedAt,
+    paceDisabled = false,
+  }: { queriedAt?: number | null; paceDisabled?: boolean } = {},
 ): QuotaBreakdown | null {
   const known = tiers.filter((tier) => tier.name in TIER_I18N_KEYS);
   if (collapseInlineGroups(known).length === known.length) return null;
+  const now = Date.now();
   return {
     title: t("quota.windows.title"),
     openLabel: t("quota.windows.showAll"),
     items: known.map((tier) => {
       const label = tierLabel(t, tier.name);
-      const line = tierLine(t, tier, label, { display });
+      const line = tierLine(t, tier, label, { display, paceDisabled });
       return {
         key: tier.name,
         label,
-        hint: resetText(t, line) ?? undefined,
+        hint: resetText(t, line, now) ?? undefined,
         value: line.value ?? line.text,
         tone: line.tone,
+        pace: quotaLinePace(line, { now, queriedAt }),
+        resetsAt: line.resetsAt,
       };
     }),
   };
@@ -159,19 +219,31 @@ export function tierLines(
   {
     inline = false,
     display = "left",
-  }: { inline?: boolean; display?: QuotaDisplay } = {},
+    paceDisabled = false,
+  }: {
+    inline?: boolean;
+    display?: QuotaDisplay;
+    paceDisabled?: boolean;
+  } = {},
 ): { label: string; line: QuotaLine }[] {
   const known = tiers
     .filter((tier) => tier.name in TIER_I18N_KEYS)
     .filter((tier) => !inline || !HIDDEN_INLINE_TIERS.has(tier.name));
   return (inline ? collapseInlineGroups(known) : known).map((tier) => {
+    const compact = inline && AGY_COMPACT_INLINE_TIERS.has(tier.name);
     const group = inline ? INLINE_TIER_GROUPS[tier.name] : undefined;
-    const label = group ? t(group) : tierLabel(t, tier.name);
+    const label = compact
+      ? tierShortLabel(t, tier.name)
+      : group
+        ? t(group)
+        : tierLabel(t, tier.name);
     return {
       label,
       line: tierLine(t, tier, label, {
-        short: group ? label : tierShortLabel(t, tier.name),
+        short: compact ? label : group ? label : tierShortLabel(t, tier.name),
         display,
+        compact,
+        paceDisabled,
       }),
     };
   });
@@ -191,7 +263,11 @@ export function quotaRows(
     display = "left",
   }: { inline?: boolean; display?: QuotaDisplay } = {},
 ): { label: string; line: QuotaLine }[] {
-  const rows = tierLines(t, quota.tiers || [], { inline, display });
+  const rows = tierLines(t, quota.tiers || [], {
+    inline,
+    display,
+    paceDisabled: isInferredWindowTool(quota.tool),
+  });
   // 一档都没有时额度整块不显示，重置次数、余额也不单独出来
   if (rows.length === 0) return rows;
   const balance = creditsLine(t, quota.creditsBalance, { locale });
@@ -217,11 +293,14 @@ export function quotaRows(
   ];
 }
 
-/** 额度查询失败的原因：登录过期 / 令牌待刷新写固定文案，其余写后端给的错误 */
+/** 额度查询失败的原因：Gemini CLI 停服 / 登录过期 / 令牌待刷新写固定文案，其余写后端给的错误 */
 export function quotaFailureReason(
   t: TFunction,
   quota: SubscriptionQuota,
 ): string {
+  if (quota.credentialMessage === GEMINI_CLI_DISCONTINUED) {
+    return t("quota.reason.geminiCliDiscontinued");
+  }
   if (quota.credentialStatus === "expired") {
     return t("quota.reason.loginExpired");
   }
@@ -373,7 +452,12 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
         queriedAt={quota.queriedAt}
         loading={loading}
         onRefresh={refetch}
-        breakdown={tierBreakdown(t, quota.tiers || [], display) ?? undefined}
+        breakdown={
+          tierBreakdown(t, quota.tiers || [], display, {
+            queriedAt: quota.queriedAt,
+            paceDisabled: isInferredWindowTool(quota.tool),
+          }) ?? undefined
+        }
       />
     );
   }

@@ -512,9 +512,21 @@ pub fn set_provider(id: &str, config: Value) -> Result<(), AppError> {
 
 pub fn set_provider_with_format(
     id: &str,
-    config: Value,
+    mut config: Value,
     format: OpenCodeConfigFormat,
 ) -> Result<(), AppError> {
+    // Explicit blank display names must fall back to the model ID in both
+    // formats. Leave missing/non-string names and unrelated fields untouched.
+    if let Some(models) = config.get_mut("models").and_then(Value::as_object_mut) {
+        for (model_id, model) in models {
+            if let Some(name) = model.get_mut("name") {
+                if name.as_str().is_some_and(|name| name.trim().is_empty()) {
+                    *name = Value::String(model_id.clone());
+                }
+            }
+        }
+    }
+
     try_edit_config(get_opencode_config_path, |full_config| {
         let key = match format {
             OpenCodeConfigFormat::V1 => {
@@ -605,17 +617,65 @@ pub fn set_default_model(model: &str) -> Result<(), AppError> {
     .map(|_| ())
 }
 
-pub fn get_mcp_servers() -> Result<Map<String, Value>, AppError> {
-    let config = read_opencode_config()?;
-    Ok(config
-        .get("mcp")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default())
+/// OpenCode v2 keys reserved inside `mcp`: `servers` holds native declarations and
+/// `timeout` the shared defaults, unless the value is itself a legacy server entry.
+fn is_mcp_reserved_key(key: &str, value: &Value) -> bool {
+    (key == "servers" || key == "timeout")
+        && !value
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t == "local" || t == "remote")
 }
 
+/// Native v2 servers live in `mcp.servers.<name>`; v2 still loads flat legacy
+/// `mcp.<name>` entries, with the native one winning on the same name.
+fn native_mcp_servers(config: &Value) -> Option<&Map<String, Value>> {
+    let servers = config.get("mcp")?.get("servers")?;
+    if is_mcp_reserved_key("servers", servers) {
+        servers.as_object()
+    } else {
+        None
+    }
+}
+
+pub fn get_mcp_servers() -> Result<Map<String, Value>, AppError> {
+    let config = read_opencode_config()?;
+    let mut servers: Map<String, Value> = config
+        .get("mcp")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| !is_mcp_reserved_key(key, value))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if let Some(native) = native_mcp_servers(&config) {
+        servers.extend(native.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    Ok(servers)
+}
+
+/// Writes into `mcp.servers` when the file already uses the v2 layout, otherwise
+/// as a flat `mcp.<id>` entry, which both v1 and v2 load.
 pub fn set_mcp_server(id: &str, config: Value) -> Result<(), AppError> {
     edit_config(get_opencode_config_path, |full_config| {
+        if native_mcp_servers(full_config).is_some() {
+            let mcp = &mut full_config["mcp"];
+            // A flat entry of the same name would be shadowed and flagged as a conflict.
+            if !mcp.get(id).is_some_and(|v| is_mcp_reserved_key(id, v)) {
+                if let Some(mcp) = mcp.as_object_mut() {
+                    mcp.remove(id);
+                }
+            }
+            let mut config = config;
+            // v2 has `disabled` instead of v1's `enabled`; an enabled server needs neither.
+            if let Some(obj) = config.as_object_mut() {
+                if obj.get("enabled") == Some(&Value::Bool(true)) {
+                    obj.remove("enabled");
+                }
+            }
+            mcp["servers"][id] = config;
+            return;
+        }
         if !full_config.get("mcp").is_some_and(Value::is_object) {
             if full_config.get("mcp").is_some() {
                 log::warn!(
@@ -629,9 +689,20 @@ pub fn set_mcp_server(id: &str, config: Value) -> Result<(), AppError> {
     .map(|_| ())
 }
 
+/// Removes the server from both layouts so a shadowed entry cannot resurface.
 pub fn remove_mcp_server(id: &str) -> Result<(), AppError> {
     edit_config(get_opencode_config_path, |config| {
-        if let Some(mcp) = config.get_mut("mcp").and_then(Value::as_object_mut) {
+        let Some(mcp) = config.get_mut("mcp").and_then(Value::as_object_mut) else {
+            return;
+        };
+        if let Some(servers) = mcp
+            .get_mut("servers")
+            .filter(|v| is_mcp_reserved_key("servers", v))
+            .and_then(Value::as_object_mut)
+        {
+            servers.remove(id);
+        }
+        if !mcp.get(id).is_some_and(|v| is_mcp_reserved_key(id, v)) {
             mcp.remove(id);
         }
     })
@@ -752,6 +823,8 @@ mod tests {
                 _env: env,
             };
             crate::settings::update_settings(Default::default()).unwrap();
+            // A cached directory override must never redirect test writes outside the fixture.
+            assert_eq!(get_opencode_dir(), home.join(".config").join("opencode"));
             guard
         }
     }
@@ -1177,6 +1250,298 @@ mod tests {
             config["model"], "keep-me",
             "unrelated user config must be preserved"
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mcp_servers_follow_v2_layout_when_present() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{
+  // v2 layout
+  "mcp": {
+    "timeout": {"startup": 1000},
+    "servers": {"native": {"type": "remote", "url": "https://native"}},
+    "legacy": {"type": "local", "command": ["old"]},
+    "dup": {"type": "local", "command": ["flat"]}
+  }
+}"#,
+        );
+        set_mcp_server(
+            "dup",
+            json!({"type": "local", "command": ["new"], "enabled": true}),
+        )
+        .unwrap();
+
+        let servers = get_mcp_servers().unwrap();
+        let mut names: Vec<_> = servers.keys().cloned().collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["dup", "legacy", "native"],
+            "reserved keys are not servers"
+        );
+        assert_eq!(servers["dup"], json!({"type": "local", "command": ["new"]}));
+
+        let config = read_opencode_config().unwrap();
+        assert!(config["mcp"].get("dup").is_none(), "flat duplicate dropped");
+        assert_eq!(config["mcp"]["timeout"], json!({"startup": 1000}));
+        let source = std::fs::read_to_string(get_opencode_config_path().unwrap()).unwrap();
+        assert!(source.contains("// v2 layout"), "comments preserved");
+
+        remove_mcp_server("legacy").unwrap();
+        remove_mcp_server("native").unwrap();
+        remove_mcp_server("servers").unwrap();
+        let config = read_opencode_config().unwrap();
+        assert_eq!(
+            config["mcp"],
+            json!({"timeout": {"startup": 1000}, "servers": {"dup": {"type": "local", "command": ["new"]}}})
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mcp_remove_clears_both_layouts_and_flat_layout_stays_flat() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{"mcp": {"servers": {"x": {"type": "local", "command": ["a"]}}, "x": {"type": "local", "command": ["b"]}}}"#,
+        );
+        remove_mcp_server("x").unwrap();
+        assert_eq!(
+            read_opencode_config().unwrap()["mcp"],
+            json!({"servers": {}})
+        );
+
+        // A legacy server literally named "servers" keeps the flat layout.
+        write_config(
+            temp.path(),
+            r#"{"mcp": {"servers": {"type": "remote", "url": "https://s"}}}"#,
+        );
+        set_mcp_server(
+            "y",
+            json!({"type": "local", "command": ["y"], "enabled": true}),
+        )
+        .unwrap();
+        let config = read_opencode_config().unwrap();
+        assert_eq!(config["mcp"]["y"]["enabled"], true);
+        assert!(get_mcp_servers().unwrap().contains_key("servers"));
+        remove_mcp_server("servers").unwrap();
+        assert!(read_opencode_config().unwrap()["mcp"]
+            .get("servers")
+            .is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn set_provider_falls_back_to_model_id_only_for_blank_names() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        for (key, format) in [
+            ("provider", OpenCodeConfigFormat::V1),
+            ("providers", OpenCodeConfigFormat::V2),
+        ] {
+            let mut expected = json!({
+                "model": "custom/vendor/model",
+                "theme": "dark",
+                "provider": {
+                    "unmanaged": {"models": {"leave-alone": {"name": ""}}}
+                },
+                "providers": {
+                    "unmanaged": {"models": {"leave-alone": {"name": ""}}}
+                }
+            });
+            write_config(temp.path(), &expected.to_string());
+            let mut provider = json!({
+                "name": "",
+                "models": {
+                    "vendor/model": {
+                        "name": "",
+                        "limit": {"context": 65536, "output": 4096},
+                        "extension": {"name": ""}
+                    },
+                    "whitespace": {"name": " \t\r\n\u{3000}"},
+                    "custom-name": {"name": "  自定义 Model  "},
+                    "unnamed": {"extension": {"name": ""}}
+                }
+            });
+            match format {
+                OpenCodeConfigFormat::V1 => {
+                    provider["npm"] = json!("@ai-sdk/openai-compatible");
+                    provider["options"] =
+                        json!({"baseURL": "https://example.com/v1", "setCacheKey": true});
+                    provider["models"]["vendor/model"]["variants"] = json!({"fast": {"name": ""}});
+                }
+                OpenCodeConfigFormat::V2 => {
+                    provider["package"] = json!("@opencode/ai/providers/openai-compatible");
+                    provider["settings"] = json!({"baseURL": "https://example.com/v1"});
+                    provider["models"]["vendor/model"]["modelID"] = json!("upstream/model");
+                    provider["models"]["vendor/model"]["variants"] =
+                        json!([{"id": "fast", "name": ""}]);
+                }
+            }
+
+            set_provider_with_format("custom", provider.clone(), format).expect("write provider");
+
+            expected[key]["custom"] = provider;
+            expected[key]["custom"]["models"]["vendor/model"]["name"] = json!("vendor/model");
+            expected[key]["custom"]["models"]["whitespace"]["name"] = json!("whitespace");
+            assert_eq!(read_opencode_config().expect("reload"), expected);
+            assert_eq!(
+                get_providers_with_format().expect("import providers")["custom"],
+                (expected[key]["custom"].clone(), format)
+            );
+
+            let path = get_opencode_config_path().unwrap();
+            let contents = std::fs::read(&path).expect("read contents");
+            set_provider_with_format("custom", expected[key]["custom"].clone(), format)
+                .expect("rewrite provider");
+            assert_eq!(std::fs::read(&path).expect("reread contents"), contents);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn legacy_provider_blank_names_remain_importable() {
+        use crate::provider::OpenCodeProviderConfig;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        let raw = json!({
+            "npm": "@ai-sdk/openai-compatible",
+            "models": {
+                "deepseek/deepseek-v4-pro": {"name": ""},
+                "z-ai/glm-5.3-flash": {"name": " \t"},
+                "named": {"name": "Custom display name"}
+            }
+        });
+        let provider: OpenCodeProviderConfig =
+            serde_json::from_value(raw.clone()).expect("parse provider");
+        let serialized = serde_json::to_value(&provider).unwrap();
+        // The type now omits empty names. Keep that absence distinct from a raw
+        // explicit empty name, as the live writer does after typed validation.
+        assert!(serialized["models"]["deepseek/deepseek-v4-pro"]
+            .get("name")
+            .is_none());
+        for (config, expected_name) in [(raw, Some("deepseek/deepseek-v4-pro")), (serialized, None)]
+        {
+            set_provider_with_format("custom", config, OpenCodeConfigFormat::V1)
+                .expect("write provider");
+            let providers = get_providers().expect("reload providers");
+            assert_eq!(
+                providers["custom"]["models"]["deepseek/deepseek-v4-pro"]
+                    .get("name")
+                    .and_then(Value::as_str),
+                expected_name
+            );
+            let imported: OpenCodeProviderConfig =
+                serde_json::from_value(providers["custom"].clone())
+                    .expect("provider remains importable");
+            assert_eq!(
+                imported.models["deepseek/deepseek-v4-pro"].name,
+                expected_name.unwrap_or_default()
+            );
+            assert_eq!(
+                imported.models["z-ai/glm-5.3-flash"].name,
+                "z-ai/glm-5.3-flash"
+            );
+            assert_eq!(imported.models["named"].name, "Custom display name");
+        }
+        assert_eq!(provider.models["deepseek/deepseek-v4-pro"].name, "");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn set_provider_preserves_missing_or_non_string_model_names() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+
+        for provider in [
+            json!({}),
+            json!({"models": null}),
+            json!({"models": []}),
+            json!({"models": "invalid"}),
+            json!({"models": {
+                "missing": {},
+                "null-name": {"name": null},
+                "number-name": {"name": 42},
+                "object-name": {"name": {"name": ""}},
+                "null-model": null,
+                "array-model": [],
+                "string-model": "invalid"
+            }}),
+        ] {
+            set_provider_with_format("custom", provider.clone(), OpenCodeConfigFormat::V1)
+                .expect("write raw provider");
+            assert_eq!(
+                read_opencode_config().expect("reload")["provider"]["custom"],
+                provider
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn blank_model_names_preserve_jsonc_and_the_unselected_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(temp.path());
+        let unselected = r#"{"model":"keep-this-file"}"#;
+        write_config(temp.path(), unselected);
+        let path = get_opencode_dir().join("opencode.jsonc");
+        for (key, format) in [
+            ("provider", OpenCodeConfigFormat::V1),
+            ("providers", OpenCodeConfigFormat::V2),
+        ] {
+            let source = format!(
+                r#"{{
+    // 用户配置
+    "theme": "dark",
+    "{key}": {{
+        "custom": {{"models": {{"alias": {{"name": "", /* keep */ "modelID": "upstream"}}}}}},
+        "other": {{"models": {{"keep": {{"name": "Custom name"}}}}}},
+    }},
+}}
+"#
+            );
+            std::fs::write(&path, &source).unwrap();
+            let provider = get_providers_with_format().unwrap()["custom"].0.clone();
+            set_provider_with_format("custom", provider, format).unwrap();
+            let expected = source.replace("\"name\": \"\"", "\"name\": \"alias\"");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            let imported = get_providers_with_format().unwrap()["custom"].clone();
+            assert_eq!(imported.1, format);
+            set_provider_with_format("custom", imported.0, imported.1).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            assert_eq!(
+                std::fs::read_to_string(get_opencode_dir().join("opencode.json")).unwrap(),
+                unselected
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn blank_model_names_do_not_bypass_native_validation() {
+        let temp = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(temp.path());
+        let original = r#"{"providers":{"custom":{"models":{"old":{"name":""}}}}}"#;
+        write_config(temp.path(), original);
+        for provider in [
+            json!({"models": {"blank": {"name": ""}, "invalid": {"name": null}}}),
+            json!({"models": {"blank": {"name": ""}, "invalid": []}}),
+            json!({"settings": {"timeout": "invalid"}, "models": {"blank": {"name": ""}}}),
+        ] {
+            assert!(
+                set_provider_with_format("custom", provider, OpenCodeConfigFormat::V2).is_err()
+            );
+            assert_eq!(
+                std::fs::read_to_string(get_opencode_config_path().unwrap()).unwrap(),
+                original
+            );
+        }
     }
 
     #[test]
