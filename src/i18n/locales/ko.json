@@ -187,7 +187,7 @@
     "officialModelsOutdated": "이 컴퓨터에 설치된 Codex 버전이 오래되어 전체 공식 모델 목록을 가져올 수 없습니다. Codex(CLI 포함)를 최신 버전으로 업데이트하세요.",
     "officialModelsReason": {
       "noLogin": "공식 목록: Codex에는 사용 가능한 ChatGPT 로그인이 없습니다. ChatGPT 계정으로 Codex에 로그인하세요.",
-      "loginStale": "공식 목록: Codex 로그인이 8일 이상 갱신되지 않았습니다. Codex를 한 번 사용하면 자동으로 갱신됩니다.",
+      "loginStale": "공식 목록: Codex 로그인이 만료되었습니다. Codex를 한 번 사용하면 자동으로 갱신됩니다.",
       "loginIncomplete": "공식 목록: Codex 로그인이 불완전합니다(작업공간 또는 사용자 ID가 누락됨). Codex에 다시 로그인하세요.",
       "noVersion": "공식 목록: 이 컴퓨터에서 Codex 버전을 읽을 수 없습니다. Codex에서 대화를 시작한 후 다시 시도합니다.",
       "fetchFailed": "공식 목록: 가져오기에 실패하여 15분마다 다시 시도합니다 (자세한 내용은 로그 참조)",

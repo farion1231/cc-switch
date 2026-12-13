@@ -187,7 +187,7 @@
     "officialModelsOutdated": "このコンピューターの Codex が古いため、公式モデル一覧を完全に取得できません。Codex（CLI を含む）を最新版に更新してください",
     "officialModelsReason": {
       "noLogin": "公式一覧：Codex に使える ChatGPT ログインがありません。Codex で ChatGPT アカウントにログインしてください",
-      "loginStale": "公式一覧：Codex のログインが 8 日以上更新されていません。Codex を一度使うと自動で更新されます",
+      "loginStale": "公式一覧：Codex のログインの有効期限が切れています。Codex を一度使うと自動で更新されます",
       "loginIncomplete": "公式一覧：Codex のログイン情報が不完全です（ワークスペースまたはユーザー ID がありません）。Codex でもう一度ログインしてください",
       "noVersion": "公式一覧：このコンピューターの Codex のバージョンを読み取れません。Codex で会話を始めると自動で再試行します",
       "fetchFailed": "公式一覧：取得に失敗しました。15 分ごとに自動で再試行します（詳細はログを参照）",

@@ -187,7 +187,7 @@
     "officialModelsOutdated": "Codex auf diesem Computer ist zu alt, um die vollständige offizielle Modellliste abzurufen: Aktualisieren Sie Codex (einschließlich der CLI) auf die neueste Version",
     "officialModelsReason": {
       "noLogin": "Offizielle Liste: Codex hat keine nutzbare ChatGPT-Anmeldung. Melden Sie sich in Codex mit einem ChatGPT-Konto an",
-      "loginStale": "Offizielle Liste: Die Codex-Anmeldung wurde seit über 8 Tagen nicht erneuert. Verwenden Sie Codex einmal, dann wird sie automatisch erneuert",
+      "loginStale": "Offizielle Liste: Die Codex-Anmeldung ist abgelaufen. Verwenden Sie Codex einmal, dann wird sie automatisch erneuert",
       "loginIncomplete": "Offizielle Liste: Die Codex-Anmeldung ist unvollständig (Workspace- oder Benutzer-ID fehlt). Melden Sie sich erneut in Codex an",
       "noVersion": "Offizielle Liste: Die Codex-Version auf diesem Computer kann nicht gelesen werden. Es wird erneut versucht, sobald Sie in Codex eine Unterhaltung beginnen",
       "fetchFailed": "Offizielle Liste: Der Abruf ist fehlgeschlagen; alle 15 Minuten wird es erneut versucht (Details im Log)",

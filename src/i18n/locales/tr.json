@@ -187,7 +187,7 @@
     "officialModelsOutdated": "Bu bilgisayardaki Codex, tam resmi model listesini almak için çok eski: Codex uygulamasını (CLI dahil) en son sürüme güncelleyin",
     "officialModelsReason": {
       "noLogin": "Resmi liste: Codex'nin kullanılabilir bir ChatGPT girişi yok. ChatGPT hesabıyla Codex'de oturum açın",
-      "loginStale": "Resmi liste: Codex giriş bilgileri 8 günden fazla süredir yenilenmedi. Codex uygulamasını bir kez kullandığınızda otomatik olarak yenilenir",
+      "loginStale": "Resmi liste: Codex giriş bilgilerinin süresi doldu. Codex uygulamasını bir kez kullandığınızda otomatik olarak yenilenir",
       "loginIncomplete": "Resmi liste: Codex oturum açma bilgileri eksik (çalışma alanı veya kullanıcı kimliği eksik). Codex'de tekrar oturum açın",
       "noVersion": "Resmi liste: Bu bilgisayardaki Codex sürümü okunamıyor. Codex'de bir görüşme başlattıktan sonra yeniden deneyecek",
       "fetchFailed": "Resmi liste: getirilemedi; her 15 dakikada bir yeniden deneniyor (ayrıntılar için günlüğe bakın)",

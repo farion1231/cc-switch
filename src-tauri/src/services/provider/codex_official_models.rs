@@ -469,7 +469,7 @@ pub enum OfficialSkip {
     /// 操作之后 Codex 没有能用的 ChatGPT 登录（没登录、用 API Key 登录、钥匙串读不出、
     /// 登录只存在内存里）。
     NoLogin,
-    /// 登录超过 8 天没刷新，access token 多半已过期，等 Codex 自己刷新。
+    /// access token 已过期（按 JWT 的 `exp`，读不出时按超过 8 天没刷新），等 Codex 自己刷新。
     LoginStale,
     /// 登录里缺工作区 ID 或用户身份（`sub`）。
     LoginIncomplete,
@@ -499,7 +499,7 @@ impl std::fmt::Display for OfficialSkip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::NoLogin => "没有能用的 ChatGPT 登录",
-            Self::LoginStale => "登录超过 8 天没有刷新",
+            Self::LoginStale => "登录已过期",
             Self::LoginIncomplete => "登录里缺工作区 ID 或用户身份",
             Self::NoVersion => "拿不到本机 Codex 的版本",
             Self::FetchFailed => "拉取失败",
