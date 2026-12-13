@@ -176,9 +176,11 @@ pub fn resolve_dir(
                 && spec.dir.as_deref().is_none_or(model::looks_like_wsl_unc)
                 && !wsl::is_running(distro)
             {
-                return Err(AppError::Message(format!(
-                    "WSL · {distro} is not running; start it manually"
-                )));
+                return Err(AppError::localized(
+                    "app_targets.distro_not_running",
+                    format!("WSL · {distro} 未运行，请先手动启动"),
+                    format!("WSL · {distro} is not running; start it manually"),
+                ));
             }
             if let Some(dir) = &spec.dir {
                 return Ok(Some(PathBuf::from(dir)));
@@ -696,6 +698,16 @@ pub fn record(app: &AppType, key: &str, record: TargetRecord) -> TargetReport {
     }
 }
 
+/// 目录解析失败时的状态原因代码。
+fn dir_error_reason(err: &AppError) -> &'static str {
+    match err {
+        AppError::Localized { key, .. } if *key == "app_targets.distro_not_running" => {
+            "distro_not_running"
+        }
+        _ => "home_unresolved",
+    }
+}
+
 /// 错误信息里不带凭据：只留第一行，截断过长的部分。
 fn error_detail(error: &AppError) -> String {
     let text = error.to_string();
@@ -876,7 +888,7 @@ fn sync_followers_internal(
                     app,
                     &key,
                     TargetRecord::new(TargetStatus::Error)
-                        .reason("home_unresolved")
+                        .reason(dir_error_reason(&err))
                         .detail(error_detail(&err)),
                 ));
                 continue;
@@ -1159,10 +1171,11 @@ pub fn after_change(state: &AppState, app: &AppType, kind: SyncKind) -> Vec<Targ
 }
 
 /// 检查已同步的跟随目标是否被外部修改（托管字段指纹变了）。不启动发行版：
-/// `can_read` 为假的目标跳过。
+/// `can_read` 为假的目标跳过；`force` 为真时跳过 5 分钟冷却立即读盘。
 pub fn refresh_external(
     app: &AppType,
     config: &AppTargetsConfig,
+    force: bool,
     can_read: &dyn Fn(&TargetSpec) -> bool,
 ) {
     for spec in config.followers() {
@@ -1176,7 +1189,7 @@ pub fn refresh_external(
         let Some(expected) = record.fingerprint.clone() else {
             continue;
         };
-        if !can_read(&spec) || !external_check_due(app, &key) {
+        if !can_read(&spec) || !external_check_due(app, &key, force) {
             continue;
         }
         let Ok(dir) = resolve_dir(app, &spec, false) else {
@@ -1509,7 +1522,7 @@ pub(super) fn sync_routes_locked(
                         routed,
                         warnings: previous.map(|r| r.warnings).unwrap_or_default(),
                         ..TargetRecord::new(TargetStatus::Error)
-                            .reason("home_unresolved")
+                            .reason(dir_error_reason(&err))
                             .detail(error_detail(&err))
                     },
                 ));
@@ -1754,26 +1767,69 @@ pub(super) fn route_sync_lock(app: &AppType) -> Arc<Mutex<()>> {
         .clone()
 }
 
-/// 外部修改检查限频：概览每 30 秒刷新一次，每次都读 WSL 里的文件会一直重置发行版的空闲
-/// 计时，让它停不下来。同一个目标 5 分钟内只读一次。
-fn external_check_due(app: &AppType, key: &str) -> bool {
+/// 外部修改检查限频：概览每 15 秒刷新一次，每次都读 WSL 里的文件会一直重置发行版的空闲
+/// 计时，让它停不下来。同一个目标 5 分钟内只读一次；用户主动重新检测或点开指示器时 `force` 为真。
+fn external_check_due(app: &AppType, key: &str, force: bool) -> bool {
     const INTERVAL: Duration = Duration::from_secs(5 * 60);
     if cfg!(test) {
         return true;
     }
+    external_check_due_with(app, key, force, Instant::now(), INTERVAL)
+}
+
+fn external_check_due_with(
+    app: &AppType,
+    key: &str,
+    force: bool,
+    now: Instant,
+    interval: Duration,
+) -> bool {
     static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     let mut last = LAST
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let id = format!("{}@{key}", app.as_str());
-    let now = Instant::now();
-    if last
-        .get(&id)
-        .is_some_and(|at| now.duration_since(*at) < INTERVAL)
+    if !force
+        && last
+            .get(&id)
+            .is_some_and(|at| now.saturating_duration_since(*at) < interval)
     {
         return false;
     }
     last.insert(id, now);
     true
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+
+    #[test]
+    fn forced_external_check_bypasses_cooldown() {
+        let now = Instant::now();
+        let interval = Duration::from_secs(300);
+        let key = "wsl:throttle-test";
+        assert!(external_check_due_with(
+            &AppType::Claude,
+            key,
+            false,
+            now,
+            interval
+        ));
+        assert!(!external_check_due_with(
+            &AppType::Claude,
+            key,
+            false,
+            now + Duration::from_secs(10),
+            interval
+        ));
+        assert!(external_check_due_with(
+            &AppType::Claude,
+            key,
+            true,
+            now + Duration::from_secs(10),
+            interval
+        ));
+    }
 }

@@ -55,13 +55,18 @@ fn is_running(inventory: &WslInventory, distro: &str) -> bool {
         .any(|d| d.running && d.distro.eq_ignore_ascii_case(distro))
 }
 
-fn view(app: &AppType, inventory: &WslInventory) -> AppTargetsView {
+fn view(app: &AppType, inventory: &WslInventory, force_refresh: bool) -> AppTargetsView {
     let (config, source) = sync::app_config(app);
     if source == ConfigSource::Saved {
-        sync::refresh_external(app, &config, &|spec: &TargetSpec| match &spec.id {
-            TargetId::Windows => true,
-            TargetId::Wsl(distro) => is_running(inventory, distro),
-        });
+        sync::refresh_external(
+            app,
+            &config,
+            force_refresh,
+            &|spec: &TargetSpec| match &spec.id {
+                TargetId::Windows => true,
+                TargetId::Wsl(distro) => is_running(inventory, distro),
+            },
+        );
     }
     let resolved_dirs = sync::resolved_dirs(app, &config, &|_| false);
     // 检测到、但还不在配置里的发行版也给出自动目录，表单里勾选前就能看到。
@@ -109,7 +114,7 @@ pub fn overview(probe_stopped: bool) -> AppTargetsOverview {
     }
     let apps: Vec<AppTargetsView> = model::supported_apps()
         .iter()
-        .map(|app| view(app, &inventory))
+        .map(|app| view(app, &inventory, probe_stopped))
         .collect();
     let has_wsl_targets = apps.iter().any(|v| {
         v.config
@@ -439,7 +444,10 @@ pub fn save(
                 .as_deref()
                 .is_none_or(|d| model::looks_like_wsl_unc(d) || !std::path::Path::new(d).exists())
         });
-        if (report.record.reason.as_deref() == Some("home_unresolved") || path_missing)
+        if (matches!(
+            report.record.reason.as_deref(),
+            Some("home_unresolved" | "distro_not_running")
+        ) || path_missing)
             && wsl::is_registered(&distro) == Ok(false)
         {
             let store = crate::live::engine::DeviceStore::at(sync::store_root(&app, &id));

@@ -5899,7 +5899,8 @@
       "route_when_proxy": "應用進入路由 / 聚合時接入",
       "partial_sync": "部分共用內容尚未同步",
       "route_detach_failed": "還原直連失敗，仍保留該環境",
-      "distro_unregistered": "發行版已註銷"
+      "distro_unregistered": "發行版已註銷",
+      "distro_not_running": "發行版未執行，請先手動啟動"
     },
     "indicator": {
       "title": "寫入目標",
@@ -5939,7 +5940,9 @@
       "joinLater": "已記下：{{target}} 在應用進入路由 / 聚合時接入",
       "left": "{{target}} 已退出路由，回到它自己的直連供應商",
       "failed": "{{target}} 未能接入路由",
-      "listenLoopback": "路由只監聽本機迴環，這個環境可能連不上；請在本地路由設定把監聽位址改為 0.0.0.0 並測試連線"
+      "listenLoopback": "路由只監聽本機迴環，這個環境可能連不上；請在本地路由設定把監聽位址改為 0.0.0.0 並測試連線",
+      "followsWindows": "跟隨 Windows 共用路由 / 聚合",
+      "followsWindowsHint": "本階段 WSL 自動與 Windows 共用同一個路由或聚合服務；如需停止，請在設定目錄取消勾選該 WSL 目標。"
     },
     "routeHosts": {
       "title": "WSL 用戶端位址",
@@ -5953,7 +5956,8 @@
       "saved": "已儲存 {{distro}} 的用戶端位址",
       "noHost": "未偵測到，請填寫",
       "hostFor": "{{distro}} 的用戶端位址",
-      "test": "測試連線"
+      "test": "測試連線",
+      "invalidHost": "請填寫 IP 或主機名稱，不要帶通訊協定、連接埠或路徑，也不能是 0.0.0.0"
     },
     "syncFailure": {
       "mcp_failed": "MCP 同步失敗：{{detail}}",

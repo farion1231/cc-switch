@@ -5899,7 +5899,8 @@
       "route_when_proxy": "Uygulama yönlendirmeye / birleştirmeye girince katılır",
       "partial_sync": "Bazı ortak içerikler henüz eşitlenmedi",
       "route_detach_failed": "Doğrudan bağlantı geri yüklenemedi; ortam korundu",
-      "distro_unregistered": "Dağıtım artık kayıtlı değil"
+      "distro_unregistered": "Dağıtım artık kayıtlı değil",
+      "distro_not_running": "Dağıtım çalışmıyor; lütfen el ile başlatın"
     },
     "indicator": {
       "title": "Yazma hedefleri",
@@ -5939,7 +5940,9 @@
       "joinLater": "Kaydedildi: uygulama yönlendirmeye / birleştirmeye girdiğinde {{target}} katılır",
       "left": "{{target}} yönlendirmeden ayrıldı ve kendi doğrudan sağlayıcısına döndü",
       "failed": "{{target}} yönlendirmeye katılamadı",
-      "listenLoopback": "Yönlendirme yalnızca geri döngüde dinliyor, bu ortam ulaşamayabilir; yönlendirme ayarlarında dinleme adresini 0.0.0.0 yapıp bağlantıyı test edin"
+      "listenLoopback": "Yönlendirme yalnızca geri döngüde dinliyor, bu ortam ulaşamayabilir; yönlendirme ayarlarında dinleme adresini 0.0.0.0 yapıp bağlantıyı test edin",
+      "followsWindows": "Windows yönlendirmesini / birleştirmeyi paylaşır",
+      "followsWindowsHint": "WSL şu anda Windows yönlendirme ve birleştirme hizmetini otomatik olarak paylaşır; durdurmak için Uygulama Yapılandırması'nda bu WSL hedefinin işaretini kaldırın."
     },
     "routeHosts": {
       "title": "WSL istemci adresleri",
@@ -5953,7 +5956,8 @@
       "saved": "{{distro}} için istemci adresi kaydedildi",
       "noHost": "Algılanmadı; girin",
       "hostFor": "{{distro}} için istemci adresi",
-      "test": "Bağlantıyı test et"
+      "test": "Bağlantıyı test et",
+      "invalidHost": "Şema, bağlantı noktası veya yol olmadan IP ya da ana bilgisayar adı girin; 0.0.0.0 kullanılamaz"
     },
     "syncFailure": {
       "mcp_failed": "MCP eşitlemesi başarısız: {{detail}}",

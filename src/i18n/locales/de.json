@@ -5899,7 +5899,8 @@
       "route_when_proxy": "Tritt bei, sobald die App Routing / Aggregation nutzt",
       "partial_sync": "Einige gemeinsame Inhalte wurden nicht synchronisiert",
       "route_detach_failed": "Direktverbindung nicht wiederhergestellt; Umgebung beibehalten",
-      "distro_unregistered": "Distribution ist nicht mehr registriert"
+      "distro_unregistered": "Distribution ist nicht mehr registriert",
+      "distro_not_running": "Distribution läuft nicht; bitte manuell starten"
     },
     "indicator": {
       "title": "Schreibziele",
@@ -5939,7 +5940,9 @@
       "joinLater": "Gespeichert: {{target}} tritt bei, sobald die App Routing / Aggregation nutzt",
       "left": "{{target}} hat das Routing verlassen und nutzt wieder den eigenen direkten Anbieter",
       "failed": "{{target}} konnte dem Routing nicht beitreten",
-      "listenLoopback": "Das Routing lauscht nur auf Loopback, diese Umgebung erreicht es eventuell nicht; setzen Sie die Listen-Adresse in den Routing-Einstellungen auf 0.0.0.0 und testen Sie die Verbindung"
+      "listenLoopback": "Das Routing lauscht nur auf Loopback, diese Umgebung erreicht es eventuell nicht; setzen Sie die Listen-Adresse in den Routing-Einstellungen auf 0.0.0.0 und testen Sie die Verbindung",
+      "followsWindows": "Nutzt Windows-Routing / -Aggregation",
+      "followsWindowsHint": "WSL teilt derzeit automatisch denselben Routing- und Aggregationsdienst mit Windows; zum Beenden dieses WSL-Ziel in den App-Einstellungen abwählen."
     },
     "routeHosts": {
       "title": "WSL-Client-Adressen",
@@ -5953,7 +5956,8 @@
       "saved": "Client-Adresse für {{distro}} gespeichert",
       "noHost": "Nicht erkannt; bitte eingeben",
       "hostFor": "Client-Adresse für {{distro}}",
-      "test": "Verbindung testen"
+      "test": "Verbindung testen",
+      "invalidHost": "IP oder Hostname ohne Protokoll, Port oder Pfad eingeben; 0.0.0.0 ist nicht erlaubt"
     },
     "syncFailure": {
       "mcp_failed": "MCP-Synchronisierung fehlgeschlagen: {{detail}}",

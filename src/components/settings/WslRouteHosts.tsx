@@ -42,6 +42,7 @@ export function WslRouteHosts() {
     staleTime: 60_000,
   });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [detecting, setDetecting] = useState(false);
   const rows =
@@ -73,12 +74,29 @@ export function WslRouteHosts() {
         delete next[row.distro];
         return next;
       });
+      setErrors((e) => {
+        const next = { ...e };
+        delete next[row.distro];
+        return next;
+      });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: WSL_ROUTE_INFO_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: APP_TARGETS_QUERY_KEY }),
       ]);
     } catch (error) {
-      toast.error(String(error));
+      const msg = String(error);
+      if (
+        msg.includes("0.0.0.0") ||
+        msg.includes("app_targets.client_host_invalid") ||
+        msg.includes("Enter an IP or host name")
+      ) {
+        setErrors((e) => ({
+          ...e,
+          [row.distro]: t("appTargets.routeHosts.invalidHost"),
+        }));
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setBusy(null);
     }
@@ -130,37 +148,51 @@ export function WslRouteHosts() {
                 </>
               }
               control={
-                <div className="flex items-center gap-2">
-                  <HoverTip
-                    content={value || row.detectedHost}
-                    disableHoverableContent
-                  >
-                    <Input
-                      value={value}
-                      placeholder={
-                        row.detectedHost ?? t("appTargets.routeHosts.noHost")
-                      }
-                      aria-label={t("appTargets.routeHosts.hostFor", {
-                        distro: row.distro,
-                      })}
-                      className="w-[200px]"
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setDrafts((d) => ({
-                          ...d,
-                          [row.distro]: value,
-                        }));
-                      }}
-                    />
-                  </HoverTip>
-                  <Button
-                    variant="neutral"
-                    size="compact"
-                    disabled={!dirty || busy !== null}
-                    onClick={() => void save(row)}
-                  >
-                    {t("common.save")}
-                  </Button>
+                <div className="flex flex-col items-end gap-1">
+                  <div className="flex items-center gap-2">
+                    <HoverTip
+                      content={value || row.detectedHost}
+                      disableHoverableContent
+                    >
+                      <Input
+                        value={value}
+                        placeholder={
+                          row.detectedHost ?? t("appTargets.routeHosts.noHost")
+                        }
+                        aria-label={t("appTargets.routeHosts.hostFor", {
+                          distro: row.distro,
+                        })}
+                        aria-invalid={Boolean(errors[row.distro])}
+                        className="w-[200px]"
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setDrafts((d) => ({
+                            ...d,
+                            [row.distro]: value,
+                          }));
+                          setErrors((e) => {
+                            if (!e[row.distro]) return e;
+                            const next = { ...e };
+                            delete next[row.distro];
+                            return next;
+                          });
+                        }}
+                      />
+                    </HoverTip>
+                    <Button
+                      variant="neutral"
+                      size="compact"
+                      disabled={!dirty || busy !== null}
+                      onClick={() => void save(row)}
+                    >
+                      {t("common.save")}
+                    </Button>
+                  </div>
+                  {errors[row.distro] && (
+                    <p className="text-caption text-danger-text">
+                      {errors[row.distro]}
+                    </p>
+                  )}
                 </div>
               }
             />

@@ -15,12 +15,14 @@ vi.mock("react-i18next", () => ({
 }));
 
 const syncMock = vi.fn();
+const overviewMock = vi.fn();
 vi.mock("@/lib/api/appTargets", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/appTargets")>();
   return {
     ...actual,
     appTargetsApi: {
       sync: (...args: unknown[]) => syncMock(...args),
+      overview: (...args: unknown[]) => overviewMock(...args),
     },
   };
 });
@@ -83,6 +85,8 @@ describe("AppTargetsIndicator routing toggle", () => {
     view.app = "claude";
     wslRunning = true;
     syncMock.mockReset();
+    overviewMock.mockReset();
+    overviewMock.mockResolvedValue({});
     view.records = {
       "wsl:Alpine": { status: "ok", providerId: "b", at: 1, routed: false },
     };
@@ -99,6 +103,7 @@ describe("AppTargetsIndicator routing toggle", () => {
     });
     expect(toggle).toBeChecked();
     expect(toggle).toBeDisabled();
+    expect(overviewMock).toHaveBeenCalledWith(true);
     fireEvent.click(toggle);
   });
 

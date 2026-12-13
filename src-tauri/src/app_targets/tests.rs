@@ -746,7 +746,7 @@ fn external_changes_are_detected_without_overwriting() {
             &wsl_dir.join("settings.json"),
             r#"{ "env": { "ANTHROPIC_BASE_URL": "https://hand-edited.example", "ANTHROPIC_AUTH_TOKEN": "sk-b" } }"#,
         );
-        sync::refresh_external(&AppType::Claude, &config, &|_| true);
+        sync::refresh_external(&AppType::Claude, &config, false, &|_| true);
         let record = status::get("claude", "wsl:Ubuntu").unwrap();
         assert_eq!(record.status, TargetStatus::External);
         assert_eq!(
@@ -1735,5 +1735,12 @@ fn resolve_dir_guards_stopped_wsl_unc_without_blocking_test_dirs() {
         let err = sync::resolve_dir(&AppType::Claude, &unc_spec, true)
             .expect_err("stopped WSL UNC target must not be touched when allow_start is true");
         assert!(err.to_string().contains("is not running"), "{err}");
+        assert!(matches!(
+            err,
+            crate::error::AppError::Localized {
+                key: "app_targets.distro_not_running",
+                ..
+            }
+        ));
     }
 }

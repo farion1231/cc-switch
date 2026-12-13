@@ -25,7 +25,8 @@ export function useAppTargetsOverview(
   options: AppTargetsOverviewOptions = {},
 ) {
   const watchRunning = options.watchRunning ?? false;
-  return useQuery<AppTargetsOverview>({
+  const queryClient = useQueryClient();
+  const query = useQuery<AppTargetsOverview>({
     queryKey: APP_TARGETS_QUERY_KEY,
     queryFn: () => appTargetsApi.overview(false),
     enabled,
@@ -59,6 +60,14 @@ export function useAppTargetsOverview(
     refetchOnWindowFocus: (query) =>
       query.state.data?.inventory.hostWindows === false ? false : true,
   });
+
+  const forceRefresh = useCallback(async () => {
+    const data = await appTargetsApi.overview(true);
+    queryClient.setQueryData(APP_TARGETS_QUERY_KEY, data);
+    return data;
+  }, [queryClient]);
+
+  return { ...query, forceRefresh };
 }
 
 /** 订阅后端跟随同步事件及窗口回焦事件，快速感知 WSL 启停与同步状态。 */

@@ -271,21 +271,25 @@ fn probe_running(distro: &str) -> LinuxEnv {
         .unwrap_or_default();
     // 每次刷新重新解析，不能把上次 mirrored 缓存带到已改回 NAT 的配置中。
     env.networking_mode = Some(network_mode_from_config(&network));
-    if let Ok(routes) = std::fs::read_to_string(root.join("proc/net/route")) {
-        env.gateway = routes
-            .lines()
-            .find_map(|line| {
-                let fields: Vec<_> = line.split_whitespace().collect();
-                if fields.get(1).copied() != Some("00000000") {
-                    return None;
-                }
-                let gateway = u32::from_str_radix(fields.get(2)?, 16).ok()?;
-                (gateway != 0).then(|| std::net::Ipv4Addr::from(gateway.to_le_bytes()).to_string())
-            })
-            .or(env.gateway);
+    let routes = std::fs::read_to_string(root.join("proc/1/net/route"))
+        .or_else(|_| std::fs::read_to_string(root.join("proc/net/route")));
+    if let Ok(routes) = routes {
+        env.gateway = parse_default_gateway(&routes);
     }
     store_cache(distro, &env);
     env
+}
+
+#[cfg(any(windows, test))]
+fn parse_default_gateway(routes: &str) -> Option<String> {
+    routes.lines().find_map(|line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.get(1).copied() != Some("00000000") {
+            return None;
+        }
+        let gateway = u32::from_str_radix(fields.get(2)?, 16).ok()?;
+        (gateway != 0).then(|| std::net::Ipv4Addr::from(gateway.to_le_bytes()).to_string())
+    })
 }
 
 #[cfg(any(windows, test))]
@@ -318,18 +322,38 @@ fn home_from_files(passwd: &str, wsl_config: &str) -> Option<String> {
         let (key, value) = line.split_once('=')?;
         (user_section && key.trim().eq_ignore_ascii_case("default")).then(|| value.trim())
     });
-    let candidates: Vec<_> = passwd
+    let parsed: Vec<(&str, u32, &str)> = passwd
         .lines()
         .filter_map(|line| {
             let fields: Vec<_> = line.split(':').collect();
             let name = *fields.first()?;
             let uid: u32 = fields.get(2)?.parse().ok()?;
             let home = *fields.get(5)?;
-            let selected = default_user.map_or((1000..65534).contains(&uid), |user| user == name);
-            (selected && home.starts_with('/')).then(|| home.to_string())
+            home.starts_with('/').then_some((name, uid, home))
         })
         .collect();
-    (candidates.len() == 1).then(|| candidates[0].clone())
+    if let Some(user) = default_user {
+        let candidates: Vec<_> = parsed
+            .iter()
+            .filter(|(name, _, _)| *name == user)
+            .map(|(_, _, home)| (*home).to_string())
+            .collect();
+        return (candidates.len() == 1).then(|| candidates[0].clone());
+    }
+    let regular: Vec<_> = parsed
+        .iter()
+        .filter(|(_, uid, _)| (1000..65534).contains(uid))
+        .map(|(_, _, home)| (*home).to_string())
+        .collect();
+    if !regular.is_empty() {
+        return (regular.len() == 1).then(|| regular[0].clone());
+    }
+    let roots: Vec<_> = parsed
+        .iter()
+        .filter(|(_, uid, _)| *uid == 0)
+        .map(|(_, _, home)| (*home).to_string())
+        .collect();
+    (roots.len() == 1).then(|| roots[0].clone())
 }
 
 #[cfg(not(windows))]
@@ -494,6 +518,27 @@ mod tests {
             home_from_files("me:x:1000:1000::relative:/bin/sh", ""),
             None
         );
+        let alpine_root_only =
+            "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n";
+        assert_eq!(home_from_files(alpine_root_only, ""), Some("/root".into()));
+    }
+
+    #[test]
+    fn parses_default_gateway_from_proc_route() {
+        let route = "\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+eth0\t0000FEA9\t00000000\t0001\t0\t0\t261\t0000FFFF\t0\t0\t0
+eth1\t00000000\t0101A8C0\t0003\t0\t0\t281\t00000000\t0\t0\t0
+";
+        assert_eq!(
+            parse_default_gateway(route),
+            Some("192.168.1.1".to_string())
+        );
+        assert_eq!(
+            parse_default_gateway("eth0\t00000000\t00000000\t0003\n"),
+            None
+        );
+        assert_eq!(parse_default_gateway(""), None);
     }
 
     #[test]

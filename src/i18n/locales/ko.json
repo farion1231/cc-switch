@@ -5899,7 +5899,8 @@
       "route_when_proxy": "앱이 라우팅 / 집계에 들어가면 참여",
       "partial_sync": "일부 공유 콘텐츠가 아직 동기화되지 않았습니다",
       "route_detach_failed": "직접 연결을 복원하지 못해 환경을 유지했습니다",
-      "distro_unregistered": "배포판 등록이 해제되었습니다"
+      "distro_unregistered": "배포판 등록이 해제되었습니다",
+      "distro_not_running": "배포판이 실행 중이 아닙니다. 수동으로 시작하세요"
     },
     "indicator": {
       "title": "기록 대상",
@@ -5939,7 +5940,9 @@
       "joinLater": "저장됨: 앱이 라우팅 / 집계에 들어가면 {{target}}도 참여합니다",
       "left": "{{target}}이(가) 라우팅을 떠나 자체 직접 공급자로 돌아갔습니다",
       "failed": "{{target}}을(를) 라우팅에 참여시키지 못했습니다",
-      "listenLoopback": "라우팅이 루프백에서만 수신 중이라 이 환경에서 연결하지 못할 수 있습니다. 라우팅 설정에서 수신 주소를 0.0.0.0으로 바꾸고 연결을 테스트하세요"
+      "listenLoopback": "라우팅이 루프백에서만 수신 중이라 이 환경에서 연결하지 못할 수 있습니다. 라우팅 설정에서 수신 주소를 0.0.0.0으로 바꾸고 연결을 테스트하세요",
+      "followsWindows": "Windows 라우팅 / 집계 공유",
+      "followsWindowsHint": "현재 WSL은 Windows의 라우팅 및 집계 서비스를 자동으로 공유합니다. 중지하려면 앱 설정에서 이 WSL 대상의 선택을 해제하세요."
     },
     "routeHosts": {
       "title": "WSL 클라이언트 주소",
@@ -5953,7 +5956,8 @@
       "saved": "{{distro}}의 클라이언트 주소를 저장했습니다",
       "noHost": "감지되지 않음, 입력하세요",
       "hostFor": "{{distro}}의 클라이언트 주소",
-      "test": "연결 테스트"
+      "test": "연결 테스트",
+      "invalidHost": "스킴, 포트, 경로 없이 IP 또는 호스트 이름을 입력하세요(0.0.0.0 불가)"
     },
     "syncFailure": {
       "mcp_failed": "MCP 동기화 실패: {{detail}}",

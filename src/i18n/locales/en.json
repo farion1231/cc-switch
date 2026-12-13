@@ -5899,7 +5899,8 @@
       "route_when_proxy": "Joins when the app enters routing / aggregation",
       "partial_sync": "Some shared content has not synced",
       "route_detach_failed": "Could not restore direct access; environment kept",
-      "distro_unregistered": "Distro is no longer registered"
+      "distro_unregistered": "Distro is no longer registered",
+      "distro_not_running": "Distro is not running; start it manually"
     },
     "indicator": {
       "title": "Write targets",
@@ -5939,7 +5940,9 @@
       "joinLater": "Saved: {{target}} joins when the app enters routing / aggregation",
       "left": "{{target}} left routing and is back on its own direct provider",
       "failed": "{{target}} could not join routing",
-      "listenLoopback": "Routing only listens on loopback, so this environment may not reach it; set the listen address to 0.0.0.0 in the routing settings and test the connection"
+      "listenLoopback": "Routing only listens on loopback, so this environment may not reach it; set the listen address to 0.0.0.0 in the routing settings and test the connection",
+      "followsWindows": "Shares Windows routing / aggregation",
+      "followsWindowsHint": "WSL currently shares the Windows routing and aggregation service automatically; uncheck this WSL target in App Config to stop syncing."
     },
     "routeHosts": {
       "title": "WSL client addresses",
@@ -5953,7 +5956,8 @@
       "saved": "Saved the client address for {{distro}}",
       "noHost": "Not detected; enter one",
       "hostFor": "Client address for {{distro}}",
-      "test": "Test connection"
+      "test": "Test connection",
+      "invalidHost": "Enter an IP or host name without scheme, port or path; 0.0.0.0 is not allowed"
     },
     "syncFailure": {
       "mcp_failed": "MCP sync failed: {{detail}}",

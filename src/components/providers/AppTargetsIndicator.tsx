@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Layers, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Switch } from "@/components/ui/switch";
 import {
   Popover,
@@ -127,7 +128,13 @@ export function AppTargetsIndicator({
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
-      void overview.refetch?.();
+      if (overview.forceRefresh) {
+        void overview.forceRefresh();
+      } else if (typeof appTargetsApi.overview === "function") {
+        void appTargetsApi.overview(true);
+      } else {
+        void overview.refetch?.();
+      }
     }
   };
 
@@ -231,16 +238,18 @@ export function AppTargetsIndicator({
                     </div>
                   )}
                 {!primary && routeCapable && (
-                  <label className="flex items-center gap-2 pt-1 text-caption text-fg-2">
-                    <Switch
-                      checked
-                      disabled
-                      aria-label={t("appTargets.route.joinFor", {
-                        target: targetLabel(key),
-                      })}
-                    />
-                    {t("appTargets.route.join")}
-                  </label>
+                  <HoverTip content={t("appTargets.route.followsWindowsHint")}>
+                    <label className="flex items-center gap-2 pt-1 text-caption text-fg-2">
+                      <Switch
+                        checked
+                        disabled
+                        aria-label={t("appTargets.route.joinFor", {
+                          target: targetLabel(key),
+                        })}
+                      />
+                      {t("appTargets.route.followsWindows")}
+                    </label>
+                  </HoverTip>
                 )}
               </li>
             );

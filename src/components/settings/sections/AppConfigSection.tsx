@@ -97,7 +97,7 @@ export function AppConfigSection({
   const detect = async () => {
     setDetecting(true);
     try {
-      const overview = await appTargetsApi.overview(false);
+      const overview = await appTargetsApi.overview(true);
       queryClient.setQueryData(APP_TARGETS_QUERY_KEY, overview);
     } catch (error) {
       toast.error(String(error));

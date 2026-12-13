@@ -5899,7 +5899,8 @@
       "route_when_proxy": "应用进入路由 / 聚合时接入",
       "partial_sync": "部分共享内容尚未同步",
       "route_detach_failed": "恢复直连失败，仍保留该环境",
-      "distro_unregistered": "发行版已注销"
+      "distro_unregistered": "发行版已注销",
+      "distro_not_running": "发行版未运行，请先手动启动"
     },
     "indicator": {
       "title": "写入目标",
@@ -5939,7 +5940,9 @@
       "joinLater": "已记下：{{target}} 在应用进入路由 / 聚合时接入",
       "left": "{{target}} 已退出路由，回到它自己的直连供应商",
       "failed": "{{target}} 未能接入路由",
-      "listenLoopback": "路由只监听本机回环，这个环境可能连不上；在本地路由设置里把监听地址改为 0.0.0.0 并测试连接"
+      "listenLoopback": "路由只监听本机回环，这个环境可能连不上；在本地路由设置里把监听地址改为 0.0.0.0 并测试连接",
+      "followsWindows": "跟随 Windows 共用路由 / 聚合",
+      "followsWindowsHint": "本阶段 WSL 自动与 Windows 共用同一路由或聚合服务；如需停止，请在配置目录取消勾选该 WSL 目标。"
     },
     "routeHosts": {
       "title": "WSL 客户端地址",
@@ -5953,7 +5956,8 @@
       "saved": "已保存 {{distro}} 的客户端地址",
       "noHost": "未检测到，请填写",
       "hostFor": "{{distro}} 的客户端地址",
-      "test": "测试连接"
+      "test": "测试连接",
+      "invalidHost": "请填写 IP 或主机名，不要带协议、端口或路径，也不能是 0.0.0.0"
     },
     "syncFailure": {
       "mcp_failed": "MCP 同步失败：{{detail}}",
