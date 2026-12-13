@@ -5205,6 +5205,13 @@
       "none": "どのアプリでも無効",
       "inApp": "{{app}} で有効"
     },
+    "groups": {
+      "collapse": "すべて折りたたむ",
+      "only": "{{name}} のみ表示",
+      "toggle": "提供元でグループ化",
+      "local": "未分類のローカルスキル",
+      "select": "「{{name}}」のスキルを {{count}} 件選択"
+    },
     "source": {
       "local": "ローカル"
     },

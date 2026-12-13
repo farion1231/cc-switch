@@ -57,6 +57,8 @@ export interface InstalledSkill {
   name: string;
   description?: string;
   directory: string;
+  /** 已记录的安装来源（支持来源信息的后端返回），仅用于展示与筛选 */
+  sourceId?: string;
   /** 仓库所在主机；不写即 github.com，GitLab 仓库是实例的主机名 */
   repoHost?: string;
   repoOwner?: string;

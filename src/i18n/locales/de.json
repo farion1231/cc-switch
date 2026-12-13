@@ -5205,6 +5205,13 @@
       "none": "Nirgends aktiviert",
       "inApp": "In {{app}} aktiviert"
     },
+    "groups": {
+      "collapse": "Alle einklappen",
+      "only": "Nur {{name}} anzeigen",
+      "toggle": "Nach Quelle gruppieren",
+      "local": "Nicht gruppierte lokale Skills",
+      "select": "{{count}} Skills in „{{name}}“ auswählen"
+    },
     "source": {
       "local": "Lokal"
     },

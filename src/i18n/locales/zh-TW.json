@@ -5205,6 +5205,13 @@
       "none": "未在任何應用啟用",
       "inApp": "在 {{app}} 啟用"
     },
+    "groups": {
+      "collapse": "全部收合",
+      "only": "只顯示 {{name}}",
+      "toggle": "依來源分組",
+      "local": "未分組的本機 Skills",
+      "select": "選取「{{name}}」中的 {{count}} 個 Skill"
+    },
     "source": {
       "local": "本機"
     },

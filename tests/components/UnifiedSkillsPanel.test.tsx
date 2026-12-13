@@ -232,6 +232,168 @@ describe("UnifiedSkillsPanel", () => {
     }
   });
 
+  describe("source groups", () => {
+    beforeEach(() => {
+      m.installed = [
+        makeSkill({ id: "a", name: "Translate", apps: { codex: true } }),
+        makeSkill({ id: "b", name: "Illustrate" }),
+        makeSkill({ id: "c", name: "Private", repoHost: "git.example.org" }),
+        makeSkill({
+          id: "d",
+          name: "Calendar",
+          repoOwner: undefined,
+          repoName: undefined,
+          sourceId: "open.feishu.cn",
+        }),
+        makeSkill({
+          id: "e",
+          name: "Local",
+          repoOwner: undefined,
+          repoName: undefined,
+        }),
+      ];
+    });
+
+    it("opens only matching rows, scopes group actions and restores disclosures after search", async () => {
+      renderPanel();
+      const search = screen.getByRole("textbox");
+      const repo = () =>
+        screen.getByRole("button", { name: /^owner\/repo \d/ });
+      expect(repo()).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByText("Translate")).toBeNull();
+      await userEvent.click(screen.getByTitle("git.example.org/owner/repo"));
+      await userEvent.type(search, "translate");
+      expect(screen.getByText("1 / 2")).toBeInTheDocument();
+      expect(screen.getByText("Translate")).toBeInTheDocument();
+      expect(screen.queryByText("Illustrate")).toBeNull();
+      expect(screen.queryByText("Private")).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: /^owner\/repo · Codex/ }),
+      );
+      expect(m.bulkToggle).toHaveBeenCalledWith({
+        ids: ["a"],
+        app: "codex",
+        enabled: false,
+      });
+      await userEvent.clear(search);
+      expect(repo()).toHaveAttribute("aria-expanded", "false");
+      expect(screen.getByText("Private")).toBeInTheDocument();
+      await userEvent.type(search, "OPEN.FEISHU.CN");
+      expect(screen.getByText("Calendar")).toBeInTheDocument();
+      expect(screen.queryByText("Local")).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: /^open\.feishu\.cn \d/ }),
+      );
+      expect(screen.queryByText("Calendar")).toBeNull();
+    });
+
+    it("separates hosts, offers both mixed-state actions and undoes only changed members", async () => {
+      renderPanel();
+      const mixed = screen.getByRole("button", {
+        name: /^owner\/repo · Codex/,
+      });
+      expect(mixed).toHaveAttribute("aria-pressed", "mixed");
+      await userEvent.click(mixed);
+      expect(
+        screen.getByRole("menuitem", { name: "appMatrix.pop.disableAll" }),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "appMatrix.pop.enableRest" }),
+      );
+      expect(m.bulkToggle).toHaveBeenCalledWith({
+        ids: ["b"],
+        app: "codex",
+        enabled: true,
+      });
+      await waitFor(() => expect(m.toastSuccess).toHaveBeenCalled());
+      await act(async () => {
+        m.toastSuccess.mock.calls[0][1].action.onClick();
+      });
+      expect(m.bulkToggle).toHaveBeenLastCalledWith({
+        ids: ["b"],
+        app: "codex",
+        enabled: false,
+      });
+    });
+
+    it("reveals a failed member for retry and keeps local Skills out of source switches", async () => {
+      m.bulkToggle.mockResolvedValueOnce({
+        succeeded: ["a"],
+        failed: [{ item: "b", error: "permission denied" }],
+      });
+      renderPanel();
+      expect(
+        screen.queryByRole("button", { name: /^skillsPage.groups.local ·/ }),
+      ).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: /^owner\/repo · Claude/ }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "appMatrix.cell.fail" }),
+      );
+      expect(m.toggle).toHaveBeenCalledWith({
+        id: "b",
+        app: "claude",
+        enabled: true,
+      });
+      expect(screen.queryByText("Private")).toBeNull();
+    });
+
+    it("isolates a source and can collapse the restored groups together", async () => {
+      renderPanel();
+      const repo = () =>
+        screen.getByRole("button", { name: /^owner\/repo \d/ });
+      await userEvent.click(repo());
+      await userEvent.click(
+        within(repo().closest("li")!).getByRole("button", {
+          name: "skillsPage.groups.only",
+        }),
+      );
+      expect(screen.getByText("Translate")).toBeInTheDocument();
+      expect(screen.queryByTitle("open.feishu.cn")).toBeNull();
+      await userEvent.click(
+        within(repo().closest("li")!).getByRole("button", {
+          name: "skillsPage.clearFilters",
+        }),
+      );
+      expect(
+        screen.getByRole("button", { name: /^open\.feishu\.cn \d/ }),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "skillsPage.groups.collapse" }),
+      );
+      expect(repo()).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByText("Translate")).toBeNull();
+    });
+
+    it("preserves group selections in the flat list without writing any app settings", async () => {
+      renderPanel();
+      await userEvent.click(
+        within(
+          screen
+            .getByRole("button", { name: /^owner\/repo \d/ })
+            .closest("li")!,
+        ).getByRole("checkbox"),
+      );
+      const toggle = screen.getByRole("button", {
+        name: "skillsPage.groups.toggle",
+      });
+      await userEvent.click(toggle);
+      const boxes = screen.getAllByRole("checkbox", {
+        name: "skillsPage.selectAria",
+      });
+      expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([
+        true,
+        true,
+        false,
+        false,
+        false,
+      ]);
+      expect(m.bulkToggle).not.toHaveBeenCalled();
+      expect(m.toggle).not.toHaveBeenCalled();
+    });
+  });
+
   it("does not mount discoverable or repo queries while staying on Installed", () => {
     m.installed = [makeSkill()];
     renderPanel();

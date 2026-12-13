@@ -5118,6 +5118,13 @@
       "none": "Hiçbir yerde etkinleştirilmedi",
       "inApp": "{{app}}'de etkinleştirildi"
     },
+    "groups": {
+      "collapse": "Tümünü daralt",
+      "only": "Yalnızca {{name}} göster",
+      "toggle": "Kaynağa göre grupla",
+      "local": "Gruplanmamış yerel beceriler",
+      "select": "{{name}} içindeki {{count}} beceriyi seç"
+    },
     "source": {
       "local": "Yerel"
     },

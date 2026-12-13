@@ -5205,6 +5205,13 @@
       "none": "Not enabled anywhere",
       "inApp": "Enabled in {{app}}"
     },
+    "groups": {
+      "collapse": "Collapse all",
+      "only": "Show only {{name}}",
+      "toggle": "Group by source",
+      "local": "Ungrouped local Skills",
+      "select": "Select {{count}} Skills in {{name}}"
+    },
     "source": {
       "local": "Local"
     },

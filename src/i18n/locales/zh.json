@@ -5205,6 +5205,13 @@
       "none": "未在任何应用启用",
       "inApp": "在 {{app}} 启用"
     },
+    "groups": {
+      "collapse": "全部收起",
+      "only": "只看 {{name}}",
+      "toggle": "按来源分组",
+      "local": "未分组的本地 Skills",
+      "select": "选择「{{name}}」中的 {{count}} 个 Skill"
+    },
     "source": {
       "local": "本地"
     },

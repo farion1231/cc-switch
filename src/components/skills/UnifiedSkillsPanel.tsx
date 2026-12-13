@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ListFilter,
+  Folders,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -92,6 +93,7 @@ import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
 import { describeRepoFailures } from "./repoFailures";
+import { SkillSourceGroup, groupBySource, sourceKey } from "./SkillSourceGroup";
 import { repoWebUrl } from "./repoUrl";
 import type { ZipSkippedSkill } from "@/lib/api/skills";
 import { APP_IDS_WITH } from "@/config/appSpecs";
@@ -337,26 +339,27 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   }, [updatesCheckedAt, i18n.language, t]);
 
   // ─── 来源 / 筛选 ────────────────────────────────────────────────────
-  const sourceKey = (skill: InstalledSkill) =>
-    skill.repoOwner && skill.repoName
-      ? `repo:${skill.repoOwner}/${skill.repoName}`
-      : "local";
+  const [bySource, setBySource] = useState(true);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const expandSource = (key: string, open: boolean) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
 
   const sourceLabel = (key: string) =>
     key === "local" ? t("skillsPage.source.local") : key.slice(5);
 
-  const sourceOptions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const skill of installedSkills) {
-      const key = sourceKey(skill);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return [...counts.entries()].sort(([a], [b]) => {
-      if (a === "local") return 1;
-      if (b === "local") return -1;
-      return a.localeCompare(b);
-    });
-  }, [installedSkills]);
+  const sources = useMemo(
+    () => groupBySource(installedSkills),
+    [installedSkills],
+  );
+  const canGroup =
+    sources.length > 1 &&
+    sources.some(([key, rows]) => key !== "local" && rows.length > 1);
+  const grouped = canGroup && bySource;
 
   const enabledCount = (skill: InstalledSkill) =>
     APP_IDS_WITH.skills.filter((app) => skill.apps[app]).length;
@@ -381,9 +384,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         skill.directory,
         skill.repoOwner,
         skill.repoName,
-        skill.repoOwner && skill.repoName
-          ? `${skill.repoOwner}/${skill.repoName}`
-          : undefined,
+        skill.repoHost,
+        skill.sourceId,
+        sourceLabel(sourceKey(skill)),
       ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery));
     });
   }, [
@@ -392,6 +395,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     sourceFilter,
     normalizedQuery,
     updatesMap,
+    t,
   ]);
 
   // 「可更新」筛选下把最后一个也更新完：回到全部，免得停在空表上
@@ -409,6 +413,19 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   }, [nApplicableUpdates, statusFilter]);
 
   const filtersActive = statusFilter !== "all" || sourceFilter !== "all";
+  const narrowed = Boolean(normalizedQuery || filtersActive);
+  const visibleSources = useMemo(() => {
+    if (!grouped) return [];
+    const visible = new Set(filteredSkills.map((row) => row.id));
+    return sources
+      .map(([key, all]) => ({
+        key,
+        total: all.length,
+        rows: narrowed ? all.filter((row) => visible.has(row.id)) : all,
+      }))
+      .filter((group) => group.rows.length);
+  }, [grouped, filteredSkills, narrowed, sources]);
+
   const scope = resolveBulkScope(
     installedSkills,
     filteredSkills,
@@ -546,8 +563,12 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     }
   };
 
-  const handleColumnBulk = (app: AppId, enabled: boolean) => {
-    const ids = scope.rows
+  const handleColumnBulk = (
+    app: AppId,
+    enabled: boolean,
+    rows = scope.rows,
+  ) => {
+    const ids = rows
       .filter((skill) => Boolean(skill.apps[app]) !== enabled)
       .map((skill) => skill.id);
     if (ids.length === 0) return;
@@ -959,6 +980,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     setStatusFilter("all");
     setSourceFilter("all");
     setView("installed");
+    const skill = installedSkills.find((row) => row.id === skillId);
+    if (skill) expandSource(sourceKey(skill), true);
     setHighlightId(skillId);
   };
 
@@ -1219,6 +1242,61 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       );
     }
 
+    const renderRow = (skill: InstalledSkill, index: number) => (
+      <InstalledRow
+        key={skill.id}
+        skill={skill}
+        first={!grouped && index === 0}
+        appIds={appIds}
+        checked={selected.has(skill.id)}
+        hasUpdate={Boolean(updatesMap[skill.id])}
+        isUpdating={
+          updateSkillMutation.isPending &&
+          updateSkillMutation.variables === skill.id
+        }
+        highlighted={highlightId === skill.id}
+        onHighlightDone={() => setHighlightId(null)}
+        fails={fails}
+        disabled={controlsDisabled}
+        sourceText={sourceLabel(sourceKey(skill))}
+        onPick={(checked) =>
+          setSelected((prev) => {
+            const next = new Set(prev);
+            if (checked) next.add(skill.id);
+            else next.delete(skill.id);
+            return next;
+          })
+        }
+        onCell={(app) => {
+          const failure = fails[failKey(skill.id, app)];
+          void writeOne(
+            skill.id,
+            app,
+            failure ? failure.desired : !skill.apps[app],
+          );
+        }}
+        onOpenSource={() => void openDocs(skill)}
+        onFixSync={() => setStorageOpen(true)}
+        onUpdate={() => void updateIds([skill.id])}
+        onOpenDocs={() => void openDocs(skill)}
+        onCopyName={() => void copyName(skill)}
+        onOpenDir={() => void openDirectory(skill)}
+        onUninstall={() => {
+          if (writeLockRef.current || interactionBlocked) return;
+          setConfirm({ kind: "uninstall", ids: [skill.id] });
+        }}
+      />
+    );
+    const selectRows = (rows: InstalledSkill[]) =>
+      setSelected((prev) => {
+        const clear = rows.every((row) => prev.has(row.id));
+        const next = new Set(prev);
+        for (const row of rows) {
+          if (clear) next.delete(row.id);
+          else next.add(row.id);
+        }
+        return next;
+      });
     const nVisibleSelected = filteredSkills.filter((skill) =>
       selected.has(skill.id),
     ).length;
@@ -1227,7 +1305,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     return (
       <div
         data-testid="skills-matrix"
-        className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
+        className="min-h-0 scroll-pt-[84px] overflow-auto scroll-stable rounded-panel border border-border bg-surface"
       >
         <MatrixColumnHighlight>
           {/* 应用列多、窗口窄时整张表横向滚动；名称一栏钉在左边，不跟着被挤掉 */}
@@ -1245,22 +1323,25 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                           ? "indeterminate"
                           : false
                     }
-                    onCheckedChange={() =>
-                      // 只管当前筛选出来的这些行；半选时点一下补齐
-                      setSelected((prev) => {
-                        const next = new Set(prev);
-                        for (const skill of filteredSkills) {
-                          if (allVisibleSelected) next.delete(skill.id);
-                          else next.add(skill.id);
-                        }
-                        return next;
-                      })
-                    }
+                    onCheckedChange={() => selectRows(filteredSkills)}
                   />
                 </span>
                 <span className="ms-2 min-w-0 flex-1 truncate text-caption font-semibold text-fg-2">
-                  {t("mcpPage.columnName")}
+                  {grouped
+                    ? t("skillsPage.filter.sourceHeading")
+                    : t("mcpPage.columnName")}
                 </span>
+                {grouped && !narrowed && expanded.size > 0 && (
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="compact"
+                    className="me-2 px-2 text-caption text-fg-2 hover:bg-selected"
+                    onClick={() => setExpanded(new Set())}
+                  >
+                    {t("skillsPage.groups.collapse")}
+                  </Button>
+                )}
               </div>
               <div className="flex shrink-0">
                 {appIds.map((app) => {
@@ -1273,11 +1354,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     <MatrixColumnHeader
                       key={app}
                       app={app}
-                      enabledCount={
-                        installedSkills.filter((skill) => skill.apps[app])
-                          .length
-                      }
-                      totalCount={nInstalled}
+                      enabledCount={onInScope}
+                      totalCount={scope.rows.length}
                       scopeTotal={scope.rows.length}
                       scopeEnabled={onInScope}
                       scopeFailed={
@@ -1372,55 +1450,49 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                 aria-label={t("skillsPage.listLabel")}
                 className="m-0 list-none p-0"
               >
-                {filteredSkills.map((skill, index) => (
-                  <InstalledRow
-                    key={skill.id}
-                    skill={skill}
-                    first={index === 0}
-                    appIds={appIds}
-                    checked={selected.has(skill.id)}
-                    hasUpdate={Boolean(updatesMap[skill.id])}
-                    isUpdating={
-                      updateSkillMutation.isPending &&
-                      updateSkillMutation.variables === skill.id
-                    }
-                    highlighted={highlightId === skill.id}
-                    onHighlightDone={() => setHighlightId(null)}
-                    fails={fails}
-                    disabled={controlsDisabled}
-                    sourceText={
-                      skill.repoOwner && skill.repoName
-                        ? `${skill.repoOwner}/${skill.repoName}`
-                        : t("skillsPage.source.local")
-                    }
-                    onPick={(checked) =>
-                      setSelected((prev) => {
-                        const next = new Set(prev);
-                        if (checked) next.add(skill.id);
-                        else next.delete(skill.id);
-                        return next;
-                      })
-                    }
-                    onCell={(app) => {
-                      const failure = fails[failKey(skill.id, app)];
-                      void writeOne(
-                        skill.id,
-                        app,
-                        failure ? failure.desired : !skill.apps[app],
-                      );
-                    }}
-                    onOpenSource={() => void openDocs(skill)}
-                    onFixSync={() => setStorageOpen(true)}
-                    onUpdate={() => void updateIds([skill.id])}
-                    onOpenDocs={() => void openDocs(skill)}
-                    onCopyName={() => void copyName(skill)}
-                    onOpenDir={() => void openDirectory(skill)}
-                    onUninstall={() => {
-                      if (writeLockRef.current || interactionBlocked) return;
-                      setConfirm({ kind: "uninstall", ids: [skill.id] });
-                    }}
-                  />
-                ))}
+                {grouped
+                  ? visibleSources.map(({ key, total, rows }) => (
+                      <SkillSourceGroup
+                        key={JSON.stringify([
+                          key,
+                          normalizedQuery,
+                          statusFilter,
+                          sourceFilter,
+                        ])}
+                        label={
+                          key === "local"
+                            ? t("skillsPage.groups.local")
+                            : sourceLabel(key)
+                        }
+                        rows={rows}
+                        total={total}
+                        apps={key === "local" ? [] : appIds}
+                        selected={selected}
+                        updates={
+                          rows.filter((row) => updatesMap[row.id]).length
+                        }
+                        failed={
+                          rows.filter((row) =>
+                            appIds.some((app) => fails[failKey(row.id, app)]),
+                          ).length
+                        }
+                        onFilter={() =>
+                          setSourceFilter(sourceFilter === key ? "all" : key)
+                        }
+                        focused={sourceFilter === key}
+                        filtered={narrowed}
+                        expanded={expanded.has(key)}
+                        disabled={controlsDisabled}
+                        onExpand={(open) => expandSource(key, open)}
+                        onSelect={() => selectRows(rows)}
+                        onToggle={(app, enabled) =>
+                          handleColumnBulk(app, enabled, rows)
+                        }
+                      >
+                        {() => rows.map(renderRow)}
+                      </SkillSourceGroup>
+                    ))
+                  : filteredSkills.map(renderRow)}
               </ul>
             )}
           </div>
@@ -1531,16 +1603,29 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     checked: sourceFilter === "all",
                     onSelect: () => setSourceFilter("all"),
                   },
-                  ...sourceOptions.map(([key, count]) => ({
+                  ...sources.map(([key, rows]) => ({
                     key,
                     label: sourceLabel(key),
                     mono: key !== "local",
-                    count,
+                    count: rows.length,
                     checked: sourceFilter === key,
                     onSelect: () => setSourceFilter(key),
                   })),
                 ]}
               />
+              {canGroup && (
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="quiet"
+                  aria-pressed={bySource}
+                  className="shrink-0 px-2 text-fg-2 aria-pressed:bg-subtle aria-pressed:text-fg-1"
+                  onClick={() => setBySource((value) => !value)}
+                >
+                  <Folders className="h-4 w-4" aria-hidden />
+                  {t("skillsPage.groups.toggle")}
+                </Button>
+              )}
               {statusFilter !== "all" && (
                 <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-control bg-subtle px-2 text-caption text-fg-1">
                   <span>{statusLabel(statusFilter)}</span>
@@ -2000,7 +2085,10 @@ function InstalledRow({
                 {sourceText}
               </button>
             ) : (
-              <span className="shrink-0 text-caption text-fg-3">
+              <span
+                className="min-w-0 truncate text-caption text-fg-3"
+                title={sourceText}
+              >
                 {sourceText}
               </span>
             )}
