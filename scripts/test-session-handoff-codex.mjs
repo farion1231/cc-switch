@@ -160,6 +160,7 @@ try {
       "--manifest-path",
       "src-tauri/Cargo.toml",
       "--locked",
+      "--lib",
       "native_rollout_fixture_round_trip",
       "--",
       "--ignored",
@@ -187,8 +188,10 @@ try {
     });
     if (resume.modelProvider !== "destination_only")
       throw new Error("wrong provider " + resume.modelProvider);
-    if (resume.thread.cwd !== fs.realpathSync(projectB))
-      throw new Error("wrong cwd");
+    const actual = fs.realpathSync.native(resume.thread.cwd);
+    const expected = fs.realpathSync.native(projectB);
+    if (path.relative(expected, actual) !== "")
+      throw new Error(`Expected project ${expected}, resumed in ${actual}`);
     return turn(rpc, restored.id, "Continue on the second computer");
   });
   const input = JSON.stringify(requests.at(-1).body.input);
@@ -205,6 +208,8 @@ try {
         originalId: first.id,
         restoredId: restored.id,
         restoredTurns: last.turns.length,
+        originalCwd: first.cwd,
+        restoredCwd: last.cwd,
         requests: requests.length,
         provider: "destination_only",
         previousHistoryInNextRequest: true,

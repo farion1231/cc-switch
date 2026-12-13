@@ -244,17 +244,20 @@ fn native_rollout_fixture_round_trip() {
         serde_json::from_slice(&fs::read(root.join("fixture.json")).unwrap()).unwrap();
     let thread = &fixture["first"];
     let source = Path::new(thread["path"].as_str().unwrap());
-    let meta = SessionMeta {
-        provider_id: fixture["provider"].as_str().unwrap_or("codex").into(),
-        session_id: thread["id"].as_str().unwrap().into(),
-        project_dir: Some(fixture["projectA"].as_str().unwrap().into()),
-        title: None,
-        summary: None,
-        created_at: None,
-        last_active_at: None,
-        source_path: None,
-        resume_command: None,
-    };
+    // Use the same path spelling as the native transcript, including Windows prefixes.
+    let claude = fixture["provider"] == "claude";
+    let meta = if claude {
+        crate::session_manager::providers::claude::scan_session_file(source)
+    } else {
+        crate::session_manager::providers::codex::scan_session_file(source)
+    }
+    .unwrap()
+    .unwrap();
+    assert_eq!(meta.session_id, thread["id"].as_str().unwrap());
+    assert_eq!(
+        dunce::canonicalize(meta.project_dir.as_ref().unwrap()).unwrap(),
+        dunce::canonicalize(fixture["projectA"].as_str().unwrap()).unwrap()
+    );
     let archive =
         capture_file(&meta, source, Path::new(fixture["homeA"].as_str().unwrap())).unwrap();
     let bytes = serde_json::to_vec(&archive).unwrap();
@@ -270,7 +273,7 @@ fn native_rollout_fixture_round_trip() {
         restored_archive,
         Path::new(fixture["projectB"].as_str().unwrap()),
         Path::new(fixture["homeB"].as_str().unwrap()),
-        Some("destination_only"),
+        (!claude).then_some("destination_only"),
     )
     .unwrap();
     let records: Vec<Value> = fs::read_to_string(&restored)
@@ -278,9 +281,10 @@ fn native_rollout_fixture_round_trip() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    let id = if fixture["provider"] == "claude" {
+    let id = if claude {
         records.iter().find_map(|r| r.get("sessionId")).unwrap()
     } else {
+        assert_eq!(records[0]["payload"]["cwd"], fixture["projectB"]);
         &records[0]["payload"]["id"]
     };
     fs::write(

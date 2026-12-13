@@ -159,6 +159,7 @@ try {
       "--manifest-path",
       "src-tauri/Cargo.toml",
       "--locked",
+      "--lib",
       "native_rollout_fixture_round_trip",
       "--",
       "--ignored",
