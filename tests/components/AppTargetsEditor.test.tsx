@@ -112,8 +112,26 @@ describe("AppTargetsEditor", () => {
     fireEvent.click(boxes[0]);
     expect(boxes[0]).toBeChecked();
     expect(boxes[0]).toBeDisabled();
-    // 未改动时保存 / 撤销都不可用
-    expect(screen.getByText("common.save").closest("button")).toBeDisabled();
+    // 未改动时不显示已保存 / 撤销 / 保存栏
+    expect(screen.queryByText("appTargets.saved")).toBeNull();
+    expect(screen.queryByText("appTargets.unsaved")).toBeNull();
+    expect(screen.queryByText("appTargets.undo")).toBeNull();
+    expect(screen.queryByText("common.save")).toBeNull();
+
+    // 勾选 WSL 目标后显示未保存提示及可用的撤销 / 保存按钮
+    fireEvent.click(boxes[1]);
+    expect(boxes[1]).toBeChecked();
+    expect(screen.getByText("appTargets.unsaved")).toBeInTheDocument();
+    expect(screen.getByText("appTargets.undo").closest("button")).toBeEnabled();
+    expect(screen.getByText("common.save").closest("button")).toBeEnabled();
+
+    // 撤销后恢复原状并重新隐藏操作栏
+    fireEvent.click(screen.getByText("appTargets.undo"));
+    expect(boxes[1]).not.toBeChecked();
+    expect(screen.queryByText("appTargets.saved")).toBeNull();
+    expect(screen.queryByText("appTargets.unsaved")).toBeNull();
+    expect(screen.queryByText("appTargets.undo")).toBeNull();
+    expect(screen.queryByText("common.save")).toBeNull();
   });
 
   it("keeps Windows as the source when a WSL target is enabled", async () => {

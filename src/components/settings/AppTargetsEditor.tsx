@@ -452,30 +452,33 @@ export function AppTargetsEditor({
             targets: visibleEnabled.map(targetLabel).join("、"),
           });
 
-  const actions = (
-    <>
-      <span className="text-caption text-fg-2">
-        {dirty ? t("appTargets.unsaved") : t("appTargets.saved")}
-      </span>
-      <Button
-        variant="neutral"
-        size="compact"
-        disabled={!dirty || busy}
-        onClick={undo}
-      >
-        {t("appTargets.undo")}
-      </Button>
-      <Button
-        variant="solid"
-        size="compact"
-        disabled={!dirty || busy}
-        onClick={() => void save()}
-      >
-        {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-        {busy ? t("appTargets.syncing") : t("common.save")}
-      </Button>
-    </>
-  );
+  const actions =
+    dirty || busy ? (
+      <>
+        {!busy && dirty && (
+          <span className="text-caption text-fg-2">
+            {t("appTargets.unsaved")}
+          </span>
+        )}
+        <Button
+          variant="neutral"
+          size="compact"
+          disabled={!dirty || busy}
+          onClick={undo}
+        >
+          {t("appTargets.undo")}
+        </Button>
+        <Button
+          variant="solid"
+          size="compact"
+          disabled={!dirty || busy}
+          onClick={() => void save()}
+        >
+          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {busy ? t("appTargets.syncing") : t("common.save")}
+        </Button>
+      </>
+    ) : null;
 
   const conflict = prompt?.conflicts[prompt.index];
 
