@@ -381,6 +381,36 @@ fn native_login_card(
     Ok(card)
 }
 
+/// Antigravity has no official seed card, and while a third-party card is in use its gateway in
+/// `config.json` keeps agy from signing in to Google, so the Authorization Center cannot add the
+/// account whose card would lead back (#10539). When the list holds a third-party card but no
+/// official card the user can see, add the unbound native-login card as the way back.
+/// `is_local` says whether a bound account is on this device (cards of other accounts are
+/// hidden). Callers hold the agy switch lock. Returns whether a card was created.
+pub(crate) fn ensure_agy_native_login_card(
+    db: &Database,
+    is_local: impl Fn(&str) -> bool,
+) -> Result<bool, AppError> {
+    let app = AppType::Agy;
+    let mut providers = db.get_provider_rows(&app)?.readable;
+    let has_visible_official = providers.values().any(|card| {
+        agy_direct::is_official(card)
+            && bound_official_account_id(&app, card).is_none_or(|id| is_local(&id))
+    });
+    let has_third_party = providers
+        .values()
+        .any(|card| !agy_direct::is_official(card));
+    if has_visible_official || !has_third_party {
+        return Ok(false);
+    }
+    let card = native_login_card(db, &app, &mut providers)?;
+    log::info!(
+        "[OfficialAccountCards] Antigravity 只有第三方卡，补一张本机登录官方卡 {}",
+        card.id
+    );
+    Ok(true)
+}
+
 /// Cards bound to an account that is not on this device are hidden. Before accounts and their
 /// cards were removed together, deleting an account left its card behind, and that card can still
 /// be the direct pointer: the page then shows nothing in use. The pointer is device-local, so the
@@ -658,6 +688,50 @@ mod tests {
             assert!(error.to_string().contains("授权中心"), "{app:?}: {error}");
             assert!(state.db.get_provider_by_id(&id, app).unwrap().is_some());
         }
+    }
+
+    /// #10539: with only third-party Antigravity cards there is no way back to Google login.
+    #[test]
+    #[serial]
+    fn agy_native_login_card_is_added_only_when_no_visible_official_card_exists() {
+        let (_home, _env, state) = test_state();
+        let app = AppType::Agy;
+        let local = |id: &str| id == "alice";
+
+        // No cards at all: agy already uses its own login, nothing to add.
+        assert!(!ensure_agy_native_login_card(&state.db, local).unwrap());
+        assert!(state.db.get_all_providers(&app).unwrap().is_empty());
+
+        let relay = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},"config":{}}),
+            None,
+        );
+        state.db.save_provider(&app, &relay).unwrap();
+
+        // An account card whose account is on another device is hidden: it doesn't count.
+        sync_app_cards(&state.db, &app, &[entry("elsewhere", "Elsewhere")]).unwrap();
+        assert!(ensure_agy_native_login_card(&state.db, local).unwrap());
+        let providers = state.db.get_all_providers(&app).unwrap();
+        let native: Vec<_> = providers
+            .values()
+            .filter(|card| {
+                agy_direct::is_official(card) && bound_official_account_id(&app, card).is_none()
+            })
+            .collect();
+        assert_eq!(native.len(), 1);
+        assert_eq!(native[0].id, "agy-official");
+        // Idempotent.
+        assert!(!ensure_agy_native_login_card(&state.db, local).unwrap());
+        assert_eq!(state.db.get_all_providers(&app).unwrap().len(), 3);
+
+        // A visible account card is already a way back.
+        let other = Database::memory().unwrap();
+        other.save_provider(&app, &relay).unwrap();
+        sync_app_cards(&other, &app, &[entry("alice", "Alice")]).unwrap();
+        assert!(!ensure_agy_native_login_card(&other, local).unwrap());
+        assert_eq!(other.get_all_providers(&app).unwrap().len(), 2);
     }
 
     #[test]

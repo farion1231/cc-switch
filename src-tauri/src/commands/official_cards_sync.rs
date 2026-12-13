@@ -9,7 +9,8 @@ use crate::commands::copilot::CopilotAuthState;
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::services::provider::official_account_cards::{
-    release_hidden_current, sync_app_cards, OfficialAccountEntry, OFFICIAL_CARD_APPS,
+    ensure_agy_native_login_card, release_hidden_current, sync_app_cards, OfficialAccountEntry,
+    OFFICIAL_CARD_APPS,
 };
 use crate::store::AppState;
 
@@ -50,7 +51,14 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
         let _guard = guard;
         let created = sync_app_cards(&db, &app_type, &accounts)?;
         let released = release_hidden_current(&db, &app_type, &accounts)?;
-        Ok((accounts, created + usize::from(released)))
+        let native = app_type == AppType::Agy
+            && ensure_agy_native_login_card(&db, |id| {
+                accounts.iter().any(|account| account.id.trim() == id)
+            })?;
+        Ok((
+            accounts,
+            created + usize::from(released) + usize::from(native),
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
