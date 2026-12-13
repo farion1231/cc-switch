@@ -430,8 +430,15 @@ fn rewrite_records(
                 record[field] = id.into();
             }
         }
-        if provider.is_some() {
-            relocate_workspace_roots(record, &mappings[0].1);
+        if let (Some(_), Some((_, cwd))) = (provider, mappings.first()) {
+            if matches!(
+                record["type"].as_str(),
+                Some("session_meta" | "turn_context" | "event_msg")
+            ) {
+                if let Some(payload) = record.get_mut("payload") {
+                    relocate_workspace_roots(payload, cwd);
+                }
+            }
         }
         if record.get("type").and_then(Value::as_str) == Some("event_msg")
             && record.pointer("/payload/type").and_then(Value::as_str)
@@ -493,29 +500,39 @@ fn relocate_workspace_roots(value: &mut Value, cwd: &str) {
 
 fn rewrite_paths(value: &mut Value, mappings: &[(String, String)]) {
     match value {
-        Value::String(text) => {
-            if text.trim_start().starts_with(['{', '[']) {
-                if let Ok(mut json) = serde_json::from_str::<Value>(text) {
-                    rewrite_paths(&mut json, mappings);
-                    *text = json.to_string();
-                    return;
-                }
-            }
-            for (from, to) in mappings {
-                // Keep unrelated names such as /work/project-other untouched.
-                if text == from
-                    || text
-                        .strip_prefix(from)
-                        .is_some_and(|tail| tail.starts_with(['/', '\\']))
-                {
-                    let tail = text[from.len()..].replace('\\', "/");
-                    *text = format!("{to}{tail}");
-                    break;
+        Value::Object(fields) => {
+            for (key, field) in fields {
+                match (key.as_str(), field) {
+                    (
+                        "cwd" | "workdir" | "path" | "file_path" | "filePath",
+                        Value::String(text),
+                    ) => {
+                        for (from, to) in mappings {
+                            if let Some(tail) = text.strip_prefix(from.as_str()) {
+                                if tail.is_empty() || tail.starts_with(['/', '\\']) {
+                                    *text = format!("{to}{}", tail.replace('\\', "/"));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    // Codex serializes tool arguments as a JSON string. Leave all
+                    // other strings (including quoted JSON in chat) byte-for-byte intact.
+                    ("arguments", Value::String(text)) => {
+                        if let Ok(mut args) = serde_json::from_str::<Value>(text) {
+                            let before = args.clone();
+                            rewrite_paths(&mut args, mappings);
+                            if args != before {
+                                *text = args.to_string();
+                            }
+                        }
+                    }
+                    ("output" | "toolUseResult", _) => {}
+                    (_, child) => rewrite_paths(child, mappings),
                 }
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|v| rewrite_paths(v, mappings)),
-        Value::Object(items) => items.values_mut().for_each(|v| rewrite_paths(v, mappings)),
         _ => {}
     }
 }

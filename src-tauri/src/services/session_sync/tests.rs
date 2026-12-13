@@ -119,6 +119,34 @@ fn keeps_different_versions_and_marks_them_without_duplicate_copies() {
     assert!(result.iter().all(|e| e.conflict));
 }
 #[test]
+fn duplicate_revision_preserves_parent_from_another_device_in_either_order() {
+    let peer = "223e4567-e89b-12d3-a456-426614174000";
+    for reverse in [false, true] {
+        let mut child = entry("b", peer);
+        child.parent = Some("a".repeat(64));
+        let mut indexes = vec![
+            DeviceIndex {
+                version: 1,
+                device_id: ID.into(),
+                entries: vec![entry("a", ID), entry("b", ID)],
+            },
+            DeviceIndex {
+                version: 1,
+                device_id: peer.into(),
+                entries: vec![child],
+            },
+        ];
+        if reverse {
+            indexes.reverse();
+        }
+        let latest = collect_sessions(indexes);
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].revision, "b".repeat(64));
+        assert!(!latest[0].conflict);
+    }
+}
+
+#[test]
 fn rejects_unknown_protocol_and_path_injection() {
     let mut index = DeviceIndex {
         version: 1,

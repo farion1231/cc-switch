@@ -179,8 +179,17 @@ async fn read_indexes(storage: &Storage) -> Result<Vec<DeviceIndex>, String> {
 }
 fn collect_sessions(indexes: Vec<DeviceIndex>) -> Vec<RemoteSession> {
     let mut entries = BTreeMap::new();
+    let mut parents = std::collections::BTreeSet::new();
     for index in indexes {
         for entry in index.entries {
+            // A peer may have published the same content without knowing its parent.
+            if let Some(parent) = &entry.parent {
+                parents.insert((
+                    entry.provider_id.clone(),
+                    entry.session_id.clone(),
+                    parent.clone(),
+                ));
+            }
             entries
                 .entry((
                     entry.provider_id.clone(),
@@ -188,16 +197,6 @@ fn collect_sessions(indexes: Vec<DeviceIndex>) -> Vec<RemoteSession> {
                     entry.revision.clone(),
                 ))
                 .or_insert(entry);
-        }
-    }
-    let mut parents = std::collections::BTreeSet::new();
-    for entry in entries.values() {
-        if let Some(parent) = &entry.parent {
-            parents.insert((
-                entry.provider_id.clone(),
-                entry.session_id.clone(),
-                parent.clone(),
-            ));
         }
     }
     let mut entries: Vec<_> = entries
@@ -234,14 +233,18 @@ pub struct LocalSession {
 pub async fn upload(backend: Backend, session: LocalSession) -> Result<RemoteSession, String> {
     let _guard = LOCK.lock().await;
     let storage = connect(backend)?;
+    upload_locked(&storage, session).await
+}
+
+async fn upload_locked(storage: &Storage, session: LocalSession) -> Result<RemoteSession, String> {
     let state = local_state()?;
-    let mut index = own_index(&storage, &state.device_id).await?;
+    let mut index = own_index(storage, &state.device_id).await?;
     let canonical = std::fs::canonicalize(&session.source_path)
         .map_err(|e| e.to_string())?
         .to_string_lossy()
         .to_string();
     let origin = state.origins.get(&canonical);
-    let result = publish(&storage, &mut index, session, origin).await?;
+    let result = publish(storage, &mut index, session, origin).await?;
     let mut state = state;
     state.origins.insert(
         canonical,
@@ -475,10 +478,6 @@ pub fn start_worker() {
             .await
             .unwrap_or_default();
             for session in sessions {
-                let current = crate::settings::get_settings().session_cloud_sync;
-                if !current.enabled || !current.auto_upload || current.backend != options.backend {
-                    break;
-                }
                 let Some(source) = session.source_path else {
                     continue;
                 };
@@ -490,8 +489,20 @@ pub fn start_worker() {
                 if known.get(&source) == Some(&stamp) {
                     continue;
                 }
-                match upload(
-                    options.backend,
+                // A manual restore can hold the lock while the user changes destinations.
+                let _guard = LOCK.lock().await;
+                let current = crate::settings::get_settings().session_cloud_sync;
+                if !current.enabled || !current.auto_upload || current.backend != options.backend {
+                    break;
+                }
+                let Ok(current_storage) = Storage::load(current.backend) else {
+                    break;
+                };
+                if current_storage.identity() != destination {
+                    break;
+                }
+                match upload_locked(
+                    &current_storage,
                     LocalSession {
                         provider_id: session.provider_id,
                         session_id: session.session_id,

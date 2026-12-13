@@ -126,6 +126,41 @@ fn incomplete_jsonl_is_never_exported() {
 }
 
 #[test]
+fn restore_preserves_transcript_text_and_only_moves_structured_paths() {
+    let text = r#"{ "path": "/old/file", "n": 1 }"#;
+    let mut records = vec![
+        json!({"type":"response_item","payload":{"type":"message","content":[{"text":text},{"text":"/old/file"}]}}),
+        json!({"type":"response_item","payload":{"type":"function_call","arguments":r#"{ "command": "/old/file", "workdir": "/old/src" }"#}}),
+        json!({"type":"response_item","payload":{"type":"function_call","arguments":text.replace("/old/", "/other/")}}),
+        json!({"type":"assistant","cwd":"/old","message":{"content":[{"type":"text","text":text},{"type":"tool_use","input":{"file_path":"/old/main.rs","content":"/old/file"}}]}}),
+    ];
+    let before = records.clone();
+    rewrite_records(
+        &mut records,
+        ID,
+        "new-id",
+        &[("/old".into(), "/local".into())],
+        None,
+    );
+    assert_eq!(records[0], before[0]);
+    let args: Value =
+        serde_json::from_str(records[1]["payload"]["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(args["workdir"], "/local/src");
+    assert_eq!(args["command"], "/old/file");
+    assert_eq!(records[2], before[2]);
+    assert_eq!(records[3]["cwd"], "/local");
+    assert_eq!(records[3]["message"]["content"][0]["text"], text);
+    assert_eq!(
+        records[3]["message"]["content"][1]["input"]["file_path"],
+        "/local/main.rs"
+    );
+    assert_eq!(
+        records[3]["message"]["content"][1]["input"]["content"],
+        "/old/file"
+    );
+}
+
+#[test]
 fn preserves_unrelated_paths_and_uses_claude_long_path_hash() {
     let mut value =
         json!({"path":r"C:\work\project-other\file","nested":{"path":r"C:\work\project\file"}});
