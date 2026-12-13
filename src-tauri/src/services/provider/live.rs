@@ -860,6 +860,13 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
 /// Used for OpenCode and other additive mode applications.
 fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<(), AppError> {
     let providers = state.db.get_all_providers(app_type)?;
+    // WorkBuddy 两个版本共用卡片，库里的「已添加」标记不分版本：只刷新当前版本 models.json
+    // 里已有的卡，否则只在另一版添加过的卡会连 Key 一起写进当前版本。
+    let workbuddy_added = if *app_type == AppType::WorkBuddy {
+        Some(crate::workbuddy_config::get_providers()?)
+    } else {
+        None
+    };
     let mut synced_count = 0usize;
     // 一家写失败不拦其余各家（逐家写入是幂等的），但失败要报给调用方，不能当成功。
     let mut failures = Vec::new();
@@ -870,6 +877,12 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
             .as_ref()
             .and_then(|meta| meta.live_config_managed)
             == Some(false)
+        {
+            continue;
+        }
+        if workbuddy_added
+            .as_ref()
+            .is_some_and(|added| !added.contains_key(&provider.id))
         {
             continue;
         }

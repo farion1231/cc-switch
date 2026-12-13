@@ -94,9 +94,11 @@ jobs:
             # macOS Clippy 仅在 push/定时/手动或打 full-ci 时运行（Linux/Windows PR 已全量运行 clippy --all-targets）。
             # 未命中时，普通 PR 在 macOS 上仅跑 cargo check --all-targets 守住编译。
             macos_full:
+              - "src-tauri/src/config.rs"
               - "src-tauri/src/agy_config.rs"
               - "src-tauri/src/auto_launch.rs"
               - "src-tauri/src/claude_desktop_config.rs"
+              - "src-tauri/src/config.rs"
               - "src-tauri/src/commands/agy_account.rs"
               - "src-tauri/src/commands/misc.rs"
               - "src-tauri/src/commands/terminal_launch.rs"
@@ -118,6 +120,7 @@ jobs:
               - "src-tauri/src/session_manager/terminal/**"
               - "src-tauri/src/tray*.rs"
               - "src-tauri/src/tray/**"
+              - "src-tauri/src/workbuddy_config.rs"
               - "src-tauri/tests/**"
               - "src-tauri/.config/nextest.toml"
               - "tests/fixtures/**"

@@ -57,7 +57,13 @@ describe("desktop application display order", () => {
         expect(view.result.current.installedApps).toEqual([app]);
       });
       expect(view.result.current.orderedApps[0]).toBe(app);
-      expect(client.getQueryData(["config-status", app])).toEqual({
+      expect(
+        client.getQueryData(
+          app === "workbuddy"
+            ? ["config-status", "workbuddy", "global"]
+            : ["config-status", app],
+        ),
+      ).toEqual({
         connected: false,
         installed: true,
       });

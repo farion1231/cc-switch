@@ -113,6 +113,13 @@ mod switching {
         provider
     }
 
+    fn unbound_official_card() -> Provider {
+        let mut provider =
+            Provider::with_id("official".into(), "Antigravity".into(), json!({}), None);
+        provider.category = Some("official".into());
+        provider
+    }
+
     #[test]
     #[serial]
     fn saving_a_new_provider_binding_changes_the_live_login() {
@@ -125,7 +132,7 @@ mod switching {
         tauri::async_runtime::block_on(add(&manager, "bob"));
         state
             .db
-            .save_provider(&AppType::Agy, &official_card("alice"))
+            .save_provider(&AppType::Agy, &unbound_official_card())
             .unwrap();
 
         let mut card = official_card("bob");
@@ -139,8 +146,11 @@ mod switching {
         save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
 
+        assert!(save_from_editor(&state, &manager, official_card("alice"), None).is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+
         card.meta = None;
-        save_from_editor(&state, &manager, card, None).unwrap();
+        assert!(save_from_editor(&state, &manager, card, None).is_err());
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
     }
 
@@ -291,7 +301,7 @@ mod switching {
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         state
             .db
-            .save_provider(&AppType::Agy, &official_card("alice"))
+            .save_provider(&AppType::Agy, &unbound_official_card())
             .unwrap();
         // The dump header carries a per-second timestamp; drop it so two snapshots
         // taken across a second boundary still compare equal.
@@ -1064,6 +1074,7 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
             utilization: 35.0,
             resets_at: Some("2026-10-21T04:16:37Z".into()),
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         }],
         extra_usage: None,

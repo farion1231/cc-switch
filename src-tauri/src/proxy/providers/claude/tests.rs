@@ -205,8 +205,8 @@ fn codex_oauth_generation_uses_current_client_identity() {
         .map(|part| part.parse().unwrap())
         .collect();
     assert!(
-        version.as_slice() >= [0, 169, 0].as_slice(),
-        "ChatGPT OAuth requests should advertise Codex >= 0.169.0; sent {version:?}"
+        version.as_slice() >= [0, 177, 0].as_slice(),
+        "ChatGPT OAuth requests should advertise Codex >= 0.177.0 (gpt-6.3-astra); sent {version:?}"
     );
 }
 

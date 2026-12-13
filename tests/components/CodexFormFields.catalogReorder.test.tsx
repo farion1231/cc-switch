@@ -197,6 +197,66 @@ describe("per-model capabilities", () => {
   });
 });
 
+// #7688：glm-5.3 行改名成 glm-5.3-flash 后沿用了它隐藏的 ["text"]，Codex 拦下图片；
+// 界面上又没有改回来的地方。
+describe("hidden image-input declaration", () => {
+  const textOnlyRow = {
+    model: "glm-5.3",
+    displayName: "GLM-5.3",
+    contextWindow: "1048576",
+    inputModalities: ["text"],
+  };
+
+  it("drops it when the row's model changes", async () => {
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          codexModel: "glm-5.3",
+          catalogModels: [textOnlyRow],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "实际请求模型" }), {
+      target: { value: "glm-5.3-flash" },
+    });
+    await waitFor(() =>
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ model: "glm-5.3-flash" }),
+      ]),
+    );
+    expect(onCatalogModelsChange.mock.calls.at(-1)?.[0][0]).not.toHaveProperty(
+      "inputModalities",
+    );
+  });
+
+  it("keeps it when only other fields change", async () => {
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          codexModel: "glm-5.3",
+          catalogModels: [textOnlyRow],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "菜单显示名" }), {
+      target: { value: "GLM 5.3" },
+    });
+    await waitFor(() =>
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          model: "glm-5.3",
+          displayName: "GLM 5.3",
+          inputModalities: ["text"],
+        }),
+      ]),
+    );
+  });
+});
+
 describe("reorderCatalogRows", () => {
   it("makes the row moved to the top the new default model", () => {
     const result = reorderCatalogRows(rows("a", "b", "c"), "r2", "r0", "a");

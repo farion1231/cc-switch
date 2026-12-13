@@ -143,6 +143,29 @@ mod unmanaged_native_update {
     }
 }
 
+// Runs on Windows too: there a multi-segment join keeps the `/`.
+#[test]
+fn home_search_paths_use_native_separators() {
+    // `PathBuf` equality ignores the separator, so compare the raw strings:
+    // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
+    let home = crate::config::get_home_dir();
+    let paths = build_tool_search_paths("claude");
+    for expected in [
+        home.join(".local").join("bin"),
+        home.join(".npm-global").join("bin"),
+        home.join("n").join("bin"),
+        home.join(".volta").join("bin"),
+    ] {
+        assert!(
+            paths
+                .iter()
+                .any(|path| path.as_os_str() == expected.as_os_str()),
+            "missing {}",
+            expected.display()
+        );
+    }
+}
+
 #[test]
 fn infer_install_source_classifies_channels() {
     for (path, expected) in [

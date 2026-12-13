@@ -2023,6 +2023,66 @@ mod integration_tests {
         }
     }
 
+    /// #10426: deleting a card that is in the aggregation list used to wait forever on the
+    /// switch lock its own delete was already holding, and the stuck lock then blocked
+    /// every later delete and the exit-time detach.
+    #[test]
+    #[serial]
+    fn deleting_an_aggregated_card_does_not_wait_on_its_own_lock() {
+        use crate::services::ProviderService;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let _home = HomeGuard::new();
+        fs::create_dir_all(customizations_dir()).unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let login = provider(
+            "login",
+            json!({"env":{},"config":{"model":{"name":"Gemini 3.1 Pro (High)"}}}),
+            true,
+        );
+        for card in [login, relay("relay"), relay("spare")] {
+            assert!(ProviderService::add(&state, AppType::Agy, card, true).unwrap());
+        }
+        futures::executor::block_on(crate::mode::controller::set_stack_member(
+            &state,
+            &AppType::Agy,
+            "relay",
+            true,
+        ))
+        .unwrap();
+        assert!(crate::mode::stack::is_member(&AppType::Agy, "relay").unwrap());
+
+        let run = |id: &'static str| {
+            let state = state.clone();
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(ProviderService::delete(&state, AppType::Agy, id));
+            });
+            rx.recv_timeout(Duration::from_secs(20))
+                .unwrap_or_else(|_| panic!("deleting {id} never returned"))
+        };
+        run("relay").unwrap();
+        assert!(!crate::mode::stack::is_member(&AppType::Agy, "relay").unwrap());
+        assert!(state
+            .db
+            .get_provider_by_id("relay", &AppType::Agy)
+            .unwrap()
+            .is_none());
+        // The lock was released: the next delete and the exit-time detach go through.
+        run("spare").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let detach_state = state.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(crate::mode::controller::detach_all(&detach_state));
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(20))
+            .expect("detach_all never returned");
+    }
+
     #[test]
     #[serial]
     fn key_launch_prepares_a_private_profile_with_its_own_gateway() {

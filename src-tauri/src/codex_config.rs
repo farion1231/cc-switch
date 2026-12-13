@@ -286,8 +286,9 @@ impl CodexCatalogToolProfile {
 }
 
 /// Reserved built-in provider IDs from OpenAI Codex's config/model-provider
-/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` (0.149:
-/// exactly these five; 0.148 is the same minus `amazon-bedrock-runtime`).
+/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` in
+/// codex-rs/config/src/config_toml.rs (0.177.3: exactly these six; `gcp` is
+/// newer than 0.149, and 0.148 also lacks `amazon-bedrock-runtime`).
 /// `oss` / `ollama-chat` are NOT reserved on 0.148/0.149 — both load as
 /// ordinary custom tables — so listing them here would strand their bearer
 /// token in the ignored top level. The frontend copy in codexConfigUtils.ts
@@ -295,6 +296,7 @@ impl CodexCatalogToolProfile {
 pub(crate) const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
     "amazon-bedrock",
     "amazon-bedrock-runtime",
+    "gcp",
     "openai",
     "ollama",
     "lmstudio",
@@ -856,6 +858,92 @@ pub fn sync_codex_managed_oauth_live_auth_after_refresh(
     Ok(true)
 }
 
+const CODEX_UNMANAGED_MCP_SERVERS: &[&str] = &["node_repl", "computer-use"];
+
+/// Codex 自己生成和更新的 MCP 条目（如 `node_repl`、`computer-use`）。
+/// 它们指向 Codex 自带或版本化的运行时路径，Codex 升级或启停功能后会自行更新，
+/// 因此不能由 CC Switch 的数据库快照接管。
+pub(crate) fn is_codex_unmanaged_mcp_server(id: &str) -> bool {
+    CODEX_UNMANAGED_MCP_SERVERS.contains(&id)
+}
+
+/// 整文件重写 `config.toml` 时保留 Codex 自管 MCP 的 live 状态。
+///
+/// 只从 live 复制当前仍存在的条目；live 已删除时不会用旧快照把它复活。
+/// 普通用户 MCP 不受影响。
+pub(crate) fn preserve_codex_unmanaged_mcp_servers(
+    live_text: &str,
+    proposed_text: &str,
+) -> Result<String, AppError> {
+    let mut proposed = proposed_text
+        .parse::<DocumentMut>()
+        .map_err(|e| AppError::McpValidation(format!("解析 proposed config.toml 失败: {e}")))?;
+    let live = if live_text.trim().is_empty() {
+        DocumentMut::new()
+    } else {
+        live_text
+            .parse::<DocumentMut>()
+            .map_err(|e| AppError::McpValidation(format!("解析 live config.toml 失败: {e}")))?
+    };
+
+    for id in CODEX_UNMANAGED_MCP_SERVERS {
+        remove_mcp_entry_from_doc(&mut proposed, id);
+        if let Some(entry) = live
+            .get("mcp_servers")
+            .and_then(|servers| servers.get(id))
+            .cloned()
+        {
+            let servers = ensure_mcp_table(proposed.as_table_mut(), "mcp_servers");
+            servers.insert(id, entry);
+        }
+        if let Some(entry) = live
+            .get("mcp")
+            .and_then(|mcp| mcp.get("servers"))
+            .and_then(|servers| servers.get(id))
+            .cloned()
+        {
+            let mcp = ensure_mcp_table(proposed.as_table_mut(), "mcp");
+            let servers = ensure_mcp_table(mcp, "servers");
+            servers.insert(id, entry);
+        }
+    }
+
+    Ok(proposed.to_string())
+}
+
+fn remove_mcp_entry_from_doc(doc: &mut DocumentMut, id: &str) {
+    if let Some(servers) = doc
+        .get_mut("mcp_servers")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        servers.remove(id);
+    }
+    if let Some(servers) = doc
+        .get_mut("mcp")
+        .and_then(|mcp| mcp.get_mut("servers"))
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        servers.remove(id);
+    }
+}
+
+fn ensure_mcp_table<'a>(
+    parent: &'a mut dyn toml_edit::TableLike,
+    key: &str,
+) -> &'a mut dyn toml_edit::TableLike {
+    if parent
+        .get(key)
+        .and_then(toml_edit::Item::as_table_like)
+        .is_none()
+    {
+        parent.insert(key, toml_edit::Item::Table(toml_edit::Table::new()));
+    }
+    parent
+        .get_mut(key)
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .expect("MCP table was normalized above")
+}
+
 /// 获取 Codex config.toml 路径
 pub fn get_codex_config_path() -> PathBuf {
     get_codex_config_dir().join("config.toml")
@@ -889,10 +977,22 @@ pub fn write_codex_live_atomic(
         None
     };
 
-    // 准备写入内容
+    // 准备写入内容。整文件写入口也必须保留 Codex 自管 MCP，避免旧快照或
+    // 空配置把 node_repl、computer-use 等自管运行时配置覆盖掉。
     let cfg_text = match config_text_opt {
         Some(s) => s.to_string(),
         None => String::new(),
+    };
+    let cfg_text = if let Some(old_bytes) = &_old_config {
+        let old_text = std::str::from_utf8(old_bytes).map_err(|e| {
+            AppError::io(
+                &config_path,
+                std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+            )
+        })?;
+        preserve_codex_unmanaged_mcp_servers(old_text, &cfg_text)?
+    } else {
+        cfg_text
     };
     if !cfg_text.trim().is_empty() {
         toml::from_str::<toml::Table>(&cfg_text).map_err(|e| AppError::toml(&config_path, e))?;
@@ -1673,6 +1773,11 @@ const CODEX_DESKTOP_CLI_IN_BUNDLE: &[&str] = &[
     "Contents/Resources/codex",
 ];
 
+/// Linux 桌面版自带的 Codex CLI（相对根目录）：ChatGPT 的 `.deb` 包装在
+/// `/usr/lib/chatgpt/resources/codex`（`dpkg -S` 归属 `chatgpt` 包，#10445）。
+#[cfg(any(target_os = "linux", test))]
+const CODEX_DESKTOP_CLI_LINUX: &[&str] = &["usr/lib/chatgpt/resources/codex"];
+
 /// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
 const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str = "Contents/Resources/codex-cli/codex-package.json";
 
@@ -2068,7 +2173,8 @@ fn codex_desktop_cli_in(home: &Path) -> Option<PathBuf> {
 ///   排在前面，不管装在哪个目录（别的系统上不存在，自然跳过）；
 /// - Windows：先取微软商店 MSIX 安装包（`OpenAI.Codex_*`，按包版本号从高到低）里的
 ///   `app\resources\codex.exe`，再兜底 `%LOCALAPPDATA%\OpenAI\Codex\bin\<版本>\codex.exe`
-///   （按修改时间从新到旧）。
+///   （按修改时间从新到旧）；
+/// - Linux：ChatGPT `.deb` 包里的 `/usr/lib/chatgpt/resources/codex`（见 [`CODEX_DESKTOP_CLI_LINUX`]）。
 fn push_desktop_codex_cli_candidates(
     candidates: &mut Vec<PathBuf>,
     seen: &mut HashSet<String>,
@@ -2104,6 +2210,21 @@ fn push_desktop_codex_cli_candidates(
                 "codex.exe",
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    push_linux_desktop_codex_cli_candidates(candidates, seen, Path::new("/"));
+}
+
+/// `root` 下 Linux 桌面版自带的 Codex CLI（存在的才加）。`root` 只为测试可换。
+#[cfg(any(target_os = "linux", test))]
+fn push_linux_desktop_codex_cli_candidates(
+    candidates: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+    root: &Path,
+) {
+    for relative in CODEX_DESKTOP_CLI_LINUX {
+        push_existing_codex_cli_candidate(candidates, seen, root.join(relative));
     }
 }
 

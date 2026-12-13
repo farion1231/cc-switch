@@ -15,12 +15,13 @@ import { getPiThinkingProfile } from "./piThinkingProfiles";
  * Qoder CLI 等也从它派生。
  *
  * 官网、Key 链接、图标、赞助标记按 `name` 从已有预设取，这里只写 Chat 地址和模型。
- * 地址于 2026-12-07 核对：多数用假 Key 对比真实路径和编造路径的响应，其余按官方文档；都没有用真
- * Key 请求过。
+ * 地址于 2026-12-07 核对（AICodeMirror、AWS Bedrock 于 2026-12-10 补）：
+ * 多数用假 Key 对比真实路径和编造路径的响应，其余按官方文档；都没有用真 Key 请求过。
  *
- * 不收的：OpenModel、RelaxyCode 没有 Chat 接口；AICodeMirror 的 Key 按产品分开，哪种能用在
- * Chat 上、有哪些模型都查不到；Azure OpenAI 要填自己的部署名，且 GPT 带工具时不能思考；Tencent
- * Hunyuan 和已有的 Tencent TokenHub 是同一个地址。
+ * 不收的：OpenModel 文档写明不提供 Chat Completions；RelaxyCode 没有 Chat 接口；Azure OpenAI、
+ * Microsoft Foundry 要填自己的部署名（Foundry 上 Claude 也只走 Messages），且 GPT 带工具时不能
+ * 思考；Tencent Hunyuan 和已有的 Tencent TokenHub 是同一个地址；TeamoRouter Claude 和已有的
+ * TeamoRouter 是同一个 Chat 地址，Chat 上只放 GPT。
  */
 interface ChatPreset
   extends Partial<
@@ -84,7 +85,10 @@ const model = (
 // 同一地址也提供 Chat Completions 的中转，模型用各家 GPT 分组的 gpt-6.2-sol。
 const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["88API", "https://api.88api.net/v1"],
-  ["9527CODE", "https://9527.codes/v1"],
+  ["9527CODE", "https://9527code.fun/v1"],
+  // Key 按产品分开，用 Codex 那把 GPT Key；Chat 路径上 gpt-6.2-sol 能过模型路由（假 Key 报
+  // Key 无效，假模型名报 MODEL_ROUTE_NOT_FOUND）
+  ["AICodeMirror", "https://api.aicodemirror.net/v1"],
   ["AICodeWith", "https://api.aicodewith.ai/v1"],
   ["AICoding", "https://api.aicoding.inc/v1"],
   ["AIComing", "https://api.aicoming.top/v1"],
@@ -108,12 +112,12 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["Modelflare", "https://modelflare.dev/v1"],
   ["NekoCode", "https://nekoapi.ai/v1"],
   ["OspreyAI", "https://open.ospreyai.cn/v1"],
-  ["PackyCode", "https://www.packyapi.ai/v1"],
+  ["PackyCode", "https://www.packyapi.net/v1"],
   // 文档（docs.pipellm.ai/guides/chat.md）的 Chat 地址是 api，不是其他应用用的 cc-api
   ["PIPELLM", "https://api.pipellm.ai/v1"],
   // 网关先验 Key 再分路由，探测不出路径；首页写明支持 Chat Completions，地址用 GPT 分组的
   ["RightCode", "https://www.rightapi.ai/codex/v1"],
-  ["RunAPI", "https://runapi.host/v1"],
+  ["RunAPI", "https://runapi.site/v1"],
   ["RunToken", "https://www.runtoken.ai/v1"],
   [
     "Shengsuanyun",
@@ -304,6 +308,15 @@ const CHAT_PRESETS: ChatPreset[] = [
     baseUrl:
       "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1",
     models: [piModel("moonshotai/kimi-k3", { id: "moonshotai/kimi-k3" })],
+  },
+  {
+    // Bedrock API Key 走 Bearer。Claude 在 Bedrock 上不支持 Chat Completions（模型卡），只能列
+    // 开源模型；用 mantle 而不是 bedrock-runtime/openai/v1，因为 gpt-oss 的模型卡只在 mantle 上
+    // 写了工具调用。区域默认 us-east-1，Key 和模型开通在别的区域要改地址
+    name: "AWS Bedrock (API Key)",
+    providerKey: "cc-switch-aws-bedrock-api-key",
+    baseUrl: "https://bedrock-mantle.us-east-1.api.aws/v1",
+    models: [piModel("openai/gpt-oss-120b", { id: "openai.gpt-oss-120b" })],
   },
   {
     // GPT 在 Chat 上带工具时不能思考，WorkBuddy 会对 api.openai.com 去掉思考参数，

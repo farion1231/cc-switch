@@ -1842,7 +1842,9 @@ impl SkillService {
                         } else {
                             Self::preflight_install_destination(&dest, &dir_name, &app)?;
                         }
-                        if !native.exists() {
+                        if !native.exists()
+                            || (Self::app_requires_copy_sync(&app) && Self::is_symlink(&native))
+                        {
                             Self::sync_to_app_dir(&dir_name, &app)?;
                         }
                         Ok(())

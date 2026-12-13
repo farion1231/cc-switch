@@ -30,7 +30,7 @@ The collapsed sections (embedded config, the summary of rejected links, MCP / pr
 
 1. **Generate links per user**. An API key is required when importing a provider, and a link without a key fails to import. So the "one-click import" button belongs in the user's dashboard after login, and your backend builds the link with that user's own key. Don't put it on a public page. See "Putting the link behind a button" for how to build the button.
 2. **Declare your API format with `apiFormat`**. Values are `anthropic`, `openai_chat`, `openai_responses` and `gemini_native`; which ones each app supports is listed below. Without it, the app's default format is used: Anthropic Messages for Claude Code, OpenAI Responses for Codex and Grok Build, and OpenAI Chat Completions for OpenCode / OpenClaw / Hermes / Pi.
-3. **Set model names only when needed**. If your relay serves genuine Claude models, leave all Claude Code models empty and Claude Code uses its built-in model list. Only non-native models such as DeepSeek or Kimi need `model`, `haikuModel`, `sonnetModel` and `opusModel`. OpenCode, OpenClaw and Hermes take their model list from `model`, so without it there are no models to choose from. Pi requires it.
+3. **Set model names only when needed**. If your relay serves genuine Claude models, leave all Claude Code models empty and Claude Code uses its built-in model list. Only non-native models such as DeepSeek or Kimi need `model`, `haikuModel`, `sonnetModel`, `opusModel` and `fableModel`. OpenCode, OpenClaw and Hermes take their model list from `model`, so without it there are no models to choose from. Pi requires it.
 4. **Include a usage query script if you want users to see their balance**. Since v4.0.10, a link with `usageScript` enables it by default. To stay compatible with older versions, also set `usageEnabled=true`. The script can only request HTTPS endpoints with the same origin as the provider endpoint; details below.
 5. **The user decides whether to "switch after import"**. The confirmation dialog has a switch for it, and `enabled` in the link only sets its initial value. You usually don't need to set it.
 6. **URL-encode Base64 parameters again**. Build the link with `URLSearchParams` or an equivalent function, not by concatenating strings by hand.
@@ -90,6 +90,7 @@ The only required items are `app`, `name`, the endpoint and the key (the last tw
 | `app` | App | Default format | Allowed `apiFormat` | What `config` can carry |
 |-------|------|---------|--------------------|-------------------|
 | `claude` | Claude Code | `anthropic` | All four | `{"env": {...}}`, all variables in `env` are kept |
+| `claude-desktop` | Claude Desktop | `anthropic` | All four | Same as Claude Code |
 | `codex` | Codex | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | All or part of a `config.toml`, see below |
 | `gemini` | Gemini CLI | `gemini_native` | Only `gemini_native` | The three keys `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_MODEL`; anything else is ignored |
 | `agy` | Antigravity CLI | `gemini_native` | `gemini_native`, `openai_chat` (needs an endpoint) | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; the model list in `gateway` is also taken (see "Antigravity: embedded model list and reasoning levels" below); other native options are ignored |
@@ -99,11 +100,10 @@ The only required items are `app`, `name`, the endpoint and the key (the last tw
 | `hermes` | Hermes | `openai_chat` | `openai_chat`, `openai_responses`, `anthropic` | Only the endpoint and key |
 | `pi` | Pi | `openai_chat` | All four | Only the endpoint and key |
 
-Deep link import of providers is not yet supported for Claude Desktop or MiniMax Code; such links are rejected.
-
 `apiFormat` lands in different places depending on the app:
 
 - **Claude Code, Codex, Grok Build**: these three clients only speak their own native format (Anthropic for Claude Code, Responses for the other two). With a non-native format, the imported card carries a "Needs routing" tag, and when the user switches to it, local routing has to be on so CC Switch can convert the request format.
+- **Claude Desktop**: Desktop only accepts model names such as `claude-sonnet-*`, `claude-opus-*`, `claude-haiku-*` and `claude-fable-*`. With the Anthropic format and only such names (or no model at all), the link imports a direct card, and every model it names goes into the Desktop model menu. With any other model name or a non-Anthropic format, it imports a model-mapping card that goes through local routing: the Sonnet, Opus, Haiku and Fable slots take `sonnetModel`, `opusModel`, `haikuModel` and `fableModel`, and any slot left out uses `model` (or, without `model`, the first slot model the link sets).
 - **OpenCode, OpenClaw, Hermes, Pi**: these clients support several formats themselves. CC Switch maps `apiFormat` to the protocol field in their config (`npm` for OpenCode, `api` for OpenClaw / Pi, `api_mode` for Hermes), and the client calls your API in that format directly, without local routing.
 - **Antigravity CLI**: `apiFormat` sets the protocol of its Enterprise Gateway: `gemini_native` is the native Gemini API, `openai_chat` is Chat Completions, and agy calls your API in that format directly. `model` goes into the gateway's model list as agy's default model; for a Gemini 4 model, the reasoning levels are filled in automatically. The endpoint may include `/v1` or `/v1beta` or not; CC Switch strips it when writing.
 
@@ -118,7 +118,7 @@ Write the endpoint following the convention of the chosen format: for the Anthro
 | `apiKey` | API key. When it is both a URL parameter and in `config`, the URL parameter wins |
 | `apiFormat` | API format, see the table above. Without it, the app's default format is used |
 | `model` | Default model. Leave it empty for Claude Code with genuine Claude models; Codex uses `gpt-5-codex` and Grok Build uses `grok-4.5` when it is missing; required for Pi |
-| `haikuModel` / `sonnetModel` / `opusModel` | Claude Code only: the real model names behind the three model aliases, needed only for non-native models |
+| `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code and Claude Desktop only: the real model names behind the four model aliases, needed only for non-native models (`fableModel` from v4.0.52; older versions ignore it) |
 | `homepage` | Website. Inferred from the endpoint when missing (with the `api.` prefix removed) |
 | `icon` | Name of a CC Switch built-in icon. Only lowercase letters, digits and `. _ -` are allowed; anything else is dropped. An unknown name shows the first letter of the provider name. Leave it out if there is no built-in icon for your brand |
 | `iconUrl` | URL of your own icon image, see "Adding your own icon" below. Falls back to `icon` if the download fails |
@@ -500,7 +500,7 @@ function claudeImportLink(user) {
     endpoint: "https://api.example.com",
     apiKey: user.apiKey,
     // Leave all models empty when serving genuine Claude models; only set
-    // model / haikuModel / sonnetModel / opusModel for non-native models like DeepSeek or Kimi
+    // model / haikuModel / sonnetModel / opusModel / fableModel for non-native models like DeepSeek or Kimi
     homepage: "https://example.com",
     // If there is no built-in icon for your brand, give your own icon URL; see "Adding your own icon"
     iconUrl: "https://example.com/static/logo.png",

@@ -282,6 +282,9 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     };
     await renderApps();
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["claude-desktop"]);
+    expect(
+      card("Claude Desktop").getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -302,9 +305,12 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     },
   );
 
-  it.each(["zcode", "workbuddy"])(
+  it.each([
+    ["zcode", "ZCode"],
+    ["workbuddy", "WorkBuddy"],
+  ])(
     "puts %s under not installed only when neither the app nor its config is found",
-    async (app) => {
+    async (app, name) => {
       mocks.isDesktopAppInstalled.mockResolvedValue(false);
       mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
         exists: id !== app,
@@ -312,6 +318,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       }));
       await renderApps();
       expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
+      expect(card(name).getByText("appsPage.notDetected")).toBeInTheDocument();
     },
   );
 
@@ -415,10 +422,10 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
     expect(codebuddy + 2).toBe(names.length - 1);
-    expect(card("CodeBuddy").getByText("1.0.0")).toBeInTheDocument();
+    expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
 
-    fireEvent.click(updateButton("CodeBuddy"));
-    await waitFor(() => expect(isReady("CodeBuddy")).toBe(true));
+    fireEvent.click(updateButton("CodeBuddy CLI"));
+    await waitFor(() => expect(isReady("CodeBuddy CLI")).toBe(true));
     expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
@@ -429,12 +436,12 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     missing.add("codebuddy");
     await renderApps();
     expect(
-      card("CodeBuddy").queryByRole("button", {
+      card("CodeBuddy CLI").queryByRole("button", {
         name: "appPage.moreActions",
       }),
     ).toBeNull();
     fireEvent.click(
-      card("CodeBuddy").getByRole("button", {
+      card("CodeBuddy CLI").getByRole("button", {
         name: "settings.toolInstall",
       }),
     );
@@ -767,7 +774,7 @@ describe("AppsPage visibility column", () => {
       await within(row).findByText("appsPage.desktopConnected"),
     ).toBeInTheDocument();
     expect(mocks.getConfigStatus).toHaveBeenCalledWith("workbuddy");
-    // 除了「已安装」组的拖动把手，唯一的按钮是说明的问号
+    // 除了「已安装」组的拖动把手，行内按钮是说明问号和版本切换两个选项
     expect(
       within(row)
         .getAllByRole("button")
@@ -775,7 +782,11 @@ describe("AppsPage visibility column", () => {
           (button) =>
             button.getAttribute("aria-label") !== "appsPage.dragHandle",
         ),
-    ).toEqual([within(row).getByRole("button", { name: "WorkBuddy" })]);
+    ).toEqual([
+      within(row).getByRole("button", { name: "WorkBuddy" }),
+      within(row).getByRole("button", { name: "workbuddy.globalEdition" }),
+      within(row).getByRole("button", { name: "workbuddy.chinaEdition" }),
+    ]);
   });
 
   it("hides CodeBuddy from the sidebar with its own switch", async () => {
@@ -783,7 +794,7 @@ describe("AppsPage visibility column", () => {
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     await renderApps();
-    const toggle = card("CodeBuddy").getByRole("switch", {
+    const toggle = card("CodeBuddy CLI").getByRole("switch", {
       name: /appsPage\.showInSidebar/,
     });
     expect(toggle).toBeChecked();
@@ -825,7 +836,7 @@ describe("AppsPage visibility column", () => {
     };
     try {
       await renderApps();
-      const toggle = card("CodeBuddy").getByRole("switch", {
+      const toggle = card("CodeBuddy CLI").getByRole("switch", {
         name: /appsPage\.showInSidebar/,
       });
       expect(toggle).toBeChecked();
@@ -983,5 +994,39 @@ describe("AppsPage Qoder edition", () => {
   it("defaults to the China edition for a Chinese interface", async () => {
     await renderApps();
     expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
+  });
+});
+
+describe("AppsPage WorkBuddy edition", () => {
+  it("shows the edition chosen in settings and saves a switch", async () => {
+    mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
+    try {
+      await renderApps();
+      const row = card("WorkBuddy AI");
+      const edition = row.getByRole("group", { name: "workbuddy.edition" });
+      expect(
+        within(edition).getByRole("button", {
+          name: "workbuddy.globalEdition",
+        }),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(
+        within(edition).getByRole("button", { name: "workbuddy.chinaEdition" }),
+      );
+      await waitFor(() =>
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          workbuddyEdition: "cn",
+        }),
+      );
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        workbuddyEdition: "cn",
+      });
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("defaults to the China edition for a Chinese interface", async () => {
+    await renderApps();
+    expect(card("WorkBuddy").getByRole("group")).toBeInTheDocument();
   });
 });

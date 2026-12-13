@@ -743,7 +743,8 @@ fn build_claude_provider_merges_custom_env_and_stays_minimal_without_config() {
         "ANTHROPIC_CUSTOM_HEADERS":"Cookie: session=abc",
         "API_TIMEOUT_MS":"3000000",
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":"1",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL":"haiku-from-config"
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL":"haiku-from-config",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL":"fable-from-config"
     }}"#;
 
     let provider = build_provider_from_request(
@@ -765,6 +766,7 @@ fn build_claude_provider_merges_custom_env_and_stays_minimal_without_config() {
     assert_eq!(env["ANTHROPIC_BASE_URL"], "https://api.example.com/v1/");
     assert_eq!(env["ANTHROPIC_MODEL"], "main-model");
     assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "haiku-from-url");
+    assert_eq!(env["ANTHROPIC_DEFAULT_FABLE_MODEL"], "fable-from-config");
 
     // 不带 config 时仅包含标准字段，不泄漏多余键
     let plain = build_provider_from_request(&AppType::Claude, &claude_provider_request()).unwrap();
@@ -1742,6 +1744,21 @@ fn claude_desktop_link_classifies_direct_vs_proxy_cards() {
     validate_provider(&direct).unwrap();
     assert!(!needs_routing(&direct));
 
+    // 1b. fableModel 也是 Claude 名字时补成直连卡的又一个模型；Claude Code 的 env 同样带上
+    let direct_fable = build("&model=claude-sonnet-4-6&fableModel=claude-fable-5-2").unwrap();
+    let meta = direct_fable.meta.as_ref().unwrap();
+    assert_eq!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Direct));
+    assert_eq!(
+        meta.claude_desktop_model_routes["claude-fable-5-2"].model,
+        "claude-fable-5-2"
+    );
+    assert_eq!(meta.claude_desktop_model_routes.len(), 2);
+    assert_eq!(
+        direct_fable.settings_config["env"]["ANTHROPIC_DEFAULT_FABLE_MODEL"],
+        "claude-fable-5-2"
+    );
+    validate_provider(&direct_fable).unwrap();
+
     // 2. 不带模型 -> 直连卡（空路由表）
     let empty_direct = build("").unwrap();
     let meta = empty_direct.meta.as_ref().unwrap();
@@ -1771,6 +1788,33 @@ fn claude_desktop_link_classifies_direct_vs_proxy_cards() {
     }
     validate_provider(&mapped).unwrap();
     assert!(needs_routing(&mapped));
+
+    // 3b. fableModel 填进映射卡的 Fable 档，其余档照旧回落到主模型；
+    // 主模型仍取 model，fableModel 不会顶替它
+    let mapped_fable = build("&model=glm-4.6&fableModel=gpt-6.2").unwrap();
+    let meta = mapped_fable.meta.as_ref().unwrap();
+    assert_eq!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Proxy));
+    for route in DEFAULT_PROXY_ROUTES {
+        let expected = if route.env_key == "ANTHROPIC_DEFAULT_FABLE_MODEL" {
+            "gpt-6.2"
+        } else {
+            "glm-4.6"
+        };
+        let entry = &meta.claude_desktop_model_routes[route.route_id];
+        assert_eq!(entry.model, expected, "{}", route.route_id);
+        assert_eq!(entry.label_override.as_deref(), Some(expected));
+    }
+    validate_provider(&mapped_fable).unwrap();
+
+    // 3c. 只写 fableModel 也算写了模型：其余三档回落到它
+    let only_fable = build("&fableModel=gpt-6.2&apiFormat=openai_chat").unwrap();
+    assert!(only_fable
+        .meta
+        .as_ref()
+        .unwrap()
+        .claude_desktop_model_routes
+        .values()
+        .all(|route| route.model == "gpt-6.2"));
 
     // 4. 非 Anthropic 格式 -> 映射卡
     let non_anthropic = build("&model=claude-sonnet-4-6&apiFormat=openai_chat").unwrap();
