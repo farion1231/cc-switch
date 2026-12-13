@@ -847,7 +847,6 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "winreg 0.52.0",
- "zbus",
  "zip 2.4.2",
  "zstd",
 ]

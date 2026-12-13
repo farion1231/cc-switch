@@ -1,7 +1,7 @@
 //! Antigravity CLI 的官方账号：在 CC Switch 里加号、切号。
 //!
-//! agy 的当前登录保存在系统钥匙串或 Linux CLI 文件里（见 `keychain`）。CC Switch 自己存每个账号的整份
-//! 登录数据（`agy_accounts.json`，0600，不随云同步），切换就是把目标账号那份写回 agy，
+//! agy 只有一份全局登录，存在系统钥匙串里（见 `keychain`）。CC Switch 自己存每个账号的整份
+//! 登录数据（`agy_accounts.json`，0600，不随云同步），切换就是把目标账号那份写进钥匙串，
 //! agy 下次启动就是这个号。账号按 id_token 的 `sub` 区分（邮箱可能相同前缀，名字可改）；
 //! agy 1.5 起钥匙串里没有 id_token，按 refresh token / 邮箱对回已收录的号（见 `read_live`）。
 //!
@@ -771,7 +771,7 @@ impl AgyAccountManager {
             let live = match self.read_live(&store, false).await {
                 Ok(live) => live,
                 Err(error) => {
-                    log::debug!("[AgyAccount] 等待登录时读取凭据失败: {error}");
+                    log::debug!("[AgyAccount] 等待登录时读取钥匙串失败: {error}");
                     return Ok(None);
                 }
             };
@@ -847,7 +847,7 @@ impl AgyAccountManager {
             }
             Ok(Some(_)) => {}
             Err(error) => {
-                log::warn!("[AgyAccount] 恢复前检查 Antigravity 登录凭据失败: {error}");
+                log::warn!("[AgyAccount] 恢复前检查 Antigravity 钥匙串失败: {error}");
             }
         }
     }
@@ -998,8 +998,8 @@ impl AgyAccountManager {
         }
         Err(AppError::localized(
             "agy.account.write_verify_failed",
-            "已保存登录凭据，但无法确认 agy 当前登录的账号。请先在授权中心检查当前登录，再重试。",
-            "The sign-in was saved, but agy's current account could not be verified. Check the current sign-in in Auth Center before retrying.",
+            "已写入钥匙串，但无法确认 agy 当前登录的账号。请先在授权中心检查当前登录，再重试。",
+            "The keychain write completed, but agy's current account could not be verified. Check the current sign-in in Auth Center before retrying.",
         ))
     }
 
@@ -1518,8 +1518,8 @@ fn login_ended() -> AppError {
 fn acp_keyring_missing() -> AppError {
     AppError::localized(
         "agy.account.acp_keyring_missing",
-        "Antigravity 登录已完成，但未检测到有效账号，请重试",
-        "Antigravity sign-in completed, but no valid account was found. Please try again.",
+        "Antigravity 登录已完成，但未在系统钥匙串中检测到有效账号，请重试",
+        "Antigravity sign-in completed, but no valid account was found in the system keychain. Please try again.",
     )
 }
 
@@ -1528,7 +1528,7 @@ async fn run_blocking<T: Send + 'static>(
 ) -> Result<T, AppError> {
     tokio::task::spawn_blocking(job)
         .await
-        .map_err(|error| AppError::Message(format!("Antigravity 登录凭据操作中断: {error}")))?
+        .map_err(|error| AppError::Message(format!("钥匙串操作中断: {error}")))?
 }
 
 fn account_not_found(account_id: &str) -> AppError {

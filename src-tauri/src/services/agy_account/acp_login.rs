@@ -1,10 +1,10 @@
 //! 通过 `agy acp --login` 进行 Antigravity 官方登录（支持 ACP 的新版 agy）。
 //!
 //! 全程委托给未经修改的官方 `agy` 二进制：CC Switch 不持有 OAuth 客户端标识、不直接请求
-//! Google、也不伪造 User-Agent。启动时会移除 `SSH_*` 与强制文件存储开关，让 `agy` 使用
-//! 本机默认存储，同时拦截 `agy` 内部的 `OpenBrowser` 调用，使前端 `deliverLoginLink()` 成为
+//! Google、也不伪造 User-Agent。启动时会移除 `SSH_*` 与文件存储开关以让 `agy` 把令牌写回
+//! 系统钥匙串，同时拦截 `agy` 内部的 `OpenBrowser` 调用，使前端 `deliverLoginLink()` 成为
 //! 打开浏览器的唯一控制点（遵循授权中心开关并避免重复打开）；`agy` 把 Google 授权链接打到
-//! stdout、等待用户在 stdin 粘贴回调地址或授权码，最后由 agy 自己保存令牌。
+//! stdout、等待用户在 stdin 粘贴回调地址或授权码，最后把令牌写回系统钥匙串。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -589,6 +589,7 @@ impl RunningAcpLogin {
     /// 启动 `agy acp --login`，等到 stdout 给出合法 Google OAuth 链接再返回。
     pub async fn start(bin: &Path, data_dir: &Path, timeout: Duration) -> Result<Self, AppError> {
         let mut command = crate::agy_config::background_command(bin);
+        // 显式移除 SSH_* 与强制文件存储开关，确保 agy 1.5 把令牌写回系统钥匙串而不是文件。
         // 无 SSH 环境时 agy 1.5 的 `acp --login` 仍会按 $PATH 调起系统浏览器，
         // 这里始终通过 `apply_browser_suppression` 拦截，让前端 `deliverLoginLink()`
         // （配合 `browser_opened: false`）成为打开浏览器的唯一控制点。
@@ -603,11 +604,6 @@ impl RunningAcpLogin {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Linux 文件模式的令牌跟随 --gemini_dir，须与授权中心和 /usage 读取的目录一致。
-        #[cfg(target_os = "linux")]
-        if let Some(dir) = crate::agy_config::override_root_dir() {
-            command.arg(format!("--gemini_dir={}", dir.display()));
-        }
         apply_browser_suppression(&mut command, bin, data_dir);
         apply_neutral_current_dir(&mut command);
 

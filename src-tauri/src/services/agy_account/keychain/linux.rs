@@ -14,81 +14,51 @@ use crate::error::AppError;
 const LOGIN_COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
 const CONTENT_TYPE: &str = "text/plain; charset=utf-8";
 
-/// agy 1.5 在 WSL 下直接用 CLI 的登录文件，即使 D-Bus 上有可用的钥匙串。
-fn is_wsl(release: &str) -> bool {
-    release.to_ascii_lowercase().contains("microsoft")
-}
+/// agy 在 WSL 下即使有 Secret Service 也使用 CLI 自己的令牌文件。
+pub(super) struct WslToken(PathBuf);
 
-fn service_absent(error: &Error) -> bool {
-    match error {
-        Error::Unavailable => true,
-        Error::Zbus(zbus::Error::MethodError(name, ..)) => matches!(
-            name.as_str(),
-            "org.freedesktop.DBus.Error.ServiceUnknown"
-                | "org.freedesktop.DBus.Error.NameHasNoOwner"
-        ),
-        Error::ZbusFdo(
-            zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_),
-        ) => true,
-        _ => false,
+impl WslToken {
+    pub(super) fn for_kernel(release: &str) -> Option<Self> {
+        release.to_ascii_lowercase().contains("microsoft").then(|| {
+            Self(
+                crate::config::get_home_dir()
+                    .join(".gemini/antigravity-cli/antigravity-oauth-token"),
+            )
+        })
     }
-}
 
-/// 仅在 agy 选择文件模式时返回 None。空条目、锁定、拒绝授权和已连接后的
-/// 读写失败都不能让旧文件里的账号重新生效。
-fn connect(operation: &str) -> Result<Option<SecretService<'static>>, AppError> {
-    if fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|release| is_wsl(&release)) {
-        return Ok(None);
-    }
-    match SecretService::connect(EncryptionType::Dh) {
-        Ok(secrets) => Ok(Some(secrets)),
-        Err(error) if service_absent(&error) => Ok(None),
-        Err(error) => Err(secret_service_error(operation, &error)),
-    }
-}
-
-/// 与 Desktop 的 jetski-standalone-oauth-token 以及 Gemini CLI 的 oauth_creds.json 无关。
-struct CliTokenFile(PathBuf);
-
-impl CliTokenFile {
-    fn current() -> Result<Self, AppError> {
-        let path = crate::agy_config::agy_dir().join("antigravity-oauth-token");
-        // 私有原子写会跟随软链接，而 remove_file 会删除链接本身，拒绝这种不一致。
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if !meta.is_file() => {
-                return Err(AppError::localized(
-                    "agy.account.invalid_token_file",
-                    "Antigravity CLI 登录凭据不是普通文件",
-                    "The Antigravity CLI sign-in must be stored in a regular file.",
-                ));
-            }
-            Err(error) if error.kind() != ErrorKind::NotFound => {
-                return Err(AppError::io(&path, error))
-            }
-            _ => {}
+    // 原子写会跟随软链接，删除却会移除链接本身，统一只接受普通文件。
+    fn validate(&self) -> Result<(), AppError> {
+        match fs::symlink_metadata(&self.0) {
+            Ok(meta) if meta.is_file() => Ok(()),
+            Ok(_) => Err(AppError::io(&self.0, ErrorKind::InvalidInput.into())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(AppError::io(&self.0, e)),
         }
-        Ok(Self(path))
     }
 }
 
-impl AgyLoginStore for CliTokenFile {
+impl AgyLoginStore for WslToken {
     fn read(&self) -> Result<Option<String>, AppError> {
+        self.validate()?;
         match fs::read_to_string(&self.0) {
             Ok(raw) => Ok(Some(raw)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(AppError::io(&self.0, error)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(AppError::io(&self.0, e)),
         }
     }
 
     fn write(&self, value: &str) -> Result<(), AppError> {
+        self.validate()?;
         crate::config::write_text_file_private(&self.0, value)
     }
 
     fn delete(&self) -> Result<(), AppError> {
+        self.validate()?;
         match fs::remove_file(&self.0) {
             Ok(()) => Ok(()),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(AppError::io(&self.0, error)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(AppError::io(&self.0, e)),
         }
     }
 }
@@ -148,20 +118,9 @@ pub(super) fn read(
     account: &str,
     allow_unlock: bool,
 ) -> Result<Option<String>, AppError> {
-    let Some(secrets) = connect("读取")? else {
-        return CliTokenFile::current()?.read();
-    };
-    read_secret(&secrets, service, account, allow_unlock)
-}
-
-fn read_secret(
-    secrets: &SecretService<'_>,
-    service: &str,
-    account: &str,
-    allow_unlock: bool,
-) -> Result<Option<String>, AppError> {
-    let read_bytes = || {
-        let collections = candidate_collections(secrets)?;
+    let read_secret = || {
+        let secrets = SecretService::connect(EncryptionType::Dh)?;
+        let collections = candidate_collections(&secrets)?;
         let attrs = attributes(service, account);
         let mut locked = false;
         for collection in collections {
@@ -184,7 +143,7 @@ fn read_secret(
             Ok(None)
         }
     };
-    read_bytes()
+    read_secret()
         .map_err(|error: Error| secret_service_error("读取", &error))?
         .map(|bytes| {
             String::from_utf8(bytes)
@@ -194,20 +153,9 @@ fn read_secret(
 }
 
 pub(super) fn write(service: &str, account: &str, value: &str) -> Result<(), AppError> {
-    let Some(secrets) = connect("写入")? else {
-        return CliTokenFile::current()?.write(value);
-    };
-    write_secret(&secrets, service, account, value)
-}
-
-fn write_secret(
-    secrets: &SecretService<'_>,
-    service: &str,
-    account: &str,
-    value: &str,
-) -> Result<(), AppError> {
-    let upsert = || {
-        let collections = candidate_collections(secrets)?;
+    let write_secret = || {
+        let secrets = SecretService::connect(EncryptionType::Dh)?;
+        let collections = candidate_collections(&secrets)?;
         let attrs = attributes(service, account);
         let mut updated = false;
         for collection in &collections {
@@ -232,14 +180,12 @@ fn write_secret(
         }
         Ok(())
     };
-    upsert().map_err(|error| secret_service_error("写入", &error))
+    write_secret().map_err(|error| secret_service_error("写入", &error))
 }
 
 pub(super) fn delete(service: &str, account: &str) -> Result<(), AppError> {
-    let Some(secrets) = connect("清除")? else {
-        return CliTokenFile::current()?.delete();
-    };
     let delete_secret = || {
+        let secrets = SecretService::connect(EncryptionType::Dh)?;
         let collections = candidate_collections(&secrets)?;
         let attrs = attributes(service, account);
         for collection in &collections {
@@ -264,48 +210,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wsl_and_missing_service_are_distinct_from_keyring_failures() {
-        assert!(is_wsl("6.18.58.1-microsoft-standard-WSL2\n"));
-        assert!(is_wsl("4.4.0-19041-Microsoft"));
-        assert!(!is_wsl("6.8.0-45-generic"));
-        assert!(service_absent(&Error::Unavailable));
-        assert!(service_absent(&Error::ZbusFdo(
-            zbus::fdo::Error::ServiceUnknown(String::new())
-        )));
-        for error in [
-            Error::Locked,
-            Error::Prompt,
-            Error::NoResult,
-            Error::ZbusFdo(zbus::fdo::Error::AccessDenied(String::new())),
-            Error::ZbusFdo(zbus::fdo::Error::Timeout(String::new())),
-        ] {
-            assert!(!service_absent(&error));
-        }
-    }
-
-    #[test]
     #[serial_test::serial]
-    fn cli_token_file_is_private_and_does_not_follow_links() {
+    fn wsl_login_uses_the_cli_token_instead_of_secret_service() {
         use std::os::unix::fs::{symlink, PermissionsExt};
         let home = crate::test_support::TestHome::new();
-        let file = CliTokenFile::current().unwrap();
+        assert!(WslToken::for_kernel("6.8.0-45-generic").is_none());
+        let login = super::super::SystemKeychain {
+            wsl_token: WslToken::for_kernel("6.18.58.1-microsoft-standard-WSL2\n"),
+            ..super::super::SystemKeychain::agy()
+        };
+        assert!(login.wsl_token.is_some());
         let path = home
             .path()
             .join(".gemini/antigravity-cli/antigravity-oauth-token");
-        assert_eq!(file.0, path);
-        assert!(file.read().unwrap().is_none());
-        file.delete().unwrap();
-        file.write("first").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        file.write("second").unwrap();
-        assert_eq!(file.read().unwrap().as_deref(), Some("second"));
+        assert!(login.read_for_switch().unwrap().is_none());
+        let token = r#"{"token":{"refresh_token":"fixture"}}"#;
+        login.write(token).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), token);
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        file.delete().unwrap();
+        assert_eq!(login.read().unwrap().as_deref(), Some(token));
+        login.delete().unwrap();
+        assert!(!path.exists());
         symlink(home.path().join(".gemini/oauth_creds.json"), path).unwrap();
-        assert!(CliTokenFile::current().is_err());
+        assert!(login.write(token).is_err());
     }
 
     #[test]
@@ -315,16 +245,16 @@ mod tests {
         let account = "probe";
         let first = r#"{"test":"one"}"#;
         let second = r#"{"test":"two"}"#;
-        let secrets = SecretService::connect(EncryptionType::Dh).unwrap();
         let result = (|| {
-            let missing = read_secret(&secrets, &service, account, false)?;
-            write_secret(&secrets, &service, account, first)?;
-            let created = read_secret(&secrets, &service, account, false)?;
-            write_secret(&secrets, &service, account, second)?;
-            let updated = read_secret(&secrets, &service, account, true)?;
+            let missing = read(&service, account, false)?;
+            write(&service, account, first)?;
+            let created = read(&service, account, false)?;
+            write(&service, account, second)?;
+            let updated = read(&service, account, true)?;
             Ok::<_, AppError>((missing, created, updated))
         })();
 
+        let secrets = SecretService::connect(EncryptionType::Dh).unwrap();
         for collection in candidate_collections(&secrets).unwrap() {
             unlock_collection(&collection, true).unwrap();
             for item in collection
