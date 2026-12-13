@@ -1234,6 +1234,41 @@ describe("UnifiedSkillsPanel", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
+    it.each([
+      { label: "plugin-only", data: PLUGIN_SKILLS },
+      { label: "importable", data: [SHARED_SKILL] },
+    ])(
+      "reports a scan error instead of using stale $label data",
+      async ({ data }) => {
+        m.installed = [];
+        m.unmanaged = data;
+        m.scanUnmanaged.mockResolvedValue({
+          isError: true,
+          error: new Error("Scan unavailable"),
+          data,
+        });
+        renderPanel();
+        await userEvent.click(
+          screen.getByRole("button", {
+            name: data[0].readOnly
+              ? "skillsPage.addMenu.import"
+              : /skillsPage.importCount/,
+          }),
+        );
+        await waitFor(() =>
+          expect(m.toastError).toHaveBeenCalledWith(
+            "common.error",
+            expect.objectContaining({
+              description: expect.stringContaining("Scan unavailable"),
+            }),
+          ),
+        );
+        expect(m.toastSuccess).not.toHaveBeenCalled();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(m.importSkills).not.toHaveBeenCalled();
+      },
+    );
+
     it("keeps the original message when the scan finds nothing at all", async () => {
       m.installed = [];
       m.unmanaged = [];

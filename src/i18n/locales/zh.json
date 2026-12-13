@@ -5237,7 +5237,7 @@
     "searchInDiscover": "在发现里搜索“{{query}}”",
     "clearFilters": "清除筛选",
     "loadFailed": "读取已安装的 Skill 失败",
-    "emptyTitle": "还没有 Skill",
+    "emptyTitle": "CC Switch 尚未管理任何 Skill",
     "emptyBody": "从发现里安装，或者导入本机已有的 Skill。",
     "goDiscover": "去发现",
     "importCount": "导入本机已有（{{count}}）",

@@ -89,10 +89,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function renderPage(props: React.ComponentProps<typeof PluginsPage> = {}) {
-  const client = new QueryClient({
+function renderPage(
+  props: React.ComponentProps<typeof PluginsPage> = {},
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <PluginsPage {...props} />
@@ -609,6 +611,37 @@ describe("PluginsPage", () => {
     );
     expect(within(list).getByText("p0")).toBeInTheDocument();
   });
+
+  it.each(["claude", "codex"] as const)(
+    "invalidates the cached Skills scan only for Claude after uninstalling from %s",
+    async (app) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const scanKey = ["skills", "unmanaged"];
+      client.setQueryData(scanKey, [
+        { pluginId: "frontend-design@official", readOnly: true },
+      ]);
+      renderPage({ apps: [app] }, client);
+      await screen.findByText("frontend-design");
+      await userEvent.click(
+        screen.getByRole("button", { name: "pluginsPage.moreActions" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "pluginsPage.uninstall" }),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "pluginsPage.uninstall",
+        }),
+      );
+      await waitFor(() => expect(m.toastSuccess).toHaveBeenCalled());
+      expect(m.uninstall).toHaveBeenCalledWith(app, "frontend-design@official");
+      expect(client.getQueryState(scanKey)?.isInvalidated).toBe(
+        app === "claude",
+      );
+    },
+  );
 
   it("removes the row while uninstalling and restores it on failure", async () => {
     const pending = deferred<{ changed: boolean }>();

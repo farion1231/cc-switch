@@ -5237,7 +5237,7 @@
     "searchInDiscover": "In „Entdecken“ nach „{{query}}“ suchen",
     "clearFilters": "Filter zurücksetzen",
     "loadFailed": "Installierte Skills konnten nicht geladen werden",
-    "emptyTitle": "Noch keine Skills",
+    "emptyTitle": "CC Switch verwaltet noch keine Skills",
     "emptyBody": "Installieren Sie einen über „Entdecken“ oder importieren Sie Skills, die sich bereits auf diesem Computer befinden.",
     "goDiscover": "Zu „Entdecken“",
     "importCount": "Von diesem Computer importieren ({{count}})",

@@ -5237,7 +5237,7 @@
     "searchInDiscover": "탐색에서 “{{query}}” 검색",
     "clearFilters": "필터 초기화",
     "loadFailed": "설치된 스킬을 불러올 수 없습니다",
-    "emptyTitle": "아직 스킬이 없습니다",
+    "emptyTitle": "아직 CC Switch에서 관리하는 스킬이 없습니다",
     "emptyBody": "탐색에서 설치하거나 이 컴퓨터에 이미 있는 스킬을 가져오세요.",
     "goDiscover": "탐색으로 이동",
     "importCount": "이 컴퓨터에서 가져오기 ({{count}}개)",

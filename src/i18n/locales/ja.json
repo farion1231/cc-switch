@@ -5237,7 +5237,7 @@
     "searchInDiscover": "「見つける」で「{{query}}」を検索",
     "clearFilters": "絞り込みを解除",
     "loadFailed": "インストール済みの Skill を読み込めませんでした",
-    "emptyTitle": "Skill はまだありません",
+    "emptyTitle": "CC Switch が管理する Skill はまだありません",
     "emptyBody": "「見つける」からインストールするか、このコンピューターにある Skill を取り込みましょう。",
     "goDiscover": "「見つける」へ",
     "importCount": "このコンピューターから取り込む（{{count}}）",

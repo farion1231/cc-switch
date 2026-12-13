@@ -5237,7 +5237,7 @@
     "searchInDiscover": "Search Discover for “{{query}}”",
     "clearFilters": "Clear filters",
     "loadFailed": "Couldn't load installed Skills",
-    "emptyTitle": "No Skills yet",
+    "emptyTitle": "No Skills managed by CC Switch yet",
     "emptyBody": "Install one from Discover, or import Skills already on this computer.",
     "goDiscover": "Go to Discover",
     "importCount": "Import from this computer ({{count}})",

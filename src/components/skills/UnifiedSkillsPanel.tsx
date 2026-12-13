@@ -733,6 +733,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     if (!beginWrite()) return;
     try {
       const result = await scanUnmanaged();
+      // refetch 失败时仍可能带着上次的 data，不能用它打开导入框或报告成功。
+      if (result.isError) throw result.error;
       if (!result.data?.some((skill) => !skill.readOnly)) {
         // 只扫到插件 skill 时不能说「都已由 CC Switch 管理」：它们归 Claude Code 管
         const nPlugin = result.data?.length ?? 0;
