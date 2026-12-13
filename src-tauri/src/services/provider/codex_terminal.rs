@@ -41,6 +41,11 @@ pub(crate) const API_KEY_ENV: &str = "CC_SWITCH_CODEX_API_KEY";
 const CODEX_DEFAULT_EFFORT: &str = "medium";
 /// 上一家留下了输出详略时写的值：Codex 只对支持它的模型发，其余模型忽略。
 const CODEX_DEFAULT_VERBOSITY: &str = "medium";
+/// `-c` 不收的顶层键：Codex 0.177 起 `model_supports_reasoning_summaries` 不在配置结构里，
+/// `-c` 传它直接报「unknown configuration field」退出（`config.toml` 里留着只是被忽略）。
+/// 卡上有的不传，上一家留下的也不用盖；这个模型支不支持摘要看模型目录的
+/// `supports_reasoning_summaries`。
+const CLI_REJECTED_TOP: &[&str] = &["model_supports_reasoning_summaries"];
 
 /// 一次终端启动要加的东西。`overrides` 为空就是直接跑 `codex`。
 #[derive(Debug, Default)]
@@ -240,6 +245,9 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     };
 
     for (key, value) in &top {
+        if CLI_REJECTED_TOP.contains(&key.as_str()) {
+            continue;
+        }
         set(&mut launch, key, render_value(value));
     }
     for key in CODEX_FLOOR_TOP.iter().chain(CODEX_EXCLUSIVE_TOP) {
@@ -347,13 +355,7 @@ impl Neutral<'_> {
             "model" => Leftover::Uncovered,
             "review_model" => self.model(),
             "model_reasoning_effort" | "plan_mode_reasoning_effort" => self.effort(),
-            "model_supports_reasoning_summaries" => Leftover::Set(
-                self.entry
-                    .and_then(|entry| entry.get("supports_reasoning_summaries"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    .to_string(),
-            ),
+            key if CLI_REJECTED_TOP.contains(&key) => Leftover::Ignore,
             "model_verbosity" => Leftover::Set(toml_string(
                 self.entry_str("default_verbosity")
                     .unwrap_or(CODEX_DEFAULT_VERBOSITY),
@@ -628,6 +630,34 @@ default_subagent_model = "other-mini"
             .overrides
             .iter()
             .all(|o| !o.starts_with("model_catalog_json=")));
+    }
+
+    // Codex 0.177 的 `-c` 不认 `model_supports_reasoning_summaries`，传了就启动失败（#10510）。
+    #[test]
+    fn reasoning_summaries_flag_is_never_passed_on_the_command_line() {
+        let card = KIMI.replace(
+            "model_provider = \"kimi\"\n",
+            "model_provider = \"kimi\"\nmodel_supports_reasoning_summaries = true\n",
+        );
+        let lives = [
+            "",
+            "model_supports_reasoning_summaries = true\n",
+            "model_supports_reasoning_summaries = false\n",
+        ];
+        for config in [KIMI, card.as_str()] {
+            for live in lives {
+                let launch = build(&provider(config, "sk-kimi"), live).unwrap();
+                assert!(
+                    launch
+                        .overrides
+                        .iter()
+                        .all(|o| !o.starts_with("model_supports_reasoning_summaries")),
+                    "card={config:?} live={live:?} overrides={:?}",
+                    launch.overrides
+                );
+                assert!(launch.overrides.contains(&"model='kimi-k2'".to_string()));
+            }
+        }
     }
 
     #[test]
