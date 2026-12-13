@@ -68,8 +68,7 @@ fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
     } else if host_is(&["volces.com"]) && path_starts(&["/api/plan", "/api/coding"]) {
         // 仅匹配 Agent Plan（/api/plan[/v3]）与 Coding Plan（/api/coding[/v3]）
         // 入口；DouBaoSeed 按量付费走 /api/v3 与 /api/compatible，没有套餐
-        // 额度，不在此命中。用量探测本身是双 plan 自动探测（GetAFPUsage →
-        // GetCodingPlanUsage），无需在此区分两种订阅。
+        // 额度，不在此命中。查哪个套餐由 query_volcengine 按路径再分。
         Some(CodingPlanProvider::Volcengine)
     } else if host_is(&["ollama.com"]) {
         Some(CodingPlanProvider::OllamaCloud)
@@ -1377,10 +1376,11 @@ async fn query_command_code(api_key: &str) -> Result<SubscriptionQuota, String> 
 // **强制火山引擎签名 V4（AK/SK）**——实测复用推理 Bearer Key 会被网关以
 // `400 InvalidAuthorization` 拒绝（格式层拒绝，非权限问题）。因此用户需在用量查询
 // 里另填火山账号的 AccessKey ID + Secret（与推理 Key 是两套凭据）。两个 plan 用
-// 同一份 AK/SK，故鉴权类错误直接停、不再试另一个 plan。
+// 同一份 AK/SK。
 //
-// 自动探测：先调 `GetAFPUsage`（Agent Plan，回绝对额度 Quota/Used），未订阅再调
-// `GetCodingPlanUsage`（Coding Plan，回百分比）。
+// 按卡片地址二选一，只调一次：`/api/plan` 调 `GetAFPUsage`（Agent Plan，回绝对额度
+// Quota/Used），`/api/coding` 调 `GetCodingPlanUsage`（Coding Plan，回百分比）。
+// 不能先探 Agent Plan 再回落：两个都订时 Coding Plan 卡会一直显示 Agent Plan（#6070）。
 
 /// 控制面 OpenAPI 统一网关（区别于数据面推理域名 ark.cn-beijing.volces.com）。
 const VOLCENGINE_OPENAPI_HOST: &str = "open.volcengineapi.com";
@@ -1392,13 +1392,12 @@ const VOLCENGINE_DEFAULT_REGION: &str = "cn-beijing";
 enum VolcCall {
     /// 2xx 且 JSON 可解析、无 OpenAPI 级错误（业务 Result 仍可能为空=未订阅）。
     Body(serde_json::Value),
-    /// 硬鉴权失败（HTTP 401/403 或 AccessDenied/Signature 等错误码）——两个 plan
-    /// 共用凭据，命中即停。
+    /// 硬鉴权失败（HTTP 401/403 或 AccessDenied/Signature 等错误码）。
     Auth(String),
-    /// 非鉴权 HTTP 错误 / 响应体非法 JSON——记录后可继续尝试另一个 plan。
+    /// 非鉴权 HTTP 错误 / 响应体非法 JSON。
     Soft(String),
-    /// 瞬时传输失败（网络/超时/读体中断）——同 host 的另一个 plan 大概率同样
-    /// 失败，调用方应立即以 `Err` 传播（前端 reject → retry + 保留上次成功值）。
+    /// 瞬时传输失败（网络/超时/读体中断）——调用方以 `Err` 传播（前端 reject →
+    /// retry + 保留上次成功值）。
     Transient(String),
 }
 
@@ -1754,79 +1753,80 @@ fn volcengine_success(tiers: Vec<QuotaTier>, plan: Option<String>) -> Subscripti
     }
 }
 
+/// 火山方舟的两种套餐。同一个火山账号可以两个都订，AK/SK 也是同一份，所以
+/// 查哪个只能按这张卡的地址定：`/api/plan` 是 Agent Plan，`/api/coding` 是
+/// Coding Plan（#6070）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VolcenginePlan {
+    Agent,
+    Coding,
+}
+
+/// 按 base_url 的路径认套餐；`detect_provider` 只放行这两种路径，认不出时返回 `None`。
+fn volcengine_plan(base_url: &str) -> Option<VolcenginePlan> {
+    let path = url_path(base_url);
+    let under = |prefix: &str| path == prefix || path.starts_with(&format!("{prefix}/"));
+    if under("/api/plan") {
+        Some(VolcenginePlan::Agent)
+    } else if under("/api/coding") {
+        Some(VolcenginePlan::Coding)
+    } else {
+        None
+    }
+}
+
 async fn query_volcengine(
     base_url: &str,
     access_key_id: &str,
     secret_access_key: &str,
 ) -> Result<SubscriptionQuota, String> {
+    let Some(plan) = volcengine_plan(base_url) else {
+        return Ok(coding_plan_not_found("Unknown coding plan provider"));
+    };
     let region = volcengine_region(base_url);
-    let mut soft_errors: Vec<String> = Vec::new();
-    // 2xx + 无 Error 信封但解析不出额度时，截断原始响应用于诊断（区分"真没订阅"
-    // 与"字段名/包裹层猜错"）。签名若不通会走 Auth/Soft 分支，到不了这里。
-    let mut empty_responses: Vec<String> = Vec::new();
-    let summarize = |action: &str, body: &serde_json::Value| -> String {
-        let raw: String = body.to_string().chars().take(700).collect();
-        format!("{action}={raw}")
+    let action = match plan {
+        VolcenginePlan::Agent => "GetAFPUsage",
+        VolcenginePlan::Coding => "GetCodingPlanUsage",
     };
 
-    // 1) Agent Plan：GetAFPUsage
-    match volcengine_openapi_call(&region, access_key_id, secret_access_key, "GetAFPUsage").await {
-        VolcCall::Auth(detail) => return Ok(expired_key_error(detail)),
-        VolcCall::Transient(detail) => return Err(format!("GetAFPUsage: {detail}")),
-        VolcCall::Soft(detail) => soft_errors.push(format!("GetAFPUsage: {detail}")),
-        VolcCall::Body(body) => {
-            let result = body.get("Result").unwrap_or(&body);
-            let tiers = parse_afp_tiers(result);
-            if !tiers.is_empty() {
-                let plan = result
-                    .get("PlanType")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| format!("Agent Plan {s}"));
-                return Ok(volcengine_success(tiers, plan));
-            }
-            empty_responses.push(summarize("GetAFPUsage", &body));
+    let body =
+        match volcengine_openapi_call(&region, access_key_id, secret_access_key, action).await {
+            VolcCall::Auth(detail) => return Ok(expired_key_error(detail)),
+            VolcCall::Transient(detail) => return Err(format!("{action}: {detail}")),
+            VolcCall::Soft(detail) => return Ok(make_error(format!("{action}: {detail}"))),
+            VolcCall::Body(body) => body,
+        };
+
+    let result = body.get("Result").unwrap_or(&body);
+    let (tiers, plan_label) = match plan {
+        VolcenginePlan::Agent => {
+            let label = result
+                .get("PlanType")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("Agent Plan {s}"));
+            (parse_afp_tiers(result), label)
         }
+        VolcenginePlan::Coding => (
+            parse_coding_plan_tiers(result),
+            Some("Coding Plan".to_string()),
+        ),
+    };
+    if !tiers.is_empty() {
+        return Ok(volcengine_success(tiers, plan_label));
     }
 
-    // 2) Coding Plan：GetCodingPlanUsage
-    match volcengine_openapi_call(
-        &region,
-        access_key_id,
-        secret_access_key,
-        "GetCodingPlanUsage",
-    )
-    .await
-    {
-        VolcCall::Auth(detail) => return Ok(expired_key_error(detail)),
-        VolcCall::Transient(detail) => return Err(format!("GetCodingPlanUsage: {detail}")),
-        VolcCall::Soft(detail) => soft_errors.push(format!("GetCodingPlanUsage: {detail}")),
-        VolcCall::Body(body) => {
-            let result = body.get("Result").unwrap_or(&body);
-            let tiers = parse_coding_plan_tiers(result);
-            if !tiers.is_empty() {
-                return Ok(volcengine_success(tiers, Some("Coding Plan".to_string())));
-            }
-            empty_responses.push(summarize("GetCodingPlanUsage", &body));
-        }
-    }
-
-    if !soft_errors.is_empty() {
-        Ok(make_error(soft_errors.join("; ")))
-    } else if !empty_responses.is_empty() {
-        // 签名已通过、请求到达业务层，但响应里没有可解析的额度。带上原始响应，
-        // 便于核对真实字段名/包裹层，或确认确实未订阅。
-        Ok(make_error(format!(
-            "No active subscription found (signature OK). Raw: {}",
-            empty_responses.join(" || ")
-        )))
-    } else {
-        Ok(make_error(
-            "No active Agent Plan or Coding Plan subscription found for this credential"
-                .to_string(),
-        ))
-    }
+    // 签名已通过、请求到达业务层，但响应里没有可解析的额度。截断原始响应带上，
+    // 便于核对真实字段名/包裹层，或确认这份凭据确实没订这个套餐。
+    let raw: String = body.to_string().chars().take(700).collect();
+    let plan_name = match plan {
+        VolcenginePlan::Agent => "Agent Plan",
+        VolcenginePlan::Coding => "Coding Plan",
+    };
+    Ok(make_error(format!(
+        "No active {plan_name} subscription found (signature OK). Raw: {action}={raw}"
+    )))
 }
 
 // ── 公开入口 ────────────────────────────────────────────────
@@ -2008,9 +2008,10 @@ mod tests {
         parse_minimax_tiers, parse_ollama_cloud_tiers, parse_opencode_go_tiers,
         parse_zhipu_token_tiers, query_command_code_at, query_kimi_at, query_zhipu_at,
         query_zhipu_team_at, volcengine_canonical_query, volcengine_is_auth_error_code,
-        volcengine_region, volcengine_response_error, volcengine_sign, zhipu_outcome_from_body,
-        zhipu_quota_base, CodingPlanOutcome, CodingPlanProvider, CredentialStatus, TIER_CREDITS,
-        TIER_FIVE_HOUR, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
+        volcengine_plan, volcengine_region, volcengine_response_error, volcengine_sign,
+        zhipu_outcome_from_body, zhipu_quota_base, CodingPlanOutcome, CodingPlanProvider,
+        CredentialStatus, VolcenginePlan, TIER_CREDITS, TIER_FIVE_HOUR, TIER_MONTHLY,
+        TIER_WEEKLY_LIMIT,
     };
     use serde_json::json;
 
@@ -3320,6 +3321,29 @@ mod tests {
         assert_eq!(tiers[0].name, TIER_WEEKLY_LIMIT);
 
         assert!(parse_coding_plan_tiers(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn volcengine_plan_follows_base_url_path() {
+        // #6070：两个套餐共用 AK/SK，查哪个只能看卡片地址。
+        for url in [
+            "https://ark.cn-beijing.volces.com/api/plan",
+            "https://ark.cn-beijing.volces.com/api/plan/v3",
+            "https://ark.cn-beijing.volces.com/api/plan/",
+        ] {
+            assert_eq!(volcengine_plan(url), Some(VolcenginePlan::Agent), "{url}");
+        }
+        for url in [
+            "https://ark.cn-beijing.volces.com/api/coding",
+            "https://ark.cn-beijing.volces.com/api/coding/v3",
+            "https://ark.cn-shanghai.volces.com/api/coding/",
+        ] {
+            assert_eq!(volcengine_plan(url), Some(VolcenginePlan::Coding), "{url}");
+        }
+        assert_eq!(
+            volcengine_plan("https://ark.cn-beijing.volces.com/api/v3"),
+            None
+        );
     }
 
     #[test]

@@ -205,8 +205,8 @@ fn codex_oauth_generation_uses_current_client_identity() {
         .map(|part| part.parse().unwrap())
         .collect();
     assert!(
-        version.as_slice() >= [0, 169, 0].as_slice(),
-        "ChatGPT OAuth requests should advertise Codex >= 0.169.0; sent {version:?}"
+        version.as_slice() >= [0, 177, 0].as_slice(),
+        "ChatGPT OAuth requests should advertise Codex >= 0.177.0 (gpt-6.3-astra); sent {version:?}"
     );
 }
 
@@ -545,6 +545,69 @@ fn test_build_url_cases() {
         let url = adapter.build_url(base_url, endpoint);
         assert_eq!(url, expected, "{case}");
     }
+}
+
+#[test]
+fn build_url_strips_full_endpoint_suffix_in_base() {
+    let adapter = ClaudeAdapter::new();
+    // User pasted the full OpenAI endpoint but left the "full URL" switch off:
+    // the tail must be rewritten instead of double-appended.
+    assert_eq!(
+        adapter.build_url(
+            "https://opencode.ai/zen/go/v1/chat/completions",
+            "/v1/messages"
+        ),
+        "https://opencode.ai/zen/go/v1/messages"
+    );
+    assert_eq!(
+        adapter.build_url("https://host.example/v1/chat/completions", "/v1/messages"),
+        "https://host.example/v1/messages"
+    );
+    assert_eq!(
+        adapter.build_url("https://host.example/chat/completions", "/v1/messages"),
+        "https://host.example/v1/messages"
+    );
+    // A base already ending in /v1/messages stays identical (self-heal).
+    assert_eq!(
+        adapter.build_url("https://host.example/v1/messages", "/v1/messages"),
+        "https://host.example/v1/messages"
+    );
+    // Trailing slash variant.
+    assert_eq!(
+        adapter.build_url("https://host.example/v1/messages/", "/v1/messages"),
+        "https://host.example/v1/messages"
+    );
+    // Prefixed gateway keeps its prefix.
+    assert_eq!(
+        adapter.build_url("https://host.example/api/v1/messages", "/v1/messages"),
+        "https://host.example/api/v1/messages"
+    );
+    // OpenAI-format target from an OpenAI full endpoint stays put.
+    assert_eq!(
+        adapter.build_url(
+            "https://host.example/v1/chat/completions",
+            "/v1/chat/completions"
+        ),
+        "https://host.example/v1/chat/completions"
+    );
+}
+
+#[test]
+fn build_url_keeps_plain_version_root_behavior() {
+    let adapter = ClaudeAdapter::new();
+    // No endpoint suffix in the base → unchanged join, /v1/v1 dedupe still applies.
+    assert_eq!(
+        adapter.build_url("https://opencode.ai/zen/go/v1", "/v1/messages"),
+        "https://opencode.ai/zen/go/v1/messages"
+    );
+    assert_eq!(
+        adapter.build_url("https://openrouter.ai/api", "/v1/messages"),
+        "https://openrouter.ai/api/v1/messages"
+    );
+    assert_eq!(
+        adapter.build_url("https://host.example/v1", "/v1/messages"),
+        "https://host.example/v1/messages"
+    );
 }
 
 #[test]

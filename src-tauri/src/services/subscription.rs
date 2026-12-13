@@ -228,7 +228,8 @@ fn claude_keychain_json_with(
     None
 }
 
-/// 默认登录的套餐：和默认登录的额度读同一份凭据（钥匙串优先，再是 Claude 配置目录里的文件）。
+/// 默认登录的套餐：和默认登录的额度读同一份凭据（钥匙串优先，再是 Claude 配置目录里的文件）；
+/// 套餐显示名读和这份凭据配套的 `.claude.json`。
 pub fn read_claude_default_plan() -> Option<crate::services::claude_account::AccountPlan> {
     #[cfg(target_os = "macos")]
     {
@@ -236,22 +237,34 @@ pub fn read_claude_default_plan() -> Option<crate::services::claude_account::Acc
         if let Some(json) =
             claude_keychain_json_with(account.as_deref(), |command| command.output())
         {
-            return plan_from_credentials_json(&json);
+            use crate::services::claude_account::snapshot::store::Slot;
+
+            // 这一条是默认槽位（`~/.claude`）的登录，资料在默认槽位的 `.claude.json`
+            let profile: Option<serde_json::Value> =
+                config::read_json_file(&Slot::default_slot().global_config()).ok();
+            return plan_from_credentials_json(&json, profile.as_ref());
         }
     }
     let json =
         std::fs::read_to_string(config::get_claude_config_dir().join(".credentials.json")).ok()?;
-    plan_from_credentials_json(&json)
+    // 配置目录里的登录：资料是这个目录对应的 `.claude.json`（改过配置目录时在那个目录里）
+    let profile: Option<serde_json::Value> =
+        config::read_json_file(&config::get_claude_mcp_path()).ok();
+    plan_from_credentials_json(&json, profile.as_ref())
 }
 
-/// 凭据 JSON 里 Claude Code 记的套餐；没写套餐时为 `None`。
-fn plan_from_credentials_json(json: &str) -> Option<crate::services::claude_account::AccountPlan> {
+/// 凭据 JSON 里 Claude Code 记的套餐，带上同一份登录的资料（`profile`，配套的 `.claude.json`）
+/// 里缓存的显示名；凭据里没写套餐时为 `None`。
+fn plan_from_credentials_json(
+    json: &str,
+    profile: Option<&serde_json::Value>,
+) -> Option<crate::services::claude_account::AccountPlan> {
     use crate::services::claude_account::snapshot;
 
     let serde_json::Value::Object(map) = serde_json::from_str(json).ok()? else {
         return None;
     };
-    Some(snapshot::credential_plan(&snapshot::store::Secret(map)))
+    Some(snapshot::login_plan(&snapshot::store::Secret(map), profile))
         .filter(|plan| plan.subscription_type.is_some())
 }
 
@@ -2061,6 +2074,7 @@ mod tests {
     fn default_plan_reads_the_plan_next_to_the_login() {
         let plan = plan_from_credentials_json(
             r#"{"claudeAiOauth":{"accessToken":"at","subscriptionType":"team","rateLimitTier":"default_claude_max_5x"}}"#,
+            None,
         )
         .unwrap();
         assert_eq!(plan.subscription_type.as_deref(), Some("team"));
@@ -2068,8 +2082,33 @@ mod tests {
             plan.rate_limit_tier.as_deref(),
             Some("default_claude_max_5x")
         );
-        assert_eq!(plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#), None);
-        assert_eq!(plan_from_credentials_json("not json"), None);
+        assert_eq!(
+            plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#, None),
+            None
+        );
+        assert_eq!(plan_from_credentials_json("not json", None), None);
+    }
+
+    #[test]
+    fn default_plan_carries_the_plan_name_cached_for_the_same_login() {
+        let credentials = r#"{"claudeAiOauth":{"accessToken":"at","refreshToken":"rt","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"},"organizationUuid":"org-1"}"#;
+        let profile = serde_json::json!({
+            "oauthAccount": {"accountUuid": "acc-1", "organizationUuid": "org-1", "planDisplayName": "Ultra"}
+        });
+        let plan = plan_from_credentials_json(credentials, Some(&profile)).unwrap();
+        assert_eq!(plan.display_name.as_deref(), Some("Ultra"));
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["displayName"],
+            serde_json::json!("Ultra")
+        );
+
+        // 读不到配套的资料：只有凭据里的套餐，返回给前端的 JSON 里也没有 displayName
+        let plan = plan_from_credentials_json(credentials, None).unwrap();
+        assert_eq!(plan.display_name, None);
+        assert!(serde_json::to_value(&plan)
+            .unwrap()
+            .get("displayName")
+            .is_none());
     }
 
     #[test]

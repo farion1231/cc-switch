@@ -490,7 +490,7 @@
     "proxyOfficialWarning": "Mevcut sağlayıcı {{name}} resmidir. Yerel yönlendirmeyi kullanmadan önce üçüncü taraf bir sağlayıcıya geçmeyi düşünün.",
     "proxyLoopbackHijacked": "{{app}} uygulamasının {{origin}} yerel yönlendirmesine gönderdiği istekler sistem proxy'si tarafından yakalanacak ve {{app}} 502 hatası verecek. Proxy aracınızda yerel geri döngü adreslerinin doğrudan bağlanmasını sağlayın (örneğin Clash kurallarınızın en üstüne IP-CIDR,127.0.0.0/8,DIRECT,no-resolve ekleyin), ardından {{app}} uygulamasından tamamen çıkıp yeniden açın.",
     "codexHistorySplit": {
-      "hint": "{{previous}} altındaki {{count}} oturum artık salt okunur",
+      "hint": "{{previous}} altındaki {{count}} oturum yeni sağlayıcıya geçmez. Onların da geçmesi için Ayarlar'da \"Birleşik Codex oturum geçmişi\" seçeneğini açın",
       "officialBucket": "resmî abonelik",
       "thirdPartyBucket": "üçüncü taraf sağlayıcılar",
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
@@ -516,13 +516,13 @@
     },
     "unifyCodexHistory": {
       "title": "Birleşik Codex oturum geçmişi",
-      "message": "Etkinleştirildiğinde resmî abonelik paylaşılan \"custom\" sağlayıcı kimliğiyle çalışır ve resmî ile üçüncü taraf oturumlar tek grupta toplanır: yeni Codex her ikisine de devam edebilir, CLI'nin devam listesi de bunları birlikte gösterir.\n\nMevcut resmî oturumlarınızı da taşıyabilirsiniz; taşırsanız CC Switch her açılışta geride kalan resmî oturumları da taşır (önce ~/.cc-switch/backups konumuna yedeklenir; bu ayarı kapatırken geri yükleyebilirsiniz). Taşımadığınız oturumlar yeni Codex'te salt okunur kalır. Taşıma bittikten sonra Codex'i yeniden başlatın.\n\nNot: Diğer arka uç encrypted_content içindeki akıl yürütme verilerinin şifresini çözemediği için eski bir oturuma farklı bir sağlayıcıyla devam etmek başarısız olabilir.",
+      "message": "Etkinleştirildiğinde resmî abonelik paylaşılan \"custom\" sağlayıcı kimliğiyle çalışır ve resmî ile üçüncü taraf oturumlar tek grupta toplanır: resmî ve üçüncü taraf arasında geçiş yaptığınızda her iki taraftaki eski oturumlar da yeni seçilen sağlayıcıyı kullanır.\n\nMevcut resmî oturumlarınızı da taşıyabilirsiniz; taşırsanız CC Switch her açılışta geride kalan resmî oturumları da taşır (önce ~/.cc-switch/backups konumuna yedeklenir; bu ayarı kapatırken geri yükleyebilirsiniz). Taşımadığınız oturumlar devam ettirildiğinde resmî aboneliği kullanmaya devam eder. Taşıma bittikten sonra Codex'i yeniden başlatın.\n\nNot: Diğer arka uç encrypted_content içindeki akıl yürütme verilerinin şifresini çözemediği için eski bir oturuma farklı bir sağlayıcıyla devam etmek başarısız olabilir.",
       "migrateExisting": "Ayrıca mevcut resmi oturum geçmişini taşıyın",
       "confirm": "Anladım, etkinleştir"
     },
     "unifyCodexHistoryOff": {
       "title": "Birleşik oturum geçmişini kapat",
-      "message": "Kapatıldığında resmî ve üçüncü taraf oturumlar yeniden iki gruba ayrılır: yeni Codex yalnızca geçerli sağlayıcının grubuna devam edebilir, diğer grup salt okunur olur. Bu açıkken oluşturulan oturumlar birbirinden ayrılamaz, bu yüzden üçüncü taraf grubunda kalırlar.",
+      "message": "Kapatıldığında resmî ve üçüncü taraf oturumlar yeniden iki gruba ayrılır: resmî ve üçüncü taraf arasında geçiş yaptığınızda diğer gruptaki eski oturumlar artık geçişi izlemez. Bu açıkken oluşturulan oturumlar birbirinden ayrılamaz, bu yüzden üçüncü taraf grubunda kalırlar.",
       "restoreBackup": "Taşınan resmî oturumları resmî gruba geri yükleyin (yedekten tam geri yükleme)",
       "confirm": "Kapat"
     },
@@ -1046,7 +1046,7 @@
     "codexPauseOfficialLogin": {
       "title": "Resmî girişi duraklat",
       "description": "Resmî kota tükendiğinde ve Codex gönder düğmesini kilitlediğinde açın; Birleştirme ve yönlendirmedeki üçüncü taraf modeller çalışmaya devam eder. Açtıktan veya kapattıktan sonra Codex'ten tamamen çıkıp yeniden açın.",
-      "help": "Resmî kota tükendiğinde ve Codex gönder düğmesini kilitlediğinde (üçüncü taraf modellerle bile gönderilemiyorsa) açın. Bu durumda Codex resmî girişi kullanmayı bırakır, böylece resmî kota nedeniyle gönder düğmesini artık kilitlemez ve Birleştirme ile yönlendirmedeki üçüncü taraf modeller çalışmaya devam eder. Giriş bilgileri bu bilgisayarda kayıtlı kalır; oturumunuz kapatılmaz. Yalnızca yönlendirme veya Birleştirme modunda geçerlidir; doğrudan mod etkilenmez. Açıkken: resmî modeller kullanılamaz ve bir üçüncü taraf model seçmeniz istenir; Codex hesap ve kullanım bilgilerini gizler ve ilk açılışta tanıtım sorularını gösterebilir; kenar çubuğundaki Projeler altında bulunan mevcut oturumlarınız şimdilik gizlenir (kaybolmaz; bunu kapattığınızda geri gelir); yeni oturumlar custom grubu altında kaydedilir ve resmîye geri döndükten sonra salt okunur olur. Resmî kota geri geldiğinde kapatın. Açtıktan veya kapattıktan sonra Codex'ten tamamen çıkıp yeniden açın.",
+      "help": "Resmî kota tükendiğinde ve Codex gönder düğmesini kilitlediğinde (üçüncü taraf modellerle bile gönderilemiyorsa) açın. Bu durumda Codex resmî girişi kullanmayı bırakır, böylece resmî kota nedeniyle gönder düğmesini artık kilitlemez ve Birleştirme ile yönlendirmedeki üçüncü taraf modeller çalışmaya devam eder. Giriş bilgileri bu bilgisayarda kayıtlı kalır; oturumunuz kapatılmaz. Yalnızca yönlendirme veya Birleştirme modunda geçerlidir; doğrudan mod etkilenmez. Açıkken: resmî modeller kullanılamaz ve bir üçüncü taraf model seçmeniz istenir; Codex hesap ve kullanım bilgilerini gizler ve ilk açılışta tanıtım sorularını gösterebilir; kenar çubuğundaki Projeler altında bulunan mevcut oturumlarınız şimdilik gizlenir (kaybolmaz; bunu kapattığınızda geri gelir). Resmî kota geri geldiğinde kapatın. Açtıktan veya kapattıktan sonra Codex'ten tamamen çıkıp yeniden açın.",
       "pausedToast": "Resmî giriş duraklatıldı. Etkili olması için Codex'ten tamamen çıkıp yeniden açın",
       "resumedToast": "Resmî giriş sürdürüldü. Etkili olması için Codex'ten tamamen çıkıp yeniden açın",
       "saveFailed": "Kaydedilemedi: {{error}}"
@@ -1054,7 +1054,7 @@
     "preserveCodexOfficialAuthOnSwitch": "Doğrudan geçişler için resmi giriş bilgilerini koruyun",
     "preserveCodexOfficialAuthOnSwitchDescription": "Yerel yönlendirme kapalıyken üçüncü taraf anahtarları kontrol eder. Devralma yönlendirmesi her zaman Codex resmi giriş bilgilerini korur.",
     "unifyCodexSessionHistory": "Birleşik Codex oturum geçmişi",
-    "unifyCodexSessionHistoryDescription": "Resmî abonelik, üçüncü taraf sağlayıcılarla aynı \"custom\" sağlayıcı kimliğiyle çalışır; böylece tüm oturumlar tek bir grupta toplanır. Yeni Codex sürümleri (masaüstü 26.1103 / CLI 0.167 ve sonrası) yalnızca geçerli sağlayıcının grubundaki oturumlara devam edebilir; diğer grup salt okunur olur ve CLI'nin devam listesi yalnızca geçerli grubu gösterir. Resmî ve üçüncü taraf sağlayıcılar arasında geçiş yapıyorsanız açın. İsteğe bağlı olarak resmî oturumları paylaşılan gruba taşıyabilir (önce yedeklenir) ve kapatırken yedekten geri yükleyebilirsiniz. Not: eski bir oturumun sağlayıcılar arasında sürdürülmesi başarısız olabilir, çünkü encrypted_content mantığının şifresi yalnızca onu oluşturan arka uç tarafından çözülebilir.",
+    "unifyCodexSessionHistoryDescription": "Resmî abonelik, üçüncü taraf sağlayıcılarla aynı \"custom\" sağlayıcı kimliğiyle çalışır; böylece tüm oturumlar tek bir grupta toplanır. Codex her oturuma kaydettiği sağlayıcı kimliğiyle devam eder: bu kapalıyken resmî ve üçüncü taraf arasında geçiş yaptığınızda diğer gruptaki eski oturumlar geçişi izlemez. Resmî ve üçüncü taraf sağlayıcılar arasında geçiş yapıyorsanız açın. İsteğe bağlı olarak resmî oturumları paylaşılan gruba taşıyabilir (önce yedeklenir) ve kapatırken yedekten geri yükleyebilirsiniz. Not: eski bir oturumun sağlayıcılar arasında sürdürülmesi başarısız olabilir, çünkü encrypted_content mantığının şifresi yalnızca onu oluşturan arka uç tarafından çözülebilir.",
     "codexStackClassicSubagents": "Birleştirmedaki klasik alt ajan araçları",
     "codexStackClassicSubagentsDescription": "Ana ajan ile alt ajan farklı sağlayıcılar kullandığında açık olmalıdır; aksi halde alt ajan görevini alamaz.",
     "codexStackClassicSubagentsForcedV2": "Codex config.toml, bu ayara göre öncelikli olan [features] multi_agent_v2'yi açar, dolayısıyla hiçbir etkisi olmaz.",
@@ -1643,7 +1643,7 @@
     "cdResumeCopied": "“cd ve devam ettir” komutu kopyalandı",
     "changeTerminal": "Tercih edilen terminali değiştir",
     "changeTerminalAction": "Terminali değiştir",
-    "codexResumeNote": "Sağlayıcı değiştirildikten sonra eski oturumlar sürdürülemeyebilir: Codex, geçmişi sağlayıcı başına ayrı olarak tutar.",
+    "codexResumeNote": "Codex bir oturumu, oturumda kayıtlı sağlayıcıyla sürdürür; o sağlayıcının yapılandırması silinirse oturum sürdürülemez.",
     "noResumeOpenclaw": "OpenClaw oturumları ağ geçidi tarafından yönetilir ve bir terminalde sürdürülemez",
     "noResumeHermes": "Hermes oturumlarının komut satırından sürdürülmesi henüz desteklenmiyor",
     "noResumeAgyDesktop": "Bu oturuma Antigravity masaüstü uygulamasında devam edin",
@@ -2065,6 +2065,11 @@
     "requiredFields": "Lütfen sağlayıcı adını, API uç noktasını, API Anahtarını ve modelini girin",
     "customUserAgentHelp": "Sağlayıcıya iletilen isteklerin Kullanıcı Aracısını değiştirir.",
     "localProxyRequestOverridesHelp": "Format dönüştürme sonrasındaki yukarı akış isteği için geçerlidir.",
+    "upstreamStreamMode": "Upstream akışı",
+    "upstreamStreamModeAuto": "Değiştirme (varsayılan)",
+    "upstreamStreamModeStream": "Akışa zorla (yalnızca akışı kabul eden upstream'ler için)",
+    "upstreamStreamModeNonStream": "Akışı kapat (akışı bozuk olan upstream'ler için)",
+    "upstreamStreamModeHelp": "Yalnızca CC Switch'in bu sağlayıcıya gönderdiği isteği değiştirir; istemci yine istediği biçimi alır. Akış kapalıyken yanıtın tamamı hazır olana kadar hiçbir şey görünmez ve çok uzun yanıtlar zaman aşımına uğrayabilir.",
     "apiFormatHelp": "Sağlayıcının yerel olarak desteklediği protokolü seçin: Anthropic Mesajlar, dönüştürme yapılmadan olduğu gibi iletilir; yönlendirme diğer üçünü Anthropic Mesajlarına dönüştürür.",
     "reasoningEffort": "Akıl yürütme çabası",
     "reasoningEffortHelp": "Yönlendirme istekleri OpenAI biçimine dönüştürdüğünde, istemcide seçilen düşünme düzeyinin yukarı akışa nasıl gönderileceği. Otomatik: yukarı akışın desteklediği bir düzeyde gönderilir; tanınmayan yukarı akışlara en fazla high gönderilir, düşünme kapalıyken hiçbir şey gönderilmez. Olduğu gibi gönder: istemci hangi düzeyi seçerse o gönderilir, bu nedenle xhigh veya max desteklemeyen yukarı akışlar hata döndürür. Gönderme: yukarı akış bu parametreyi reddediyorsa bunu kullanın.",
@@ -2229,6 +2234,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "{{url}} uç noktasını kaldır",
     "title": "API Uç Nokta Yönetimi",
     "endpoints": "uç noktalar",
     "autoSelect": "Otomatik Seçim",
