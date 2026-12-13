@@ -595,6 +595,14 @@ const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   },
 ];
 
+// 千问官方 Codex 模型目录给 qwen3.8 的推理档位只有 low / medium / xhigh
+const qwenReasoningCompat = (): NonNullable<
+  OpenClawProviderConfig["models"]
+>[number]["compat"] => ({
+  supportsReasoningEffort: true,
+  supportedReasoningEfforts: ["low", "medium", "xhigh"],
+});
+
 const miniMaxPaygModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   {
     id: "MiniMax-M4",
@@ -3895,10 +3903,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       "https://platform.qianwenai.com/pricing/token-plan?utm_content=g_20000002977",
     apiKeyUrl:
       "https://platform.qianwenai.com/home/api-keys?utm_content=g_20000002978",
+    // 走 OpenAI 兼容层：OpenClaw 自带的 Qwen 插件给 Token Plan 登记的也是
+    // /compatible-mode/v1，Pi 预设同样如此；/apps/anthropic 在 OpenClaw 里 404（#10542）。
+    // 推理档位见 qwenReasoningCompat，免得 OpenClaw 发上游不认的 high。
     settingsConfig: {
-      baseUrl: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+      baseUrl: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
       apiKey: "",
-      api: "anthropic-messages",
+      api: "openai-completions",
       models: [
         {
           id: "qwen3.8-max",
@@ -3907,6 +3918,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           input: ["text", "image"],
           contextWindow: 983616,
           maxTokens: 131072,
+          compat: qwenReasoningCompat(),
         },
         {
           id: "qwen3.8-flash",
@@ -3915,6 +3927,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           input: ["text", "image"],
           contextWindow: 983616,
           maxTokens: 131072,
+          compat: qwenReasoningCompat(),
         },
       ],
     },
@@ -3924,8 +3937,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     templateValues: {
       baseUrl: {
         label: "Base URL",
-        placeholder: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
-        defaultValue: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+        placeholder:
+          "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+        defaultValue:
+          "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
         editorValue: "",
       },
       apiKey: {
@@ -3945,8 +3960,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   // ===== QwenCloud（DashScope 国际站）=====
   // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
   // QwenCloud 与 Token Plan 都走 anthropic-messages，地址比 Claude Code 的
-  // 多一段 /v1；国内 Token Plan 是唯一例外，官方文档给的就是不带 /v1 的
-  // /apps/anthropic，勿照搬国际站补齐。
+  // 多一段 /v1（国内 Token Plan 走 OpenAI 兼容层，见上）。
   // modelCatalog 必须逐条覆盖 models：OpenClaw 把 agents.defaults.models
   // 当白名单，漏写的模型会在客户端里被隐藏。
   {
