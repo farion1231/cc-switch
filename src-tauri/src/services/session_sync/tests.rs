@@ -22,7 +22,7 @@ async fn session_sync_service_driver() {
         .map(|value| serde_json::to_value(value).unwrap()),
         "list" => list(backend)
             .await
-            .map(|value| serde_json::to_value(value).unwrap()),
+            .map(|value| serde_json::to_value(value.sessions).unwrap()),
         "restore" => restore(
             backend,
             serde_json::from_value(request["session"].clone()).unwrap(),
@@ -48,7 +48,7 @@ async fn session_sync_service_driver() {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(145);
             while tokio::time::Instant::now() < deadline {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                let entries = list(backend).await.unwrap_or_default();
+                let entries = list(backend).await.unwrap_or_default().sessions;
                 if let Some(entry) = entries
                     .first()
                     .filter(|entry| !revisions.contains(&entry.revision))
@@ -147,6 +147,38 @@ fn duplicate_revision_preserves_parent_from_another_device_in_either_order() {
 }
 
 #[test]
+fn scan_skips_unchanged_sources_and_retries_failed_uploads() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(format!("{ID}.jsonl"));
+    std::fs::write(&path, "main\n").unwrap();
+    let source = path.to_str().unwrap().to_owned();
+    let sessions = vec![crate::session_manager::SessionMeta {
+        provider_id: "claude".into(),
+        session_id: ID.into(),
+        source_path: Some(source.clone()),
+        title: None,
+        summary: None,
+        project_dir: None,
+        created_at: None,
+        last_active_at: None,
+        resume_command: None,
+    }];
+    let (mut known, pending) = pending_uploads(sessions.clone(), KnownSources::new());
+    assert_eq!(pending.len(), 1);
+    known.insert(source.clone(), pending[0].1.clone());
+    let (known, pending) = pending_uploads(sessions.clone(), known);
+    assert!(pending.is_empty());
+    let dir = path.with_extension("").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent-test.jsonl"), "changed\n").unwrap();
+    let (known, changed) = pending_uploads(sessions.clone(), known);
+    assert_eq!(changed.len(), 1);
+    assert!(!known.contains_key(&source));
+    let (_, retry) = pending_uploads(sessions, known);
+    assert_eq!(retry.len(), 1);
+}
+
+#[test]
 fn rejects_unknown_protocol_and_path_injection() {
     let mut index = DeviceIndex {
         version: 1,
@@ -219,6 +251,77 @@ fn linear_revisions_show_only_the_latest_and_divergent_devices_keep_both() {
 }
 
 #[tokio::test]
+async fn unreadable_peers_do_not_hide_valid_sessions_or_allow_unverified_writes() {
+    use axum::{http::StatusCode, response::IntoResponse};
+    const BROKEN: &str = "00000000-0000-4000-8000-000000000001";
+    const OLD: &str = "00000000-0000-4000-8000-000000000002";
+    const OFFLINE: &str = "00000000-0000-4000-8000-000000000003";
+    const NEW: &str = "00000000-0000-4000-8000-000000000004";
+    let valid = serde_json::to_vec(&DeviceIndex {
+        version: 1,
+        device_id: ID.into(),
+        entries: vec![entry("a", ID)],
+    })
+    .unwrap();
+    let good = encrypt(valid.clone(), "shared").await.unwrap();
+    let stale = encrypt(valid, "old").await.unwrap();
+    let malformed = encrypt(b"not json".to_vec(), "shared").await.unwrap();
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        let good = good.clone();
+        let stale = stale.clone();
+        let malformed = malformed.clone();
+        async move {
+            if request.method().as_str() == "PROPFIND" {
+                let items: String = [BROKEN, OLD, OFFLINE, ID]
+                    .into_iter()
+                    .map(|id| format!("<response><href>/indexes/{id}.bin</href></response>"))
+                    .collect();
+                return (
+                    StatusCode::MULTI_STATUS,
+                    format!("<multistatus>{items}</multistatus>"),
+                )
+                    .into_response();
+            }
+            let path = request.uri().path();
+            if path.ends_with(&format!("{ID}.bin")) {
+                good.into_response()
+            } else if path.ends_with(&format!("{OLD}.bin")) {
+                stale.into_response()
+            } else if path.ends_with(&format!("{BROKEN}.bin")) {
+                malformed.into_response()
+            } else if path.ends_with(&format!("{OFFLINE}.bin")) {
+                StatusCode::SERVICE_UNAVAILABLE.into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let storage = |key: &str| {
+        Storage::Webdav(crate::settings::WebDavSyncSettings {
+            base_url: format!("http://{address}"),
+            username: "user".into(),
+            password: "test".into(),
+            encryption_key: key.into(),
+            ..Default::default()
+        })
+    };
+    let shared = storage("shared");
+    let wrong = storage("unknown");
+    assert!(own_index(&shared, BROKEN).await.is_err());
+    assert!(own_index(&shared, NEW).await.is_err());
+    assert!(own_index(&wrong, NEW).await.is_err());
+    assert!(read_indexes(&wrong).await.is_err());
+    let listing = read_indexes(&shared).await.unwrap();
+    assert_eq!(listing.skipped_devices, 3);
+    assert_eq!(listing.sessions.len(), 1);
+    assert_eq!(listing.sessions[0].device_id, ID);
+    server.abort();
+}
+
+#[tokio::test]
 async fn listing_downloads_only_encrypted_device_indexes_for_both_transports() {
     use axum::{
         body::{to_bytes, Body},
@@ -281,9 +384,10 @@ async fn listing_downloads_only_encrypted_device_indexes_for_both_transports() {
         ..Default::default()
     });
     for storage in [&webdav, &s3] {
-        let sessions = collect_sessions(read_indexes(storage).await.unwrap());
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].revision, "a".repeat(64));
+        let listing = read_indexes(storage).await.unwrap();
+        assert_eq!(listing.skipped_devices, 0);
+        assert_eq!(listing.sessions.len(), 1);
+        assert_eq!(listing.sessions[0].revision, "a".repeat(64));
     }
     let calls = requests.lock().await;
     assert_eq!(calls.len(), 4);

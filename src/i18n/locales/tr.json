@@ -5924,6 +5924,7 @@
     "localSession": "Yerel oturum seç",
     "upload": "Yükle",
     "refresh": "Bulut oturumlarını yenile",
+    "partialList": "{{devices}} cihazın oturum dizini okunamadı. Liste eksik olabilir. Bağlantıyı ve şifreleme anahtarını kontrol edip listeyi yenileyin.",
     "empty": "Kayıtlı oturumları görmek için yenileyin.",
     "view": "Görüntüle",
     "restore": "Geri yükle",

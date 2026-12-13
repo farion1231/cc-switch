@@ -47,7 +47,10 @@ describe("session cloud controls", () => {
       backend: "s3",
     });
     vi.mocked(sessionCloudApi.save).mockResolvedValue();
-    vi.mocked(sessionCloudApi.list).mockResolvedValue([remote]);
+    vi.mocked(sessionCloudApi.list).mockResolvedValue({
+      sessions: [remote],
+      skippedDevices: 0,
+    });
     vi.mocked(open).mockResolvedValue("/local/project");
     vi.mocked(sessionCloudApi.restore).mockResolvedValue(
       "/sessions/restored.jsonl",
@@ -69,6 +72,20 @@ describe("session cloud controls", () => {
       ),
     );
     await screen.findByText("已恢复为新会话，在会话列表中打开即可继续。");
+  });
+  it("shows readable sessions with a warning until the next complete refresh", async () => {
+    vi.mocked(sessionCloudApi.list).mockResolvedValueOnce({
+      sessions: [remote],
+      skippedDevices: 2,
+    });
+    setup();
+    const refresh = await screen.findByRole("button", { name: "刷新云端会话" });
+    fireEvent.click(refresh);
+    await screen.findByText("Remote task");
+    expect(screen.getByRole("alert")).toHaveTextContent("2 台设备");
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText("Remote task")).toBeInTheDocument();
   });
   it("turns off independently and keeps the switch enabled if saving fails", async () => {
     setup();

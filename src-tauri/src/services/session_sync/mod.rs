@@ -159,23 +159,50 @@ fn decode_index(bytes: &[u8], device: &str) -> Result<DeviceIndex, String> {
     }
     Ok(index)
 }
-async fn read_indexes(storage: &Storage) -> Result<Vec<DeviceIndex>, String> {
-    let names = storage.indexes().await?;
+async fn read_index(storage: &Storage, name: &str) -> Result<DeviceIndex, String> {
+    let bytes = storage
+        .get(
+            &format!("indexes/{name}"),
+            MAX_INDEX_BYTES + sync_crypto::ENCRYPTION_OVERHEAD,
+        )
+        .await?
+        .ok_or("Session index is no longer available")?;
+    let device = name
+        .strip_suffix(".bin")
+        .ok_or("Invalid session index name")?;
+    decode_index(&decrypt(bytes, storage.passphrase()).await?, device)
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionList {
+    pub sessions: Vec<RemoteSession>,
+    pub skipped_devices: usize,
+}
+
+async fn read_indexes(storage: &Storage) -> Result<SessionList, String> {
     let mut indexes = Vec::new();
-    for name in names {
-        let Some(bytes) = storage
-            .get(
-                &format!("indexes/{name}"),
-                MAX_INDEX_BYTES + sync_crypto::ENCRYPTION_OVERHEAD,
-            )
-            .await?
-        else {
-            continue;
-        };
-        let bytes = decrypt(bytes, storage.passphrase()).await?;
-        indexes.push(decode_index(&bytes, name.strip_suffix(".bin").unwrap())?);
+    let mut skipped_devices = 0;
+    let mut first_error = None;
+    for name in storage.indexes().await? {
+        match read_index(storage, &name).await {
+            Ok(index) => indexes.push(index),
+            Err(error) => {
+                log::warn!("[SessionSync] Skipped unreadable device index {name}");
+                skipped_devices += 1;
+                first_error.get_or_insert(error);
+            }
+        }
     }
-    Ok(indexes)
+    if indexes.is_empty() {
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+    }
+    Ok(SessionList {
+        sessions: collect_sessions(indexes),
+        skipped_devices,
+    })
 }
 fn collect_sessions(indexes: Vec<DeviceIndex>) -> Vec<RemoteSession> {
     let mut entries = BTreeMap::new();
@@ -217,10 +244,10 @@ fn collect_sessions(indexes: Vec<DeviceIndex>) -> Vec<RemoteSession> {
     entries
 }
 
-pub async fn list(backend: Backend) -> Result<Vec<RemoteSession>, String> {
+pub async fn list(backend: Backend) -> Result<SessionList, String> {
     let _guard = LOCK.lock().await;
     let storage = connect(backend)?;
-    Ok(collect_sessions(read_indexes(&storage).await?))
+    read_indexes(&storage).await
 }
 
 #[derive(Clone, Deserialize)]
@@ -271,16 +298,7 @@ async fn own_index(storage: &Storage, device: &str) -> Result<DeviceIndex, Strin
             // A newly joined device must verify the shared key before writing
             // its first index, or a typo would poison listings for every peer.
             if let Some(name) = storage.indexes().await?.first() {
-                if let Some(bytes) = storage
-                    .get(
-                        &format!("indexes/{name}"),
-                        MAX_INDEX_BYTES + sync_crypto::ENCRYPTION_OVERHEAD,
-                    )
-                    .await?
-                {
-                    let plain = decrypt(bytes, storage.passphrase()).await?;
-                    decode_index(&plain, name.strip_suffix(".bin").unwrap())?;
-                }
+                read_index(storage, name).await?;
             }
             Ok(DeviceIndex {
                 version: 1,
@@ -445,6 +463,39 @@ pub async fn preview(backend: Backend, meta: RemoteSession) -> Result<Vec<Remote
         .map_err(|e| e.to_string())?
 }
 
+type KnownSources = BTreeMap<String, archive::SourceStamp>;
+
+fn pending_uploads(
+    sessions: Vec<crate::session_manager::SessionMeta>,
+    mut known: KnownSources,
+) -> (KnownSources, Vec<(LocalSession, archive::SourceStamp)>) {
+    let mut unchanged = KnownSources::new();
+    let mut pending = Vec::new();
+    for session in sessions {
+        let Some(source_path) = session.source_path else {
+            continue;
+        };
+        let Ok(stamp) =
+            archive::source_stamp(&session.provider_id, std::path::Path::new(&source_path))
+        else {
+            continue;
+        };
+        if known.remove(&source_path).as_ref() == Some(&stamp) {
+            unchanged.insert(source_path, stamp);
+        } else {
+            pending.push((
+                LocalSession {
+                    provider_id: session.provider_id,
+                    session_id: session.session_id,
+                    source_path,
+                },
+                stamp,
+            ));
+        }
+    }
+    (unchanged, pending)
+}
+
 /// Independent opt-in publisher. Never changes native sessions or downloads
 /// payloads in the background; unsupported/busy sessions are skipped.
 pub fn start_worker() {
@@ -470,25 +521,15 @@ pub fn start_worker() {
                 known.clear();
                 destination = identity;
             }
-            let sessions = tauri::async_runtime::spawn_blocking(|| {
+            let (unchanged, pending) = tauri::async_runtime::spawn_blocking(move || {
                 let mut sessions = crate::session_manager::providers::codex::scan_sessions();
                 sessions.extend(crate::session_manager::providers::claude::scan_sessions());
-                sessions
+                pending_uploads(sessions, known)
             })
             .await
             .unwrap_or_default();
-            for session in sessions {
-                let Some(source) = session.source_path else {
-                    continue;
-                };
-                let Ok(stamp) =
-                    archive::source_stamp(&session.provider_id, std::path::Path::new(&source))
-                else {
-                    continue;
-                };
-                if known.get(&source) == Some(&stamp) {
-                    continue;
-                }
+            known = unchanged;
+            for (session, stamp) in pending {
                 // A manual restore can hold the lock while the user changes destinations.
                 let _guard = LOCK.lock().await;
                 let current = crate::settings::get_settings().session_cloud_sync;
@@ -501,16 +542,8 @@ pub fn start_worker() {
                 if current_storage.identity() != destination {
                     break;
                 }
-                match upload_locked(
-                    &current_storage,
-                    LocalSession {
-                        provider_id: session.provider_id,
-                        session_id: session.session_id,
-                        source_path: source.clone(),
-                    },
-                )
-                .await
-                {
+                let source = session.source_path.clone();
+                match upload_locked(&current_storage, session).await {
                     Ok(_) => {
                         known.insert(source, stamp);
                     }

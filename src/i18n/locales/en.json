@@ -5924,6 +5924,7 @@
     "localSession": "Choose a local session",
     "upload": "Upload",
     "refresh": "Refresh cloud sessions",
+    "partialList": "Some sessions may be missing. Unreadable device indexes: {{devices}}. Check your connection and encryption key, then refresh.",
     "empty": "Refresh to see saved sessions.",
     "view": "View",
     "restore": "Restore",

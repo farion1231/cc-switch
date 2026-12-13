@@ -22,7 +22,10 @@ export const sessionCloudApi = {
   save: (options: SessionCloudOptions) =>
     invoke<void>("set_session_cloud_options", { options }),
   list: (backend: SessionCloudBackend) =>
-    invoke<CloudSession[]>("list_cloud_sessions", { backend }),
+    invoke<{ sessions: CloudSession[]; skippedDevices: number }>(
+      "list_cloud_sessions",
+      { backend },
+    ),
   upload: (
     backend: SessionCloudBackend,
     session: { providerId: string; sessionId: string; sourcePath: string },

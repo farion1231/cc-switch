@@ -1,4 +1,6 @@
-use crate::services::session_sync::{self, Backend, LocalSession, RemoteSession, SyncOptions};
+use crate::services::session_sync::{
+    self, Backend, LocalSession, RemoteSession, SessionList, SyncOptions,
+};
 #[tauri::command]
 pub async fn get_session_cloud_options() -> Result<SyncOptions, String> {
     Ok(crate::settings::get_settings().session_cloud_sync)
@@ -8,7 +10,7 @@ pub async fn set_session_cloud_options(options: SyncOptions) -> Result<(), Strin
     crate::settings::set_session_cloud_sync(options).map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub async fn list_cloud_sessions(backend: Backend) -> Result<Vec<RemoteSession>, String> {
+pub async fn list_cloud_sessions(backend: Backend) -> Result<SessionList, String> {
     session_sync::list(backend).await
 }
 #[tauri::command]

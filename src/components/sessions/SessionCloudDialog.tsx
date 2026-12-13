@@ -43,6 +43,7 @@ export function SessionCloudDialog({
   const query = useQueryClient();
   const [options, setOptions] = useState<SessionCloudOptions>();
   const [entries, setEntries] = useState<CloudSession[]>([]);
+  const [skippedDevices, setSkippedDevices] = useState(0);
   const [selected, setSelected] = useState("");
   const [previewClient, setPreviewClient] = useState("Codex");
   const [pending, setPending] = useState(false);
@@ -85,6 +86,7 @@ export function SessionCloudDialog({
     await sessionCloudApi.save(next);
     setOptions(next);
     setEntries([]);
+    setSkippedDevices(0);
     setPreview(null);
   }
   return (
@@ -204,13 +206,20 @@ export function SessionCloudDialog({
                 disabled={pending}
                 onClick={() =>
                   void run(async () => {
-                    setEntries(await sessionCloudApi.list(options.backend));
+                    const result = await sessionCloudApi.list(options.backend);
+                    setEntries(result.sessions);
+                    setSkippedDevices(result.skippedDevices);
                     setPreview(null);
                   })
                 }
               >
                 {t("sessionCloud.refresh")}
               </Button>
+              {skippedDevices > 0 && (
+                <p role="alert" className="m-0 text-caption text-warning-text">
+                  {t("sessionCloud.partialList", { devices: skippedDevices })}
+                </p>
+              )}
               <div className="max-h-72 overflow-y-auto rounded-panel border border-border">
                 {entries.length === 0 ? (
                   <p className="m-0 p-3 text-body text-fg-2">

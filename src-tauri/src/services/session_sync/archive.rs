@@ -176,10 +176,9 @@ pub(super) fn capture(provider: &str, id: &str, source: &str) -> Result<SessionA
     capture_file(&meta, &path, &root)
 }
 
-pub(super) fn source_stamp(
-    provider: &str,
-    source: &Path,
-) -> Result<Vec<(PathBuf, u64, u128)>, String> {
+pub(super) type SourceStamp = Vec<(PathBuf, u64, u128)>;
+
+pub(super) fn source_stamp(provider: &str, source: &Path) -> Result<SourceStamp, String> {
     let mut files = vec![source.to_path_buf()];
     if provider == "claude" {
         let directory = source.with_extension("").join("subagents");

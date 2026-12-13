@@ -5924,6 +5924,7 @@
     "localSession": "选择本机会话",
     "upload": "上传",
     "refresh": "刷新云端会话",
+    "partialList": "有 {{devices}} 台设备的会话索引无法读取，列表可能不完整。请检查连接和加密密钥后刷新。",
     "empty": "点击刷新，查看已上传的会话。",
     "view": "查看",
     "restore": "恢复",

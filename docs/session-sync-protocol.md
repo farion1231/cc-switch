@@ -13,7 +13,9 @@ Both object types use `sync_crypto::encrypt/decrypt` (`CCSWITCH ENC v2`), with t
 
 A device index is `{version:1,deviceId,entries}`. Each entry records the client, logical session UUID, content hash, optional parent hash, source mtime/size, title, project path, timestamp and publishing device. An uploader reads only its own index, uploads a content-addressed object first, then publishes its encrypted index. It never rewrites another device's index and does not require `If-None-Match` support. A failed index write can leave an unreferenced object; it cannot remove a peer's entries.
 
-Readers list the indexes directory and download only those small indexes. Duplicate content hashes are deduplicated; revisions referenced as parents are hidden from the latest-version list. Multiple remaining heads for a logical session are shown as conflicts. No clock-based winner is chosen.
+Readers list the indexes directory and download only those small indexes. If a device index cannot be read or decrypted, the list shows the readable sessions and a count of skipped devices. A failed directory listing or a nonempty directory with no readable indexes returns an error. The first write still requires a successful key check when the store already has an index.
+
+Duplicate content hashes are deduplicated. Revisions referenced as parents are hidden from the latest-version list. Multiple remaining heads for a logical session are shown as conflicts. No clock-based winner is chosen.
 
 Native restore creates a new UUID and relocates the workspace and Codex provider bucket. A private local origin map keeps that native copy associated with the logical cloud session when it is uploaded again. Repeating the same restore into the same project returns the existing restored path.
 

@@ -5924,6 +5924,7 @@
     "localSession": "Lokale Sitzung wählen",
     "upload": "Hochladen",
     "refresh": "Cloud-Sitzungen aktualisieren",
+    "partialList": "Die Liste ist möglicherweise unvollständig. Nicht lesbare Geräteindizes: {{devices}}. Prüfe die Verbindung und den Verschlüsselungsschlüssel und aktualisiere die Liste.",
     "empty": "Aktualisieren, um gespeicherte Sitzungen zu sehen.",
     "view": "Ansehen",
     "restore": "Wiederherstellen",
