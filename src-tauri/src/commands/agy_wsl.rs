@@ -134,11 +134,6 @@ impl WslEnvCarrier {
         out.push(("WSLENV".to_string(), entries.join(":")));
         out
     }
-
-    #[cfg(target_os = "windows")]
-    pub(crate) fn into_env(self) -> Vec<(String, String)> {
-        self.into_env_with_base(std::env::var("WSLENV").ok().as_deref())
-    }
 }
 
 /// Outer `sh -c` snippet executed via `wsl.exe -d <distro> --exec sh -c ...`.
