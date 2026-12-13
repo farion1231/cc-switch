@@ -1,7 +1,5 @@
 use super::codex_oauth::CodexOAuthState;
-use crate::proxy::providers::codex_oauth_auth::{
-    CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR,
-};
+use crate::proxy::providers::codex_oauth_auth::{CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR};
 use crate::proxy::sse::{split_sse_lines, strip_sse_field, SseBuffer};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -63,7 +61,11 @@ fn event(block: &str) -> Option<Probe> {
         .join("\n");
     let body: Value = serde_json::from_str(&data).ok()?;
     match body["type"].as_str() {
-        Some("response.completed") if body["response"]["error"].is_null() => Some(Probe::Available),
+        Some("response.completed")
+            if body["response"]["status"] == "completed" && body["response"]["error"].is_null() =>
+        {
+            Some(Probe::Available)
+        }
         Some("error" | "response.failed" | "response.incomplete" | "response.completed") => {
             Some(failure(200, &body))
         }
@@ -109,17 +111,17 @@ pub async fn check_codex_capacity(
     account_id: String,
     model: String,
     state: tauri::State<'_, CodexOAuthState>,
-) -> Probe {
+) -> Result<Probe, String> {
     let model = model.trim();
     if account_id.trim().is_empty() || model.is_empty() || model.len() > 128 {
-        return Probe::Unknown;
+        return Err("Missing account or invalid model".into());
     }
     let manager = &state.0;
     let Ok(account) = manager.chatgpt_account_id_for_account(&account_id).await else {
-        return Probe::Auth;
+        return Ok(Probe::Auth);
     };
     let Ok(token) = manager.get_valid_token_for_account(&account_id).await else {
-        return Probe::Unknown;
+        return Ok(Probe::Unknown);
     };
     // Direct request: no provider routing, failover or default-account fallback.
     let request = crate::proxy::http_client::get()
@@ -135,10 +137,10 @@ pub async fn check_codex_capacity(
             "instructions": "Reply only OK.",
             "input": [{"role":"user","content":[{"type":"input_text","text":"OK"}]}]
         }));
-    match request.send().await {
+    Ok(match request.send().await {
         Ok(response) => read_probe(response).await.unwrap_or(Probe::Network),
         Err(_) => Probe::Network,
-    }
+    })
 }
 
 #[cfg(test)]
