@@ -2102,10 +2102,7 @@ pub(crate) fn has_non_empty_previous_response_id(body: &Value) -> bool {
 ///   `instructions: ""`）。
 /// - `is_codex_oauth = false`：使用标准 Responses 内容块
 ///   `[{"type": "input_text", "text": ...}]`，并移除顶层 `instructions`。
-pub(crate) fn promote_instructions_to_developer(
-    result: &mut Value,
-    is_codex_oauth: bool,
-) -> bool {
+pub(crate) fn promote_instructions_to_developer(result: &mut Value, is_codex_oauth: bool) -> bool {
     if !uses_leading_developer_instructions(result.get("model").and_then(Value::as_str)) {
         return false;
     }
