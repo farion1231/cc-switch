@@ -1,5 +1,7 @@
 use super::codex_oauth::CodexOAuthState;
-use crate::proxy::providers::codex_oauth_auth::{CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR};
+use crate::proxy::providers::codex_oauth_auth::{
+    CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR,
+};
 use crate::proxy::sse::{split_sse_lines, strip_sse_field, SseBuffer};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -103,9 +105,8 @@ async fn read_probe(mut response: reqwest::Response) -> reqwest::Result<Probe> {
     }
     if status.is_success() {
         let tail = stream.pending();
-        return Ok(event(tail).unwrap_or_else(|| {
-            failure(200, &serde_json::from_str(tail).unwrap_or_default())
-        }));
+        return Ok(event(tail)
+            .unwrap_or_else(|| failure(200, &serde_json::from_str(tail).unwrap_or_default())));
     }
     let body = serde_json::from_slice(&raw)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).into_owned()));
@@ -172,7 +173,8 @@ mod tests {
     fn waits_for_terminal_event() {
         assert_eq!(event(r#"data: {"type":"response.created"}"#), None);
         assert_eq!(event("data: [DONE]"), None);
-        let failed = r#"data: {"type":"response.failed","response":{"error":{"code":"capacity_exceeded"}}}"#;
+        let failed =
+            r#"data: {"type":"response.failed","response":{"error":{"code":"capacity_exceeded"}}}"#;
         assert_eq!(event(failed), Some(Probe::Capacity));
         let done = r#"data: {"type":"response.completed","response":{"status":"completed"}}"#;
         assert_eq!(event(done), Some(Probe::Available));
