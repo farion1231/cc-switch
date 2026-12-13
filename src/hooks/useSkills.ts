@@ -357,6 +357,7 @@ export function useToggleSkillApp() {
       id: string;
       app: AppId;
       enabled: boolean;
+      retryUpdateHash?: string;
     }) => skillsApi.toggleApp(id, app, enabled),
     // 乐观更新：点了格子立刻翻过来，不等写完再刷新；失败时只回滚这一格。
     // 不能整份还原发起前的列表：几次开关可能同时在途（如发现页并发安装到多个应用），
@@ -377,9 +378,18 @@ export function useToggleSkillApp() {
         setInstalledSkillApp(queryClient, id, app, context.previous);
       }
     },
-    // 失败也重新拉一次：后端已按自己的状态回滚，以它为准
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
+    // 失败也重新拉一次。重试成功后以回读结果为准，不能用乐观更新的开关确认同步。
+    onSettled: async (ok, _error, { id, app, enabled, retryUpdateHash }) => {
+      const queryKey = ["skills", "installed"];
+      await queryClient.invalidateQueries({ queryKey });
+      if (!ok || !enabled || !retryUpdateHash) return;
+      const state = queryClient.getQueryState<InstalledSkill[]>(queryKey);
+      if (state?.status !== "success" || state.isInvalidated) return;
+      const skill = state.data?.find((item) => item.id === id);
+      if (skill?.apps[app] && skill.contentHash === retryUpdateHash) {
+        removeSkillUpdate(queryClient, id, retryUpdateHash);
+      }
+    },
   });
 }
 
@@ -650,6 +660,26 @@ export function useCheckSkillUpdates() {
   });
 }
 
+function removeSkillUpdate(
+  queryClient: QueryClient,
+  id: string,
+  remoteHash?: string,
+) {
+  queryClient.setQueryData<SkillUpdateCheckResult>(
+    ["skills", "updates"],
+    (data) => {
+      if (!data) return;
+      const updates = data.updates.filter(
+        (update) =>
+          update.id !== id ||
+          (remoteHash !== undefined && update.remoteHash !== remoteHash),
+      );
+      if (updates.length === data.updates.length) return;
+      return { ...data, updates };
+    },
+  );
+}
+
 /**
  * 更新单个 Skill
  */
@@ -673,16 +703,7 @@ export function useUpdateSkill() {
         },
       );
       if (!hasSkillUpdateSyncFailures(updatedOutcome)) {
-        queryClient.setQueryData<SkillUpdateCheckResult>(
-          ["skills", "updates"],
-          (oldData) => {
-            if (!oldData) return oldData;
-            return {
-              ...oldData,
-              updates: oldData.updates.filter((u) => u.id !== updatedSkill.id),
-            };
-          },
-        );
+        removeSkillUpdate(queryClient, updatedSkill.id);
       }
     },
     // Updating creates an uninstall-style backup before replacing SSOT files;

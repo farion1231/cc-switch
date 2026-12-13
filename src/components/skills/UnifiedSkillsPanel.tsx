@@ -480,10 +480,26 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     }
   };
 
-  const writeOne = async (id: string, app: AppId, enabled: boolean) => {
+  const writeOne = async (skill: InstalledSkill, app: AppId) => {
     if (!beginWrite()) return;
+    const { id } = skill;
+    const failure = fails[failKey(id, app)];
+    const enabled = failure ? failure.desired : !skill.apps[app];
     try {
-      await toggleAppMutation.mutateAsync({ id, app, enabled });
+      // 隐藏列也可能有未恢复的副本。只在重试最后一个失败格时核对更新版本。
+      const retryUpdateHash =
+        failure?.desired &&
+        !APP_IDS_WITH.skills.some(
+          (other) => other !== app && fails[failKey(id, other)],
+        )
+          ? updatesMap[id]?.remoteHash
+          : undefined;
+      await toggleAppMutation.mutateAsync({
+        id,
+        app,
+        enabled,
+        retryUpdateHash,
+      });
       recordResult(id, app, enabled);
     } catch (error) {
       recordResult(id, app, enabled, error);
@@ -1513,14 +1529,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                         return next;
                       })
                     }
-                    onCell={(app) => {
-                      const failure = fails[failKey(skill.id, app)];
-                      void writeOne(
-                        skill.id,
-                        app,
-                        failure ? failure.desired : !skill.apps[app],
-                      );
-                    }}
+                    onCell={(app) => void writeOne(skill, app)}
                     onOpenSource={() => void openDocs(skill)}
                     onFixSync={() => setStorageOpen(true)}
                     onUpdate={() => void updateIds([skill.id])}
