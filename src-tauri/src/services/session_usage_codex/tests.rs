@@ -5482,6 +5482,7 @@ fn test_prune_codex_replay_caches_drops_deleted_and_oversized_entries() {
                             max_timestamp: None,
                             has_token_without_timestamp: false,
                             high_water: None,
+                            verified_snapshot: false,
                         }),
                     },
                 );
