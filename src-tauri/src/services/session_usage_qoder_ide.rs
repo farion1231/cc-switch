@@ -3,7 +3,7 @@
 //! Qoder IDE (Electron) writes chat data to `<userData>/main.sqlite`:
 //! `chat_sessions` holds the session-level model, and `chat_session_messages`
 //! holds one assistant row per completed turn with `turn_total_tokens` (the
-//! total across all model calls in that turn, including subagents).
+//! total-token figure Qoder IDE shows for that turn).
 //!
 //! Qoder IDE does not split input/output/cache tokens in this database and
 //! does not store USD costs; account Credits are not USD. The importer stores
