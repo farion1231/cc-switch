@@ -3412,13 +3412,15 @@ requires_openai_auth = true`,
     apiFormat: "openai_responses",
     // 官方目录 2026-09-23 起改为四档（none/low/medium/high）、默认 low。
     // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration
+    // v2.6 三款收音频：Responses 的 input_audio + audio_url（data URL）正是 Codex 发的写法。
+    // https://mimo.mi.com/docs/en-US/api/chat/responses-post.md
     // 仅同步模型元数据，沿用现有工具传输配置。
     modelCatalog: modelCatalog([
       {
         model: "mimo-v2.6-pro",
         displayName: "MiMo V2.6 Pro",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3428,7 +3430,7 @@ requires_openai_auth = true`,
         model: "mimo-v2.6-flash",
         displayName: "MiMo V2.6 Flash",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3438,7 +3440,7 @@ requires_openai_auth = true`,
         model: "mimo-v2.6-pro-ultraspeed",
         displayName: "MiMo V2.6 Pro UltraSpeed",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3466,13 +3468,15 @@ requires_openai_auth = true`,
     apiFormat: "openai_responses",
     // 官方目录 2026-09-23 起改为四档（none/low/medium/high）、默认 low。
     // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration
+    // v2.6 三款收音频：Responses 的 input_audio + audio_url（data URL）正是 Codex 发的写法。
+    // https://mimo.mi.com/docs/en-US/api/chat/responses-post.md
     // 仅同步模型元数据，沿用现有工具传输配置。
     modelCatalog: modelCatalog([
       {
         model: "mimo-v2.6-pro",
         displayName: "MiMo V2.6 Pro",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3482,7 +3486,7 @@ requires_openai_auth = true`,
         model: "mimo-v2.6-flash",
         displayName: "MiMo V2.6 Flash",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
