@@ -214,6 +214,28 @@ pub(crate) fn strip_media_from_tool_value(
     replacement_block: &Value,
     replacement_text: &str,
 ) -> usize {
+    strip_media_from_tool_value_up_to(
+        value,
+        media_parts,
+        scope,
+        replacement_block,
+        replacement_text,
+        usize::MAX,
+    )
+}
+
+/// Same traversal as [`strip_media_from_tool_value`], but stops after `limit`
+/// replacements. The image cap removes a computed number of images, so it must
+/// not strip every image a tool output happens to carry.
+pub(crate) fn strip_media_from_tool_value_up_to(
+    value: &mut Value,
+    media_parts: &mut Vec<Value>,
+    scope: ToolMediaScope,
+    replacement_block: &Value,
+    replacement_text: &str,
+    limit: usize,
+) -> usize {
+    let mut remaining = limit;
     strip_media_from_tool_value_at_depth(
         value,
         media_parts,
@@ -221,8 +243,52 @@ pub(crate) fn strip_media_from_tool_value(
         replacement_block,
         replacement_text,
         false,
+        &mut remaining,
         0,
     )
+}
+
+/// Count the media payloads [`strip_media_from_tool_value`] would replace,
+/// using the same recognition rules and traversal boundaries.
+pub(crate) fn count_media_in_tool_value(value: &Value, scope: ToolMediaScope) -> usize {
+    count_media_in_tool_value_at_depth(value, scope, 0)
+}
+
+fn count_media_in_tool_value_at_depth(value: &Value, scope: ToolMediaScope, depth: usize) -> usize {
+    if depth > MAX_MEDIA_TRAVERSAL_DEPTH {
+        return 0;
+    }
+
+    match value {
+        Value::String(text) => {
+            if scope.allows(ToolMediaKind::Image) && whole_string_image_data_url(text).is_some() {
+                return 1;
+            }
+
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return 0;
+            }
+            serde_json::from_str::<Value>(trimmed)
+                .map(|parsed| count_media_in_tool_value_at_depth(&parsed, scope, depth + 1))
+                .unwrap_or(0)
+        }
+        Value::Array(items) => items
+            .iter()
+            .map(|item| count_media_in_tool_value_at_depth(item, scope, depth + 1))
+            .sum(),
+        Value::Object(_) => {
+            if chat_media_part_from_tool_part(value, scope).is_some() {
+                return 1;
+            }
+
+            value
+                .get("content")
+                .map(|content| count_media_in_tool_value_at_depth(content, scope, depth + 1))
+                .unwrap_or(0)
+        }
+        _ => 0,
+    }
 }
 
 /// Extract media and clamp residual large data/base64 scalars on media-bearing
@@ -236,6 +302,7 @@ pub(crate) fn strip_and_clamp_media_from_tool_value(
     replacement_block: &Value,
     replacement_text: &str,
 ) -> usize {
+    let mut remaining = usize::MAX;
     let replaced = strip_media_from_tool_value_at_depth(
         value,
         media_parts,
@@ -243,6 +310,7 @@ pub(crate) fn strip_and_clamp_media_from_tool_value(
         replacement_block,
         replacement_text,
         true,
+        &mut remaining,
         0,
     );
     if replaced > 0 {
@@ -318,6 +386,7 @@ fn tool_output_contains_media_at_depth(value: &Value, scope: ToolMediaScope, dep
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn strip_media_from_tool_value_at_depth(
     value: &mut Value,
     media_parts: &mut Vec<Value>,
@@ -325,9 +394,10 @@ fn strip_media_from_tool_value_at_depth(
     replacement_block: &Value,
     replacement_text: &str,
     clamp_parsed_strings: bool,
+    remaining: &mut usize,
     depth: usize,
 ) -> usize {
-    if depth > MAX_MEDIA_TRAVERSAL_DEPTH {
+    if depth > MAX_MEDIA_TRAVERSAL_DEPTH || *remaining == 0 {
         return 0;
     }
 
@@ -337,6 +407,7 @@ fn strip_media_from_tool_value_at_depth(
                 if let Some(media_part) = whole_string_image_data_url(text) {
                     media_parts.push(media_part);
                     *text = replacement_text.to_string();
+                    *remaining -= 1;
                     return 1;
                 }
             }
@@ -355,6 +426,7 @@ fn strip_media_from_tool_value_at_depth(
                 replacement_block,
                 replacement_text,
                 clamp_parsed_strings,
+                remaining,
                 depth + 1,
             );
             if replaced > 0 {
@@ -365,24 +437,30 @@ fn strip_media_from_tool_value_at_depth(
             }
             replaced
         }
-        Value::Array(items) => items
-            .iter_mut()
-            .map(|item| {
-                strip_media_from_tool_value_at_depth(
+        Value::Array(items) => {
+            let mut replaced = 0usize;
+            for item in items {
+                if *remaining == 0 {
+                    break;
+                }
+                replaced += strip_media_from_tool_value_at_depth(
                     item,
                     media_parts,
                     scope,
                     replacement_block,
                     replacement_text,
                     clamp_parsed_strings,
+                    remaining,
                     depth + 1,
-                )
-            })
-            .sum(),
+                );
+            }
+            replaced
+        }
         Value::Object(_) => {
             if let Some(media_part) = chat_media_part_from_tool_part(value, scope) {
                 media_parts.push(media_part);
                 *value = replacement_block.clone();
+                *remaining -= 1;
                 return 1;
             }
 
@@ -398,6 +476,7 @@ fn strip_media_from_tool_value_at_depth(
                         replacement_block,
                         replacement_text,
                         clamp_parsed_strings,
+                        remaining,
                         depth + 1,
                     )
                 })
@@ -1018,6 +1097,87 @@ mod tests {
             ToolMediaScope::AllSupported,
             &replacement,
             "moved",
+        );
+
+        assert_eq!(replaced, 0);
+        assert!(media.is_empty());
+        assert_eq!(canonical_json_string(&value), before);
+    }
+
+    #[test]
+    fn count_media_matches_strip_traversal() {
+        let embedded = json!({
+            "content": [{"type": "input_image", "image_url": "data:image/png;base64,c"}]
+        })
+        .to_string();
+        let value = json!({
+            "content": [
+                {"type": "input_text", "text": "shot"},
+                {"type": "input_image", "image_url": "data:image/png;base64,a"},
+                {"content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,b"}}]},
+                embedded
+            ]
+        });
+
+        let count = count_media_in_tool_value(&value, ToolMediaScope::ImagesOnly);
+        assert_eq!(count, 3);
+
+        let mut stripped = value.clone();
+        let replacement = json!({"type": "input_text", "text": "dropped"});
+        let mut media = Vec::new();
+        let replaced = strip_media_from_tool_value(
+            &mut stripped,
+            &mut media,
+            ToolMediaScope::ImagesOnly,
+            &replacement,
+            "dropped",
+        );
+
+        assert_eq!(replaced, count);
+        assert_eq!(media.len(), count);
+    }
+
+    #[test]
+    fn strip_media_up_to_stops_at_the_limit() {
+        let mut value = json!([
+            {"type": "input_image", "image_url": "data:image/png;base64,a"},
+            {"type": "input_image", "image_url": "data:image/png;base64,b"},
+            {"type": "input_image", "image_url": "data:image/png;base64,c"}
+        ]);
+        let replacement = json!({"type": "input_text", "text": "dropped"});
+        let mut media = Vec::new();
+
+        let replaced = strip_media_from_tool_value_up_to(
+            &mut value,
+            &mut media,
+            ToolMediaScope::ImagesOnly,
+            &replacement,
+            "dropped",
+            2,
+        );
+
+        assert_eq!(replaced, 2);
+        assert_eq!(media.len(), 2);
+        assert_eq!(value[0]["type"], "input_text");
+        assert_eq!(value[1]["type"], "input_text");
+        assert_eq!(value[2]["type"], "input_image");
+    }
+
+    #[test]
+    fn strip_media_up_to_zero_leaves_value_untouched() {
+        let mut value = json!([
+            {"type": "input_image", "image_url": "data:image/png;base64,a"}
+        ]);
+        let before = canonical_json_string(&value);
+        let mut media = Vec::new();
+
+        let replaced = strip_media_from_tool_value_up_to(
+            &mut value,
+            &mut media,
+            ToolMediaScope::ImagesOnly,
+            &json!({"type": "input_text", "text": "dropped"}),
+            "dropped",
+            0,
         );
 
         assert_eq!(replaced, 0);
