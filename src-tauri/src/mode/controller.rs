@@ -28,8 +28,8 @@ use crate::error::AppError;
 use crate::live::engine::DeviceStore;
 use crate::live::project::agy::{self as agy_project, AgyProjection};
 use crate::live::project::claude::{
-    direct_patch, proxy_projection, ClaudeProjection, ProxyAuth, StackRoleModel,
-    PROXY_TOKEN_PLACEHOLDER,
+    self as claude_project, direct_patch, proxy_projection, ClaudeProjection, ProxyAuth,
+    StackRoleModel, PROXY_TOKEN_PLACEHOLDER,
 };
 use crate::live::project::gemini::GeminiProjection;
 use crate::live::project::grok::GrokProjection;
@@ -196,13 +196,15 @@ fn claude_proxy_auth(provider: &Provider) -> ProxyAuth {
 
 /// `stack` 是发布的 Stack 模型，`stack_default` 是四档别名指向的模型（Stack 模式下默认那家
 /// 列表里的第一个，见 [`stack::claude_route_default`]；路由模式为 `None`）。`others` 是其余
-/// 发布模型的成员，它们的兼容开关按 [`with_member_switches`] 并进契约。
+/// 发布模型的成员，它们的兼容开关按 [`with_member_switches`] 并进契约。`selected` 是
+/// `settings.json` 里 `/model` 存下的选择（[`live_claude_model`]）。
 fn claude_contract(
     route: &Provider,
     proxy_url: &str,
     stack: &[StackModel],
     stack_default: Option<&StackModel>,
     others: &[&Provider],
+    selected: Option<&str>,
 ) -> (ClaudeProjection, Contract) {
     let mut projection = proxy_projection(
         &ClaudeProjection::of(&route.settings_config),
@@ -214,7 +216,7 @@ fn claude_contract(
             name: &model.name,
         }),
     );
-    with_stack_models(&mut projection, stack);
+    with_stack_models(&mut projection, stack, selected);
     if !stack.is_empty() {
         let others: Vec<_> = others
             .iter()
@@ -234,11 +236,30 @@ const CLAUDE_MAX_CONTEXT_ENV: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 const CLAUDE_MODEL_PICKER: &str = "modelPicker";
 
 /// 发布了 Stack 模型时：`/model` 换成 Stack 模型列表；`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 改由
-/// Stack 模型决定，取非 1M 模型里最小的窗口（等于默认 200K 时不写）。四档别名也写成 Stack id，
-/// 同样受 MAX 约束；1M 的 Stack 模型不受 MAX 影响。没有发布 Stack 模型时契约和原来逐字节一致。
-fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
+/// Stack 模型决定（[`stack_max_context`]）。200K 也显式写入：Claude Code 热加载时只覆盖
+/// 环境变量，删除设置里的键不会清掉运行中进程的旧值。没有发布 Stack 模型时契约和原来一致。
+///
+/// `selected` 是 `/model` 存下的选择：保留有效选择，但按当前发布的 id 更新 1M 标记，避免
+/// 编辑窗口后旧标记继续生效。档位别名由对应的环境变量决定窗口，不保留显式的 1M 后缀。
+/// 补丁会清掉顶层的 `model`；已移除成员的 Stack id 不保留（发出去只会报错）。
+fn with_stack_models(
+    projection: &mut ClaudeProjection,
+    stack: &[StackModel],
+    selected: Option<&str>,
+) {
     if stack.is_empty() {
         return;
+    }
+    let picked = selected.and_then(|selected| stack::claude_selected(stack, selected));
+    let selected = picked.map(|model| model.id.as_str()).or_else(|| {
+        selected
+            .filter(|selected| claude_project::is_tier_alias(selected))
+            .map(crate::proxy::model_mapper::strip_one_m_suffix_for_upstream)
+    });
+    if let Some(selected) = selected {
+        projection
+            .top
+            .insert("model".to_string(), Value::String(selected.to_string()));
     }
     let options: Vec<Value> = stack
         .iter()
@@ -254,18 +275,36 @@ fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
         CLAUDE_MODEL_PICKER.to_string(),
         json!({ "replaceBuiltInOptions": true, "options": options }),
     );
-    projection.exclusive.shift_remove(CLAUDE_MAX_CONTEXT_ENV);
-    let smallest = stack
+    projection.exclusive.insert(
+        CLAUDE_MAX_CONTEXT_ENV.to_string(),
+        Value::String(stack_max_context(stack).to_string()),
+    );
+}
+
+/// Stack 模式下共享的 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`，取所有非 1M 模型的最小窗口。
+/// 用户级 `model` 只是新会话的默认选择；`--model`、项目配置、仅本会话的 `/model` 选择和
+/// 并行会话都可以用别的模型，不能据此提高所有会话共用的 MAX。1M 模型通过后缀声明窗口。
+///
+/// 全是 1M 时也写回默认 200K，覆盖进程里可能残留的旧 MAX；带 1M 标记的模型不受它影响。
+fn stack_max_context(stack: &[StackModel]) -> u64 {
+    stack
         .iter()
         .filter(|model| !model.one_m)
         .map(|model| model.window)
-        .min();
-    if let Some(window) = smallest.filter(|window| *window != stack::CLAUDE_DEFAULT_WINDOW) {
-        projection.exclusive.insert(
-            CLAUDE_MAX_CONTEXT_ENV.to_string(),
-            Value::String(window.to_string()),
-        );
-    }
+        .min()
+        .unwrap_or(stack::CLAUDE_DEFAULT_WINDOW)
+}
+
+/// `settings.json` 顶层的 `model`（`/model` 存下的选择）。读不出、没有时为 `None`。
+fn live_claude_model() -> Option<String> {
+    let path = crate::config::get_claude_settings_path();
+    let text = std::fs::read_to_string(path).ok()?;
+    let doc: Value = serde_json::from_str(&text).ok()?;
+    doc.get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map(str::to_string)
 }
 
 /// 关掉某个功能的兼容开关：任何一家要关，契约就关（值取第一个要关的那家的）。上游不支持的
@@ -457,12 +496,14 @@ async fn write_proxy(
                 .filter(|member| !member.route)
                 .map(|member| &member.provider)
                 .collect();
+            let selected = live_claude_model();
             let (projection, contract) = claude_contract(
                 route,
                 &proxy_url,
                 &published,
                 stack_default.as_ref(),
                 &others,
+                selected.as_deref(),
             );
             let unchanged = !force && live_now.has_contract(&contract.key);
             let mut patch = direct_patch(live_now.claude_exclusive_owner().as_ref(), &projection);
