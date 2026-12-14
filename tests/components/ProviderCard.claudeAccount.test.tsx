@@ -131,6 +131,23 @@ describe("ProviderCard with a Claude official account", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the plan name Claude Code cached from the server for the default login", async () => {
+    getClaudeDefaultPlan.mockReset().mockResolvedValue({
+      subscriptionType: "max",
+      rateLimitTier: "default_claude_max_20x",
+      displayName: "Ultra Plus",
+    });
+    renderCard({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+      websiteUrl: "https://www.anthropic.com/claude-code",
+      settingsConfig: { env: {} },
+      meta: officialUsage(true),
+    });
+    expect(await screen.findByText("· Ultra Plus")).toBeInTheDocument();
+  });
+
   it("doesn't read the default login's plan when usage is off or an account is bound", () => {
     getClaudeDefaultPlan.mockReset();
     renderCard(boundCard());

@@ -183,7 +183,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "OmO Native",
             "Copilot CLI",
             "WorkBuddy",
-            "CodeBuddy",
+            "CodeBuddy CLI",
             "ZCode",
             "Qoder CLI",
         ]

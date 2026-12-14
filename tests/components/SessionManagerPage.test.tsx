@@ -321,6 +321,16 @@ describe("SessionManagerPage", () => {
     );
   });
 
+  it("starts on all apps when opened without an app filter", async () => {
+    renderPage("all");
+
+    await screen.findByRole("button", { name: "Alpha Session" });
+    expect(screen.getByText("Claude Session")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
+      "全部应用",
+    );
+  });
+
   it("collapses a project group and remembers it", async () => {
     renderPage("codex");
 
@@ -624,6 +634,40 @@ describe("SessionManagerPage", () => {
     expect(
       within(sessionList()).getByRole("heading", { name: "更早" }),
     ).toBeInTheDocument();
+  });
+
+  it("does not report empty apps while the session list is still loading", async () => {
+    let resolveList: (sessions: SessionMeta[]) => void = () => undefined;
+    const list = vi.spyOn(sessionsApi, "list").mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    try {
+      renderPage("codex");
+
+      expect(
+        await screen.findByText("加载会话中...", { selector: "[role=status]" }),
+      ).toBeInTheDocument();
+      const trigger = screen.getByRole("button", { name: /^应用：/ });
+      expect(trigger).not.toHaveTextContent("无会话");
+      await openAppMenu();
+      const menu = await screen.findByRole("menu");
+      expect(menu).not.toHaveTextContent("无会话");
+      expect(
+        within(menu).getAllByRole("menuitemradio")[0],
+      ).not.toHaveTextContent("全部应用0");
+
+      // 加载完确实没有会话的，才标成「无会话」
+      resolveList([]);
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("menu")).getAllByRole("menuitemradio")[1],
+        ).toHaveTextContent("无会话"),
+      );
+    } finally {
+      list.mockRestore();
+    }
   });
 
   it("only offers apps that are shown in the sidebar", async () => {

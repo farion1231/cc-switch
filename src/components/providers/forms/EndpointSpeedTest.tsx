@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Zap, Loader2, Plus, X, AlertCircle, Save } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import { vscodeApi } from "@/lib/api/vscode";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import type { CustomEndpoint, EndpointCandidate } from "@/types";
@@ -554,14 +554,13 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
               }}
               className="flex-1"
             />
-            <Button
-              type="button"
+            <IconButton
+              label={t("common.add")}
               onClick={handleAddEndpoint}
               variant="outline"
-              size="icon"
             >
-              <Plus className="h-4 w-4" />
-            </Button>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+            </IconButton>
           </div>
           {addError && (
             <div className="flex items-center gap-1.5 text-xs text-danger-text">
@@ -634,13 +633,16 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
 
                     <button
                       type="button"
+                      aria-label={t("endpointTest.removeEndpoint", {
+                        url: entry.url,
+                      })}
                       onClick={(event) => {
                         event.stopPropagation();
                         handleRemoveEndpoint(entry);
                       }}
-                      className="opacity-0 transition hover:text-danger-text group-hover:opacity-100"
+                      className="opacity-0 transition hover:text-danger-text focus-visible:opacity-100 group-hover:opacity-100"
                     >
-                      <X className="h-4 w-4" />
+                      <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>

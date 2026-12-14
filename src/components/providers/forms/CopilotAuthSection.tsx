@@ -194,7 +194,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
           value={selectedAccountId || "none"}
           onValueChange={handleAccountSelect}
         >
-          <SelectTrigger>
+          <SelectTrigger aria-label={t("copilot.githubAccount", "GitHub 账号")}>
             <SelectValue
               placeholder={t(
                 "copilot.selectAccountPlaceholder",

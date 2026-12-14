@@ -23,7 +23,7 @@ export const APP_DISPLAY_NAME: Record<AppId, string> = {
   "omo-native": "OmO Native",
   copilot: "Copilot CLI",
   workbuddy: "WorkBuddy",
-  codebuddy: "CodeBuddy",
+  codebuddy: "CodeBuddy CLI",
   zcode: "ZCode",
 };
 

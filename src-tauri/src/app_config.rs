@@ -540,7 +540,7 @@ impl AppType {
             AppType::Omp => "Oh My Pi",
             AppType::OmoNative => "OmO Native",
             AppType::Copilot => "Copilot CLI",
-            AppType::Codebuddy => "CodeBuddy",
+            AppType::Codebuddy => "CodeBuddy CLI",
             AppType::ZCode => "ZCode",
             AppType::Qoder => "Qoder CLI",
         }

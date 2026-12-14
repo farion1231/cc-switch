@@ -617,17 +617,65 @@ pub fn set_default_model(model: &str) -> Result<(), AppError> {
     .map(|_| ())
 }
 
-pub fn get_mcp_servers() -> Result<Map<String, Value>, AppError> {
-    let config = read_opencode_config()?;
-    Ok(config
-        .get("mcp")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default())
+/// OpenCode v2 keys reserved inside `mcp`: `servers` holds native declarations and
+/// `timeout` the shared defaults, unless the value is itself a legacy server entry.
+fn is_mcp_reserved_key(key: &str, value: &Value) -> bool {
+    (key == "servers" || key == "timeout")
+        && !value
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t == "local" || t == "remote")
 }
 
+/// Native v2 servers live in `mcp.servers.<name>`; v2 still loads flat legacy
+/// `mcp.<name>` entries, with the native one winning on the same name.
+fn native_mcp_servers(config: &Value) -> Option<&Map<String, Value>> {
+    let servers = config.get("mcp")?.get("servers")?;
+    if is_mcp_reserved_key("servers", servers) {
+        servers.as_object()
+    } else {
+        None
+    }
+}
+
+pub fn get_mcp_servers() -> Result<Map<String, Value>, AppError> {
+    let config = read_opencode_config()?;
+    let mut servers: Map<String, Value> = config
+        .get("mcp")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| !is_mcp_reserved_key(key, value))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if let Some(native) = native_mcp_servers(&config) {
+        servers.extend(native.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    Ok(servers)
+}
+
+/// Writes into `mcp.servers` when the file already uses the v2 layout, otherwise
+/// as a flat `mcp.<id>` entry, which both v1 and v2 load.
 pub fn set_mcp_server(id: &str, config: Value) -> Result<(), AppError> {
     edit_config(get_opencode_config_path, |full_config| {
+        if native_mcp_servers(full_config).is_some() {
+            let mcp = &mut full_config["mcp"];
+            // A flat entry of the same name would be shadowed and flagged as a conflict.
+            if !mcp.get(id).is_some_and(|v| is_mcp_reserved_key(id, v)) {
+                if let Some(mcp) = mcp.as_object_mut() {
+                    mcp.remove(id);
+                }
+            }
+            let mut config = config;
+            // v2 has `disabled` instead of v1's `enabled`; an enabled server needs neither.
+            if let Some(obj) = config.as_object_mut() {
+                if obj.get("enabled") == Some(&Value::Bool(true)) {
+                    obj.remove("enabled");
+                }
+            }
+            mcp["servers"][id] = config;
+            return;
+        }
         if !full_config.get("mcp").is_some_and(Value::is_object) {
             if full_config.get("mcp").is_some() {
                 log::warn!(
@@ -641,9 +689,20 @@ pub fn set_mcp_server(id: &str, config: Value) -> Result<(), AppError> {
     .map(|_| ())
 }
 
+/// Removes the server from both layouts so a shadowed entry cannot resurface.
 pub fn remove_mcp_server(id: &str) -> Result<(), AppError> {
     edit_config(get_opencode_config_path, |config| {
-        if let Some(mcp) = config.get_mut("mcp").and_then(Value::as_object_mut) {
+        let Some(mcp) = config.get_mut("mcp").and_then(Value::as_object_mut) else {
+            return;
+        };
+        if let Some(servers) = mcp
+            .get_mut("servers")
+            .filter(|v| is_mcp_reserved_key("servers", v))
+            .and_then(Value::as_object_mut)
+        {
+            servers.remove(id);
+        }
+        if !mcp.get(id).is_some_and(|v| is_mcp_reserved_key(id, v)) {
             mcp.remove(id);
         }
     })
@@ -1191,6 +1250,89 @@ mod tests {
             config["model"], "keep-me",
             "unrelated user config must be preserved"
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mcp_servers_follow_v2_layout_when_present() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{
+  // v2 layout
+  "mcp": {
+    "timeout": {"startup": 1000},
+    "servers": {"native": {"type": "remote", "url": "https://native"}},
+    "legacy": {"type": "local", "command": ["old"]},
+    "dup": {"type": "local", "command": ["flat"]}
+  }
+}"#,
+        );
+        set_mcp_server(
+            "dup",
+            json!({"type": "local", "command": ["new"], "enabled": true}),
+        )
+        .unwrap();
+
+        let servers = get_mcp_servers().unwrap();
+        let mut names: Vec<_> = servers.keys().cloned().collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["dup", "legacy", "native"],
+            "reserved keys are not servers"
+        );
+        assert_eq!(servers["dup"], json!({"type": "local", "command": ["new"]}));
+
+        let config = read_opencode_config().unwrap();
+        assert!(config["mcp"].get("dup").is_none(), "flat duplicate dropped");
+        assert_eq!(config["mcp"]["timeout"], json!({"startup": 1000}));
+        let source = std::fs::read_to_string(get_opencode_config_path().unwrap()).unwrap();
+        assert!(source.contains("// v2 layout"), "comments preserved");
+
+        remove_mcp_server("legacy").unwrap();
+        remove_mcp_server("native").unwrap();
+        remove_mcp_server("servers").unwrap();
+        let config = read_opencode_config().unwrap();
+        assert_eq!(
+            config["mcp"],
+            json!({"timeout": {"startup": 1000}, "servers": {"dup": {"type": "local", "command": ["new"]}}})
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mcp_remove_clears_both_layouts_and_flat_layout_stays_flat() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{"mcp": {"servers": {"x": {"type": "local", "command": ["a"]}}, "x": {"type": "local", "command": ["b"]}}}"#,
+        );
+        remove_mcp_server("x").unwrap();
+        assert_eq!(
+            read_opencode_config().unwrap()["mcp"],
+            json!({"servers": {}})
+        );
+
+        // A legacy server literally named "servers" keeps the flat layout.
+        write_config(
+            temp.path(),
+            r#"{"mcp": {"servers": {"type": "remote", "url": "https://s"}}}"#,
+        );
+        set_mcp_server(
+            "y",
+            json!({"type": "local", "command": ["y"], "enabled": true}),
+        )
+        .unwrap();
+        let config = read_opencode_config().unwrap();
+        assert_eq!(config["mcp"]["y"]["enabled"], true);
+        assert!(get_mcp_servers().unwrap().contains_key("servers"));
+        remove_mcp_server("servers").unwrap();
+        assert!(read_opencode_config().unwrap()["mcp"]
+            .get("servers")
+            .is_none());
     }
 
     #[test]

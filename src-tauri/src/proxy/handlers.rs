@@ -22,6 +22,7 @@ use super::{
     providers::{
         codex_chat_common::extract_reasoning_field_text,
         codex_chat_history::record_responses_sse_stream,
+        codex_responses_sse::stamp_sequence_numbers,
         get_adapter, get_claude_api_format,
         streaming::create_anthropic_sse_stream,
         streaming_codex_anthropic::{
@@ -38,9 +39,9 @@ use super::{
     response_processor::{
         create_logged_passthrough_stream_with_model_rewrite,
         create_logged_passthrough_stream_with_terminal_hook, create_usage_collector,
-        process_response, read_decoded_body, strip_entity_headers_for_rebuilt_body,
-        strip_hop_by_hop_response_headers, terminal_value_response_succeeded,
-        usage_logging_enabled, SseUsageCollector,
+        is_sse_response, process_response, read_decoded_body,
+        strip_entity_headers_for_rebuilt_body, strip_hop_by_hop_response_headers,
+        terminal_value_response_succeeded, usage_logging_enabled, SseUsageCollector,
     },
     server::ProxyState,
     sse::{strip_sse_field, SseBlocks},
@@ -609,6 +610,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         state,
         &log.provider_id,
         log.multiplier,
+        false,
         log.app_type,
         &log.model,
         &log.request_model,
@@ -786,6 +788,7 @@ async fn handle_claude_transform(
                                 &state,
                                 &provider_id,
                                 multiplier,
+                                false,
                                 app_type_str,
                                 &model,
                                 &request_model,
@@ -1367,7 +1370,8 @@ async fn handle_responses_for_app(
 
     // Native Responses passthrough that needs namespace restoration (xAI or
     // OpenCode-Muse), xAI argument/schema compatibility, and/or Grok Build
-    // output_text.annotations normalization.
+    // fields Grok CLI deserializes as required (annotations, arguments,
+    // sequence_number).
     let restore_namespaces = super::providers::provider_needs_responses_namespace_flatten(
         &ctx.provider,
         ctx.outbound_model.as_deref(),
@@ -1376,20 +1380,21 @@ async fn handle_responses_for_app(
         &ctx.provider,
         ctx.outbound_model.as_deref(),
     );
-    let add_annotations = matches!(app_type, AppType::GrokBuild);
+    let grokbuild_compat = matches!(app_type, AppType::GrokBuild);
     let rewrite_options = NativeResponsesRewriteOptions {
         restore_namespaces,
         xai_sanitize,
-        add_output_text_annotations: add_annotations,
+        grokbuild_compat,
     };
     if should_use_native_responses_compat(
         rewrite_options.restore_namespaces || rewrite_options.xai_sanitize,
-        rewrite_options.add_output_text_annotations,
+        rewrite_options.grokbuild_compat,
     ) {
         return handle_codex_xai_native_responses_rewrite(
             response,
             &ctx,
             &state,
+            is_stream,
             connection_guard,
             namespace_restore_map,
             rewrite_options,
@@ -1681,20 +1686,21 @@ async fn handle_codex_late_arguments_repair(
 
 /// Response handler for native Responses routes that need namespace restoration
 /// (xAI or OpenCode-Muse), xAI request/response sanitization (direct, Copilot,
-/// or related routes), and/or Grok Build annotation normalization. Error bodies
+/// or related routes), and/or Grok Build required-field normalization. Error bodies
 /// pass through unchanged. Usage is collected exactly as `process_response`
 /// would (same `CODEX_PARSER_CONFIG`).
 #[derive(Clone, Copy, Debug)]
 struct NativeResponsesRewriteOptions {
     restore_namespaces: bool,
     xai_sanitize: bool,
-    add_output_text_annotations: bool,
+    grokbuild_compat: bool,
 }
 
 async fn handle_codex_xai_native_responses_rewrite(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
     state: &ProxyState,
+    is_stream: bool,
     connection_guard: Option<ActiveConnectionGuard>,
     restore_map: std::collections::HashMap<
         String,
@@ -1705,7 +1711,7 @@ async fn handle_codex_xai_native_responses_rewrite(
     let NativeResponsesRewriteOptions {
         restore_namespaces,
         xai_sanitize,
-        add_output_text_annotations,
+        grokbuild_compat,
     } = options;
     let status = response.status();
 
@@ -1718,7 +1724,7 @@ async fn handle_codex_xai_native_responses_rewrite(
             ctx,
             state,
             &CODEX_PARSER_CONFIG,
-            false,
+            is_stream,
             connection_guard,
         )
         .await;
@@ -1726,7 +1732,9 @@ async fn handle_codex_xai_native_responses_rewrite(
 
     let (response, mut terminal_hook) = response.take_success_terminal_hook();
 
-    if response.is_sse() {
+    // A streaming request whose upstream omitted Content-Type is still SSE;
+    // buffering it as JSON would stall the client and skip every rewrite.
+    if is_sse_response(&response, is_stream) {
         let builder = rewritten_sse_response_builder(status, response.headers());
 
         // Copilot: stabilize item IDs, then repair late tool arguments, then restore
@@ -1754,7 +1762,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                 restore_map,
                 restore_namespaces,
                 xai_sanitize,
-                add_output_text_annotations,
+                grokbuild_compat,
             );
         let usage_collector =
             create_usage_collector(ctx, state, status.as_u16(), &CODEX_PARSER_CONFIG);
@@ -1809,8 +1817,8 @@ async fn handle_codex_xai_native_responses_rewrite(
                     &mut value,
                 );
             }
-            if add_output_text_annotations {
-                super::providers::transform_native_responses::ensure_output_text_annotations(
+            if grokbuild_compat {
+                super::providers::transform_native_responses::ensure_required_response_fields(
                     &mut value,
                 );
             }
@@ -1830,6 +1838,8 @@ async fn handle_codex_xai_native_responses_rewrite(
                     .clone()
                     .unwrap_or_else(|| ctx.request_model.clone());
                 let app_type_str = ctx.app_type_str;
+                let fast = super::usage::codex_pricing::response_tier(&value)
+                    .unwrap_or(ctx.requested_fast);
                 tokio::spawn({
                     let state = state.clone();
                     let provider_id = ctx.provider.id.clone();
@@ -1841,6 +1851,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                             &state,
                             &provider_id,
                             multiplier,
+                            fast,
                             app_type_str,
                             &model,
                             &request_model,
@@ -1886,8 +1897,8 @@ async fn handle_codex_xai_native_responses_rewrite(
         })
 }
 
-fn should_use_native_responses_compat(native_compat: bool, add_annotations: bool) -> bool {
-    native_compat || add_annotations
+fn should_use_native_responses_compat(native_compat: bool, grokbuild_compat: bool) -> bool {
+    native_compat || grokbuild_compat
 }
 
 async fn handle_codex_chat_to_responses_transform(
@@ -1912,6 +1923,7 @@ async fn handle_codex_chat_to_responses_transform(
     if is_stream || response.is_sse() {
         let stream = response.bytes_stream();
         let sse_stream = create_responses_sse_stream_from_chat_with_context(stream, tool_context);
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         let sse_stream = record_responses_sse_stream(
             sse_stream,
             state.codex_chat_history.clone(),
@@ -1920,6 +1932,7 @@ async fn handle_codex_chat_to_responses_transform(
 
         let usage_collector = if usage_logging_enabled(state) {
             let state = state.clone();
+            let requested_fast = ctx.requested_fast;
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
             let request_model = ctx.request_model.clone();
@@ -1936,6 +1949,7 @@ async fn handle_codex_chat_to_responses_transform(
                 start_time,
                 Some(codex_stream_usage_event_filter),
                 move |events, first_token_ms| {
+                    let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
                     let usage =
                         TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
                     // 上游遵守 OpenAI 语义省略 usage 时，Chat→Responses 转换器会合成一个
@@ -1965,6 +1979,7 @@ async fn handle_codex_chat_to_responses_transform(
                             &state,
                             &provider_id,
                             multiplier,
+                            fast,
                             app_type_str,
                             &model,
                             &request_model,
@@ -2057,6 +2072,8 @@ async fn handle_codex_chat_to_responses_transform(
             "usage": transform_codex_chat::chat_usage_to_responses_usage(Some(usage)),
         }))
     });
+    let fast =
+        super::usage::codex_pricing::response_tier(&chat_response).unwrap_or(ctx.requested_fast);
     let converted = transform_codex_chat::chat_completion_to_response_with_context(
         chat_response,
         &tool_context,
@@ -2086,6 +2103,7 @@ async fn handle_codex_chat_to_responses_transform(
                     &state,
                     &provider_id,
                     multiplier,
+                    fast,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2180,6 +2198,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         let stream = response.bytes_stream();
         let sse_stream =
             create_responses_sse_stream_from_anthropic_with_context(stream, codex_tool_context);
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_anthropic_sse_response(
             sse_stream,
             ctx,
@@ -2229,6 +2248,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         let events =
             responses_sse_events_from_anthropic_message(&anthropic_response, codex_tool_context);
         let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_anthropic_sse_response(
             sse_stream,
             ctx,
@@ -2285,6 +2305,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     &state,
                     &provider_id,
                     multiplier,
+                    false,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2375,6 +2396,7 @@ fn build_codex_anthropic_sse_response(
                         &state,
                         &provider_id,
                         multiplier,
+                        false,
                         app_type_str,
                         &model,
                         &request_model,
@@ -3300,7 +3322,7 @@ pub(crate) fn responses_sse_to_response_value(body: &str) -> Result<Value, Proxy
 /// 仅在 JSON 解析已失败后调用：合法 JSON 不可能以这些前缀开头，误判面为零。
 /// 覆盖 SSE 规范的全部四种字段行；包含 ":" 是因为 OpenRouter 等会在流前发
 /// `: PROCESSING` 注释行。
-fn body_looks_like_sse(body: &str) -> bool {
+pub(crate) fn body_looks_like_sse(body: &str) -> bool {
     let trimmed = body.trim_start_matches('\u{feff}').trim_start();
     ["data:", "event:", "id:", "retry:", ":"]
         .iter()
@@ -3817,6 +3839,7 @@ async fn log_usage(
     state: &ProxyState,
     provider_id: &str,
     multiplier: rust_decimal::Decimal,
+    fast: bool,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -3854,6 +3877,12 @@ async fn log_usage(
         } else {
             model.clone()
         };
+        let multiplier = super::usage::codex_pricing::proxy_multiplier(
+            &app_type,
+            &pricing_model,
+            fast,
+            multiplier,
+        );
         logger.log_with_calculation(
             request_id,
             provider_id,
@@ -6015,12 +6044,13 @@ mod copilot_grok_responses_tests {
             upstream(&input),
             &ctx,
             &state,
+            true,
             None,
             restore_map,
             NativeResponsesRewriteOptions {
                 restore_namespaces: true,
                 xai_sanitize: true,
-                add_output_text_annotations: false,
+                grokbuild_compat: false,
             },
         )
         .await
@@ -6078,12 +6108,13 @@ mod copilot_grok_responses_tests {
             upstream(&input),
             &ctx,
             &state,
+            true,
             None,
             grok_namespace_restore_map(),
             NativeResponsesRewriteOptions {
                 restore_namespaces: true,
                 xai_sanitize: true,
-                add_output_text_annotations: false,
+                grokbuild_compat: false,
             },
         )
         .await
@@ -6134,12 +6165,13 @@ mod copilot_grok_responses_tests {
             ProxyResponse::buffered(StatusCode::OK, headers, Bytes::from(input.to_string())),
             &ctx,
             &state,
+            false,
             None,
             grok_namespace_restore_map(),
             NativeResponsesRewriteOptions {
                 restore_namespaces: true,
                 xai_sanitize: true,
-                add_output_text_annotations: false,
+                grokbuild_compat: false,
             },
         )
         .await
@@ -6168,12 +6200,13 @@ mod copilot_grok_responses_tests {
             ),
             &ctx,
             &state,
+            false,
             None,
             grok_namespace_restore_map(),
             NativeResponsesRewriteOptions {
                 restore_namespaces: true,
                 xai_sanitize: true,
-                add_output_text_annotations: false,
+                grokbuild_compat: false,
             },
         )
         .await
@@ -6192,8 +6225,9 @@ mod copilot_grok_responses_tests {
         assert!(!should_use_native_responses_compat(false, false));
     }
 
+    /// `content_type: None` answers with no Content-Type header at all.
     async fn spawn_mock_responses_upstream(
-        content_type: &'static str,
+        content_type: Option<&'static str>,
         body: String,
     ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
         use axum::{routing::post, Router};
@@ -6204,7 +6238,16 @@ mod copilot_grok_responses_tests {
             "/v1/responses",
             post(move || {
                 let body = body.clone();
-                async move { ([(axum::http::header::CONTENT_TYPE, content_type)], body) }
+                async move {
+                    let mut response = axum::response::Response::new(axum::body::Body::from(body));
+                    if let Some(content_type) = content_type {
+                        response.headers_mut().insert(
+                            axum::http::header::CONTENT_TYPE,
+                            axum::http::HeaderValue::from_static(content_type),
+                        );
+                    }
+                    response
+                }
             }),
         );
         let handle = tokio::spawn(async move {
@@ -6275,7 +6318,8 @@ mod copilot_grok_responses_tests {
         .map(|event| format!("data: {event}\n\n"))
         .collect();
 
-        let (addr, server) = spawn_mock_responses_upstream("text/event-stream", upstream_sse).await;
+        let (addr, server) =
+            spawn_mock_responses_upstream(Some("text/event-stream"), upstream_sse).await;
         let (state, provider) = state_with_third_party_grokbuild_provider(addr).await;
         assert!(
             !super::super::providers::provider_needs_responses_namespace_flatten(
@@ -6298,6 +6342,10 @@ mod copilot_grok_responses_tests {
         server.abort();
 
         assert_eq!(events.len(), 8);
+        // Sequence numbers are filled after the reorder, so they follow emitted order.
+        for (index, event) in events.iter().enumerate() {
+            assert_eq!(event["sequence_number"], index, "{event}");
+        }
         assert_eq!(events[0]["part"]["annotations"], json!([]));
         assert_eq!(events[2]["part"]["annotations"], json!([]));
         // Late arguments repair reorders the late delta before done and populates arguments,
@@ -6344,7 +6392,8 @@ mod copilot_grok_responses_tests {
         });
 
         let (addr, server) =
-            spawn_mock_responses_upstream("application/json", upstream_json.to_string()).await;
+            spawn_mock_responses_upstream(Some("application/json"), upstream_json.to_string())
+                .await;
         let (state, provider) = state_with_third_party_grokbuild_provider(addr).await;
         assert!(
             !super::super::providers::provider_needs_responses_namespace_flatten(
@@ -6369,6 +6418,160 @@ mod copilot_grok_responses_tests {
         let output: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(output["output"][0]["content"][0]["annotations"], json!([]));
         assert_eq!(output["output"][1]["arguments"], "{\"count\":2.0}");
+    }
+
+    async fn grokbuild_request(stream: bool) -> axum::http::Request<axum::body::Body> {
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/grokbuild/v1/responses")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({"model": "gpt-5", "input": "hello", "stream": stream}).to_string(),
+            ))
+            .unwrap()
+    }
+
+    fn sse_body(events: impl IntoIterator<Item = Value>) -> String {
+        events
+            .into_iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect()
+    }
+
+    /// #8387: an upstream node that drops `arguments` and `sequence_number`.
+    /// Late-arguments repair still recovers what the deltas carry; only what
+    /// nothing can recover falls back to an empty string.
+    #[tokio::test]
+    async fn grokbuild_third_party_streaming_fills_missing_arguments_and_sequence_numbers() {
+        let call = |id: &str, name: &str| json!({"type": "function_call", "id": id, "call_id": format!("call_{id}"), "name": name});
+        let upstream_sse = sse_body([
+            json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}}),
+            json!({"type": "response.output_item.added", "output_index": 0, "item": call("fc_1", "shell")}),
+            json!({"type": "response.function_call_arguments.delta", "output_index": 0,
+                "item_id": "fc_1", "delta": "{\"cmd\":\"ls\"}"}),
+            json!({"type": "response.function_call_arguments.done", "output_index": 0, "item_id": "fc_1"}),
+            json!({"type": "response.output_item.done", "output_index": 0, "item": call("fc_1", "shell")}),
+            json!({"type": "response.output_item.added", "output_index": 1, "sequence_number": 40,
+                "item": call("fc_2", "noop")}),
+            json!({"type": "response.output_item.done", "output_index": 1, "item": call("fc_2", "noop")}),
+            json!({"type": "response.completed", "response": {
+                "id": "resp_1", "status": "completed", "model": "gpt-5",
+                "output": [call("fc_1", "shell"), call("fc_2", "noop")],
+                "usage": {"input_tokens": 3, "output_tokens": 2}
+            }}),
+        ]);
+
+        let (addr, server) =
+            spawn_mock_responses_upstream(Some("text/event-stream"), upstream_sse).await;
+        let (state, _) = state_with_third_party_grokbuild_provider(addr).await;
+        let response = handle_grokbuild_responses(State(state), grokbuild_request(true).await)
+            .await
+            .unwrap();
+        let (_, events) = body_and_events(response).await;
+        server.abort();
+
+        let types: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        assert_eq!(
+            types,
+            [
+                "response.created",
+                "response.output_item.added",
+                "response.function_call_arguments.delta",
+                "response.function_call_arguments.done",
+                "response.output_item.done",
+                "response.output_item.added",
+                "response.output_item.done",
+                "response.completed",
+            ]
+        );
+        // fc_1: repaired from its delta before the empty-string fallback runs.
+        assert_eq!(events[1]["item"]["arguments"], "");
+        assert_eq!(events[3]["arguments"], "{\"cmd\":\"ls\"}");
+        assert_eq!(events[4]["item"]["arguments"], "{\"cmd\":\"ls\"}");
+        // fc_2: nothing to recover from, so the required field becomes "".
+        assert_eq!(events[5]["item"]["arguments"], "");
+        assert_eq!(events[6]["item"]["arguments"], "");
+        // `response.completed` carries no arguments for either call; fill both.
+        assert_eq!(events[7]["response"]["output"][0]["arguments"], "");
+        assert_eq!(events[7]["response"]["output"][1]["arguments"], "");
+        // The upstream's own number is kept and later fills continue after it.
+        let sequence: Vec<Value> = events
+            .iter()
+            .map(|e| e["sequence_number"].clone())
+            .collect();
+        assert_eq!(
+            sequence,
+            [0, 1, 2, 3, 4, 40, 41, 42].map(|n| json!(n)).to_vec()
+        );
+    }
+
+    /// #6820 follow-up: a streaming upstream without Content-Type is still
+    /// SSE. It used to be buffered as JSON, fail to parse and reach Grok CLI
+    /// with no compatibility fields filled.
+    #[tokio::test]
+    async fn grokbuild_third_party_streaming_without_content_type_is_still_rewritten() {
+        let upstream_sse = sse_body([
+            json!({"type": "response.content_part.added", "output_index": 0, "content_index": 0,
+                "item_id": "msg_1", "part": {"type": "output_text", "text": ""}}),
+            json!({"type": "response.output_text.delta", "output_index": 0, "content_index": 0,
+                "item_id": "msg_1", "delta": "hi"}),
+            json!({"type": "response.completed", "response": {
+                "id": "resp_1", "status": "completed", "model": "gpt-5",
+                "output": [{"type": "message", "id": "msg_1", "role": "assistant",
+                    "status": "completed", "content": [{"type": "output_text", "text": "hi"}]}],
+                "usage": {"input_tokens": 3, "output_tokens": 2}
+            }}),
+        ]);
+
+        let (addr, server) = spawn_mock_responses_upstream(None, upstream_sse).await;
+        let (state, _) = state_with_third_party_grokbuild_provider(addr).await;
+        let response = handle_grokbuild_responses(State(state), grokbuild_request(true).await)
+            .await
+            .unwrap();
+        let (_, events) = body_and_events(response).await;
+        server.abort();
+
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["part"]["annotations"], json!([]));
+        assert_eq!(
+            events[2]["response"]["output"][0]["content"][0]["annotations"],
+            json!([])
+        );
+        for (index, event) in events.iter().enumerate() {
+            assert_eq!(event["sequence_number"], index, "{event}");
+        }
+    }
+
+    #[tokio::test]
+    async fn grokbuild_third_party_nonstream_fills_missing_function_call_arguments() {
+        let upstream_json = json!({
+            "id": "resp_3",
+            "status": "completed",
+            "model": "gpt-5",
+            "output": [
+                {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "noop"},
+                {"type": "function_call", "id": "fc_2", "call_id": "call_2", "name": "shell",
+                    "arguments": "{\"cmd\":\"ls\"}"}
+            ],
+            "usage": {"input_tokens": 4, "output_tokens": 2}
+        });
+
+        let (addr, server) =
+            spawn_mock_responses_upstream(Some("application/json"), upstream_json.to_string())
+                .await;
+        let (state, _) = state_with_third_party_grokbuild_provider(addr).await;
+        let response = handle_grokbuild_responses(State(state), grokbuild_request(false).await)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        server.abort();
+
+        let output: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(output["output"][0]["arguments"], "");
+        assert_eq!(output["output"][1]["arguments"], "{\"cmd\":\"ls\"}");
+        // Non-stream bodies are not SSE events and get no sequence number.
+        assert!(output.get("sequence_number").is_none());
     }
 }
 
