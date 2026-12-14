@@ -53,6 +53,50 @@ fn persistent_is_an_opt_in_mode_not_a_default_effort() {
 }
 
 #[test]
+fn persistent_opt_in_survives_regeneration_when_only_the_level_is_missing() {
+    let mut astra = official_gpt_row("gpt-6.3-astra", "Astra prompt");
+    astra["model_messages"]["persistent_instructions"] = json!("Keep working");
+    astra["model_messages"]["persistent_turn_budget"] = json!({
+        "instructions": "Check progress", "deadline_template": "Finish by {{ deadline }}.",
+        "budget_seconds": 3600, "refresh_interval_seconds": 60
+    });
+    astra["supported_reasoning_levels"] = json!([
+        { "effort": "low", "description": "l" },
+        { "effort": "medium", "description": "m" },
+        { "effort": "high", "description": "h" },
+        { "effort": "xhigh", "description": "x" },
+        { "effort": "max", "description": "max" },
+        { "effort": "ultra", "description": "u" }
+    ]);
+    let official = normalize_codex_native_rows(vec![astra.clone()]).unwrap();
+    with_official_models(official, || {
+        let profile = CodexCatalogToolProfile::NativeResponses;
+        let rows = json!([{ "model": "gpt-6.3-astra", "reasoningLevels": ["persistent"] }]);
+        let entries = catalog_for(rows.clone(), "", profile);
+        let entry = &entries[0];
+        assert_eq!(entry["slug"], "gpt-6.3-astra");
+        assert_eq!(entry["model_messages"], astra["model_messages"]);
+        assert_eq!(entry["default_reasoning_level"], "low");
+        let levels = entry["supported_reasoning_levels"].as_array().unwrap();
+        assert_eq!(levels.len(), 7);
+        assert_eq!(
+            &levels[..6],
+            astra["supported_reasoning_levels"].as_array().unwrap()
+        );
+        assert_eq!(levels[6]["effort"], "persistent");
+
+        let recovered =
+            build_simplified_catalog_from_texts("", &json!({ "models": entries }).to_string())
+                .unwrap();
+        assert_eq!(recovered["models"], rows);
+        assert_eq!(
+            catalog_for(recovered["models"].clone(), "", profile),
+            entries
+        );
+    });
+}
+
+#[test]
 fn persistent_survives_official_mirroring_and_stack_prefixing() {
     let mut astra = official_gpt_row("gpt-6.3-astra", "Astra prompt");
     astra["model_messages"]["persistent_instructions"] = json!("Keep working");
