@@ -65,7 +65,7 @@ pub(crate) fn is_official(provider: &Provider) -> bool {
         || crate::proxy::providers::is_codex_official_provider(provider)
 }
 
-fn managed_account(provider: &Provider) -> Option<String> {
+pub(crate) fn managed_account(provider: &Provider) -> Option<String> {
     ProviderService::managed_codex_oauth_account_id(provider)
 }
 

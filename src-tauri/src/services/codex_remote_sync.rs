@@ -16,8 +16,14 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex as AsyncMutex;
 
+use crate::app_config::AppType;
+use crate::config::sorted_json_bytes;
+use crate::database::Database;
+use crate::mode::current::{provider_for, Purpose};
+use crate::provider::Provider;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::services::codex_desktop_restart;
+use crate::services::provider::codex_direct;
 use crate::settings::{self, CodexRemoteHost, CodexRemoteRestartPolicy};
 
 const SSH_TIMEOUT_SECS: u64 = 25;
@@ -29,12 +35,18 @@ static SYNC_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 
 struct CoordinatorState {
     app_handle: AppHandle,
+    db: Arc<Database>,
     oauth_manager: Arc<CodexOAuthManager>,
 }
 
-pub fn init_coordinator(app_handle: AppHandle, oauth_manager: Arc<CodexOAuthManager>) {
+pub fn init_coordinator(
+    app_handle: AppHandle,
+    db: Arc<Database>,
+    oauth_manager: Arc<CodexOAuthManager>,
+) {
     let _ = COORDINATOR.set(CoordinatorState {
         app_handle,
+        db,
         oauth_manager,
     });
 }
@@ -747,6 +759,20 @@ pub(crate) async fn sync_single_host(
         }
     }
 
+    push_bytes_to_host(host, auth_bytes, policy, adopted)
+}
+
+fn push_bytes_to_host(
+    host: &CodexRemoteHost,
+    auth_bytes: &[u8],
+    policy: &CodexRemoteRestartPolicy,
+    adopted: bool,
+) -> CodexRemoteSyncHostResult {
+    let label = if host.label.trim().is_empty() {
+        host.ssh_target.clone()
+    } else {
+        host.label.clone()
+    };
     let restart_now = matches!(policy, CodexRemoteRestartPolicy::Auto);
     let script = match build_push_script(&host.codex_home, auth_bytes, restart_now) {
         Ok(s) => s,
@@ -848,6 +874,255 @@ pub(crate) async fn sync_single_host(
         remote_email,
         error: None,
     }
+}
+
+fn parse_rfc3339_ms(value: Option<&str>) -> Option<i64> {
+    value
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
+        .map(|dt| dt.timestamp_millis())
+}
+
+/// Decides whether `local_auth` needs to be pushed over `remote_auth`.
+/// Avoids unnecessary pushes/restarts when the remote host already holds the exact same
+/// account and an equal or newer `last_refresh`.
+pub(crate) fn should_push_auth(remote_auth: Option<&Value>, local_auth: &Value) -> bool {
+    let Some(remote) = remote_auth else {
+        return true;
+    };
+    let local_api_key = local_auth
+        .get("OPENAI_API_KEY")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let remote_api_key = remote
+        .get("OPENAI_API_KEY")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if local_api_key != remote_api_key {
+        return true;
+    }
+
+    let local_acct = local_auth
+        .pointer("/tokens/account_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let remote_acct = remote
+        .pointer("/tokens/account_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if local_acct != remote_acct {
+        return true;
+    }
+
+    let local_rt = local_auth
+        .pointer("/tokens/refresh_token")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let remote_rt = remote
+        .pointer("/tokens/refresh_token")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if local_rt == remote_rt {
+        return false;
+    }
+
+    match (
+        parse_rfc3339_ms(local_auth.get("last_refresh").and_then(Value::as_str)),
+        parse_rfc3339_ms(remote.get("last_refresh").and_then(Value::as_str)),
+    ) {
+        (Some(l_ms), Some(r_ms)) => l_ms > r_ms,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+fn resolve_active_remote_provider(db: &Database) -> Option<Provider> {
+    let remote = settings::codex_remote_sync();
+    let direct_id = provider_for(db, &AppType::Codex, Purpose::Direct)
+        .ok()
+        .flatten();
+    let target_id = if remote.ssh_only {
+        remote.remote_provider_id.or(direct_id)
+    } else {
+        direct_id
+    }?;
+    db.get_provider_by_id(&target_id, &AppType::Codex)
+        .ok()
+        .flatten()
+}
+
+/// Ensures enabled SSH hosts have a valid, up-to-date `auth.json` at app startup so
+/// rotating tokens on startup or leaving a stale token on the host never leaves SSH unauthenticated.
+pub(crate) async fn sync_on_startup() {
+    let remote = settings::codex_remote_sync();
+    if !remote.enabled {
+        return;
+    }
+    let active_hosts: Vec<CodexRemoteHost> =
+        remote.hosts.into_iter().filter(|h| h.enabled).collect();
+    if active_hosts.is_empty() {
+        return;
+    }
+    let Some(coord) = COORDINATOR.get() else {
+        return;
+    };
+    let db = coord.db.clone();
+    let manager = coord.oauth_manager.clone();
+    let app_handle = coord.app_handle.clone();
+
+    let resolved = tauri::async_runtime::spawn_blocking(move || {
+        let provider = resolve_active_remote_provider(&db)?;
+        codex_direct::resolve_auth_bytes_for_provider(&manager, &provider).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+
+    let Some(auth_bytes) = resolved else {
+        return;
+    };
+    let Ok(local_auth) = serde_json::from_slice::<Value>(&auth_bytes) else {
+        return;
+    };
+
+    let _guard = SYNC_LOCK.lock().await;
+    let mut results = Vec::new();
+    for host in &active_hosts {
+        let label = if host.label.trim().is_empty() {
+            host.ssh_target.clone()
+        } else {
+            host.label.clone()
+        };
+        match probe_raw(host) {
+            Ok(raw) => {
+                if raw.uses_keyring {
+                    results.push(CodexRemoteSyncHostResult {
+                        host_id: host.id.clone(),
+                        label,
+                        ssh_target: host.ssh_target.clone(),
+                        ok: false,
+                        app_server_running: raw.app_server_running,
+                        restarted_remote: false,
+                        needs_restart_confirm: false,
+                        adopted_refresh_token: false,
+                        remote_email: None,
+                        error: Some(
+                            "Remote host uses keyring auth store; auth.json sync is unsupported"
+                                .to_string(),
+                        ),
+                    });
+                    continue;
+                }
+                let mut adopted = false;
+                if let Some(remote_auth) = raw.remote_auth.as_ref() {
+                    if let Ok(Some(_)) = coord
+                        .oauth_manager
+                        .adopt_remote_auth_if_matching(remote_auth)
+                        .await
+                    {
+                        adopted = true;
+                    }
+                }
+                if !should_push_auth(raw.remote_auth.as_ref(), &local_auth) {
+                    log::info!(
+                        "[CodexRemoteSync] Startup check: host {} already up to date (adopted={adopted})",
+                        host.ssh_target
+                    );
+                    continue;
+                }
+                let res = push_bytes_to_host(host, &auth_bytes, &remote.restart_policy, adopted);
+                log::info!(
+                    "[CodexRemoteSync] Startup sync for {} (ok={}, restarted_remote={})",
+                    host.ssh_target,
+                    res.ok,
+                    res.restarted_remote
+                );
+                results.push(res);
+            }
+            Err(err) => {
+                log::warn!(
+                    "[CodexRemoteSync] Startup probe failed for {}: {err}",
+                    host.ssh_target
+                );
+            }
+        }
+    }
+
+    if !results.is_empty() {
+        let payload = CodexRemoteSyncBatchEvent {
+            hosts: results,
+            local_restarted: false,
+            local_restart_error: None,
+        };
+        let _ = app_handle.emit(CODEX_REMOTE_SYNC_EVENT, payload);
+    }
+}
+
+/// Pushes a refreshed managed OAuth `auth.json` to SSH hosts whenever `CodexOAuthManager`
+/// rotates tokens for the account currently active on SSH.
+pub(crate) fn trigger_on_managed_account_refresh(account_id: &str, refreshed_auth: &Value) {
+    let remote = settings::codex_remote_sync();
+    if !remote.enabled {
+        return;
+    }
+    let active_hosts: Vec<CodexRemoteHost> =
+        remote.hosts.into_iter().filter(|h| h.enabled).collect();
+    if active_hosts.is_empty() {
+        return;
+    }
+    let Some(coord) = COORDINATOR.get() else {
+        return;
+    };
+    let db = coord.db.clone();
+    let app_handle = coord.app_handle.clone();
+    let account_id = account_id.to_string();
+    let refreshed_auth = refreshed_auth.clone();
+    let policy = remote.restart_policy;
+
+    tauri::async_runtime::spawn(async move {
+        let matches_active_remote = tauri::async_runtime::spawn_blocking(move || {
+            resolve_active_remote_provider(&db)
+                .and_then(|p| codex_direct::managed_account(&p))
+                .is_some_and(|id| id == account_id)
+        })
+        .await
+        .unwrap_or(false);
+
+        if !matches_active_remote {
+            return;
+        }
+        let Ok(auth_bytes) = sorted_json_bytes(&refreshed_auth) else {
+            return;
+        };
+
+        let _guard = SYNC_LOCK.lock().await;
+        let mut results = Vec::new();
+        for host in &active_hosts {
+            match probe_raw(host) {
+                Ok(raw) if !raw.uses_keyring => {
+                    if !should_push_auth(raw.remote_auth.as_ref(), &refreshed_auth) {
+                        continue;
+                    }
+                    let res = push_bytes_to_host(host, &auth_bytes, &policy, false);
+                    log::info!(
+                        "[CodexRemoteSync] Pushed refreshed token to {} (ok={}, restarted_remote={})",
+                        host.ssh_target,
+                        res.ok,
+                        res.restarted_remote
+                    );
+                    results.push(res);
+                }
+                _ => {}
+            }
+        }
+        if !results.is_empty() {
+            let payload = CodexRemoteSyncBatchEvent {
+                hosts: results,
+                local_restarted: false,
+                local_restart_error: None,
+            };
+            let _ = app_handle.emit(CODEX_REMOTE_SYNC_EVENT, payload);
+        }
+    });
 }
 
 /// Called after `codex_direct::run_with_edits` commits changes to local `~/.codex/*`.
@@ -1058,6 +1333,36 @@ Host "ubuntukaori"
             "must write auth.json before stopping app-server"
         );
         assert!(kill_pos < proxy_pos, "must stop app-server before proxy");
+    }
+
+    #[test]
+    fn should_push_auth_detects_missing_different_account_and_newer_refresh() {
+        let local = serde_json::json!({
+            "last_refresh": "2026-12-14T05:00:00Z",
+            "tokens": { "account_id": "acct-a", "refresh_token": "rt-new" }
+        });
+        assert!(should_push_auth(None, &local));
+
+        let same = local.clone();
+        assert!(!should_push_auth(Some(&same), &local));
+
+        let other_acct = serde_json::json!({
+            "last_refresh": "2026-12-14T06:00:00Z",
+            "tokens": { "account_id": "acct-b", "refresh_token": "rt-b" }
+        });
+        assert!(should_push_auth(Some(&other_acct), &local));
+
+        let older_remote = serde_json::json!({
+            "last_refresh": "2026-12-14T04:00:00Z",
+            "tokens": { "account_id": "acct-a", "refresh_token": "rt-old" }
+        });
+        assert!(should_push_auth(Some(&older_remote), &local));
+
+        let newer_remote = serde_json::json!({
+            "last_refresh": "2026-12-14T06:00:00Z",
+            "tokens": { "account_id": "acct-a", "refresh_token": "rt-newer" }
+        });
+        assert!(!should_push_auth(Some(&newer_remote), &local));
     }
 
     #[cfg(windows)]

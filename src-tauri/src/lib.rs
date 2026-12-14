@@ -1356,6 +1356,7 @@ pub fn run() {
                     app.state::<AppState>().codex_oauth_manager.clone();
                 crate::services::codex_remote_sync::init_coordinator(
                     app.handle().clone(),
+                    app.state::<AppState>().db.clone(),
                     codex_oauth_manager.clone(),
                 );
                 app.manage(CodexOAuthState(codex_oauth_manager));
@@ -1506,6 +1507,7 @@ pub fn run() {
                         &sync_handle,
                     )
                     .await;
+                    crate::services::codex_remote_sync::sync_on_startup().await;
                 });
 
                 // Backup and log maintenance can hold the database lock for a

@@ -1043,6 +1043,10 @@ impl CodexOAuthManager {
                 "[CodexOAuth] 同步刷新后的 Codex live auth 失败（account={account_id}）: {err}"
             );
         }
+        crate::services::codex_remote_sync::trigger_on_managed_account_refresh(
+            account_id,
+            &refreshed_auth,
+        );
 
         // 在 accounts 读锁下确认账号仍存在，再写缓存：与 remove/clear（持 accounts
         // 写锁并原子清缓存）互斥，杜绝把已删账号的 token 写回缓存。
