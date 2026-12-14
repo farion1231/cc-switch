@@ -183,28 +183,46 @@ const streamLakeModels = (): CodexCatalogModel[] =>
     },
   ]);
 
-const miniMaxModels = (): CodexCatalogModel[] =>
+const miniMaxPaygModelEntries = [
+  {
+    model: "MiniMax-M4",
+    displayName: "MiniMax-M4",
+    contextWindow: 1000000,
+    reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+    defaultReasoningLevel: "max",
+    supportsParallelToolCalls: true,
+    inputModalities: ["text", "image"],
+    baseInstructions:
+      "You are Codex, a coding agent based on MiniMax-M4. You and the user share the same workspace and collaborate to achieve the user's goals.",
+  },
+  {
+    model: "MiniMax-M3.1-Flash",
+    displayName: "MiniMax-M3.1-Flash",
+    contextWindow: 1000000,
+    reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+    supportsParallelToolCalls: true,
+    inputModalities: ["text", "image"],
+    baseInstructions:
+      "You are Codex, a coding agent based on MiniMax-M3.1-Flash. You and the user share the same workspace and collaborate to achieve the user's goals.",
+  },
+];
+
+const miniMaxPaygModels = (): CodexCatalogModel[] =>
+  modelCatalog(miniMaxPaygModelEntries);
+
+const miniMaxPlanModels = (): CodexCatalogModel[] =>
   modelCatalog([
+    ...miniMaxPaygModelEntries,
     {
-      model: "MiniMax-M4",
-      displayName: "MiniMax-M4",
+      model: "DeepSeek-Flash",
+      displayName: "DeepSeek-Flash",
       contextWindow: 1000000,
-      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],
       defaultReasoningLevel: "max",
       supportsParallelToolCalls: true,
       inputModalities: ["text", "image"],
       baseInstructions:
-        "You are Codex, a coding agent based on MiniMax-M4. You and the user share the same workspace and collaborate to achieve the user's goals.",
-    },
-    {
-      model: "MiniMax-M3.1-Flash",
-      displayName: "MiniMax-M3.1-Flash",
-      contextWindow: 1000000,
-      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
-      supportsParallelToolCalls: true,
-      inputModalities: ["text", "image"],
-      baseInstructions:
-        "You are Codex, a coding agent based on MiniMax-M3.1-Flash. You and the user share the same workspace and collaborate to achieve the user's goals.",
+        "You are Codex, a coding agent based on DeepSeek-Flash. You and the user share the same workspace and collaborate to achieve the user's goals.",
     },
   ]);
 
@@ -3226,6 +3244,7 @@ requires_openai_auth = true`,
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
@@ -3237,13 +3256,9 @@ requires_openai_auth = true`,
       { reasoningEffort: "max" },
     ),
     endpointCandidates: ["https://api.minimax.cn/v1"],
-    // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
     apiFormat: "openai_responses",
-    // 官方 Codex catalog（platform.minimax.cn/docs/token-plan/codex）：
-    // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
-    //（none 会被拒绝）。显式声明只为表单可见。
-    modelCatalog: miniMaxModels(),
+    // Token Plan: M4 (default) + M3.1-Flash + DeepSeek-Flash (accepts none).
+    modelCatalog: miniMaxPlanModels(),
     category: "cn_official",
     theme: {
       backgroundColor: "#f64551",
@@ -3255,6 +3270,7 @@ requires_openai_auth = true`,
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -3266,13 +3282,61 @@ requires_openai_auth = true`,
       { reasoningEffort: "max" },
     ),
     endpointCandidates: ["https://api.minimax.io/v1"],
-    // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
     apiFormat: "openai_responses",
-    // 官方 Codex catalog（platform.minimax.io/docs/token-plan/codex）：
-    // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
-    //（none 会被拒绝）。显式声明只为表单可见。
-    modelCatalog: miniMaxModels(),
+    modelCatalog: miniMaxPlanModels(),
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "minimax_payg",
+      "https://api.minimax.cn/v1",
+      "MiniMax-M4",
+      { reasoningEffort: "max" },
+    ),
+    endpointCandidates: ["https://api.minimax.cn/v1"],
+    apiFormat: "openai_responses",
+    // Pay-as-you-go: M4 + M3.1-Flash only (DeepSeek-Flash is plan-only).
+    modelCatalog: miniMaxPaygModels(),
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "minimax_en_payg",
+      "https://api.minimax.io/v1",
+      "MiniMax-M4",
+      { reasoningEffort: "max" },
+    ),
+    endpointCandidates: ["https://api.minimax.io/v1"],
+    apiFormat: "openai_responses",
+    modelCatalog: miniMaxPaygModels(),
     category: "cn_official",
     theme: {
       backgroundColor: "#f64551",
@@ -3348,13 +3412,15 @@ requires_openai_auth = true`,
     apiFormat: "openai_responses",
     // 官方目录 2026-09-23 起改为四档（none/low/medium/high）、默认 low。
     // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration
+    // v2.6 三款收音频：Responses 的 input_audio + audio_url（data URL）正是 Codex 发的写法。
+    // https://mimo.mi.com/docs/en-US/api/chat/responses-post.md
     // 仅同步模型元数据，沿用现有工具传输配置。
     modelCatalog: modelCatalog([
       {
         model: "mimo-v2.6-pro",
         displayName: "MiMo V2.6 Pro",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3364,7 +3430,7 @@ requires_openai_auth = true`,
         model: "mimo-v2.6-flash",
         displayName: "MiMo V2.6 Flash",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3374,7 +3440,7 @@ requires_openai_auth = true`,
         model: "mimo-v2.6-pro-ultraspeed",
         displayName: "MiMo V2.6 Pro UltraSpeed",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3402,13 +3468,15 @@ requires_openai_auth = true`,
     apiFormat: "openai_responses",
     // 官方目录 2026-09-23 起改为四档（none/low/medium/high）、默认 low。
     // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration
+    // v2.6 三款收音频：Responses 的 input_audio + audio_url（data URL）正是 Codex 发的写法。
+    // https://mimo.mi.com/docs/en-US/api/chat/responses-post.md
     // 仅同步模型元数据，沿用现有工具传输配置。
     modelCatalog: modelCatalog([
       {
         model: "mimo-v2.6-pro",
         displayName: "MiMo V2.6 Pro",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -3418,7 +3486,7 @@ requires_openai_auth = true`,
         model: "mimo-v2.6-flash",
         displayName: "MiMo V2.6 Flash",
         contextWindow: 1048576,
-        inputModalities: ["text", "image"],
+        inputModalities: ["text", "image", "audio"],
         supportsParallelToolCalls: false,
         baseInstructions: MIMO_CODEX_BASE_INSTRUCTIONS,
         reasoningLevels: ["none", "low", "medium", "high"],
@@ -4678,9 +4746,12 @@ requires_openai_auth = true`,
         reasoningLevels: ["low", "high", "max"],
       },
       {
+        // 2026-12-13 真 Key 实测：Chat 的 input_audio（纯 base64 + format）
+        // 经网关原样转给 MiMo，模型能听出 WAV 内容。
         model: "mimo-v2.6-pro",
         displayName: "MiMo V2.6 Pro",
         contextWindow: 1048576,
+        inputModalities: ["text", "image", "audio"],
       },
     ]),
     category: "third_party",

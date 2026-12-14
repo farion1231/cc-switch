@@ -56,6 +56,10 @@ pub const PLUGIN_IN_USE: &str = "PLUGIN_IN_USE";
 /// 前端提示用户卸载后从「发现」重新安装。
 pub const UPDATE_NEEDS_REINSTALL: &str = "PLUGIN_UPDATE_NEEDS_REINSTALL";
 
+/// 插件不是从市场装的（例如 Antigravity 里从 GitHub 地址、本地目录装的，或从其它工具导入的），
+/// CC Switch 不知道它的上游在哪、查不了新版本时返回的错误码，前端提示用户从原安装来源更新。
+pub const UPDATE_UNSUPPORTED_SOURCE: &str = "PLUGIN_UPDATE_UNSUPPORTED_SOURCE";
+
 const LIST_TIMEOUT: Duration = Duration::from_secs(90);
 const TOGGLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 安装、更新、加市场都可能要 git clone。

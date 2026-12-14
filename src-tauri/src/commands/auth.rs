@@ -308,14 +308,18 @@ pub async fn auth_start_login(
                 .map_err(|e| e.to_string())?;
             Ok(map_device_code_response(auth_provider, response))
         }
-        // 在 agy 里登录：找到支持 ACP 的新版 agy 时走 `agy acp --login`（返回 Google OAuth 链接，
-        // 授权后粘贴回调/代码完成）；旧版退回终端跑 `agy`，没装 agy 但装了桌面端时交给桌面端。
+        // 在 agy 里登录：优先走新版 `agy login --no-browser`（兼容 Unified Google Session），
+        // 其次回退 `agy acp --login`（返回 Google OAuth 链接，授权后粘贴回调/代码完成）；
+        // 更旧版退回终端跑 `agy`，没装 agy 但装了桌面端时交给桌面端。
         // 桌面端已有没收录过的登录时直接收录，不用重新登。
         AUTH_PROVIDER_AGY_OAUTH => {
             match crate::commands::agy_account::resolve_login_surface().await {
                 LoginSurface::Terminal(bin) => {
-                    if crate::services::agy_account::acp_login::supports_acp_login(&bin).await {
-                        let start = agy_state.0.start_login_acp(&bin).await?;
+                    if let Some(mode) =
+                        crate::services::agy_account::acp_login::resolve_in_app_login_mode(&bin)
+                            .await
+                    {
+                        let start = agy_state.0.start_login_in_app(&bin, mode).await?;
                         Ok(ManagedAuthDeviceCodeResponse {
                             provider: auth_provider.to_string(),
                             device_code: start.flow_id,

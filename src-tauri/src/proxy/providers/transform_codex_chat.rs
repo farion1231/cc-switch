@@ -20,10 +20,10 @@ use crate::proxy::{
         short_sha256_hex,
     },
     tool_media::{
-        chat_file_from_input_file, flush_pending_chat_tool_media, plan_chat_tool_output_media,
-        plan_chat_tool_output_media_with_marker, queue_chat_tool_output_media,
-        strip_and_clamp_media_from_tool_value, ToolMediaScope, TOOL_RESULT_MEDIA_ATTACHED_MARKER,
-        TOOL_RESULT_MEDIA_MOVED_MARKER,
+        chat_file_from_input_file, chat_input_audio_from_part, flush_pending_chat_tool_media,
+        plan_chat_tool_output_media, plan_chat_tool_output_media_with_marker,
+        queue_chat_tool_output_media, strip_and_clamp_media_from_tool_value, ToolMediaScope,
+        TOOL_RESULT_MEDIA_ATTACHED_MARKER, TOOL_RESULT_MEDIA_MOVED_MARKER,
     },
 };
 use serde_json::{json, Value};
@@ -1961,10 +1961,10 @@ fn responses_content_to_chat_content(_role: &str, content: &Value) -> Value {
                 }
             }
             "input_audio" => {
-                if let Some(input_audio) = part.get("input_audio") {
+                if let Some(input_audio) = chat_input_audio_from_part(part) {
                     chat_parts.push(json!({
                         "type": "input_audio",
-                        "input_audio": input_audio.clone()
+                        "input_audio": input_audio
                     }));
                     has_non_text_part = true;
                 }

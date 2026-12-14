@@ -5,6 +5,43 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.55] - 2026-12-14
+
+A maintenance release. Older databases whose `proxy_config` rows hold NULLs no longer fail the upgrade migration and leave the app unable to start. Antigravity accounts work with Unified Google Session, forked conversations stop double-counting their parent's steps, and non-marketplace plugins no longer claim to be up to date. Codex keeps declared audio input in its model catalog and the Chat conversion now carries audio attachments; the web_search reject list was re-audited, the Linux desktop CLI version is read for the official model list, and the tray shows Codex OAuth quota outside the Codex app. Other fixes cover deep-link cold starts with silent startup, ZCode links that carry config, a leftover Claude Desktop data directory on Windows, same-frame settings auto-saves, pasted OpenCode V1 declarations, the Qianwen Token Plan preset on OpenClaw, unpriced preset model IDs, PowerShell paths with apostrophes, and macOS clipboard writes and external links. The user manual, README and deep-link generator now cover all 19 apps.
+
+**Stats**: 38 commits | 194 files changed | +8098 insertions | -2070 deletions
+
+### Added
+
+- **Codex Audio Input** (8a7606421, ab1ef8432, 8a1297404, ab1e2af67): The Codex model catalog keeps `audio` in `input_modalities` when a model row declares it (never inferred), and the models.dev metadata fill carries it over. The Responses-to-Chat conversion maps Codex's `input_audio` blocks with an `audio_url` data URL to Chat `input_audio` (bare base64, format from the MIME type) for user content and tool outputs. The Xiaomi MiMo, MiMo Token Plan (China) and OpenCode Go MiMo V2.6 presets declare audio.
+- **Deep Links for Every App** (06f197cf6, f89bd58e6): ZCode provider links that carry a config payload are accepted. The link generator, the site integration guide and manual 5.3 cover Claude Desktop, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy and ZCode, with required models and minimum versions.
+
+### Changed
+
+- **Codex web_search Reject List** (e313900de, refs #10519): Re-audited against current vendor docs. MiniMax and Zhipu GLM (including the `minimax` / `glm` model prefixes) are removed because their Responses endpoints support hosted web_search; TeleAI MaaS and Ollama Cloud are added; iFlytek MaaS is confirmed.
+- **MiniMax Official Presets Split** (#10547; caf0508ca): Token Plan (CN/intl) and Pay-as-you-go are separate plan versions. Token Plan adds DeepSeek-Flash and uses it for small-model slots (Claude Code Haiku, the Claude Desktop haiku route, Hermes title generation); Pay-as-you-go keeps M4 and M3.1-Flash. Saved providers are unchanged.
+- **Live Quota Expiry Lines** (#10508; a155cc432): ChatGPT reset-credit lines, WorkBuddy / CodeBuddy credit expiry lines and the tier breakdown's reset countdowns and pace badges are recomputed from the current time and language instead of being frozen when the quota was fetched.
+- **Pi Request Latency** (#10541; ae7cc91ee): Session usage import reads Pi's monotonic `AssistantMessage.durationMs` (Pi 1.10.0+), including subagent child messages, before falling back to the timestamp delta.
+- **Turkish Locale** (#10549; ff3d1ff9b): Remaining English strings are translated.
+- **Docs** (14bb71e43, 99ac0b5bf, 913099eda, ac5669815, ebcc4ec32, 34a2c7312, f398fbbee, 77e94a2dd, 3f1e6f309, 26f884d58): The eight READMEs and the user manual cover all 19 apps, Claude Desktop modes, routing and aggregation, the plugins page, the tray panel and the newer settings; the Codex guides follow Settings > App config and the current resume behavior; SudoCode sponsor copy is refreshed.
+
+### Fixed
+
+- **Upgrade Fails on proxy_config NULLs** (1a3041341, refs #10558): Rebuilding `proxy_config` wraps every copied column except `app_type` in `COALESCE(column, default)`, so legacy NULLs no longer roll back the migration and block startup.
+- **Antigravity Unified Google Session** (#10556, closes #10496; 869907db5, 464326c5d): The `gemini:antigravity-unified` keychain entry is read and written when the unified marker file or a live unified entry exists, and in-app login prefers `agy login --no-browser` when supported. Switching to an older non-unified credential under a unified session fails with a re-add prompt. Test-only ACP login helpers are compiled only in test builds.
+- **Antigravity Forked Conversation Usage** (#10537, closes #10536; 4ca942101): Steps copied from a parent session (`source_session` differs) are skipped even when the transcript exports token counts; the sync cursor moves to `v7:` and previously imported duplicates are removed with dedup tombstones kept.
+- **Antigravity Non-marketplace Plugin Updates** (7cb3ace1a, refs #10570): Plugins installed from a GitHub URL, a local folder or imported from another tool return `PLUGIN_UPDATE_UNSUPPORTED_SOURCE`, shown as a message to update from the original source, instead of "already up to date".
+- **Codex Official List Version on Linux** (eaecd437f, refs #10554): The ChatGPT desktop app's bundled CLI (`/usr/lib/chatgpt/resources/codex`) is queried with `--version`, so models gated on a newer client version (such as GPT-6.3 Astra) are returned.
+- **Tray Codex OAuth Quota outside Codex** (4502c0372, refs #10548): `codex_oauth` cards used by other apps (including Stack members in the tray panel) map to the bound account, or the Authorization Center's default account when unbound, and show 5-hour / weekly quota.
+- **Leftover Claude Desktop on Windows** (4af308d1f, refs #10546): Installation is detected from the system uninstall list or the MSIX package directory instead of the data directory, which stays behind after uninstalling.
+- **Deep-link Cold Start with Silent Startup** (ccccbbddf): A deep-link cold start is treated as a normal start for silent startup, so the window and import dialog stay visible on Windows and Linux.
+- **Settings Auto-save Race** (#10526, closes #10212; 2a11f8b85): Auto-saves run in a queue and build on the last successful save; startup-launch and onboarding side effects compare against the latest persisted settings.
+- **OpenCode V1 Declarations in the JSON Editor** (491dafd30, refs #10571): V1 validation reads the JSON being saved, the structured fields sync from JSON edits, and the npm Select ignores Radix's empty value for custom packages.
+- **OpenClaw Qianwen Token Plan Preset** (ff796d8a2, refs #10542): The preset uses `/compatible-mode/v1` with `openai-completions` and declares low / medium / xhigh reasoning effort for the qwen3.8 models.
+- **Unpriced Preset Model IDs** (5c494729b, refs #10574): `deepseek-v4.1-flash-1017` gets an alias row, Fireworks `p` version separators (`glm-5p3`) derive an exact-only dotted candidate, and vendor namespaces such as TokenPlus `minimax/m3.1-flash` are rejoined as exact-only candidates.
+- **PowerShell Paths with Apostrophes** (#10520; 253a49e7e): The temp `.bat` path is escaped by doubling apostrophes.
+- **macOS Clipboard and External Links** (#10561, #10576, c340c40d1; b038bf805, decad5a33): Remaining clipboard writes (session resume fallback, prompts, install commands, inactive-field chips, switch-failure toast) go through the native clipboard helper, and the remaining `target="_blank"` links (Get API Key, xAI sign-in, exchange-rate attribution) open via `settingsApi.openExternal`.
+
 ## [4.0.54] - 2026-12-13
 
 A maintenance release. Antigravity users stuck on an Enterprise Gateway card can switch back to the official login, quota queries return sooner and are reused for five minutes, and a manual refresh while a gateway is in use now says why the numbers did not change. Codex no longer treats a working login as stale after eight days, keeps aggregated models in the picker when the official list cannot be fetched, and opens terminals on Codex 0.177 again. Routing fixes cover DeepSeek's plaintext reasoning on the Responses bridge, prompt caching for GPT-6.3 Astra, Claude base URLs that end in a full endpoint path, and input-declared tools nested inside other items. The Sessions page opens on all apps, same-named skills from one repository show their path, Tern-managed OMP installs are ignored on Windows, and idle memory is reclaimed during long runs.

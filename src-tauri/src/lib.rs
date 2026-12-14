@@ -1602,14 +1602,16 @@ pub fn run() {
                 // 放在装饰设置之后，按最终的窗口外框计算。
                 #[cfg(not(target_os = "linux"))]
                 window_fit::fit_to_work_area(&window);
-                // 上次退出时在轻量模式：照旧只留托盘。由深链接冷启动的要给用户看导入对话框，正常启动。
+                // 上次退出时在轻量模式 / 开了静默启动：照旧只留托盘。由深链接冷启动的要给用户看
+                // 导入对话框，两种都按正常启动处理：上面 get_current 已经显示过窗口，在 Windows /
+                // Linux 上是同步显示的，这里再 hide 就会把导入对话框藏起来。
                 if settings.lightweight_mode && !startup_deeplink {
                     if let Err(e) = crate::lightweight::enter_lightweight_mode(app.handle()) {
                         log::error!("启动时恢复轻量模式失败: {e}");
                     } else {
                         log::info!("上次退出时在轻量模式，启动后已恢复");
                     }
-                } else if settings.silent_startup {
+                } else if settings.silent_startup && !startup_deeplink {
                     // 静默启动模式：保持窗口隐藏
                     if window.hide().is_ok() {
                         let _ = window.emit("main-window-visibility-changed", ());

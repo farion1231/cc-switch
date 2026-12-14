@@ -27,8 +27,11 @@ import {
 import {
   barPercent,
   countdownStr,
+  formatCompactCredits,
   formatRelativeTime,
+  hasLiveQuotaLine,
   lineHint,
+  resolveQuotaLine,
   toneForLeft,
   type QuotaDisplay,
   type QuotaLine,
@@ -58,7 +61,6 @@ import type { WorkBuddyQuota } from "@/lib/api/auth";
 import {
   useWorkBuddyAccountQuota,
   creditExpiryLine,
-  hasPendingCreditExpiry,
   workbuddyCreditsLine,
   workbuddyExpiryLine,
 } from "@/components/providers/workbuddyQuota";
@@ -109,16 +111,26 @@ export function AccountQuotaColumn({
   refreshDisabled = false,
   refreshHint,
 }: AccountQuotaColumnProps) {
-  const { t } = useTranslation();
-  const now = useNow(
-    Boolean(queriedAt) ||
-      (state?.kind === "rows" && state.rows.some(({ line }) => line.resetsAt)),
-  );
+  const { t, i18n } = useTranslation();
+  const locale = i18n?.language;
+  const clockActive =
+    state?.kind === "rows" &&
+    state.rows.some(({ line }) => hasLiveQuotaLine(line));
+  const now = useNow(clockActive);
+  const liveNow = clockActive ? now : undefined;
   // 只手动查询、还没查过：留一句提示和 ↻，不然这一行什么都没有，看不出能查
   if (!state && idle) {
     state = { kind: "note", text: t("quota.manualIdle") };
   }
   if (!state) return null;
+  const resolvedRows =
+    state.kind === "rows"
+      ? state.rows.flatMap((row) => {
+          const line = resolveQuotaLine(t, row.line, now, locale);
+          return line ? [{ ...row, line }] : [];
+        })
+      : null;
+  if (resolvedRows && resolvedRows.length === 0) return null;
   // 倒计时格始终留着（没有重置时间就空着），别的号的条才不会因此变宽或挪位
   const resetCell = (line: QuotaLine) => (
     <ResetSlot
@@ -136,8 +148,8 @@ export function AccountQuotaColumn({
           state.kind !== "rows" && "auth-quota-col-static",
         )}
       >
-        {state.kind === "rows" &&
-          state.rows.map(({ label, line }) => {
+        {resolvedRows &&
+          resolvedRows.map(({ label, line }) => {
             const pace = quotaLinePace(line, { now, queriedAt });
             const paceHint = formatQuotaPaceHint(t, pace);
             const rowTitle = [lineHint(t, line, now), paceHint]
@@ -148,6 +160,8 @@ export function AccountQuotaColumn({
                 key={line.key}
                 line={line}
                 breakdown={line.breakdown}
+                queriedAt={queriedAt}
+                liveNow={liveNow}
                 className={ROW_CLASS}
               >
                 <QuotaRowCells
@@ -771,20 +785,6 @@ function NonCurrentAgyAccountQuota({
   );
 }
 
-/** 积分数：一万以上用紧凑写法（「12.3万」「12.3K」），放得下数值那一格 */
-function formatCredits(value: number, locale: string): string {
-  try {
-    return new Intl.NumberFormat(
-      locale,
-      value >= 10_000
-        ? { notation: "compact", maximumFractionDigits: 1 }
-        : { maximumFractionDigits: value < 100 ? 2 : 0 },
-    ).format(value);
-  } catch {
-    return String(Math.round(value));
-  }
-}
-
 /** CodebuddyQuota → 额度列状态：一行「套餐名  额度条  剩余积分」，悬停写全总量 / 剩余 / 已用 */
 /** CodeBuddy 额度查询的语言：后端按它给套餐名，只分中文 / 英文 */
 export function codebuddyQuotaLang(language: string | undefined): "zh" | "en" {
@@ -830,9 +830,9 @@ export function codebuddyQuotaState(
     (quota.enterprise
       ? t("authCenter.codebuddy.quota.enterprise", { defaultValue: "企业版" })
       : t("authCenter.codebuddy.quota.credits", { defaultValue: "积分" }));
-  const remaining = formatCredits(quota.remaining, locale);
-  const used = formatCredits(quota.used, locale);
-  const total = formatCredits(quota.total, locale);
+  const remaining = formatCompactCredits(quota.remaining, locale);
+  const used = formatCompactCredits(quota.used, locale);
+  const total = formatCompactCredits(quota.total, locale);
 
   if (quota.unlimited) {
     const caption = t("authCenter.codebuddy.quota.unlimited", {
@@ -920,13 +920,6 @@ export function CodebuddyAccountQuota({
     refresh,
     manualIdle,
   } = useCodebuddyAccountQuota(accountId, lang);
-  const now = useNow(
-    Boolean(
-      quota?.success &&
-        !quota.unlimited &&
-        hasPendingCreditExpiry(quota.expiries),
-    ),
-  );
   const state: AccountQuotaState =
     !quota && isError
       ? {
@@ -935,7 +928,6 @@ export function CodebuddyAccountQuota({
         }
       : codebuddyQuotaState(t, quota, loading, i18n.language, display, {
           planInLabel: false,
-          now,
         });
   return (
     <AccountQuotaColumn
@@ -1037,7 +1029,6 @@ export function WorkBuddyAccountQuota({
     refresh,
     manualIdle,
   } = useWorkBuddyAccountQuota(accountId);
-  const now = useNow(hasPendingCreditExpiry(quota?.snapshot?.expiries));
   const state: AccountQuotaState =
     !quota && isError
       ? {
@@ -1052,7 +1043,6 @@ export function WorkBuddyAccountQuota({
           i18n.language,
           display,
           planInLabel,
-          now,
         );
   return (
     <AccountQuotaColumn

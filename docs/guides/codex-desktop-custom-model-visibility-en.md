@@ -24,7 +24,7 @@ The command-line `codex` `/model` menu and request routing both recognize the cu
 The workaround is to **keep the official login state** so the desktop app's gating allows your custom models through. The key points are below (the full step-by-step setup with screenshots is in the linked guide):
 
 1. Log in once with an official ChatGPT / Codex account in Codex (a Free subscription is enough) to keep the official login state.
-2. In CC Switch, enable `Settings -> General -> Codex App Enhancements -> Keep official login for direct switches` (**off by default**). While routing takeover is enabled, the official login is always preserved, regardless of this toggle.
+2. In CC Switch, enable `Settings -> App config -> Codex -> Keep official login for direct switches` (**off by default**). While routing takeover is enabled, the official login is always preserved, regardless of this toggle.
 3. If this third-party provider shows the `Needs Routing` badge (Chat Completions protocol, such as SiliconFlow or ModelScope), enable local routing and route Codex through it; presets that connect directly, such as DeepSeek, Kimi, and MiniMax, do not need this step.
 4. Fully quit and restart Codex.
 

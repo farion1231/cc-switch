@@ -906,7 +906,7 @@ pub(crate) struct AgyLaunch {
 
 /// 打开 Key 卡的终端时要清掉的变量：用户 rc 里 export 的会按字段盖过私有目录里的网关
 /// （实测请求头还会逐个合并进来），旧版的 Key 变量在网关模式下也没用了。
-const LAUNCH_CLEARED_ENV: &[&str] = &[
+pub(crate) const LAUNCH_CLEARED_ENV: &[&str] = &[
     "GEMINI_API_KEY",
     "GOOGLE_GEMINI_BASE_URL",
     "AGY_LLM_GATEWAY_URL",

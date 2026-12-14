@@ -191,6 +191,7 @@ import {
   GEMINI_DEFAULT_CONFIG,
   OPENCODE_DEFAULT_CONFIG,
   OPENCLAW_DEFAULT_CONFIG,
+  hasLegacyOpencodeDefinition,
   hasNativeOpencodeDefinition,
   isNativeOpencodeConfig,
 } from "./helpers/opencodeFormUtils";
@@ -1653,8 +1654,10 @@ function ProviderFormFull({
               form.getValues("settingsConfig"),
               opencodeForm.opencodeProviderKey,
             )
-          : !!opencodeForm.opencodeNpm.trim() &&
-            Object.keys(opencodeForm.opencodeModels).length > 0;
+          : hasLegacyOpencodeDefinition(
+              form.getValues("settingsConfig"),
+              opencodeForm.opencodeProviderKey,
+            );
         if (!hasDefinition) {
           toast.error(
             t(
@@ -3548,7 +3551,10 @@ function ProviderFormFull({
                 )}
                 <JsonEditor
                   value={form.getValues("settingsConfig")}
-                  onChange={handleSettingsConfigChange}
+                  onChange={(config) => {
+                    handleSettingsConfigChange(config);
+                    opencodeForm.syncOpencodeStateFromConfig(config);
+                  }}
                   placeholder={
                     isNativeOpencode
                       ? "{}"
