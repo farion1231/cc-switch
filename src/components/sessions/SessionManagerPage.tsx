@@ -51,6 +51,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { copyText as copyToClipboard } from "@/lib/clipboard";
 import { isMac } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
 import {
@@ -455,7 +456,7 @@ export function SessionManagerPage({
   const copyText = useCallback(
     async (text: string, message: string) => {
       try {
-        await navigator.clipboard.writeText(text);
+        await copyToClipboard(text);
         toast.success(message);
       } catch (error) {
         toast.error(
@@ -497,7 +498,7 @@ export function SessionManagerPage({
       );
     } catch (error) {
       try {
-        await navigator.clipboard.writeText(command);
+        await copyToClipboard(command);
       } catch {
         // 复制失败时错误信息里照样给出原因
       }
