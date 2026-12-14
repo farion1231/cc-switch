@@ -1716,7 +1716,11 @@ fn env_dir(key: &str) -> Option<String> {
 /// "$SCOOP_DIR\shims"`）：`SCOOP` 一旦设置就顶替 `%USERPROFILE%\scoop`；设了却
 /// 不含 `scoop.cmd` 时返回 None，不回落到 USERPROFILE——那多半是坏安装，交给
 /// 上层给 unmanaged 提示。env 值由调用方给，纯字符串 + 一次 is_file，可单测。
-#[cfg(any(target_os = "windows", test))]
+///
+/// 只有 Windows 的 `scoop_update_command` 调它（单测在 `mod windows` 里），所以
+/// cfg 跟调用方对齐：带 `test` 会让 Linux 的 test 构建编出未使用函数，`-D warnings` 报
+/// dead_code。
+#[cfg(target_os = "windows")]
 fn scoop_cmd_from_local_root(scoop: Option<&str>, user_profile: Option<&str>) -> Option<String> {
     let root = match scoop.map(str::trim).filter(|root| !root.is_empty()) {
         Some(explicit) => explicit.trim_end_matches(['\\', '/']).to_string(),
