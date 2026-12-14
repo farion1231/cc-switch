@@ -434,14 +434,14 @@ describe("UnifiedMcpPanel", () => {
 
       scrollbar.scrollLeft = 120;
       fireEvent.scroll(scrollbar);
-      expect(matrix.style.getPropertyValue("--mcp-apps-scroll-x")).toBe(
+      expect(matrix.style.getPropertyValue("--matrix-apps-scroll-x")).toBe(
         "120px",
       );
       expect(rowViewport.scrollLeft).toBe(120);
 
       rowViewport.scrollLeft = 180;
       fireEvent.scroll(rowViewport);
-      expect(matrix.style.getPropertyValue("--mcp-apps-scroll-x")).toBe(
+      expect(matrix.style.getPropertyValue("--matrix-apps-scroll-x")).toBe(
         "180px",
       );
       expect(scrollbar.scrollLeft).toBe(180);
@@ -449,7 +449,7 @@ describe("UnifiedMcpPanel", () => {
       fireEvent.mouseDown(headerViewport, { button: 1, clientX: 200 });
       fireEvent.mouseMove(window, { clientX: 250 });
       fireEvent.mouseUp(window, { button: 1 });
-      expect(matrix.style.getPropertyValue("--mcp-apps-scroll-x")).toBe(
+      expect(matrix.style.getPropertyValue("--matrix-apps-scroll-x")).toBe(
         "230px",
       );
       expect(scrollbar.scrollLeft).toBe(230);

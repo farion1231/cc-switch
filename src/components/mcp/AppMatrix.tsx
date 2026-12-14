@@ -482,3 +482,266 @@ export function showUndoToast(
     action: { label: undoLabel, onClick: onUndo },
   });
 }
+
+// ─── 应用列局部横向滚动（MCP / Skills 共用） ────────────────────────────────
+export const MATRIX_APP_COLUMN_WIDTH = 36;
+
+export function useAppMatrixScroll({
+  active,
+  appCount,
+  scrollVarName = "--matrix-apps-scroll-x",
+}: {
+  active: boolean;
+  appCount: number;
+  scrollVarName?: string;
+}) {
+  const matrixRef = React.useRef<HTMLDivElement>(null);
+  const appsViewportRef = React.useRef<HTMLDivElement>(null);
+  const appsHScrollRef = React.useRef<HTMLDivElement>(null);
+  const rowAppsViewportsRef = React.useRef(new Map<string, HTMLDivElement>());
+  const headerDragCleanupRef = React.useRef<(() => void) | null>(null);
+  const appsScrollLeftRef = React.useRef(0);
+  const [hasAppsOverflow, setHasAppsOverflow] = React.useState(false);
+  const appsTotalWidth = appCount * MATRIX_APP_COLUMN_WIDTH;
+
+  const syncAppsScrollLeft = React.useCallback(
+    (nextScrollLeft: number, source?: HTMLElement | null) => {
+      const clamped = Math.max(0, nextScrollLeft);
+      appsScrollLeftRef.current = clamped;
+      matrixRef.current?.style.setProperty(scrollVarName, `${clamped}px`);
+      const hScroll = appsHScrollRef.current;
+      if (
+        hScroll &&
+        hScroll !== source &&
+        Math.abs(hScroll.scrollLeft - clamped) > 0.5
+      ) {
+        hScroll.scrollLeft = clamped;
+      }
+      for (const rowViewport of rowAppsViewportsRef.current.values()) {
+        if (
+          rowViewport !== source &&
+          Math.abs(rowViewport.scrollLeft - clamped) > 0.5
+        ) {
+          rowViewport.scrollLeft = clamped;
+        }
+      }
+    },
+    [scrollVarName],
+  );
+
+  const setRowAppsViewport = React.useCallback(
+    (id: string, el: HTMLDivElement | null) => {
+      if (el) {
+        rowAppsViewportsRef.current.set(id, el);
+        if (Math.abs(el.scrollLeft - appsScrollLeftRef.current) > 0.5) {
+          el.scrollLeft = appsScrollLeftRef.current;
+        }
+      } else {
+        rowAppsViewportsRef.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  React.useEffect(() => () => headerDragCleanupRef.current?.(), []);
+
+  React.useEffect(() => {
+    if (!active) {
+      setHasAppsOverflow(false);
+      syncAppsScrollLeft(0);
+      return;
+    }
+
+    const viewport = appsViewportRef.current;
+    if (!viewport) return;
+
+    const updateOverflow = () => {
+      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
+      const overflowing = viewport.clientWidth > 0 && maxScroll > 1;
+      setHasAppsOverflow(overflowing);
+
+      const clamped = Math.min(appsScrollLeftRef.current, maxScroll);
+      if (clamped !== appsScrollLeftRef.current) {
+        syncAppsScrollLeft(clamped);
+      } else if (!overflowing && appsScrollLeftRef.current !== 0) {
+        syncAppsScrollLeft(0);
+      }
+    };
+
+    updateOverflow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [active, appsTotalWidth, syncAppsScrollLeft]);
+
+  React.useEffect(() => {
+    if (hasAppsOverflow) {
+      syncAppsScrollLeft(appsScrollLeftRef.current);
+    }
+  }, [hasAppsOverflow, syncAppsScrollLeft]);
+
+  const handleMatrixWheel = React.useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-matrix-scroll-native="true"]')
+      ) {
+        return;
+      }
+      const scroller = appsHScrollRef.current;
+      if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.shiftKey && event.deltaY !== 0
+            ? event.deltaY
+            : 0;
+      if (!delta) return;
+      const next = Math.max(
+        0,
+        Math.min(
+          scroller.scrollLeft + delta,
+          scroller.scrollWidth - scroller.clientWidth,
+        ),
+      );
+      if (next !== scroller.scrollLeft) {
+        syncAppsScrollLeft(next);
+      }
+    },
+    [syncAppsScrollLeft],
+  );
+
+  const handleHeaderAppsMouseDown = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 1 || !hasAppsOverflow) return;
+      const viewport = appsViewportRef.current;
+      if (!viewport) return;
+      event.preventDefault();
+      headerDragCleanupRef.current?.();
+
+      const startX = event.clientX;
+      const startScrollLeft = appsScrollLeftRef.current;
+      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const next = Math.max(
+          0,
+          Math.min(startScrollLeft + (moveEvent.clientX - startX), maxScroll),
+        );
+        syncAppsScrollLeft(next);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", cleanup);
+        window.removeEventListener("blur", cleanup);
+        headerDragCleanupRef.current = null;
+      };
+
+      headerDragCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", cleanup);
+      window.addEventListener("blur", cleanup);
+    },
+    [appsTotalWidth, hasAppsOverflow, syncAppsScrollLeft],
+  );
+
+  const handleHeaderAppsFocusCapture = React.useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      if (!hasAppsOverflow) return;
+      const scroller = appsHScrollRef.current;
+      if (!scroller) return;
+      const viewportRect = event.currentTarget.getBoundingClientRect();
+      const targetRect = event.target.getBoundingClientRect();
+      if (viewportRect.width === 0 || targetRect.width === 0) return;
+
+      let nextScrollLeft = scroller.scrollLeft;
+      if (targetRect.left < viewportRect.left) {
+        nextScrollLeft -= viewportRect.left - targetRect.left;
+      } else if (targetRect.right > viewportRect.right) {
+        nextScrollLeft += targetRect.right - viewportRect.right;
+      } else {
+        return;
+      }
+
+      const maxScroll = Math.max(
+        0,
+        scroller.scrollWidth - scroller.clientWidth,
+      );
+      const clamped = Math.max(0, Math.min(nextScrollLeft, maxScroll));
+      syncAppsScrollLeft(clamped);
+    },
+    [hasAppsOverflow, syncAppsScrollLeft],
+  );
+
+  const appsViewportStyle = React.useMemo<React.CSSProperties>(
+    () => ({ flex: `0 1 ${appsTotalWidth}px` }),
+    [appsTotalWidth],
+  );
+  const headerAppsTrackStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      hasAppsOverflow
+        ? {
+            transform: `translate3d(calc(var(${scrollVarName}, 0px) * -1), 0, 0)`,
+          }
+        : undefined,
+    [hasAppsOverflow, scrollVarName],
+  );
+
+  return {
+    matrixRef,
+    appsViewportRef,
+    appsHScrollRef,
+    hasAppsOverflow,
+    appsTotalWidth,
+    appsViewportStyle,
+    headerAppsTrackStyle,
+    syncAppsScrollLeft,
+    setRowAppsViewport,
+    handleMatrixWheel,
+    handleHeaderAppsMouseDown,
+    handleHeaderAppsFocusCapture,
+  };
+}
+
+export function MatrixAppsScrollbar({
+  scrollRef,
+  testId,
+  leftStyle,
+  appsViewportStyle,
+  appsTotalWidth,
+  rightClassName,
+  onScroll,
+}: {
+  scrollRef: React.RefObject<HTMLDivElement>;
+  testId: string;
+  leftStyle: React.CSSProperties;
+  appsViewportStyle: React.CSSProperties;
+  appsTotalWidth: number;
+  rightClassName: string;
+  onScroll: (scrollLeft: number, source: HTMLElement) => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center bg-surface py-0.5 pe-2">
+      <div aria-hidden="true" style={leftStyle} className="min-w-0" />
+      <div
+        ref={scrollRef}
+        data-testid={testId}
+        data-matrix-scroll-native="true"
+        onScroll={(event) =>
+          onScroll(event.currentTarget.scrollLeft, event.currentTarget)
+        }
+        style={appsViewportStyle}
+        className="min-w-0 overflow-x-auto overflow-y-hidden"
+      >
+        <div
+          aria-hidden="true"
+          className="h-px"
+          style={{ width: appsTotalWidth }}
+        />
+      </div>
+      <div aria-hidden="true" className={cn("shrink-0", rightClassName)} />
+    </div>
+  );
+}

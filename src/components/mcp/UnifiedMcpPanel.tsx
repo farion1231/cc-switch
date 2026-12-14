@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useMcpConnectivity } from "@/hooks/useMcpConnectivity";
 import { useTranslation } from "react-i18next";
@@ -56,6 +50,7 @@ import { cn } from "@/lib/utils";
 import McpFormModal from "./McpFormModal";
 import { McpDiscoveryImportDialog } from "./McpDiscoveryImportDialog";
 import {
+  MatrixAppsScrollbar,
   MatrixCell,
   MatrixColumnHeader,
   MatrixColumnHighlight,
@@ -64,6 +59,7 @@ import {
   ompDiscoveryColumnNote,
   resolveBulkScope,
   showUndoToast,
+  useAppMatrixScroll,
 } from "./AppMatrix";
 import { DisclosureButton, V7ConfirmDialog, V7Dialog } from "./formBits";
 import { summaryOf } from "./mcpDraft";
@@ -157,9 +153,8 @@ interface WriteFailure {
 
 const failKey = (id: string, app: AppIdWith<"mcp">) => `${id}\u0000${app}`;
 
-// 名称列保底宽度（含 ps-4 左侧内边距）与每个应用列宽度（MatrixCell 的 w-9）
+// 名称列保底宽度（含 ps-4 左侧内边距）
 const NAME_COLUMN_MIN_WIDTH = 256;
-const APP_COLUMN_WIDTH = 36;
 const NAME_COLUMN_STYLE: React.CSSProperties = {
   flex: `1 0 ${NAME_COLUMN_MIN_WIDTH}px`,
 };
@@ -666,206 +661,10 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 
   const hasServers = serverEntries.length > 0;
   const showList = !isLoading && !isError && hasServers;
-
-  const matrixRef = useRef<HTMLDivElement>(null);
-  const appsViewportRef = useRef<HTMLDivElement>(null);
-  const appsHScrollRef = useRef<HTMLDivElement>(null);
-  const rowAppsViewportsRef = useRef(new Map<string, HTMLDivElement>());
-  const headerDragCleanupRef = useRef<(() => void) | null>(null);
-  const appsScrollLeftRef = useRef(0);
-  const [hasAppsOverflow, setHasAppsOverflow] = useState(false);
-  const appsTotalWidth = appIds.length * APP_COLUMN_WIDTH;
-
-  const syncAppsScrollLeft = useCallback(
-    (nextScrollLeft: number, source?: HTMLElement | null) => {
-      const clamped = Math.max(0, nextScrollLeft);
-      appsScrollLeftRef.current = clamped;
-      matrixRef.current?.style.setProperty(
-        "--mcp-apps-scroll-x",
-        `${clamped}px`,
-      );
-      const hScroll = appsHScrollRef.current;
-      if (
-        hScroll &&
-        hScroll !== source &&
-        Math.abs(hScroll.scrollLeft - clamped) > 0.5
-      ) {
-        hScroll.scrollLeft = clamped;
-      }
-      for (const rowViewport of rowAppsViewportsRef.current.values()) {
-        if (
-          rowViewport !== source &&
-          Math.abs(rowViewport.scrollLeft - clamped) > 0.5
-        ) {
-          rowViewport.scrollLeft = clamped;
-        }
-      }
-    },
-    [],
-  );
-
-  const setRowAppsViewport = useCallback(
-    (id: string, el: HTMLDivElement | null) => {
-      if (el) {
-        rowAppsViewportsRef.current.set(id, el);
-        if (Math.abs(el.scrollLeft - appsScrollLeftRef.current) > 0.5) {
-          el.scrollLeft = appsScrollLeftRef.current;
-        }
-      } else {
-        rowAppsViewportsRef.current.delete(id);
-      }
-    },
-    [],
-  );
-
-  useEffect(() => () => headerDragCleanupRef.current?.(), []);
-
-  useEffect(() => {
-    if (!showList) {
-      setHasAppsOverflow(false);
-      syncAppsScrollLeft(0);
-      return;
-    }
-
-    const viewport = appsViewportRef.current;
-    if (!viewport) return;
-
-    const updateOverflow = () => {
-      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
-      const overflowing = viewport.clientWidth > 0 && maxScroll > 1;
-      setHasAppsOverflow(overflowing);
-
-      const clamped = Math.min(appsScrollLeftRef.current, maxScroll);
-      if (clamped !== appsScrollLeftRef.current) {
-        syncAppsScrollLeft(clamped);
-      } else if (!overflowing && appsScrollLeftRef.current !== 0) {
-        syncAppsScrollLeft(0);
-      }
-    };
-
-    updateOverflow();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateOverflow);
-    observer.observe(viewport);
-    return () => observer.disconnect();
-  }, [showList, appsTotalWidth, syncAppsScrollLeft]);
-
-  useEffect(() => {
-    if (hasAppsOverflow) {
-      syncAppsScrollLeft(appsScrollLeftRef.current);
-    }
-  }, [hasAppsOverflow, syncAppsScrollLeft]);
-
-  const handleMatrixWheel = useCallback(
-    (event: React.WheelEvent<HTMLDivElement>) => {
-      if (
-        event.target instanceof Element &&
-        event.target.closest(
-          '[data-testid="mcp-row-apps-viewport"], [data-testid="mcp-apps-scrollbar"]',
-        )
-      ) {
-        return;
-      }
-      const scroller = appsHScrollRef.current;
-      if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
-      const delta =
-        Math.abs(event.deltaX) > Math.abs(event.deltaY)
-          ? event.deltaX
-          : event.shiftKey && event.deltaY !== 0
-            ? event.deltaY
-            : 0;
-      if (!delta) return;
-      const next = Math.max(
-        0,
-        Math.min(
-          scroller.scrollLeft + delta,
-          scroller.scrollWidth - scroller.clientWidth,
-        ),
-      );
-      if (next !== scroller.scrollLeft) {
-        syncAppsScrollLeft(next);
-      }
-    },
-    [syncAppsScrollLeft],
-  );
-
-  const handleHeaderAppsMouseDown = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (event.button !== 1 || !hasAppsOverflow) return;
-      const viewport = appsViewportRef.current;
-      if (!viewport) return;
-      event.preventDefault();
-      headerDragCleanupRef.current?.();
-
-      const startX = event.clientX;
-      const startScrollLeft = appsScrollLeftRef.current;
-      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
-
-      const handleMouseMove = (moveEvent: MouseEvent) => {
-        const next = Math.max(
-          0,
-          Math.min(startScrollLeft + (moveEvent.clientX - startX), maxScroll),
-        );
-        syncAppsScrollLeft(next);
-      };
-
-      const cleanup = () => {
-        window.removeEventListener("mousemove", handleMouseMove);
-        window.removeEventListener("mouseup", cleanup);
-        window.removeEventListener("blur", cleanup);
-        headerDragCleanupRef.current = null;
-      };
-
-      headerDragCleanupRef.current = cleanup;
-      window.addEventListener("mousemove", handleMouseMove);
-      window.addEventListener("mouseup", cleanup);
-      window.addEventListener("blur", cleanup);
-    },
-    [appsTotalWidth, hasAppsOverflow, syncAppsScrollLeft],
-  );
-
-  const handleAppsFocusCapture = useCallback(
-    (event: React.FocusEvent<HTMLDivElement>) => {
-      if (!hasAppsOverflow) return;
-      const scroller = appsHScrollRef.current;
-      if (!scroller) return;
-      const viewportRect = event.currentTarget.getBoundingClientRect();
-      const targetRect = event.target.getBoundingClientRect();
-      if (viewportRect.width === 0 || targetRect.width === 0) return;
-
-      let nextScrollLeft = scroller.scrollLeft;
-      if (targetRect.left < viewportRect.left) {
-        nextScrollLeft -= viewportRect.left - targetRect.left;
-      } else if (targetRect.right > viewportRect.right) {
-        nextScrollLeft += targetRect.right - viewportRect.right;
-      } else {
-        return;
-      }
-
-      const maxScroll = Math.max(
-        0,
-        scroller.scrollWidth - scroller.clientWidth,
-      );
-      const clamped = Math.max(0, Math.min(nextScrollLeft, maxScroll));
-      syncAppsScrollLeft(clamped);
-    },
-    [hasAppsOverflow, syncAppsScrollLeft],
-  );
-
-  const appsViewportStyle = useMemo<React.CSSProperties>(
-    () => ({ flex: `0 1 ${appsTotalWidth}px` }),
-    [appsTotalWidth],
-  );
-  const appsTrackStyle = useMemo<React.CSSProperties | undefined>(
-    () =>
-      hasAppsOverflow
-        ? {
-            transform:
-              "translate3d(calc(var(--mcp-apps-scroll-x, 0px) * -1), 0, 0)",
-          }
-        : undefined,
-    [hasAppsOverflow],
-  );
+  const matrixScroll = useAppMatrixScroll({
+    active: showList,
+    appCount: appIds.length,
+  });
 
   return (
     <>
@@ -1136,9 +935,9 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
             </div>
           ) : (
             <div
-              ref={matrixRef}
+              ref={matrixScroll.matrixRef}
               data-testid="mcp-matrix"
-              onWheel={handleMatrixWheel}
+              onWheel={matrixScroll.handleMatrixWheel}
               className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface"
             >
               <MatrixColumnHighlight>
@@ -1154,14 +953,17 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                       </span>
                     </span>
                     <div
-                      ref={appsViewportRef}
+                      ref={matrixScroll.appsViewportRef}
                       data-testid="mcp-apps-viewport"
-                      style={appsViewportStyle}
-                      onMouseDown={handleHeaderAppsMouseDown}
-                      onFocusCapture={handleAppsFocusCapture}
+                      style={matrixScroll.appsViewportStyle}
+                      onMouseDown={matrixScroll.handleHeaderAppsMouseDown}
+                      onFocusCapture={matrixScroll.handleHeaderAppsFocusCapture}
                       className="flex h-full min-w-0 items-center overflow-x-clip"
                     >
-                      <div style={appsTrackStyle} className="flex shrink-0">
+                      <div
+                        style={matrixScroll.headerAppsTrackStyle}
+                        className="flex shrink-0"
+                      >
                         {appIds.map((app) => {
                           const enabledCount = serverEntries.filter(
                             ([, server]) => server.apps[app],
@@ -1328,11 +1130,14 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                               </div>
                             </div>
                             <div
-                              ref={(el) => setRowAppsViewport(id, el)}
+                              ref={(el) =>
+                                matrixScroll.setRowAppsViewport(id, el)
+                              }
                               data-testid="mcp-row-apps-viewport"
-                              style={appsViewportStyle}
+                              data-matrix-scroll-native="true"
+                              style={matrixScroll.appsViewportStyle}
                               onScroll={(event) =>
-                                syncAppsScrollLeft(
+                                matrixScroll.syncAppsScrollLeft(
                                   event.currentTarget.scrollLeft,
                                   event.currentTarget,
                                 )
@@ -1465,33 +1270,16 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                     </ul>
                   )}
                 </div>
-                {hasAppsOverflow && (
-                  <div className="flex shrink-0 items-center bg-surface py-0.5 pe-2">
-                    <div
-                      aria-hidden="true"
-                      style={NAME_COLUMN_STYLE}
-                      className="min-w-0"
-                    />
-                    <div
-                      ref={appsHScrollRef}
-                      data-testid="mcp-apps-scrollbar"
-                      onScroll={(event) =>
-                        syncAppsScrollLeft(
-                          event.currentTarget.scrollLeft,
-                          event.currentTarget,
-                        )
-                      }
-                      style={appsViewportStyle}
-                      className="min-w-0 overflow-x-auto overflow-y-hidden"
-                    >
-                      <div
-                        aria-hidden="true"
-                        className="h-px"
-                        style={{ width: appsTotalWidth }}
-                      />
-                    </div>
-                    <div aria-hidden="true" className="w-20 shrink-0" />
-                  </div>
+                {matrixScroll.hasAppsOverflow && (
+                  <MatrixAppsScrollbar
+                    scrollRef={matrixScroll.appsHScrollRef}
+                    testId="mcp-apps-scrollbar"
+                    leftStyle={NAME_COLUMN_STYLE}
+                    appsViewportStyle={matrixScroll.appsViewportStyle}
+                    appsTotalWidth={matrixScroll.appsTotalWidth}
+                    rightClassName="w-20"
+                    onScroll={matrixScroll.syncAppsScrollLeft}
+                  />
                 )}
               </MatrixColumnHighlight>
             </div>
