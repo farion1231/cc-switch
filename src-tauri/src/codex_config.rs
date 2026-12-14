@@ -49,16 +49,21 @@ pub(crate) const CODEX_WEB_SEARCH_DISABLED: &str = "disabled";
 /// - the model id's brand prefix (after stripping any `vendor/` path segment).
 ///
 /// Verified 2026-06-28 doc audit — reject: MiMo (hard 400), LongCat (official
-/// config ships `web_search = "disabled"`), MiniMax (tool-type enum `['function']`
-/// only), and Qwen3-Coder models (百炼 marks built-in tools unsupported for
-/// the coder series). Deliberately NOT listed by host: 火山方舟豆包, general
-/// 阿里百炼 Qwen models that support built-in web_search, and GPT-native relays.
+/// config ships `web_search = "disabled"`), and Qwen3-Coder models (百炼 marks
+/// built-in tools unsupported for the coder series).
+///
+/// 2026-12-14 re-audit removed MiniMax (`minimax.io` / `minimax.cn` /
+/// `minimaxi.com` + `minimax` prefix: its Server Tools guide documents
+/// `{"type":"web_search"}` on `/v1/responses`, #10519) and Zhipu (`bigmodel.cn`
+/// / `z.ai` + `glm` prefix: the `/api/v1` Responses spec lists server-executed
+/// `web_search`; the #6944 400 came from the Chat endpoint `/api/coding/paas/v4`,
+/// and DigitalOcean / DeepInfra / 百炼 / TokenHub serve GLM with working search).
+/// Deliberately NOT listed: Kimi, DeepSeek, 火山方舟 / BytePlus, 阿里百炼 /
+/// QwenCloud, 腾讯 TokenHub (search works once its add-on is activated), and
+/// GPT-native relays — all document hosted web_search support.
 const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
     "xiaomimimo.com", // Xiaomi MiMo (api.xiaomimimo.com, token-plan-cn.xiaomimimo.com)
     "longcat.chat",   // Meituan LongCat (api.longcat.chat)
-    "minimax.io",     // MiniMax global (api.minimax.io)
-    "minimax.cn",     // MiniMax CN (current official endpoint)
-    "minimaxi.com",   // MiniMax CN (legacy endpoint)
     // StepFun Responses API currently supports only `function` tools:
     // platform.stepfun.com/docs/zh/api-reference/responses/responses-create
     "stepfun.com",
@@ -68,22 +73,29 @@ const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
     // (cloud.baidu.com/doc/qianfan-docs/s/4mi400l1m). Host-exact; Qianfan's
     // Chat plans on the same domain are ProxyChat and never consult this list.
     "qianfan.baidubce.com",
-    // Conservative (unverified): iFlytek Astron Coding Plan fronts third-party
-    // models behind one Responses gateway with no documented hosted-tool
-    // support (www.xfyun.cn/doc/spark/CodingPlan.html).
+    // iFlytek Astron MaaS (Coding / Token Plan gateways on *.xf-yun.com): the
+    // MaaS Responses doc (www.xfyun.cn/doc/spark/MaaS-OpenAI-Responses.html)
+    // lists hosted tools incl. web_search as unsupported; `tools` accepts only
+    // `function`, any other type returns 400 / 20003. The doc's example host is
+    // tokens.xf-yun.com; same platform as the Coding Plan gateway.
     "xf-yun.com",
-    // Zhipu GLM CN / global (open.bigmodel.cn, api.z.ai): the native Responses
-    // gateway's tool-type enum is `function | web_search_preview |
-    // code_interpreter | mcp` (verbatim from the #6944 400 body) — Codex's
-    // `web_search` hosted tool is not in it. Matched on host labels (see
-    // `codex_url_host_matches_any`), so `xyz.ai` never collides with `z.ai`.
-    "bigmodel.cn",
-    "z.ai",
+    // China Telecom TeleAI MaaS (api-maas.teleai.com.cn): the Responses doc
+    // (updated 2026-12-04) accepts only `function` tools and lists web_search
+    // as unsupported for every MaaS model (Xing*, TeleChat3); the official Codex
+    // guide ships `web_search = "disabled"`. Vendor report (2026-12-14):
+    // Xing4.1-Preview returns 400 `InternalError.Algo.InvalidParameter`. Host,
+    // not a `xing` prefix, so TeleChat3 is covered too.
+    "teleai.com.cn",
+    // Conservative (no 400 observed): Ollama Cloud (ollama.com/v1) does not
+    // support built-in web search per its OpenAI-compatibility doc; its preset
+    // default glm-5.3 used to be caught by the since-removed `glm` prefix.
+    // Host-exact label match, so local Ollama on localhost is untouched.
+    "ollama.com",
 ];
 
 /// Brand prefixes of models whose native gateways reject `web_search`, matched
 /// against the model id's last `/`-segment so aggregator ids like
-/// `MiniMaxAI/MiniMax-M3` are caught. Exact brand names (not a fuzzy heuristic),
+/// `XiaomiMiMo/MiMo-V2.5` are caught. Exact brand names (not a fuzzy heuristic),
 /// so a supporting gateway is never wrongly matched.
 ///
 /// `gemini`: Google ships no native `/responses` endpoint, so a Gemini model on a
@@ -93,7 +105,7 @@ const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
 /// requires a native upstream" #10173). Gemini over Chat Completions (the
 /// official preset) is ProxyChat and never consults this list.
 const CODEX_WEB_SEARCH_REJECT_MODEL_PREFIXES: &[&str] =
-    &["mimo", "longcat", "minimax", "qwen3-coder", "glm", "gemini"];
+    &["mimo", "longcat", "qwen3-coder", "gemini"];
 
 /// The URL without its `scheme://`, or the whole input when it has none. Only a
 /// real scheme (a letter, then letters, digits, `+`, `-`, `.`) counts, so a

@@ -1922,11 +1922,11 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
 
 #[test]
 fn catalog_web_search_policy_with_and_without_explicit_models() {
-    let config = "model = \"MiniMax-M3\"\n";
+    let config = "model = \"mimo-v2.5-pro\"\n";
     for (settings, has_explicit_catalog) in [
         (json!({}), false),
         (
-            json!({"modelCatalog": {"models": [{"model": "MiniMax-M3"}]}}),
+            json!({"modelCatalog": {"models": [{"model": "mimo-v2.5-pro"}]}}),
             true,
         ),
     ] {
@@ -1951,7 +1951,7 @@ fn catalog_web_search_policy_with_and_without_explicit_models() {
                 let catalog = catalog.expect("catalog for the configured model");
                 let models = catalog["models"].as_array().unwrap();
                 assert_eq!(models.len(), 1, "{profile:?}");
-                assert_eq!(models[0]["slug"], "MiniMax-M3", "{profile:?}");
+                assert_eq!(models[0]["slug"], "mimo-v2.5-pro", "{profile:?}");
             } else {
                 assert!(catalog.is_none(), "{profile:?}");
             }
@@ -2029,11 +2029,9 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
         ("mimo-v2.5-pro", "https://api.xiaomimimo.com/v1"),
         ("mimo-v2.5", "https://token-plan-cn.xiaomimimo.com/v1"),
         ("LongCat-2.0", "https://api.longcat.chat/openai/v1"),
-        ("MiniMax-M3", "https://api.minimax.io/v1"),
-        ("MiniMax-M3", "https://api.minimaxi.com/v1"),
         // Use an alias to exercise host detection independently of the
-        // MiniMax model-prefix fallback.
-        ("custom-model", "https://api.minimax.cn/v1"),
+        // MiMo model-prefix fallback.
+        ("custom-model", "https://api.xiaomimimo.com/v1"),
         ("step-4-flash", "https://api.stepfun.com/v1"),
         ("step-4-flash", "https://api.stepfun.ai/v1"),
         ("deepseek-v4-pro", "https://qianfan.baidubce.com/v2"),
@@ -2041,8 +2039,9 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
             "astron-code-latest",
             "https://maas-coding-api.cn-huabei-1.xf-yun.com/v1",
         ),
-        ("glm-5.3", "https://open.bigmodel.cn/api/v1"),
-        ("glm-5.3", "https://api.z.ai/api/v1"),
+        ("Xing4.1-Preview", "https://api-maas.teleai.com.cn/v1"),
+        ("TeleChat3-438B-A24B", "https://api-maas.teleai.com.cn/v1"),
+        ("glm-5.3", "https://ollama.com/v1"),
     ] {
         assert!(
             codex_native_gateway_rejects_web_search(&cfg(model, host)),
@@ -2053,10 +2052,9 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
     // Blacklisted by MODEL brand even on an aggregator host (SiliconFlow
     // fronting a reject vendor's model) → disable.
     for (model, host) in [
-        ("MiniMax-M3", "https://api.siliconflow.cn/v1"),
-        ("MiniMaxAI/MiniMax-M3", "https://api.siliconflow.cn/v1"),
+        ("XiaomiMiMo/MiMo-V2.5", "https://api.siliconflow.cn/v1"),
         ("mimo-v2.5-pro", "https://some-aggregator.example/v1"),
-        ("zai-org/glm-5.3", "https://some-aggregator.example/v1"),
+        ("meituan/LongCat-2.5", "https://some-aggregator.example/v1"),
         (
             "qwen/qwen3-coder-plus",
             "https://some-aggregator.example/v1",
@@ -2096,13 +2094,23 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
             "https://ark.cn-beijing.volces.com/api/v3",
         ),
         ("Pro/moonshotai/Kimi-K2.6", "https://api.siliconflow.cn/v1"),
-        // Host-label matching: `z.ai` / `bigmodel.cn` must not swallow
-        // unrelated domains that merely contain them as a substring.
-        ("gpt-5.5", "https://api.xyz.ai/v1"),
-        ("gpt-5.5", "https://viz.ai/v1"),
-        ("gpt-5.5", "https://notbigmodel.cn/v1"),
-        ("gpt-5.5", "https://z.ai.example.com/v1"),
+        // Removed by the 2026-12-14 re-audit: MiniMax and Zhipu document
+        // hosted web_search on native Responses (#10519), and GLM / MiniMax
+        // models elsewhere follow their gateway, not the brand.
+        ("MiniMax-M4", "https://api.minimax.io/v1"),
+        ("MiniMax-M4", "https://api.minimax.cn/v1"),
+        ("MiniMax-M4", "https://api.minimaxi.com/v1"),
+        ("MiniMaxAI/MiniMax-M3", "https://api.siliconflow.cn/v1"),
+        ("glm-5.4", "https://open.bigmodel.cn/api/v1"),
+        ("glm-5.4", "https://api.z.ai/api/v1"),
+        ("zai-org/GLM-5.3", "https://api.deepinfra.com/v1"),
+        // Host-label matching must not swallow unrelated domains that merely
+        // contain a listed host as a substring, nor local Ollama.
+        ("gpt-5.5", "https://notollama.com/v1"),
+        ("gpt-5.5", "https://ollama.com.example.com/v1"),
+        ("gpt-oss:20b", "http://localhost:11434/v1"),
         ("gpt-5.5", "https://api.stepfun.com.example.com/v1"),
+        ("gpt-5.5", "https://teleai.com.cn.example.com/v1"),
     ] {
         assert!(
             !codex_native_gateway_rejects_web_search(&cfg(model, host)),
