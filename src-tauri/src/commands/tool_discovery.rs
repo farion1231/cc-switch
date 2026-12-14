@@ -1219,7 +1219,10 @@ fn is_dsh_desktop_bundle_entry(path: &Path) -> bool {
     let Some(runtime) = cli.parent().filter(|&dir| has_dir_name(dir, "runtime")) else {
         return false;
     };
-    let Some(resources) = runtime.parent().filter(|&dir| has_dir_name(dir, "resources")) else {
+    let Some(resources) = runtime
+        .parent()
+        .filter(|&dir| has_dir_name(dir, "resources"))
+    else {
         return false;
     };
     cli.join("command-manager.js").is_file()
@@ -1233,9 +1236,9 @@ fn is_dsh_desktop_sidecar(launcher: &Path, real: &Path) -> bool {
 /// 安装来源，在 [`infer_install_source_for_install`] 之上认出桌面应用自带的命令行
 /// （OpenCode Desktop、DeepSeek Harness Desktop）。
 fn infer_install_source_for_tool(tool: &str, launcher: &Path, real: &Path) -> &'static str {
-    if tool == "opencode" && is_opencode_desktop_sidecar(launcher) {
-        "desktop"
-    } else if tool == "dsh" && is_dsh_desktop_sidecar(launcher, real) {
+    if (tool == "opencode" && is_opencode_desktop_sidecar(launcher))
+        || (tool == "dsh" && is_dsh_desktop_sidecar(launcher, real))
+    {
         "desktop"
     } else {
         infer_install_source_for_install(launcher, real)
