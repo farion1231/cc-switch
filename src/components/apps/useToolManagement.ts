@@ -19,6 +19,7 @@ import type {
 } from "@/lib/api/settings";
 import type { AppId } from "@/lib/api/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { copyText } from "@/lib/clipboard";
 import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable } from "@/lib/version";
 
@@ -200,7 +201,7 @@ ${posixScriptInstallCommand("https://antigravity.google/cli/install.sh")}
 bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
-# CodeBuddy
+# CodeBuddy CLI
 npm i -g @tencent-ai/codebuddy-code@latest`;
 
 const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
@@ -231,7 +232,7 @@ ${AGY_WINDOWS_INSTALL_COMMAND}
 bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
-# CodeBuddy
+# CodeBuddy CLI
 npm i -g @tencent-ai/codebuddy-code@latest`;
 
 /** 一键安装命令：Qoder CLI 只装设置里选的那个版本（和后端 `qoder_install_url` 一致）。 */
@@ -273,7 +274,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   agy: "Antigravity CLI",
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
-  codebuddy: "CodeBuddy",
+  codebuddy: "CodeBuddy CLI",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
 };
@@ -1002,7 +1003,7 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
 
   const handleCopyInstallCommands = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(installCommandsFor(qoderTool));
+      await copyText(installCommandsFor(qoderTool));
       toast.success(t("settings.installCommandsCopied"), { closeButton: true });
     } catch (error) {
       console.error(

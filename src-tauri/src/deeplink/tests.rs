@@ -2163,3 +2163,41 @@ fn copilot_inline_links_keep_credentials_and_all_model_ids_after_preview() {
         );
     }
 }
+
+/// ZCode 的链接可以带 `config`：卡片形状 `{options: {baseURL, apiKey}}` 和扁平的
+/// `{baseUrl, apiKey}` 都能补出地址和 Key；URL 参数优先。
+#[test]
+fn zcode_link_takes_endpoint_and_key_from_config() {
+    let merge = |config: serde_json::Value, api_key: Option<&str>| {
+        let request = DeepLinkImportRequest {
+            version: "v1".to_string(),
+            resource: "provider".to_string(),
+            app: Some("zcode".to_string()),
+            name: Some("Relay".to_string()),
+            api_key: api_key.map(str::to_string),
+            model: Some("glm-5".to_string()),
+            config: Some(BASE64_STANDARD.encode(config.to_string())),
+            config_format: Some("json".to_string()),
+            ..Default::default()
+        };
+        let merged = parse_and_merge_config(&request).expect("zcode config merges");
+        build_provider_from_request(&AppType::ZCode, &merged)
+            .expect("zcode card builds")
+            .settings_config
+    };
+
+    let native = merge(
+        json!({"options": {"baseURL": "https://relay.example.com/v1", "apiKey": "sk-config"}}),
+        None,
+    );
+    assert_eq!(native["options"]["baseURL"], "https://relay.example.com/v1");
+    assert_eq!(native["options"]["apiKey"], "sk-config");
+    assert_eq!(native["models"]["glm-5"], json!({}));
+
+    let flat = merge(
+        json!({"baseUrl": "https://relay.example.com/v1", "apiKey": "sk-config"}),
+        Some("sk-link"),
+    );
+    assert_eq!(flat["options"]["baseURL"], "https://relay.example.com/v1");
+    assert_eq!(flat["options"]["apiKey"], "sk-link");
+}

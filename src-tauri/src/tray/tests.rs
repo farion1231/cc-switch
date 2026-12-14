@@ -182,7 +182,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "Oh My Pi",
             "Copilot CLI",
             "WorkBuddy",
-            "CodeBuddy",
+            "CodeBuddy CLI",
             "ZCode",
             "Qoder CLI",
         ]

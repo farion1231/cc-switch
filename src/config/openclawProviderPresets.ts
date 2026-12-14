@@ -595,7 +595,7 @@ const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   },
 ];
 
-const miniMaxModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+const miniMaxPaygModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   {
     id: "MiniMax-M4",
     name: "MiniMax M4",
@@ -619,6 +619,29 @@ const miniMaxModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
     compat: {
       supportsReasoningEffort: true,
       supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    },
+  },
+];
+
+const miniMaxPlanModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  ...miniMaxPaygModels(),
+  {
+    id: "DeepSeek-Flash",
+    name: "DeepSeek Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 393216,
+    compat: {
+      supportsReasoningEffort: true,
+      supportedReasoningEfforts: [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ],
     },
   },
 ];
@@ -4141,6 +4164,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
@@ -4148,7 +4172,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.minimax.cn/v1",
       apiKey: "",
       api: "openai-completions",
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -4177,6 +4201,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -4184,7 +4209,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.minimax.io/v1",
       apiKey: "",
       api: "openai-completions",
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -4204,6 +4229,82 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       model: { primary: "minimax-en/MiniMax-M4" },
       modelCatalog: {
         "minimax-en/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      baseUrl: "https://api.minimax.cn/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "minimax-payg/MiniMax-M4" },
+      modelCatalog: {
+        "minimax-payg/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      baseUrl: "https://api.minimax.io/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "minimax-en-payg/MiniMax-M4" },
+      modelCatalog: {
+        "minimax-en-payg/MiniMax-M4": {
           alias: "MiniMax",
           params: { thinking: "max" },
         },

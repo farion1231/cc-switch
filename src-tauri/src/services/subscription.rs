@@ -228,7 +228,8 @@ fn claude_keychain_json_with(
     None
 }
 
-/// 默认登录的套餐：和默认登录的额度读同一份凭据（钥匙串优先，再是 Claude 配置目录里的文件）。
+/// 默认登录的套餐：和默认登录的额度读同一份凭据（钥匙串优先，再是 Claude 配置目录里的文件）；
+/// 套餐显示名读和这份凭据配套的 `.claude.json`。
 pub fn read_claude_default_plan() -> Option<crate::services::claude_account::AccountPlan> {
     #[cfg(target_os = "macos")]
     {
@@ -236,22 +237,34 @@ pub fn read_claude_default_plan() -> Option<crate::services::claude_account::Acc
         if let Some(json) =
             claude_keychain_json_with(account.as_deref(), |command| command.output())
         {
-            return plan_from_credentials_json(&json);
+            use crate::services::claude_account::snapshot::store::Slot;
+
+            // 这一条是默认槽位（`~/.claude`）的登录，资料在默认槽位的 `.claude.json`
+            let profile: Option<serde_json::Value> =
+                config::read_json_file(&Slot::default_slot().global_config()).ok();
+            return plan_from_credentials_json(&json, profile.as_ref());
         }
     }
     let json =
         std::fs::read_to_string(config::get_claude_config_dir().join(".credentials.json")).ok()?;
-    plan_from_credentials_json(&json)
+    // 配置目录里的登录：资料是这个目录对应的 `.claude.json`（改过配置目录时在那个目录里）
+    let profile: Option<serde_json::Value> =
+        config::read_json_file(&config::get_claude_mcp_path()).ok();
+    plan_from_credentials_json(&json, profile.as_ref())
 }
 
-/// 凭据 JSON 里 Claude Code 记的套餐；没写套餐时为 `None`。
-fn plan_from_credentials_json(json: &str) -> Option<crate::services::claude_account::AccountPlan> {
+/// 凭据 JSON 里 Claude Code 记的套餐，带上同一份登录的资料（`profile`，配套的 `.claude.json`）
+/// 里缓存的显示名；凭据里没写套餐时为 `None`。
+fn plan_from_credentials_json(
+    json: &str,
+    profile: Option<&serde_json::Value>,
+) -> Option<crate::services::claude_account::AccountPlan> {
     use crate::services::claude_account::snapshot;
 
     let serde_json::Value::Object(map) = serde_json::from_str(json).ok()? else {
         return None;
     };
-    Some(snapshot::credential_plan(&snapshot::store::Secret(map)))
+    Some(snapshot::login_plan(&snapshot::store::Secret(map), profile))
         .filter(|plan| plan.subscription_type.is_some())
 }
 
@@ -862,16 +875,27 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
         }
     };
 
-    // 检查 token 是否可能过期（距上次刷新 > 8 天）
-    if let Some(ref last_refresh) = auth.last_refresh {
-        if is_codex_token_stale(last_refresh) {
-            return (
-                Some(access_token),
-                tokens.account_id,
-                CredentialStatus::Expired,
-                Some("Codex token may be stale (>8 days since last refresh)".to_string()),
-            );
-        }
+    // 和 Codex 判断要不要刷新一致：access token 的 JWT 带 `exp` 就按它算，读不出 `exp`
+    // 才退回「距上次刷新超过 8 天」。Codex 在 token 没到期时不刷新，`last_refresh` 超过
+    // 8 天而 token 照样能用很常见，只看 8 天会把在用的登录当成过期（#10509）。
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let stale = match codex_access_token_exp(&access_token) {
+        Some(exp) => exp <= now_secs,
+        None => auth
+            .last_refresh
+            .as_deref()
+            .is_some_and(|last_refresh| is_codex_token_stale(last_refresh, now_secs)),
+    };
+    if stale {
+        return (
+            Some(access_token),
+            tokens.account_id,
+            CredentialStatus::Expired,
+            Some("Codex token may be stale (expired, or >8 days since last refresh)".to_string()),
+        );
     }
 
     (
@@ -882,19 +906,23 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
     )
 }
 
-/// 判断 Codex token 是否可能过期（Codex CLI 在 >8 天时自动刷新）
-fn is_codex_token_stale(last_refresh: &str) -> bool {
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+/// access token（JWT）里的 `exp`（Unix 秒）。不是 JWT 或没有 `exp` 时为 `None`。
+fn codex_access_token_exp(access_token: &str) -> Option<i64> {
+    use base64::Engine as _;
+    let payload = access_token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()?
+        .get("exp")?
+        .as_i64()
+}
 
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(last_refresh) {
-        let age_secs = now_secs.saturating_sub(dt.timestamp() as u64);
-        age_secs > 8 * 24 * 3600
-    } else {
-        false
-    }
+/// 读不出 `exp` 时的退路：距上次刷新超过 8 天算可能过期（Codex 同样的规则）。
+fn is_codex_token_stale(last_refresh: &str, now_secs: i64) -> bool {
+    chrono::DateTime::parse_from_rfc3339(last_refresh)
+        .is_ok_and(|dt| now_secs.saturating_sub(dt.timestamp()) > 8 * 24 * 3600)
 }
 
 // ── Codex API 查询 ──────────────────────────────────────
@@ -2061,6 +2089,7 @@ mod tests {
     fn default_plan_reads_the_plan_next_to_the_login() {
         let plan = plan_from_credentials_json(
             r#"{"claudeAiOauth":{"accessToken":"at","subscriptionType":"team","rateLimitTier":"default_claude_max_5x"}}"#,
+            None,
         )
         .unwrap();
         assert_eq!(plan.subscription_type.as_deref(), Some("team"));
@@ -2068,8 +2097,33 @@ mod tests {
             plan.rate_limit_tier.as_deref(),
             Some("default_claude_max_5x")
         );
-        assert_eq!(plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#), None);
-        assert_eq!(plan_from_credentials_json("not json"), None);
+        assert_eq!(
+            plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#, None),
+            None
+        );
+        assert_eq!(plan_from_credentials_json("not json", None), None);
+    }
+
+    #[test]
+    fn default_plan_carries_the_plan_name_cached_for_the_same_login() {
+        let credentials = r#"{"claudeAiOauth":{"accessToken":"at","refreshToken":"rt","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"},"organizationUuid":"org-1"}"#;
+        let profile = serde_json::json!({
+            "oauthAccount": {"accountUuid": "acc-1", "organizationUuid": "org-1", "planDisplayName": "Ultra"}
+        });
+        let plan = plan_from_credentials_json(credentials, Some(&profile)).unwrap();
+        assert_eq!(plan.display_name.as_deref(), Some("Ultra"));
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["displayName"],
+            serde_json::json!("Ultra")
+        );
+
+        // 读不到配套的资料：只有凭据里的套餐，返回给前端的 JSON 里也没有 displayName
+        let plan = plan_from_credentials_json(credentials, None).unwrap();
+        assert_eq!(plan.display_name, None);
+        assert!(serde_json::to_value(&plan)
+            .unwrap()
+            .get("displayName")
+            .is_none());
     }
 
     #[test]
@@ -2226,6 +2280,51 @@ mod tests {
         assert_eq!(calls, 1);
         assert_eq!(token.as_deref(), Some("expired-token"));
         assert!(matches!(status, CredentialStatus::Expired));
+    }
+
+    fn codex_auth_json(access_token: &str, last_refresh: &str) -> String {
+        serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": access_token, "account_id": "ws" },
+            "last_refresh": last_refresh,
+        })
+        .to_string()
+    }
+
+    fn jwt_with_exp(exp: i64) -> String {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!(
+            "{}.{}.sig",
+            engine.encode(r#"{"alg":"none"}"#),
+            engine.encode(serde_json::json!({ "exp": exp }).to_string())
+        )
+    }
+
+    #[test]
+    fn codex_token_staleness_follows_jwt_exp_before_last_refresh() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let long_ago = "2020-01-01T00:00:00Z";
+        let just_now = chrono::Utc::now().to_rfc3339();
+
+        // 超过 8 天没刷新，但 token 还没到期：照常可用（#10509）。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now + 3600), long_ago));
+        assert!(matches!(status, CredentialStatus::Valid));
+
+        // 刚刷新过，但 token 已经到期：算过期。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now - 60), &just_now));
+        assert!(matches!(status, CredentialStatus::Expired));
+
+        // 读不出 exp：退回 8 天规则。
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", long_ago));
+        assert!(matches!(status, CredentialStatus::Expired));
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", &just_now));
+        assert!(matches!(status, CredentialStatus::Valid));
     }
 
     #[test]

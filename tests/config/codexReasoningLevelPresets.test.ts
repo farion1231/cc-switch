@@ -96,7 +96,8 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // DeepSeek 直连照抄官方 catalog 镜像（Jason 2026-08-15 拍板：表单可见性
     // 优先，接受快照过时风险——官方目录变更时须同步）
     ["DeepSeek", "deepseek-flash", ["low", "high", "max"]],
-    // 官方 MiniMax 现只有 M4 和 M3.1-Flash，思考不可关，effort 为 low–max，none 报 2013；MiMo 2026-09-23 官方目录为四档、默认 low。
+    // 官方 MiniMax Token Plan：M4 / M3.1-Flash 思考不可关；DeepSeek-Flash 可关。
+    // Pay-as-you-go 预设名不同，仍保留 M4 / M3.1-Flash。MiMo 2026-09-23 官方目录为四档、默认 low。
     [
       "MiniMax",
       "MiniMax-M3.1-Flash",
@@ -104,12 +105,46 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ],
     ["MiniMax", "MiniMax-M4", ["low", "medium", "high", "xhigh", "max"], "max"],
     [
+      "MiniMax",
+      "DeepSeek-Flash",
+      ["none", "low", "medium", "high", "xhigh", "max"],
+      "max",
+    ],
+    [
       "MiniMax en",
       "MiniMax-M3.1-Flash",
       ["low", "medium", "high", "xhigh", "max"],
     ],
     [
       "MiniMax en",
+      "MiniMax-M4",
+      ["low", "medium", "high", "xhigh", "max"],
+      "max",
+    ],
+    [
+      "MiniMax en",
+      "DeepSeek-Flash",
+      ["none", "low", "medium", "high", "xhigh", "max"],
+      "max",
+    ],
+    [
+      "MiniMax Pay-as-you-go",
+      "MiniMax-M3.1-Flash",
+      ["low", "medium", "high", "xhigh", "max"],
+    ],
+    [
+      "MiniMax Pay-as-you-go",
+      "MiniMax-M4",
+      ["low", "medium", "high", "xhigh", "max"],
+      "max",
+    ],
+    [
+      "MiniMax Pay-as-you-go en",
+      "MiniMax-M3.1-Flash",
+      ["low", "medium", "high", "xhigh", "max"],
+    ],
+    [
+      "MiniMax Pay-as-you-go en",
       "MiniMax-M4",
       ["low", "medium", "high", "xhigh", "max"],
       "max",

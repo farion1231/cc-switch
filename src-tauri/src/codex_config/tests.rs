@@ -1528,6 +1528,63 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
 }
 
 #[test]
+fn catalog_keeps_declared_audio_input_but_never_infers_it() {
+    // Codex only sends a WAV attachment as `input_audio` when the catalog row
+    // lists `audio`; otherwise it degrades to a file path in plain text.
+    let spec = |model: &str, modalities: Option<&[&str]>| CodexCatalogModelSpec {
+        model: model.to_string(),
+        display_name: None,
+        context_window: Some(128_000),
+        supports_parallel_tool_calls: None,
+        input_modalities: modalities.map(|items| items.iter().map(|s| s.to_string()).collect()),
+        base_instructions: None,
+        reasoning_levels: None,
+        default_reasoning_level: None,
+        fast: None,
+        lite: None,
+        tool_mode: None,
+    };
+    let specs = vec![
+        spec("gpt-6.3-astra", Some(&["text", "image", "audio"])),
+        spec("voice-text-model", Some(&["text", "audio"])),
+        spec("gpt-6.3-astra-plain", None),
+    ];
+    let template = json!({ "input_modalities": ["text"] });
+
+    for profile in [
+        CodexCatalogToolProfile::ProxyChat,
+        CodexCatalogToolProfile::Copilot,
+        CodexCatalogToolProfile::NativeResponses,
+        CodexCatalogToolProfile::Anthropic,
+    ] {
+        let catalog = codex_model_catalog_from_specs(&specs, &template, profile, 128_000);
+        let modalities = |slug: &str| {
+            catalog["models"]
+                .as_array()
+                .and_then(|models| models.iter().find(|entry| entry["slug"] == slug))
+                .and_then(|entry| entry.get("input_modalities"))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        assert_eq!(
+            modalities("gpt-6.3-astra"),
+            json!(["text", "image", "audio"]),
+            "{profile:?}"
+        );
+        assert_eq!(
+            modalities("voice-text-model"),
+            json!(["text", "audio"]),
+            "{profile:?}"
+        );
+        assert_eq!(
+            modalities("gpt-6.3-astra-plain"),
+            json!(["text", "image"]),
+            "{profile:?}: audio is declaration-only"
+        );
+    }
+}
+
+#[test]
 fn copilot_catalog_uses_declared_vision_capabilities_and_infers_unknowns() {
     let settings = json!({
         "modelCatalog": {
@@ -4068,6 +4125,19 @@ fn desktop_cli_is_the_first_existing_bundled_candidate() {
         codex_desktop_cli_in(temp_home.path()),
         candidates.first().cloned()
     );
+}
+
+#[test]
+fn linux_desktop_cli_comes_from_the_chatgpt_deb_layout() {
+    let root = tempfile::tempdir().expect("create temp root");
+    let mut candidates = Vec::new();
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root.path());
+    assert!(candidates.is_empty(), "没装桌面版时不加候选");
+
+    let bundled = root.path().join("usr/lib/chatgpt/resources/codex");
+    create_cli_candidate(&bundled);
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root.path());
+    assert_eq!(candidates, vec![bundled]);
 }
 
 #[test]

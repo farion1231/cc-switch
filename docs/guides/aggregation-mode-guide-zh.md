@@ -6,7 +6,7 @@
 
 过去，想换一家供应商，通常要先回到 CC Switch 主界面或者托盘切换，再返回客户端继续工作。CC Switch 4.0 新增的**聚合模式**，让这件事可以直接在客户端里完成：把多家供应商的模型放进同一个模型列表，在应用内无感切换，选哪个模型，请求就发给对应的供应商。
 
-目前，聚合模式支持 **Claude Code 和 Codex**。这篇文章就从实际效果开始，带你完成配置，并讲清默认供应商、重启和日常切换的区别。
+目前，聚合模式支持 **Claude Code、Codex、Antigravity 和 Claude Desktop**。这篇文章以 Claude Code 和 Codex 为例，从实际效果开始，带你完成配置，并讲清默认供应商、重启和日常切换的区别。Antigravity 和 Claude Desktop 的用法大体相同，几处差异（例如 Antigravity 只收和默认供应商同协议的供应商，Claude Desktop 进出聚合、增删供应商后都要完全重启）见手册的 [Antigravity](../user-manual/zh/4-proxy/4.6-aggregation.md#antigravity) 和 [Claude Desktop](../user-manual/zh/4-proxy/4.6-aggregation.md#claude-desktop) 两节。
 
 ## 在 Codex 里直接选择多家模型
 

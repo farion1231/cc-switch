@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,7 +24,11 @@ import {
   sanitizeDirectoryFields,
 } from "@/config/directoryApps";
 import { workbuddyEdition } from "@/config/workbuddy";
-import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
+import {
+  normalizeSettings,
+  useSettingsForm,
+  type SettingsFormState,
+} from "./useSettingsForm";
 import {
   useDirectorySettings,
   type ResolvedDirectories,
@@ -90,10 +94,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     settings,
     isLoading: isFormLoading,
     initialLanguage,
+    readPersistedLanguage,
     updateSettings,
     resetSettings: resetForm,
     syncLanguage,
   } = useSettingsForm();
+  const normalizedServerSettings = useMemo(
+    () => (data ? normalizeSettings(data, readPersistedLanguage) : null),
+    [data, readPersistedLanguage],
+  );
 
   // 2️⃣ 目录管理
   const {
@@ -124,8 +133,37 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     setRequiresRestart,
   } = useSettingsMetadata({ enabled: loadMetadata });
 
+  // 队列从最近确认持久化的快照累加更新，副作用也基于最新持久化状态比较。
+  // 表单状态可能包含乐观更新，不能让未确认的值进入后续全量保存。
+  const settingsRef = useRef(settings);
+  const dataRef = useRef(data);
+  const lastSettingsPropRef = useRef(settings);
+  const lastDataPropRef = useRef(data);
+  const latestAutoSaveRef = useRef<Settings | null>(null);
+  const lastPersistedRef = useRef<Settings | null>(normalizedServerSettings);
+  const inFlightAutoSavesRef = useRef(0);
+  const autoSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  settingsRef.current = settings;
+  dataRef.current = data;
+  if (settings !== lastSettingsPropRef.current) {
+    lastSettingsPropRef.current = settings;
+    if (inFlightAutoSavesRef.current === 0) {
+      latestAutoSaveRef.current = null;
+    }
+  }
+  if (data !== lastDataPropRef.current) {
+    lastDataPropRef.current = data;
+    if (inFlightAutoSavesRef.current === 0) {
+      latestAutoSaveRef.current = null;
+      lastPersistedRef.current = normalizedServerSettings;
+    }
+  }
+
   // 重置设置
   const resetSettings = useCallback(() => {
+    latestAutoSaveRef.current = null;
+    lastPersistedRef.current = normalizedServerSettings;
     resetForm(data ?? null);
     syncLanguage(initialLanguage);
     resetAllDirectories(
@@ -141,6 +179,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     data,
     i18n?.language,
     initialLanguage,
+    normalizedServerSettings,
     resetForm,
     syncLanguage,
     resetAllDirectories,
@@ -232,127 +271,155 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
   // 即时保存设置（用于 General 标签页的实时更新）
   // 保存基础配置 + 独立的系统 API 调用（开机自启）
   const autoSaveSettings = useCallback(
-    async (updates: Partial<SettingsFormState>): Promise<SaveResult | null> => {
-      const mergedSettings = settings ? { ...settings, ...updates } : null;
-      if (!mergedSettings) return null;
+    (updates: Partial<SettingsFormState>): Promise<SaveResult | null> => {
+      inFlightAutoSavesRef.current += 1;
+      const run = async (): Promise<SaveResult | null> => {
+        try {
+          const baseSettings =
+            latestAutoSaveRef.current ??
+            lastPersistedRef.current ??
+            settingsRef.current;
+          const mergedSettings = baseSettings
+            ? { ...baseSettings, ...updates }
+            : null;
+          if (!mergedSettings) return null;
 
-      // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值
-      for (const field of ALL_DIRECTORY_FIELDS) {
-        if (!(field in updates)) mergedSettings[field] = data?.[field];
-      }
+          const currentData = dataRef.current;
+          const persistedSource = lastPersistedRef.current ?? currentData;
+          // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值
+          for (const field of ALL_DIRECTORY_FIELDS) {
+            if (!(field in updates)) {
+              mergedSettings[field] = persistedSource?.[field];
+            }
+          }
 
-      try {
-        const {
-          webdavSync: _ignoredWebdavSync,
-          s3Sync: _ignoredS3Sync,
-          ...restSettings
-        } = mergedSettings;
-
-        const payload: Settings = {
-          ...restSettings,
-          ...sanitizeDirectoryFields(mergedSettings),
-          language: mergedSettings.language,
-        };
-
-        // 在 mutate 之前从实时缓存捕获上一次持久化的设置，
-        // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevSettings =
-          queryClient.getQueryData<Settings>(["settings"]) ?? data;
-        const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
-
-        // 保存到配置文件
-        await saveMutation.mutateAsync(payload);
-        await invalidateWorkBuddyEditionCaches(prevSettings, payload);
-
-        // 如果开机自启状态改变，调用系统 API
-        if (
-          payload.launchOnStartup !== undefined &&
-          payload.launchOnStartup !== data?.launchOnStartup
-        ) {
           try {
-            await settingsApi.setAutoLaunch(payload.launchOnStartup);
+            const {
+              webdavSync: _ignoredWebdavSync,
+              s3Sync: _ignoredS3Sync,
+              ...restSettings
+            } = mergedSettings;
+
+            const payload: Settings = {
+              ...restSettings,
+              ...sanitizeDirectoryFields(mergedSettings),
+              language: mergedSettings.language,
+            };
+
+            // 在 mutate 之前优先取本次会话最近一次自动保存成功的快照，
+            // 否则从实时缓存捕获上一次持久化的设置，避免 closure 里的 data 因未 re-render 而滞后
+            const prevSettings =
+              lastPersistedRef.current ??
+              queryClient.getQueryData<Settings>(["settings"]) ??
+              currentData;
+            const prevPluginEnabled =
+              prevSettings?.enableClaudePluginIntegration;
+
+            // 保存到配置文件
+            await saveMutation.mutateAsync(payload);
+            latestAutoSaveRef.current = mergedSettings;
+            lastPersistedRef.current = payload;
+            await invalidateWorkBuddyEditionCaches(prevSettings, payload);
+
+            // 如果开机自启状态改变，调用系统 API
+            if (
+              payload.launchOnStartup !== undefined &&
+              payload.launchOnStartup !== prevSettings?.launchOnStartup
+            ) {
+              try {
+                await settingsApi.setAutoLaunch(payload.launchOnStartup);
+              } catch (error) {
+                console.error("Failed to update auto-launch:", error);
+                toast.error(
+                  t("settings.autoLaunchFailed", {
+                    defaultValue: "设置开机自启失败",
+                  }),
+                );
+              }
+            }
+
+            // Claude Code 初次安装确认：开=写入 hasCompletedOnboarding=true；关=删除该字段
+            // 仅在本次更新包含 skipClaudeOnboarding 时触发，避免其它自动保存误触发
+            const nextSkipClaudeOnboarding = updates.skipClaudeOnboarding;
+            if (
+              nextSkipClaudeOnboarding !== undefined &&
+              nextSkipClaudeOnboarding !==
+                (prevSettings?.skipClaudeOnboarding ?? false)
+            ) {
+              try {
+                if (nextSkipClaudeOnboarding) {
+                  await settingsApi.applyClaudeOnboardingSkip();
+                } else {
+                  await settingsApi.clearClaudeOnboardingSkip();
+                }
+              } catch (error) {
+                console.warn(
+                  "[useSettings] Failed to sync Claude onboarding skip",
+                  error,
+                );
+                toast.error(
+                  nextSkipClaudeOnboarding
+                    ? t("notifications.skipClaudeOnboardingFailed", {
+                        defaultValue: "跳过 Claude Code 初次安装确认失败",
+                      })
+                    : t("notifications.clearClaudeOnboardingSkipFailed", {
+                        defaultValue: "恢复 Claude Code 初次安装确认失败",
+                      }),
+                );
+              }
+            }
+
+            await syncClaudePluginIfChanged(
+              payload.enableClaudePluginIntegration,
+              prevPluginEnabled,
+            );
+
+            // 持久化语言偏好
+            try {
+              if (typeof window !== "undefined" && updates.language) {
+                window.localStorage.setItem("language", updates.language);
+              }
+            } catch (error) {
+              console.warn(
+                "[useSettings] Failed to persist language preference",
+                error,
+              );
+            }
+
+            // 更新托盘菜单
+            try {
+              await providersApi.updateTrayMenu();
+            } catch (error) {
+              console.warn("[useSettings] Failed to refresh tray menu", error);
+            }
+
+            return { requiresRestart: false };
           } catch (error) {
-            console.error("Failed to update auto-launch:", error);
+            console.error("[useSettings] Failed to auto-save settings", error);
             toast.error(
-              t("settings.autoLaunchFailed", {
-                defaultValue: "设置开机自启失败",
+              t("notifications.settingsSaveFailed", {
+                defaultValue: "保存设置失败: {{error}}",
+                error: (error as Error)?.message ?? String(error),
               }),
             );
+            throw error;
           }
+        } finally {
+          inFlightAutoSavesRef.current -= 1;
         }
+      };
 
-        // Claude Code 初次安装确认：开=写入 hasCompletedOnboarding=true；关=删除该字段
-        // 仅在本次更新包含 skipClaudeOnboarding 时触发，避免其它自动保存误触发
-        const nextSkipClaudeOnboarding = updates.skipClaudeOnboarding;
-        if (
-          nextSkipClaudeOnboarding !== undefined &&
-          nextSkipClaudeOnboarding !== (data?.skipClaudeOnboarding ?? false)
-        ) {
-          try {
-            if (nextSkipClaudeOnboarding) {
-              await settingsApi.applyClaudeOnboardingSkip();
-            } else {
-              await settingsApi.clearClaudeOnboardingSkip();
-            }
-          } catch (error) {
-            console.warn(
-              "[useSettings] Failed to sync Claude onboarding skip",
-              error,
-            );
-            toast.error(
-              nextSkipClaudeOnboarding
-                ? t("notifications.skipClaudeOnboardingFailed", {
-                    defaultValue: "跳过 Claude Code 初次安装确认失败",
-                  })
-                : t("notifications.clearClaudeOnboardingSkipFailed", {
-                    defaultValue: "恢复 Claude Code 初次安装确认失败",
-                  }),
-            );
-          }
-        }
-
-        await syncClaudePluginIfChanged(
-          payload.enableClaudePluginIntegration,
-          prevPluginEnabled,
-        );
-
-        // 持久化语言偏好
-        try {
-          if (typeof window !== "undefined" && updates.language) {
-            window.localStorage.setItem("language", updates.language);
-          }
-        } catch (error) {
-          console.warn(
-            "[useSettings] Failed to persist language preference",
-            error,
-          );
-        }
-
-        // 更新托盘菜单
-        try {
-          await providersApi.updateTrayMenu();
-        } catch (error) {
-          console.warn("[useSettings] Failed to refresh tray menu", error);
-        }
-
-        return { requiresRestart: false };
-      } catch (error) {
-        console.error("[useSettings] Failed to auto-save settings", error);
-        toast.error(
-          t("notifications.settingsSaveFailed", {
-            defaultValue: "保存设置失败: {{error}}",
-            error: (error as Error)?.message ?? String(error),
-          }),
-        );
-        throw error;
-      }
+      const task = autoSaveQueueRef.current.then(run, run);
+      autoSaveQueueRef.current = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      return task;
     },
     [
-      data,
       invalidateWorkBuddyEditionCaches,
       queryClient,
       saveMutation,
-      settings,
       syncClaudePluginIfChanged,
       t,
     ],
@@ -389,6 +456,8 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         const prevPluginEnabled = prevSettings?.enableClaudePluginIntegration;
 
         await saveMutation.mutateAsync(payload);
+        latestAutoSaveRef.current = null;
+        lastPersistedRef.current = payload;
         await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
         await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);

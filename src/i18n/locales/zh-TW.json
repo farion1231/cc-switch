@@ -187,7 +187,7 @@
     "officialModelsOutdated": "本機 Codex 版本過舊，無法取得完整的官方模型列表：請把 Codex（包括命令列）升級到最新版",
     "officialModelsReason": {
       "noLogin": "官方列表：Codex 沒有可用的 ChatGPT 登入，請在 Codex 裡用 ChatGPT 帳號登入",
-      "loginStale": "官方列表：Codex 的登入超過 8 天沒有重新整理，開啟 Codex 用一下即可自動重新整理",
+      "loginStale": "官方列表：Codex 的登入已過期，開啟 Codex 用一下即可自動重新整理",
       "loginIncomplete": "官方列表：Codex 的登入資訊不完整（缺少工作區或使用者 ID），請在 Codex 裡重新登入",
       "noVersion": "官方列表：讀不到本機 Codex 的版本，用 Codex 開始一次對話後會自動重試",
       "fetchFailed": "官方列表：連網取得失敗，會每 15 分鐘自動重試（詳情見日誌）",
@@ -490,7 +490,7 @@
     "proxyOfficialWarning": "目前供應商 {{name}} 是官方供應商，建議切換至第三方供應商後再使用本地路由",
     "proxyLoopbackHijacked": "{{app}} 發往本地路由 {{origin}} 的請求會被系統代理接走，{{app}} 會回報 502 錯誤。請在代理工具裡讓本機位址直連（例如在 Clash 規則最前面加上 IP-CIDR,127.0.0.0/8,DIRECT,no-resolve），改完後徹底結束 {{app}} 再重新開啟。",
     "codexHistorySplit": {
-      "hint": "之前在{{previous}}下的 {{count}} 個會話現在只能檢視",
+      "hint": "之前在{{previous}}下的 {{count}} 個會話不會跟著換到新供應商。想讓它們一起切換，可在設定裡開啟「統一 Codex 會話歷史」",
       "officialBucket": "官方訂閱",
       "thirdPartyBucket": "第三方供應商",
       "migrationFinished": "已遷入 {{count}} 個舊會話，重新啟動 Codex 後即可繼續",
@@ -516,13 +516,13 @@
     },
     "unifyCodexHistory": {
       "title": "統一 Codex 會話歷史",
-      "message": "開啟後，官方訂閱改用共享的 custom 供應商標識，官方與第三方的會話歸到同一組：新版 Codex 裡兩邊的會話都能繼續，CLI 的 resume 清單也會合併顯示。\n\n可選擇同時遷入現有官方會話；勾選後，之後每次啟動也會把仍留在官方組的會話遷進來（遷移前自動備份到 ~/.cc-switch/backups，關閉開關時可選擇還原）。不遷入的話，這些會話在新版 Codex 裡只能檢視。遷移完成後重新啟動 Codex 生效。\n\n注意：跨供應商繼續舊會話時，可能因對方後端無法解密 encrypted_content 推理內容而失敗。",
+      "message": "開啟後，官方訂閱改用共享的 custom 供應商標識，官方與第三方的會話歸到同一組：在官方和第三方之間切換時，兩邊的舊會話都會跟著用切換後的供應商。\n\n可選擇同時遷入現有官方會話；勾選後，之後每次啟動也會把仍留在官方組的會話遷進來（遷移前自動備份到 ~/.cc-switch/backups，關閉開關時可選擇還原）。不遷入的話，這些會話繼續聊時仍走官方訂閱。遷移完成後重新啟動 Codex 生效。\n\n注意：跨供應商繼續舊會話時，可能因對方後端無法解密 encrypted_content 推理內容而失敗。",
       "migrateExisting": "同時遷入現有官方會話歷史",
       "confirm": "我已了解，繼續開啟"
     },
     "unifyCodexHistoryOff": {
       "title": "關閉統一會話歷史",
-      "message": "關閉後，官方訂閱與第三方的會話重新分成兩組：新版 Codex 只能繼續目前供應商那一組，另一組只能檢視。開啟期間產生的會話無法區分來源，將留在第三方那組。",
+      "message": "關閉後，官方訂閱與第三方的會話重新分成兩組：在官方和第三方之間切換時，另一組的舊會話不會跟著換供應商。開啟期間產生的會話無法區分來源，將留在第三方那組。",
       "restoreBackup": "把遷入的官方會話還原回官方組（按備份精確還原）",
       "confirm": "關閉"
     },
@@ -1046,7 +1046,7 @@
     "codexPauseOfficialLogin": {
       "title": "暫停使用官方登入",
       "description": "官方額度用完、Codex 鎖住傳送鍵時開啟，聚合和路由裡的第三方模型可以繼續用。開啟和關閉後都要徹底結束並重新開啟 Codex。",
-      "help": "官方額度用完、Codex 鎖住傳送鍵（選第三方模型也送不出去）時開啟。開啟後 Codex 不再使用官方登入，也就不會再因為官方額度鎖住傳送鍵，聚合和路由裡的第三方模型可以繼續用。官方登入仍保存在本機，不會登出。只在路由或聚合模式下生效，直連不受影響。開啟期間：官方模型送不出去，會提示改用第三方模型；Codex 裡不顯示帳號和用量資訊，第一次開啟可能跳出新手問卷；側欄「專案」裡原來的對話暫時看不到（沒有遺失，關閉後回來）；新對話記在 custom 組，切回官方後只能檢視。官方額度恢復後關閉它。開啟和關閉後都要徹底結束並重新開啟 Codex。",
+      "help": "官方額度用完、Codex 鎖住傳送鍵（選第三方模型也送不出去）時開啟。開啟後 Codex 不再使用官方登入，也就不會再因為官方額度鎖住傳送鍵，聚合和路由裡的第三方模型可以繼續用。官方登入仍保存在本機，不會登出。只在路由或聚合模式下生效，直連不受影響。開啟期間：官方模型送不出去，會提示改用第三方模型；Codex 裡不顯示帳號和用量資訊，第一次開啟可能跳出新手問卷；側欄「專案」裡原來的對話暫時看不到（沒有遺失，關閉後回來）。官方額度恢復後關閉它。開啟和關閉後都要徹底結束並重新開啟 Codex。",
       "pausedToast": "已暫停使用官方登入，徹底結束並重新開啟 Codex 後生效",
       "resumedToast": "已恢復使用官方登入，徹底結束並重新開啟 Codex 後生效",
       "saveFailed": "儲存失敗：{{error}}"
@@ -1054,7 +1054,7 @@
     "preserveCodexOfficialAuthOnSwitch": "非接管切換時保留官方登入",
     "preserveCodexOfficialAuthOnSwitchDescription": "控制未開啟本機路由時切換第三方供應商是否保留 Codex 官方登入；路由接管期間一律保留",
     "unifyCodexSessionHistory": "統一 Codex 會話歷史",
-    "unifyCodexSessionHistoryDescription": "官方訂閱改用和第三方相同的 custom 供應商標識執行，官方與第三方的會話歸到同一組。新版 Codex（桌面版 26.1103、CLI 0.167 起）只能繼續與目前供應商同一組的會話，另一組只能檢視；CLI 的 resume 清單也只顯示目前這組。經常在官方和第三方之間切換時建議開啟。可選擇把官方組的會話遷入這一組（遷移前自動備份），關閉時可按備份還原。注意：跨供應商繼續舊會話時，對方後端可能無法解密會話中的 encrypted_content 推理內容，導致繼續失敗",
+    "unifyCodexSessionHistoryDescription": "官方訂閱改用和第三方相同的 custom 供應商標識執行，官方與第三方的會話歸到同一組。Codex 繼續對話時按會話自己記的供應商標識走：不開啟時，在官方和第三方之間切換後，另一組的舊會話不會跟著換到新供應商。經常在官方和第三方之間切換時建議開啟。可選擇把官方組的會話遷入這一組（遷移前自動備份），關閉時可按備份還原。注意：跨供應商繼續舊會話時，對方後端可能無法解密會話中的 encrypted_content 推理內容，導致繼續失敗",
     "codexStackClassicSubagents": "聚合模式下子 agent 用經典工具",
     "codexStackClassicSubagentsDescription": "主、子 agent 不在同一家供應商時必須開啟，否則子 agent 收不到任務。",
     "codexStackClassicSubagentsForcedV2": "Codex 的 config.toml 裡開啟了 [features] multi_agent_v2，它比這個開關優先，開關不會生效",
@@ -1730,7 +1730,7 @@
     "cdResumeCopied": "已複製「進入目錄並繼續」指令",
     "changeTerminal": "更換偏好終端機",
     "changeTerminalAction": "更換終端機",
-    "codexResumeNote": "切換過供應商後，舊工作階段可能無法繼續：Codex 按供應商分開保存歷史。",
+    "codexResumeNote": "Codex 工作階段會用它記下的供應商繼續；那個供應商的設定被刪除後就無法繼續了。",
     "noResumeOpenclaw": "OpenClaw 工作階段由閘道管理，不能在終端機繼續",
     "noResumeHermes": "暫不支援從命令列繼續 Hermes 工作階段",
     "noResumeAgyDesktop": "請在 Antigravity 桌面應用程式中繼續此工作階段",
@@ -2152,6 +2152,11 @@
     "requiredFields": "請填寫供應商名稱、API 位址、API Key 和模型",
     "customUserAgentHelp": "替換轉發到供應商的請求裡的 User-Agent。",
     "localProxyRequestOverridesHelp": "作用於格式轉換後發給上游的請求。",
+    "upstreamStreamMode": "上游串流",
+    "upstreamStreamModeAuto": "不改（預設）",
+    "upstreamStreamModeStream": "改成串流（上游只接受串流時用）",
+    "upstreamStreamModeNonStream": "改成非串流（上游串流出錯時用）",
+    "upstreamStreamModeHelp": "只改 CC Switch 發給這家供應商的請求，用戶端收到的格式不變。改成非串流後，要等整段回答生成完才開始顯示，回答很長時可能逾時。",
     "apiFormatHelp": "看供應商原生支援哪種協定：Anthropic Messages 原樣轉發、不轉換格式；其餘三種由路由轉成 Anthropic Messages。",
     "reasoningEffort": "思考檔位",
     "reasoningEffortHelp": "經路由轉成 OpenAI 格式時，用戶端選的思考檔位怎麼送給上游。自動：按上游支援的檔位送出，認不出的上游最多送 high，關掉思考時不送。原樣送出：用戶端選哪檔送哪檔，上游不支援 xhigh 或 max 時會報錯。不送出：上游因這個參數報錯時使用。",
@@ -2316,6 +2321,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "移除端點 {{url}}",
     "title": "請求位址管理",
     "endpoints": "個端點",
     "autoSelect": "自動選擇",
@@ -5519,6 +5525,7 @@
       "openDesktop": "開啟 Antigravity",
       "quotaNotCurrent": "切換到這個帳號後才能查詢額度",
       "quotaRefreshNotCurrent": "agy 只能查詢目前登入帳號的額度，這裡顯示的是切走前最後一次查到的。切換到這個帳號後再重新整理。",
+      "quotaRefreshGatewayInUse": "Antigravity 目前使用的是第三方閘道，官方額度要切回官方卡後才能重新整理。這裡顯示的是上次查到的。",
       "quotaRefreshDisabledHint": "切換到這個帳號後才能查詢最新額度",
       "quotaNotFound": "未偵測到 agy 或登入狀態已變更，請重試。"
     },

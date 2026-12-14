@@ -422,10 +422,10 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
     expect(codebuddy + 2).toBe(names.length - 1);
-    expect(card("CodeBuddy").getByText("1.0.0")).toBeInTheDocument();
+    expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
 
-    fireEvent.click(updateButton("CodeBuddy"));
-    await waitFor(() => expect(isReady("CodeBuddy")).toBe(true));
+    fireEvent.click(updateButton("CodeBuddy CLI"));
+    await waitFor(() => expect(isReady("CodeBuddy CLI")).toBe(true));
     expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
@@ -436,12 +436,12 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     missing.add("codebuddy");
     await renderApps();
     expect(
-      card("CodeBuddy").queryByRole("button", {
+      card("CodeBuddy CLI").queryByRole("button", {
         name: "appPage.moreActions",
       }),
     ).toBeNull();
     fireEvent.click(
-      card("CodeBuddy").getByRole("button", {
+      card("CodeBuddy CLI").getByRole("button", {
         name: "settings.toolInstall",
       }),
     );
@@ -794,7 +794,7 @@ describe("AppsPage visibility column", () => {
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     await renderApps();
-    const toggle = card("CodeBuddy").getByRole("switch", {
+    const toggle = card("CodeBuddy CLI").getByRole("switch", {
       name: /appsPage\.showInSidebar/,
     });
     expect(toggle).toBeChecked();
@@ -836,7 +836,7 @@ describe("AppsPage visibility column", () => {
     };
     try {
       await renderApps();
-      const toggle = card("CodeBuddy").getByRole("switch", {
+      const toggle = card("CodeBuddy CLI").getByRole("switch", {
         name: /appsPage\.showInSidebar/,
       });
       expect(toggle).toBeChecked();

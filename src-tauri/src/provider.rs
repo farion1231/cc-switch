@@ -718,6 +718,11 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub local_proxy_request_overrides: Option<LocalProxyRequestOverrides>,
+    /// 本地路由发给上游时用不用流式（#10139、#8884）。缺省 = 跟随客户端；
+    /// "stream" 一律流式、"nonStream" 一律非流式，返回时由代理还原成客户端要的形态
+    /// （见 `proxy::upstream_stream_mode`）。其余值按缺省处理，留给同步往返。
+    #[serde(rename = "upstreamStreamMode", skip_serializing_if = "Option::is_none")]
+    pub upstream_stream_mode: Option<String>,
     /// 累加模式应用中，该 provider 是否已写入 live config。
     /// `None` 表示旧数据/未知状态，`Some(false)` 表示明确仅存在于数据库中。
     #[serde(rename = "liveConfigManaged", skip_serializing_if = "Option::is_none")]
