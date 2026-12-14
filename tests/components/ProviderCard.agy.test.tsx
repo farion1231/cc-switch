@@ -212,6 +212,37 @@ describe("ProviderCard Antigravity official quota", () => {
 
   it("defaults autoQueryInterval to 0 for both bound and unbound agy official cards while preserving explicit positive intervals", () => {
     platform.mac = true;
+    const unsavedUnboundRender = renderCard({
+      id: "official-unsaved",
+      name: "Antigravity",
+      category: "official",
+      settingsConfig: { config: {} },
+    });
+    expect(screen.getByTestId("subscription-quota")).toHaveAttribute(
+      "data-interval",
+      "0",
+    );
+    unsavedUnboundRender.unmount();
+
+    const unsavedBoundRender = renderCard({
+      id: "bound-unsaved",
+      name: "Antigravity",
+      category: "official",
+      settingsConfig: { config: {} },
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "agy_oauth",
+          accountId: "sub-b",
+        },
+      },
+    });
+    expect(screen.getByTestId("agy-account-quota")).toHaveAttribute(
+      "data-interval",
+      "0",
+    );
+    unsavedBoundRender.unmount();
+
     const unboundRender = renderCard(official);
     expect(screen.getByTestId("subscription-quota")).toHaveAttribute(
       "data-interval",

@@ -518,7 +518,7 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
   appId,
   inline = false,
   isCurrent = false,
-  autoQueryInterval = 5,
+  autoQueryInterval = appId === "agy" ? 0 : 5,
 }) => {
   const display = useQuotaDisplay();
   const {

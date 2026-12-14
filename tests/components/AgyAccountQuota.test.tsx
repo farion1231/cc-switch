@@ -2297,4 +2297,55 @@ describe("AgyAccountQuota", () => {
       vi.useRealTimers();
     }
   });
+
+  it("defaults SubscriptionQuotaFooter autoQueryInterval to 0 for agy (no background polling) while honoring explicit positive intervals", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getQuota.mockImplementation(async () =>
+        makeQuota({ queriedAt: Date.now() }),
+      );
+
+      // Default (autoQueryInterval omitted -> 0 for agy): initial fetch runs once, no 5-minute polling or focus cold-start
+      const defaultView = render(
+        <SubscriptionQuotaFooter appId="agy" isCurrent />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+      defaultView.unmount();
+
+      // Explicit positive interval (5 min): polls automatically every 5 minutes
+      mocks.getQuota.mockClear();
+      const pollingView = render(
+        <SubscriptionQuotaFooter appId="agy" isCurrent autoQueryInterval={5} />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(2);
+      pollingView.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

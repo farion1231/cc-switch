@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -395,6 +395,143 @@ describe("UsageScriptModal Antigravity official autoQueryInterval default", () =
       expect.objectContaining({
         templateType: "general",
         autoQueryInterval: 5,
+      }),
+    );
+  });
+
+  it("normalizes cleared or unblurred interval inputs to a valid integer when Save is clicked directly without blur", async () => {
+    const onSaveCleared = vi.fn();
+    const first = renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoQueryInterval: 10,
+          },
+        },
+      },
+      onSaveCleared,
+    );
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(10);
+
+    // Clear without blurring (mirrors macOS WKWebView clicking a <button> from a focused <input>)
+    fireEvent.change(intervalInput, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveCleared).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+    first.unmount();
+
+    const onSaveOutOfRange = vi.fn();
+    const second = renderAgyModal(agyOfficialBase, onSaveOutOfRange);
+    const secondInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    fireEvent.change(secondInput, { target: { value: "2000" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveOutOfRange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 1440,
+      }),
+    );
+    second.unmount();
+
+    // Clearing a legacy autoIntervalMinutes script without blur must save 0, not "" or stale 12
+    const onSaveLegacyCleared = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoIntervalMinutes: 12,
+          },
+        },
+      },
+      onSaveLegacyCleared,
+    );
+    const legacyInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(legacyInput).toHaveValue(12);
+    fireEvent.change(legacyInput, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveLegacyCleared).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("supports switching an agy official card interval 0 -> positive -> 0 and saves exact integer payloads", async () => {
+    const onSavePositive = vi.fn();
+    const first = renderAgyModal(agyOfficialBase, onSavePositive);
+
+    const input = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(input).toHaveValue(0);
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "15");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSavePositive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 15,
+      }),
+    );
+    first.unmount();
+
+    const onSaveDisabled = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: onSavePositive.mock.calls[0][0],
+        },
+      },
+      onSaveDisabled,
+    );
+
+    const reopenedInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(reopenedInput).toHaveValue(15);
+
+    await userEvent.clear(reopenedInput);
+    await userEvent.type(reopenedInput, "0");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveDisabled).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
       }),
     );
   });
