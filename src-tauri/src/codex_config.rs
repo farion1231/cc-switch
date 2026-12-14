@@ -1804,12 +1804,13 @@ const CODEX_DESKTOP_CLI_LINUX: &[&str] = &["usr/lib/chatgpt/resources/codex"];
 /// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
 const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str = "Contents/Resources/codex-cli/codex-package.json";
 
-/// 桌面版自带的 Codex CLI 的版本，读文件、不跑子进程：
+/// 桌面版自带的 Codex CLI 的版本：
 ///
-/// - macOS：ChatGPT.app / Codex.app 里 `codex-cli/codex-package.json` 的 `version`；
+/// - macOS：ChatGPT.app / Codex.app 里 `codex-cli/codex-package.json` 的 `version`（读文件）；
 /// - Windows：`%LOCALAPPDATA%\OpenAI\Codex\bin` 下装着 `codex.exe` 的版本目录名（微软商店
 ///   MSIX 包的 `app\resources` 里没有类似 `codex-package.json` 的 CLI 版本文件，这里保持
-///   不拉起子进程）。
+///   不拉起子进程）；
+/// - Linux：ChatGPT `.deb` 包随附的 CLI 装着时跑一次它的 `--version`（#10554）。
 ///
 /// 桌面版自动更新后、用它建新对话之前，Codex 线程里记的还都是旧版本，而只装桌面版的人 PATH
 /// 上又没有 `codex`：不看这里就一直按旧版本拉官方模型列表。版本号认不认得由调用方判断。
@@ -1845,7 +1846,31 @@ fn codex_desktop_cli_versions_in(home: &Path) -> Vec<String> {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    versions.extend(linux_desktop_codex_cli_versions(Path::new("/")));
+
     versions
+}
+
+/// `root` 下 Linux 桌面版自带的 Codex CLI 报的版本（装着、`--version` 跑得通的才算）。
+/// `root` 只为测试可换（测试用 shell 脚本冒充，只在 Unix 上跑）。
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn linux_desktop_codex_cli_versions(root: &Path) -> Vec<String> {
+    let mut candidates = Vec::new();
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root);
+    candidates
+        .into_iter()
+        .filter_map(|candidate| {
+            let output = codex_cli_command(&candidate, &["--version"], None)
+                .output()
+                .ok()?;
+            output
+                .status
+                .success()
+                .then(|| parse_codex_cli_version(&String::from_utf8_lossy(&output.stdout)))
+                .flatten()
+        })
+        .collect()
 }
 
 /// `versions_dir` 下装着 `exe` 的子目录名（桌面版按版本号建目录）。

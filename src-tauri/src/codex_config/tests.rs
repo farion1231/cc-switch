@@ -4148,6 +4148,35 @@ fn linux_desktop_cli_comes_from_the_chatgpt_deb_layout() {
     assert_eq!(candidates, vec![bundled]);
 }
 
+#[cfg(unix)]
+#[test]
+fn linux_desktop_cli_version_comes_from_running_the_bundled_cli() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("create temp root");
+    assert!(
+        linux_desktop_codex_cli_versions(root.path()).is_empty(),
+        "没装桌面版时没有版本"
+    );
+
+    // Linux 桌面版的版本只能问随附 CLI 自己（#10554）。
+    let bundled = root.path().join("usr/lib/chatgpt/resources/codex");
+    std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+    std::fs::write(
+        &bundled,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo 'codex-cli 0.177.4'\n  exit 0\nfi\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        linux_desktop_codex_cli_versions(root.path()),
+        vec!["0.177.4".to_string()]
+    );
+
+    // 跑不通的不算，也不报错。
+    std::fs::write(&bundled, "#!/bin/sh\necho broken >&2\nexit 1\n").unwrap();
+    assert!(linux_desktop_codex_cli_versions(root.path()).is_empty());
+}
+
 #[test]
 #[serial]
 fn codex_cli_candidates_try_the_desktop_app_cli_after_standalone_installs() {
