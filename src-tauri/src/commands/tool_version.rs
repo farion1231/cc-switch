@@ -116,6 +116,15 @@ fn opencode_manual_update_for_version(
         )
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn should_fallback_to_macos_codex_desktop(
+    tool: &str,
+    local_version: Option<&str>,
+    installed_but_broken: bool,
+) -> bool {
+    tool == "codex" && local_version.is_none() && !installed_but_broken
+}
+
 pub(super) async fn get_single_tool_version_impl(
     tool: &str,
     wsl_shell: Option<&str>,
@@ -125,31 +134,6 @@ pub(super) async fn get_single_tool_version_impl(
         known_tool(tool).is_some(),
         "unexpected tool name in get_single_tool_version_impl: {tool}"
     );
-
-    // 判断该工具的运行环境 & WSL distro（如有）
-
-    #[cfg(target_os = "macos")]
-    if tool == "codex" {
-        if let Ok(Some(desktop)) =
-            tokio::task::spawn_blocking(crate::codex_config::codex_macos_official_installation)
-                .await
-        {
-            let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
-            return ToolVersion {
-                name: tool.to_string(),
-                version: None,
-                latest_version: None,
-                error: None,
-                installed_but_broken: false,
-                desktop_installation: Some(desktop),
-                desktop_managed: true,
-                env_type,
-                wsl_distro,
-                update_blocked_by_node: None,
-                manual_update_only: false,
-            };
-        }
-    }
 
     // 使用全局 HTTP 客户端（已包含代理配置）
     let client = crate::proxy::http_client::get();
@@ -215,6 +199,43 @@ pub(super) async fn get_single_tool_version_impl(
     let desktop_managed = location.as_ref().is_some_and(|(launcher, real)| {
         desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real)
     });
+    #[cfg(target_os = "macos")]
+    let desktop_installation = if tool == "codex"
+        && (should_fallback_to_macos_codex_desktop(
+            tool,
+            local_version.as_deref(),
+            installed_but_broken,
+        ) || desktop_managed)
+    {
+        tokio::task::spawn_blocking(crate::codex_config::codex_macos_official_installation)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let desktop_installation = None;
+
+    #[cfg(target_os = "macos")]
+    if should_fallback_to_macos_codex_desktop(tool, local_version.as_deref(), installed_but_broken)
+    {
+        if let Some(desktop) = desktop_installation {
+            return ToolVersion {
+                name: tool.to_string(),
+                version: None,
+                latest_version: None,
+                error: None,
+                installed_but_broken: false,
+                desktop_installation: Some(desktop),
+                desktop_managed: true,
+                env_type,
+                wsl_distro,
+                update_blocked_by_node: None,
+                manual_update_only: false,
+            };
+        }
+    }
     let local = local_version.as_deref();
     let manual_update_only = location.as_ref().is_some_and(|(launcher, real)| {
         npm_prerelease_requires_manual_update(tool, launcher, real, local)
@@ -261,7 +282,7 @@ pub(super) async fn get_single_tool_version_impl(
         latest_version,
         error: local_error,
         installed_but_broken,
-        desktop_installation: None,
+        desktop_installation,
         desktop_managed,
         env_type,
         wsl_distro,
@@ -329,7 +350,6 @@ pub(super) async fn latest_version_for_installation(
     if tool == "codex" && is_standalone_codex(launcher, real) {
         return fetch_codex_installer_release(client).await;
     }
-    #[cfg(not(target_os = "windows"))]
     if is_standard_curl_install(tool, real) {
         return match tool {
             "claude" => {
@@ -385,35 +405,63 @@ pub(super) async fn latest_version_for_installation(
             _ => {}
         }
     }
-    let native_installer = match tool {
+    if is_native_npm_installer(tool, launcher, real) {
+        return fetch_npm_latest_for_tool(
+            client,
+            npm_package_for_version(tool, local)?,
+            tool,
+            local,
+        )
+        .await;
+    }
+
+    fallback_latest_version(client, tool, local).await
+}
+
+fn is_native_npm_installer(tool: &str, launcher: &Path, real: &Path) -> bool {
+    match tool {
         #[cfg(not(target_os = "windows"))]
         "pi" => additional_script_install(tool, launcher, real),
-        "grok" => is_grok_native_install(launcher.to_str()?, real.to_str()?),
-        "mcode" => {
-            mcode_receipt_install_root(launcher.to_str()?, McodeLayout::NATIVE).is_some()
-                || mcode_script_install_root(
-                    launcher.to_str()?,
-                    real.to_str()?,
-                    McodeLayout::NATIVE,
-                )
-                .is_some()
-        }
+        "qoder" | "qodercn" => tool_uninstall::qoder_native_bin_dir(tool, real).is_some(),
+        "grok" => launcher
+            .to_str()
+            .zip(real.to_str())
+            .is_some_and(|(l, r)| is_grok_native_install(l, r)),
+        "mcode" => launcher.to_str().zip(real.to_str()).is_some_and(|(l, r)| {
+            mcode_receipt_install_root(l, McodeLayout::NATIVE).is_some()
+                || mcode_script_install_root(l, r, McodeLayout::NATIVE).is_some()
+        }),
         "kimi" => kimi_install_dir(dirs::home_dir().as_deref())
             .is_some_and(|root| is_kimi_script_install(launcher, real, &root)),
         _ => false,
-    };
-    if native_installer {
-        return fetch_npm_latest_for_tool(client, tool_spec(tool).npm_package?, tool, local).await;
     }
+}
 
-    match (tool, infer_install_source(launcher)) {
-        ("hermes", _) => fetch_hermes_latest_version(client, local).await,
-        ("agy", _) => fetch_agy_latest_version(client).await,
-        (_, "nvm" | "fnm" | "mise" | "volta" | "pnpm" | "bun") => {
-            let package = tool_spec(tool).npm_package?;
-            fetch_npm_latest_for_tool(client, package, tool, local).await
+fn fallback_npm_package(tool: &str, local: Option<&str>) -> Option<&'static str> {
+    if matches!(tool, "hermes" | "agy") {
+        return None;
+    }
+    npm_package_for_version(tool, local)
+}
+
+async fn fallback_latest_version(
+    client: &reqwest::Client,
+    tool: &str,
+    local: Option<&str>,
+) -> Option<String> {
+    match tool {
+        "hermes" => fetch_hermes_latest_version(client, local).await,
+        "agy" => fetch_agy_latest_version(client).await,
+        _ => {
+            let package = fallback_npm_package(tool, local)?;
+            match fetch_npm_latest_for_tool(client, package, tool, local).await {
+                Some(version) => Some(version),
+                None if tool == "opencode" && package == OPENCODE_V2_NPM_PACKAGE => {
+                    fetch_opencode_v2_release(client).await
+                }
+                None => None,
+            }
         }
-        _ => None,
     }
 }
 
@@ -826,7 +874,6 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         .and_then(release_display_version)
 }
 
-#[cfg(not(target_os = "windows"))]
 async fn fetch_opencode_v2_installer_version(client: &reqwest::Client) -> Option<String> {
     // The official v2 install script reads its release and package from this endpoint.
     let metadata = client
@@ -1803,6 +1850,76 @@ mod tests {
         assert!(matches!(
             scan_cli_version_in("kimi", &[empty, same_name_dir]),
             ShellProbe::NotFound(_)
+        ));
+    }
+
+    #[test]
+    fn qoder_native_installs_and_fallback_version_packages_resolve_without_gaps() {
+        let qoder = PathBuf::from("/Users/me/.qoder/bin/qodercli/qodercli");
+        let qodercn = PathBuf::from("/Users/me/.qoder-cn/bin/qoderclicn/qoderclicn");
+        let npm_qoder = PathBuf::from("/opt/homebrew/bin/qodercli");
+
+        assert!(is_native_npm_installer("qoder", &qoder, &qoder));
+        assert!(is_native_npm_installer("qodercn", &qodercn, &qodercn));
+        assert!(!is_native_npm_installer("qoder", &npm_qoder, &npm_qoder));
+
+        assert_eq!(
+            npm_package_for_version("qoder", Some("1.0.0")),
+            Some("@qoder-ai/qodercli")
+        );
+        assert_eq!(
+            npm_package_for_version("qodercn", Some("1.0.0")),
+            Some("@qodercn-ai/qoderclicn")
+        );
+
+        // Unrecognized / Scoop / Bun / pnpm channels fall back to the version-appropriate npm package.
+        assert_eq!(
+            fallback_npm_package("opencode", Some("2.1.0")),
+            Some(OPENCODE_V2_NPM_PACKAGE)
+        );
+        assert_eq!(
+            fallback_npm_package("opencode", Some("1.2.3")),
+            Some("opencode-ai")
+        );
+        assert_eq!(
+            fallback_npm_package("claude", Some("2.0.0")),
+            Some("@anthropic-ai/claude-code")
+        );
+        assert_eq!(
+            fallback_npm_package("codex", Some("0.100.0")),
+            Some("@openai/codex")
+        );
+        assert_eq!(fallback_npm_package("hermes", Some("0.20.0")), None);
+        assert_eq!(fallback_npm_package("agy", Some("1.0.0")), None);
+        assert_eq!(fallback_npm_package("unknown-tool", Some("1.0.0")), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn standard_curl_install_matches_windows_native_claude_versions_dir() {
+        let versions_dir = crate::config::get_home_dir().join(".local/share/claude/versions");
+        if versions_dir.exists() {
+            if let Ok(canon) = versions_dir.canonicalize() {
+                assert!(is_standard_curl_install("claude", &canon.join("2.1.0")));
+            }
+        }
+        let sandbox = tempfile::tempdir().unwrap();
+        let fake = sandbox.path().join("claude.exe");
+        std::fs::write(&fake, b"").unwrap();
+        assert!(!is_standard_curl_install("claude", &fake));
+    }
+
+    #[test]
+    fn macos_codex_desktop_fallback_only_runs_when_standalone_cli_is_absent() {
+        assert!(should_fallback_to_macos_codex_desktop("codex", None, false));
+        assert!(!should_fallback_to_macos_codex_desktop(
+            "codex",
+            Some("0.98.0"),
+            false
+        ));
+        assert!(!should_fallback_to_macos_codex_desktop("codex", None, true));
+        assert!(!should_fallback_to_macos_codex_desktop(
+            "claude", None, false
         ));
     }
 }

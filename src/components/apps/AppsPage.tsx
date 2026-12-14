@@ -1776,6 +1776,10 @@ function ToolRow({
       independent: otherGroup.checkIndependentUpdates,
     });
   }
+  const showCliTerminalNote = Boolean(
+    policy?.supported &&
+      (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
+  );
   const installationList =
     expanded && canInspect ? (
       <section
@@ -1786,6 +1790,7 @@ function ToolRow({
         {(rows.length > 1 ||
           selectionMessage ||
           versionSelector ||
+          showCliTerminalNote ||
           installationUpdates.isError) && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
@@ -1812,6 +1817,11 @@ function ToolRow({
                 </Button>
               )}
             </div>
+            {showCliTerminalNote && (
+              <p className="w-full text-caption text-fg-2">
+                {t("appsPage.cliChoiceTerminalNote")}
+              </p>
+            )}
           </div>
         )}
         {installationGroups

@@ -2315,10 +2315,10 @@ fn preferred_tool_installation(tool: &str) -> PreferredToolInstallation {
     let supported = supports_cli_preference(tool);
     let bundled = supported.then(|| verified_bundled_cli(tool)).flatten();
     let bundled_available = bundled.is_some();
-    // Explicit bundle preference is macOS-only; runtime fallback also exists on Windows.
-    #[cfg(target_os = "windows")]
+    // Explicit bundle preference is macOS-only; runtime fallback also exists on Windows and Linux.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     let runtime_bundle = supported.then(|| runtime_bundled_cli(tool)).flatten();
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let runtime_bundle = bundled.clone();
     let bundled_real = runtime_bundle
         .as_ref()

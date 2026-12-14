@@ -4634,6 +4634,7 @@
     "notDetected": "Nicht erkannt",
     "manageInstallations": "Verwalten",
     "cliVersionChoice": "CLI-Version",
+    "cliChoiceTerminalNote": "Gilt nur für interne Aufrufe von CC Switch; beeinflusst „Terminal öffnen“ nicht",
     "cliUsingAutomatic": "Automatisch: {{channel}}",
     "cliInstallationDisabled": "CLI deaktiviert",
     "cliAllDisabled": "Alle CLIs deaktiviert",

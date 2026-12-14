@@ -20,6 +20,7 @@ import {
   rowMenu,
   openUninstall,
   updateButton,
+  rowApps,
   renderApps,
 } from "./appsPageTestHelpers";
 import type { ToolVersions } from "./appsPageTestHelpers";
@@ -664,5 +665,51 @@ describe("AppsPage uninstall flows", () => {
     ).toBeEnabled();
     expect(details.getByText("C:/remaining/claude.exe")).toBeInTheDocument();
     expect(mocks.warning).not.toHaveBeenCalled();
+  });
+
+  it("refreshes overviews after uninstalling the last copy so the row leaves the installed group", async () => {
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) => ({
+        tool,
+        installs:
+          tool === "claude" && !missing.has("claude")
+            ? [
+                {
+                  path: "C:/tools/claude.cmd",
+                  source: "npm",
+                  is_path_default: true,
+                },
+              ]
+            : [],
+        is_wsl: false,
+      })),
+    );
+    mocks.runToolLifecycleAction.mockImplementation(
+      async ([tool]: string[]) => {
+        missing.add(tool);
+      },
+    );
+
+    await renderApps();
+    expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
+    mocks.listToolInstallations.mockClear();
+
+    await openUninstall("Claude Code");
+    fireEvent.click(
+      await within(screen.getByRole("dialog")).findByRole("button", {
+        name: "settings.toolUninstall",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.listToolInstallations).toHaveBeenCalledWith(["claude"]),
+    );
+    await waitFor(() =>
+      expect(rowApps("appsPage.sectionInstalled")).not.toContain("claude"),
+    );
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("claude");
+    expect(
+      card("Claude Code").getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
   });
 });

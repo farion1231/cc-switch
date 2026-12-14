@@ -466,7 +466,12 @@ function commitInstallReports(
 }
 
 async function refreshToolInstallations(names: string[]) {
-  if (names.length === 0) return;
+  if (
+    names.length === 0 ||
+    typeof settingsApi.listToolInstallations !== "function"
+  ) {
+    return;
+  }
   const requestId = ++toolInstallationRequestSequence;
   try {
     const reports = await settingsApi.listToolInstallations([
@@ -492,6 +497,7 @@ function commitToolVersionResults(
     toolVersionsCache: cache,
     failedToolProbes,
     installReports,
+    overviews,
   } = toolManagementState;
   const failures = new Map(failedToolProbes);
   const installationsToRefresh: string[] = [];
@@ -503,7 +509,10 @@ function commitToolVersionResults(
       failures.delete(tool.name);
     } else {
       // 版本消失时重验缓存路径，外部卸载后不能一直用旧路径挡住安装入口。
-      if (installReports?.[tool.name as ToolName]?.installs.length) {
+      if (
+        installReports?.[tool.name as ToolName]?.installs.length ||
+        overviews?.[tool.name as ToolName]?.installs.length
+      ) {
         installationsToRefresh.push(tool.name);
       }
       failures.set(tool.name, {
@@ -1518,18 +1527,23 @@ export function useToolManagement(
               !nativeOnly
             ) {
               // Adding or removing a copy can change which executable the shell selects.
-              appliedToolInstallationRequests.set(
-                toolName,
-                ++toolInstallationRequestSequence,
-              );
+              const seq = ++toolInstallationRequestSequence;
+              appliedToolInstallationRequests.set(toolName, seq);
+              appliedToolOverviewRequests.set(toolName, seq);
               const nextReports = { ...toolManagementState.installReports };
+              const nextOverviews = { ...toolManagementState.overviews };
               delete nextReports[toolName];
-              updateToolManagementState({ installReports: nextReports });
+              delete nextOverviews[toolName];
+              updateToolManagementState({
+                installReports: nextReports,
+                overviews: nextOverviews,
+              });
               setToolDiagnostics((prev) => {
                 const next = { ...prev };
                 delete next[toolName];
                 return next;
               });
+              await refreshToolInstallations([toolName]);
             }
             const installedCopies =
               action === "install" ? await probeInstallCopies() : undefined;

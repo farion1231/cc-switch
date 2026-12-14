@@ -4634,6 +4634,7 @@
     "notDetected": "検出されませんでした",
     "manageInstallations": "管理",
     "cliVersionChoice": "使用するバージョン",
+    "cliChoiceTerminalNote": "CC Switch 内部からの呼び出しのみに適用され、「ターミナルを開く」には影響しません",
     "cliUsingAutomatic": "{{channel}} を自動使用",
     "cliInstallationDisabled": "CLI は無効です",
     "cliAllDisabled": "すべての CLI が無効です",

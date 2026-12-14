@@ -4632,6 +4632,7 @@
     "notDetected": "Не обнаружено",
     "manageInstallations": "Управлять",
     "cliVersionChoice": "Версия CLI",
+    "cliChoiceTerminalNote": "Влияет только на внутренние вызовы CC Switch и не затрагивает «Открыть терминал»",
     "cliUsingAutomatic": "Автовыбор: {{channel}}",
     "cliInstallationDisabled": "CLI отключён",
     "cliAllDisabled": "Все CLI отключены",

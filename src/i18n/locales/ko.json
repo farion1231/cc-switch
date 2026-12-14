@@ -4634,6 +4634,7 @@
     "notDetected": "감지되지 않음",
     "manageInstallations": "관리",
     "cliVersionChoice": "사용할 버전",
+    "cliChoiceTerminalNote": "CC Switch 내부 호출에만 적용되며 '터미널 열기'에는 영향을 주지 않습니다",
     "cliUsingAutomatic": "{{channel}} 자동 사용",
     "cliInstallationDisabled": "CLI 비활성화됨",
     "cliAllDisabled": "모든 CLI가 비활성화됨",

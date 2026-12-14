@@ -253,7 +253,7 @@ pub(super) fn verified_bundled_cli(tool: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn runtime_bundled_cli(tool: &str) -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     if tool == "codex" {
         return crate::codex_config::codex_desktop_cli();
     }

@@ -4634,6 +4634,7 @@
     "notDetected": "Not detected",
     "manageInstallations": "Manage",
     "cliVersionChoice": "CLI version",
+    "cliChoiceTerminalNote": "Applies to CC Switch calls only; does not affect Open Terminal",
     "cliUsingAutomatic": "Auto uses {{channel}}",
     "cliInstallationDisabled": "CLI disabled",
     "cliAllDisabled": "All CLIs disabled",

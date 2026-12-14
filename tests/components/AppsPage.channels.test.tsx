@@ -900,6 +900,9 @@ describe("AppsPage installation channels", () => {
     const picker = await codex.findByRole("combobox", {
       name: "appsPage.cliVersionChoice",
     });
+    expect(
+      codex.getByText("appsPage.cliChoiceTerminalNote"),
+    ).toBeInTheDocument();
     const choose = async (name: string) => {
       await user.click(picker);
       await user.click(await screen.findByRole("option", { name }));

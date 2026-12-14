@@ -2287,14 +2287,14 @@ fn codex_cli_candidates() -> Vec<PathBuf> {
     candidates
 }
 
-/// 桌面版自带的 Codex CLI 里先用的那个（macOS 新 bundle 优先，Windows 取最新的版本目录），
-/// 没装桌面版时为 `None`。给找不到独立 CLI 时的运行时命令兜底（#9850）。
-#[cfg(target_os = "windows")]
+/// 桌面版自带的 Codex CLI 里先用的那个（macOS 新 bundle 优先，Windows 取最新的版本目录，
+/// Linux 取 ChatGPT `.deb` 包随附的 CLI），没装桌面版时为 `None`。给找不到独立 CLI 时的运行时命令兜底（#9850）。
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn codex_desktop_cli() -> Option<PathBuf> {
     codex_desktop_cli_in(&get_home_dir())
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn codex_desktop_cli_in(home: &Path) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     push_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), home);

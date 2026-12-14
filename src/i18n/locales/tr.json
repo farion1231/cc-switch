@@ -4544,6 +4544,7 @@
     "notDetected": "Algılanamadı",
     "manageInstallations": "Yönet",
     "cliVersionChoice": "CLI sürümü",
+    "cliChoiceTerminalNote": "Yalnızca CC Switch içi çağrılar için geçerlidir; \"Terminali Aç\" işlemini etkilemez",
     "cliUsingAutomatic": "Otomatik: {{channel}}",
     "cliInstallationDisabled": "CLI devre dışı",
     "cliAllDisabled": "Tüm CLI’ler devre dışı",

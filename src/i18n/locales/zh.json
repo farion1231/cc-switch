@@ -4634,6 +4634,7 @@
     "notDetected": "未检测到",
     "manageInstallations": "管理",
     "cliVersionChoice": "使用版本",
+    "cliChoiceTerminalNote": "仅影响 CC Switch 内部调用，不影响“打开终端”",
     "cliUsingAutomatic": "自动使用 {{channel}}",
     "cliInstallationDisabled": "CLI 已禁用",
     "cliAllDisabled": "所有 CLI 均已禁用",

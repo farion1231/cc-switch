@@ -4634,6 +4634,7 @@
     "notDetected": "未偵測到",
     "manageInstallations": "管理",
     "cliVersionChoice": "使用版本",
+    "cliChoiceTerminalNote": "僅影響 CC Switch 內部呼叫，不影響「開啟終端機」",
     "cliUsingAutomatic": "自動使用 {{channel}}",
     "cliInstallationDisabled": "CLI 已停用",
     "cliAllDisabled": "所有 CLI 均已停用",
