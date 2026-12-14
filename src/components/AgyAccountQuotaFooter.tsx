@@ -375,7 +375,7 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
   accountId,
   inline = false,
   isCurrent = false,
-  autoQueryInterval = 5,
+  autoQueryInterval = 0,
 }) => {
   const queryClient = useQueryClient();
   // 和授权中心共用同一份账号状态缓存：default_account_id 是当前登录号，gateway_in_use 标识第三方网关是否启用

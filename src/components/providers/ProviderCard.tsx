@@ -710,7 +710,7 @@ export function ProviderCard({
                       inline={true}
                       isCurrent={isCurrent}
                       autoQueryInterval={
-                        provider.meta?.usage_script?.autoQueryInterval ?? 5
+                        provider.meta?.usage_script?.autoQueryInterval ?? 0
                       }
                     />
                   ) : (
@@ -719,8 +719,7 @@ export function ProviderCard({
                       inline={true}
                       isCurrent={isCurrent}
                       autoQueryInterval={
-                        provider.meta?.usage_script?.autoQueryInterval ??
-                        (appId === "agy" ? 5 : 0)
+                        provider.meta?.usage_script?.autoQueryInterval ?? 0
                       }
                     />
                   )

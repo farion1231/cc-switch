@@ -183,6 +183,223 @@ describe("UsageScriptModal official subscription hint", () => {
   });
 });
 
+describe("UsageScriptModal Antigravity official autoQueryInterval default", () => {
+  const agyOfficialBase: Provider = {
+    id: "agy-official",
+    name: "Antigravity",
+    category: "official",
+    settingsConfig: { env: {}, config: {} },
+  };
+
+  function renderAgyModal(
+    providerOverride: Provider,
+    onSave: (script: UsageScript) => void,
+  ) {
+    const client = createTestQueryClient();
+    return render(
+      <QueryClientProvider client={client}>
+        <UsageScriptModal
+          provider={providerOverride}
+          appId="agy"
+          isOpen
+          onClose={() => {}}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("defaults autoQueryInterval to 0 when an agy official card has no saved usage_script", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(agyOfficialBase, onSave);
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(0);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("defaults autoQueryInterval to 0 when saved agy official_subscription script omits it", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+          },
+        },
+      },
+      onSave,
+    );
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(0);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("resets incompatible saved scripts on agy official cards with autoQueryInterval 0", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "({ request: { url: '' }, extractor: function () { return {}; } })",
+            templateType: "general",
+          },
+        },
+      },
+      onSave,
+    );
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(0);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("preserves explicit positive autoQueryInterval and legacy autoIntervalMinutes on agy official cards", async () => {
+    const onSavePrimary = vi.fn();
+    const first = renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoQueryInterval: 15,
+          },
+        },
+      },
+      onSavePrimary,
+    );
+
+    expect(
+      screen.getByLabelText("usageScript.autoIntervalMinutes"),
+    ).toHaveValue(15);
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSavePrimary).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 15,
+      }),
+    );
+    first.unmount();
+
+    const onSaveAlias = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoIntervalMinutes: 12,
+          },
+        },
+      },
+      onSaveAlias,
+    );
+
+    expect(
+      screen.getByLabelText("usageScript.autoIntervalMinutes"),
+    ).toHaveValue(12);
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveAlias).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 12,
+      }),
+    );
+  });
+
+  it("keeps default autoQueryInterval 5 for non-official third-party agy cards", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(
+      {
+        id: "agy-relay",
+        name: "Relay",
+        settingsConfig: {
+          env: {
+            GEMINI_API_KEY: "sk-relay",
+            GOOGLE_GEMINI_BASE_URL: "https://relay.example.com",
+          },
+        },
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "({ request: { url: '' }, extractor: function () { return {}; } })",
+            templateType: "general",
+          },
+        },
+      },
+      onSave,
+    );
+
+    expect(
+      screen.getByLabelText("usageScript.autoIntervalMinutes"),
+    ).toHaveValue(5);
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "general",
+        autoQueryInterval: 5,
+      }),
+    );
+  });
+});
+
 describe("UsageScriptModal Claude official card bound to an account", () => {
   // 卡片和托盘在没保存开关时默认查这个号的额度，配置页也要显示为已开
   it("shows usage enabled by default when nothing was saved", async () => {

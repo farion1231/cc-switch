@@ -210,21 +210,37 @@ describe("ProviderCard Antigravity official quota", () => {
     expect(screen.queryByTestId("agy-account-quota")).not.toBeInTheDocument();
   });
 
-  it("defaults autoQueryInterval to 5 for both bound and unbound agy official cards while preserving explicit 0", () => {
+  it("defaults autoQueryInterval to 0 for both bound and unbound agy official cards while preserving explicit positive intervals", () => {
     platform.mac = true;
     const unboundRender = renderCard(official);
     expect(screen.getByTestId("subscription-quota")).toHaveAttribute(
       "data-interval",
-      "5",
+      "0",
     );
     unboundRender.unmount();
 
     const boundRender = renderCard(bound);
     expect(screen.getByTestId("agy-account-quota")).toHaveAttribute(
       "data-interval",
-      "5",
+      "0",
     );
     boundRender.unmount();
+
+    const explicitUnboundRender = renderCard({
+      ...official,
+      meta: {
+        ...official.meta,
+        usage_script: {
+          ...official.meta!.usage_script!,
+          autoQueryInterval: 10,
+        },
+      },
+    });
+    expect(screen.getByTestId("subscription-quota")).toHaveAttribute(
+      "data-interval",
+      "10",
+    );
+    explicitUnboundRender.unmount();
 
     renderCard({
       ...bound,
@@ -232,13 +248,13 @@ describe("ProviderCard Antigravity official quota", () => {
         ...bound.meta,
         usage_script: {
           ...bound.meta!.usage_script!,
-          autoQueryInterval: 0,
+          autoQueryInterval: 10,
         },
       },
     });
     expect(screen.getByTestId("agy-account-quota")).toHaveAttribute(
       "data-interval",
-      "0",
+      "10",
     );
   });
 });

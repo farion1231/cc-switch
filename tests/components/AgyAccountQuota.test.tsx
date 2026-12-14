@@ -2237,4 +2237,64 @@ describe("AgyAccountQuota", () => {
     });
     expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
   });
+
+  it("defaults AgyAccountQuotaFooter autoQueryInterval to 0 (no background polling) while honoring explicit positive intervals", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+      mocks.getAgyAccountQuota.mockImplementation(async () =>
+        makeQuota({ queriedAt: Date.now() }),
+      );
+
+      // Default (autoQueryInterval omitted -> 0): initial fetch runs once, no 5-minute background polling
+      const defaultView = render(
+        <AgyAccountQuotaFooter accountId="a" isCurrent />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+      // Even after staleTime elapses, unchanged window focus does not cold-start agy
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+      defaultView.unmount();
+
+      // Explicit positive interval (5 min): polls automatically every 5 minutes
+      mocks.getAgyAccountQuota.mockClear();
+      const pollingView = render(
+        <AgyAccountQuotaFooter accountId="a" isCurrent autoQueryInterval={5} />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+      pollingView.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
