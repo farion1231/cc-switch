@@ -1,6 +1,10 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -21,7 +25,7 @@ import {
   type GroupAccountRow,
 } from "@/components/settings/auth/ManagedAccountsGroup";
 import { signedInDate } from "@/components/settings/auth/accountDetails";
-import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
+import { useQuotaPlansByKey } from "@/lib/query/accountPlans";
 import { AgyAccountQuota } from "@/components/settings/auth/AccountQuota";
 import { useAgyAccountSwitch } from "@/components/providers/useAgyOfficial";
 
@@ -214,13 +218,16 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
     if (target?.kind === "one") removeAccount(target.accountId);
   };
 
-  // 第二行的套餐（额度查到才有）
-  const plans = useAccountQuotaPlans(
-    "agy_oauth",
-    accounts.map((account) => account.id),
+  // 第二行的套餐（优先读实时额度缓存，非当前号 / 网关态 / 手动模式回退到本地快照缓存）
+  const plans = useQuotaPlansByKey(
+    accounts.flatMap((account): [string, QueryKey][] => [
+      [`live:${account.id}`, ["agy_oauth", "quota", account.id]],
+      [`last:${account.id}`, ["agy_oauth", "last_quota", account.id]],
+    ]),
   );
   const rows: GroupAccountRow[] = accounts.map((account) => {
     const date = signedInDate(account.authenticated_at, i18n.language);
+    const plan = plans[`live:${account.id}`] ?? plans[`last:${account.id}`];
     return {
       id: account.id,
       login: account.login,
@@ -231,7 +238,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
             }),
           ]
         : [
-            plans[account.id],
+            plan,
             date
               ? t("authCenter.agy.addedOn", {
                   defaultValue: "{{date}}添加",

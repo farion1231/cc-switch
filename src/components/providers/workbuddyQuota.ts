@@ -241,12 +241,14 @@ export function useWorkBuddyAccountQuota(
     meta: { refreshable: canLiveRefresh },
   });
 
-  const raceReason: WorkBuddyUnrefreshableReason | null =
-    canLiveRefresh &&
-    (query.data?.unavailable === "not_current" ||
-      query.data?.unavailable === "not_running")
-      ? query.data.unavailable
-      : null;
+  const raceReason: WorkBuddyUnrefreshableReason | null = !canLiveRefresh
+    ? null
+    : query.data?.unavailable === "not_current" ||
+        query.data?.unavailable === "not_signed_in"
+      ? "not_current"
+      : query.data?.unavailable === "not_running"
+        ? "not_running"
+        : null;
   useEffect(() => {
     if (!raceReason) return;
     void queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY });

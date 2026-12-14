@@ -49,8 +49,14 @@ describe("useUsageCacheBridge", () => {
     expect(client.getQueryData(["agy_oauth", "quota", "alice"])).toEqual(
       successQuota,
     );
+    expect(client.getQueryData(["agy_oauth", "last_quota", "alice"])).toEqual(
+      successQuota,
+    );
     expect(
       client.getQueryState(["agy_oauth", "quota", "alice"])?.dataUpdatedAt,
+    ).toBe(123456);
+    expect(
+      client.getQueryState(["agy_oauth", "last_quota", "alice"])?.dataUpdatedAt,
     ).toBe(123456);
 
     const failedQuota = makeQuota({

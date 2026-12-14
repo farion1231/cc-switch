@@ -36,9 +36,9 @@ interface AgyAccountQuotaFooterProps {
   autoQueryInterval?: number;
 }
 
-type AgyReadOnlyReason = "not_current" | "gateway_in_use";
+export type AgyReadOnlyReason = "not_current" | "gateway_in_use";
 
-function agyReadOnlyCopy(t: TFunction, reason: AgyReadOnlyReason) {
+export function agyReadOnlyCopy(t: TFunction, reason: AgyReadOnlyReason) {
   if (reason === "gateway_in_use") {
     return {
       note: t("authCenter.agy.quotaGatewayInUse", {
@@ -59,7 +59,7 @@ function agyReadOnlyCopy(t: TFunction, reason: AgyReadOnlyReason) {
   };
 }
 
-function agyRefreshFailureReason(
+export function agyRefreshFailureReason(
   t: TFunction,
   quota: AgyAccountQuotaResult | undefined,
 ): string | null {
@@ -267,7 +267,8 @@ function LiveAgyQuotaFooter({
     liveSuccess?.queriedAt != null &&
     snapshot.queriedAt > liveSuccess.queriedAt;
 
-  // 与授权中心一致：优先展示较新的本地/实时成功快照（含手动模式回显、刷新失败保留旧值）
+  // 与授权中心一致：优先展示较新的本地/实时成功快照（含手动模式回显、刷新失败保留旧值）；
+  // 当前可刷新号无快照且拿到 not_found 时与授权中心一致展示失败与可点 ↻，不把整块额度隐藏掉。
   let displayQuota: SubscriptionQuota | undefined;
   if (liveHasRows && !preferSnapshotOverLive) {
     displayQuota = liveSuccess;
@@ -275,6 +276,15 @@ function LiveAgyQuotaFooter({
     displayQuota = snapshot;
   } else if (lastQuotaLoading) {
     displayQuota = undefined;
+  } else if (quota?.credentialStatus === "not_found") {
+    displayQuota = {
+      ...quota,
+      credentialStatus: "valid",
+      success: false,
+      error: t("authCenter.agy.quotaNotFound", {
+        defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
+      }),
+    };
   } else {
     displayQuota = quota;
   }

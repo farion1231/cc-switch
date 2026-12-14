@@ -309,6 +309,59 @@ mod switching {
         assert_eq!(live_sub(&login).as_deref(), Some("carol"));
         assert_eq!(current_provider(), native_id);
         assert!(!crate::agy_config::live_gateway_enabled());
+
+        // 4. 当前已是未绑号原生卡但外部把 config.json 开了网关 → 切到无绑号卡的 carol 也必须清掉网关
+        let cfg_path = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cfg_path,
+            serde_json::to_string_pretty(&json!({
+                "gateway": { "enabled": true, "url": "https://example.test", "apiKey": "k" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(!switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert_eq!(current_provider(), native_id);
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // 5. 当前直连第三方网关卡且手动删光未绑号原生卡 → 目标账号无绑号卡时自动补建原生卡并退掉网关；
+        //    但目标账号不存在时不得残留新建卡或改网关
+        crate::services::provider::agy_direct::switch(&state, Some(&manager), "relay").unwrap();
+        state
+            .db
+            .delete_provider_rows(&AppType::Agy, std::slice::from_ref(&native_id))
+            .unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(switch_account(&state, &manager, "missing").is_err());
+        assert_eq!(current_provider(), "relay");
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(state
+            .db
+            .get_all_providers(&AppType::Agy)
+            .unwrap()
+            .into_values()
+            .all(|card| card.id != native_id
+                && !(card.category.as_deref() == Some("official")
+                    && card
+                        .meta
+                        .as_ref()
+                        .and_then(|meta| meta.auth_binding.as_ref())
+                        .is_none())));
+
+        assert!(switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert!(!crate::agy_config::live_gateway_enabled());
+        let recreated_id = current_provider();
+        assert_ne!(recreated_id, "relay");
+        let recreated = state
+            .db
+            .get_provider_by_id(&recreated_id, &AppType::Agy)
+            .unwrap()
+            .expect("recreated native official card");
+        assert_eq!(recreated.category.as_deref(), Some("official"));
     }
 
     #[test]

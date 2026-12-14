@@ -2159,4 +2159,82 @@ describe("AgyAccountQuota", () => {
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false);
   });
+
+  it("shows failed state with clickable retry on live AgyAccountQuotaFooter instead of hiding when not_found has no snapshot", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 25, resetsAt: null },
+          ],
+        }),
+      );
+
+    render(<AgyAccountQuotaFooter accountId="a" inline isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText(zh.quota.failed)).toBeInTheDocument();
+    expect(
+      screen.getByText(zh.authCenter.agy.quotaNotFound),
+    ).toBeInTheDocument();
+
+    const retryButton = screen.getByRole("button", {
+      name: new RegExp(zh.quota.failed),
+    });
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByText(/75%/)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("a", true);
+  });
+
+  it("skips agy_oauth during Refresh all when cached quota already reports gatewayInUse mid-race", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+
+    const client = newClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    client.setQueryData(["agy_oauth", "quota", "a"], {
+      ...NOT_FOUND_QUOTA,
+      gatewayInUse: true,
+    });
+
+    function DirectObserver() {
+      const a = useAgyAccountQuota("a");
+      return <span>{a.data?.gatewayInUse ? "a-gateway" : "a-live"}</span>;
+    }
+
+    render(
+      <>
+        <DirectObserver />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    expect(await screen.findByText("a-gateway")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+  });
 });

@@ -115,13 +115,14 @@ function WorkBuddyEditionAccountSection({
     });
   };
 
-  // 客户端从关闭切到运行中时，立即允许当前账号重查，不等 5 分钟缓存过期
-  const running = live?.running === true;
-  const prevRunningRef = React.useRef(running);
+  // 客户端从关闭切到运行中时，立即允许当前账号重查，不等 5 分钟缓存过期；
+  // 区分「尚未加载（undefined）」与「明确未运行（false）」，避免首次挂载时误触发失效。
+  const running = live?.running;
+  const prevRunningRef = React.useRef<boolean | undefined>(running);
   React.useEffect(() => {
     const wasRunning = prevRunningRef.current;
     prevRunningRef.current = running;
-    if (!wasRunning && running) {
+    if (wasRunning === false && running === true) {
       void queryClient.invalidateQueries({ queryKey: WORKBUDDY_QUOTA_KEY });
     }
   }, [running, queryClient]);

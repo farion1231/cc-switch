@@ -428,4 +428,42 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
       "bob@example.com",
     );
   });
+
+  it("falls back to last_quota planName on bound agy official cards when live quota cache is absent", () => {
+    platform.mac = true;
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(agyAuthStatusQuery.queryKey, cachedAgyAuthStatus);
+    queryClient.setQueryData(["agy_oauth", "last_quota", "agy-other"], {
+      success: true,
+      planName: "AI Pro",
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProviderCard
+          provider={{
+            ...agyOfficial,
+            meta: {
+              authBinding: {
+                source: "managed_account",
+                authProvider: "agy_oauth",
+                accountId: "agy-other",
+              },
+            },
+          }}
+          appId="agy"
+          isCurrent={false}
+          presentation={{ chips: [], buttons: [] }}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onConfigureUsage={vi.fn()}
+          onOpenWebsite={vi.fn()}
+          onDuplicate={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("bob@example.com")).toBeInTheDocument();
+    expect(screen.getByText("· AI Pro")).toBeInTheDocument();
+  });
 });

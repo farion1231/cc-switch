@@ -343,7 +343,7 @@ pub(crate) fn sync_app_cards(
 }
 
 /// The app's unbound official card (native login), created from the seed when none exists.
-fn native_login_card(
+pub(crate) fn native_login_card(
     db: &Database,
     app: &AppType,
     providers: &mut indexmap::IndexMap<String, Provider>,

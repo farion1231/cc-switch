@@ -16,6 +16,7 @@ import {
   countdownStr,
   formatRelativeTime,
   hasLiveQuotaLine,
+  isValidTimestampMs,
   lineHint,
   pickLines,
   resetText,
@@ -251,8 +252,9 @@ export function QuotaLines({
 }: QuotaLinesProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n?.language;
+  const hasQueriedAt = isValidTimestampMs(queriedAt) && queriedAt > 0;
   const clockActive =
-    Boolean(queriedAt) || lines.some((line) => hasLiveQuotaLine(line));
+    hasQueriedAt || lines.some((line) => hasLiveQuotaLine(line));
   const now = useNow(clockActive);
   const liveNow = clockActive ? now : undefined;
   const resolvedLines = lines.flatMap((line) => {
@@ -271,13 +273,13 @@ export function QuotaLines({
   const ResultIcon = refresh.phase === "failed" ? X : Check;
   const rows = (() => {
     if (resolvedLines.length === 0) return [];
-    if (showUpdatedAt && queriedAt) {
+    if (showUpdatedAt && hasQueriedAt) {
       const updatedAtLine: QuotaLine = {
         key: "snapshot_updated_at",
         left: Infinity,
         tone: "muted",
         text: t("quota.updatedAt", {
-          time: formatRelativeTime(queriedAt, now, t),
+          time: formatRelativeTime(queriedAt!, now, t),
         }),
       };
       const summaryRow =

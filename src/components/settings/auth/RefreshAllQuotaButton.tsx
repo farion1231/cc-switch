@@ -64,6 +64,11 @@ function isUnrefreshableAgyQuotaQuery(
 ): boolean {
   const [service, kind, accountId] = query.queryKey;
   if (service !== "agy_oauth" || kind !== "quota") return false;
+  if (
+    (query.state.data as { gatewayInUse?: boolean } | undefined)?.gatewayInUse
+  ) {
+    return true;
+  }
   const status = queryClient.getQueryData<ManagedAuthStatus>(
     agyAuthStatusQuery.queryKey,
   );

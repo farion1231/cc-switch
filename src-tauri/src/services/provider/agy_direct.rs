@@ -292,8 +292,9 @@ pub(crate) fn switch_account(
     }
     let current = crate::mode::current::direct_provider(&state.db, &app)?;
     let current_binding = current.as_ref().and_then(bound_account_id);
-    if current_binding.as_deref() != Some(account_id) || agy_config::live_gateway_enabled() {
-        let providers = state
+    let gateway_enabled = agy_config::live_gateway_enabled();
+    if current_binding.as_deref() != Some(account_id) || gateway_enabled {
+        let mut providers = state
             .db
             .get_provider_rows(&app)?
             .into_readable("切换 Antigravity 登录");
@@ -306,20 +307,30 @@ pub(crate) fn switch_account(
             switch(state, Some(accounts), &target.id)?;
             return Ok(provider_changed);
         }
-        // 目标账号还没对应的官方卡，但当前直连的是第三方网关卡：若存在未绑号原生官方卡，
-        // 先换登录再切回它以退掉网关，避免只换钥匙串却继续走第三方网关。
+        // 目标账号还没对应的官方卡，但当前直连的是第三方网关卡或 config.json 网关开着：
+        // 切回（必要时补建）未绑号原生官方卡以退掉网关，避免只换钥匙串却继续走第三方网关。
         if current
             .as_ref()
             .is_some_and(|provider| !is_official(provider))
+            || gateway_enabled
         {
             if let Some(native) = providers
                 .values()
                 .find(|provider| is_official(provider) && bound_account_id(provider).is_none())
+                .cloned()
             {
+                projection(&native)?;
                 tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+                let provider_changed =
+                    current.as_ref().map(|p| p.id.as_str()) != Some(native.id.as_str());
                 switch(state, None, &native.id)?;
-                return Ok(true);
+                return Ok(provider_changed);
             }
+            tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+            let native =
+                super::official_account_cards::native_login_card(&state.db, &app, &mut providers)?;
+            switch(state, None, &native.id)?;
+            return Ok(true);
         }
     }
     tauri::async_runtime::block_on(accounts.switch_to(account_id))?;

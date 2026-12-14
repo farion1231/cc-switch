@@ -748,4 +748,117 @@ describe("WorkBuddyAccountSection", () => {
       await screen.findByText("未检测到 WorkBuddy AI 客户端"),
     ).toBeInTheDocument();
   });
+
+  it("does not spuriously invalidate fresh cached quota on initial mount when WorkBuddy is already running", async () => {
+    const auth = baseAuth();
+    auth.accounts = [account("u-1")];
+    auth.defaultAccountId = "u-1";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.liveState.mockResolvedValue(live({ running: true }));
+    const now = Date.now();
+    const freshSnapshot = {
+      planName: "Pro",
+      isPaid: true,
+      total: 1500,
+      remaining: 1100,
+      used: 400,
+      queriedAt: now - 5_000,
+    };
+    mocks.lastQuota.mockResolvedValue(freshSnapshot);
+
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    client.setQueryData(
+      ["workbuddy-account-quota", "u-1"],
+      {
+        snapshot: freshSnapshot,
+        current: true,
+        unavailable: null,
+        error: null,
+      },
+      { updatedAt: now - 5_000 },
+    );
+
+    render(
+      <QueryClientProvider client={client}>
+        <WorkBuddyAccountSection />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("WorkBuddy 正在运行")).toBeInTheDocument();
+    expect(
+      screen.getByRole("meter", { name: "workbuddy.quota.credits: 1,100" }),
+    ).toBeInTheDocument();
+    expect(mocks.quota).not.toHaveBeenCalled();
+  });
+
+  it("switches WorkBuddyQuotaFooter to read-only without fake checkmark on not_signed_in race", async () => {
+    const now = Date.now();
+    const snapshot = {
+      planName: "Pro",
+      isPaid: true,
+      total: 1500,
+      remaining: 900,
+      used: 600,
+      queriedAt: now - 60_000,
+    };
+    mocks.liveState.mockResolvedValue(live({ running: true }));
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "u-1",
+      accounts: [],
+    });
+    mocks.lastQuota.mockResolvedValue(snapshot);
+    let resolveQuota!: (value: unknown) => void;
+    mocks.quota.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveQuota = resolve;
+        }),
+    );
+
+    const provider: Provider = {
+      id: "p-u1",
+      name: "WorkBuddy u-1",
+      settingsConfig: {},
+      category: "official",
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "workbuddy_account",
+          accountId: "u-1",
+        },
+      },
+    };
+
+    renderWithClient(<WorkBuddyQuotaFooter provider={provider} />);
+
+    // 初始先回显本地快照并挂载可刷新按钮，随后后端返回 not_signed_in 竞态
+    await waitFor(() =>
+      expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("workbuddy.quota.leftOf")).toBeInTheDocument();
+
+    resolveQuota({
+      snapshot,
+      current: false,
+      unavailable: "not_signed_in",
+      error: null,
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("quota-refresh-icon"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("workbuddy.quota.leftOf")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("quota-refresh-succeeded"),
+    ).not.toBeInTheDocument();
+  });
 });

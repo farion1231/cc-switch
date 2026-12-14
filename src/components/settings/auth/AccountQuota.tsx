@@ -40,6 +40,11 @@ import {
   quotaFailureReason,
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
+import {
+  agyReadOnlyCopy,
+  agyRefreshFailureReason,
+  type AgyReadOnlyReason,
+} from "@/components/AgyAccountQuotaFooter";
 import type {
   AgyAccountQuota as AgyAccountQuotaResult,
   SubscriptionQuota,
@@ -546,50 +551,6 @@ export function AgyAccountQuota({
     );
   }
   return <CurrentAgyAccountQuota accountId={accountId} login={login} />;
-}
-
-type AgyReadOnlyReason = "not_current" | "gateway_in_use";
-
-function agyReadOnlyCopy(t: TFunction, reason: AgyReadOnlyReason) {
-  if (reason === "gateway_in_use") {
-    return {
-      note: t("authCenter.agy.quotaGatewayInUse", {
-        defaultValue: "切回官方卡后才能查额度",
-      }),
-      hint: t("authCenter.agy.quotaRefreshGatewayDisabledHint", {
-        defaultValue: "当前使用第三方网关，切回官方卡后才能查最新额度",
-      }),
-    };
-  }
-  return {
-    note: t("authCenter.agy.quotaNotCurrent", {
-      defaultValue: "切到这个号后才能查额度",
-    }),
-    hint: t("authCenter.agy.quotaRefreshDisabledHint", {
-      defaultValue: "切到这个号后才能查最新额度",
-    }),
-  };
-}
-
-function agyRefreshFailureReason(
-  t: TFunction,
-  quota: AgyAccountQuotaResult | undefined,
-): string | null {
-  if (!quota) return null;
-  if (quota.credentialStatus === "not_found") {
-    return quota.gatewayInUse
-      ? null
-      : t("authCenter.agy.quotaNotFound", {
-          defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-        });
-  }
-  if (quota.credentialStatus === "parse_error") {
-    return quota.error || t("subscription.queryFailed");
-  }
-  if (!quota.success) {
-    return quotaFailureReason(t, quota);
-  }
-  return null;
 }
 
 function CurrentAgyAccountQuota({

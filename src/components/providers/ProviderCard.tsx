@@ -409,7 +409,12 @@ export function ProviderCard({
     quotaPlanKey,
     isCopilot || Boolean(copilotCliBoundAccountId) ? copilotPlan : undefined,
   );
-  const subtitlePlan = claudeDefaultPlanLabel ?? quotaPlan;
+  const agyLastQuotaPlan = useQuotaPlan(
+    isOfficial && officialSubscriptionEnabled && agyBoundAccountId
+      ? ["agy_oauth", "last_quota", agyBoundAccountId]
+      : null,
+  );
+  const subtitlePlan = claudeDefaultPlanLabel ?? quotaPlan ?? agyLastQuotaPlan;
   const planSuffix = (className = "-ms-1") =>
     subtitlePlan ? (
       <span className={cn("shrink-0", className)}>· {subtitlePlan}</span>
