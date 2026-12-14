@@ -64,9 +64,10 @@ pub fn sync(id: &str, spec: Option<&Value>) -> Result<(), AppError> {
 pub(crate) fn sync_and_commit<T>(
     id: &str,
     spec: Option<&Value>,
+    previous: Option<&Value>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    FILE.sync_and_commit(id, spec, commit)
+    FILE.sync_and_commit(id, spec, previous, commit)
 }
 
 pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
@@ -316,6 +317,99 @@ mod tests {
                 reconcile_enabled(&state, &path).unwrap();
                 assert!(state.db.get_all_mcp_servers().unwrap()["shared"].apps.kimi);
             }
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn resync_after_reconcile_preserves_native_only_cwd() {
+        let home = crate::test_support::TestHome::new();
+        let _env = crate::test_support::EnvVars::new().set("KIMI_CODE_HOME", home.path());
+        let path = home.path().join("mcp.json");
+        let state = AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
+        let mut server = McpServer {
+            id: "shared".into(),
+            name: "Shared".into(),
+            server: json!({"command":"node","args":["server.js"]}),
+            apps: McpApps {
+                kimi: true,
+                ..Default::default()
+            },
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        };
+        state.db.save_mcp_server(&server).unwrap();
+        let native = json!({"command":"node","args":["server.js"],"cwd":"/work"});
+        fs::write(&path, json!({"mcpServers":{"shared":native}}).to_string()).unwrap();
+
+        reconcile_enabled(&state, &path).unwrap();
+        let stored = &state.db.get_all_mcp_servers().unwrap()["shared"];
+        assert!(stored.apps.kimi);
+        assert_eq!(stored.server, server.server);
+        assert_eq!(FILE.read(&path).unwrap()["mcpServers"]["shared"], native);
+
+        let resync = || {
+            let outcome = crate::services::McpService::resync_app(&state, &AppType::Kimi);
+            assert!(outcome.ok, "{:?}", outcome.error);
+            FILE.read(&path).unwrap()["mcpServers"]["shared"].clone()
+        };
+        let written = resync();
+        assert_eq!(written["enabled"], true);
+        assert_eq!(written["cwd"], "/work");
+        assert_eq!(written["args"], json!(["server.js"]));
+
+        // An explicit working directory in the database still takes precedence.
+        server.server["cwd"] = json!("/updated");
+        state.db.save_mcp_server(&server).unwrap();
+        assert_eq!(resync()["cwd"], "/updated");
+
+        // Kimi can disable an entry without deleting it. Clearing its managed
+        // directory while re-enabling it in the editor omits the cwd key.
+        let mut document = FILE.read(&path).unwrap();
+        document["mcpServers"]["shared"]["enabled"] = json!(false);
+        fs::write(&path, document.to_string()).unwrap();
+        reconcile_enabled(&state, &path).unwrap();
+        assert!(!state.db.get_all_mcp_servers().unwrap()["shared"].apps.kimi);
+        server.server.as_object_mut().unwrap().remove("cwd");
+        crate::services::McpService::upsert_server(&state, server.clone()).unwrap();
+        let written = FILE.read(&path).unwrap();
+        assert_eq!(written["mcpServers"]["shared"]["enabled"], true);
+        assert!(written["mcpServers"]["shared"].get("cwd").is_none());
+
+        // A directory changed outside the editor no longer belongs to the old spec.
+        server.server["cwd"] = json!("/managed");
+        crate::services::McpService::upsert_server(&state, server.clone()).unwrap();
+        let mut document = FILE.read(&path).unwrap();
+        document["mcpServers"]["shared"]["cwd"] = json!("/external");
+        fs::write(&path, document.to_string()).unwrap();
+        server.server.as_object_mut().unwrap().remove("cwd");
+        crate::services::McpService::upsert_server(&state, server).unwrap();
+        assert_eq!(
+            FILE.read(&path).unwrap()["mcpServers"]["shared"]["cwd"],
+            "/external"
+        );
+    }
+
+    #[test]
+    fn switching_away_from_stdio_removes_cwd() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        for spec in [
+            json!({"url":"https://example.com/mcp"}),
+            json!({"type":"sse","url":"https://example.com/sse"}),
+        ] {
+            fs::write(
+                &path,
+                r#"{"mcpServers":{"shared":{"command":"node","cwd":"/work"}}}"#,
+            )
+            .unwrap();
+            FILE.sync_file(&path, "shared", Some(&spec)).unwrap();
+            let written = FILE.read(&path).unwrap();
+            let entry = &written["mcpServers"]["shared"];
+            assert!(entry.get("cwd").is_none());
+            assert_eq!(FILE.transport_spec(entry), FILE.transport_spec(&spec));
         }
     }
 
