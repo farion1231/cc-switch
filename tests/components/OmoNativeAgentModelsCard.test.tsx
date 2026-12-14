@@ -17,6 +17,25 @@ vi.mock("@/lib/api/omo", () => ({
   },
 }));
 
+vi.mock("@/lib/query/queries", () => ({
+  useProvidersQuery: () => ({
+    data: {
+      providers: {
+        "my-provider": {
+          id: "my-provider",
+          name: "my-provider",
+          settingsConfig: {
+            models: [
+              { id: "deepseek-v4.1-flash" },
+              { id: "claude-opus-4-6-thinking" },
+            ],
+          },
+        },
+      },
+    },
+  }),
+}));
+
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import {
@@ -49,30 +68,44 @@ describe("OmoNativeAgentModelsCard", () => {
     mocks.readLocalFile.mockResolvedValue({ agents: {}, categories: {} });
   });
 
-  it("offers a model field for every agent and category the standalone CLI knows", async () => {
+  it("offers a model picker for every agent and category the standalone CLI knows", async () => {
     renderCard();
 
     expect(await screen.findByText(CONFIG_PATH)).toBeInTheDocument();
-    for (const key of OMO_NATIVE_AGENTS) {
-      expect(screen.getByLabelText(key)).toBeInTheDocument();
+    for (const [key, meta] of Object.entries(OMO_NATIVE_AGENTS)) {
+      expect(screen.getByLabelText(meta.name), key).toBeInTheDocument();
     }
-    for (const key of OMO_NATIVE_CATEGORIES) {
-      expect(screen.getByLabelText(key)).toBeInTheDocument();
+    for (const key of Object.keys(OMO_NATIVE_CATEGORIES)) {
+      expect(screen.getByLabelText(key), key).toBeInTheDocument();
     }
     expect(screen.queryByLabelText("sisyphus")).toBeNull();
+  });
+
+  it("lists only the models configured for OmO Native itself", async () => {
+    renderCard();
+
+    const picker = (await screen.findByLabelText(
+      "explore",
+    )) as HTMLSelectElement;
+    const labels = Array.from(picker.options).map((option) => option.text);
+    expect(labels).toEqual([
+      "（默认）",
+      "my-provider / deepseek-v4.1-flash",
+      "my-provider / claude-opus-4-6-thinking",
+    ]);
   });
 
   it("saves only the rows that name a model", async () => {
     const user = userEvent.setup();
     renderCard();
 
-    const explore = await screen.findByLabelText("explore");
-    await user.type(explore, "my-provider/deepseek-v4");
+    const picker = await screen.findByLabelText("explore");
+    await user.selectOptions(picker, "my-provider/deepseek-v4.1-flash");
     await user.click(screen.getByRole("button", { name: "common.save" }));
 
     await waitFor(() =>
       expect(mocks.writeAgentModels).toHaveBeenCalledWith(
-        { explore: { model: "my-provider/deepseek-v4" } },
+        { explore: { model: "my-provider/deepseek-v4.1-flash" } },
         {},
       ),
     );
@@ -95,23 +128,16 @@ describe("OmoNativeAgentModelsCard", () => {
     await user.click(
       await screen.findByRole("button", { name: "omo.copyFromPlugin" }),
     );
+    await user.click(screen.getByRole("button", { name: "common.save" }));
 
     await waitFor(() =>
-      expect((screen.getByLabelText("explore") as HTMLInputElement).value).toBe(
-        "p/explore",
+      expect(mocks.writeAgentModels).toHaveBeenCalledWith(
+        { explore: { model: "p/explore" } },
+        {
+          deep: { model: "p/deep" },
+          quick: { model: "p/quick" },
+        },
       ),
-    );
-    expect((screen.getByLabelText("deep-high") as HTMLInputElement).value).toBe(
-      "p/deep",
-    );
-    expect((screen.getByLabelText("deep-low") as HTMLInputElement).value).toBe(
-      "p/deep",
-    );
-    expect((screen.getByLabelText("quick") as HTMLInputElement).value).toBe(
-      "p/quick",
-    );
-    expect((screen.getByLabelText("librarian") as HTMLInputElement).value).toBe(
-      "",
     );
   });
 });

@@ -232,7 +232,7 @@ fn tool_entry_is_owned(tool: &str, launcher: &Path, real: &Path) -> bool {
         return true;
     }
     if super::tool_lifecycle_command::omo_npm_installation(launcher).is_some()
-        || super::tool_lifecycle_command::omo_standalone_receipt(launcher).is_some()
+        || super::tool_lifecycle_command::omo_standalone_record(launcher).is_some()
     {
         return true;
     }

@@ -1443,6 +1443,20 @@ fn omo_entries_require_the_standalone_cli_or_its_npm_package() {
     std::fs::write(&native, [0xcfu8, 0xfa, 0xed, 0xfe]).unwrap();
     assert!(tool_entry_is_owned("omo-native", &native, &native));
 
+    // 本地构建版：入口是一个 sh 启动脚本，回执里还记着改过 .zshrc。
+    let dev_dir = tempfile::tempdir().unwrap();
+    let dev_entry = dev_dir.path().join("omo");
+    std::fs::write(&dev_entry, "#!/bin/sh\nexec node omo.js \"$@\"\n").unwrap();
+    std::fs::write(
+        dev_dir.path().join(".omo-install.json"),
+        format!(
+            r#"{{"schema":1,"method":"standalone","binPath":"{}","profileEdits":["/Users/me/.zshrc"]}}"#,
+            dev_entry.display()
+        ),
+    )
+    .unwrap();
+    assert!(tool_entry_is_owned("omo-native", &dev_entry, &dev_entry));
+
     assert!(tool_entry_is_owned(
         "claude",
         &plugin_launcher,

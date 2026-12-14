@@ -937,7 +937,10 @@ pub(super) fn is_pi_managed_install(entry: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub(super) fn omo_standalone_receipt(entry: &Path) -> Option<(PathBuf, PathBuf)> {
+/// 独立版安装回执本身：`omo.json` 里记的 binPath 与入口一致即可。
+/// 与 [`omo_standalone_receipt`] 的区别是不限制 profileEdits——官方安装器会改 shell
+/// 配置文件，本地构建的启动脚本也会自己写回执；那只影响能否自动卸载，不影响认不认得出它。
+pub(super) fn omo_standalone_record(entry: &Path) -> Option<(PathBuf, PathBuf)> {
     let receipt_path = entry.parent()?.join(".omo-install.json");
     let bytes = std::fs::read(&receipt_path).ok()?;
     let receipt: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -955,6 +958,14 @@ pub(super) fn omo_standalone_receipt(entry: &Path) -> Option<(PathBuf, PathBuf)>
     {
         return None;
     }
+    Some((receipt_path, bin_path))
+}
+
+/// 能自动卸载的那一档：回执存在、且没有改过 PATH / shell 配置。
+pub(super) fn omo_standalone_receipt(entry: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (receipt_path, bin_path) = omo_standalone_record(entry)?;
+    let bytes = std::fs::read(&receipt_path).ok()?;
+    let receipt: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let profile_edits = receipt
         .get("profileEdits")
         .and_then(serde_json::Value::as_array)?;
