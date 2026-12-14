@@ -2746,6 +2746,16 @@ impl Database {
                 "0.006",
                 "0",
             ),
+            // DeepSeek Harness 会话日志、DigitalOcean 等上游用带 4 位 MMDD 快照号的
+            // deepseek-v4.1-flash-1017（同一个 V4.1 Flash），理由同上一条
+            (
+                "deepseek-v4.1-flash-1017",
+                "DeepSeek V4.1 Flash",
+                "0.3",
+                "1.2",
+                "0.006",
+                "0",
+            ),
             // 旧视觉实验名，官方定价页明示「仍被接受、由 V4.1-Flash 承接并按 Flash 价计费」。
             // 官方安装脚本 ≤1.2.0 写过这个 id，存量供应商仍在用；前缀兜底匹配不到更短的
             // deepseek-v4-flash，不单列会静默按 0 计费

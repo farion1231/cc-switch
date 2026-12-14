@@ -1095,6 +1095,7 @@ fn model_pricing_seed_covers_deepseek_v41_flash_aliases() {
     for model_id in [
         "deepseek-flash",
         "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-1017",
         "deepseek-v4-flash",
         "deepseek-v4-flash-0731",
         "deepseek-v4-flash-vision-exp",
