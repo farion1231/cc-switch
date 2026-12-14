@@ -187,6 +187,8 @@ export interface LocalProxyRequestOverrides {
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
+  // 导入来源配置目标（如 wsl:Ubuntu），用于按 WSL 运行状态显示卡片
+  importedFromTarget?: string;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;
   // 是否在切换/同步到 live 时应用通用配置片段
@@ -573,6 +575,8 @@ export interface Settings {
   qoderConfigDir?: string;
   // 覆盖 Qoder CLI（国内版）配置目录（可选）
   qoderCnConfigDir?: string;
+  // 按应用配置的多目标写入（Windows / WSL）
+  appTargets?: Record<string, import("@/lib/api/appTargets").AppTargetsConfig>;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）

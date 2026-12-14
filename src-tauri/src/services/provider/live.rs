@@ -858,7 +858,10 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
 ///
 /// Writes all providers from the database to the live configuration file.
 /// Used for OpenCode and other additive mode applications.
-fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<(), AppError> {
+pub(crate) fn sync_all_providers_to_live(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<(), AppError> {
     let providers = state.db.get_all_providers(app_type)?;
     // WorkBuddy 两个版本共用卡片，库里的「已添加」标记不分版本：只刷新当前版本 models.json
     // 里已有的卡，否则只在另一版添加过的卡会连 Key 一起写进当前版本。

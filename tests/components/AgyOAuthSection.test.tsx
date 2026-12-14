@@ -559,4 +559,37 @@ describe("AgyOAuthSection", () => {
       screen.getByRole("textbox", { name: "授权代码或回调地址" }),
     ).toBeInTheDocument();
   });
+
+  it("uses Windows-scoped labels and shows the WSL notice when wslActive is enabled", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("a", "a@example.com"),
+      account("b", "b@example.com"),
+    ];
+    auth.defaultAccountId = "a";
+    mocks.useManagedAuth.mockReturnValue(auth);
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AgyOAuthSection
+          wslActive
+          wslSubtitle="仅作用于 Windows 本机登录，不会同步到 WSL。"
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.getByText("仅作用于 Windows 本机登录，不会同步到 WSL。"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Antigravity (Windows) 在用")).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "b@example.com 的更多操作" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "切换 Windows 的 Antigravity 到这个账号",
+      }),
+    ).toBeInTheDocument();
+  });
 });

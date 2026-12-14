@@ -166,6 +166,7 @@ fn save_row(
 
     state.db.save_provider(&app, &provider)?;
     let written = (|| {
+        crate::app_targets::sync::ensure_provider_allowed(&app, &provider)?;
         if binding_changed {
             tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
         }
@@ -192,6 +193,7 @@ pub(crate) fn switch(
         .get_provider_by_id(id, &app)?
         .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
     projection(&target)?;
+    crate::app_targets::sync::ensure_provider_allowed(&app, &target)?;
     // 切换和进入 / 退出路由都会改 config.json 和指针：调用方持有的原生锁就是这个应用的切换锁
     // （不可重入，不能再拿），补完上一次没做完的写入之后再读模式（同 `ProviderService::switch`）。
     crate::mode::controller::settle_locked(state, &app)?;
@@ -256,8 +258,17 @@ pub(crate) fn switch_with_login(
     accounts: &AgyAccountManager,
     id: &str,
 ) -> Result<SwitchResult, AppError> {
-    let _guard = lock_native_provider_operations(state, &AppType::Agy);
-    switch(state, Some(accounts), id)
+    let mut result = {
+        let _guard = lock_native_provider_operations(state, &AppType::Agy);
+        switch(state, Some(accounts), id)?
+    };
+    if crate::app_targets::sync::has_followers(&AppType::Agy) {
+        match crate::app_targets::service::sync_now(state, AppType::Agy.as_str(), None) {
+            Ok(sync) => result.targets = sync.targets,
+            Err(error) => result.warnings.push(error.to_string()),
+        }
+    }
+    Ok(result)
 }
 
 /// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
@@ -267,28 +278,43 @@ pub(crate) fn switch_account(
     account_id: &str,
 ) -> Result<bool, AppError> {
     let app = AppType::Agy;
-    let _guard = lock_native_provider_operations(state, &app);
-    crate::mode::controller::settle_locked(state, &app)?;
-    if !crate::mode::current::is_proxy(&app) {
-        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
-            .as_ref()
-            .and_then(bound_account_id);
-        if current_binding.is_some_and(|id| id != account_id) {
-            let providers = state
-                .db
-                .get_provider_rows(&app)?
-                .into_readable("切换 Antigravity 登录");
-            if let Some(target) = providers
-                .values()
-                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
-            {
-                switch(state, Some(accounts), &target.id)?;
-                return Ok(true);
+    let switched = {
+        let _guard = lock_native_provider_operations(state, &app);
+        crate::mode::controller::settle_locked(state, &app)?;
+        if !crate::mode::current::is_proxy(&app) {
+            let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
+                .as_ref()
+                .and_then(bound_account_id);
+            if current_binding.is_some_and(|id| id != account_id) {
+                let providers = state
+                    .db
+                    .get_provider_rows(&app)?
+                    .into_readable("切换 Antigravity 登录");
+                if let Some(target) = providers
+                    .values()
+                    .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+                {
+                    switch(state, Some(accounts), &target.id)?;
+                    true
+                } else {
+                    tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+                    false
+                }
+            } else {
+                tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+                false
             }
+        } else {
+            tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+            false
+        }
+    };
+    if switched && crate::app_targets::sync::has_followers(&app) {
+        if let Err(error) = crate::app_targets::service::sync_now(state, app.as_str(), None) {
+            log::warn!("[app-targets] Antigravity 账号切换后同步跟随环境失败: {error}");
         }
     }
-    tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
-    Ok(false)
+    Ok(switched)
 }
 
 /// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
@@ -411,6 +437,11 @@ pub(crate) async fn switch_to_bound_account(
     accounts: &AgyAccountManager,
     provider: &Provider,
 ) -> Result<(), AppError> {
+    crate::app_targets::sync::ensure_provider_allowed(&AppType::Agy, provider)?;
+    if crate::app_targets::scope::active() || crate::app_targets::sync::is_wsl_target(&AppType::Agy)
+    {
+        return Ok(());
+    }
     let Some(account_id) = bound_account_id(provider).filter(|_| keychain::supported()) else {
         return Ok(());
     };

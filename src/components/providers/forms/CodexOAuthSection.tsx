@@ -67,6 +67,8 @@ interface CodexOAuthSectionProps {
   onFastModeChange?: (enabled: boolean) => void;
   /** 授权中心里最后一组的「?」向上弹 */
   helpSide?: "top" | "bottom";
+  /** 已启用 WSL 多环境同步时的作用域提示 */
+  wslSubtitle?: string;
 }
 
 /**
@@ -94,6 +96,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   fastModeEnabled = false,
   onFastModeChange,
   helpSide,
+  wslSubtitle,
 }) => {
   const { t, i18n } = useTranslation();
   const [loginMethod, setLoginMethod] =
@@ -465,6 +468,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
           "用于 Claude Code、Claude Desktop 的 ChatGPT 预设，以及 Codex 官方登录绑定。没指定账号的供应商用「默认」账号。",
       })}
       helpSide={helpSide}
+      subtitle={wslSubtitle}
       accounts={rows}
       status={isStatusError ? "error" : isStatusSuccess ? "ready" : "loading"}
       statusErrorText={t("codexOauth.statusLoadFailed", {

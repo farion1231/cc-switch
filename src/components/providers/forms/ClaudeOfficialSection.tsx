@@ -141,6 +141,7 @@ function ClaudePasteCode({ flowId }: { flowId: string }) {
 
 interface ClaudeOfficialSectionProps {
   helpSide?: "top" | "bottom";
+  wslSubtitle?: string;
 }
 
 /**
@@ -150,6 +151,7 @@ interface ClaudeOfficialSectionProps {
  */
 export const ClaudeOfficialSection: React.FC<ClaudeOfficialSectionProps> = ({
   helpSide,
+  wslSubtitle,
 }) => {
   const { t, i18n } = useTranslation();
   const blocked = useClaudeLoginBlocked();
@@ -261,6 +263,7 @@ export const ClaudeOfficialSection: React.FC<ClaudeOfficialSectionProps> = ({
               })
       }
       helpSide={helpSide}
+      subtitle={blocked === "wsl" ? undefined : wslSubtitle}
       accounts={rows}
       status={isStatusError ? "error" : isStatusSuccess ? "ready" : "loading"}
       statusErrorText={t("authCenter.claude.statusLoadFailed", {
