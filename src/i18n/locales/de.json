@@ -563,7 +563,8 @@
       "trayStyleMenu": "Menü",
       "trayStyleHelp": "Was sich beim Klick auf das Tray-Symbol öffnet (unter Windows öffnet ein Linksklick immer das Hauptfenster und ein Rechtsklick den gewählten Stil). Panel: der aktive Anbieter, das Kontingent und die Nutzung jeder App, mit Suche und Wechsel. Menü: das native Systemmenü. Wirkt sofort.",
       "minimizeToTrayHelp": "Wenn aktiviert, blendet die Schließen-Schaltfläche das Fenster nur aus und CC Switch läuft weiter im System-Tray (der Lightweight-Modus befindet sich im Tray-Menü). Wenn deaktiviert, beendet die Schließen-Schaltfläche die App.",
-      "terminalHelp": "Das Terminal, das „Terminal öffnen“ auf Anbieterkarten verwendet. Ist es nicht verfügbar, wird das Standardterminal des Systems verwendet."
+      "terminalHelp": "Das Terminal, das „Terminal öffnen“ auf Anbieterkarten verwendet. Ist es nicht verfügbar, wird das Standardterminal des Systems verwendet.",
+      "confirmDesktopRestartHelp": "Wenn deaktiviert, wird beim Klicken auf „App neu starten“ in Benachrichtigungen kein Bestätigungsdialog angezeigt und laufende Desktop-Apps werden sofort neu gestartet."
     },
     "tabGeneral": "Allgemein",
     "tabAuth": "Autorisierung",
@@ -1016,6 +1017,7 @@
     "silentStartupDescription": "Im Hintergrund starten, ohne das Hauptfenster anzuzeigen",
     "autoLaunchFailed": "Autostart konnte nicht eingerichtet werden",
     "minimizeToTray": "Beim Schließen in den Tray minimieren",
+    "confirmDesktopRestart": "Vor dem Neustart von Desktop-Apps bestätigen",
     "minimizeToTrayDescription": "Wenn aktiviert, blendet die Schließen-Schaltfläche das Fenster im System-Tray aus, andernfalls wird die App direkt beendet.",
     "useAppWindowControls": "Fenstersteuerung der App aktivieren",
     "useAppWindowControlsDescription": "Integrierte Schaltflächen zum Minimieren, Maximieren/Wiederherstellen und Schließen in der Kopfzeile der App verwenden.",
@@ -4164,6 +4166,7 @@
         "daemon": "CLI: Codex erneut zu öffnen genügt nicht; der Hintergrund-Daemon muss neu gestartet werden.",
         "others": "Desktop-App: Beenden Sie sie vollständig und öffnen Sie sie erneut (⌘Q unter macOS; das Fenster zu schließen genügt nicht). Editor-Erweiterungen: Öffnen Sie das Editor-Fenster erneut.",
         "restart": "Codex-Daemon neu starten",
+        "restartDesktop": "Codex-Desktop neu starten",
         "confirmTitle": "Codex-Daemon neu starten?",
         "confirmMessage": "Alle Codex-Sitzungen in Ihren Terminals teilen sich diesen Daemon, daher werden laufende Aufgaben unterbrochen. Öffnen Sie Codex danach erneut, um das aktuelle Konto und die Modellliste zu laden.",
         "confirm": "Neu starten",
@@ -4647,7 +4650,16 @@
     "openclawConfig": "Konfiguration",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "Nutzung dieser App ansehen"
+    "viewUsage": "Nutzung dieser App ansehen",
+    "desktopApp": {
+      "restartApp": "App neu starten",
+      "restarted": "{{name}} wurde neu gestartet",
+      "restartFailed": "{{name}} konnte nicht neu gestartet werden: {{error}}",
+      "confirmRestartTitle": "{{name}} neu starten?",
+      "confirmRestartMessage": "Das Schließen von {{name}} unterbricht laufende Aufgaben. Jetzt fortfahren und neu starten?",
+      "confirmRestart": "Neu starten",
+      "dontAskAgain": "Nicht erneut fragen"
+    }
   },
   "mode": {
     "tabsLabel": "Verbindungsmodus",

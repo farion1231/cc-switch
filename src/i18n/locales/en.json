@@ -563,7 +563,8 @@
       "trayStyleMenu": "Menu",
       "trayStyleHelp": "What opens when you click the tray icon (on Windows, left-click always opens the main window and right-click opens the selected style). Panel: each app's in-use provider, quota and usage, with search and switching. Menu: the system's native menu. Takes effect right away.",
       "minimizeToTrayHelp": "When on, the close button only hides the window and CC Switch keeps running in the system tray (lightweight mode is in the tray menu). When off, the close button quits.",
-      "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used."
+      "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used.",
+      "confirmDesktopRestartHelp": "When disabled, clicking \"Restart app\" in notifications skips the confirmation dialog and restarts running desktop apps immediately."
     },
     "tabGeneral": "General",
     "tabAuth": "Auth",
@@ -1016,6 +1017,7 @@
     "silentStartupDescription": "Start in background mode without showing main window",
     "autoLaunchFailed": "Failed to set auto-launch",
     "minimizeToTray": "Minimize to tray on close",
+    "confirmDesktopRestart": "Confirm before restarting desktop apps",
     "minimizeToTrayDescription": "When checked, clicking the close button will hide to system tray, otherwise the app will exit directly.",
     "useAppWindowControls": "Enable app-level window controls",
     "useAppWindowControlsDescription": "Use built-in minimize, maximize/restore, and close buttons in the app header.",
@@ -4164,6 +4166,7 @@
         "daemon": "CLI: reopening codex isn't enough; its background daemon needs a restart.",
         "others": "Desktop app: quit it completely and reopen it (⌘Q on macOS; closing the window isn't enough). Editor extensions: reopen the editor window.",
         "restart": "Restart Codex daemon",
+        "restartDesktop": "Restart Codex desktop",
         "confirmTitle": "Restart the Codex daemon?",
         "confirmMessage": "Every codex session in your terminals shares this daemon, so running tasks will be interrupted. Reopen codex afterwards to load the current account and model list.",
         "confirm": "Restart",
@@ -4647,7 +4650,16 @@
     "openclawConfig": "Config",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "View usage for this app"
+    "viewUsage": "View usage for this app",
+    "desktopApp": {
+      "restartApp": "Restart app",
+      "restarted": "Restarted {{name}}",
+      "restartFailed": "Failed to restart {{name}}: {{error}}",
+      "confirmRestartTitle": "Restart {{name}}?",
+      "confirmRestartMessage": "Closing {{name}} will interrupt any running tasks. Continue and restart it now?",
+      "confirmRestart": "Restart",
+      "dontAskAgain": "Don't ask again"
+    }
   },
   "mode": {
     "tabsLabel": "Connection mode",

@@ -563,7 +563,8 @@
       "trayStyleMenu": "選單",
       "trayStyleHelp": "點系統匣圖示時彈出什麼（Windows 上左鍵一律開啟主視窗，右鍵彈出所選樣式）。面板：各應用使用中的供應商、額度與用量，可以搜尋、切換。選單：系統原生選單。切換後立即生效。",
       "minimizeToTrayHelp": "開啟時，點關閉按鈕只隱藏視窗，CC Switch 留在系統匣裡繼續執行（輕量模式在系統匣選單裡）；關閉時點關閉按鈕直接結束。",
-      "terminalHelp": "點供應商卡片上的「開啟終端機」時用哪個終端機。選的終端機無法使用時，改用系統預設終端機。"
+      "terminalHelp": "點供應商卡片上的「開啟終端機」時用哪個終端機。選的終端機無法使用時，改用系統預設終端機。",
+      "confirmDesktopRestartHelp": "關閉後，點擊提示中的「重啟應用」將略過確認對話框並直接重啟正在執行的桌面應用。"
     },
     "tabGeneral": "通用",
     "tabAuth": "驗證",
@@ -1016,6 +1017,7 @@
     "silentStartupDescription": "程式啟動時不顯示主視窗，僅在系統匣執行",
     "autoLaunchFailed": "設定開機自動啟動失敗",
     "minimizeToTray": "關閉時最小化至系統匣",
+    "confirmDesktopRestart": "重啟桌面應用前確認",
     "minimizeToTrayDescription": "勾選後點擊關閉按鈕會隱藏至系統匣，取消則直接退出應用程式。",
     "useAppWindowControls": "啟用應用程式等級視窗按鈕",
     "useAppWindowControlsDescription": "開啟後使用應用程式自建的最小化、最大化/還原、關閉按鈕；關閉後沿用系統視窗模式。",
@@ -4164,6 +4166,7 @@
         "daemon": "命令列：重開 codex 不夠，要重新啟動背景的守護行程。",
         "others": "桌面版：要完全結束再重開（macOS 上按 ⌘Q，只關視窗不行）；編輯器擴充功能要重開編輯器視窗。",
         "restart": "重新啟動 Codex 守護行程",
+        "restartDesktop": "重新啟動 Codex 桌面版",
         "confirmTitle": "重新啟動 Codex 守護行程？",
         "confirmMessage": "所有終端機裡的 codex 共用這個守護行程，正在執行的任務會被中斷。重新啟動後重開 codex，以載入最新的帳號和模型清單。",
         "confirm": "重新啟動",
@@ -4647,7 +4650,16 @@
     "openclawConfig": "設定",
     "memory": "記憶",
     "webUi": "Web UI",
-    "viewUsage": "查看此應用的用量"
+    "viewUsage": "查看此應用的用量",
+    "desktopApp": {
+      "restartApp": "重新啟動應用",
+      "restarted": "已重新啟動 {{name}}",
+      "restartFailed": "重新啟動 {{name}} 失敗：{{error}}",
+      "confirmRestartTitle": "重新啟動 {{name}}？",
+      "confirmRestartMessage": "關閉 {{name}} 會中斷正在執行的任務，是否繼續立即重新啟動？",
+      "confirmRestart": "立即重新啟動",
+      "dontAskAgain": "不再提示"
+    }
   },
   "mode": {
     "tabsLabel": "連線模式",

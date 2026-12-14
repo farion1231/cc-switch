@@ -322,7 +322,7 @@ struct WindowsUninstallEntry {
 /// VS Code 系 Antigravity IDE 安装目录包含 `resources/app/product.json`，
 /// 用于与 Antigravity 2.0 桌面应用（Electron `app.asar`）区分，避免误识别。
 #[cfg_attr(not(any(windows, target_os = "linux", test)), allow(dead_code))]
-fn is_vscode_ide_dir(dir: &Path) -> bool {
+pub(crate) fn is_vscode_ide_dir(dir: &Path) -> bool {
     dir.join("resources")
         .join("app")
         .join("product.json")

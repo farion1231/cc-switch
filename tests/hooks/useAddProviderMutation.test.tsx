@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAddProviderMutation } from "@/lib/query/mutations";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import type { Provider } from "@/types";
+import { server } from "../msw/server";
 
 const apiMocks = vi.hoisted(() => ({
   add: vi.fn(),
@@ -400,5 +402,83 @@ describe("useAddProviderMutation", () => {
     );
     expect(toastMocks.error).toHaveBeenCalled();
     expect(toastMocks.warning).not.toHaveBeenCalled();
+  });
+
+  it("attaches desktop restart action and hint only when backend reports clientConfigChanged and restartToApply is enabled", async () => {
+    server.use(
+      http.post("http://tauri.local/get_desktop_app_status", () =>
+        HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: false,
+          displayName: "DeepSeek Harness",
+        }),
+      ),
+    );
+
+    apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: true });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAddProviderMutation("dsh"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        name: "DSH Live",
+        providerKey: "dsh-live",
+        settingsConfig: {},
+      });
+    });
+
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledTimes(2));
+    expect(toastMocks.success).toHaveBeenNthCalledWith(
+      2,
+      "供应商已添加",
+      expect.objectContaining({
+        description: "mode.toast.restartHint",
+        action: expect.objectContaining({
+          label: "appPage.desktopApp.restartApp",
+        }),
+      }),
+    );
+
+    toastMocks.success.mockClear();
+    apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: false });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        name: "DSH Saved Only",
+        providerKey: "dsh-saved-only",
+        addToLive: false,
+        settingsConfig: {},
+      });
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toastMocks.success).toHaveBeenCalledTimes(1);
+    expect(toastMocks.success).toHaveBeenCalledWith("供应商已添加", {
+      closeButton: true,
+    });
+
+    toastMocks.success.mockClear();
+    apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: true });
+    const { result: wbResult } = renderHook(
+      () => useAddProviderMutation("workbuddy"),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await wbResult.current.mutateAsync({
+        name: "WorkBuddy Hot Reload",
+        providerKey: "wb-live",
+        settingsConfig: {},
+      });
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toastMocks.success).toHaveBeenCalledTimes(1);
+    expect(toastMocks.success).toHaveBeenCalledWith("供应商已添加", {
+      closeButton: true,
+    });
   });
 });
