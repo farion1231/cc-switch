@@ -1052,7 +1052,7 @@ pub async fn probe_tool_installations(
         requested
             .into_iter()
             .map(|tool| {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 let (update, needs_confirmation) = plan_command_for(tool, &installs);
                 let (command, anchored, unmanaged) = match update {
                     UpdateCommand::Anchored(command) => (command, true, false),
@@ -1060,7 +1060,7 @@ pub async fn probe_tool_installations(
                     UpdateCommand::Unmanaged => (String::new(), false, true),
                 };
                 let is_conflict = is_conflicting(&installs);
-                ToolInstallationReport {
+                Ok(ToolInstallationReport {
                     tool: tool.to_string(),
                     installs,
                     is_conflict,
@@ -1068,12 +1068,12 @@ pub async fn probe_tool_installations(
                     command,
                     anchored,
                     unmanaged,
-                }
+                })
             })
-            .collect()
+            .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("probe task join error: {e}"))
+    .map_err(|e| format!("probe task join error: {e}"))?
 }
 
 /// 「应用」页的安装概览：每个工具装在哪几处、来源和命令行默认那处。只定位、不跑命令，
@@ -1084,6 +1084,8 @@ pub struct ToolInstallationOverview {
     installs: Vec<ToolInstallLocation>,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
     is_wsl: bool,
+    /// 扫描不完整（例如路径访问被拒绝）：空清单不能作为未安装的证据。
+    error: Option<String>,
 }
 
 /// 「应用」页展示路径、来源和多处安装。和升级前的预检是同一份定位，但不对每处安装跑
@@ -1095,10 +1097,14 @@ pub async fn list_tool_installations(
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool,
-            installs: list_tool_install_locations(tool),
-            is_wsl: tool_runs_in_wsl(tool),
+        tokio::task::spawn_blocking(move || {
+            let (installs, error) = list_tool_install_locations(tool);
+            ToolInstallationOverview {
+                tool,
+                installs,
+                is_wsl: tool_runs_in_wsl(tool),
+                error,
+            }
         })
     });
     futures::future::join_all(tasks)

@@ -652,6 +652,40 @@ pub fn run() {
                 log::info!("=== CC Switch v{} started ===", env!("CARGO_PKG_VERSION"));
             }
 
+            #[cfg(target_os = "windows")]
+            {
+                use windows_sys::Win32::System::Threading::{
+                    GetCurrentProcess, GetProcessMitigationPolicy, ProcessRedirectionTrustPolicy,
+                };
+                // Read only: an MSI-launched process may inherit RedirectionGuard (#8362).
+                // PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY is a DWORD bitfield.
+                let mut flags = 0u32;
+                // SAFETY: the pseudo-handle is valid for the current process and flags
+                // provides the writable, correctly sized policy buffer required by Win32.
+                let queried = unsafe {
+                    GetProcessMitigationPolicy(
+                        GetCurrentProcess(),
+                        ProcessRedirectionTrustPolicy,
+                        (&mut flags as *mut u32).cast(),
+                        std::mem::size_of_val(&flags),
+                    )
+                };
+                if queried != 0 {
+                    log::info!(
+                        "[tool-discovery] pid={} RedirectionGuard enforce={} audit={}",
+                        std::process::id(),
+                        flags & 1 != 0,
+                        flags & 2 != 0,
+                    );
+                } else {
+                    log::warn!(
+                        "[tool-discovery] pid={} could not query RedirectionGuard: {}",
+                        std::process::id(),
+                        std::io::Error::last_os_error(),
+                    );
+                }
+            }
+
             #[cfg(unix)]
             raise_open_file_limit();
 

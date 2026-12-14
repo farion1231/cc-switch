@@ -322,6 +322,43 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     },
   );
 
+  it.each(["version", "installation scan"])(
+    "shows a retry instead of installation when the %s cannot access a path",
+    async (source) => {
+      missing.add("grok");
+      const error = "Failed to inspect .grok/bin/grok.exe: os error 448";
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+        const results = await getVersions(tools);
+        return results.map((info: { name: string; error: string | null }) => ({
+          ...info,
+          error: source === "version" && info.name === "grok" ? error : null,
+        }));
+      });
+      mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+        tools.map((tool) => ({
+          ...report(tool),
+          error:
+            source === "installation scan" && tool === "grok" ? error : null,
+        })),
+      );
+      await renderApps();
+      expect(
+        card("Grok Build").getByText("appsPage.detectionFailed"),
+      ).toBeInTheDocument();
+      expect(card("Grok Build").getByText(error)).toBeInTheDocument();
+      expect(
+        card("Grok Build").getByRole("button", { name: "common.retry" }),
+      ).toBeEnabled();
+      expect(
+        card("Grok Build").queryByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeNull();
+      expect(card("Grok Build").queryByText("appsPage.notDetected")).toBeNull();
+    },
+  );
+
   it("orders rows by the saved app order within each section", async () => {
     missing.add("codex").add("hermes");
     mocks.settings = {
@@ -661,7 +698,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length);
   });
 
-  it("groups rows from the local install list before version probes finish", async () => {
+  it("does not group empty local scans as absent while version probes are pending", async () => {
     const pending = deferred<void>();
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
@@ -687,12 +724,20 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     );
     const { AppsPage } = await import("@/components/apps/AppsPage");
     mountApps(AppsPage);
-    // 版本探测还挂着：清单里有安装的先进「已安装」，空清单的先进「未安装」，
-    // 版本列仍在加载，不冒出「未安装」字样
+    // A readable path is positive evidence, but an empty scan must not turn a
+    // pending version result into a cached negative status (#8362).
     await waitFor(() => {
-      expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
-      expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
+      expect(
+        card("Claude Code").getByText("/usr/local/bin/claude"),
+      ).toBeInTheDocument();
     });
+    expect(
+      screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
+    ).toBeNull();
+    expect(
+      JSON.parse(localStorage.getItem("cc-switch-cache:installed-apps") ?? "{}")
+        .codex,
+    ).not.toBe(false);
     expect(card("Codex").queryByText("appsPage.notDetected")).toBeNull();
     await act(async () => {
       pending.resolve();
@@ -727,6 +772,36 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await waitFor(() =>
       expect(rowApps("appsPage.sectionInstalled")).toContain("gemini"),
     );
+  });
+
+  it("allows installing a missing WSL tool despite a Windows scan error", async () => {
+    missing.add("gemini");
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+      const results = await getVersions(tools);
+      return results.map((info: { name: string }) =>
+        info.name === "gemini" ? { ...info, env_type: "wsl" } : info,
+      );
+    });
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) => ({
+        tool,
+        installs: [],
+        is_wsl: tool === "gemini",
+        error: tool === "gemini" ? "Windows path access denied: 448" : null,
+      })),
+    );
+    await renderApps();
+    expect(
+      card("Gemini CLI").getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+    expect(
+      card("Gemini CLI").getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
+    expect(
+      card("Gemini CLI").queryByText("appsPage.detectionFailed"),
+    ).toBeNull();
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("gemini");
   });
 
   it("shares one install listing between quick remounts", async () => {

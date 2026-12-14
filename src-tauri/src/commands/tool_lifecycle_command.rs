@@ -567,7 +567,7 @@ fn build_tool_action_line(
         //    逐工具触发 lifecycle,batch 化会破坏"逐工具独立成败"的 UX。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 match resolve_update_command(tool, &installs) {
                     UpdateCommand::Anchored(command) | UpdateCommand::Static(command) => command,
                     UpdateCommand::Unmanaged => {
@@ -576,6 +576,7 @@ fn build_tool_action_line(
                 }
             }
             ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
                 static_fallback_command_for(tool, ToolLifecycleAction::Install)
             }
         };
@@ -598,7 +599,7 @@ fn build_tool_action_line(
         // （有 native installer 的工具如 claude/opencode/hermes），其余仍裸 npm。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 match resolve_update_command(tool, &installs) {
                     UpdateCommand::Anchored(command) | UpdateCommand::Static(command) => command,
                     UpdateCommand::Unmanaged => {
@@ -606,12 +607,25 @@ fn build_tool_action_line(
                     }
                 }
             }
-            ToolLifecycleAction::Install => install_command_for(tool),
+            ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
+                install_command_for(tool)
+            }
         };
         if command.is_empty() {
             return Err(format!("Unsupported tool action target: {tool}"));
         }
         Ok(command)
+    }
+}
+
+fn ensure_installation_scan_complete(tool: &str) -> Result<(), String> {
+    // Recheck at execution time too: a stale UI must not turn a path access
+    // failure into a second installation through another package manager.
+    let (_, _, error) = locate_tool_installations(tool);
+    match error {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 

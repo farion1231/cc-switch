@@ -521,11 +521,16 @@ function commitToolVersionResults(
     const previous = failures.get(tool.name);
     if (tool.version) {
       // 上一轮失败过、这次恢复了：安装信息可能也变了，顺手重扫。
-      if (previous) installationsToRefresh.push(tool.name);
+      if (previous || installReports?.[tool.name as ToolName]?.error) {
+        installationsToRefresh.push(tool.name);
+      }
       failures.delete(tool.name);
     } else {
       // 版本消失时重验缓存路径，外部卸载后不能一直用旧路径挡住安装入口。
-      if (installReports?.[tool.name as ToolName]?.installs.length) {
+      if (
+        installReports?.[tool.name as ToolName]?.installs.length ||
+        installReports?.[tool.name as ToolName]?.error
+      ) {
         installationsToRefresh.push(tool.name);
       }
       failures.set(tool.name, {
@@ -551,7 +556,15 @@ function commitToolVersionResults(
 // 安装分布：路径、来源（npm / 原生 / Homebrew…）、有没有多处安装。只在本机定位，不跑命令、
 // 不联网。快速重挂、启动时的后台检查和页面共用在途请求；「检查更新」强制重查。
 function loadInstallReports(options?: { force?: boolean }): Promise<void> {
-  if (!options?.force && installReportsComplete) return Promise.resolve();
+  if (
+    !options?.force &&
+    installReportsComplete &&
+    !Object.values(toolManagementState.installReports ?? {}).some(
+      (report) => report?.error,
+    )
+  ) {
+    return Promise.resolve();
+  }
   if (!options?.force && inflightInstallations) return inflightInstallations;
   const requestId = ++toolInstallationRequestSequence;
   let load!: Promise<void>;
@@ -656,11 +669,9 @@ async function runBackgroundToolCheck(): Promise<void> {
 
 /** 只读模块缓存里的安装分布与版本探测结果（不触发版本命令检查）。 */
 export function useToolInstallState() {
-  const { installReports, toolVersionsCache } = useSyncExternalStore(
-    subscribeToolManagement,
-    getToolManagementState,
-  );
-  return { installReports, toolVersionsCache };
+  const { installReports, toolVersionsCache, pendingToolVersionRequests } =
+    useSyncExternalStore(subscribeToolManagement, getToolManagementState);
+  return { installReports, toolVersionsCache, pendingToolVersionRequests };
 }
 
 /** 仅在本机定位 CLI 安装分布（不跑命令、不联网），供侧栏与应用配置页复用。 */
