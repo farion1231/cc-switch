@@ -35,6 +35,33 @@ const LINK_WAIT: Duration = Duration::from_secs(30);
 type ProbeCacheEntry = (Option<SystemTime>, u64, bool);
 static ACP_LOGIN_SUPPORT_CACHE: LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>> =
     LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static CLI_LOGIN_SUPPORT_CACHE: LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>> =
+    LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// 应用内 OAuth 登录调用的 `agy` 子命令模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InAppLoginMode {
+    /// `agy login --no-browser`（agy 1.5.28+，同时兼容 Unified Google Session 与旧会话）。
+    CliLoginNoBrowser,
+    /// `agy acp --login`（旧版支持 ACP 登录但尚无 `agy login --no-browser` 的 agy）。
+    AcpLogin,
+}
+
+impl InAppLoginMode {
+    pub(crate) fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::CliLoginNoBrowser => &["login", "--no-browser"],
+            Self::AcpLogin => &["acp", "--login"],
+        }
+    }
+
+    pub(crate) fn display_cmd(self) -> &'static str {
+        match self {
+            Self::CliLoginNoBrowser => "agy login --no-browser",
+            Self::AcpLogin => "agy acp --login",
+        }
+    }
+}
 
 /// 从 `agy acp --login` 的 stdout 提取并校验过的授权链接信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,12 +175,15 @@ fn bin_fingerprint(bin: &Path) -> Option<(Option<SystemTime>, u64)> {
     Some((meta.modified().ok(), meta.len()))
 }
 
-/// 探测 `agy` 是否支持 `acp --login`（15 秒超时，不弹控制台窗口、不保留后代进程），
-/// 并按二进制的修改时间与大小在当前进程内缓存确定性的探测结果。
-pub async fn supports_acp_login(bin: &Path) -> bool {
+async fn probe_help_flag(
+    bin: &Path,
+    cache: &LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>>,
+    help_args: &[&str],
+    expected_flag: &str,
+) -> bool {
     let fingerprint = bin_fingerprint(bin);
     if let Some((modified, len)) = fingerprint {
-        let cache = ACP_LOGIN_SUPPORT_CACHE.lock_recover();
+        let cache = cache.lock_recover();
         if let Some(&(cached_mod, cached_len, supported)) = cache.get(bin) {
             if cached_mod == modified && cached_len == len {
                 return supported;
@@ -163,7 +193,7 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
 
     let mut command = crate::agy_config::background_command(bin);
     command
-        .args(["acp", "--help"])
+        .args(help_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -208,10 +238,10 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
     match outcome {
         Ok(Ok((status, stdout, stderr))) => {
             let supported = status.success()
-                && (String::from_utf8_lossy(&stdout).contains("--login")
-                    || String::from_utf8_lossy(&stderr).contains("--login"));
+                && (String::from_utf8_lossy(&stdout).contains(expected_flag)
+                    || String::from_utf8_lossy(&stderr).contains(expected_flag));
             if let Some((modified, len)) = fingerprint {
-                ACP_LOGIN_SUPPORT_CACHE
+                cache
                     .lock_recover()
                     .insert(bin.to_path_buf(), (modified, len, supported));
             }
@@ -222,6 +252,36 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
             false
         }
     }
+}
+
+/// 探测 `agy` 是否支持 `login --no-browser`（agy 1.5.28+，兼容 Unified Google Session），
+/// 并按二进制修改时间与大小在当前进程内缓存确定性的探测结果。
+pub async fn supports_cli_login(bin: &Path) -> bool {
+    probe_help_flag(
+        bin,
+        &CLI_LOGIN_SUPPORT_CACHE,
+        &["login", "--help"],
+        "--no-browser",
+    )
+    .await
+}
+
+/// 探测 `agy` 是否支持 `acp --login`（15 秒超时，不弹控制台窗口、不保留后代进程），
+/// 并按二进制的修改时间与大小在当前进程内缓存确定性的探测结果。
+pub async fn supports_acp_login(bin: &Path) -> bool {
+    probe_help_flag(bin, &ACP_LOGIN_SUPPORT_CACHE, &["acp", "--help"], "--login").await
+}
+
+/// 解析可用的应用内 OAuth 登录模式：优先 `agy login --no-browser`（支持 Unified Google Session
+/// 且在旧会话下同样可用），旧版 agy 回退到 `agy acp --login`。
+pub async fn resolve_in_app_login_mode(bin: &Path) -> Option<InAppLoginMode> {
+    if supports_cli_login(bin).await {
+        return Some(InAppLoginMode::CliLoginNoBrowser);
+    }
+    if supports_acp_login(bin).await {
+        return Some(InAppLoginMode::AcpLogin);
+    }
+    None
 }
 
 /// 严格校验 `agy acp --login` 打出的 Google 授权链接。
@@ -619,14 +679,27 @@ pub(crate) fn apply_browser_suppression(
 
 impl RunningAcpLogin {
     /// 启动 `agy acp --login`，等到 stdout 给出合法 Google OAuth 链接再返回。
+    #[allow(dead_code)]
     pub async fn start(bin: &Path, data_dir: &Path, timeout: Duration) -> Result<Self, AppError> {
+        Self::start_with_mode(bin, data_dir, timeout, InAppLoginMode::AcpLogin).await
+    }
+
+    /// 按指定子命令模式（`agy login --no-browser` 或 `agy acp --login`）启动应用内登录，
+    /// 等到 stdout 给出合法 Google OAuth 链接再返回。
+    pub async fn start_with_mode(
+        bin: &Path,
+        data_dir: &Path,
+        timeout: Duration,
+        mode: InAppLoginMode,
+    ) -> Result<Self, AppError> {
+        let display_cmd = mode.display_cmd();
         let mut command = crate::agy_config::background_command(bin);
-        // 显式移除 SSH_* 与强制文件存储开关，确保 agy 1.5 把令牌写回系统钥匙串而不是文件。
+        // 显式移除 SSH_* 与强制文件存储开关，确保 agy 把令牌写回系统钥匙串而不是文件。
         // 无 SSH 环境时 agy 1.5 的 `acp --login` 仍会按 $PATH 调起系统浏览器，
         // 这里始终通过 `apply_browser_suppression` 拦截，让前端 `deliverLoginLink()`
         // （配合 `browser_opened: false`）成为打开浏览器的唯一控制点。
         command
-            .args(["acp", "--login"])
+            .args(mode.args())
             .env_remove("GEMINI_API_KEY")
             .env_remove("GOOGLE_GEMINI_BASE_URL")
             .env_remove("SSH_CONNECTION")
@@ -641,7 +714,7 @@ impl RunningAcpLogin {
 
         let mut wrapped = wrap_acp_command(command);
         let child = wrapped.spawn().map_err(|error| {
-            log::warn!("[AgyAcpLogin] 启动 agy acp --login 失败: {error}");
+            log::warn!("[AgyAcpLogin] 启动 {display_cmd} 失败: {error}");
             AppError::localized(
                 "agy.account.acp_spawn_failed",
                 "无法启动 agy 登录进程，请确认 agy 安装正常后重试",
@@ -689,7 +762,7 @@ impl RunningAcpLogin {
             Ok(Ok(None)) | Ok(Err(())) => {
                 // stdout 关闭或读取失败不代表进程退出，必须先杀掉进程组再等待。
                 guard.kill_and_wait().await;
-                log::warn!("[AgyAcpLogin] agy acp --login 在给出登录链接前关闭输出");
+                log::warn!("[AgyAcpLogin] {display_cmd} 在给出登录链接前关闭输出");
                 return Err(no_auth_url_error());
             }
             Err(_) => {
@@ -722,7 +795,7 @@ impl RunningAcpLogin {
                             message: String::new(),
                         },
                         Ok(s) => {
-                            log::warn!("[AgyAcpLogin] agy acp --login 异常退出 (exit={:?})", s.code());
+                            log::warn!("[AgyAcpLogin] {display_cmd} 异常退出 (exit={:?})", s.code());
                             AcpLoginExit {
                                 success: false,
                                 message: AppError::localized(
@@ -734,7 +807,7 @@ impl RunningAcpLogin {
                             }
                         }
                         Err(error) => {
-                            log::warn!("[AgyAcpLogin] 等待 agy acp --login 退出失败: {error}");
+                            log::warn!("[AgyAcpLogin] 等待 {display_cmd} 退出失败: {error}");
                             AcpLoginExit {
                                 success: false,
                                 message: AppError::localized(

@@ -30,7 +30,21 @@ mod linux;
 
 const GO_KEYRING_PREFIX: &str = "go-keyring-base64:";
 pub const STANDALONE_TOKEN_FILENAME: &str = "jetski-standalone-oauth-token";
+pub const UNIFIED_SESSION_FLAG_FILENAME: &str = "antigravity-unified-session";
 pub const DESKTOP_CREDENTIAL_SCOPE_FILENAME: &str = "credential-user-scope";
+
+/// 判断凭据是否属于 Antigravity Unified Google Session（`gemini:antigravity-unified`）。
+pub fn is_unified_credential(credential: &Value) -> bool {
+    credential.get("unified").and_then(Value::as_bool) == Some(true)
+}
+
+fn unified_reauth_required_error() -> AppError {
+    AppError::localized(
+        "agy.account.unified_reauth_required",
+        "Antigravity 已启用统一登录（Unified Session），该账号保存的是旧版凭据。请在授权中心重新添加此账号后再切换。",
+        "Antigravity is using Unified Google Session, and this account was saved with a legacy credential. Add this account again in Auth Center before switching.",
+    )
+}
 
 /// 钥匙串里那一条的读写。测试换成内存实现，别碰真实钥匙串。
 pub trait AgyLoginStore: Send + Sync {
@@ -44,6 +58,10 @@ pub trait AgyLoginStore: Send + Sync {
     fn write(&self, value: &str) -> Result<(), AppError>;
     /// 删除当前登录条目（条目不存在时视为成功）。
     fn delete(&self) -> Result<(), AppError>;
+    /// 写入前检查凭据是否与当前存储模式兼容（例如 Unified Session 下拒绝写入旧版凭据）。
+    fn check_writable(&self, _credential: &Value) -> Result<(), AppError> {
+        Ok(())
+    }
     /// 按结构化凭据覆盖写入（由具体存储决定编码方式与回退逻辑）。
     fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
         self.write(&encode(credential)?)
@@ -54,26 +72,126 @@ pub trait AgyLoginStore: Send + Sync {
     }
 }
 
-/// Antigravity 原生登录存储：读写系统钥匙串；已存在的
+/// 测试用空钥匙串（未启用 unified 时隔离宿主机真实钥匙串）。
+#[cfg(test)]
+struct EmptyKeychain;
+
+#[cfg(test)]
+impl AgyLoginStore for EmptyKeychain {
+    fn read(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
+    fn write(&self, _value: &str) -> Result<(), AppError> {
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+}
+
+/// Antigravity 原生登录存储：读写系统钥匙串（支持 Unified Google Session
+/// `gemini:antigravity-unified` 与旧版 `gemini:antigravity`）；已存在的
 /// `~/.gemini/jetski-standalone-oauth-token`（Desktop standalone language server 的凭据文件）
 /// 只在写入核验成功后同步，不参与读取。
 pub(crate) struct AgyLogin {
-    keychain: Arc<dyn AgyLoginStore>,
+    legacy: Arc<dyn AgyLoginStore>,
+    unified: Arc<dyn AgyLoginStore>,
+    /// 显式指定的 unified 会话标记文件路径（测试隔离用）；`None` 时动态解析
+    /// `<agy_root_dir>/antigravity-unified-session`。
+    unified_flag: Option<PathBuf>,
     file: PathBuf,
 }
 
 impl AgyLogin {
     pub(crate) fn new(file: PathBuf) -> Self {
         Self {
-            keychain: Arc::new(SystemKeychain::agy()),
+            legacy: Arc::new(SystemKeychain::agy()),
+            unified: Arc::new(SystemKeychain::agy_unified()),
+            unified_flag: None,
             file,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_keychain(file: PathBuf, keychain: Arc<dyn AgyLoginStore>) -> Self {
-        Self { keychain, file }
+        let unified_flag = file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME);
+        Self {
+            legacy: keychain,
+            unified: Arc::new(EmptyKeychain),
+            unified_flag: Some(unified_flag),
+            file,
+        }
     }
+
+    #[cfg(test)]
+    pub(crate) fn with_keychains(
+        file: PathBuf,
+        unified_flag: PathBuf,
+        legacy: Arc<dyn AgyLoginStore>,
+        unified: Arc<dyn AgyLoginStore>,
+    ) -> Self {
+        Self {
+            legacy,
+            unified,
+            unified_flag: Some(unified_flag),
+            file,
+        }
+    }
+
+    fn unified_flag_path(&self) -> PathBuf {
+        self.unified_flag.clone().unwrap_or_else(|| {
+            crate::agy_config::agy_root_dir().join(UNIFIED_SESSION_FLAG_FILENAME)
+        })
+    }
+
+    fn has_unified_flag(&self) -> bool {
+        std::fs::symlink_metadata(self.unified_flag_path()).is_ok()
+    }
+
+    fn is_active_raw(raw: &str) -> bool {
+        !decode(raw)
+            .ok()
+            .as_ref()
+            .is_some_and(super::is_logged_out_metadata)
+    }
+
+    fn is_unified_active(&self) -> Result<bool, AppError> {
+        if self.has_unified_flag() {
+            return Ok(true);
+        }
+        Ok(self
+            .unified
+            .read()?
+            .is_some_and(|raw| Self::is_active_raw(&raw)))
+    }
+
+    fn read_inner(&self, allow_unlock: bool) -> Result<Option<String>, AppError> {
+        let unified_raw = if allow_unlock {
+            self.unified.read_for_switch()?
+        } else {
+            self.unified.read()?
+        };
+        if self.has_unified_flag() {
+            return Ok(unified_raw);
+        }
+        if let Some(raw) = unified_raw {
+            if Self::is_active_raw(&raw) {
+                return Ok(Some(raw));
+            }
+        }
+        if allow_unlock {
+            self.legacy.read_for_switch()
+        } else {
+            self.legacy.read()
+        }
+    }
+}
+
+/// 读取本机当前生效的 Antigravity 钥匙串条目（Unified Session 激活时读
+/// `gemini:antigravity-unified`，否则回退到 `gemini:antigravity`）。
+pub(crate) fn read_active_keychain() -> Result<Option<String>, AppError> {
+    let fallback = crate::agy_config::agy_root_dir().join(STANDALONE_TOKEN_FILENAME);
+    AgyLogin::new(fallback).read()
 }
 
 fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
@@ -84,24 +202,50 @@ impl AgyLoginStore for AgyLogin {
     // 回退文件可能残留别的号（agy 里 /logout 不清它）：拿它当当前登录，会把「已是这个号」的切换
     // 跳过写钥匙串，也会让「添加账号」把残留的号当成新登录提前收进来。
     fn read(&self) -> Result<Option<String>, AppError> {
-        self.keychain.read()
+        self.read_inner(false)
     }
 
     fn read_for_switch(&self) -> Result<Option<String>, AppError> {
-        self.keychain.read_for_switch()
+        self.read_inner(true)
     }
 
     fn write(&self, value: &str) -> Result<(), AppError> {
-        self.keychain.write(value)
+        let target_unified = decode(value)
+            .ok()
+            .as_ref()
+            .is_some_and(is_unified_credential)
+            || self.is_unified_active()?;
+        if target_unified {
+            self.unified.write(value)
+        } else {
+            self.legacy.write(value)
+        }
     }
 
     fn delete(&self) -> Result<(), AppError> {
-        self.keychain.delete()
+        if self.is_unified_active()? {
+            self.unified.delete()
+        } else {
+            self.legacy.delete()
+        }
+    }
+
+    fn check_writable(&self, credential: &Value) -> Result<(), AppError> {
+        if !is_unified_credential(credential) && self.is_unified_active()? {
+            return Err(unified_reauth_required_error());
+        }
+        Ok(())
     }
 
     fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
+        self.check_writable(credential)?;
         // agy CLI 只读钥匙串：写入失败必须报错，回退文件在核验成功后才同步。
-        self.keychain.write(&encode(credential)?)
+        let encoded = encode(credential)?;
+        if is_unified_credential(credential) {
+            self.unified.write(&encoded)
+        } else {
+            self.legacy.write(&encoded)
+        }
     }
 
     fn sync_fallback(&self, credential: &Value) -> Result<(), AppError> {
@@ -273,11 +417,19 @@ pub struct SystemKeychain {
 }
 
 impl SystemKeychain {
-    /// agy 自己的那一条。
+    /// agy 旧版 standalone 那一条（`gemini:antigravity`）。
     pub fn agy() -> Self {
         Self {
             service: "gemini",
             account: "antigravity",
+        }
+    }
+
+    /// agy / Desktop 新版 Unified Google Session 那一条（`gemini:antigravity-unified`）。
+    pub fn agy_unified() -> Self {
+        Self {
+            service: "gemini",
+            account: "antigravity-unified",
         }
     }
 
@@ -784,5 +936,102 @@ mod tests {
         assert!(scope.exists());
         clear_desktop_user_scope_in(dir.path()).unwrap();
         assert!(!scope.exists());
+    }
+
+    #[test]
+    fn unified_keychain_takes_precedence_and_flag_suppresses_stale_legacy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(STANDALONE_TOKEN_FILENAME);
+        let flag = dir.path().join(UNIFIED_SESSION_FLAG_FILENAME);
+        let legacy = Arc::new(StubKeychain::default());
+        let unified = Arc::new(StubKeychain::default());
+        let login = AgyLogin::with_keychains(file, flag.clone(), legacy.clone(), unified.clone());
+
+        let legacy_alice = json!({
+            "token": {"refresh_token": "r-legacy-alice"},
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.com"
+        });
+        let unified_bob = json!({
+            "token": {"refresh_token": "r-unified-bob"},
+            "auth_method": "consumer",
+            "unified": true,
+            "id_token_email": "bob@example.com"
+        });
+        let unified_carol = json!({
+            "token": {"refresh_token": "r-unified-carol"},
+            "auth_method": "consumer",
+            "unified": true,
+            "id_token_email": "carol@example.com"
+        });
+        let logged_out = json!({"auth_method": "consumer"});
+
+        // 1. 无 unified 标记且 unified 钥匙串为空时，读写旧条目。
+        *legacy.value.lock().unwrap() = Some(encode(&legacy_alice).unwrap());
+        assert_eq!(
+            decode(&login.read().unwrap().unwrap()).unwrap(),
+            legacy_alice
+        );
+        login.check_writable(&legacy_alice).unwrap();
+
+        // 2. 无 unified 标记、unified 条目仅为登出元信息时，仍回退到旧条目。
+        *unified.value.lock().unwrap() = Some(encode(&logged_out).unwrap());
+        assert_eq!(
+            decode(&login.read().unwrap().unwrap()).unwrap(),
+            legacy_alice
+        );
+
+        // 3. 即使没有 CLI 标记文件（例如 Antigravity Desktop 直接写 unified 条目），
+        //    存在有效 unified 凭据时优先读 unified。
+        *unified.value.lock().unwrap() = Some(encode(&unified_bob).unwrap());
+        assert_eq!(
+            decode(&login.read().unwrap().unwrap()).unwrap(),
+            unified_bob
+        );
+        assert_eq!(
+            decode(&login.read_for_switch().unwrap().unwrap()).unwrap(),
+            unified_bob
+        );
+
+        // 4. Unified 激活时，写入 unified 凭据只更新 unified 槽位，不碰旧槽位；
+        //    尝试写入旧版非 unified 凭据会直接报错。
+        login.write_credential(&unified_carol).unwrap();
+        assert_eq!(
+            decode(&unified.value.lock().unwrap().clone().unwrap()).unwrap(),
+            unified_carol
+        );
+        assert_eq!(
+            decode(&legacy.value.lock().unwrap().clone().unwrap()).unwrap(),
+            legacy_alice
+        );
+        let err = login.write_credential(&legacy_alice).unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Localized { key, .. } if key == "agy.account.unified_reauth_required"
+        ));
+        assert_eq!(
+            decode(&unified.value.lock().unwrap().clone().unwrap()).unwrap(),
+            unified_carol
+        );
+
+        // 5. 存在 antigravity-unified-session 标记文件时，即使 unified 钥匙串为空（已登出），
+        //    也不回退读取残留的旧条目；delete() 只清 unified 槽位。
+        std::fs::write(&flag, b"").unwrap();
+        login.delete().unwrap();
+        assert!(unified.value.lock().unwrap().is_none());
+        assert_eq!(
+            decode(&legacy.value.lock().unwrap().clone().unwrap()).unwrap(),
+            legacy_alice
+        );
+        assert!(login.read().unwrap().is_none());
+        assert!(login.check_writable(&legacy_alice).is_err());
+
+        // 6. write() 恢复 raw 凭据时按 unified 状态写回 unified 槽位。
+        let encoded_bob = encode(&unified_bob).unwrap();
+        login.write(&encoded_bob).unwrap();
+        assert_eq!(
+            decode(&unified.value.lock().unwrap().clone().unwrap()).unwrap(),
+            unified_bob
+        );
     }
 }

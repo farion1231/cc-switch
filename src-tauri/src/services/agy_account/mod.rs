@@ -523,10 +523,21 @@ impl AgyAccountManager {
         Ok(())
     }
 
-    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接，
-    /// 不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
-    /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
+    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接。
+    #[allow(dead_code)]
     pub async fn start_login_acp(&self, bin: &Path) -> Result<LoginStart, AppError> {
+        self.start_login_in_app(bin, acp_login::InAppLoginMode::AcpLogin)
+            .await
+    }
+
+    /// 开始「添加账号」（应用内模式）：按 `mode` 启动 `agy login --no-browser` 或 `agy acp --login`
+    /// 返回 Google 授权链接，不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
+    /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
+    pub async fn start_login_in_app(
+        &self,
+        bin: &Path,
+        mode: acp_login::InAppLoginMode,
+    ) -> Result<LoginStart, AppError> {
         let _transition = self.login_transition.lock().await;
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
@@ -537,7 +548,13 @@ impl AgyAccountManager {
             let (raw, live) = self.read_live_with_raw(&store, true).await?;
             self.stash_live_before_acp_login(&mut store, raw, live)?;
         }
-        let acp = match acp_login::RunningAcpLogin::start(bin, &self.data_dir, LOGIN_TIMEOUT).await
+        let acp = match acp_login::RunningAcpLogin::start_with_mode(
+            bin,
+            &self.data_dir,
+            LOGIN_TIMEOUT,
+            mode,
+        )
+        .await
         {
             Ok(acp) => acp,
             Err(error) => {
@@ -974,9 +991,13 @@ impl AgyAccountManager {
             return self.finish_switch(&mut store, account_id);
         }
 
+        let credential = target.credential;
+        let login = Arc::clone(&self.login);
+        let credential_for_check = credential.clone();
+        run_blocking(move || login.check_writable(&credential_for_check)).await?;
+
         store.switch_incomplete = true;
         self.persist(&store)?;
-        let credential = target.credential;
         let expected = refresh_token_of(&credential).map(str::to_string);
         self.bump_login_generation();
         let login = Arc::clone(&self.login);
@@ -1358,7 +1379,7 @@ pub(super) fn refresh_token_of(credential: &Value) -> Option<&str> {
 
 /// agy 1.5 `/logout` 后钥匙串可能留下不带令牌的元信息 JSON（如 writer_id / auth_method）。
 /// 带 refresh token 或 access token 的都不算；`token` 是别的形状的仍按认不出的格式暂存。
-fn is_logged_out_metadata(credential: &Value) -> bool {
+pub(super) fn is_logged_out_metadata(credential: &Value) -> bool {
     if !credential.is_object() {
         return false;
     }
