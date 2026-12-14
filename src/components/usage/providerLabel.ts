@@ -35,6 +35,12 @@ const SESSION_ACCOUNT_PROVIDER_APPS: Record<string, AppId> = {
   "DeepSeek Harness (OAuth)": "dsh",
 };
 
+/** 会话日志占位名中需要自定义应用展示名的条目。 */
+const SESSION_PROVIDER_APP_LABELS: Record<string, string> = {
+  "Qoder IDE (Session)": "Qoder IDE",
+  "Qoder IDE CN (Session)": "Qoder IDE CN",
+};
+
 export interface UsageProviderLabel {
   label: string;
   /** 旁边已经有「应用」列时用的短名：会话日志占位名省掉应用名，其余同 label */
@@ -60,6 +66,14 @@ export function getUsageProviderLabel(
       }),
       shortLabel: t("usage.sessionAccountProvider.short"),
       hint: t("usage.sessionAccountProvider.hint"),
+    };
+  }
+  const customAppLabel = SESSION_PROVIDER_APP_LABELS[name];
+  if (customAppLabel) {
+    return {
+      label: t("usage.sessionProvider.label", { app: customAppLabel }),
+      shortLabel: t("usage.sessionProvider.short"),
+      hint: t("usage.sessionProvider.hint"),
     };
   }
   const app = SESSION_PROVIDER_APPS[name];

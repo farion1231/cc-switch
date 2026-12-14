@@ -55,6 +55,12 @@ pub fn sync_qoder_usage(
                 .push(format!("{}: {error}", edition_id(edition))),
         }
     }
+    // Run after the CLI import so detailed CLI rows for a session win over the
+    // aggregate per-turn totals stored by Qoder IDE.
+    match crate::services::session_usage_qoder_ide::sync_qoder_ide_usage(db, cursors) {
+        Ok(part) => result.merge(part),
+        Err(error) => result.errors.push(format!("qoder ide: {error}")),
+    }
     Ok(result)
 }
 
