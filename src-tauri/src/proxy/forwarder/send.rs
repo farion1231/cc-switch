@@ -75,8 +75,8 @@ impl RequestForwarder {
             // 立刻被拒。连接被拒就换一个按当前系统代理状态新建的候选客户端再试一次，重试
             // 成功才替换全局客户端；重试也被拒说明与系统代理无关，别的上游的连接池不受影响。
             let mut client = client;
-            // 重试用的是候选客户端时，记下它新建时看到的全局代际，成功后据此判断能否替换全局客户端
-            let mut candidate_generation = None;
+            // 保留候选客户端及构建时的配置，重试成功后再尝试替换全局客户端。
+            let mut retry_candidate = None;
             let response = loop {
                 let mut request = client.request(method.clone(), url);
                 if request_is_streaming {
@@ -114,7 +114,7 @@ impl RequestForwarder {
                         // 截止时间已过就不再重试，保留原始连接错误
                         let deadline_passed =
                             effective_deadline.is_some_and(|at| at <= tokio::time::Instant::now());
-                        let candidate = if candidate_generation.is_none()
+                        let candidate = if retry_candidate.is_none()
                             && !deadline_passed
                             && is_stale_system_proxy_refusal(&error, url)
                         {
@@ -123,9 +123,9 @@ impl RequestForwarder {
                             None
                         };
                         match candidate {
-                            Some((fresh, seen_generation)) => {
-                                client = fresh;
-                                candidate_generation = Some(seen_generation);
+                            Some(fresh) => {
+                                client = fresh.client.clone();
+                                retry_candidate = Some(fresh);
                             }
                             None => break Err(map_reqwest_send_error(error)),
                         }
@@ -133,8 +133,8 @@ impl RequestForwarder {
                 }
             };
             let response = response?;
-            if let Some(seen_generation) = candidate_generation {
-                crate::proxy::http_client::adopt_system_proxy_candidate(client, seen_generation);
+            if let Some(candidate) = retry_candidate {
+                crate::proxy::http_client::adopt_system_proxy_candidate(candidate);
             }
             ProxyResponse::Reqwest(response)
         } else {
