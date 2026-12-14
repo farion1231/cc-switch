@@ -123,12 +123,7 @@ export function useSetProxyStackMember() {
           : undefined,
         closeButton: true,
       };
-      if (
-        DESKTOP_CAPABLE_APPS.has(variables.appType as AppId) &&
-        (variables.appType === "codex" ||
-          variables.appType === "claude-desktop" ||
-          variables.appType === "agy")
-      ) {
+      if (DESKTOP_CAPABLE_APPS.has(variables.appType as AppId)) {
         showDesktopRestartableToast({
           app: variables.appType as AppId,
           message: stackMessage,
@@ -136,6 +131,9 @@ export function useSetProxyStackMember() {
           options: stackOptions,
           queryClient,
           requireRunning: false,
+          appendRestartHint:
+            variables.appType !== "codex" &&
+            variables.appType !== "claude-desktop",
         });
       } else {
         toast.success(stackMessage, stackOptions);

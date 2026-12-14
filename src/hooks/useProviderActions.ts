@@ -372,7 +372,8 @@ export function useProviderActions(
               t,
               options: toastOptions,
               queryClient,
-              requireRunning: additiveNeedsRestart,
+              requireRunning: false,
+              appendRestartHint: additiveNeedsRestart,
             });
           } else {
             toast.success(message, toastOptions);
@@ -492,7 +493,8 @@ export function useProviderActions(
           t,
           options: { closeButton: true },
           queryClient,
-          requireRunning: true,
+          requireRunning: false,
+          appendRestartHint: true,
         });
       } catch (error) {
         toast.error(
@@ -580,16 +582,12 @@ export function useProviderActions(
         await queryClient.invalidateQueries({
           queryKey: openclawKeys.health,
         });
-        showDesktopRestartableToast({
-          app: "opencode",
-          message: t("notifications.openclawDefaultModelSet", {
+        toast.success(
+          t("notifications.openclawDefaultModelSet", {
             defaultValue: "已设为默认模型",
           }),
-          t,
-          options: { closeButton: true },
-          queryClient,
-          requireRunning: true,
-        });
+          { closeButton: true },
+        );
       } catch (error) {
         const detail =
           extractErrorMessage(error) ||

@@ -65,7 +65,11 @@ export const useAddProviderMutation = (appId: AppId) => {
         if (!officialProvider) {
           throw new Error("Claude Desktop official provider was not created");
         }
-        return { provider: officialProvider, alreadyExisted: !inserted };
+        return {
+          provider: officialProvider,
+          alreadyExisted: !inserted,
+          wroteLive: false,
+        };
       }
 
       if (appId === "grokbuild" && ensureGrokBuildOfficialSeed) {
@@ -75,7 +79,11 @@ export const useAddProviderMutation = (appId: AppId) => {
         if (!officialProvider) {
           throw new Error("Grok Build official provider was not created");
         }
-        return { provider: officialProvider, alreadyExisted: !inserted };
+        return {
+          provider: officialProvider,
+          alreadyExisted: !inserted,
+          wroteLive: false,
+        };
       }
 
       let id: string;
@@ -111,7 +119,11 @@ export const useAddProviderMutation = (appId: AppId) => {
       delete (newProvider as any).providerKey;
 
       await providersApi.add(newProvider, appId, liveTarget, editorSave);
-      return { provider: newProvider, alreadyExisted: false };
+      const wroteLive =
+        appHas(appId, "additive") &&
+        liveTarget !== false &&
+        !(appId === "workbuddy" && newProvider.category === "official");
+      return { provider: newProvider, alreadyExisted: false, wroteLive };
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
@@ -166,14 +178,24 @@ export const useAddProviderMutation = (appId: AppId) => {
           },
         );
       } else {
-        toast.success(
-          t("notifications.providerAdded", {
-            defaultValue: "供应商已添加",
-          }),
-          {
+        const addedMessage = t("notifications.providerAdded", {
+          defaultValue: "供应商已添加",
+        });
+        if (result.wroteLive && DESKTOP_CAPABLE_APPS.has(appId)) {
+          showDesktopRestartableToast({
+            app: appId,
+            message: addedMessage,
+            t,
+            options: { closeButton: true },
+            queryClient,
+            requireRunning: false,
+            appendRestartHint: true,
+          });
+        } else {
+          toast.success(addedMessage, {
             closeButton: true,
-          },
-        );
+          });
+        }
       }
     },
     onError: (error: Error) => {
@@ -265,7 +287,8 @@ export const useUpdateProviderMutation = (appId: AppId) => {
           t,
           options: { closeButton: true },
           queryClient,
-          requireRunning: true,
+          requireRunning: false,
+          appendRestartHint: true,
         });
       } else {
         toast.success(updateMessage, {
@@ -364,14 +387,24 @@ export const useDeleteProviderMutation = (appId: AppId) => {
         );
       }
 
-      toast.success(
-        t("notifications.deleteSuccess", {
-          defaultValue: "供应商已删除",
-        }),
-        {
+      const deleteMessage = t("notifications.deleteSuccess", {
+        defaultValue: "供应商已删除",
+      });
+      if (DESKTOP_CAPABLE_APPS.has(appId) && appHas(appId, "additive")) {
+        showDesktopRestartableToast({
+          app: appId,
+          message: deleteMessage,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+          appendRestartHint: true,
+        });
+      } else {
+        toast.success(deleteMessage, {
           closeButton: true,
-        },
-      );
+        });
+      }
     },
     onError: (error: Error) => {
       const rawDetail = extractErrorMessage(error);

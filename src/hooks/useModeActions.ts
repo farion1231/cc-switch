@@ -75,8 +75,7 @@ export function useModeActions(app: AppId) {
                 { app: appName },
               );
         const needsDesktopRestart =
-          DESKTOP_CAPABLE_APPS.has(app) &&
-          (mode === "stack" || app === "claude-desktop" || app === "agy");
+          DESKTOP_CAPABLE_APPS.has(app) && RESTART_TO_APPLY.has(app);
         if (needsDesktopRestart) {
           showDesktopRestartableToast({
             app,
@@ -85,6 +84,8 @@ export function useModeActions(app: AppId) {
             options: { closeButton: true },
             queryClient,
             requireRunning: false,
+            appendRestartHint:
+              mode === "route" && app !== "claude-desktop" && app !== "agy",
           });
         } else {
           toast.success(message, { closeButton: true });

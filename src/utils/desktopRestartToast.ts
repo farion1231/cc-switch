@@ -159,6 +159,7 @@ export function showDesktopRestartableToast({
   options,
   queryClient,
   requireRunning = false,
+  appendRestartHint = false,
 }: {
   app: AppId;
   message: string;
@@ -166,6 +167,7 @@ export function showDesktopRestartableToast({
   options?: ExternalToast;
   queryClient?: QueryClient;
   requireRunning?: boolean;
+  appendRestartHint?: boolean;
 }): string | number {
   const id = toast.success(message, options);
   if (!DESKTOP_CAPABLE_APPS.has(app) || options?.action) {
@@ -182,9 +184,16 @@ export function showDesktopRestartableToast({
         return;
       }
       const displayName = status.displayName || APP_DISPLAY_NAME[app];
+      const description =
+        options?.description ??
+        (appendRestartHint
+          ? t("mode.toast.restartHint", { app: displayName }).trim() ||
+            undefined
+          : undefined);
       toast.success(message, {
         ...options,
         ...(id !== undefined ? { id } : {}),
+        ...(description ? { description } : {}),
         duration: Math.max(
           options?.duration ?? 0,
           RESTART_TOAST_MIN_DURATION_MS,

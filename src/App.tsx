@@ -519,7 +519,15 @@ function App() {
   const handleDisableOmo = () => {
     disableOmoMutation.mutate(undefined, {
       onSuccess: () => {
-        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
+        showDesktopRestartableToast({
+          app: "opencode",
+          message: t("omo.disabled", { defaultValue: "OMO 已停用" }),
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+          appendRestartHint: true,
+        });
       },
       onError: (error: Error) => {
         toast.error(
@@ -536,7 +544,15 @@ function App() {
   const handleDisableOmoSlim = () => {
     disableOmoSlimMutation.mutate(undefined, {
       onSuccess: () => {
-        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
+        showDesktopRestartableToast({
+          app: "opencode",
+          message: t("omo.disabled", { defaultValue: "OMO 已停用" }),
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+          appendRestartHint: true,
+        });
       },
       onError: (error: Error) => {
         toast.error(
@@ -1215,7 +1231,8 @@ function App() {
             t,
             options: { closeButton: true },
             queryClient,
-            requireRunning: true,
+            requireRunning: false,
+            appendRestartHint: true,
           });
         } else {
           toast.success(removedMessage, { closeButton: true });

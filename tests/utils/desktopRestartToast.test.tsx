@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
@@ -175,7 +181,9 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
       onClick: () => void;
     };
 
-    action.onClick();
+    act(() => {
+      action.onClick();
+    });
     expect(
       await screen.findByText("appPage.desktopApp.confirmRestartTitle"),
     ).toBeInTheDocument();
@@ -197,7 +205,9 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
     );
 
     // Subsequent action clicks skip confirmation once saved.
-    action.onClick();
+    act(() => {
+      action.onClick();
+    });
     await waitFor(() => expect(restarts).toBe(2));
     expect(
       screen.queryByText("appPage.desktopApp.confirmRestartTitle"),
@@ -232,11 +242,69 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
     const action = toastMocks.success.mock.calls[1][1]?.action as unknown as {
       onClick: () => void;
     };
-    action.onClick();
+    act(() => {
+      action.onClick();
+    });
 
     await waitFor(() => expect(restarts).toBe(1));
     expect(
       screen.queryByText("appPage.desktopApp.confirmRestartTitle"),
     ).not.toBeInTheDocument();
+  });
+
+  it("attaches restart hint description when appendRestartHint is true without overwriting existing description", async () => {
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
+        HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: false,
+          displayName: "ZCode",
+        }),
+      ),
+    );
+
+    const hintT = ((key: string, params?: Record<string, unknown>) =>
+      key === "mode.toast.restartHint"
+        ? ` 重启 ${params?.app} 后生效。`
+        : key) as unknown as TFunction;
+
+    showDesktopRestartableToast({
+      app: "zcode",
+      message: "notifications.addToConfigSuccess",
+      t: hintT,
+      options: { closeButton: true },
+      appendRestartHint: true,
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect(toast.success).toHaveBeenNthCalledWith(
+      2,
+      "notifications.addToConfigSuccess",
+      expect.objectContaining({
+        description: "重启 ZCode 后生效。",
+        closeButton: true,
+        action: expect.objectContaining({
+          label: "appPage.desktopApp.restartApp",
+        }),
+      }),
+    );
+
+    showDesktopRestartableToast({
+      app: "zcode",
+      message: "notifications.addToConfigSuccess",
+      t: hintT,
+      options: { description: "custom description", closeButton: true },
+      appendRestartHint: true,
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(4));
+    expect(toast.success).toHaveBeenNthCalledWith(
+      4,
+      "notifications.addToConfigSuccess",
+      expect.objectContaining({
+        description: "custom description",
+      }),
+    );
   });
 });
