@@ -194,7 +194,17 @@ fn parse_display_icon_exe(raw: &str, exe_names: &[&str]) -> Option<PathBuf> {
 }
 
 #[cfg(any(windows, test))]
-fn parse_uninstall_dir(raw: &str) -> Option<PathBuf> {
+fn join_windows_path(dir: &str, child: &str) -> PathBuf {
+    let trimmed = dir.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        PathBuf::from(child)
+    } else {
+        PathBuf::from(format!("{trimmed}\\{child}"))
+    }
+}
+
+#[cfg(any(windows, test))]
+fn parse_uninstall_dir(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -206,7 +216,7 @@ fn parse_uninstall_dir(raw: &str) -> Option<PathBuf> {
     } else {
         trimmed.split_whitespace().next()?
     };
-    split_windows_path(exe_str).0.map(PathBuf::from)
+    split_windows_path(exe_str).0
 }
 
 #[cfg(any(windows, test))]
@@ -232,8 +242,7 @@ pub(crate) fn windows_exe_candidates_from_uninstall(
             .install_location
             .as_deref()
             .map(strip_wrapping_quotes)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from),
+            .filter(|s| !s.is_empty()),
         entry
             .uninstall_string
             .as_deref()
@@ -243,7 +252,7 @@ pub(crate) fn windows_exe_candidates_from_uninstall(
     .flatten()
     {
         for exe in exe_names {
-            push_unique(dir.join(exe));
+            push_unique(join_windows_path(dir, exe));
         }
     }
     candidates
@@ -338,6 +347,20 @@ mod tests {
         assert_eq!(
             candidates,
             vec![PathBuf::from(r"D:\Apps\DSH\DeepSeek Harness.exe")]
+        );
+
+        let distinct = WindowsUninstallAppEntry {
+            display_icon: Some(r#""D:\Icon\DSH\DeepSeek Harness.exe",0"#.to_string()),
+            install_location: Some(r#""D:\Install\DSH""#.to_string()),
+            uninstall_string: Some(r#""D:\Uninstall\DSH\Uninstall.exe" /S"#.to_string()),
+        };
+        assert_eq!(
+            windows_exe_candidates_from_uninstall(&distinct, &["DeepSeek Harness.exe"]),
+            vec![
+                PathBuf::from(r"D:\Icon\DSH\DeepSeek Harness.exe"),
+                PathBuf::from(r"D:\Install\DSH\DeepSeek Harness.exe"),
+                PathBuf::from(r"D:\Uninstall\DSH\DeepSeek Harness.exe"),
+            ]
         );
     }
 

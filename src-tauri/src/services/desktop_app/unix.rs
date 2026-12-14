@@ -1006,6 +1006,15 @@ mod tests {
         path.to_string_lossy().replace('\\', "/")
     }
 
+    fn write_executable(path: &Path, contents: &[u8]) {
+        fs::write(path, contents).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
     #[test]
     fn macos_bundle_matching_isolates_editions() {
         let cn_prefixes = [PathBuf::from("/Applications/WorkBuddy.app/Contents")];
@@ -1030,7 +1039,7 @@ mod tests {
     fn codex_linux_desktop_resolves_the_official_chatgpt_entry() {
         let dir = tempfile::tempdir().unwrap();
         let gui = dir.path().join("ChatGPT");
-        fs::write(&gui, "").unwrap();
+        write_executable(&gui, b"");
         fs::create_dir_all(dir.path().join("resources")).unwrap();
         fs::write(dir.path().join("resources/app.asar"), "").unwrap();
 
@@ -1059,7 +1068,7 @@ mod tests {
         let dsh = dir.path().join("deepseek-harness");
         let zcode = dir.path().join("zcode");
         for bin in [&opencode, &agy, &dsh, &zcode] {
-            fs::write(bin, "").unwrap();
+            write_executable(bin, b"");
         }
 
         fs::write(
@@ -1125,7 +1134,7 @@ mod tests {
     fn linux_agy_excludes_vscode_ide_installations() {
         let dir = tempfile::tempdir().unwrap();
         let ide_bin = dir.path().join("antigravity");
-        fs::write(&ide_bin, "").unwrap();
+        write_executable(&ide_bin, b"");
         fs::create_dir_all(dir.path().join("resources/app")).unwrap();
         fs::write(dir.path().join("resources/app/product.json"), "{}").unwrap();
         assert!(LinuxTarget::resolve("agy", &ide_bin, None).is_none());
@@ -1145,7 +1154,7 @@ mod tests {
         let wb_global = bin_dir.join("workbuddy-ai-app");
         let claude = bin_dir.join("claude-desktop");
         for bin in [&wb_cn, &wb_global, &claude] {
-            fs::write(bin, "").unwrap();
+            write_executable(bin, b"");
         }
 
         fs::write(

@@ -1,13 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import {
-  DESKTOP_CAPABLE_APPS,
-  providersApi,
-  sessionsApi,
-  settingsApi,
-  type AppId,
-} from "@/lib/api";
+import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
 import type { ProviderEditorSave, SwitchResult } from "@/lib/api/providers";

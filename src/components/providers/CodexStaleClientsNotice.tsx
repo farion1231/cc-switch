@@ -6,7 +6,7 @@ import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { desktopAppApi } from "@/lib/api";
+import { desktopAppApi } from "@/lib/api/desktopApp";
 import {
   useAcknowledgeCodexStaleClients,
   useRestartCodexAppServerDaemon,

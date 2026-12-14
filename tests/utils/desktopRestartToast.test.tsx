@@ -5,7 +5,7 @@ import { http, HttpResponse } from "msw";
 import type { TFunction } from "i18next";
 import type { ExternalToast } from "sonner";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { toast } from "@/lib/toast";
 import {
   SKIP_DESKTOP_RESTART_CONFIRM_KEY,

@@ -11,7 +11,8 @@ import type {
 } from "@/types/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAppLabel } from "@/config/appConfig";
-import { DESKTOP_CAPABLE_APPS, type AppId } from "@/lib/api";
+import type { AppId } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 
 export const proxyKeys = {

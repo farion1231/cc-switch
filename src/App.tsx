@@ -138,7 +138,7 @@ import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";

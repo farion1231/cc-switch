@@ -3,7 +3,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import type { ExternalToast } from "sonner";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import { DESKTOP_CAPABLE_APPS, desktopAppApi, type AppId } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS, desktopAppApi } from "@/lib/api/desktopApp";
+import type { AppId } from "@/lib/api/types";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 

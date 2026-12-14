@@ -3,13 +3,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import {
-  DESKTOP_CAPABLE_APPS,
   piApi,
   providersApi,
   settingsApi,
   openclawApi,
   type AppId,
 } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import type {
   Provider,
   UsageScript,

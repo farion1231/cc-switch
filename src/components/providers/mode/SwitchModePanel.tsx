@@ -35,7 +35,7 @@ import {
   routeSwitchNotification,
 } from "@/utils/routeSwitchNotification";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
