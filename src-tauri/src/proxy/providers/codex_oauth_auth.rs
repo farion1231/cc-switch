@@ -1177,6 +1177,72 @@ impl CodexOAuthManager {
         .map(RefreshTokenAdoptionOutcome::state_changed)
     }
 
+    /// Adopts a rotated refresh token retrieved from a remote SSH host's `auth.json`
+    /// if it uniquely matches one managed account by workspace ID and JWT `sub` identity
+    /// and has a newer `last_refresh` timestamp.
+    pub(crate) async fn adopt_remote_auth_if_matching(
+        &self,
+        remote_auth: &serde_json::Value,
+    ) -> Result<Option<String>, CodexOAuthError> {
+        let Some(remote_workspace) = remote_auth
+            .pointer("/tokens/account_id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(None);
+        };
+        let Some(remote_identity) =
+            crate::codex_config::extract_codex_auth_user_identity(remote_auth)
+        else {
+            return Ok(None);
+        };
+        let Some(refresh_token) = remote_auth
+            .pointer("/tokens/refresh_token")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+        else {
+            return Ok(None);
+        };
+        let id_token = remote_auth
+            .pointer("/tokens/id_token")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let last_refresh_ms = remote_auth
+            .get("last_refresh")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.timestamp_millis());
+
+        let matching_ids: Vec<String> = {
+            let accounts = self.accounts.read().await;
+            accounts
+                .iter()
+                .filter(|(_, acct)| {
+                    acct.chatgpt_account_id.as_deref() == Some(remote_workspace)
+                        && acct
+                            .id_token
+                            .as_deref()
+                            .and_then(crate::codex_config::extract_codex_id_token_user_identity)
+                            .as_deref()
+                            == Some(remote_identity.as_str())
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+
+        if matching_ids.len() != 1 {
+            return Ok(None);
+        }
+        let account_id = &matching_ids[0];
+        let adopted = self
+            .adopt_account_refresh_token(account_id, refresh_token, id_token, last_refresh_ms)
+            .await?;
+        Ok(adopted.then(|| account_id.clone()))
+    }
+
     fn ambiguous_live_refresh_error(account_id: &str) -> CodexOAuthError {
         CodexOAuthError::TokenFetchFailed(format!(
             "Codex CLI 账号 {account_id} 的磁盘凭据已变化，但无法安全判断 refresh token 新旧；为避免覆盖或删除有效登录，本次操作已取消。请先在认证中心重新登录该账号；若仍失败，请移除后重新登录"
