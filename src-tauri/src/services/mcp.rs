@@ -236,7 +236,7 @@ impl McpService {
             if server.apps.dsh || prev_apps.dsh {
                 mcp::dsh::sync_and_commit(
                     &server.id,
-                    server.apps.dsh.then_some(&server.server),
+                    mcp::dsh::DshChange::from_enabled(server.apps.dsh.then_some(&server.server)),
                     save_with_codebuddy,
                 )
             } else {
@@ -355,7 +355,11 @@ impl McpService {
             };
             let delete_with_dsh = || {
                 if server.apps.dsh {
-                    mcp::dsh::sync_and_commit(id, None, delete_with_codebuddy)
+                    mcp::dsh::sync_and_commit(
+                        id,
+                        mcp::dsh::DshChange::Remove,
+                        delete_with_codebuddy,
+                    )
                 } else {
                     delete_with_codebuddy()
                 }
@@ -430,6 +434,11 @@ impl McpService {
                     log::warn!("Cleaning disabled Oh My Pi MCP '{id}' failed: {err}");
                 }
             }
+            if !server.apps.dsh {
+                if let Err(err) = mcp::dsh::remove_disabled_if_managed(id, &server.server) {
+                    log::warn!("Cleaning disabled DeepSeek Harness MCP '{id}' failed: {err}");
+                }
+            }
             // 从所有应用的 live 配置中移除
             Self::remove_server_from_all_apps(id, &server)?;
             Ok(true)
@@ -475,7 +484,11 @@ impl McpService {
                         commit,
                     )?;
                 } else if app == AppType::Dsh {
-                    mcp::dsh::sync_and_commit(server_id, spec, commit)?;
+                    mcp::dsh::sync_and_commit(
+                        server_id,
+                        mcp::dsh::DshChange::from_enabled(spec),
+                        commit,
+                    )?;
                 } else if app == AppType::Kimi {
                     mcp::kimi::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Copilot {
@@ -570,7 +583,9 @@ impl McpService {
             }
             AppType::Mcode => mcp::mcode::sync(&server.id, Some(&server.server))?,
             AppType::Kimi => mcp::kimi::sync(&server.id, Some(&server.server))?,
-            AppType::Dsh => mcp::dsh::sync(&server.id, Some(&server.server))?,
+            AppType::Dsh => {
+                mcp::dsh::sync(&server.id, mcp::dsh::DshChange::Enable(&server.server))?
+            }
             AppType::Copilot => mcp::copilot::sync(&server.id, Some(&server.server))?,
             AppType::Pi => mcp::pi::sync(&server.id, Some(&server.server))?,
             AppType::Agy => mcp::agy::sync(&server.id, Some(&server.server))?,
@@ -621,7 +636,7 @@ impl McpService {
             }
             AppType::Mcode => mcp::mcode::sync(id, None)?,
             AppType::Kimi => mcp::kimi::sync(id, None)?,
-            AppType::Dsh => mcp::dsh::sync(id, None)?,
+            AppType::Dsh => mcp::dsh::sync(id, mcp::dsh::DshChange::Remove)?,
             AppType::Copilot => mcp::copilot::sync(id, None)?,
             AppType::Pi => mcp::pi::sync(id, None)?,
             AppType::Agy => mcp::agy::sync(id, None)?,

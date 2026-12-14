@@ -146,12 +146,192 @@ fn dsh_mcp_failure_leaves_native_file_and_managed_flags_unchanged() {
     );
     McpService::toggle_app(&state, "test", AppType::Dsh, false).unwrap();
     assert!(!state.db.get_all_mcp_servers().unwrap()["test"].apps.dsh);
-    assert!(!fs::read_to_string(home.config())
-        .unwrap()
-        .contains("server.js"));
+    let disabled: serde_yaml::Value =
+        serde_yaml::from_slice(&fs::read(home.config()).unwrap()).unwrap();
+    assert_eq!(
+        disabled[0]["insert"][0]["name"],
+        "@deepseek-ai/dsh-mcp-manager/server"
+    );
+    assert_eq!(disabled[0]["insert"][0]["disabled"], true);
+    assert_eq!(disabled[0]["insert"][0]["config"]["serverName"], "test");
+    assert!(McpService::delete_server(&state, "test").unwrap());
     let empty: serde_yaml::Value =
         serde_yaml::from_slice(&fs::read(home.config()).unwrap()).unwrap();
     assert_eq!(empty, serde_yaml::Value::Sequence(vec![]));
+}
+
+#[test]
+fn dsh_mcp_disable_preserves_dsh_side_adjustments_across_re_enable_and_delete() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let server = McpServer {
+        id: "github".into(),
+        name: "GitHub".into(),
+        server: json!({
+            "type": "stdio",
+            "command": "npx",
+            "args": ["-y", "github-mcp"],
+            "env": {"GITHUB_TOKEN": "ghp_secret"}
+        }),
+        apps: McpApps {
+            dsh: true,
+            ..Default::default()
+        },
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    McpService::upsert_server(&state, server.clone()).unwrap();
+
+    // Simulate a DSH-side customization on both web and desktop profiles.
+    for profile in ["web", "desktop"] {
+        let path = home
+            .directory
+            .path()
+            .join(format!("profiles/{profile}/cordis.patch.yml"));
+        let mut patches: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        patches[0]["insert"][0]["config"]["toolCallTimeoutMs"] = serde_yaml::Value::from(15000);
+        fs::write(&path, serde_yaml::to_string(&patches).unwrap()).unwrap();
+    }
+
+    // Disabling in CC Switch keeps the row and DSH-side adjustments, only setting `disabled: true`.
+    McpService::toggle_app(&state, "github", AppType::Dsh, false).unwrap();
+    assert!(!state.db.get_all_mcp_servers().unwrap()["github"].apps.dsh);
+    let after_disable: serde_yaml::Value =
+        serde_yaml::from_str(&fs::read_to_string(home.config()).unwrap()).unwrap();
+    let entry = &after_disable[0]["insert"][0];
+    assert_eq!(entry["disabled"], true);
+    assert_eq!(entry["config"]["toolCallTimeoutMs"], 15000);
+    assert_eq!(
+        entry["config"]["env"]["GITHUB_TOKEN"],
+        "${credential:MCP_GITHUB_ENV_GITHUB_TOKEN}"
+    );
+
+    // Deleting the server in CC Switch while disabled preserves the DSH-customized row.
+    assert!(McpService::delete_server(&state, "github").unwrap());
+    assert!(fs::read_to_string(home.config())
+        .unwrap()
+        .contains("toolCallTimeoutMs"));
+
+    // Re-importing brings it back disabled, and re-enabling clears `disabled` while keeping tweaks.
+    assert_eq!(
+        McpService::import_from_app(&state, &AppType::Dsh).unwrap(),
+        1
+    );
+    let imported = &state.db.get_all_mcp_servers().unwrap()["github"];
+    assert!(!imported.apps.dsh);
+    assert_eq!(imported.server["env"]["GITHUB_TOKEN"], "ghp_secret");
+
+    McpService::toggle_app(&state, "github", AppType::Dsh, true).unwrap();
+    let reenabled: serde_yaml::Value =
+        serde_yaml::from_str(&fs::read_to_string(home.config()).unwrap()).unwrap();
+    assert!(reenabled[0]["insert"][0].get("disabled").is_none());
+    assert_eq!(
+        reenabled[0]["insert"][0]["config"]["toolCallTimeoutMs"],
+        15000
+    );
+}
+
+#[test]
+fn dsh_mcp_delete_while_disabled_cleans_unmodified_managed_entry_only() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let server = McpServer {
+        id: "clean".into(),
+        name: "Clean".into(),
+        server: json!({"type": "stdio", "command": "node", "env": {"KEY": "val"}}),
+        apps: McpApps {
+            dsh: true,
+            ..Default::default()
+        },
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    McpService::upsert_server(&state, server).unwrap();
+    McpService::toggle_app(&state, "clean", AppType::Dsh, false).unwrap();
+    assert!(McpService::delete_server(&state, "clean").unwrap());
+    let empty: serde_yaml::Value =
+        serde_yaml::from_slice(&fs::read(home.config()).unwrap()).unwrap();
+    assert_eq!(empty, serde_yaml::Value::Sequence(vec![]));
+}
+
+#[test]
+fn dsh_mcp_startup_migrates_legacy_rows_even_after_profile_receipt_exists() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+
+    fs::write(
+        home.directory.path().join(".cc-switch-profile-sync.json"),
+        "[\"web\",\"desktop\"]",
+    )
+    .unwrap();
+    fs::create_dir_all(home.directory.path().join("profiles/desktop")).unwrap();
+    let legacy = concat!(
+        "- insert:\n",
+        "  - id: cc-switch-mcp-legacy\n",
+        "    name: '@deepseek-ai/dsh-mcp-client'\n",
+        "    config:\n",
+        "      serverName: legacy\n",
+        "      transport: stdio\n",
+        "      command: node\n",
+        "      env:\n",
+        "        API_TOKEN: secret-legacy\n",
+    );
+    fs::write(home.config(), legacy).unwrap();
+    fs::write(
+        home.directory
+            .path()
+            .join("profiles/desktop/cordis.patch.yml"),
+        legacy,
+    )
+    .unwrap();
+
+    ProviderService::sync_current_to_live(&state).unwrap();
+
+    for profile in ["web", "desktop"] {
+        let patch: serde_yaml::Value = serde_yaml::from_str(
+            &fs::read_to_string(
+                home.directory
+                    .path()
+                    .join(format!("profiles/{profile}/cordis.patch.yml")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            patch[0]["insert"][0]["name"],
+            "@deepseek-ai/dsh-mcp-manager/server"
+        );
+        assert_eq!(
+            patch[0]["insert"][0]["config"]["env"]["API_TOKEN"],
+            "${credential:MCP_LEGACY_ENV_API_TOKEN}"
+        );
+    }
+    let discovery = McpService::scan_unmanaged(&state).unwrap();
+    assert!(discovery.servers.iter().any(|s| s.id == "legacy"));
+    assert_eq!(
+        McpService::import_from_app(&state, &AppType::Dsh).unwrap(),
+        1
+    );
+    assert_eq!(
+        state.db.get_all_mcp_servers().unwrap()["legacy"].server["env"]["API_TOKEN"],
+        "secret-legacy"
+    );
+    // Re-importing is idempotent even if DB server lacked explicit `"type"`.
+    assert_eq!(
+        McpService::import_from_app(&state, &AppType::Dsh).unwrap(),
+        0
+    );
 }
 
 #[test]
