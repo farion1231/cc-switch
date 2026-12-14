@@ -742,7 +742,9 @@ export function useToolManagement(
       ? []
       : (report?.installs ??
         toolDiagnostics[tool] ??
-        (tool === "codex" ? desktopCliReport.data?.installs : undefined));
+        (tool === "codex" && desktopCodex
+          ? desktopCliReport.data?.installs
+          : undefined));
     const checkIndependentUpdates =
       !usesWsl &&
       (detectedInstalls?.filter(({ source }) => source !== "desktop").length ??

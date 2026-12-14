@@ -4479,6 +4479,20 @@ mod tests {
             }
         }
 
+        #[test]
+        fn scoop_selected_plan_updates_through_scoop_and_blocks_missing_cli() {
+            let (_dir, bin, scoop) = setup_scoop_shim("oh-my-pi", "omp", true);
+            let plan = plan_selected_tool_update("omp", &tool_install(&bin)).unwrap();
+            assert_eq!(plan.source, "scoop");
+            assert_eq!(
+                plan.command,
+                format!("{} update oh-my-pi", win_quote_path_for_batch(&scoop))
+            );
+
+            let (_dir, missing_bin, _scoop) = setup_scoop_shim("oh-my-pi", "omp", false);
+            assert!(plan_selected_tool_update("omp", &tool_install(&missing_bin)).is_none());
+        }
+
         /// codex 没有 official_update：修前会直接落到 sibling npm（#7650 的回潮）。
         #[test]
         fn scoop_channel_updates_codex_through_scoop_not_npm() {
