@@ -2271,3 +2271,16 @@ fn zcode_link_takes_endpoint_and_key_from_config() {
     assert_eq!(flat["options"]["baseURL"], "https://relay.example.com/v1");
     assert_eq!(flat["options"]["apiKey"], "sk-link");
 }
+
+#[test]
+fn allowed_apps_zcode_link_keeps_scope_out_of_native_options() {
+    let link = link_with("zcode", "allowedApps", r#"["zcode"]"#);
+    let request = parse_deeplink_url(&link).unwrap();
+    let merged = parse_and_merge_config(&request).unwrap();
+    let provider = build_provider_from_request(&AppType::ZCode, &merged).unwrap();
+    assert_eq!(provider.meta.unwrap().allowed_apps.unwrap(), ["zcode"]);
+    assert_eq!(provider.settings_config["options"]["apiKey"], "sk-test");
+    assert!(!provider.settings_config.to_string().contains("allowedApps"));
+    assert!(build_provider_from_request(&AppType::OpenCode, &merged).is_err());
+    assert!(parse_deeplink_url(&link_with("zcode", "allowedApps", r#"["opencode"]"#)).is_err());
+}
