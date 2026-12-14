@@ -1184,8 +1184,10 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
     window.set_theme(tauri_theme).map_err(|e| e.to_string())
 }
 
+#[cfg(target_os = "linux")]
 static SYSTEM_THEME_DETECT_PERMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
+#[cfg(target_os = "linux")]
 async fn detect_system_theme_single_flight<F>(
     permit_gate: &'static tokio::sync::Semaphore,
     timeout: std::time::Duration,
@@ -1215,18 +1217,26 @@ where
     }
 }
 
-/// 读取当前系统的深浅色模式（Linux 上通过 XDG Desktop Portal 读取）
+/// 读取当前系统的深浅色模式（Linux 上通过 XDG Desktop Portal 读取；其他平台返回 None，交由前端 matchMedia 处理）
 #[tauri::command]
 pub async fn get_system_theme() -> Result<Option<&'static str>, String> {
-    const DETECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
-    detect_system_theme_single_flight(
-        &SYSTEM_THEME_DETECT_PERMIT,
-        DETECT_TIMEOUT,
-        detect_system_theme_blocking,
-    )
-    .await
+    #[cfg(target_os = "linux")]
+    {
+        const DETECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+        detect_system_theme_single_flight(
+            &SYSTEM_THEME_DETECT_PERMIT,
+            DETECT_TIMEOUT,
+            detect_system_theme_blocking,
+        )
+        .await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(None)
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn map_system_theme_mode(mode: dark_light::Mode) -> Option<&'static str> {
     match mode {
         dark_light::Mode::Dark => Some("dark"),
@@ -1235,6 +1245,7 @@ fn map_system_theme_mode(mode: dark_light::Mode) -> Option<&'static str> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn detect_system_theme_blocking() -> Option<&'static str> {
     match dark_light::detect() {
         Ok(mode) => map_system_theme_mode(mode),
@@ -1814,6 +1825,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn map_system_theme_mode_maps_correctly() {
         assert_eq!(map_system_theme_mode(dark_light::Mode::Dark), Some("dark"));
@@ -1827,12 +1839,18 @@ mod tests {
     #[tokio::test]
     async fn get_system_theme_returns_valid_variant() {
         let res = get_system_theme().await;
-        assert!(res.is_ok());
-        if let Ok(Some(theme)) = res {
-            assert!(theme == "dark" || theme == "light");
+        #[cfg(target_os = "linux")]
+        {
+            assert!(res.is_ok());
+            if let Ok(Some(theme)) = res {
+                assert!(theme == "dark" || theme == "light");
+            }
         }
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(res, Ok(None));
     }
 
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn detect_system_theme_single_flight_prevents_piling_up_after_timeout() {
         use std::sync::atomic::{AtomicUsize, Ordering};

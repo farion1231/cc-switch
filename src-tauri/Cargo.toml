@@ -97,7 +97,6 @@ ring = "0.17"
 json5 = "0.4"
 json-five = "0.3.1"
 sys-locale = "0.3"
-dark-light = "3.0.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
@@ -106,6 +105,7 @@ tauri-plugin-single-instance = "2"
 webkit2gtk = { version = "2.0.1", features = ["v2_16"] }
 gtk = "0.18"
 secret-service = { version = "~5.1.0", features = ["rt-async-io-crypto-rust"] }
+dark-light = "3.0.0"
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 libc = "0.2"

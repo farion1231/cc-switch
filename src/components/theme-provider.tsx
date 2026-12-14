@@ -87,56 +87,91 @@ export function ThemeProvider({
       return;
     }
 
+    const mediaQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const readMediaDark = () => Boolean(mediaQuery?.matches);
+
+    // Non-Linux platforms (macOS / Windows) receive live prefers-color-scheme
+    // updates via matchMedia; follow mediaQuery directly without async IPC races.
+    if (!isLinux()) {
+      const applyMediaTheme = (event?: MediaQueryListEvent) => {
+        applyColorScheme(
+          typeof event?.matches === "boolean" ? event.matches : readMediaDark(),
+        );
+      };
+
+      applyMediaTheme();
+      mediaQuery?.addEventListener("change", applyMediaTheme);
+      return () => {
+        mediaQuery?.removeEventListener("change", applyMediaTheme);
+      };
+    }
+
     let isMounted = true;
     let inFlight = false;
+    let pendingResync = false;
 
     const applyTheme = (isDark: boolean) => {
       if (!isMounted) return;
       applyColorScheme(isDark);
     };
 
-    const syncSystemTheme = async () => {
-      if (!isMounted || inFlight) return;
+    const syncSystemTheme = async (queueIfInFlight = false) => {
+      if (!isMounted) return;
+      if (inFlight) {
+        if (queueIfInFlight) {
+          pendingResync = true;
+        }
+        return;
+      }
+
       inFlight = true;
       try {
-        const sysTheme = await invoke<string | null>("get_system_theme");
-        if (sysTheme === "dark") {
-          applyTheme(true);
-          return;
-        } else if (sysTheme === "light") {
-          applyTheme(false);
-          return;
-        }
-      } catch (e) {
-        console.debug("Failed to read system theme via get_system_theme:", e);
+        do {
+          pendingResync = false;
+          let resolved: boolean | null = null;
+          try {
+            const sysTheme = await invoke<string | null>("get_system_theme");
+            if (sysTheme === "dark") {
+              resolved = true;
+            } else if (sysTheme === "light") {
+              resolved = false;
+            }
+          } catch (e) {
+            console.debug(
+              "Failed to read system theme via get_system_theme:",
+              e,
+            );
+          }
+
+          if (!isMounted) return;
+          // A fresh media change arrived while this probe was in flight:
+          // discard the potentially stale result and re-probe immediately.
+          if (pendingResync) continue;
+
+          applyTheme(resolved ?? readMediaDark());
+        } while (pendingResync && isMounted);
       } finally {
         inFlight = false;
       }
-
-      // Fallback to matchMedia
-      const isDark = Boolean(
-        window.matchMedia &&
-          window.matchMedia("(prefers-color-scheme: dark)").matches,
-      );
-      applyTheme(isDark);
     };
 
     // Initial sync
     void syncSystemTheme();
 
-    const mediaQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
     const handleMediaChange = () => {
-      void syncSystemTheme();
+      void syncSystemTheme(true);
     };
     mediaQuery?.addEventListener("change", handleMediaChange);
 
     // Fallback periodic polling for Linux/KDE Portal theme changes
     // which may not emit WebKit mediaQuery events.
-    const intervalId = isLinux() ? setInterval(syncSystemTheme, 2000) : null;
+    const intervalId = setInterval(() => {
+      void syncSystemTheme();
+    }, 2000);
 
     return () => {
       isMounted = false;
-      if (intervalId !== null) clearInterval(intervalId);
+      clearInterval(intervalId);
       mediaQuery?.removeEventListener("change", handleMediaChange);
     };
   }, [theme]);
