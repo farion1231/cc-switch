@@ -1792,12 +1792,12 @@ impl Database {
         ]
         .into_iter()
         .map(|(column, fallback)| {
-            Self::has_column(conn, "proxy_config", column).map(|exists| {
-                if exists {
-                    format!("\"{column}\"")
-                } else {
-                    fallback.into()
-                }
+            Self::has_column(conn, "proxy_config", column).map(|exists| match exists {
+                // 主键不兜底：给空主键补 'claude' 会和真正的 claude 行撞主键。
+                true if column == "app_type" => format!("\"{column}\""),
+                // 旧库里可能有空值（#10558），新表的列都是 NOT NULL，原样拷会让整次迁移回滚、应用起不来。
+                true => format!("COALESCE(\"{column}\", {fallback})"),
+                false => fallback.into(),
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?
