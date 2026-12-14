@@ -8,6 +8,7 @@ use crate::commands::auth::{map_workbuddy_account, ManagedAuthAccount};
 use crate::error::AppError;
 use crate::services::workbuddy_account::{
     WorkBuddyAccountManager, WorkBuddyEdition, WorkBuddyLiveState, WorkBuddyQuota,
+    WorkBuddyQuotaSnapshot,
 };
 
 pub struct WorkBuddyAccountState(pub Arc<WorkBuddyAccountManager>);
@@ -207,4 +208,14 @@ pub async fn workbuddy_account_quota(
     )
     .await
     .map_err(|error| error.to_string())
+}
+
+/// 只读本地账号表保存的上次额度快照，不探进程、不连 WBIPC。
+/// 授权中心与供应商卡片回显历史额度（含手动模式、非当前号或未运行时）用。
+#[tauri::command(rename_all = "camelCase")]
+pub async fn workbuddy_account_last_quota(
+    account_id: String,
+    state: tauri::State<'_, WorkBuddyAccountState>,
+) -> Result<Option<WorkBuddyQuotaSnapshot>, String> {
+    run_workbuddy(&state.0, move |manager| Ok(manager.last_quota(&account_id))).await
 }

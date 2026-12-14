@@ -1426,6 +1426,9 @@
       "staleNotSignedIn": "WorkBuddy 没有登录，显示的是上次查到的结果",
       "staleFailed": "这次没查到，显示的是上次查到的结果",
       "openToQuery": "打开 WorkBuddy 后可查",
+      "notCurrent": "切到这个号后才能查额度",
+      "refreshNotCurrentHint": "切到这个号后才能查最新额度",
+      "refreshNotRunningHint": "打开 WorkBuddy 后才能查最新额度",
       "onlyWhileRunning": "额度只能在 WorkBuddy 运行时经它查询",
       "unavailable": "暂时取不到额度",
       "expiry": "到期",
@@ -5524,9 +5527,11 @@
       "reopenTerminal": "重新打开终端",
       "openDesktop": "打开 Antigravity",
       "quotaNotCurrent": "切到这个号后才能查额度",
+      "quotaGatewayInUse": "切回官方卡后才能查额度",
       "quotaRefreshNotCurrent": "agy 只能查当前登着的号的额度，这里显示的是切走前最后一次查到的。切到这个号后再刷新。",
       "quotaRefreshGatewayInUse": "Antigravity 现在用的是第三方网关，官方额度要切回官方卡后才能刷新。这里显示的是上次查到的。",
       "quotaRefreshDisabledHint": "切到这个号后才能查最新额度",
+      "quotaRefreshGatewayDisabledHint": "当前使用第三方网关，切回官方卡后才能查最新额度",
       "quotaNotFound": "未检测到 agy 或登录状态已变化，请重试。"
     },
     "codebuddy": {

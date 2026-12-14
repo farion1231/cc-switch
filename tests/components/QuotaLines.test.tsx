@@ -291,4 +291,71 @@ describe("reset countdown on the card", () => {
     });
     expect(refreshButton).toHaveClass("me-1", "pe-1");
   });
+
+  it("keeps DropdownQuotaColumn and SplitQuotaColumn interactive without onRefresh and shows snapshot timestamp when showUpdatedAt is set", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const queriedAt = Date.parse("2026-10-04T08:00:00Z");
+
+    const { rerender } = render(
+      <QuotaLines
+        lines={[
+          { ...lines[0], short: "Gemini 80%" },
+          {
+            key: "seven_day",
+            left: 60,
+            tone: "normal",
+            text: "Claude 60%",
+            short: "Claude 60%",
+          },
+        ]}
+        queriedAt={queriedAt}
+        showUpdatedAt
+        refreshHint="Switch to this account to refresh"
+        breakdown={{
+          title: "All tiers",
+          openLabel: "Open all tiers",
+          items: [{ key: "a", label: "5h", value: "80%", tone: "normal" }],
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "quota.clickToRefresh" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("quota.updatedAt")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open all tiers" }));
+    expect(
+      screen.getByRole("dialog", { name: "All tiers" }),
+    ).toBeInTheDocument();
+
+    rerender(
+      <QuotaLines
+        lines={[
+          lines[0],
+          {
+            key: "expiry",
+            left: Infinity,
+            tone: "warning",
+            text: "200 expiring",
+            breakdown: {
+              title: "Expiries",
+              openLabel: "Open expiries",
+              items: [
+                { key: "d1", label: "Nov 1", value: "200", tone: "warning" },
+              ],
+            },
+          },
+        ]}
+        refreshHint="Open app to refresh"
+      />,
+    );
+
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open expiries" }));
+    expect(
+      screen.getByRole("dialog", { name: "Expiries" }),
+    ).toBeInTheDocument();
+  });
 });

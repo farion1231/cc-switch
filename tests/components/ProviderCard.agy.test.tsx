@@ -13,16 +13,38 @@ vi.mock("@/components/providers/ProviderCardActions", () => ({
 vi.mock("@/components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("@/components/UsageFooter", () => ({ default: () => null }));
 vi.mock("@/components/SubscriptionQuotaFooter", () => ({
-  default: ({ appId }: { appId: string }) => (
-    <span data-testid="subscription-quota">{appId}</span>
+  default: ({
+    appId,
+    autoQueryInterval,
+  }: {
+    appId: string;
+    autoQueryInterval?: number;
+  }) => (
+    <span
+      data-testid="subscription-quota"
+      data-interval={String(autoQueryInterval)}
+    >
+      {appId}
+    </span>
   ),
 }));
 vi.mock("@/components/CopilotQuotaFooter", () => ({ default: () => null }));
 vi.mock("@/components/CodexOauthQuotaFooter", () => ({ default: () => null }));
 vi.mock("@/components/XaiOauthQuotaFooter", () => ({ default: () => null }));
 vi.mock("@/components/AgyAccountQuotaFooter", () => ({
-  default: ({ accountId }: { accountId: string }) => (
-    <span data-testid="agy-account-quota">{accountId}</span>
+  default: ({
+    accountId,
+    autoQueryInterval,
+  }: {
+    accountId: string;
+    autoQueryInterval?: number;
+  }) => (
+    <span
+      data-testid="agy-account-quota"
+      data-interval={String(autoQueryInterval)}
+    >
+      {accountId}
+    </span>
   ),
 }));
 const platform = vi.hoisted(() => ({ mac: false, linux: false }));
@@ -186,6 +208,38 @@ describe("ProviderCard Antigravity official quota", () => {
     renderCard(bound);
     expect(screen.getByTestId("subscription-quota")).toHaveTextContent("agy");
     expect(screen.queryByTestId("agy-account-quota")).not.toBeInTheDocument();
+  });
+
+  it("defaults autoQueryInterval to 5 for both bound and unbound agy official cards while preserving explicit 0", () => {
+    platform.mac = true;
+    const unboundRender = renderCard(official);
+    expect(screen.getByTestId("subscription-quota")).toHaveAttribute(
+      "data-interval",
+      "5",
+    );
+    unboundRender.unmount();
+
+    const boundRender = renderCard(bound);
+    expect(screen.getByTestId("agy-account-quota")).toHaveAttribute(
+      "data-interval",
+      "5",
+    );
+    boundRender.unmount();
+
+    renderCard({
+      ...bound,
+      meta: {
+        ...bound.meta,
+        usage_script: {
+          ...bound.meta!.usage_script!,
+          autoQueryInterval: 0,
+        },
+      },
+    });
+    expect(screen.getByTestId("agy-account-quota")).toHaveAttribute(
+      "data-interval",
+      "0",
+    );
   });
 });
 

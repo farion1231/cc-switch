@@ -9,6 +9,7 @@ import {
   failedLines,
   hasLiveQuotaLine,
   hasPendingTimestamp,
+  isExpiredDepleted,
   lineHint,
   pickLines,
   resetCreditsLine,
@@ -546,5 +547,52 @@ describe("live quota line helpers", () => {
       ["Oct 14", "1 次"],
       ["不会过期", "2 次"],
     ]);
+  });
+
+  it("denoises expired 0% tiers from danger to muted both on build and on live clock ticks", () => {
+    const pastReset = at(now - 60_000);
+    const futureReset = at(now + 60_000);
+
+    expect(isExpiredDepleted(0, pastReset, now)).toBe(true);
+    expect(isExpiredDepleted(0, futureReset, now)).toBe(false);
+    expect(isExpiredDepleted(0, null, now)).toBe(false);
+    expect(isExpiredDepleted(10, pastReset, now)).toBe(false);
+
+    // Build-time check: past resetsAt with 0% left -> muted; future resetsAt -> danger
+    const expiredBuilt = tierLine(
+      t,
+      { name: "five_hour", utilization: 100, resetsAt: pastReset },
+      "5 小时",
+      { now },
+    );
+    expect(expiredBuilt.tone).toBe("muted");
+
+    const activeBuilt = tierLine(
+      t,
+      { name: "five_hour", utilization: 100, resetsAt: futureReset },
+      "5 小时",
+      { now },
+    );
+    expect(activeBuilt.tone).toBe("danger");
+
+    // Live clock transition: once now reaches futureReset, resolveQuotaLine downgrades tone to muted
+    expect(resolveQuotaLine(t, activeBuilt, now + 30_000, "en")?.tone).toBe(
+      "danger",
+    );
+    expect(resolveQuotaLine(t, activeBuilt, now + 60_000, "en")?.tone).toBe(
+      "muted",
+    );
+
+    // Without resetsAt, 0% remains danger even as time advances
+    const noResetBuilt = tierLine(
+      t,
+      { name: "five_hour", utilization: 100, resetsAt: null },
+      "5 小时",
+      { now },
+    );
+    expect(noResetBuilt.tone).toBe("danger");
+    expect(resolveQuotaLine(t, noResetBuilt, now + 3600_000, "en")?.tone).toBe(
+      "danger",
+    );
   });
 });

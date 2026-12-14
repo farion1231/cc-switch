@@ -11,7 +11,10 @@ import { TONE_TEXT, useNow } from "./QuotaLines";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
 import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
 import {
+  formatRelativeTime,
   hasPendingTimestamp,
+  isExpiredDepleted,
+  isValidTimestampMs,
   parseTimestampMs,
   resetText,
   type QuotaBreakdown,
@@ -31,6 +34,7 @@ export function QuotaBreakdownRow({
   breakdown,
   queriedAt,
   liveNow,
+  showUpdatedAt = false,
   className,
   align = "start",
   children,
@@ -40,6 +44,8 @@ export function QuotaBreakdownRow({
   queriedAt?: number | null;
   /** 外层已有活跃 useNow 定时器时透传，避免弹窗再开第二个不同步的定时器 */
   liveNow?: number;
+  /** 在弹窗标题右侧显式标出「xx 更新」（用于历史快照下拉，无 line 总值时生效） */
+  showUpdatedAt?: boolean;
   className?: string;
   /** 弹窗和按钮哪边对齐：卡片额度列靠右，用 end */
   align?: "start" | "end";
@@ -68,27 +74,13 @@ export function QuotaBreakdownRow({
         aria-label={breakdown.title}
         className="w-max min-w-[236px] max-w-[400px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
       >
-        <div className="mb-2 flex items-baseline justify-between gap-3 text-caption">
-          <span className="font-medium text-fg-1">{breakdown.title}</span>
-          {line && (
-            <span className="whitespace-nowrap tabular-nums text-fg-2">
-              {line.value ?? line.text}
-            </span>
-          )}
-        </div>
-        <BreakdownItems
-          items={breakdown.items}
+        <BreakdownPopoverBody
+          line={line}
+          breakdown={breakdown}
           queriedAt={effectiveQueriedAt}
           liveNow={liveNow}
+          showUpdatedAt={showUpdatedAt}
         />
-        {breakdown.footer && (
-          <BreakdownItems
-            items={breakdown.footer}
-            queriedAt={effectiveQueriedAt}
-            liveNow={liveNow}
-            className="mt-2 border-t border-border pt-2"
-          />
-        )}
       </PopoverContent>
     </Popover>
   );
@@ -112,24 +104,72 @@ function itemResetsAt(item: QuotaBreakdownItem): string | null {
   return null;
 }
 
+function BreakdownPopoverBody({
+  line,
+  breakdown,
+  queriedAt,
+  liveNow,
+  showUpdatedAt,
+}: {
+  line?: QuotaLine;
+  breakdown: QuotaBreakdown;
+  queriedAt?: number | null;
+  liveNow?: number;
+  showUpdatedAt: boolean;
+}) {
+  const { t } = useTranslation();
+  const [mountedAt] = useState(() => Date.now());
+  const hasUpdatedAt =
+    showUpdatedAt && !line && isValidTimestampMs(queriedAt) && queriedAt > 0;
+  const hasPending =
+    breakdown.items.some((item) => hasPendingTimestamp(itemResetsAt(item))) ||
+    Boolean(
+      breakdown.footer?.some((item) => hasPendingTimestamp(itemResetsAt(item))),
+    );
+  const ownNow = useNow(liveNow === undefined && (hasPending || hasUpdatedAt));
+  const now = liveNow !== undefined ? Math.max(liveNow, mountedAt) : ownNow;
+
+  return (
+    <>
+      <div className="mb-2 flex items-baseline justify-between gap-3 text-caption">
+        <span className="font-medium text-fg-1">{breakdown.title}</span>
+        {line ? (
+          <span className="whitespace-nowrap tabular-nums text-fg-2">
+            {line.value ?? line.text}
+          </span>
+        ) : hasUpdatedAt ? (
+          <span className="whitespace-nowrap tabular-nums text-fg-3">
+            {t("quota.updatedAt", {
+              time: formatRelativeTime(queriedAt!, now, t),
+            })}
+          </span>
+        ) : null}
+      </div>
+      <BreakdownItems items={breakdown.items} queriedAt={queriedAt} now={now} />
+      {breakdown.footer && (
+        <BreakdownItems
+          items={breakdown.footer}
+          queriedAt={queriedAt}
+          now={now}
+          className="mt-2 border-t border-border pt-2"
+        />
+      )}
+    </>
+  );
+}
+
 function BreakdownItems({
   items,
   queriedAt,
-  liveNow,
+  now,
   className,
 }: {
   items: QuotaBreakdownItem[];
   queriedAt?: number | null;
-  liveNow?: number;
+  now: number;
   className?: string;
 }) {
   const { t } = useTranslation();
-  const [mountedAt] = useState(() => Date.now());
-  const hasPending = items.some((item) =>
-    hasPendingTimestamp(itemResetsAt(item)),
-  );
-  const ownNow = useNow(liveNow === undefined && hasPending);
-  const now = liveNow !== undefined ? Math.max(liveNow, mountedAt) : ownNow;
   const activePace = (item: QuotaBreakdownItem) => {
     if (item.paceLine) {
       return quotaLinePace(item.paceLine, { now, queriedAt });
@@ -160,6 +200,12 @@ function BreakdownItems({
       {items.map((item) => {
         const pace = activePace(item);
         const hint = itemHint(item);
+        const tone =
+          item.tone === "danger" &&
+          item.paceLine &&
+          isExpiredDepleted(item.paceLine.left, itemResetsAt(item), now)
+            ? "muted"
+            : item.tone;
         return (
           <li
             key={item.key}
@@ -172,7 +218,7 @@ function BreakdownItems({
             <span
               className={cn(
                 "whitespace-nowrap",
-                item.tone === "normal" ? "text-fg-1" : TONE_TEXT[item.tone],
+                tone === "normal" ? "text-fg-1" : TONE_TEXT[tone],
               )}
             >
               {item.label}

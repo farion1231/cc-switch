@@ -921,6 +921,15 @@ impl WorkBuddyAccountManager {
 
     // ---------- 额度 ----------
 
+    /// 只读本地账号表保存的上次额度快照，不探进程、不连 WBIPC。
+    pub fn last_quota(&self, account_id: &str) -> Option<WorkBuddyQuotaSnapshot> {
+        let store = self.lock();
+        store
+            .accounts
+            .get(account_id)
+            .and_then(|account| account.quota.clone())
+    }
+
     /// 查额度前要知道的：上次缓存、它是不是对应版本当前登着的号、对应版本在不在运行。
     /// 顺手把当前登录收录 / 更新进账号表（同 `status_for`）。
     fn quota_context(&self, account_id: &str) -> Result<quota::QuotaContext, AppError> {

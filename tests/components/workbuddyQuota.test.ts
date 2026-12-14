@@ -88,21 +88,29 @@ describe("workbuddyCardLines", () => {
     expect(lines[1].text).toContain("quota.updatedAt");
   });
 
-  it("asks to open WorkBuddy when nothing was ever queried, and hides other accounts", () => {
+  it("shows muted notes when nothing was ever queried for not_running or not_current, and hides not_signed_in", () => {
     expect(
       workbuddyCardLines(
         t,
         quota({ snapshot: null, unavailable: "not_running" }),
         "en",
-      )?.[0].text,
-    ).toBe("workbuddy.quota.openToQuery");
+      )?.[0],
+    ).toMatchObject({
+      key: "workbuddy_not_running",
+      tone: "muted",
+      text: "workbuddy.quota.openToQuery",
+    });
     expect(
       workbuddyCardLines(
         t,
         quota({ snapshot: null, current: false, unavailable: "not_current" }),
         "en",
-      ),
-    ).toBeNull();
+      )?.[0],
+    ).toMatchObject({
+      key: "workbuddy_not_current",
+      tone: "muted",
+      text: 'workbuddy.quota.notCurrent:{"defaultValue":"切到这个号后才能查额度"}',
+    });
     expect(
       workbuddyCardLines(
         t,
@@ -110,6 +118,31 @@ describe("workbuddyCardLines", () => {
         "en",
       ),
     ).toBeNull();
+  });
+
+  it("returns muted notes from workbuddyQuotaState for not_current and not_running without snapshot", () => {
+    expect(
+      workbuddyQuotaState(
+        t,
+        quota({ snapshot: null, current: false, unavailable: "not_current" }),
+        false,
+        "en",
+      ),
+    ).toEqual({
+      kind: "note",
+      text: 'workbuddy.quota.notCurrent:{"defaultValue":"切到这个号后才能查额度"}',
+    });
+    expect(
+      workbuddyQuotaState(
+        t,
+        quota({ snapshot: null, current: true, unavailable: "not_running" }),
+        false,
+        "en",
+      ),
+    ).toEqual({
+      kind: "note",
+      text: "workbuddy.quota.openToQuery",
+    });
   });
 
   it("falls back to a failure line without a previous result", () => {

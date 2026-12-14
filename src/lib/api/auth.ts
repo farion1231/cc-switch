@@ -58,6 +58,8 @@ export interface ManagedAuthStatus {
   accounts: ManagedAuthAccount[];
   /** agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它提示用户点「收录当前账号」 */
   uncollected_login?: string | null;
+  /** agy-only：当前 `~/.gemini/config/config.json` 开着第三方网关（官方登录没在用，不能实时查额度） */
+  gateway_in_use?: boolean;
 }
 
 export interface ManagedAuthDeviceCodeResponse {
@@ -295,6 +297,15 @@ export async function workbuddyAccountQuota(
   return invoke<WorkBuddyQuota>("workbuddy_account_quota", {
     accountId,
     force,
+  });
+}
+
+/** 只读本地账号表保存的 WorkBuddy 上次额度快照，不探进程、不连 WBIPC。 */
+export async function workbuddyAccountLastQuota(
+  accountId: string,
+): Promise<WorkBuddyQuotaSnapshot | null> {
+  return invoke<WorkBuddyQuotaSnapshot | null>("workbuddy_account_last_quota", {
+    accountId,
   });
 }
 /** CodeBuddy 凭据文件现在的状态（授权中心顶部的「收录当前账号」提示用）。 */

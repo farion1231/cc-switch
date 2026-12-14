@@ -247,6 +247,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
           accountId={account.id}
           login={account.login}
           isCurrent={defaultAccountId === account.id}
+          gatewayInUse={Boolean(authStatus?.gateway_in_use)}
         />
       ),
     };

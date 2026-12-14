@@ -12,7 +12,12 @@ import {
   workbuddyAppName,
   workbuddyStatusKey,
 } from "./workbuddyOfficial";
-import { useWorkBuddyAccountQuota } from "./workbuddyQuota";
+import { useQuotaPlan } from "@/lib/query/accountPlans";
+import {
+  WORKBUDDY_LAST_QUOTA_KEY,
+  WORKBUDDY_QUOTA_KEY,
+  pickWorkBuddyQuotaPlan,
+} from "./workbuddyQuota";
 
 interface WorkBuddyOfficialAccountLineProps {
   provider: Provider;
@@ -48,11 +53,17 @@ export function WorkBuddyOfficialAccountLine({
     ? activeData?.accounts.find((item) => item.id === bound)
     : undefined;
   const note = provider.notes?.trim();
-  // 和右侧额度列共用一份查询，不会多查
-  const { data: quota } = useWorkBuddyAccountQuota(
-    account && !otherEdition ? bound : null,
+  const planAccountId = account && !otherEdition ? bound : null;
+  // 只读 live 与本地快照的共享缓存，不触发额外额度查询
+  const livePlan = useQuotaPlan(
+    planAccountId ? [...WORKBUDDY_QUOTA_KEY, planAccountId] : null,
+    pickWorkBuddyQuotaPlan,
   );
-  const planName = quota?.snapshot?.planName?.trim();
+  const lastPlan = useQuotaPlan(
+    planAccountId ? [...WORKBUDDY_LAST_QUOTA_KEY, planAccountId] : null,
+    pickWorkBuddyQuotaPlan,
+  );
+  const planName = livePlan ?? lastPlan;
 
   if (otherEdition && boundEdition) {
     return (

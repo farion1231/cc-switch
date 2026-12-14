@@ -1,6 +1,11 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
@@ -25,9 +30,13 @@ import {
   workbuddyLiveKey,
 } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddySwitch } from "@/components/providers/useWorkBuddyOfficial";
-import { WORKBUDDY_QUOTA_KEY } from "@/components/providers/workbuddyQuota";
+import {
+  WORKBUDDY_LAST_QUOTA_KEY,
+  WORKBUDDY_QUOTA_KEY,
+  pickWorkBuddyQuotaPlan,
+} from "@/components/providers/workbuddyQuota";
 import { WorkBuddyAccountQuota } from "@/components/settings/auth/AccountQuota";
-import type { WorkBuddyEdition, WorkBuddyQuota } from "@/lib/api/auth";
+import type { WorkBuddyEdition } from "@/lib/api/auth";
 import { useQuotaPlansByKey } from "@/lib/query/accountPlans";
 import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 
@@ -45,10 +54,6 @@ type AddHint = "already" | "signedOut" | null;
 interface WorkBuddyAccountSectionProps {
   helpSide?: "top" | "bottom";
 }
-
-/** 额度查询带回的套餐名（快照里的 planName） */
-const pickQuotaPlan = (data: unknown) =>
-  (data as WorkBuddyQuota).snapshot?.planName;
 
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -103,11 +108,23 @@ function WorkBuddyEditionAccountSection({
   const refresh = async () => {
     await refetchStatus();
     await queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY });
+    await queryClient.invalidateQueries({ queryKey: WORKBUDDY_LAST_QUOTA_KEY });
     await queryClient.invalidateQueries({
       queryKey: ["providers", "workbuddy"],
       refetchType: "all",
     });
   };
+
+  // 客户端从关闭切到运行中时，立即允许当前账号重查，不等 5 分钟缓存过期
+  const running = live?.running === true;
+  const prevRunningRef = React.useRef(running);
+  React.useEffect(() => {
+    const wasRunning = prevRunningRef.current;
+    prevRunningRef.current = running;
+    if (!wasRunning && running) {
+      void queryClient.invalidateQueries({ queryKey: WORKBUDDY_QUOTA_KEY });
+    }
+  }, [running, queryClient]);
 
   const noClientDetected =
     live !== undefined &&
@@ -261,18 +278,20 @@ function WorkBuddyEditionAccountSection({
     if (target?.kind === "one") removeAccount(target.accountId);
   };
 
-  // 第二行开头的套餐：优先用额度查询带回的（与其他服务一致），没查到时用登录文件里记的版型
+  // 第二行开头的套餐：优先用额度查询或本地快照带回的（与其他服务一致），没查到时用登录文件里记的版型
   const quotaPlans = useQuotaPlansByKey(
-    accounts.map((account) => [
-      account.id,
-      [...WORKBUDDY_QUOTA_KEY, account.id],
+    accounts.flatMap((account): [string, QueryKey][] => [
+      [`live:${account.id}`, [...WORKBUDDY_QUOTA_KEY, account.id]],
+      [`last:${account.id}`, [...WORKBUDDY_LAST_QUOTA_KEY, account.id]],
     ]),
-    pickQuotaPlan,
+    pickWorkBuddyQuotaPlan,
   );
 
   const rows: GroupAccountRow[] = accounts.map((account) => {
+    const isCurrent = account.is_default || defaultAccountId === account.id;
     const plan =
-      quotaPlans[account.id] ??
+      quotaPlans[`live:${account.id}`] ??
+      quotaPlans[`last:${account.id}`] ??
       (account.account_kind
         ? workbuddyPlanLabel(t, account.account_kind)
         : null);
@@ -299,13 +318,15 @@ function WorkBuddyEditionAccountSection({
       id: account.id,
       login: account.login,
       details,
-      isDefault: account.is_default || defaultAccountId === account.id,
+      isDefault: isCurrent,
       needsReauth: account.requires_reauth,
       users: accountUsers([account.id]),
       quota: (
         <WorkBuddyAccountQuota
           accountId={account.id}
           login={account.login}
+          isCurrent={isCurrent}
+          isRunning={live?.running}
           planInLabel={false}
         />
       ),

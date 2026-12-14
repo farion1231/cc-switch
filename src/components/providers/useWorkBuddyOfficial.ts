@@ -17,7 +17,10 @@ import {
   workbuddyStatusKey,
   type WorkBuddyOfficialState,
 } from "./workbuddyOfficial";
-import { WORKBUDDY_QUOTA_KEY } from "./workbuddyQuota";
+import {
+  WORKBUDDY_LAST_QUOTA_KEY,
+  WORKBUDDY_QUOTA_KEY,
+} from "./workbuddyQuota";
 
 export const openWorkBuddyApp = (edition?: WorkBuddyEdition) =>
   authApi.workbuddyAccountOpenApp(edition).catch((error) => {
@@ -41,6 +44,7 @@ export function useWorkBuddySwitch() {
         queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY }),
         // 切号后「当前账号」变了：额度要按新的当前账号重新判断
         queryClient.invalidateQueries({ queryKey: WORKBUDDY_QUOTA_KEY }),
+        queryClient.invalidateQueries({ queryKey: WORKBUDDY_LAST_QUOTA_KEY }),
       ]),
     [queryClient],
   );
