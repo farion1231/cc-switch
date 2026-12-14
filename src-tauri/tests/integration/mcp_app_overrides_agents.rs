@@ -2,7 +2,7 @@ use crate::support;
 
 use cc_switch_lib::{
     update_settings, AppSettings, AppState, AppType, Database, McpServer, McpService,
-    MultiAppConfig,
+    MultiAppConfig, WorkBuddyEdition,
 };
 use serde_json::{json, Value};
 use std::{
@@ -71,6 +71,9 @@ impl Fixture {
         std::env::set_var("COPILOT_HOME", home.join(".copilot"));
         std::env::set_var("WORKBUDDY_CONFIG_DIR", home.join(".workbuddy"));
         update_settings(AppSettings {
+            // The fixture is .workbuddy even on hosts that default to .workbuddy-ai.
+            language: Some("en".into()),
+            workbuddy_edition: Some(WorkBuddyEdition::Cn),
             pi_config_dir: Some(home.join(".pi/agent").to_string_lossy().into_owned()),
             omp_config_dir: Some(home.join(".omp/agent").to_string_lossy().into_owned()),
             hermes_config_dir: Some(home.join(".hermes").to_string_lossy().into_owned()),
@@ -107,7 +110,8 @@ impl Fixture {
     }
 
     fn read(&self, app: &AppType) -> Value {
-        let text = fs::read_to_string(self.path(app)).unwrap();
+        let text = fs::read_to_string(self.path(app))
+            .unwrap_or_else(|err| panic!("Missing {} MCP fixture: {err}", app.as_str()));
         let document: Value = match app {
             AppType::Codex | AppType::GrokBuild => {
                 serde_json::to_value(toml::from_str::<toml::Value>(&text).unwrap()).unwrap()
