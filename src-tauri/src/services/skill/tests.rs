@@ -1,3 +1,4 @@
+use super::repo::RepoUrlPolicy;
 use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
@@ -598,6 +599,77 @@ fn build_archive_url_targets_the_gitlab_api_on_the_configured_host() {
         .unwrap(),
         "https://github.com/acme/skills/archive/refs/heads/main.zip"
     );
+}
+
+#[test]
+fn insecure_http_policy_keeps_https_unless_every_condition_is_met() {
+    // 默认关闭：没开开关时，即使主机在清单里也不能降级
+    let off = RepoUrlPolicy {
+        allow_insecure_http: false,
+        insecure_http_hosts: vec!["gitea.internal:3000".into()],
+    };
+    assert_eq!(off.scheme_for("gitea.internal:3000", false), "https");
+
+    // 开关打开但没有放行清单，一样保持 https
+    let no_hosts = RepoUrlPolicy {
+        allow_insecure_http: true,
+        insecure_http_hosts: vec![],
+    };
+    assert_eq!(no_hosts.scheme_for("gitea.internal:3000", false), "https");
+
+    // 带令牌的请求永远不降级，即使主机已放行
+    let allowed = RepoUrlPolicy {
+        allow_insecure_http: true,
+        insecure_http_hosts: vec![" Gitea.Internal:3000 ".into()],
+    };
+    assert_eq!(allowed.scheme_for("gitea.internal:3000", false), "http");
+    assert_eq!(allowed.scheme_for("gitea.internal:3000", true), "https");
+    assert_eq!(allowed.scheme_for("other.internal", false), "https");
+    assert_eq!(allowed.scheme_for(GITHUB_HOST, false), "https");
+}
+
+#[test]
+fn build_archive_url_downgrades_only_an_allowed_host_without_a_token() {
+    let repo = gitlab_repo("gitea.internal:3000", "team", "skills", "main");
+    let allowed = RepoUrlPolicy {
+        allow_insecure_http: true,
+        insecure_http_hosts: vec!["gitea.internal:3000".into()],
+    };
+    let url = SkillService::build_archive_url_with_policy(
+        &repo,
+        RepoPlatform::Gitea,
+        "main",
+        false,
+        &allowed,
+    )
+    .unwrap();
+    assert_eq!(
+        url,
+        "http://gitea.internal:3000/api/v1/repos/team/skills/archive/main.zip"
+    );
+
+    // 有令牌就退回 https；未放行的主机也退回 https
+    let with_token = SkillService::build_archive_url_with_policy(
+        &repo,
+        RepoPlatform::Gitea,
+        "main",
+        true,
+        &allowed,
+    )
+    .unwrap();
+    assert!(with_token.starts_with("https://gitea.internal:3000/"));
+    let unrelated = SkillService::build_archive_url_with_policy(
+        &repo,
+        RepoPlatform::Gitea,
+        "main",
+        false,
+        &RepoUrlPolicy {
+            allow_insecure_http: true,
+            insecure_http_hosts: vec!["other.internal".into()],
+        },
+    )
+    .unwrap();
+    assert!(unrelated.starts_with("https://gitea.internal:3000/"));
 }
 
 #[test]
@@ -4263,7 +4335,7 @@ fn build_git_info_refs_and_commit_archive_urls_validate_host_and_sha() {
     let sha = "1111111111111111111111111111111111111111";
     let gh = branch_fallback_repo("HEAD");
     assert_eq!(
-        SkillService::build_git_info_refs_url(&gh).unwrap(),
+        SkillService::build_git_info_refs_url(&gh, false).unwrap(),
         "https://github.com/acme/skills.git/info/refs?service=git-upload-pack"
     );
     assert_eq!(
@@ -4281,14 +4353,77 @@ fn build_git_info_refs_and_commit_archive_urls_validate_host_and_sha() {
 
     let gitlab = gitlab_repo("gitlab.example.com:8443", "group/sub", "skills", "main");
     assert_eq!(
-        SkillService::build_git_info_refs_url(&gitlab).unwrap(),
+        SkillService::build_git_info_refs_url(&gitlab, false).unwrap(),
         "https://gitlab.example.com:8443/group/sub/skills.git/info/refs?service=git-upload-pack"
     );
     assert_eq!(
         SkillService::build_commit_archive_url(&gitlab, RepoPlatform::GitLab, sha, false).unwrap(),
         format!("https://gitlab.example.com:8443/api/v4/projects/group%2Fsub%2Fskills/repository/archive.zip?sha={sha}")
     );
-    assert!(SkillService::build_git_info_refs_url(&repo("bad owner!", "skills", true)).is_err());
+    assert!(
+        SkillService::build_git_info_refs_url(&repo("bad owner!", "skills", true), false).is_err()
+    );
+}
+
+#[test]
+fn git_info_refs_follows_the_archive_http_policy() {
+    let repo = gitlab_repo("gitea.internal:3000", "team", "skills", "main");
+    let allowed = RepoUrlPolicy {
+        allow_insecure_http: true,
+        insecure_http_hosts: vec!["gitea.internal:3000".into()],
+    };
+    assert_eq!(
+        SkillService::build_git_info_refs_url_with_policy(&repo, false, &allowed).unwrap(),
+        "http://gitea.internal:3000/team/skills.git/info/refs?service=git-upload-pack"
+    );
+    // 带令牌的探测永远 https，即使这台主机已放行
+    assert_eq!(
+        SkillService::build_git_info_refs_url_with_policy(&repo, true, &allowed).unwrap(),
+        "https://gitea.internal:3000/team/skills.git/info/refs?service=git-upload-pack"
+    );
+    let not_allowed = RepoUrlPolicy {
+        allow_insecure_http: true,
+        insecure_http_hosts: vec![],
+    };
+    assert!(
+        SkillService::build_git_info_refs_url_with_policy(&repo, false, &not_allowed)
+            .unwrap()
+            .starts_with("https://")
+    );
+}
+
+#[test]
+fn plaintext_token_guard_covers_every_download_path() {
+    let allowed = RepoUrlPolicy {
+        allow_insecure_http: true,
+        insecure_http_hosts: vec!["gitea.internal:3000".into()],
+    };
+    let err = SkillService::ensure_no_plaintext_token_with_policy(
+        "gitea.internal:3000",
+        Some("secret"),
+        &allowed,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("INSECURE_HTTP_WITH_TOKEN"));
+    assert!(err.contains("gitea.internal:3000"));
+
+    // 不带令牌，或主机没放行，都不拦
+    assert!(SkillService::ensure_no_plaintext_token_with_policy(
+        "gitea.internal:3000",
+        None,
+        &allowed
+    )
+    .is_ok());
+    assert!(SkillService::ensure_no_plaintext_token_with_policy(
+        "gitea.internal:3000",
+        Some("secret"),
+        &RepoUrlPolicy {
+            allow_insecure_http: false,
+            insecure_http_hosts: vec!["gitea.internal:3000".into()],
+        }
+    )
+    .is_ok());
 }
 
 #[test]

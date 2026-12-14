@@ -10,6 +10,7 @@ import { useBackupManager } from "@/hooks/useBackupManager";
 import {
   useAddSkillRepo,
   useDiscoverableSkills,
+  useInsecureSkillHttpSettings,
   useRefreshDiscoverableSkills,
   useRemoveSkillRepo,
   useSkillRepoTokenActions,
@@ -37,11 +38,21 @@ vi.mock("@/lib/api/skills", () => ({
 }));
 vi.mock("@/lib/api", () => ({ backupsApi: apiMocks }));
 
+const settingsMocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  save: vi.fn(),
+}));
+vi.mock("@/lib/api/settings", () => ({ settingsApi: settingsMocks }));
+
 beforeEach(() => {
   localStorage.clear();
   Object.values(apiMocks).forEach((mock) => mock.mockReset());
+  settingsMocks.get.mockReset();
+  settingsMocks.save.mockReset();
   apiMocks.getRepos.mockResolvedValue([]);
   apiMocks.listDbBackups.mockResolvedValue([]);
+  settingsMocks.get.mockResolvedValue({});
+  settingsMocks.save.mockResolvedValue(true);
 });
 
 const DISCOVERABLE = ["skills", "discoverable"];
@@ -455,6 +466,50 @@ describe("useRefreshDiscoverableSkills", () => {
       localStorage.getItem("cc-switch-cache:skills.discoverable.v1") ?? "{}",
     ) as SkillDiscoveryResult;
     expect(persisted.skills?.map((s) => s.name)).toEqual(["public-skill"]);
+    queryClient.clear();
+  });
+
+  it("drops stale failures and forces discovery after allowing a plaintext host", async () => {
+    const hostRepo: SkillRepo = {
+      ...repoA,
+      host: "gitea.internal:3000",
+    };
+    localStorage.setItem(
+      "cc-switch-cache:skills.discoverable.v1",
+      JSON.stringify({
+        skills: [],
+        failures: [{ owner: "a", name: "one", branch: "main", error: "tls" }],
+        repoConfig: skillRepoConfigKey([hostRepo]),
+      }),
+    );
+    apiMocks.getRepos.mockResolvedValue([hostRepo]);
+    settingsMocks.get.mockResolvedValue({
+      allowInsecureSkillHttp: false,
+      insecureSkillHttpHosts: [],
+    });
+    apiMocks.discoverAvailable.mockResolvedValue({
+      skills: [],
+      failures: [],
+    });
+
+    const { queryClient, wrapper } = setup();
+    queryClient.setQueryData<SkillRepo[]>(["skills", "repos"], [hostRepo]);
+    const { result } = renderHook(() => useInsecureSkillHttpSettings(), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.allowHost("gitea.internal:3000");
+    });
+
+    const persisted = JSON.parse(
+      localStorage.getItem("cc-switch-cache:skills.discoverable.v1") ?? "{}",
+    ) as SkillDiscoveryResult;
+    expect(persisted.failures).toEqual([]);
+
+    renderHook(() => useDiscoverableSkills(), { wrapper });
+    await vi.waitFor(() =>
+      expect(apiMocks.discoverAvailable).toHaveBeenCalledWith(true),
+    );
     queryClient.clear();
   });
 });
