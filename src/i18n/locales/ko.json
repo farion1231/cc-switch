@@ -5413,6 +5413,7 @@
       "upToDate": "{{name}}은(는) 이미 최신 버전입니다",
       "updateFailed": "{{name}}을(를) 업데이트할 수 없습니다",
       "updateNeedsReinstall": "이 플러그인은 이전 버전의 Antigravity가 사용하던 폴더에 있어 CC Switch가 업데이트할 수 없습니다. 제거한 뒤 탐색에서 다시 설치하면 최신 버전을 받을 수 있습니다.",
+      "updateUnsupportedSource": "이 플러그인은 Antigravity 마켓플레이스에서 설치되지 않았기 때문에(예: GitHub 주소나 로컬 폴더에서 설치했거나 다른 도구에서 가져옴) CC Switch가 새 버전을 확인하거나 업데이트할 수 없습니다. 처음 설치한 곳에서 업데이트하세요. 예를 들어 터미널에서 agy plugin install <원래 주소>를 다시 실행하면 됩니다.",
       "refreshed": "마켓플레이스를 새로 고쳤습니다",
       "refreshFailed": "마켓플레이스를 새로 고칠 수 없습니다",
       "marketAdded": "마켓플레이스 {{source}}을(를) 추가했습니다",

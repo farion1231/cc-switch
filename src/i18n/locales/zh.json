@@ -5413,6 +5413,7 @@
       "upToDate": "{{name}} 已是最新版本",
       "updateFailed": "更新 {{name}} 失败",
       "updateNeedsReinstall": "这个插件装在旧版 Antigravity 用的目录里，CC Switch 无法替它更新。卸载后在「发现」里重新安装，就能装上最新版本。",
+      "updateUnsupportedSource": "这个插件不是从 Antigravity 市场安装的（例如从 GitHub 地址、本地目录安装或从其他工具导入），CC Switch 查不到它的新版本，也无法替它更新。请从原来的安装来源更新，例如在终端重新执行 agy plugin install <原安装地址>。",
       "refreshed": "插件市场已刷新",
       "refreshFailed": "刷新插件市场失败",
       "marketAdded": "已添加市场 {{source}}",

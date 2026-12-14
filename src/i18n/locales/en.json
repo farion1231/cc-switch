@@ -5413,6 +5413,7 @@
       "upToDate": "{{name}} is already up to date",
       "updateFailed": "Couldn't update {{name}}",
       "updateNeedsReinstall": "This plugin is in a folder used by older versions of Antigravity, so CC Switch can't update it. Uninstall it, then install it again from Discover to get the latest version.",
+      "updateUnsupportedSource": "This plugin wasn't installed from an Antigravity marketplace (for example, it came from a GitHub URL or a local folder, or was imported from another tool), so CC Switch can't check for or install updates. Update it from where you installed it, for example by running agy plugin install <original address> again in a terminal.",
       "refreshed": "Marketplaces refreshed",
       "refreshFailed": "Couldn't refresh marketplaces",
       "marketAdded": "Added marketplace {{source}}",

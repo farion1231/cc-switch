@@ -5326,6 +5326,7 @@
       "upToDate": "{{name}} zaten güncel",
       "updateFailed": "{{name}} güncellenemedi",
       "updateNeedsReinstall": "Bu eklenti Antigravity'nin eski sürümlerinin kullandığı bir klasörde olduğu için CC Switch onu güncelleyemez. En son sürümü almak için kaldırın, ardından Keşfet'ten yeniden yükleyin.",
+      "updateUnsupportedSource": "Bu eklenti bir Antigravity pazar yerinden yüklenmediği için (örneğin bir GitHub adresinden ya da yerel bir klasörden yüklendi veya başka bir araçtan içe aktarıldı) CC Switch yeni sürümü denetleyemez ve onu güncelleyemez. Eklentiyi yüklediğiniz kaynaktan güncelleyin; örneğin terminalde agy plugin install <özgün adres> komutunu yeniden çalıştırın.",
       "refreshed": "Pazar yerleri yenilendi",
       "refreshFailed": "Pazar yerleri yenilenemedi",
       "marketAdded": "{{source}} pazar yeri eklendi",
