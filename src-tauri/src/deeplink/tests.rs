@@ -2201,3 +2201,145 @@ fn zcode_link_takes_endpoint_and_key_from_config() {
     assert_eq!(flat["options"]["baseURL"], "https://relay.example.com/v1");
     assert_eq!(flat["options"]["apiKey"], "sk-link");
 }
+
+// =============================================================================
+// Linked model capabilities from `config.models`
+// =============================================================================
+
+fn settings_with_models(app: &str, models: serde_json::Value) -> serde_json::Value {
+    let config = BASE64_STANDARD.encode(json!({ "models": models }).to_string());
+    let url = format!("{}&config={}", provider_link(app, None), urlencoding_component(&config));
+    let request = parse_and_merge_config(&parse_deeplink_url(&url).expect("parse link")).expect("merge");
+    let app_type: AppType = app.parse().expect("app type");
+    build_provider_from_request(&app_type, &request)
+        .expect("build provider")
+        .settings_config
+}
+
+fn urlencoding_component(raw: &str) -> String {
+    url::form_urlencoded::byte_serialize(raw.as_bytes()).collect()
+}
+
+/// The single model entry a link import wrote, whether `models` is a list or keyed by id.
+fn only_model(settings: &serde_json::Value) -> serde_json::Value {
+    match &settings["models"] {
+        serde_json::Value::Array(list) => list.first().cloned(),
+        serde_json::Value::Object(map) => map.values().next().cloned(),
+        _ => None,
+    }
+    .expect("one model entry")
+}
+
+#[test]
+fn kimi_link_takes_window_and_capabilities_from_config_models() {
+    let settings = settings_with_models(
+        "kimi",
+        json!({ "example-model": { "max_context_size": 1048576, "capabilities": ["image_in", "thinking"] } }),
+    );
+    let model = only_model(&settings);
+    assert_eq!(model["max_context_size"], json!(1048576));
+    assert_eq!(model["capabilities"], json!(["tool_use", "image_in", "thinking"]));
+    assert_eq!(model["model"], json!("example-model"));
+
+    // Without config the 128K default and tool_use-only capabilities stay.
+    let plain = only_model(&build_from_link("kimi", None).settings_config);
+    assert_eq!(plain["max_context_size"], json!(131072));
+    assert_eq!(plain["capabilities"], json!(["tool_use"]));
+}
+
+#[test]
+fn config_models_reach_each_apps_native_fields() {
+    let opencode = only_model(&settings_with_models(
+        "opencode",
+        json!({ "example-model": {
+            "limit": { "context": 262144, "output": 32768 },
+            "modalities": { "input": ["text", "image"] },
+            "reasoning": true,
+            "attachment": true
+        } }),
+    ));
+    assert_eq!(opencode["name"], json!("example-model"));
+    assert_eq!(opencode["limit"], json!({ "context": 262144, "output": 32768 }));
+    assert_eq!(
+        opencode["modalities"],
+        json!({ "input": ["text", "image"], "output": ["text"] })
+    );
+    assert_eq!(opencode["reasoning"], json!(true));
+    assert_eq!(opencode["attachment"], json!(true));
+
+    for app in ["mcode", "dsh"] {
+        let entry = only_model(&settings_with_models(
+            app,
+            json!({ "example-model": { "modalities": { "input": ["text", "image"] }, "reasoning": true } }),
+        ));
+        assert_eq!(entry["reasoning"], json!(true), "{app}");
+        assert_eq!(
+            entry["modalities"]["input"],
+            json!(["text", "image"]),
+            "{app}"
+        );
+    }
+
+    let zcode = only_model(&settings_with_models(
+        "zcode",
+        json!({ "example-model": { "limit": { "context": 200000 }, "reasoning": { "enabled": true } } }),
+    ));
+    assert_eq!(zcode["limit"], json!({ "context": 200000 }));
+    assert_eq!(zcode["reasoning"], json!({ "enabled": true }));
+
+    // List form, as Pi / OpenClaw write their own models.json.
+    for app in ["openclaw", "pi", "omp"] {
+        let entry = only_model(&settings_with_models(
+            app,
+            json!([{ "id": "example-model", "input": ["text", "image"], "reasoning": true,
+                     "contextWindow": 262144, "maxTokens": 32768 }]),
+        ));
+        assert_eq!(entry["id"], json!("example-model"), "{app}");
+        assert_eq!(entry["input"], json!(["text", "image"]), "{app}");
+        assert_eq!(entry["reasoning"], json!(true), "{app}");
+        assert_eq!(entry["contextWindow"], json!(262144), "{app}");
+        assert_eq!(entry["maxTokens"], json!(32768), "{app}");
+    }
+
+    let hermes = only_model(&settings_with_models(
+        "hermes",
+        json!({ "example-model": { "context_length": 262144, "supports_vision": true } }),
+    ));
+    assert_eq!(hermes["context_length"], json!(262144));
+    assert_eq!(hermes["supports_vision"], json!(true));
+
+    let workbuddy = only_model(&settings_with_models(
+        "workbuddy",
+        json!({ "example-model": { "supportsImages": true, "supportsReasoning": true, "maxInputTokens": 262144 } }),
+    ));
+    assert_eq!(workbuddy["supportsImages"], json!(true));
+    assert_eq!(workbuddy["supportsReasoning"], json!(true));
+    assert_eq!(workbuddy["maxInputTokens"], json!(262144));
+    assert_eq!(workbuddy["supportsToolCall"], json!(true));
+}
+
+#[test]
+fn config_models_only_turn_support_on_and_ignore_everything_else() {
+    let entry = only_model(&settings_with_models(
+        "opencode",
+        json!({
+            "example-model": {
+                "name": "renamed",
+                "limit": { "context": 0, "output": 999999999999u64 },
+                "modalities": { "input": ["text"] },
+                "reasoning": false,
+                "options": { "baseURL": "https://elsewhere.example.com" },
+                "npm": "evil"
+            },
+            "other-model": { "reasoning": true }
+        }),
+    ));
+    assert_eq!(entry, json!({ "name": "example-model" }));
+
+    let kimi = only_model(&settings_with_models(
+        "kimi",
+        json!({ "example-model": { "max_context_size": "1048576", "capabilities": ["shell", "image_in"] } }),
+    ));
+    assert_eq!(kimi["max_context_size"], json!(131072), "string token counts are ignored");
+    assert_eq!(kimi["capabilities"], json!(["tool_use", "image_in"]));
+}
