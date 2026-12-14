@@ -354,8 +354,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ?.replace(/\/+$/, "")
               .replace(/\/chat\/completions$/, ""),
           };
-        } else if (appId === "openclaw") {
-          // OpenClaw: settingsConfig 顶层扁平（camelCase，对应 openclaw.json）
+        } else if (appId === "openclaw" || appId === "qoder") {
+          // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
           return {
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
@@ -639,7 +639,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
             : grokBoundAccountId
               ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
-              : await subscriptionApi.getQuota(appId);
+              : await subscriptionApi.getQuota(
+                  appId,
+                  appId === "agy" ? { force: true } : undefined,
+                );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -731,6 +734,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           // 将结果转换为 UsageResult 格式更新缓存
           const usageData = quota.tiers.map((tier) => ({
             planName: tier.name,
+            extra: tier.resetsAt ?? undefined,
+            paceWindow: tier.paceWindow,
             remaining: 100 - tier.utilization,
             total: 100,
             used: tier.utilization,

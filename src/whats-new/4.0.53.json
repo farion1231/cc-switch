@@ -1,0 +1,33 @@
+{
+  "version": "4.0.53",
+  "items": [
+    {
+      "type": "new",
+      "zh": "授权中心的每个官方账号都有了自己的供应商卡片",
+      "zh-TW": "授權中心的每個官方帳號都有了自己的供應商卡片",
+      "en": "Each official account now gets its own provider card",
+      "ja": "各公式アカウントに専用のプロバイダーカードを追加"
+    },
+    {
+      "type": "new",
+      "zh": "路由模式下可把发往上游的请求改成流式或非流式",
+      "zh-TW": "路由模式下可把發往上游的請求改成串流或非串流",
+      "en": "In routing, requests to an upstream can be forced to stream or not stream",
+      "ja": "ルーティング時、上流へのリクエストをストリーミング／非ストリーミングに変更可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "Grok Build 接 Chat、Anthropic 上游时不再报错",
+      "zh-TW": "Grok Build 接 Chat、Anthropic 上游時不再報錯",
+      "en": "Grok Build works again through OpenAI Chat and Anthropic upstreams",
+      "ja": "Grok Build が OpenAI Chat・Anthropic 上流経由で再び使えるように"
+    },
+    {
+      "type": "fix",
+      "zh": "Codex 保留你自己起的供应商 id，以前的会话可以接着用",
+      "zh-TW": "Codex 保留你自己取的供應商 id，以前的工作階段可以接著用",
+      "en": "Codex keeps your own provider ids, so older sessions can resume",
+      "ja": "Codex で独自のプロバイダー ID を保持し、以前のセッションを再開可能に"
+    }
+  ]
+}

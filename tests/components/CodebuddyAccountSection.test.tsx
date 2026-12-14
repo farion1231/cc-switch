@@ -157,7 +157,7 @@ describe("CodebuddyAccountSection", () => {
       await screen.findByRole("menuitem", { name: /删除/ }),
     ).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole("menuitem", { name: "切换 CodeBuddy 到这个账号" }),
+      screen.getByRole("menuitem", { name: "切换 CodeBuddy CLI 到这个账号" }),
     );
     await waitFor(() =>
       expect(mocks.setDefault).toHaveBeenCalledWith(

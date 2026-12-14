@@ -5,7 +5,7 @@ use crate::error::AppError;
 use crate::provider::{Provider, ProviderMeta};
 use indexmap::IndexMap;
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::LazyLock};
 
 #[cfg(test)]
 #[path = "providers_tests.rs"]
@@ -46,7 +46,8 @@ fn row_to_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
 }
 
 impl Database {
-    /// Detach Codex providers bound to these deleted local accounts, atomically.
+    /// Detach non-official Codex providers bound to deleted local accounts, atomically.
+    /// Logout keeps official cards bound. Explicit removal deletes them separately.
     /// Only this device's account IDs are passed in: provider rows sync across
     /// devices, and a row bound to another device's account must stay bound.
     /// Keep raw JSON so unrelated and future metadata survives the update.
@@ -101,10 +102,10 @@ impl Database {
             let mut provider = Provider::with_id(id.clone(), String::new(), settings.clone(), None);
             provider.category = category;
             provider.meta = Some(serde_json::from_value(meta.clone()).map_err(parse_error)?);
-            if provider.category.is_none()
-                && crate::proxy::providers::is_codex_official_provider(&provider)
-            {
-                provider.category = Some("official".to_string());
+            // Official account cards are never converted to unbound cards.
+            // Otherwise they would become native-login cards and appear on every device.
+            if crate::services::provider::codex_direct::is_official(&provider) {
+                continue;
             }
             meta.as_object_mut()
                 .ok_or_else(|| AppError::Config(format!("供应商 {id} 的 meta 必须是对象")))?
@@ -192,6 +193,43 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))
     }
 
+    pub(super) fn routing_current_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        proxy_id: Option<&str>,
+        local_id: Option<&str>,
+    ) -> Result<Option<Provider>, AppError> {
+        // Match mode::current's pointer precedence within the routing snapshot.
+        static QUERY: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{PROVIDER_SELECT}
+                 WHERE app_type = ?1 AND id = COALESCE(
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?2),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?3),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1)
+                 )"
+            )
+        });
+        let current = conn
+            .prepare_cached(&QUERY)?
+            .query_row(params![app_type, proxy_id, local_id], |row| {
+                super::read_row(row, row_to_provider)
+            })
+            .optional()?;
+        match current {
+            Some(Ok(provider)) => Ok(Some(provider)),
+            Some(Err(entry)) => {
+                log::warn!(
+                    "故障转移: 跳过读不出来的当前供应商 {}: {}",
+                    entry.id,
+                    entry.error
+                );
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
     /// 路由只加载故障转移队列；端点一次批量读取，避免每张卡再查一次。
     pub(super) fn load_providers(
         &self,
@@ -199,6 +237,14 @@ impl Database {
         failover_only: bool,
     ) -> Result<Rows<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
+        Self::load_providers_on_conn(&conn, app_type, failover_only)
+    }
+
+    pub(super) fn load_providers_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        failover_only: bool,
+    ) -> Result<Rows<Provider>, AppError> {
         let query = if failover_only {
             format!(
                 "{PROVIDER_SELECT} WHERE app_type = ?1 AND in_failover_queue = 1
@@ -492,6 +538,23 @@ impl Database {
         }
 
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Delete all cards for one removed account in a single statement, including their endpoints.
+    pub(crate) fn delete_provider_rows(
+        &self,
+        app_type: &AppType,
+        ids: &[String],
+    ) -> Result<(), AppError> {
+        if !ids.is_empty() {
+            let ids =
+                serde_json::to_string(ids).map_err(|source| AppError::JsonSerialize { source })?;
+            lock_conn!(self.conn).execute(
+                "DELETE FROM providers WHERE app_type = ?1 AND id IN (SELECT value FROM json_each(?2))",
+                params![app_type, ids],
+            )?;
+        }
         Ok(())
     }
 
@@ -809,7 +872,9 @@ impl Database {
     /// 比 `get_all_providers` 轻量得多：只读 id 列、无 endpoint 子查询、首条命中即返回。
     /// 用于 `import_default_config` 决定是否跳过 live 导入。
     pub fn has_non_official_seed_provider(&self, app_type: &AppType) -> Result<bool, AppError> {
-        use crate::database::dao::providers_seed::is_official_seed_id;
+        use crate::database::dao::providers_seed::{
+            is_official_account_card_id, is_official_seed_id,
+        };
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare("SELECT id FROM providers WHERE app_type = ?1")
@@ -819,7 +884,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         while let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
             let id: String = row.get(0).map_err(|e| AppError::Database(e.to_string()))?;
-            if !is_official_seed_id(&id) {
+            if !is_official_seed_id(&id) && !is_official_account_card_id(&id) {
                 return Ok(true);
             }
         }
@@ -827,7 +892,7 @@ impl Database {
     }
 
     /// 计算指定 app 下一个可用的 sort_index（追加到末尾）。
-    fn next_sort_index_for_app(&self, app_type: &AppType) -> Result<usize, AppError> {
+    pub(crate) fn next_sort_index_for_app(&self, app_type: &AppType) -> Result<usize, AppError> {
         let conn = lock_conn!(self.conn);
         let max: Option<i64> = conn
             .query_row(

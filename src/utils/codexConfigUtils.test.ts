@@ -93,6 +93,18 @@ experimental_bearer_token = "stale-table-key"
 
     expect(extractCodexExperimentalBearerToken(input)).toBe("top-level-key");
   });
+
+  it("treats gcp as reserved, matching the backend list", () => {
+    // Codex 0.177 reserves gcp as a built-in provider (override tables allowed).
+    const input = `model_provider = "gcp"
+experimental_bearer_token = "top-level-key"
+
+[model_providers.gcp]
+experimental_bearer_token = "stale-table-key"
+`;
+
+    expect(extractCodexExperimentalBearerToken(input)).toBe("top-level-key");
+  });
 });
 
 describe("Codex model name config helpers", () => {

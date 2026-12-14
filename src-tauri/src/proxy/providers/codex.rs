@@ -207,7 +207,8 @@ pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint
 }
 
 /// Whether a native-Responses Codex upstream needs Codex `namespace`/plugin
-/// tool declarations flattened before forwarding, plus xAI schema sanitization.
+/// tool declarations flattened before forwarding, plus (for xAI) schema
+/// sanitization.
 ///
 /// Codex 0.142+ emits ChatGPT-backend-private `{"type":"namespace",…}` tool
 /// shapes that strict third-party Responses gateways reject with
@@ -221,7 +222,34 @@ pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint
 /// Copilot. Call only on native Responses paths, with the resolved outbound
 /// model: a Copilot card can serve both Grok and non-Grok models.
 /// See farion1231/cc-switch#6815.
+///
+/// Also covers Muse models served through an OpenCode (Zen) route: Zen
+/// accepts namespace-typed tool declarations, but its Muse backend returns
+/// function calls flattened with a dot (`mcp__x.y`) and without the
+/// `namespace` field, which Codex rejects as an unsupported call. Flattening
+/// to the `<namespace>__<child>` shape (which Zen echoes back unchanged) and
+/// restoring on the way back keeps dispatch working. Other models served by
+/// the same OpenCode route (e.g. DeepSeek) preserve namespaces natively and
+/// deliberately stay on the unflattened passthrough.
+/// See farion1231/cc-switch#10431.
 pub fn provider_needs_responses_namespace_flatten(
+    provider: &Provider,
+    outbound_model: Option<&str>,
+) -> bool {
+    provider_needs_xai_responses_sanitize(provider, outbound_model)
+        || provider_is_opencode_muse_native_responses(provider, outbound_model)
+}
+
+/// Whether a native-Responses Codex upstream needs the xAI-specific
+/// request/response sanitizers (strict-schema stripping, unknown-model
+/// remapping, whole-float argument normalization) that accompany namespace
+/// flattening on xAI routes. Decoupled from
+/// [`provider_needs_responses_namespace_flatten`]: a route can need namespace
+/// flattening without being xAI (OpenCode-routed Muse, #10431), and applying
+/// xAI model remapping / schema stripping there would corrupt foreign
+/// requests. Only call on native Responses paths, with the resolved outbound
+/// model, mirroring the flatten gate.
+pub fn provider_needs_xai_responses_sanitize(
     provider: &Provider,
     outbound_model: Option<&str>,
 ) -> bool {
@@ -237,9 +265,29 @@ pub fn provider_needs_responses_namespace_flatten(
             }))
 }
 
+/// True when this Codex provider talks native Responses to OpenCode's Zen
+/// routes (`opencode.ai`) and the outbound model is a Muse model, whose Zen
+/// backend flattens namespace tool names on the way back (#10431).
+fn provider_is_opencode_muse_native_responses(
+    provider: &Provider,
+    outbound_model: Option<&str>,
+) -> bool {
+    outbound_model.is_some_and(|model| {
+        model
+            .trim()
+            .as_bytes()
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"muse-"))
+    }) && provider_is_native_responses_to_hosts(provider, &["opencode.ai"])
+}
+
 /// True when this Codex provider talks native Responses to first-party xAI
 /// (`api.x.ai`), including API-key Grok cards that are not `xai_oauth`.
 fn provider_is_xai_native_responses(provider: &Provider) -> bool {
+    provider_is_native_responses_to_hosts(provider, &["api.x.ai"])
+}
+
+fn provider_is_native_responses_to_hosts(provider: &Provider, hosts: &[&str]) -> bool {
     let config_text = provider
         .settings_config
         .get("config")
@@ -254,7 +302,7 @@ fn provider_is_xai_native_responses(provider: &Provider) -> bool {
     }
 
     extract_codex_base_url(config_text)
-        .is_some_and(|url| crate::codex_config::codex_url_host_matches_any(&url, &["api.x.ai"]))
+        .is_some_and(|url| crate::codex_config::codex_url_host_matches_any(&url, hosts))
 }
 
 /// 原生 Responses 透传的响应要不要补齐函数调用的身份与迟到参数（见 `responses_late_arguments`）：

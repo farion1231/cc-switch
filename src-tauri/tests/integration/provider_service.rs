@@ -407,10 +407,10 @@ fn turning_off_login_preservation_reapplies_the_current_third_party_codex_provid
                 "Third Party".to_string(),
                 json!({
                     "auth": {"OPENAI_API_KEY": "third-party-key"},
-                    "config": r#"model_provider = "tp"
+                    "config": r#"model_provider = "custom"
 model = "gpt-5.4"
 
-[model_providers.tp]
+[model_providers.custom]
 name = "Third Party"
 base_url = "https://third-party.example/v1"
 wire_api = "responses"
@@ -1681,6 +1681,7 @@ fn switch_codex_ignores_a_broken_claude_json() {
                 copilot: false,
                 codebuddy: false,
                 zcode: false,
+                qoder: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1752,6 +1753,7 @@ fn sync_all_enabled_reports_broken_app_but_projects_the_rest() {
                 copilot: false,
                 codebuddy: false,
                 zcode: false,
+                qoder: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -3678,6 +3680,41 @@ fn claude_editor_never_leaves_the_row_and_live_apart() {
     );
 }
 
+/// #7724：官方卡编辑器的后端契约。前端给 Grok Official 开配置入口后，编辑器显示的
+/// 应是「切到官方之后」的 live 投影：官方态激活拿走 `models.default`，用户的其余
+/// 内容（含自己的 `[model.*]` 表）原样显示；官方行的空快照不进视图。
+#[test]
+fn grok_editor_view_for_official_card_projects_live_without_models_default() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let home = ensure_test_home();
+
+    let grok_dir = home.join(".grok");
+    std::fs::create_dir_all(&grok_dir).expect("create grok dir");
+    let live = "# mine\n[ui]\ntheme = \"dark\"\n\n[models]\ndefault = \"mine\"\n\n[model.mine]\nmodel = \"m\"\nname = \"Mine\"\n";
+    std::fs::write(grok_dir.join("config.toml"), live).expect("seed live config");
+
+    let state = create_test_state().expect("create test state");
+    let view = ProviderService::editor_view(
+        &state,
+        AppType::GrokBuild,
+        &json!({ "config": "" }),
+        Some("official"),
+    )
+    .expect("official editor view");
+
+    let shown = view.settings["config"].as_str().expect("config text");
+    assert!(
+        shown.starts_with("# mine\n[ui]\ntheme = \"dark\"\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("[model.mine]"), "{shown}");
+    assert!(
+        !shown.contains("default"),
+        "official state takes models.default away: {shown}"
+    );
+}
+
 /// Codex 官方卡的编辑器：auth.json 框显示盘上真实的登录（Codex 轮换过 token，行里旧版
 /// 回填的快照早就对不上了）；不改直接保存，行里原来的 auth 不变、盘上的登录也不动。
 #[test]
@@ -3996,14 +4033,22 @@ fn grok_editor_unbinding_current_card_restores_cli_login() {
     let mut provider = row.clone();
     provider.meta = None;
     provider.settings_config = view.settings.clone();
-    ProviderService::update_from_editor(
+    assert!(ProviderService::update_from_editor(
         &state,
         AppType::GrokBuild,
         None,
         provider,
         Some(editor_save(&view.settings, "refuse")),
     )
-    .expect("save unbound card");
+    .is_err());
+    assert!(stash_path.exists(), "rejected unbind must keep the stash");
+
+    state
+        .db
+        .save_provider(&AppType::GrokBuild, &grok_official("grok-unbound", None))
+        .expect("save unbound card");
+    ProviderService::switch(&state, AppType::GrokBuild, "grok-unbound")
+        .expect("switch to unbound card");
 
     let auth: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&auth_path).unwrap()).unwrap();

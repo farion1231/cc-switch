@@ -32,11 +32,14 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use dao::providers_seed::is_official_account_card_id;
+
 // DAO 类型导出供外部使用
 pub use dao::custom_icons::{CustomIconEntry, CUSTOM_ICONS_KEY};
 pub(crate) use dao::providers_seed::{
-    is_official_seed_id, CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID, CODEX_OFFICIAL_PROVIDER_ID,
-    GROKBUILD_OFFICIAL_PROVIDER_ID,
+    is_official_seed_id, official_seed_for_app, CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID,
+    CODEX_OFFICIAL_PROVIDER_ID, GROKBUILD_OFFICIAL_PROVIDER_ID, OFFICIAL_ACCOUNT_CARD_INFIX,
 };
 pub(crate) use dao::proxy::{PRICING_SOURCE_REQUEST, PRICING_SOURCE_RESPONSE};
 pub use dao::FailoverQueueItem;
@@ -55,7 +58,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// 当前 Schema 版本号
 /// 每次修改表结构时递增，并在 schema.rs 中添加相应的迁移逻辑
-pub(crate) const SCHEMA_VERSION: i32 = 30;
+pub(crate) const SCHEMA_VERSION: i32 = 31;
 
 /// 安全地序列化 JSON，避免 unwrap panic
 pub(crate) fn to_json_string<T: Serialize>(value: &T) -> Result<String, AppError> {
@@ -232,6 +235,16 @@ impl Database {
         Ok(())
     }
 
+    /// 释放 SQLite 页缓存里不再活跃的冷页（如全量扫描、定期维护或进入轻量模式后），
+    /// 避免 16 MiB 页缓存常驻物理内存。热路径配置读写已有 `ProxyReadCache` 兜底。
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = lock_recovering(&self.conn) {
+            if let Err(e) = conn.execute_batch("PRAGMA shrink_memory;") {
+                log::debug!("PRAGMA shrink_memory 失败: {e}");
+            }
+        }
+    }
+
     /// 初始化数据库连接并创建表
     ///
     /// 数据库文件位于 `~/.cc-switch/cc-switch.db`
@@ -270,7 +283,10 @@ impl Database {
                 .map_err(|e| AppError::Database(e.to_string()))?;
         }
         Self::configure_connection(&conn)?;
-        let read_cache = Arc::new(read_cache::ProxyReadCache::default());
+        let read_cache = Arc::new(read_cache::ProxyReadCache {
+            failover_reader: Some(Mutex::new(dao::failover::FailoverReader::open(&db_path)?)),
+            ..Default::default()
+        });
         register_db_change_hook(&conn, read_cache.clone());
 
         let db = Self {

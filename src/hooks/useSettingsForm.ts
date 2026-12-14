@@ -28,7 +28,7 @@ const isSupportedLanguage = (lang?: string | null): boolean => {
   return isLanguage(normalized) || normalized.startsWith("zh-");
 };
 
-function normalizeSettings(
+export function normalizeSettings(
   data: Settings,
   readPersistedLanguage: () => Language,
 ): SettingsFormState {

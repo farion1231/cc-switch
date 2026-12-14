@@ -27,7 +27,8 @@
 │   ├── 3.2 Prompts Management
 │   ├── 3.3 Skills Management
 │   ├── 3.4 Session Manager
-│   └── 3.5 Workspace & Memory
+│   ├── 3.5 Workspace & Memory
+│   └── 3.6 Plugin Management
 │
 ├── 4. Local Routing & High Availability
 │   ├── 4.1 Local Routing Service
@@ -76,6 +77,7 @@
 | [3.3-skills.md](./3-extensions/3.3-skills.md) | Discover skills, install/uninstall, repository management |
 | [3.4-sessions.md](./3-extensions/3.4-sessions.md) | Session Manager: browse, search, resume, delete sessions |
 | [3.5-workspace.md](./3-extensions/3.5-workspace.md) | Workspace files and daily memory (OpenClaw) |
+| [3.6-plugins.md](./3-extensions/3.6-plugins.md) | Install, enable, update and uninstall plugins; plugin marketplaces |
 
 ### 4. Local Routing & High Availability
 

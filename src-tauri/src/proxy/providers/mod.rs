@@ -48,6 +48,7 @@ pub mod transform_codex_responses_namespace;
 pub mod transform_codex_responses_reorder;
 pub mod transform_codex_responses_xai_sanitize;
 pub mod transform_gemini;
+pub mod transform_native_responses;
 pub mod transform_responses;
 pub mod xai_oauth_auth;
 
@@ -95,9 +96,10 @@ pub use codex::{
     codex_stack_upstream_rejects_web_search, inject_codex_chat_prompt_cache_key,
     is_codex_official_provider, is_codex_responses_endpoint,
     provider_needs_responses_late_arguments_repair, provider_needs_responses_namespace_flatten,
-    resolve_codex_catalog_tool_profile, resolve_codex_chat_reasoning_config,
-    should_convert_codex_responses_to_anthropic, should_convert_codex_responses_to_chat,
-    strip_codex_hosted_web_search, strip_codex_openai_only_request_fields,
+    provider_needs_xai_responses_sanitize, resolve_codex_catalog_tool_profile,
+    resolve_codex_chat_reasoning_config, should_convert_codex_responses_to_anthropic,
+    should_convert_codex_responses_to_chat, strip_codex_hosted_web_search,
+    strip_codex_openai_only_request_fields,
 };
 pub use gemini::GeminiAdapter;
 
@@ -142,7 +144,7 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy => return None,
-        AppType::ZCode => return None,
+        AppType::ZCode | AppType::Qoder => return None,
     })
 }
 

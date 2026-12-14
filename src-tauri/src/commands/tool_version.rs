@@ -634,6 +634,7 @@ pub(super) enum ShellProbe {
 #[cfg(not(target_os = "windows"))]
 fn try_get_version(tool: &str) -> ShellProbe {
     use std::process::{Command, Stdio};
+    let tool = super::tool_executable(tool);
 
     let output = {
         let shell = std::env::var("SHELL")
