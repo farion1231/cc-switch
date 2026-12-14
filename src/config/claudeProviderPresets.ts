@@ -1998,9 +1998,65 @@ export const providerPresets: ProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.minimax.cn/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); DeepSeek-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "DeepSeek-Flash",
+      },
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax en",
+    family: "minimax",
+    planKey: "tokenPlan",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); DeepSeek-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "DeepSeek-Flash",
+      },
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.minimax.cn/anthropic",
@@ -2022,11 +2078,13 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#FF6B6B",
   },
   {
-    name: "MiniMax en",
+    name: "MiniMax Pay-as-you-go en",
     family: "minimax",
+    planKey: "payg",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
-    apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
