@@ -991,13 +991,9 @@ impl AgyAccountManager {
             return self.finish_switch(&mut store, account_id);
         }
 
-        let credential = target.credential;
-        let login = Arc::clone(&self.login);
-        let credential_for_check = credential.clone();
-        run_blocking(move || login.check_writable(&credential_for_check)).await?;
-
         store.switch_incomplete = true;
         self.persist(&store)?;
+        let credential = target.credential;
         let expected = refresh_token_of(&credential).map(str::to_string);
         self.bump_login_generation();
         let login = Arc::clone(&self.login);
@@ -1379,7 +1375,7 @@ pub(super) fn refresh_token_of(credential: &Value) -> Option<&str> {
 
 /// agy 1.5 `/logout` 后钥匙串可能留下不带令牌的元信息 JSON（如 writer_id / auth_method）。
 /// 带 refresh token 或 access token 的都不算；`token` 是别的形状的仍按认不出的格式暂存。
-pub(super) fn is_logged_out_metadata(credential: &Value) -> bool {
+fn is_logged_out_metadata(credential: &Value) -> bool {
     if !credential.is_object() {
         return false;
     }

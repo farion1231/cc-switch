@@ -31,6 +31,7 @@ const MAX_CODE_LEN: usize = 2_048;
 
 const HELP_TIMEOUT: Duration = Duration::from_secs(15);
 const LINK_WAIT: Duration = Duration::from_secs(30);
+const PLAN_SELECTION_PROMPT_MARKER: &[u8] = b"Enter plan number (";
 
 type ProbeCacheEntry = (Option<SystemTime>, u64, bool);
 static ACP_LOGIN_SUPPORT_CACHE: LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>> =
@@ -677,6 +678,48 @@ pub(crate) fn apply_browser_suppression(
     }
 }
 
+pub(super) async fn wait_for_plan_prompt(mut rx: watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// 持续排空子进程输出（避免后续输出触发 BrokenPipe），
+/// 并在 `agy login --no-browser` 输出多 Plan 交互选择提示（无尾随换行）时通知上层中止等待。
+pub(super) async fn drain_output_with_plan_detection<R: AsyncRead + Unpin>(
+    mut reader: R,
+    detect_plan_prompt: bool,
+    mut plan_prompt_tx: Option<watch::Sender<bool>>,
+) {
+    let mut buf = [0u8; 4096];
+    let mut tail: Vec<u8> = Vec::new();
+    let keep = PLAN_SELECTION_PROMPT_MARKER.len().saturating_sub(1);
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if detect_plan_prompt && plan_prompt_tx.is_some() {
+                    tail.extend_from_slice(&buf[..n]);
+                    if tail
+                        .windows(PLAN_SELECTION_PROMPT_MARKER.len())
+                        .any(|window| window == PLAN_SELECTION_PROMPT_MARKER)
+                    {
+                        if let Some(tx) = plan_prompt_tx.take() {
+                            let _ = tx.send(true);
+                        }
+                        tail.clear();
+                    } else if tail.len() > keep {
+                        let drain_len = tail.len() - keep;
+                        tail.drain(..drain_len);
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl RunningAcpLogin {
     /// 启动 `agy acp --login`，等到 stdout 给出合法 Google OAuth 链接再返回。
     #[allow(dead_code)]
@@ -694,14 +737,15 @@ impl RunningAcpLogin {
     ) -> Result<Self, AppError> {
         let display_cmd = mode.display_cmd();
         let mut command = crate::agy_config::background_command(bin);
-        // 显式移除 SSH_* 与强制文件存储开关，确保 agy 把令牌写回系统钥匙串而不是文件。
+        // 显式移除网关/Key、SSH_* 与强制文件存储开关，确保 agy 走 Google OAuth 并把令牌写回系统钥匙串。
         // 无 SSH 环境时 agy 1.5 的 `acp --login` 仍会按 $PATH 调起系统浏览器，
         // 这里始终通过 `apply_browser_suppression` 拦截，让前端 `deliverLoginLink()`
         // （配合 `browser_opened: false`）成为打开浏览器的唯一控制点。
+        for key in crate::agy_config::LAUNCH_CLEARED_ENV {
+            command.env_remove(key);
+        }
         command
             .args(mode.args())
-            .env_remove("GEMINI_API_KEY")
-            .env_remove("GOOGLE_GEMINI_BASE_URL")
             .env_remove("SSH_CONNECTION")
             .env_remove("SSH_CLIENT")
             .env_remove("SSH_TTY")
@@ -727,11 +771,14 @@ impl RunningAcpLogin {
         let stdout_pipe = guard.0.as_mut().expect("child present").stdout().take();
         let stderr_pipe = guard.0.as_mut().expect("child present").stderr().take();
 
-        if let Some(mut stderr) = stderr_pipe {
-            tokio::spawn(async move {
-                let mut sink = tokio::io::sink();
-                let _ = tokio::io::copy(&mut stderr, &mut sink).await;
-            });
+        let detect_plan_prompt = mode == InAppLoginMode::CliLoginNoBrowser;
+        let (plan_prompt_tx, plan_prompt_rx) = watch::channel(false);
+        if let Some(stderr) = stderr_pipe {
+            tokio::spawn(drain_output_with_plan_detection(
+                stderr,
+                detect_plan_prompt,
+                Some(plan_prompt_tx.clone()),
+            ));
         }
 
         let Some(stdout) = stdout_pipe else {
@@ -775,11 +822,11 @@ impl RunningAcpLogin {
             }
         };
 
-        // 继续排空 stdout，避免 agy 后续写入提示时遇到 BrokenPipe
-        tokio::spawn(async move {
-            let mut sink = tokio::io::sink();
-            let _ = tokio::io::copy(&mut stdout_reader, &mut sink).await;
-        });
+        tokio::spawn(drain_output_with_plan_detection(
+            stdout_reader,
+            detect_plan_prompt,
+            Some(plan_prompt_tx),
+        ));
 
         let stdin = Arc::new(Mutex::new(stdin_pipe));
         let stdin_for_waiter = Arc::clone(&stdin);
@@ -818,6 +865,18 @@ impl RunningAcpLogin {
                                 .to_string(),
                             }
                         }
+                    }
+                }
+                _ = wait_for_plan_prompt(plan_prompt_rx) => {
+                    log::warn!("[AgyAcpLogin] {display_cmd} 需要交互选择订阅计划，终止应用内登录");
+                    AcpLoginExit {
+                        success: false,
+                        message: AppError::localized(
+                            "agy.account.unified_plan_selection_required",
+                            "此账号关联了多个 Antigravity 订阅计划，需要在终端手动选择。请在终端运行 agy login 完成登录后，再到授权中心导入。",
+                            "This account has multiple Antigravity plans and requires interactive selection. Run `agy login` in a terminal to sign in, then import it in Auth Center.",
+                        )
+                        .to_string(),
                     }
                 }
                 _ = wait_for_cancel(&mut cancel_rx) => {
