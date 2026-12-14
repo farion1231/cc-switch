@@ -37,16 +37,31 @@ pub(super) struct Discovery {
 #[cfg(target_os = "macos")]
 const MACOS_QUIT_SCRIPT: &str = "on run argv\ntell application (item 1 of argv) to quit\nend run";
 
+/// macOS 桌面版识别：`Codex.app` 直接认定；`ChatGPT.app` 可能是独立聊天客户端，必须检查内含
+/// Codex CLI 资源，避免同时装有旧版 ChatGPT.app 和 Codex.app 时误判。
+#[cfg(any(target_os = "macos", test))]
+fn is_macos_codex_desktop_bundle(bundle: &Path) -> bool {
+    if bundle
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("Codex.app"))
+    {
+        return true;
+    }
+    crate::codex_config::CODEX_DESKTOP_CLI_IN_BUNDLE
+        .iter()
+        .any(|rel| bundle.join(rel).is_file())
+        || bundle
+            .join(crate::codex_config::CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE)
+            .is_file()
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn find_macos_codex_bundle_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     crate::codex_config::CODEX_DESKTOP_APP_BUNDLES
         .iter()
         .find_map(|bundle| {
-            crate::desktop_app::find_macos_bundle_in(
-                dirs,
-                bundle,
-                crate::codex_config::is_macos_codex_desktop_bundle,
-            )
+            crate::desktop_app::find_macos_bundle_in(dirs, bundle, is_macos_codex_desktop_bundle)
         })
 }
 
@@ -86,7 +101,7 @@ pub(super) fn is_current(target: &Path, key: &CacheKey) -> bool {
         return false;
     }
     if key.app == AppType::Codex {
-        return crate::codex_config::is_macos_codex_desktop_bundle(target);
+        return is_macos_codex_desktop_bundle(target);
     }
     if key.app == AppType::Agy {
         return !target.join("Contents/Resources/app/product.json").is_file();
