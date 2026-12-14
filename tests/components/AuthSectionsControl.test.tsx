@@ -121,7 +121,7 @@ describe("authSectionOrder helpers", () => {
     ).toBeUndefined();
   });
 
-  it("reorders sections while preserving previously saved hidden-app tail", () => {
+  it("reorders sections while preserving unavailable saved IDs in their slots", () => {
     expect(
       reorderAuthSections(
         ["claude_official", "github_copilot", "codex_oauth"],
@@ -130,10 +130,10 @@ describe("authSectionOrder helpers", () => {
         ["kimi_oauth", "unknown_id"],
       ),
     ).toEqual([
+      "kimi_oauth",
       "codex_oauth",
       "claude_official",
       "github_copilot",
-      "kimi_oauth",
     ]);
 
     expect(
@@ -151,6 +151,44 @@ describe("authSectionOrder helpers", () => {
         "claude_official",
       ),
     ).toBeNull();
+  });
+
+  it("keeps an unavailable section in its saved slot across off -> reorder -> on", () => {
+    // 1. Kimi is dragged to the top while Claude, ChatGPT and Kimi are enabled.
+    const initial = resolveAuthSections({
+      visibleApps: onlyVisibleApps("claude", "codex", "kimi"),
+    }).orderedEligible.map((s) => s.target);
+    const afterDragKimiTop = reorderAuthSections(
+      initial,
+      "kimi_oauth",
+      initial[0],
+    );
+    expect(afterDragKimiTop?.[0]).toBe("kimi_oauth");
+
+    // 2. Turn Kimi off on the Apps page, then swap Claude and ChatGPT.
+    const withoutKimi = resolveAuthSections({
+      visibleApps: onlyVisibleApps("claude", "codex"),
+      authSectionOrder: afterDragKimiTop ?? undefined,
+    }).orderedEligible.map((s) => s.target);
+    expect(withoutKimi).not.toContain("kimi_oauth");
+
+    const afterSwap = reorderAuthSections(
+      withoutKimi,
+      "codex_oauth",
+      "claude_official",
+      afterDragKimiTop ?? undefined,
+    );
+    expect(afterSwap).not.toBeNull();
+
+    // 3. Turn Kimi back on: Kimi stays at the top instead of moving to the end.
+    const restored = resolveAuthSections({
+      visibleApps: onlyVisibleApps("claude", "codex", "kimi"),
+      authSectionOrder: afterSwap ?? undefined,
+    }).orderedEligible.map((s) => s.target);
+    expect(restored[0]).toBe("kimi_oauth");
+    expect(restored.indexOf("codex_oauth")).toBeLessThan(
+      restored.indexOf("claude_official"),
+    );
   });
 
   it("resolves orderedEligible and visibleSections consistently", () => {

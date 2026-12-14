@@ -191,13 +191,27 @@ export function reorderAuthSections(
   reordered.splice(newIndex, 0, moved);
 
   const inReordered = new Set<string>(reordered);
-  const preservedTail: string[] = [];
+  const savedSeen = new Set<string>();
+  const merged: string[] = [];
+  let cursor = 0;
+
   for (const id of previousSavedOrder ?? []) {
-    if (KNOWN_AUTH_TARGETS.has(id) && !inReordered.has(id)) {
-      inReordered.add(id);
-      preservedTail.push(id);
+    if (!KNOWN_AUTH_TARGETS.has(id) || savedSeen.has(id)) {
+      continue;
+    }
+    savedSeen.add(id);
+    if (inReordered.has(id)) {
+      if (cursor < reordered.length) {
+        merged.push(reordered[cursor++]);
+      }
+    } else {
+      merged.push(id);
     }
   }
 
-  return [...reordered, ...preservedTail];
+  while (cursor < reordered.length) {
+    merged.push(reordered[cursor++]);
+  }
+
+  return merged;
 }
