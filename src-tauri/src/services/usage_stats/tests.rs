@@ -1141,19 +1141,31 @@ fn test_backfill_new_model_pricing_after_upgrade() -> Result<(), AppError> {
             "OpenAI/GPT-6-SOL@HIGH",
             "codex",
             3_000_000,
-            ["2.000000", "10.000000", "0.200000", "2.500000", "14.700000"],
+            ["4.000000", "15.000000", "0.400000", "5.000000", "24.400000"],
         ),
         (
             "OpenAI/GPT-6.1-SOL@HIGH",
             "codex",
             3_000_000,
-            ["2.000000", "10.000000", "0.100000", "2.500000", "14.600000"],
+            ["4.000000", "15.000000", "0.200000", "5.000000", "24.200000"],
+        ),
+        (
+            "gpt-6.3-astra",
+            "codex",
+            3_000_000,
+            [
+                "16.000000",
+                "60.000000",
+                "0.800000",
+                "20.000000",
+                "96.800000",
+            ],
         ),
         (
             "gpt-6-luna",
             "codex",
             3_000_000,
-            ["0.100000", "0.500000", "0.010000", "0.125000", "0.735000"],
+            ["0.200000", "0.750000", "0.020000", "0.250000", "1.220000"],
         ),
         (
             "gpt-5.6-cyber",
@@ -1200,7 +1212,7 @@ fn test_backfill_new_model_pricing_after_upgrade() -> Result<(), AppError> {
         conn.execute(
             "DELETE FROM model_pricing WHERE model_id IN
                  ('claude-opus-5-5', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-cyber',
-                  'gpt-5.5-pro', 'gpt-4o-mini', 'qwen4-max')",
+                  'gpt-5.5-pro', 'gpt-4o-mini', 'qwen4-max', 'gpt-6.3-astra')",
             [],
         )?;
         for (model, app, input, _) in &cases {

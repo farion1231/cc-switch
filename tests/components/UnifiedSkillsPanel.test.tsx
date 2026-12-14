@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within, act } from "@testing-library/react";
+import { screen, waitFor, within, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import i18n from "i18next";
@@ -12,6 +12,7 @@ import type {
   SkillRepoFailure,
   SkillUpdateInfo,
 } from "@/lib/api/skills";
+import { renderWithQueryClient } from "../utils/testQueryClient";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const m = vi.hoisted(() => ({
@@ -178,7 +179,7 @@ const makeSkill = (overrides: Overrides = {}): InstalledSkill => {
 
 const renderPanel = (
   props: React.ComponentProps<typeof UnifiedSkillsPanel> = {},
-) => render(<UnifiedSkillsPanel {...props} />);
+) => renderWithQueryClient(<UnifiedSkillsPanel {...props} />);
 
 const columns = () =>
   screen.getAllByRole("button", { name: /appMatrix.columnAria/ });
