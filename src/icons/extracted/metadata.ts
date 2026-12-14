@@ -455,6 +455,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["zcode", "z.ai", "zhipu", "glm", "agent", "coding"],
     defaultColor: "#7C3AED",
   },
+  qoder: {
+    name: "qoder",
+    displayName: "Qoder",
+    category: "ai-provider",
+    keywords: ["qoder", "qodercli", "alibaba", "agent", "coding"],
+    defaultColor: "currentColor",
+  },
   teamorouter: {
     name: "teamorouter",
     displayName: "TeamoRouter",
@@ -974,11 +981,32 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     keywords: ["streamlake", "vanchin", "wanqing", "万擎", "快手", "kwai"],
   },
-  teleai: {
-    name: "teleai",
-    displayName: "TeleAI",
+  fastaitoken: {
+    name: "fastaitoken",
+    displayName: "FastAIToken",
     category: "ai-provider",
-    keywords: ["teleai", "天翼", "中国电信", "星辰", "xing", "telechat"],
+    keywords: ["fastaitoken", "fastai", "fast ai token", "aggregator"],
+  },
+  apione: {
+    name: "apione",
+    displayName: "APIONE",
+    category: "ai-provider",
+    keywords: ["apione", "api one", "aggregator"],
+  },
+  xingchenagi: {
+    name: "xingchenagi",
+    displayName: "XingChenAGI",
+    category: "ai-provider",
+    keywords: [
+      "xingchenagi",
+      "xingchen",
+      "星辰",
+      "teleai",
+      "天翼",
+      "中国电信",
+      "xing",
+      "telechat",
+    ],
   },
   stringai: {
     name: "stringai",
@@ -1201,14 +1229,6 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     shape: "tile",
     keywords: ["buytoken", "buy token", "relay", "gateway"],
-    defaultColor: "currentColor",
-  },
-  vapi: {
-    name: "vapi",
-    displayName: "V-API",
-    category: "ai-provider",
-    shape: "tile",
-    keywords: ["vapi", "v-api", "gpt.ge", "relay", "aggregator"],
     defaultColor: "currentColor",
   },
   cline: {

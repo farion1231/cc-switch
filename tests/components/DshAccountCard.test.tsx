@@ -9,12 +9,14 @@ const signedIn: DshAccountStatus = {
   signedIn: true,
   expired: false,
   issuer: "https://platform.deepseek.com",
+  grantFingerprint: "fp-jason",
   profile: { id: "u1", name: "Jason", contact: null, avatarUrl: null },
   wallets: [{ currency: "CNY", balance: "102.11" }],
   bonusWallets: [],
   usageUrl: null,
   topUpUrl: null,
   error: null,
+  queried: true,
 };
 
 function renderCard(status: DshAccountStatus) {
@@ -28,6 +30,9 @@ function renderCard(status: DshAccountStatus) {
 describe("DshAccountCard", () => {
   it("shows the account as an official card with its balance and no add or remove action", () => {
     renderCard(signedIn);
+    expect(
+      document.querySelector('[data-tour="provider-card"]'),
+    ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Jason" })).toBeInTheDocument();
     expect(screen.getByText("providerCard.chip.official")).toBeInTheDocument();
     expect(screen.getByText("dsh.account.balance")).toBeInTheDocument();

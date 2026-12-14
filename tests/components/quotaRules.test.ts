@@ -7,9 +7,13 @@ import {
   creditsLine,
   expiredLine,
   failedLines,
+  hasLiveQuotaLine,
+  hasPendingTimestamp,
   lineHint,
   pickLines,
   resetCreditsLine,
+  resolveQuotaLine,
+  shortDate,
   tierLine,
   toneForLeft,
 } from "@/components/quota/quotaRules";
@@ -266,8 +270,8 @@ describe("saved limit resets", () => {
     expect(
       breakdown?.items.map(({ hint, value, tone }) => [hint, value, tone]),
     ).toEqual([
-      ["2d0h后", "2 次", "warning"],
-      ["20d0h后", "1 次", "normal"],
+      ["2d00h后", "2 次", "warning"],
+      ["20d00h后", "1 次", "normal"],
       [undefined, "1 次", "normal"],
     ]);
     expect(breakdown?.items[2].label).toBe("不会过期");
@@ -366,5 +370,181 @@ describe("Codex Credits balance", () => {
 
   it("says under a dollar instead of rounding a small balance to zero", () => {
     expect(creditsLine(t, 10, { locale: "en" })!.short).toBe("<$1");
+  });
+});
+
+describe("shortDate", () => {
+  it("compares the year against explicit now instead of wall-clock time", () => {
+    const target = new Date(2026, 10, 30, 12).toISOString();
+    const sameYearNow = new Date(2026, 10, 12, 12).getTime();
+    const nextYearNow = new Date(2027, 0, 2, 12).getTime();
+
+    expect(shortDate(target, "en", sameYearNow)).toBe("Nov 30");
+    expect(shortDate(target, "en", nextYearNow)).toBe("Nov 30, 2026");
+
+    const crossYearTarget = new Date(2027, 0, 15, 12).toISOString();
+    const resets = resetCreditsLine(
+      t,
+      { expiresAt: [crossYearTarget] },
+      { now: new Date(2026, 11, 20, 12).getTime(), locale: "en" },
+    );
+    expect(resets?.caption).toBe("Jan 15, 2027到期");
+  });
+});
+
+describe("live quota line helpers", () => {
+  const now = Date.parse("2026-10-04T10:00:00Z");
+  const at = (ms: number) => new Date(ms).toISOString();
+
+  it("detects pending ISO timestamps and rejects blank, invalid, or past values", () => {
+    expect(hasPendingTimestamp(undefined, now)).toBe(false);
+    expect(hasPendingTimestamp(null, now)).toBe(false);
+    expect(hasPendingTimestamp("", now)).toBe(false);
+    expect(hasPendingTimestamp("   ", now)).toBe(false);
+    expect(hasPendingTimestamp("not-a-date", now)).toBe(false);
+    expect(hasPendingTimestamp(at(now - 1), now)).toBe(false);
+    expect(hasPendingTimestamp(at(now), now)).toBe(false);
+    expect(hasPendingTimestamp(at(now + 1), now)).toBe(true);
+    expect(hasPendingTimestamp(`  ${at(now + 1000)}  `, now)).toBe(true);
+  });
+
+  it("tracks live status for resetsAt, timed reset credits, non-expiring credits, and infinite relative lines", () => {
+    const staticLine = tierLine(
+      t,
+      { name: "five_hour", utilization: 20, resetsAt: null },
+      "5 小时",
+    );
+    expect(hasLiveQuotaLine(staticLine, now)).toBe(false);
+
+    const timedTier = tierLine(
+      t,
+      { name: "five_hour", utilization: 20, resetsAt: at(now + 60_000) },
+      "5 小时",
+    );
+    expect(hasLiveQuotaLine(timedTier, now)).toBe(true);
+    expect(hasLiveQuotaLine(timedTier, now + 60_000)).toBe(false);
+
+    const noExpiryOnly = resetCreditsLine(
+      t,
+      { expiresAt: [null] },
+      { now, locale: "en" },
+    )!;
+    expect(noExpiryOnly.live).toBeUndefined();
+    expect(hasLiveQuotaLine(noExpiryOnly, now)).toBe(false);
+
+    const mixedResets = resetCreditsLine(
+      t,
+      { expiresAt: [at(now + 60_000), at(now + 120_000), null] },
+      { now, locale: "en" },
+    )!;
+    expect(mixedResets.live).toMatchObject({
+      kind: "reset_credits",
+      since: now,
+      locale: "en",
+    });
+    expect(hasLiveQuotaLine(mixedResets, now)).toBe(true);
+    expect(hasLiveQuotaLine(mixedResets, now + 60_000)).toBe(true);
+    expect(hasLiveQuotaLine(mixedResets, now + 120_000)).toBe(false);
+
+    // A staleFallback credit expiry line stays live indefinitely, while timed-only stops after expiry.
+    expect(
+      hasLiveQuotaLine(
+        {
+          live: {
+            kind: "credit_expiry",
+            expiryKey: "workbuddy_expiry",
+            expiries: [],
+            staleFallback: { key: "workbuddy_stale", queriedAt: now },
+          },
+        },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      hasLiveQuotaLine(
+        {
+          live: {
+            kind: "credit_expiry",
+            expiryKey: "workbuddy_expiry",
+            expiries: [{ credits: 100, expiresAt: 1e16 }],
+          },
+        },
+        now,
+      ),
+    ).toBe(false);
+
+    // Pending resetsAt is still honored even if live is already expired.
+    expect(
+      hasLiveQuotaLine(
+        {
+          resetsAt: at(now + 60_000),
+          live: {
+            kind: "reset_credits",
+            expiresAt: [at(now - 1000)],
+          },
+        },
+        now,
+      ),
+    ).toBe(true);
+  });
+
+  it("resolves pure-data live resetCreditsLine forward in time without rewinding past since and survives JSON round-trip", () => {
+    const firstExpiry = now + 60_000;
+    const secondExpiry = now + 5 * 24 * 60 * 60 * 1000;
+    const line = resetCreditsLine(
+      t,
+      {
+        expiresAt: [at(now - 1000), at(firstExpiry), at(secondExpiry)],
+      },
+      { now, locale: "en" },
+    )!;
+    expect(line.text).toBe("重置剩余 2 次");
+    expect(line.tone).toBe("warning");
+    expect(line.breakdown?.items).toHaveLength(2);
+
+    // Pure-data guarantee: QuotaLine survives JSON serialization with no closures lost.
+    const serialized = JSON.parse(JSON.stringify(line));
+    expect(serialized.live).toEqual(line.live);
+
+    // Monotonic guard: passing an earlier tick in the same locale does not resurrect now - 1000.
+    const rewound = resolveQuotaLine(t, line, now - 5_000, "en")!;
+    expect(rewound).toBe(line);
+    expect(rewound.text).toBe("重置剩余 2 次");
+
+    // Switching locale triggers immediate recomputation at max(now, since) without rewinding.
+    const switchedLocale = resolveQuotaLine(t, serialized, now - 5_000, "zh")!;
+    expect(switchedLocale.text).toBe("重置剩余 2 次");
+    expect(switchedLocale.caption).toContain("10月4日");
+
+    // Advancing past firstExpiry drops it, resets tone to normal, and collapses breakdown.
+    const afterFirst = resolveQuotaLine(t, serialized, firstExpiry, "en")!;
+    expect(afterFirst.text).toBe("重置剩余 1 次");
+    expect(afterFirst.tone).toBe("normal");
+    expect(afterFirst.breakdown).toBeUndefined();
+
+    // Advancing past all expiries removes the line completely.
+    expect(resolveQuotaLine(t, serialized, secondExpiry, "en")).toBeNull();
+  });
+
+  it("sorts unsorted and malformed resetCredits expiresAt so earliest finite expiry drives tone and caption", () => {
+    const soon = now + 2 * 24 * 60 * 60 * 1000;
+    const later = now + 10 * 24 * 60 * 60 * 1000;
+    const line = resetCreditsLine(
+      t,
+      {
+        expiresAt: [null, at(later), "invalid", at(soon)],
+      },
+      { now, locale: "en" },
+    )!;
+
+    expect(line.tone).toBe("warning");
+    expect(line.caption).toBe("Oct 6到期");
+    expect(
+      line.breakdown?.items.map((item) => [item.label, item.value]),
+    ).toEqual([
+      ["Oct 6", "1 次"],
+      ["Oct 14", "1 次"],
+      ["不会过期", "2 次"],
+    ]);
   });
 });

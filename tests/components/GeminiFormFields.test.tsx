@@ -130,3 +130,20 @@ describe("Gemini CLI model discovery", () => {
     expect(api.getAgyModels).not.toHaveBeenCalled();
   });
 });
+
+describe("Google official OAuth hint", () => {
+  // Gemini CLI 已对个人账号停服；agy 的官方登录不受影响
+  it("tells Gemini CLI users that personal accounts are no longer served", () => {
+    render(<Harness appId="gemini" partnerPromotionKey="google-official" />);
+    expect(
+      screen.getByText("provider.form.gemini.oauthHintGeminiCli"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the plain OAuth hint for Antigravity", () => {
+    render(<Harness appId="agy" partnerPromotionKey="google-official" />);
+    expect(
+      screen.queryByText("provider.form.gemini.oauthHintGeminiCli"),
+    ).not.toBeInTheDocument();
+  });
+});

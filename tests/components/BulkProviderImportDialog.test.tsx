@@ -307,9 +307,21 @@ describe("bulk provider import", () => {
     expect(providersApi.previewBulkImport).not.toHaveBeenCalled();
   });
 
+  it("shows the localized unsupported-app error for a rejected preview", async () => {
+    vi.mocked(providersApi.previewBulkImport).mockRejectedValueOnce({
+      message: "provider.bulkImport.errors.unsupportedApp",
+    });
+    mount();
+    input();
+    fireEvent.click(screen.getByRole("button", { name: "预览导入" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "此应用不支持批量导入",
+    );
+  });
+
   it("clears stale previews and retains JSON after a concurrent provider change", async () => {
     vi.mocked(providersApi.importBulk).mockRejectedValue(
-      "provider.bulkImport.errors.previewChanged",
+      new Error("provider.bulkImport.errors.previewChanged"),
     );
     const { close } = mount();
     await review();

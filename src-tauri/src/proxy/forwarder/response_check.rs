@@ -545,13 +545,22 @@ impl RequestForwarder {
 
 /// The `UpstreamError` for a non-2xx response, with its (decoded, size-capped)
 /// body kept when it is UTF-8.
-pub(super) async fn upstream_error(response: ProxyResponse) -> Result<ProxyError, ProxyError> {
+pub(super) async fn upstream_error(
+    response: ProxyResponse,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<ProxyError, ProxyError> {
     let status_code = response.status().as_u16();
     // 错误响应同样可能被上游压缩（content-encoding）。reqwest 未启用任何
     // 自动解压 feature，这里拿到的是原始字节；不解压的话，压缩过的错误体会
     // 在 from_utf8 处变成非 UTF-8 而被丢弃，隐藏掉上游的限流/鉴权等详情。
     let encoding = get_content_encoding(response.headers());
-    let raw = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?;
+    let read = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES);
+    let raw = match deadline {
+        Some(at) => tokio::time::timeout_at(at, read)
+            .await
+            .map_err(|_| ProxyError::Timeout("Copilot Auto request deadline elapsed".into()))??,
+        None => read.await?,
+    };
     let decoded = match encoding {
         Some(encoding) => {
             match decompress_body_with_limit(&encoding, &raw, MAX_RESPONSE_BODY_BYTES) {
@@ -569,4 +578,100 @@ pub(super) async fn upstream_error(response: ProxyResponse) -> Result<ProxyError
         status: status_code,
         body: body_text,
     })
+}
+
+const MAX_OPTIONAL_PARAM_ERROR_BYTES: usize = 64 * 1024;
+
+#[derive(serde::Deserialize)]
+struct OptionalParamErrorEnvelope<'a> {
+    #[serde(borrow)]
+    error: Option<OptionalParamErrorFields<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct OptionalParamErrorFields<'a> {
+    #[serde(borrow)]
+    param: Option<std::borrow::Cow<'a, str>>,
+    #[serde(borrow)]
+    code: Option<std::borrow::Cow<'a, str>>,
+    #[serde(borrow, rename = "type")]
+    error_type: Option<std::borrow::Cow<'a, str>>,
+    #[serde(borrow)]
+    message: Option<std::borrow::Cow<'a, str>>,
+}
+
+/// Returns `"temperature"` or `"top_p"` when a structured 400/422 error explicitly
+/// rejects the parameter itself (never value errors like `unsupported_value`).
+pub(super) fn rejected_optional_sampling_param(
+    status: u16,
+    body: Option<&str>,
+) -> Option<&'static str> {
+    if !matches!(status, 400 | 422) {
+        return None;
+    }
+
+    let body = body.filter(|text| text.len() <= MAX_OPTIONAL_PARAM_ERROR_BYTES)?;
+    let error = serde_json::from_str::<OptionalParamErrorEnvelope<'_>>(body)
+        .ok()?
+        .error?;
+    let param = match error.param.as_deref()? {
+        "temperature" => "temperature",
+        "top_p" => "top_p",
+        _ => return None,
+    };
+    is_unsupported_parameter_error(&error).then_some(param)
+}
+
+fn is_unsupported_parameter_error(error: &OptionalParamErrorFields<'_>) -> bool {
+    let code = error
+        .code
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        code.as_str(),
+        "invalid_value" | "invalid_parameter_value" | "invalid_enum_value" | "unsupported_value"
+    ) {
+        return false;
+    }
+    if matches!(
+        code.as_str(),
+        "unsupported_parameter" | "unknown_parameter" | "unrecognized_parameter"
+    ) {
+        return true;
+    }
+
+    let error_type = error
+        .error_type
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if error_type.contains("unsupported")
+        && error_type.contains("parameter")
+        && !error_type.contains("value")
+    {
+        return true;
+    }
+
+    let message = error
+        .message
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let has_value_qualifier = message
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| {
+            matches!(
+                w,
+                "value" | "values" | "range" | "between" | "minimum" | "maximum"
+            )
+        })
+        || message.contains("must be")
+        || message.contains("only the default")
+        || message.contains("only 1");
+    !has_value_qualifier
+        && (message.contains("unsupported parameter")
+            || message.contains("unknown parameter")
+            || message.contains("parameter is not supported")
+            || message.contains("parameter not supported"))
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useSettings } from "@/hooks/useSettings";
@@ -13,7 +14,7 @@ import {
 } from "@/components/mcp/formBits";
 import { shortenHomePath } from "@/components/sessions/utils";
 import { skillsApi } from "@/lib/api/skills";
-import type { SkillStorageLocation, SkillSyncMethod } from "@/types";
+import type { Settings, SkillStorageLocation, SkillSyncMethod } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { useSkillsResync } from "./useSkillsResync";
 
@@ -54,7 +55,11 @@ export function SkillsStorageSheet({
   onOpenChange,
 }: SkillsStorageSheetProps) {
   const { t } = useTranslation();
-  const { settings, updateSettings, autoSaveSettings } = useSettings();
+  const queryClient = useQueryClient();
+  const { settings, updateSettings, autoSaveSettings } = useSettings({
+    loadDirectories: false,
+    loadMetadata: false,
+  });
   const { data: installedSkills } = useInstalledSkills();
   const { data: ccSwitchDirRaw } = useCcSwitchSkillsDir(open);
   const { resync, isPending: resyncPending } = useSkillsResync();
@@ -104,6 +109,12 @@ export function SkillsStorageSheet({
           { closeButton: true },
         );
       }
+      // migrateStorage has already persisted this setting. Refresh the cached
+      // baseline before a later full autosave can merge another field.
+      queryClient.setQueryData<Settings>(["settings"], (current) =>
+        current ? { ...current, skillStorageLocation: target } : current,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
       updateSettings({ skillStorageLocation: target });
     } catch (error) {
       toast.error(t("common.error"), {

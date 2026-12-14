@@ -6,6 +6,7 @@ import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { extractErrorMessage } from "@/utils/errorUtils";
 import { toast } from "@/lib/toast";
 import { BULK_IMPORT_FORMATS } from "@/config/bulkImport";
 import {
@@ -38,6 +39,13 @@ const ERROR_KEYS = new Set([
   "unsupportedContext",
   "dynamicValue",
 ]);
+
+function bulkImportError(reason: unknown): string {
+  const message = extractErrorMessage(reason);
+  const prefix = "provider.bulkImport.errors.";
+  const code = message.startsWith(prefix) ? message.slice(prefix.length) : "";
+  return ERROR_KEYS.has(code) ? code : "storageFailed";
+}
 
 /** Mounted for a captured target app; unmount on close so credentials and previews are discarded. */
 export function BulkProviderImportDialog({
@@ -131,9 +139,9 @@ export function BulkProviderImportDialog({
     try {
       const result = await providersApi.previewBulkImport(appId, source);
       if (alive.current && current === generation.current) setPreview(result);
-    } catch {
+    } catch (reason) {
       if (alive.current && current === generation.current)
-        setError("storageFailed");
+        setError(bulkImportError(reason));
     } finally {
       if (alive.current && current === generation.current) setLoading(false);
     }
@@ -170,11 +178,7 @@ export function BulkProviderImportDialog({
     } catch (reason) {
       if (alive.current) {
         setPreview(null);
-        setError(
-          reason === "provider.bulkImport.errors.previewChanged"
-            ? "previewChanged"
-            : "storageFailed",
-        );
+        setError(bulkImportError(reason));
       }
     } finally {
       importLock.current = false;

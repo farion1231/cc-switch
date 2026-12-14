@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   ChevronDown,
@@ -62,7 +62,6 @@ import {
   pluginCatalogQuery,
   pluginMarketplacesQuery,
   pluginPatches,
-  prefetchInstalledOnce,
   projectPathOf,
   samePluginEntry,
   usePluginWrites,
@@ -191,9 +190,7 @@ type WriteMessages = {
 
 export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const appChoices = apps && apps.length > 0 ? apps : APP_IDS_WITH.plugins;
-  const appChoicesKey = appChoices.join(",");
   const [app, setApp] = useState<PluginApp>(
     initialApp && appChoices.includes(initialApp) ? initialApp : appChoices[0],
   );
@@ -230,20 +227,18 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
     }
   };
 
-  // 已安装和目录同时起：已安装那条便宜，先回来先显示
+  // 先确认当前应用的 CLI 已安装且已安装列表返回，再拉取更大的市场目录（避免 CLI 缺失时双双报错）
   const installedQuery = useQuery(installedPluginsQuery(app));
-  const catalogQuery = useQuery(pluginCatalogQuery(app));
+  const installedVerified =
+    installedQuery.dataUpdatedAt > 0 && !installedQuery.isError;
+  const catalogQuery = useQuery({
+    ...pluginCatalogQuery(app),
+    enabled: installedVerified,
+  });
   const marketplaces = useQuery({
     ...pluginMarketplacesQuery(app),
     enabled: features.marketplaces && (view === "marketplaces" || addOpen),
   });
-
-  // 其它应用的已安装列表先在后台读好，切过去不用等
-  useEffect(() => {
-    for (const other of appChoicesKey.split(",") as PluginApp[]) {
-      if (other !== app) prefetchInstalledOnce(queryClient, other);
-    }
-  }, [app, appChoicesKey, queryClient]);
 
   const installedAll = useMemo(
     () => withCatalogDetails(installedQuery.data ?? [], catalogQuery.data),

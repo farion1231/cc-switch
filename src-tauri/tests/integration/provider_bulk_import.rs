@@ -13,6 +13,7 @@ fn bulk_apps() -> impl Iterator<Item = AppType> {
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
                 | AppType::ZCode
+                | AppType::Qoder
         )
     })
 }
@@ -32,6 +33,7 @@ fn unsupported_apps_preserve_database_and_native_files() {
         AppType::WorkBuddy,
         AppType::Codebuddy,
         AppType::ZCode,
+        AppType::Qoder,
     ] {
         let source = json!([agent_row(&app, "Team", "synthetic-unsupported-key")]).to_string();
         let expected = "provider.bulkImport.errors.unsupportedApp";

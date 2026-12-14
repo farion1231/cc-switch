@@ -183,7 +183,10 @@ jobs:
       - name: Build Tauri App (Linux)
         if: runner.os == 'Linux'
         env:
-          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-client.so*"
+          # 宿主显示栈库一律用系统的，不打进 AppImage（linuxdeploy 按 ; 分隔、fnmatch 匹配）。
+          # 构建机 Ubuntu 22.04 的旧版混进新系统会出事：libwayland-client 让 EGL 崩（#8723），
+          # libwayland-cursor 1.20 加载循环继承的光标主题时无限递归、启动即栈溢出（#10078）。
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*.so*;libXcursor.so*;libxkbcommon.so*"
         run: pnpm tauri build --bundles appimage,deb,rpm
 
       - name: Prepare Windows Assets

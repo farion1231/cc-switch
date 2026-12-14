@@ -86,9 +86,9 @@
   {
     "id": "agy",
     "additive": false,
-    "localProxy": false,
-    "routeMode": false,
-    "stack": false
+    "localProxy": true,
+    "routeMode": true,
+    "stack": true
   },
   {
     "id": "omp",
@@ -120,6 +120,13 @@
   },
   {
     "id": "zcode",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false
+  },
+  {
+    "id": "qoder",
     "additive": true,
     "localProxy": false,
     "routeMode": false,

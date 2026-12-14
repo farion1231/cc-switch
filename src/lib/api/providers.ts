@@ -17,7 +17,7 @@ export interface ProviderSortUpdate {
 
 export type BulkImportApp = Exclude<
   AppId,
-  "dsh" | "copilot" | "workbuddy" | "codebuddy" | "zcode"
+  "dsh" | "copilot" | "workbuddy" | "codebuddy" | "zcode" | "qoder"
 >;
 export interface BulkProviderPreview {
   app: BulkImportApp;
@@ -272,6 +272,15 @@ export const providersApi = {
   ): Promise<UnlistenFn> {
     return await listen("provider-switched", (event) => {
       const payload = event.payload as ProviderSwitchEvent;
+      handler(payload);
+    });
+  },
+
+  async onOfficialCardsUpdated(
+    handler: (event: { appType: AppId }) => void,
+  ): Promise<UnlistenFn> {
+    return await listen("official-account-cards-updated", (event) => {
+      const payload = event.payload as { appType: AppId };
       handler(payload);
     });
   },

@@ -18,8 +18,9 @@
 //!
 //! 凭据取自操作之后 Codex 实际会用的登录（目标登录，见 `codex_direct`）。托管账号的
 //! token 归 CC Switch 管，照常取；其余登录只读、绝不刷新：refresh token 会轮换，CC Switch
-//! 刷新了，Codex 手里那份就作废，用户会被登出。token 过期或被拒时退回自带列表，等 Codex
-//! 自己刷新。
+//! 刷新了，Codex 手里那份就作废，用户会被登出。token 过期时不联网：同一身份、同一版本
+//! 缓存过的列表照用（能不能用只看身份和版本，见下），没有才退回自带列表，等 Codex 自己
+//! 刷新；token 被拒时同样退回自带列表。
 //!
 //! 缓存分两个问题：**能不能用**看身份和本机 Codex 版本；**新不新**看 `fetched_at` 是否在
 //! 1 小时内。切换时能用而过期的条目先照用，同时在后台刷新，不在切换锁里等网络；后台另有
@@ -73,32 +74,53 @@ pub(crate) struct OfficialLogin {
     pub identity: String,
     access_token: String,
     account_id: String,
+    /// access token 已过期：只能用这个身份缓存过的列表，不拿它联网（#10522）。
+    stale: bool,
 }
 
 impl OfficialLogin {
     /// 从登录 JSON 取：要有有效的 access token、工作区 ID 和稳定的用户身份。取不到稳定
     /// 用户身份（没有 id_token，或里面没有 `sub`）时不拉取，和 Codex「身份不可用就不复用
     /// 缓存」同一取向。
+    ///
+    /// access token 已过期但身份齐全时也返回，标记为过期（[`Self::is_stale`]）：缓存按身份
+    /// 分条，过期的登录照样认得出是谁，只是不能拿它联网。身份不齐时仍是 `LoginStale`。
     pub fn of(auth: &Value) -> Result<Self, OfficialSkip> {
         let (access_token, account_id, status, _) = parse_codex_credentials_json(&auth.to_string());
-        match status {
-            CredentialStatus::Valid => {}
-            CredentialStatus::Expired => return Err(OfficialSkip::LoginStale),
+        let stale = match status {
+            CredentialStatus::Valid => false,
+            CredentialStatus::Expired => true,
             _ => return Err(OfficialSkip::NoLogin),
-        }
+        };
+        let incomplete = if stale {
+            OfficialSkip::LoginStale
+        } else {
+            OfficialSkip::LoginIncomplete
+        };
         let access_token = access_token
             .filter(|token| !token.trim().is_empty())
-            .ok_or(OfficialSkip::NoLogin)?;
+            .ok_or(if stale {
+                OfficialSkip::LoginStale
+            } else {
+                OfficialSkip::NoLogin
+            })?;
         let account_id = account_id
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty())
-            .ok_or(OfficialSkip::LoginIncomplete)?;
-        let user = extract_codex_auth_user_identity(auth).ok_or(OfficialSkip::LoginIncomplete)?;
+            .ok_or(incomplete)?;
+        let user = extract_codex_auth_user_identity(auth).ok_or(incomplete)?;
         Ok(Self {
             identity: format!("{account_id}|{user}"),
             access_token,
             account_id,
+            stale,
         })
+    }
+
+    /// access token 已过期：不联网，只用缓存。
+    #[cfg(test)]
+    pub fn is_stale(&self) -> bool {
+        self.stale
     }
 }
 
@@ -184,7 +206,7 @@ pub(crate) fn reset_test_env() {
 
 /// 服务端按版本过滤列表：报低了少模型（`0.60.0` 返回 0 条），报高了会列出本机驱动不了的
 /// 模型。拿不到版本就不请求，不编一个默认值。
-fn usable_version(version: &str) -> bool {
+pub(crate) fn usable_version(version: &str) -> bool {
     let version = version.trim();
     let core = version.split(['-', '+']).next().unwrap_or_default();
     !core.is_empty()
@@ -211,7 +233,7 @@ fn newest_codex_version(path: Option<String>, others: Vec<String>) -> Option<Str
 
 /// 按 semver 比较 Codex 版本：先比数字段，同一版本的预发布（`-alpha.2`）比正式版旧，
 /// 预发布之间逐段比（数字段按数值）。`+` 之后的构建信息不参与比较。
-fn compare_versions(a: &str, b: &str) -> CmpOrdering {
+pub(crate) fn compare_versions(a: &str, b: &str) -> CmpOrdering {
     fn split(version: &str) -> (Vec<u64>, Option<&str>) {
         let version = version.split('+').next().unwrap_or_default();
         let (core, pre) = match version.split_once('-') {
@@ -469,7 +491,7 @@ pub enum OfficialSkip {
     /// 操作之后 Codex 没有能用的 ChatGPT 登录（没登录、用 API Key 登录、钥匙串读不出、
     /// 登录只存在内存里）。
     NoLogin,
-    /// 登录超过 8 天没刷新，access token 多半已过期，等 Codex 自己刷新。
+    /// access token 已过期（按 JWT 的 `exp`，读不出时按超过 8 天没刷新），等 Codex 自己刷新。
     LoginStale,
     /// 登录里缺工作区 ID 或用户身份（`sub`）。
     LoginIncomplete,
@@ -499,7 +521,7 @@ impl std::fmt::Display for OfficialSkip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::NoLogin => "没有能用的 ChatGPT 登录",
-            Self::LoginStale => "登录超过 8 天没有刷新",
+            Self::LoginStale => "登录已过期",
             Self::LoginIncomplete => "登录里缺工作区 ID 或用户身份",
             Self::NoVersion => "拿不到本机 Codex 的版本",
             Self::FetchFailed => "拉取失败",
@@ -622,6 +644,23 @@ fn has_listed_model(rows: &[Value]) -> bool {
 
 fn official_rows(env: &Env, login: &OfficialLogin) -> Result<Official, OfficialSkip> {
     let version = (env.codex_version)().ok_or(OfficialSkip::NoVersion)?;
+    if login.stale {
+        // 过期的 token 不拿去联网，也不后台刷新（等 Codex 自己刷新登录，后台检查再刷新）。
+        // 同一身份、同一版本缓存过的列表照用：比自带列表准，自带列表也取不到时，聚合的
+        // 模型不至于全部消失（#10522）。
+        let rows = usable_entry(&login.identity, &version)
+            .and_then(|entry| normalize_codex_native_rows(entry.models))
+            .ok_or(OfficialSkip::LoginStale)?;
+        log::info!("Codex 的登录已过期，官方模型列表先用这个账号上次取到的");
+        return Ok(if has_listed_model(&rows) {
+            Official::Listed(NativeRows::Fetched {
+                identity: login.identity.clone(),
+                rows,
+            })
+        } else {
+            Official::NothingListed
+        });
+    }
     let now = (env.now)();
     let listed = |rows: Vec<Value>| {
         if has_listed_model(&rows) {
@@ -688,6 +727,9 @@ fn bundled_rows(env: &Env) -> Result<NativeRows, BundledSkip> {
 /// 上次写目录时官方列表没用上，这次又取到了，列表没变也记下落后：比如当时 Codex 的登录
 /// 过期，之后它自己刷新了登录，缓存里的旧列表照样是 304，不这样客户端会一直停在自带列表上。
 pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, String> {
+    if login.stale {
+        return Err("Codex 的登录已过期，等 Codex 刷新登录后再取".to_string());
+    }
     let env = env();
     let now = (env.now)();
     let current = usable_entry(&login.identity, version);
@@ -733,6 +775,9 @@ pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, Stri
 
 /// 后台检查要不要刷新：没有能用的条目，或者条目过期了。只读文件，不联网。
 pub(crate) fn needs_refresh(login: &OfficialLogin) -> Option<String> {
+    if login.stale {
+        return None;
+    }
     let env = env();
     let version = (env.codex_version)()?;
     match usable_entry(&login.identity, &version) {
@@ -1058,11 +1103,19 @@ mod tests {
             OfficialLogin::of(&no_workspace).err(),
             Some(OfficialSkip::LoginIncomplete)
         );
-        // 很久没刷新的 token 不用，等 Codex 自己刷新。
-        let mut stale = login("ws-1", "alice");
-        stale["last_refresh"] = json!("2026-01-01T00:00:00Z");
+        // 很久没刷新的 token 不联网，等 Codex 自己刷新；身份照样认得出（只用缓存）。
+        let stale = OfficialLogin::of(&stale_login("ws-1", "alice")).unwrap();
+        assert!(stale.is_stale());
+        assert_eq!(stale.identity, alice.identity);
+        assert!(!alice.is_stale());
+        // 过期又缺身份：仍按过期报。
+        let mut stale_no_id = stale_login("ws-1", "alice");
+        stale_no_id["tokens"]
+            .as_object_mut()
+            .unwrap()
+            .remove("id_token");
         assert_eq!(
-            OfficialLogin::of(&stale).err(),
+            OfficialLogin::of(&stale_no_id).err(),
             Some(OfficialSkip::LoginStale)
         );
         // API Key 登录没有官方列表。
@@ -1274,6 +1327,64 @@ mod tests {
         assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["cached"]);
         assert_eq!(refresh(&login, "0.158.0"), Ok(false));
         assert!(!take_client_behind());
+    }
+
+    fn stale_login(account: &str, sub: &str) -> Value {
+        let mut auth = login(account, sub);
+        auth["last_refresh"] = json!("2026-01-01T00:00:00Z");
+        auth
+    }
+
+    /// #10522：登录过期、自带列表也取不到时，同一账号缓存过的官方列表照用（不联网、不后台
+    /// 刷新），聚合的模型不会全部消失；换了账号的缓存不用。
+    #[test]
+    #[serial]
+    fn a_stale_login_reuses_its_own_cached_list_without_fetching() {
+        let _scope = Scope::new();
+        seed_cache(
+            "ws|sub:alice",
+            T0 - 9 * 24 * HOUR,
+            "0.158.0",
+            models(&["cached"]),
+        );
+        let setup = install(Some("0.158.0"), vec![fetched(&["new"])], None);
+        let alice = OfficialLogin::of(&stale_login("ws", "alice")).unwrap();
+
+        let rows = rows_for_switch(&Ok(alice.clone()));
+        assert_eq!(slugs(&rows), vec!["cached"]);
+        assert_eq!(rows.identity(), Some("ws|sub:alice"));
+        assert_eq!(last_source(), Some(NativeSource::Fetched));
+        assert_eq!(
+            needs_refresh(&alice),
+            None,
+            "no refresh with an expired token"
+        );
+        assert!(refresh(&alice, "0.158.0").is_err());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            setup.calls.lock().unwrap().is_empty(),
+            "nothing was fetched"
+        );
+        assert_eq!(cache_fetched_at("ws|sub:alice"), Some(T0 - 9 * 24 * HOUR));
+
+        // 另一个账号：不用 alice 的缓存，自带列表也没有就不可用。
+        let bob = OfficialLogin::of(&stale_login("ws", "bob")).unwrap();
+        assert_eq!(rows_for_switch(&Ok(bob)), NativeRows::Unavailable);
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Unavailable {
+                official: OfficialSkip::LoginStale,
+                bundled: BundledSkip::NoCli,
+            })
+        );
+        // 自带列表恢复了：用它。
+        install(Some("0.158.0"), Vec::new(), Some(models(&["bundled"])));
+        let bob = OfficialLogin::of(&stale_login("ws", "bob")).unwrap();
+        assert_eq!(slugs(&rows_for_switch(&Ok(bob))), vec!["bundled"]);
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Bundled(OfficialSkip::LoginStale))
+        );
     }
 
     #[test]

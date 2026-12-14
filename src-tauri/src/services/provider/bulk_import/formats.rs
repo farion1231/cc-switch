@@ -30,7 +30,8 @@ pub(super) fn format(app: &AppType) -> Result<Format, AppError> {
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => {
+        | AppType::ZCode
+        | AppType::Qoder => {
             return Err(AppError::Message(
                 "provider.bulkImport.errors.unsupportedApp".into(),
             ));

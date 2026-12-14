@@ -1,3 +1,4 @@
+import type { AppId } from "@/lib/api/types";
 import type { BulkImportApp } from "@/lib/api/providers";
 
 const all = ["anthropic", "openai_chat", "openai_responses", "gemini_native"];
@@ -42,3 +43,7 @@ export const BULK_IMPORT_FORMATS: Record<
   mcode: { defaultFormat: "anthropic", formats: three, modelRequired: true },
   kimi: { defaultFormat: "openai_chat", formats: all, modelRequired: true },
 };
+
+export function supportsBulkImport(app: AppId): app is BulkImportApp {
+  return Object.prototype.hasOwnProperty.call(BULK_IMPORT_FORMATS, app);
+}

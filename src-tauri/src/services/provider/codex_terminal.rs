@@ -26,9 +26,7 @@ use crate::codex_config::{
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::floor::{CODEX_EXCLUSIVE_TOP, CODEX_FLOOR_NESTED, CODEX_FLOOR_TOP};
-use crate::live::project::codex::{
-    requires_openai_auth, row_catalog_pointer, Route, RouteAuth, ROUTE_ID,
-};
+use crate::live::project::codex::{requires_openai_auth, row_catalog_pointer, Route, RouteAuth};
 use crate::mode::current::{self, Purpose};
 use crate::provider::Provider;
 
@@ -43,6 +41,11 @@ pub(crate) const API_KEY_ENV: &str = "CC_SWITCH_CODEX_API_KEY";
 const CODEX_DEFAULT_EFFORT: &str = "medium";
 /// 上一家留下了输出详略时写的值：Codex 只对支持它的模型发，其余模型忽略。
 const CODEX_DEFAULT_VERBOSITY: &str = "medium";
+/// `-c` 不收的顶层键：Codex 0.177 起 `model_supports_reasoning_summaries` 不在配置结构里，
+/// `-c` 传它直接报「unknown configuration field」退出（`config.toml` 里留着只是被忽略）。
+/// 卡上有的不传，上一家留下的也不用盖；这个模型支不支持摘要看模型目录的
+/// `supports_reasoning_summaries`。
+const CLI_REJECTED_TOP: &[&str] = &["model_supports_reasoning_summaries"];
 
 /// 一次终端启动要加的东西。`overrides` 为空就是直接跑 `codex`。
 #[derive(Debug, Default)]
@@ -125,7 +128,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     let mut uncovered = Vec::new();
 
     match &projection.route {
-        Route::Custom { table, auth } => {
+        Route::Custom { id, table, auth } => {
             let mut table = table.clone();
             if *auth == RouteAuth::Bearer {
                 let key = table
@@ -134,7 +137,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
                 table.insert("env_key", toml_edit::value(API_KEY_ENV));
                 launch.env.push((API_KEY_ENV, key));
             }
-            let base = provider_table(&live, ROUTE_ID);
+            let base = provider_table(&live, id);
             // 盘上有没有登录，live 的表在写入时已经按它算好了。
             let login = base
                 .and_then(|base| base.get("requires_openai_auth"))
@@ -154,15 +157,15 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
                 uncovered_keys(
                     base,
                     &table,
-                    &format!("model_providers.{ROUTE_ID}"),
+                    &format!("model_providers.{id}"),
                     true,
                     &mut uncovered,
                 );
             }
-            set(&mut launch, "model_provider", toml_string(ROUTE_ID));
+            set(&mut launch, "model_provider", toml_string(id));
             set(
                 &mut launch,
-                &format!("model_providers.{ROUTE_ID}"),
+                &format!("model_providers.{id}"),
                 render_table(&table),
             );
         }
@@ -242,6 +245,9 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     };
 
     for (key, value) in &top {
+        if CLI_REJECTED_TOP.contains(&key.as_str()) {
+            continue;
+        }
         set(&mut launch, key, render_value(value));
     }
     for key in CODEX_FLOOR_TOP.iter().chain(CODEX_EXCLUSIVE_TOP) {
@@ -349,13 +355,7 @@ impl Neutral<'_> {
             "model" => Leftover::Uncovered,
             "review_model" => self.model(),
             "model_reasoning_effort" | "plan_mode_reasoning_effort" => self.effort(),
-            "model_supports_reasoning_summaries" => Leftover::Set(
-                self.entry
-                    .and_then(|entry| entry.get("supports_reasoning_summaries"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    .to_string(),
-            ),
+            key if CLI_REJECTED_TOP.contains(&key) => Leftover::Ignore,
             "model_verbosity" => Leftover::Set(toml_string(
                 self.entry_str("default_verbosity")
                     .unwrap_or(CODEX_DEFAULT_VERBOSITY),
@@ -578,9 +578,9 @@ http_headers = { "X-Api-Key" = "other-secret" }
     #[test]
     fn keyless_card_cannot_mask_a_leftover_bearer() {
         let config = r#"model = "llama"
-model_provider = "local"
+model_provider = "custom"
 
-[model_providers.local]
+[model_providers.custom]
 name = "Local"
 base_url = "http://localhost:8080/v1"
 "#;
@@ -630,6 +630,34 @@ default_subagent_model = "other-mini"
             .overrides
             .iter()
             .all(|o| !o.starts_with("model_catalog_json=")));
+    }
+
+    // Codex 0.177 的 `-c` 不认 `model_supports_reasoning_summaries`，传了就启动失败（#10510）。
+    #[test]
+    fn reasoning_summaries_flag_is_never_passed_on_the_command_line() {
+        let card = KIMI.replace(
+            "model_provider = \"kimi\"\n",
+            "model_provider = \"kimi\"\nmodel_supports_reasoning_summaries = true\n",
+        );
+        let lives = [
+            "",
+            "model_supports_reasoning_summaries = true\n",
+            "model_supports_reasoning_summaries = false\n",
+        ];
+        for config in [KIMI, card.as_str()] {
+            for live in lives {
+                let launch = build(&provider(config, "sk-kimi"), live).unwrap();
+                assert!(
+                    launch
+                        .overrides
+                        .iter()
+                        .all(|o| !o.starts_with("model_supports_reasoning_summaries")),
+                    "card={config:?} live={live:?} overrides={:?}",
+                    launch.overrides
+                );
+                assert!(launch.overrides.contains(&"model='kimi-k2'".to_string()));
+            }
+        }
     }
 
     #[test]

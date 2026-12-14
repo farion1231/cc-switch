@@ -635,23 +635,24 @@ describe("DeepLinkImportDialog", () => {
       expect(sent[0].enabled).toBe(true);
     });
 
-    it("only imports Antigravity providers, even when the link asks to enable", async () => {
+    it("switches to an Antigravity provider like other switch-mode apps", async () => {
       const sent = captureImport();
       const user = userEvent.setup();
       render(<DeepLinkImportDialog />, { wrapper: Wrapper });
       act(() => deliverDeepLink(providerLink({ app: "agy", enabled: true })));
 
-      const importButton = await screen.findByRole("button", {
-        name: "deeplink.import",
-      });
-      // Antigravity 的卡没有「启用」，不给开关也不提示改发请求
-      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+      // 卡片经 config.json 的网关切换，和别的切换式应用一样给开关和提示
+      const toggle = await screen.findByRole("switch");
+      expect(toggle).toBeChecked();
       expect(
-        screen.queryByText("deeplink.providerEnabledWarning"),
-      ).not.toBeInTheDocument();
-      await user.click(importButton);
+        screen.getByText("deeplink.switchAfterImport"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("deeplink.providerEnabledWarning"),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "deeplink.import" }));
       await waitFor(() => expect(sent).toHaveLength(1));
-      expect(sent[0].enabled).toBe(false);
+      expect(sent[0].enabled).toBe(true);
     });
 
     it("adds additive-app providers to the app config unless the link opts out", async () => {
@@ -1118,4 +1119,42 @@ it("previews agy model and masks its key before confirmation", async () => {
   );
   expect(screen.queryByText("secret-agy-key")).not.toBeInTheDocument();
   expect(screen.getAllByText("secr************").length).toBeGreaterThan(0);
+});
+
+it("lists every model an agy link imports with its thinking levels", async () => {
+  server.use(
+    http.post(
+      "http://tauri.local/merge_deeplink_config",
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          request: Record<string, unknown>;
+        };
+        return HttpResponse.json({ ...body.request, model: "gemini-4-neon" });
+      },
+    ),
+  );
+  render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+  act(() => {
+    deliverDeepLink({
+      version: "v1",
+      resource: "provider",
+      app: "agy",
+      name: "Agy fixture",
+      endpoint: "https://relay.example",
+      apiKey: "secret-agy-key",
+      config: btoa(
+        JSON.stringify({
+          gateway: {
+            models: ["gemini-4-neon", "deepseek-v4"],
+            modelOptions: { "deepseek-v4": { effortVariants: ["high"] } },
+          },
+        }),
+      ),
+    });
+  });
+  const items = await screen.findAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "gemini-4-neonprovider.form.agy.effortVariants: low / medium / high / xhigh",
+    "deepseek-v4provider.form.agy.effortVariants: high",
+  ]);
 });

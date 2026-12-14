@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import type { ProviderFormValues } from "@/components/providers/forms/ProviderForm";
+import { APP_IDS } from "@/config/appSpecs";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
 import { providersApi } from "@/lib/api";
 import type { ProviderEditorView } from "@/lib/api/providers";
@@ -44,6 +45,8 @@ let mockProjectedBase: Record<string, unknown> | null = null;
 // 投影成那份底的草稿（预设或模板）。
 let mockProjectedDraft: Record<string, unknown> | undefined;
 let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
+let submittingCallbacks: Array<(submitting: boolean) => void> = [];
+let stackLayoutCallbacks: Array<(stackLayout: boolean) => void> = [];
 // 对话框是否把「统一供应商」入口交给表单：只有 `showUniversalTab` 为真时才传。
 let universalProps: {
   onUniversalPresetSelect?: unknown;
@@ -54,6 +57,8 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     onSubmit,
     onSubmitReadyChange,
+    onSubmittingChange,
+    onStackLayoutChange,
     onManageAuthAccounts,
     onEditorBaseChange,
     onUniversalPresetSelect,
@@ -61,6 +66,8 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
   }: {
     onSubmit: (values: ProviderFormValues) => void;
     onSubmitReadyChange?: (isReady: boolean) => void;
+    onSubmittingChange?: (submitting: boolean) => void;
+    onStackLayoutChange?: (stackLayout: boolean) => void;
     onManageAuthAccounts?: (target: "codex_oauth") => void;
     onEditorBaseChange?: (
       base: Record<string, unknown> | null,
@@ -81,6 +88,16 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
         onSubmitReadyChange(mockFormReady);
       }
     }, [onSubmitReadyChange]);
+    useEffect(() => {
+      if (onSubmittingChange) {
+        submittingCallbacks.push(onSubmittingChange);
+      }
+    }, [onSubmittingChange]);
+    useEffect(() => {
+      if (onStackLayoutChange) {
+        stackLayoutCallbacks.push(onStackLayoutChange);
+      }
+    }, [onStackLayoutChange]);
     useEffect(() => {
       onEditorBaseChange?.(mockProjectedBase, mockProjectedDraft);
     }, [onEditorBaseChange]);
@@ -124,6 +141,8 @@ describe("AddProviderDialog", () => {
     mockProjectedBase = null;
     mockProjectedDraft = undefined;
     submitReadyCallbacks = [];
+    submittingCallbacks = [];
+    stackLayoutCallbacks = [];
     mockFormValues = {
       name: "Test Provider",
       websiteUrl: "https://provider.example.com",
@@ -601,31 +620,106 @@ context_window = 500000
   });
 
   // 统一供应商只能投影到 Claude Code / Codex / Gemini（后端 `UniversalProviderApps`），
-  // 所以对话框对 omp 不能把入口交给表单；Claude Code 作为对照必须照旧传。
-  it("只有能接收统一供应商的应用才拿到统一预设入口", async () => {
+  // 其他应用（包括以后新增的）都不能把入口交给表单。
+  it.each(APP_IDS)(
+    "只有能接收统一供应商的应用才拿到统一预设入口：%s",
+    async (appId) => {
+      render(
+        <AddProviderDialog
+          open
+          onOpenChange={vi.fn()}
+          appId={appId}
+          onSubmit={vi.fn()}
+        />,
+      );
+      await screen.findByRole("button", { name: "common.add" });
+      const expected = ["claude", "codex", "gemini"].includes(appId)
+        ? "function"
+        : "undefined";
+      expect(universalProps.onUniversalPresetSelect).toBeTypeOf(expected);
+      expect(universalProps.onManageUniversalProviders).toBeTypeOf(expected);
+    },
+  );
+
+  it("resets stackLayout and submitting state when switching appId or reopening", async () => {
+    const props = {
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const { rerender } = render(
+      <AddProviderDialog open appId="codex" {...props} />,
+    );
+
+    const addButton = await screen.findByRole("button", { name: "common.add" });
+    await waitFor(() => expect(stackLayoutCallbacks.length).toBeGreaterThan(0));
+
+    act(() => {
+      stackLayoutCallbacks.at(-1)?.(true);
+      submittingCallbacks.at(-1)?.(true);
+    });
+    expect(screen.getByText("Codex（聚合模式）")).toBeInTheDocument();
+    expect(addButton).toBeDisabled();
+
+    rerender(<AddProviderDialog open appId="gemini" {...props} />);
+    await waitFor(() =>
+      expect(screen.queryByText("Codex（聚合模式）")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "common.add" })).toBeEnabled();
+
+    act(() => submittingCallbacks.at(-1)?.(true));
+    expect(screen.getByRole("button", { name: "common.add" })).toBeDisabled();
+
+    rerender(<AddProviderDialog open={false} appId="gemini" {...props} />);
+    rerender(<AddProviderDialog open appId="gemini" {...props} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "common.add" })).toBeEnabled(),
+    );
+  });
+
+  it("does not close a newly opened dialog when a previous app save resolves late", async () => {
+    let resolveSave!: () => void;
+    const handleSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const handleOpenChange = vi.fn();
+
     const { rerender } = render(
       <AddProviderDialog
         open
-        onOpenChange={vi.fn()}
-        appId="omp"
-        onSubmit={vi.fn()}
+        onOpenChange={handleOpenChange}
+        appId="codex"
+        onSubmit={handleSubmit}
       />,
     );
-    await screen.findByRole("button", { name: "common.add" });
-    expect(universalProps.onUniversalPresetSelect).toBeUndefined();
-    expect(universalProps.onManageUniversalProviders).toBeUndefined();
+
+    fireEvent.click(await screen.findByRole("button", { name: "common.add" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
 
     rerender(
       <AddProviderDialog
-        open
-        onOpenChange={vi.fn()}
-        appId="claude"
-        onSubmit={vi.fn()}
+        open={false}
+        onOpenChange={handleOpenChange}
+        appId="codex"
+        onSubmit={handleSubmit}
       />,
     );
-    await waitFor(() =>
-      expect(universalProps.onUniversalPresetSelect).toBeTypeOf("function"),
+    rerender(
+      <AddProviderDialog
+        open
+        onOpenChange={handleOpenChange}
+        appId="gemini"
+        onSubmit={handleSubmit}
+      />,
     );
-    expect(universalProps.onManageUniversalProviders).toBeTypeOf("function");
+    handleOpenChange.mockClear();
+
+    await act(async () => {
+      resolveSave();
+    });
+
+    expect(handleOpenChange).not.toHaveBeenCalled();
   });
 });
