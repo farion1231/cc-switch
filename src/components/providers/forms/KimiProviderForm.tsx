@@ -38,6 +38,7 @@ import {
   KIMI_ACCOUNT_PRESET_ID,
   KIMI_PROVIDER_TYPES,
   KIMI_CAPABILITIES,
+  type KimiModel,
   type KimiProviderConfig,
 } from "@/config/kimiProviderPresets";
 import { kimiPresetModelSources } from "@/config/presetModelMetadata";
@@ -69,6 +70,7 @@ import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import type { ProviderFormProps } from "./ProviderForm";
 import { normalizeProviderKey } from "./helpers/providerKey";
+import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 // 新加的行先用这个窗口占位（max_context_size 必填），选中模型后换成查到的值。
 const PLACEHOLDER_CONTEXT_SIZE = 262144;
@@ -106,6 +108,46 @@ const PRESETS = [
     preset,
   })),
 ];
+
+const KIMI_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+type EffortField = "support_efforts" | "default_effort";
+
+function KimiEffortPicker({
+  model,
+  onChange,
+}: {
+  model: KimiModel;
+  onChange: <K extends EffortField>(field: K, value: KimiModel[K]) => void;
+}) {
+  const { t } = useTranslation();
+  const levels = model.overrides?.support_efforts ?? model.support_efforts;
+  const defaultLevel = model.overrides?.default_effort ?? model.default_effort;
+  // 预设或原生配置可以有厂商自己的档位名，编辑其他档位时也要保留。
+  const options = KIMI_EFFORTS.map(
+    (level) => levels?.find((value) => value.toLowerCase() === level) ?? level,
+  );
+  for (const level of levels ?? []) {
+    if (level && !options.includes(level)) options.push(level);
+  }
+  return (
+    <div className="min-w-0 space-y-2">
+      <div className="flex min-h-5 items-center gap-1">
+        <Label>{t("kimi.thinkingEfforts")}</Label>
+        <HelpTip title={t("kimi.thinkingEfforts")}>
+          {t("kimi.thinkingEffortsHint")}
+        </HelpTip>
+      </div>
+      <ReasoningLevelsPicker
+        ariaLabel={t("kimi.thinkingEfforts")}
+        options={options}
+        levels={levels}
+        defaultLevel={defaultLevel}
+        onLevelsChange={(levels) => onChange("support_efforts", levels)}
+        onDefaultLevelChange={(level) => onChange("default_effort", level)}
+      />
+    </div>
+  );
+}
 
 export function KimiProviderForm({
   providerId,
@@ -382,10 +424,7 @@ export function KimiProviderForm({
   };
   const updateProvider = (patch: Partial<KimiProviderConfig["provider"]>) =>
     update({ ...config, provider: { ...config.provider, ...patch } });
-  const updateModel = (
-    key: string,
-    patch: Partial<KimiProviderConfig["models"][string]>,
-  ) =>
+  const updateModel = (key: string, patch: Partial<KimiModel>) =>
     update({
       ...configRef.current,
       models: {
@@ -393,6 +432,21 @@ export function KimiProviderForm({
         [key]: { ...configRef.current.models[key], ...patch },
       },
     });
+  const updateEffort = <K extends EffortField>(
+    key: string,
+    field: K,
+    value: KimiModel[K],
+  ) => {
+    // 选择器可能连续更新档位和默认值，每次都从最新的模型读取。
+    const { overrides } = configRef.current.models[key];
+    const patch = { [field]: value };
+    if (overrides?.[field] === undefined) return updateModel(key, patch);
+    // 清空时也去掉同名的基础值，避免已取消的默认档位重新生效。
+    updateModel(key, {
+      ...(value === undefined ? patch : {}),
+      overrides: { ...overrides, ...patch },
+    });
+  };
   const presetSelector = (
     <ProviderPresetSelector
       selectedPresetId={presetId}
@@ -812,6 +866,15 @@ export function KimiProviderForm({
                             contextWindow={model.max_context_size}
                           />
                         </div>
+                        {!isOfficial &&
+                          model.capabilities?.includes("thinking") && (
+                            <KimiEffortPicker
+                              model={model}
+                              onChange={(field, value) =>
+                                updateEffort(key, field, value)
+                              }
+                            />
+                          )}
                       </div>
                     )}
                   </div>

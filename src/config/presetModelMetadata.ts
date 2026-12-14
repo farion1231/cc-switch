@@ -161,6 +161,7 @@ export const kimiPresetModelSources = lazy(() =>
       (model) => ({
         contextWindow: positiveInteger(model.max_context_size),
         reasoning: model.capabilities?.includes("thinking"),
+        reasoningEfforts: model.support_efforts,
         inputModalities: model.capabilities?.includes("image_in")
           ? ["text", "image"]
           : undefined,

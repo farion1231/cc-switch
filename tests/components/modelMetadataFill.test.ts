@@ -169,18 +169,76 @@ describe("fillOpenCodeModel", () => {
 });
 
 describe("fillKimiModel", () => {
-  it("replaces a placeholder window and adds supported capabilities", () => {
+  it("replaces a placeholder window and adds Kimi capabilities and efforts", () => {
     expect(
       fillKimiModel(
         { model: "m", max_context_size: 1, capabilities: ["tool_use"] },
-        metadata,
+        { ...metadata, reasoningEfforts: ["low", "high", "max"] },
         { replaceContext: true },
       ),
     ).toEqual({
       model: "m",
       max_context_size: 262144,
       capabilities: ["tool_use", "image_in", "thinking"],
+      support_efforts: ["low", "high", "max"],
+      default_effort: "high",
     });
+  });
+
+  it("keeps the off value separate from selectable levels", () => {
+    const model = {
+      model: "m",
+      max_context_size: 1,
+      capabilities: ["thinking"],
+    };
+    const filled = fillKimiModel(
+      model,
+      { reasoningEfforts: ["none", "low", "medium", "high"] },
+      { replaceContext: false },
+    );
+    expect(filled).toEqual({
+      ...model,
+      support_efforts: ["low", "medium", "high"],
+      default_effort: "medium",
+      off_effort: "none",
+    });
+  });
+
+  it("preserves a preset's upstream spelling when choosing a default", () => {
+    const model = { model: "m", max_context_size: 1 };
+    expect(
+      fillKimiModel(
+        model,
+        { reasoning: true, reasoningEfforts: ["LOW", "HIGH"] },
+        { replaceContext: false },
+      ),
+    ).toMatchObject({
+      support_efforts: ["LOW", "HIGH"],
+      default_effort: "HIGH",
+    });
+  });
+
+  it("never replaces user efforts or native overrides when metadata arrives late", () => {
+    const efforts = { support_efforts: ["max"], default_effort: "max" };
+    for (const fields of [
+      efforts,
+      { overrides: efforts },
+      { default_effort: "max" },
+    ]) {
+      const model = {
+        model: "m",
+        max_context_size: 1,
+        capabilities: ["thinking"],
+        ...fields,
+      };
+      expect(
+        fillKimiModel(
+          model,
+          { reasoningEfforts: ["low", "high"] },
+          { replaceContext: false },
+        ),
+      ).toEqual(model);
+    }
   });
 
   it("keeps a window the user set and never removes capabilities", () => {

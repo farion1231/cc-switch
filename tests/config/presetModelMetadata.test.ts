@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   codexPresetModelSources,
   hermesPresetModelSources,
+  kimiPresetModelSources,
   mcodePresetModelSources,
   openclawPresetModelSources,
   opencodePresetModelSources,
@@ -18,6 +19,15 @@ import {
 import type { ModelsDevResponse } from "@/lib/modelsDev";
 
 describe("preset model metadata sources", () => {
+  it("uses the native Kimi preset's efforts at a matching endpoint", () => {
+    expect(
+      resolveModelMetadata("kimi-k3.1-pro", {
+        baseUrl: "https://api.moonshot.cn/v1",
+        presets: kimiPresetModelSources(),
+      }),
+    ).toMatchObject({ reasoningEfforts: ["low", "high", "max"] });
+  });
+
   it("carries a reviewed Pi thinking map with the protocol it depends on", () => {
     const [source, id, metadata] = piPresetModelSources()
       .flatMap((source) =>

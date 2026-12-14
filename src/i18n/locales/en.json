@@ -5625,6 +5625,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "Thinking effort",
+    "thinkingEffortsHint": "Select the levels the model supports and optionally choose a default. Kimi Code lists these levels in its model menu.",
     "oauth": {
       "title": "Kimi Code official sign-in",
       "description": "Add Kimi coding plan accounts with separate credentials and providers. Manage sign-in here, then select an account to use its official models.",
