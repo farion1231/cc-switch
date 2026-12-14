@@ -1,4 +1,10 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useMcpConnectivity } from "@/hooks/useMcpConnectivity";
 import { useTranslation } from "react-i18next";
@@ -150,6 +156,13 @@ interface WriteFailure {
 }
 
 const failKey = (id: string, app: AppIdWith<"mcp">) => `${id}\u0000${app}`;
+
+// 名称列保底宽度（含 ps-4 左侧内边距）与每个应用列宽度（MatrixCell 的 w-9）
+const NAME_COLUMN_MIN_WIDTH = 256;
+const APP_COLUMN_WIDTH = 36;
+const NAME_COLUMN_STYLE: React.CSSProperties = {
+  flex: `1 0 ${NAME_COLUMN_MIN_WIDTH}px`,
+};
 
 interface UnifiedMcpPanelProps {
   onInteractionBlockedChange?: (blocked: boolean) => void;
@@ -654,6 +667,206 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   const hasServers = serverEntries.length > 0;
   const showList = !isLoading && !isError && hasServers;
 
+  const matrixRef = useRef<HTMLDivElement>(null);
+  const appsViewportRef = useRef<HTMLDivElement>(null);
+  const appsHScrollRef = useRef<HTMLDivElement>(null);
+  const rowAppsViewportsRef = useRef(new Map<string, HTMLDivElement>());
+  const headerDragCleanupRef = useRef<(() => void) | null>(null);
+  const appsScrollLeftRef = useRef(0);
+  const [hasAppsOverflow, setHasAppsOverflow] = useState(false);
+  const appsTotalWidth = appIds.length * APP_COLUMN_WIDTH;
+
+  const syncAppsScrollLeft = useCallback(
+    (nextScrollLeft: number, source?: HTMLElement | null) => {
+      const clamped = Math.max(0, nextScrollLeft);
+      appsScrollLeftRef.current = clamped;
+      matrixRef.current?.style.setProperty(
+        "--mcp-apps-scroll-x",
+        `${clamped}px`,
+      );
+      const hScroll = appsHScrollRef.current;
+      if (
+        hScroll &&
+        hScroll !== source &&
+        Math.abs(hScroll.scrollLeft - clamped) > 0.5
+      ) {
+        hScroll.scrollLeft = clamped;
+      }
+      for (const rowViewport of rowAppsViewportsRef.current.values()) {
+        if (
+          rowViewport !== source &&
+          Math.abs(rowViewport.scrollLeft - clamped) > 0.5
+        ) {
+          rowViewport.scrollLeft = clamped;
+        }
+      }
+    },
+    [],
+  );
+
+  const setRowAppsViewport = useCallback(
+    (id: string, el: HTMLDivElement | null) => {
+      if (el) {
+        rowAppsViewportsRef.current.set(id, el);
+        if (Math.abs(el.scrollLeft - appsScrollLeftRef.current) > 0.5) {
+          el.scrollLeft = appsScrollLeftRef.current;
+        }
+      } else {
+        rowAppsViewportsRef.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => () => headerDragCleanupRef.current?.(), []);
+
+  useEffect(() => {
+    if (!showList) {
+      setHasAppsOverflow(false);
+      syncAppsScrollLeft(0);
+      return;
+    }
+
+    const viewport = appsViewportRef.current;
+    if (!viewport) return;
+
+    const updateOverflow = () => {
+      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
+      const overflowing = viewport.clientWidth > 0 && maxScroll > 1;
+      setHasAppsOverflow(overflowing);
+
+      const clamped = Math.min(appsScrollLeftRef.current, maxScroll);
+      if (clamped !== appsScrollLeftRef.current) {
+        syncAppsScrollLeft(clamped);
+      } else if (!overflowing && appsScrollLeftRef.current !== 0) {
+        syncAppsScrollLeft(0);
+      }
+    };
+
+    updateOverflow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [showList, appsTotalWidth, syncAppsScrollLeft]);
+
+  useEffect(() => {
+    if (hasAppsOverflow) {
+      syncAppsScrollLeft(appsScrollLeftRef.current);
+    }
+  }, [hasAppsOverflow, syncAppsScrollLeft]);
+
+  const handleMatrixWheel = useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '[data-testid="mcp-row-apps-viewport"], [data-testid="mcp-apps-scrollbar"]',
+        )
+      ) {
+        return;
+      }
+      const scroller = appsHScrollRef.current;
+      if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.shiftKey && event.deltaY !== 0
+            ? event.deltaY
+            : 0;
+      if (!delta) return;
+      const next = Math.max(
+        0,
+        Math.min(
+          scroller.scrollLeft + delta,
+          scroller.scrollWidth - scroller.clientWidth,
+        ),
+      );
+      if (next !== scroller.scrollLeft) {
+        syncAppsScrollLeft(next);
+      }
+    },
+    [syncAppsScrollLeft],
+  );
+
+  const handleHeaderAppsMouseDown = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 1 || !hasAppsOverflow) return;
+      const viewport = appsViewportRef.current;
+      if (!viewport) return;
+      event.preventDefault();
+      headerDragCleanupRef.current?.();
+
+      const startX = event.clientX;
+      const startScrollLeft = appsScrollLeftRef.current;
+      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const next = Math.max(
+          0,
+          Math.min(startScrollLeft + (moveEvent.clientX - startX), maxScroll),
+        );
+        syncAppsScrollLeft(next);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", cleanup);
+        window.removeEventListener("blur", cleanup);
+        headerDragCleanupRef.current = null;
+      };
+
+      headerDragCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", cleanup);
+      window.addEventListener("blur", cleanup);
+    },
+    [appsTotalWidth, hasAppsOverflow, syncAppsScrollLeft],
+  );
+
+  const handleAppsFocusCapture = useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      if (!hasAppsOverflow) return;
+      const scroller = appsHScrollRef.current;
+      if (!scroller) return;
+      const viewportRect = event.currentTarget.getBoundingClientRect();
+      const targetRect = event.target.getBoundingClientRect();
+      if (viewportRect.width === 0 || targetRect.width === 0) return;
+
+      let nextScrollLeft = scroller.scrollLeft;
+      if (targetRect.left < viewportRect.left) {
+        nextScrollLeft -= viewportRect.left - targetRect.left;
+      } else if (targetRect.right > viewportRect.right) {
+        nextScrollLeft += targetRect.right - viewportRect.right;
+      } else {
+        return;
+      }
+
+      const maxScroll = Math.max(
+        0,
+        scroller.scrollWidth - scroller.clientWidth,
+      );
+      const clamped = Math.max(0, Math.min(nextScrollLeft, maxScroll));
+      syncAppsScrollLeft(clamped);
+    },
+    [hasAppsOverflow, syncAppsScrollLeft],
+  );
+
+  const appsViewportStyle = useMemo<React.CSSProperties>(
+    () => ({ flex: `0 1 ${appsTotalWidth}px` }),
+    [appsTotalWidth],
+  );
+  const appsTrackStyle = useMemo<React.CSSProperties | undefined>(
+    () =>
+      hasAppsOverflow
+        ? {
+            transform:
+              "translate3d(calc(var(--mcp-apps-scroll-x, 0px) * -1), 0, 0)",
+          }
+        : undefined,
+    [hasAppsOverflow],
+  );
+
   return (
     <>
       <AppPageHeader
@@ -923,46 +1136,63 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
             </div>
           ) : (
             <div
+              ref={matrixRef}
               data-testid="mcp-matrix"
-              className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
+              onWheel={handleMatrixWheel}
+              className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface"
             >
               <MatrixColumnHighlight>
-                <div className="min-w-[560px]">
-                  <div className="sticky top-0 z-10 flex h-11 items-center border-b border-border bg-subtle pe-2 ps-4">
-                    <span className="min-w-0 flex-1 text-caption font-semibold text-fg-2">
-                      {t("mcpPage.columnName")}
+                {/* 应用列多、窗口窄时仅中间应用列横向滚动，底部横向滚动条也只落在应用列区域下方 */}
+                <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-stable">
+                  <div className="sticky top-0 z-20 flex h-11 items-center border-b border-border bg-subtle">
+                    <span
+                      style={NAME_COLUMN_STYLE}
+                      className="flex min-w-0 items-center self-stretch pe-3 ps-4 text-caption font-semibold text-fg-2"
+                    >
+                      <span className="min-w-0 truncate">
+                        {t("mcpPage.columnName")}
+                      </span>
                     </span>
-                    <div className="flex shrink-0">
-                      {appIds.map((app) => {
-                        const enabledCount = serverEntries.filter(
-                          ([, server]) => server.apps[app],
-                        ).length;
-                        const scopeEnabled = scope.rows.filter(
-                          ([, server]) => server.apps[app],
-                        ).length;
-                        const scopeFailed = scope.rows.filter(
-                          ([id]) => fails[failKey(id, app)],
-                        ).length;
-                        return (
-                          <MatrixColumnHeader
-                            key={app}
-                            app={app}
-                            enabledCount={enabledCount}
-                            totalCount={serverEntries.length}
-                            scopeTotal={scope.rows.length}
-                            scopeEnabled={scopeEnabled}
-                            scopeFailed={scopeFailed}
-                            scopeKind={scope.kind}
-                            noun={noun}
-                            disabled={controlsDisabled}
-                            {...ompDiscoveryColumnNote(app, t)}
-                            onEnableRest={() => void handleBulk(app, true)}
-                            onDisableAll={() => void handleBulk(app, false)}
-                          />
-                        );
-                      })}
+                    <div
+                      ref={appsViewportRef}
+                      data-testid="mcp-apps-viewport"
+                      style={appsViewportStyle}
+                      onMouseDown={handleHeaderAppsMouseDown}
+                      onFocusCapture={handleAppsFocusCapture}
+                      className="flex h-full min-w-0 items-center overflow-x-clip"
+                    >
+                      <div style={appsTrackStyle} className="flex shrink-0">
+                        {appIds.map((app) => {
+                          const enabledCount = serverEntries.filter(
+                            ([, server]) => server.apps[app],
+                          ).length;
+                          const scopeEnabled = scope.rows.filter(
+                            ([, server]) => server.apps[app],
+                          ).length;
+                          const scopeFailed = scope.rows.filter(
+                            ([id]) => fails[failKey(id, app)],
+                          ).length;
+                          return (
+                            <MatrixColumnHeader
+                              key={app}
+                              app={app}
+                              enabledCount={enabledCount}
+                              totalCount={serverEntries.length}
+                              scopeTotal={scope.rows.length}
+                              scopeEnabled={scopeEnabled}
+                              scopeFailed={scopeFailed}
+                              scopeKind={scope.kind}
+                              noun={noun}
+                              disabled={controlsDisabled}
+                              {...ompDiscoveryColumnNote(app, t)}
+                              onEnableRest={() => void handleBulk(app, true)}
+                              onDisableAll={() => void handleBulk(app, false)}
+                            />
+                          );
+                        })}
+                      </div>
                     </div>
-                    <span aria-hidden="true" className="w-16 shrink-0" />
+                    <span aria-hidden="true" className="w-20 shrink-0" />
                   </div>
 
                   {filteredServerEntries.length === 0 ? (
@@ -1012,11 +1242,14 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                             key={id}
                             onClick={() => openEdit(id)}
                             className={cn(
-                              "flex h-14 cursor-pointer items-center pe-2 ps-4 transition-colors duration-150 hover:bg-subtle",
+                              "flex h-14 cursor-pointer items-center transition-colors duration-150 hover:bg-subtle",
                               index > 0 && "border-t border-border",
                             )}
                           >
-                            <div className="flex min-w-0 flex-1 flex-col pe-3">
+                            <div
+                              style={NAME_COLUMN_STYLE}
+                              className="flex min-w-0 flex-col pe-3 ps-4"
+                            >
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   role="img"
@@ -1094,34 +1327,47 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                 )}
                               </div>
                             </div>
-                            <div className="flex shrink-0">
-                              {appIds.map((app) => {
-                                const failure = fails[failKey(id, app)];
-                                const on = Boolean(server.apps[app]);
-                                const state = failure
-                                  ? "fail"
-                                  : on
-                                    ? "on"
-                                    : "off";
-                                return (
-                                  <MatrixCell
-                                    key={app}
-                                    app={app}
-                                    state={state}
-                                    disabled={controlsDisabled}
-                                    label={t(`appMatrix.cell.${state}`, {
-                                      name: id,
-                                      app: APP_DISPLAY_NAME[app],
-                                    })}
-                                    onClick={() =>
-                                      handleCellClick(id, server, app)
-                                    }
-                                  />
-                                );
-                              })}
+                            <div
+                              ref={(el) => setRowAppsViewport(id, el)}
+                              data-testid="mcp-row-apps-viewport"
+                              style={appsViewportStyle}
+                              onScroll={(event) =>
+                                syncAppsScrollLeft(
+                                  event.currentTarget.scrollLeft,
+                                  event.currentTarget,
+                                )
+                              }
+                              className="no-scrollbar flex h-full min-w-0 items-center overflow-x-auto overflow-y-hidden"
+                            >
+                              <div className="flex shrink-0">
+                                {appIds.map((app) => {
+                                  const failure = fails[failKey(id, app)];
+                                  const on = Boolean(server.apps[app]);
+                                  const state = failure
+                                    ? "fail"
+                                    : on
+                                      ? "on"
+                                      : "off";
+                                  return (
+                                    <MatrixCell
+                                      key={app}
+                                      app={app}
+                                      state={state}
+                                      disabled={controlsDisabled}
+                                      label={t(`appMatrix.cell.${state}`, {
+                                        name: id,
+                                        app: APP_DISPLAY_NAME[app],
+                                      })}
+                                      onClick={() =>
+                                        handleCellClick(id, server, app)
+                                      }
+                                    />
+                                  );
+                                })}
+                              </div>
                             </div>
                             <div
-                              className="flex w-16 shrink-0 justify-end gap-1"
+                              className="flex w-20 shrink-0 items-center justify-end gap-1 pe-2"
                               onClick={(event) => event.stopPropagation()}
                             >
                               <HoverTip content={t("common.edit")}>
@@ -1219,6 +1465,34 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                     </ul>
                   )}
                 </div>
+                {hasAppsOverflow && (
+                  <div className="flex shrink-0 items-center bg-surface py-0.5 pe-2">
+                    <div
+                      aria-hidden="true"
+                      style={NAME_COLUMN_STYLE}
+                      className="min-w-0"
+                    />
+                    <div
+                      ref={appsHScrollRef}
+                      data-testid="mcp-apps-scrollbar"
+                      onScroll={(event) =>
+                        syncAppsScrollLeft(
+                          event.currentTarget.scrollLeft,
+                          event.currentTarget,
+                        )
+                      }
+                      style={appsViewportStyle}
+                      className="min-w-0 overflow-x-auto overflow-y-hidden"
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="h-px"
+                        style={{ width: appsTotalWidth }}
+                      />
+                    </div>
+                    <div aria-hidden="true" className="w-20 shrink-0" />
+                  </div>
+                )}
               </MatrixColumnHighlight>
             </div>
           )}

@@ -3,12 +3,20 @@ import {
   QueryClientProvider,
   useMutation,
 } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, HttpResponse } from "msw";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
+import { APP_IDS_WITH } from "@/config/appSpecs";
 import { settingsApi } from "@/lib/api";
 import type { McpApps, McpServer, McpServerSpec } from "@/types";
 import { server } from "../msw/server";
@@ -343,6 +351,120 @@ describe("UnifiedMcpPanel", () => {
     expect(
       within(header).getAllByRole("button", { name: /appMatrix.columnAria/ }),
     ).toHaveLength(3);
+  });
+
+  it("keeps name and action columns outside the horizontal scroll viewport", () => {
+    mocks.serversMap = { alpha: makeServer("alpha") };
+    mocks.visibleApps = [...APP_IDS_WITH.mcp];
+    renderPanel();
+
+    const matrix = screen.getByTestId("mcp-matrix");
+    expect(matrix).toHaveClass("overflow-hidden");
+
+    const verticalScroll = matrix.firstElementChild as HTMLElement;
+    expect(verticalScroll).toHaveClass("overflow-y-auto", "overflow-x-hidden");
+
+    const appsViewport = screen.getByTestId("mcp-apps-viewport");
+    expect(appsViewport).toHaveClass("overflow-x-clip");
+    expect(appsViewport.style.flex).toBe(
+      `0 1 ${APP_IDS_WITH.mcp.length * 36}px`,
+    );
+
+    const headerRow = appsViewport.parentElement as HTMLElement;
+    const headerName = headerRow.firstElementChild as HTMLElement;
+    expect(headerName.style.flex).toBe("1 0 256px");
+
+    const row = within(
+      screen.getByRole("list", { name: "mcpPage.listLabel" }),
+    ).getByRole("listitem");
+    const rowName = row.firstElementChild as HTMLElement;
+    const rowAppsViewport = within(row).getByTestId("mcp-row-apps-viewport");
+    const rowActions = row.lastElementChild as HTMLElement;
+    expect(rowName.style.flex).toBe("1 0 256px");
+    expect(rowAppsViewport).toHaveClass(
+      "no-scrollbar",
+      "overflow-x-auto",
+      "overflow-y-hidden",
+    );
+    expect(rowActions).toHaveClass("w-20", "shrink-0");
+    expect(
+      within(rowActions).getByRole("button", { name: "mcpPage.editAria" }),
+    ).toBeInTheDocument();
+    expect(
+      within(rowActions).getByRole("button", { name: "mcpPage.rowMoreAria" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a scoped horizontal scrollbar, syncs row native scroll, and supports middle-button header drag", () => {
+    let viewportWidth = 300;
+    class MockResizeObserver {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        Object.defineProperty(target, "clientWidth", {
+          configurable: true,
+          get: () => viewportWidth,
+        });
+        this.callback([], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+    try {
+      mocks.serversMap = { alpha: makeServer("alpha") };
+      mocks.visibleApps = [...APP_IDS_WITH.mcp];
+      const { unmount } = renderPanel();
+
+      const matrix = screen.getByTestId("mcp-matrix");
+      const headerViewport = screen.getByTestId("mcp-apps-viewport");
+      const rowViewport = screen.getByTestId("mcp-row-apps-viewport");
+      const scrollbar = screen.getByTestId("mcp-apps-scrollbar");
+      const barRow = scrollbar.parentElement as HTMLElement;
+      expect((barRow.firstElementChild as HTMLElement).style.flex).toBe(
+        "1 0 256px",
+      );
+      expect(barRow.lastElementChild).toHaveClass("w-20", "shrink-0");
+      expect((scrollbar.firstElementChild as HTMLElement).style.width).toBe(
+        `${APP_IDS_WITH.mcp.length * 36}px`,
+      );
+
+      scrollbar.scrollLeft = 120;
+      fireEvent.scroll(scrollbar);
+      expect(matrix.style.getPropertyValue("--mcp-apps-scroll-x")).toBe(
+        "120px",
+      );
+      expect(rowViewport.scrollLeft).toBe(120);
+
+      rowViewport.scrollLeft = 180;
+      fireEvent.scroll(rowViewport);
+      expect(matrix.style.getPropertyValue("--mcp-apps-scroll-x")).toBe(
+        "180px",
+      );
+      expect(scrollbar.scrollLeft).toBe(180);
+
+      fireEvent.mouseDown(headerViewport, { button: 1, clientX: 200 });
+      fireEvent.mouseMove(window, { clientX: 250 });
+      fireEvent.mouseUp(window, { button: 1 });
+      expect(matrix.style.getPropertyValue("--mcp-apps-scroll-x")).toBe(
+        "230px",
+      );
+      expect(scrollbar.scrollLeft).toBe(230);
+      expect(rowViewport.scrollLeft).toBe(230);
+
+      unmount();
+
+      mocks.visibleApps = ["claude", "codex", "gemini"];
+      renderPanel();
+      expect(
+        screen.queryByTestId("mcp-apps-scrollbar"),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("highlights a column for its cells but shows the app name only when hovering the header", async () => {
