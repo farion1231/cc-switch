@@ -4164,6 +4164,7 @@
         "daemon": "CLI: reopening codex isn't enough; its background daemon needs a restart.",
         "others": "Desktop app: quit it completely and reopen it (⌘Q on macOS; closing the window isn't enough). Editor extensions: reopen the editor window.",
         "restart": "Restart Codex daemon",
+        "restartDesktop": "Restart Codex desktop",
         "confirmTitle": "Restart the Codex daemon?",
         "confirmMessage": "Every codex session in your terminals shares this daemon, so running tasks will be interrupted. Reopen codex afterwards to load the current account and model list.",
         "confirm": "Restart",
@@ -4647,7 +4648,16 @@
     "openclawConfig": "Config",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "View usage for this app"
+    "viewUsage": "View usage for this app",
+    "desktopApp": {
+      "restartApp": "Restart app",
+      "restarted": "Restarted {{name}}",
+      "restartFailed": "Failed to restart {{name}}: {{error}}",
+      "confirmRestartTitle": "Restart {{name}}?",
+      "confirmRestartMessage": "Closing {{name}} will interrupt any running tasks. Continue and restart it now?",
+      "confirmRestart": "Restart",
+      "dontAskAgain": "Don't ask again"
+    }
   },
   "mode": {
     "tabsLabel": "Connection mode",

@@ -4164,6 +4164,7 @@
         "daemon": "CLI: codex를 다시 여는 것만으로는 부족합니다. 백그라운드 데몬을 다시 시작해야 합니다.",
         "others": "데스크톱 앱은 완전히 종료한 후 다시 여세요(macOS에서는 ⌘Q를 누르세요. 창만 닫아서는 앱이 완전히 종료되지 않습니다). 편집기 확장 프로그램을 사용하는 경우에는 편집기 창을 닫았다가 다시 여세요.",
         "restart": "Codex 데몬 다시 시작",
+        "restartDesktop": "Codex 데스크톱 다시 시작",
         "confirmTitle": "Codex 데몬을 다시 시작하시겠습니까?",
         "confirmMessage": "모든 터미널의 codex 세션이 이 데몬을 공유하므로 실행 중인 작업이 중단됩니다. 이후 codex를 다시 열어 현재 계정과 모델 목록을 불러오세요.",
         "confirm": "다시 시작",
@@ -4647,7 +4648,16 @@
     "openclawConfig": "설정",
     "memory": "메모리",
     "webUi": "웹 UI",
-    "viewUsage": "이 앱의 사용량 보기"
+    "viewUsage": "이 앱의 사용량 보기",
+    "desktopApp": {
+      "restartApp": "앱 다시 시작",
+      "restarted": "{{name}}을(를) 다시 시작했습니다",
+      "restartFailed": "{{name}} 다시 시작 실패: {{error}}",
+      "confirmRestartTitle": "{{name}}을(를) 다시 시작할까요?",
+      "confirmRestartMessage": "{{name}}을(를) 종료하면 실행 중인 작업이 중단됩니다. 지금 다시 시작할까요?",
+      "confirmRestart": "다시 시작",
+      "dontAskAgain": "다시 묻지 않기"
+    }
   },
   "mode": {
     "tabsLabel": "연결 모드",

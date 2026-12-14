@@ -1,5 +1,6 @@
 export type { AppId } from "./types";
 export { piApi } from "./pi";
+export { desktopAppApi, DESKTOP_CAPABLE_APPS } from "./desktopApp";
 export { providersApi, universalProvidersApi } from "./providers";
 export { settingsApi } from "./settings";
 export { backupsApi } from "./settings";

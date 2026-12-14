@@ -3,6 +3,26 @@ import type { AppId } from "@/lib/api/types";
 import type { RouteSwitchResult } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
+export function routeSwitchNeedsRestart(
+  result: RouteSwitchResult,
+  app: AppId,
+): boolean {
+  if (result.kind === "remembered") {
+    return false;
+  }
+  if (
+    result.clientConfigChanged &&
+    (app === "codex" ||
+      app === "gemini" ||
+      app === "grokbuild" ||
+      app === "claude-desktop" ||
+      app === "agy")
+  ) {
+    return true;
+  }
+  return result.kind === "route" && app === "agy";
+}
+
 /** Routing takes effect independently of client config loaded at startup. */
 export function routeSwitchNotification(
   result: RouteSwitchResult,

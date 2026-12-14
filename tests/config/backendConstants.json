@@ -571,5 +571,14 @@
         "dsh"
       ]
     }
+  ],
+  "desktopCapableApps": [
+    "claude-desktop",
+    "codex",
+    "opencode",
+    "agy",
+    "dsh",
+    "workbuddy",
+    "zcode"
   ]
 }

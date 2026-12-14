@@ -1,7 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
+import {
+  DESKTOP_CAPABLE_APPS,
+  providersApi,
+  sessionsApi,
+  settingsApi,
+  type AppId,
+} from "@/lib/api";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
 import type { ProviderEditorSave, SwitchResult } from "@/lib/api/providers";
 import { parseLiveEditConflict } from "@/lib/errors/liveEditConflict";
@@ -253,14 +260,23 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
-      toast.success(
-        t("notifications.updateSuccess", {
-          defaultValue: "供应商更新成功",
-        }),
-        {
+      const updateMessage = t("notifications.updateSuccess", {
+        defaultValue: "供应商更新成功",
+      });
+      if (DESKTOP_CAPABLE_APPS.has(appId)) {
+        showDesktopRestartableToast({
+          app: appId,
+          message: updateMessage,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: true,
+        });
+      } else {
+        toast.success(updateMessage, {
           closeButton: true,
-        },
-      );
+        });
+      }
     },
     onError: (error: Error) => {
       if (parseLiveEditConflict(error)) return;

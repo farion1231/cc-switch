@@ -4164,6 +4164,7 @@
         "daemon": "命令列：重開 codex 不夠，要重新啟動背景的守護行程。",
         "others": "桌面版：要完全結束再重開（macOS 上按 ⌘Q，只關視窗不行）；編輯器擴充功能要重開編輯器視窗。",
         "restart": "重新啟動 Codex 守護行程",
+        "restartDesktop": "重新啟動 Codex 桌面版",
         "confirmTitle": "重新啟動 Codex 守護行程？",
         "confirmMessage": "所有終端機裡的 codex 共用這個守護行程，正在執行的任務會被中斷。重新啟動後重開 codex，以載入最新的帳號和模型清單。",
         "confirm": "重新啟動",
@@ -4647,7 +4648,16 @@
     "openclawConfig": "設定",
     "memory": "記憶",
     "webUi": "Web UI",
-    "viewUsage": "查看此應用的用量"
+    "viewUsage": "查看此應用的用量",
+    "desktopApp": {
+      "restartApp": "重新啟動應用",
+      "restarted": "已重新啟動 {{name}}",
+      "restartFailed": "重新啟動 {{name}} 失敗：{{error}}",
+      "confirmRestartTitle": "重新啟動 {{name}}？",
+      "confirmRestartMessage": "關閉 {{name}} 會中斷正在執行的任務，是否繼續立即重新啟動？",
+      "confirmRestart": "立即重新啟動",
+      "dontAskAgain": "不再提示"
+    }
   },
   "mode": {
     "tabsLabel": "連線模式",

@@ -4164,6 +4164,7 @@
         "daemon": "命令行：重开 codex 不够，要重启后台的守护进程。",
         "others": "桌面版：要彻底退出再重开（macOS 上按 ⌘Q，只关窗口不行）；编辑器插件要重开编辑器窗口。",
         "restart": "重启 Codex 守护进程",
+        "restartDesktop": "重启 Codex 桌面版",
         "confirmTitle": "重启 Codex 守护进程？",
         "confirmMessage": "所有终端里的 codex 共用这个守护进程，正在运行的任务会被中断。重启之后重新打开 codex，载入最新的账号和模型列表。",
         "confirm": "重启",
@@ -4647,7 +4648,16 @@
     "openclawConfig": "配置",
     "memory": "记忆",
     "webUi": "Web UI",
-    "viewUsage": "查看此应用的用量"
+    "viewUsage": "查看此应用的用量",
+    "desktopApp": {
+      "restartApp": "重启应用",
+      "restarted": "已重启 {{name}}",
+      "restartFailed": "重启 {{name}} 失败：{{error}}",
+      "confirmRestartTitle": "重启 {{name}}？",
+      "confirmRestartMessage": "关闭 {{name}} 会中断正在进行的任务，是否继续立即重启？",
+      "confirmRestart": "立即重启",
+      "dontAskAgain": "不再提示"
+    }
   },
   "mode": {
     "tabsLabel": "连接模式",

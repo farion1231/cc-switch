@@ -2,7 +2,8 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
-import type { AppId } from "@/lib/api";
+import { DESKTOP_CAPABLE_APPS, type AppId } from "@/lib/api";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
 import { proxyKeys } from "@/lib/query/proxy";
@@ -54,7 +55,7 @@ export function useModeActions(app: AppId) {
           route,
         );
         await refresh();
-        toast.success(
+        const message =
           mode === "route"
             ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关
               // 设置 CLI 和桌面版都只在启动时读
@@ -62,7 +63,7 @@ export function useModeActions(app: AppId) {
                 app: appName,
                 provider: routeName ?? "",
               }) +
-                (app === "claude-desktop" || app === "agy" ? restartHint : "")
+              (app === "claude-desktop" || app === "agy" ? restartHint : "")
             : t(
                 app === "codex"
                   ? "mode.toast.enteredStack"
@@ -71,14 +72,27 @@ export function useModeActions(app: AppId) {
                     ? "mode.toast.enteredStackDesktop"
                     : "mode.toast.enteredStackLive",
                 { app: appName },
-              ),
-          { closeButton: true },
-        );
+              );
+        const needsDesktopRestart =
+          DESKTOP_CAPABLE_APPS.has(app) &&
+          (mode === "stack" || app === "claude-desktop" || app === "agy");
+        if (needsDesktopRestart) {
+          showDesktopRestartableToast({
+            app,
+            message,
+            t,
+            options: { closeButton: true },
+            queryClient,
+            requireRunning: false,
+          });
+        } else {
+          toast.success(message, { closeButton: true });
+        }
       } finally {
         setPending(false);
       }
     },
-    [app, appName, refresh, restartHint, t],
+    [app, appName, queryClient, refresh, restartHint, t],
   );
 
   /**
@@ -105,15 +119,24 @@ export function useModeActions(app: AppId) {
         if (app === "claude") {
           await invalidateClaudeOfficialLoginCaches(queryClient);
         }
-        toast.success(
-          [
-            t("mode.toast.exited", { app: appName, provider: providerName }),
-            restartHint,
-          ]
-            .filter(Boolean)
-            .join(""),
-          { closeButton: true },
-        );
+        const exitMessage = [
+          t("mode.toast.exited", { app: appName, provider: providerName }),
+          restartHint,
+        ]
+          .filter(Boolean)
+          .join("");
+        if (DESKTOP_CAPABLE_APPS.has(app) && RESTART_TO_APPLY.has(app)) {
+          showDesktopRestartableToast({
+            app,
+            message: exitMessage,
+            t,
+            options: { closeButton: true },
+            queryClient,
+            requireRunning: false,
+          });
+        } else {
+          toast.success(exitMessage, { closeButton: true });
+        }
       } catch (error) {
         await refresh();
         if (app === "claude") {

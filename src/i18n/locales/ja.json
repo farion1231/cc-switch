@@ -4164,6 +4164,7 @@
         "daemon": "CLI：codex を開き直すだけでは反映されません。バックグラウンドのデーモンを再起動する必要があります。",
         "others": "デスクトップ版：完全に終了してから開き直してください（macOS では ⌘Q。ウィンドウを閉じるだけでは不十分です）。エディター拡張：エディターのウィンドウを開き直してください。",
         "restart": "Codex デーモンを再起動",
+        "restartDesktop": "Codex デスクトップを再起動",
         "confirmTitle": "Codex デーモンを再起動しますか？",
         "confirmMessage": "ターミナルで動いているすべての codex がこのデーモンを共有しているため、実行中のタスクは中断されます。再起動後に codex を開き直して現在のアカウントとモデル一覧を読み込んでください。",
         "confirm": "再起動",
@@ -4647,7 +4648,16 @@
     "openclawConfig": "設定",
     "memory": "メモリ",
     "webUi": "Web UI",
-    "viewUsage": "このアプリの使用量を見る"
+    "viewUsage": "このアプリの使用量を見る",
+    "desktopApp": {
+      "restartApp": "アプリを再起動",
+      "restarted": "{{name}} を再起動しました",
+      "restartFailed": "{{name}} の再起動に失敗しました：{{error}}",
+      "confirmRestartTitle": "{{name}} を再起動しますか？",
+      "confirmRestartMessage": "{{name}} を終了すると実行中のタスクが中断されます。このまま再起動しますか？",
+      "confirmRestart": "再起動",
+      "dontAskAgain": "次回から表示しない"
+    }
   },
   "mode": {
     "tabsLabel": "接続モード",

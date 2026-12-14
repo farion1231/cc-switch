@@ -683,4 +683,12 @@ export const handlers = [
       domain: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
+    success({
+      supported: false,
+      installed: false,
+      running: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => success(null)),
 ];

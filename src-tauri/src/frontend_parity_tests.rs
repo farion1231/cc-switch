@@ -258,6 +258,10 @@ fn backend_constants_match_shared_fixture() {
         "userAgentValid": user_agent,
         "providerNeedsRouting": routing,
         "appOrder": app_order,
+        "desktopCapableApps": crate::services::desktop_app::DESKTOP_CAPABLE_APPS
+            .iter()
+            .map(|app| app.as_str())
+            .collect::<Vec<_>>(),
     });
     let expected = serde_json::to_string_pretty(&constants).unwrap() + "\n";
     if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {

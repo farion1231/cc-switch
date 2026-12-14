@@ -138,6 +138,9 @@ import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api";
+import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -1194,16 +1197,30 @@ function App() {
           error,
         );
       });
-      toast.success(
-        appHas(activeApp, "piFamily")
-          ? t(`${activeApp}.provider.removed`, {
-              defaultValue: "已从 Pi 移除",
-            })
-          : t("notifications.removeFromConfigSuccess", {
-              defaultValue: "已从配置移除",
-            }),
-        { closeButton: true },
-      );
+      if (appHas(activeApp, "piFamily")) {
+        toast.success(
+          t(`${activeApp}.provider.removed`, {
+            defaultValue: "已从 Pi 移除",
+          }),
+          { closeButton: true },
+        );
+      } else {
+        const removedMessage = t("notifications.removeFromConfigSuccess", {
+          defaultValue: "已从配置移除",
+        });
+        if (DESKTOP_CAPABLE_APPS.has(activeApp)) {
+          showDesktopRestartableToast({
+            app: activeApp,
+            message: removedMessage,
+            t,
+            options: { closeButton: true },
+            queryClient,
+            requireRunning: true,
+          });
+        } else {
+          toast.success(removedMessage, { closeButton: true });
+        }
+      }
     } else {
       try {
         await deleteProvider(provider.id);
@@ -2129,6 +2146,7 @@ function App() {
       />
       <NewLayoutDialog />
       <WhatsNewNotice />
+      <DesktopAppRestartHost />
     </WindowControlsContext.Provider>
   );
 }
