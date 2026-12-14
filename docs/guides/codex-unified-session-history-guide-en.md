@@ -4,7 +4,7 @@
 
 ## What this feature is
 
-"Unified Codex session history" is a switch that CC Switch v3.16.x adds for Codex. You'll find it under **Settings -> General -> the "Codex App Enhancements" group** ("Codex App Enhancements" is the group title; the switch itself is called "Unified Codex session history"). Once enabled, **sessions from your official subscription (ChatGPT login / OpenAI API key) appear in the same history / resume list as sessions from every third-party provider CC Switch manages**—they are no longer split into two lists that can't see each other.
+"Unified Codex session history" is a switch that CC Switch v3.16.x adds for Codex. You'll find it under **Settings -> App config -> the "Codex" block** (earlier versions put it in the "Codex App Enhancements" group under Settings -> General, which no longer exists; the switch itself is called "Unified Codex session history"). Once enabled, **sessions from your official subscription (ChatGPT login / OpenAI API key) appear in the same history / resume list as sessions from every third-party provider CC Switch manages**—they are no longer split into two lists that can't see each other.
 
 ## What problem it solves
 
@@ -32,7 +32,7 @@ For the full mechanism (what gets injected, why it's reversible, how migration /
 
 ## How to use it (at a glance)
 
-1. **Enable**: Settings -> General -> Codex App Enhancements -> turn on "Unified Codex session history" -> in the dialog decide whether to check "Also migrate existing official session history" (check it if you want your **earlier** official sessions merged into the unified list too; leave it unchecked if you only want unification from now on) -> confirm. See [What happens when you enable it](#what-happens-when-you-enable-it-step-by-step).
+1. **Enable**: Settings -> App config -> Codex -> turn on "Unified Codex session history" -> in the dialog decide whether to check "Also migrate existing official session history" (check it if you want your **earlier** official sessions merged into the unified list too; leave it unchecked if you only want unification from now on) -> confirm. See [What happens when you enable it](#what-happens-when-you-enable-it-step-by-step).
 2. **Disable**: turn the same switch off -> in the dialog keep "restore exactly from backup" checked (it's checked by default) -> confirm, and the official sessions you migrated in will be precisely flipped back to the official list. See [What happens when you disable it](#what-happens-when-you-disable-it-step-by-step).
 3. **Feel like a session is gone?** Don't panic—jump to the [symptom reference table](#i-feel-like-my-sessions-are-gone-symptom-reference-table) to locate it by symptom, and use the commands in the [verify by hand](#verify-by-hand-your-session-files-are-still-on-disk-the-most-important-section) section to see for yourself that the files are all there.
 
@@ -94,16 +94,16 @@ Remember these two words—**drawer** (a session just gets reclassified) and **b
 ### Step 1: Find the switch
 
 ```text
-Settings -> General -> Codex App Enhancements
+Settings -> App config -> Codex
 ```
 
-In the "Codex App Enhancements" block there are two rows of switches; the **second row** (the blue history icon) is the subject of this guide:
+The "Codex" block lists "Official quota protection", "Keep official login for direct switches", "Unified Codex session history", and "Compress old Codex sessions"; the row named "Unified Codex session history" is the subject of this guide:
 
 > **Unified Codex session history**
 
-Below it is a line of description text (verbatim):
+Click the "?" next to its name to see its description (verbatim):
 
-> When enabled, the official subscription runs under the shared "custom" provider id so official and third-party sessions appear in one history list, optionally migrating existing official sessions in (backed up first). When turning it off, the migrated sessions can be restored from backup. Note: resuming an old session across providers may fail because its encrypted_content reasoning can only be decrypted by the backend that created it.
+> Official subscriptions run under the same "custom" provider id as third-party providers, so all sessions share one group. Codex continues each session under the provider id it recorded: with this off, old sessions in the other group don't follow a switch between official and third-party providers. Turn this on if you switch between official and third-party providers. You can optionally migrate official sessions into the shared group (backed up first) and restore them from backup when you turn it off. Note: resuming an old session across providers may fail because its encrypted_content reasoning can only be decrypted by the backend that created it.
 
 > **Note**: this single line of description already previews three things—sessions will appear in one list, you can optionally migrate them in with an automatic backup, and resuming across providers "may fail." Here, "fail" means **you can't resume / can't generate a new turn**, not "the record is lost." This is exactly the core misunderstanding we'll dig into below.
 
@@ -460,7 +460,7 @@ The reasoning ciphertext inside a session can only be decrypted by the backend t
 
 - [Keep Codex Remote Control and Official Plugins While Using Third-Party APIs: CC Switch Setup Guide](./codex-official-auth-preservation-guide-en.md)
 - [Using Chat-Format APIs in Codex: Local Routing Guide](./codex-deepseek-routing-guide-en.md)
-- The "Codex App Enhancements" section in the CC Switch user manual
+- [CC Switch user manual: Settings -> App config](../user-manual/en/1-getting-started/1.5-settings.md#app-config)
 
 ---
 

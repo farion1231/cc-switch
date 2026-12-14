@@ -11,7 +11,7 @@
 
 之前切换第三方供应商时，旧行为会把第三方 API Key 写进 Codex 的 `auth.json`，从而覆盖原来的官方 ChatGPT / Codex 登录缓存。这样第三方模型能用了，但依赖官方登录态的功能会消失。
 
-v3.16.1 新增的 **Codex 应用增强**开关就是为了解决这个矛盾：让官方 Access Token 继续留在 `auth.json`，而第三方供应商信息写入 `config.toml`。这样 Codex App 仍然认为你登录的是官方账号，但实际模型请求会走 CC Switch 当前选中的第三方供应商。
+v3.16.1 新增的 **Codex 应用增强**开关（现在位于 `设置 → 应用配置 → Codex`，名为「非接管切换时保留官方登录」）就是为了解决这个矛盾：让官方 Access Token 继续留在 `auth.json`，而第三方供应商信息写入 `config.toml`。这样 Codex App 仍然认为你登录的是官方账号，但实际模型请求会走 CC Switch 当前选中的第三方供应商。
 
 v3.16.0 就有这个功能，并且默认开启，但是部分用户反映并不想要这个功能，所以在 v3.16.1 中把这个功能做成了开关。
 
@@ -23,12 +23,12 @@ v3.20.1 起切换逻辑又简化了一步：第三方 API Key 一律只写进 `c
 
 1. 在 CC Switch 的 Codex 面板切换到 `OpenAI Official`。
 2. 启动 Codex，并用官方 ChatGPT / Codex 账号登录一次，Free 订阅也可以。
-3. 回到 CC Switch，打开 `设置 → 通用 → Codex 应用增强 → 非接管切换时保留官方登录`。
+3. 回到 CC Switch，打开 `设置 → 应用配置 → Codex → 非接管切换时保留官方登录`。
 4. 添加或切换到第三方 Codex 供应商。
 5. 如果该供应商是 Chat Completions 协议（卡片上带 `需要路由` 徽章，例如 SiliconFlow、ModelScope），需要同时开启本地路由并启用 Codex 接管。DeepSeek、Kimi、MiniMax、智谱 GLM 等预设已是原生直连，不需要这一步。
 6. 重启 Codex，让 `config.toml` 和模型目录重新加载。
 
-![设置里的 Codex 应用增强开关](../images/codex-official-auth-preservation/01-codex-app-enhancement-setting.png)
+![设置里的「非接管切换时保留官方登录」开关](../images/codex-official-auth-preservation/01-codex-app-enhancement-setting.png)
 
 ## 准备工作
 
@@ -51,12 +51,12 @@ v3.20.1 起切换逻辑又简化了一步：第三方 API Key 一律只写进 `c
 
 登录完成后，Codex 会在 `~/.codex/auth.json` 中保存官方登录缓存。后面的关键点就是：不要再让第三方供应商切换覆盖这个文件。
 
-## 第二步：开启 Codex 应用增强
+## 第二步：开启「非接管切换时保留官方登录」
 
 回到 CC Switch，进入：
 
 ```text
-设置 → 通用 → Codex 应用增强
+设置 → 应用配置 → Codex
 ```
 
 打开：
@@ -192,7 +192,7 @@ Codex 的模型目录是启动时读取的。即使 CC Switch 已经生成了新
 
 **开启后官方插件或手机远程操作还是不可用怎么办？**
 
-先切回 `OpenAI Official`，重新启动 Codex 并完成一次官方登录；然后确认 CC Switch 的 `设置 → 通用 → Codex 应用增强 → 非接管切换时保留官方登录` 已开启，再切回第三方供应商。
+先切回 `OpenAI Official`，重新启动 Codex 并完成一次官方登录；然后确认 CC Switch 的 `设置 → 应用配置 → Codex → 非接管切换时保留官方登录` 已开启，再切回第三方供应商。
 
 **第三方请求 404、模型列表不对或流式响应异常怎么办？**
 
@@ -204,7 +204,7 @@ Codex 的模型目录是启动时读取的。即使 CC Switch 已经生成了新
 
 **为什么流程做的这么复杂？可以简化吗？**
 
-因为 Codex 增强开关和路由接管等一系列功能，如果用户并不需要的话，默认打开会带来不必要的麻烦，所以都做成了开关形式。
+因为「非接管切换时保留官方登录」和路由接管等一系列功能，如果用户并不需要的话，默认打开会带来不必要的麻烦，所以都做成了开关形式。
 
 ## 参考链接
 

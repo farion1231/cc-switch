@@ -11,7 +11,7 @@ Many Codex users want both of these at the same time:
 
 Previously, when switching to a third-party provider, the old behavior wrote the third-party API key into Codex `auth.json`, which could overwrite the original official ChatGPT / Codex login cache. The third-party model worked, but features that depend on the official login state disappeared.
 
-The **Codex App Enhancements** switch added in v3.16.1 solves this conflict: the official Access Token stays in `auth.json`, while third-party provider information is written to `config.toml`. Codex App can still see an official account, but actual model requests follow the third-party provider currently selected in CC Switch.
+The **Codex App Enhancements** switch added in v3.16.1 (now under `Settings -> App config -> Codex`, named "Keep official login for direct switches") solves this conflict: the official Access Token stays in `auth.json`, while third-party provider information is written to `config.toml`. Codex App can still see an official account, but actual model requests follow the third-party provider currently selected in CC Switch.
 
 This behavior already existed in v3.16.0 and was enabled by default. After some users reported that they did not want this behavior, v3.16.1 turned it into an explicit switch.
 
@@ -23,12 +23,12 @@ Recommended order:
 
 1. In the CC Switch Codex panel, switch to `OpenAI Official`.
 2. Start Codex and log in once with an official ChatGPT / Codex account. A Free subscription is enough.
-3. Return to CC Switch and enable `Settings -> General -> Codex App Enhancements -> Keep official login for direct switches`.
+3. Return to CC Switch and enable `Settings -> App config -> Codex -> Keep official login for direct switches`.
 4. Add or switch to a third-party Codex provider.
 5. If the provider uses the Chat Completions protocol (its card shows the `Needs Routing` badge, for example SiliconFlow or ModelScope), also enable local routing and route Codex through it. Presets such as DeepSeek, Kimi, MiniMax, and Zhipu GLM already connect directly, so they do not need this step.
 6. Restart Codex so `config.toml` and the model catalog are reloaded.
 
-![Codex App Enhancements switch in Settings](../images/codex-official-auth-preservation/01-codex-app-enhancement-setting.png)
+!["Keep official login for direct switches" in Settings](../images/codex-official-auth-preservation/01-codex-app-enhancement-setting.png)
 
 ## Prerequisites
 
@@ -51,12 +51,12 @@ Then start Codex, preferably the CLI, and follow the official login flow to sign
 
 After login, Codex stores the official login cache in `~/.codex/auth.json`. The key point for the following steps is: do not let third-party provider switching overwrite this file again.
 
-## Step 2: Enable Codex App Enhancements
+## Step 2: Enable "Keep official login for direct switches"
 
 Return to CC Switch and open:
 
 ```text
-Settings -> General -> Codex App Enhancements
+Settings -> App config -> Codex
 ```
 
 Enable:
@@ -192,7 +192,7 @@ Yes. The official account is mainly used to obtain and preserve the official log
 
 **What should I do if official plugins or mobile remote control still do not work?**
 
-Switch back to `OpenAI Official`, restart Codex, and complete official login once. Then confirm `Settings -> General -> Codex App Enhancements -> Keep official login for direct switches` is enabled in CC Switch before switching back to the third-party provider.
+Switch back to `OpenAI Official`, restart Codex, and complete official login once. Then confirm `Settings -> App config -> Codex -> Keep official login for direct switches` is enabled in CC Switch before switching back to the third-party provider.
 
 **What if third-party requests return 404, the model list is wrong, or streaming responses are broken?**
 
@@ -204,7 +204,7 @@ Not recommended. CC Switch tries to prevent switching to official providers whil
 
 **Why is this flow so complex? Can it be simplified?**
 
-Because Codex App Enhancements and routing takeover can create unnecessary trouble for users who do not need them, these features are explicit switches instead of always-on behavior.
+Because "Keep official login for direct switches" and routing takeover can create unnecessary trouble for users who do not need them, these features are explicit switches instead of always-on behavior.
 
 ## References
 
