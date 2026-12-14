@@ -311,19 +311,28 @@ describe("MCP connectivity hook", () => {
       example: "unchecked",
       other: "checking",
     });
+    await waitFor(() =>
+      expect(mcpApi.cancelConnectivityChecks).toHaveBeenCalledWith("batch"),
+    );
+    expect(mcpApi.startConnectivityChecks).toHaveBeenCalledTimes(2);
+    expect(mcpApi.startConnectivityChecks).toHaveBeenLastCalledWith(
+      ["other"],
+      expect.any(Function),
+    );
     act(() => {
-      delivery()({ serverId: "example", status: "failed" });
-      delivery()({ serverId: "other", status: "connected" });
+      delivery(0)({ serverId: "example", status: "failed" });
+      delivery(0)({ serverId: "other", status: "failed" });
     });
     expect(result.current.states).toEqual({
       example: "unchecked",
-      other: "connected",
+      other: "checking",
     });
-    expect(mcpApi.startConnectivityChecks).toHaveBeenCalledTimes(1);
+    act(() => delivery(1)({ serverId: "other", status: "connected" }));
+    expect(result.current.states.other).toBe("connected");
     rerender({ autoCheck: true });
     rerender({ autoCheck: false });
     await waitFor(() =>
-      expect(mcpApi.cancelConnectivityChecks).toHaveBeenCalledTimes(1),
+      expect(mcpApi.cancelConnectivityChecks).toHaveBeenCalledTimes(2),
     );
   });
 

@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   isLoading: false,
   isError: false,
   toggle: vi.fn(),
+  pendingToggle: false,
   bulkToggle: vi.fn(),
   deleteServer: vi.fn(),
   importServers: vi.fn(),
@@ -70,7 +71,11 @@ vi.mock("@/hooks/useMcp", () => ({
     isFetching: false,
     refetch: mocks.scan,
   }),
-  useToggleMcpApp: () => ({ mutateAsync: mocks.toggle, isPending: false }),
+  useToggleMcpApp: () => ({
+    mutateAsync: mocks.toggle,
+    isPending: mocks.pendingToggle,
+    variables: { serverId: "alpha", app: "claude", enabled: true },
+  }),
   useBulkToggleMcpApp: () => ({
     mutateAsync: mocks.bulkToggle,
     isPending: false,
@@ -182,6 +187,7 @@ describe("UnifiedMcpPanel", () => {
     mocks.connectivity.canCheck = true;
     mocks.connectivity.checkAll.mockReset();
     mocks.connectivity.checkServer.mockReset();
+    mocks.pendingToggle = false;
     mocks.toggle.mockReset().mockResolvedValue(true);
     mocks.bulkToggle.mockReset().mockImplementation(async ({ serverIds }) => ({
       succeeded: serverIds,
@@ -739,6 +745,20 @@ describe("UnifiedMcpPanel", () => {
       });
     },
   );
+
+  it("shows a pending enablement only in the matrix, not in connectivity", () => {
+    mocks.serversMap = { alpha: makeServer("alpha") };
+    mocks.pendingToggle = true;
+    renderPanel();
+
+    expect(
+      screen.getByRole("button", { name: "appMatrix.cell.on" }),
+    ).toBeInTheDocument();
+    expect(useMcpConnectivity).toHaveBeenLastCalledWith(
+      { alpha: makeServer("alpha") },
+      { autoCheck: false },
+    );
+  });
 
   it("marks a failed write with a warning and retries the wanted state", async () => {
     mocks.serversMap = { serena: makeServer("serena") };

@@ -296,10 +296,21 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     setWritePending(false);
   };
 
+  // Keep optimistic toggles in the matrix. Connectivity probes can run commands.
+  const pendingToggle = toggleAppMutation.isPending
+    ? toggleAppMutation.variables
+    : undefined;
   const serverEntries = useMemo((): Array<[string, McpServer]> => {
     if (!serversMap) return [];
-    return Object.entries(serversMap);
-  }, [serversMap]);
+    if (!pendingToggle) return Object.entries(serversMap);
+    const { serverId, app, enabled } = pendingToggle;
+    const server = serversMap[serverId];
+    if (!server) return Object.entries(serversMap);
+    return Object.entries({
+      ...serversMap,
+      [serverId]: { ...server, apps: { ...server.apps, [app]: enabled } },
+    });
+  }, [serversMap, pendingToggle]);
 
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
   const filteredServerEntries = useMemo(() => {

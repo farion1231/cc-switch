@@ -19,6 +19,7 @@ type CheckResult = {
 };
 
 type ActiveCheck = {
+  batchKey: symbol;
   configHash: string;
   foreground: boolean;
   cancel: () => void;
@@ -167,8 +168,10 @@ export function useMcpConnectivity(
         }));
       };
 
+      const batchKey = Symbol();
       for (const [id, configHash] of pending) {
         running.set(id, {
+          batchKey,
           configHash,
           foreground,
           cancel: () => {
@@ -197,18 +200,29 @@ export function useMcpConnectivity(
   );
 
   useEffect(() => {
-    let cancelled = false;
-    for (const [id, active] of runningRef.current) {
-      if (
-        configs?.get(id) !== active.configHash ||
-        (!autoCheck && !active.foreground)
-      ) {
-        active.cancel();
-        cancelled = true;
+    // Rust cancels whole batches. Restart only manual requests that shared
+    // a batch with background checks when the user opts out.
+    const running = runningRef.current;
+    const stop = new Set<symbol>();
+    if (!autoCheck) {
+      for (const active of running.values()) {
+        if (!active.foreground) stop.add(active.batchKey);
       }
     }
-    if (cancelled) setCheckingConfigs(new Map(runningRef.current));
-  }, [configs, autoCheck]);
+    const retry: string[] = [];
+    const previousSize = running.size;
+    for (const [id, active] of running) {
+      if (configs?.get(id) !== active.configHash) {
+        active.cancel();
+      } else if (stop.has(active.batchKey)) {
+        active.cancel();
+        if (active.foreground) retry.push(id);
+      }
+    }
+    if (retry.length) check(retry);
+    else if (running.size !== previousSize)
+      setCheckingConfigs(new Map(running));
+  }, [configs, autoCheck, check]);
 
   // Automatically fetch/refresh live connectivity when servers load, reload,
   // become enabled, or have their connection config modified.
