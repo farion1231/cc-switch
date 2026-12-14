@@ -1649,9 +1649,9 @@ pub(super) enum UpdateCommand {
 }
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
-    // OpenCode Desktop 自己更新它带的命令行；npm 升级只会另装一份。
-    if tool == "opencode" && default_install(installs).is_some_and(|inst| inst.source == "desktop")
-    {
+    // 桌面应用自带的命令行（OpenCode Desktop、DeepSeek Harness Desktop）随桌面端更新；
+    // npm 升级只会另装一份。
+    if default_install(installs).is_some_and(|inst| inst.source == "desktop") {
         return UpdateCommand::Unmanaged;
     }
     if let Some(command) = installs_anchored_command(tool, installs) {
@@ -1663,17 +1663,20 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     UpdateCommand::Static(static_fallback_command(tool))
 }
 
-/// 只认「原生可执行文件 + 真身不在 `node_modules` 里」。npm 全局包的真身都在
-/// `node_modules/<pkg>/` 下（多为 JS 入口，个别包把原生二进制放在包内）；asdf / nodenv
-/// 的 shim、Windows npm 的 `.cmd` 是文本脚本，都不算——它们背后可能正是 npm 全局包，
-/// 拒绝会误伤，保持旧的静态命令。
+/// 只认「真身不在 `node_modules` 里，且是原生可执行文件或 macOS `.app` 应用包内的启动器」。
+/// npm 全局包的真身都在 `node_modules/<pkg>/` 下（多为 JS 入口，个别包把原生二进制放在包内）；
+/// asdf / nodenv 的 shim、Windows npm 的 `.cmd` 是文本脚本且不在 `.app` 包内，都不算——
+/// 它们背后可能正是 npm 全局包，拒绝会误伤，保持旧的静态命令。
+/// 而桌面应用放在 `*.app/Contents/...` 下的 shell 启动脚本（如 Electron 桌面端自带 CLI）
+/// 绝不归 npm 管，若只检查原生二进制魔数会漏网并退回裸 `npm i -g`。
 fn is_unmanaged_native_install(inst: &ToolInstallation) -> bool {
     let real = inst
         .real
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
-    !real.contains("/node_modules/") && is_native_executable(&inst.real)
+    !real.contains("/node_modules/")
+        && (is_native_executable(&inst.real) || real.contains(".app/contents/"))
 }
 
 /// 按文件头识别原生可执行文件：ELF、Mach-O（单架构 / universal）、Windows PE。
@@ -1701,10 +1704,10 @@ pub(super) fn is_native_executable(path: &Path) -> bool {
 fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
     let default = default_install(installs);
     let path = default.map(|inst| inst.path.as_str()).unwrap_or_default();
-    if tool == "opencode" && default.is_some_and(|inst| inst.source == "desktop") {
+    if default.is_some_and(|inst| inst.source == "desktop") {
+        let name = tool_spec(tool).display_name;
         return format!(
-            "{} at {path} is bundled with OpenCode Desktop; update it with the Desktop app",
-            tool_spec(tool).display_name
+            "{name} at {path} is bundled with {name} Desktop; update it with the Desktop app"
         );
     }
     format!(
@@ -1897,6 +1900,98 @@ mod tests {
             ),
             UpdateCommand::Unmanaged
         );
+    }
+
+    #[test]
+    fn dsh_desktop_cli_is_unmanaged_only_when_default() {
+        let install = |path: &str, real: &str, source: &str, default: bool| ToolInstallation {
+            path: path.to_string(),
+            version: Some("0.2.2-rc.5".to_string()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: source.to_string(),
+            is_path_default: default,
+            real: Path::new(real).to_path_buf(),
+        };
+
+        let desktop_only = [install(
+            "/usr/local/bin/dsh",
+            "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+            "desktop",
+            true,
+        )];
+        assert_eq!(
+            resolve_update_command("dsh", &desktop_only),
+            UpdateCommand::Unmanaged
+        );
+        let message = unmanaged_update_error("dsh", &desktop_only);
+        assert!(
+            message.contains("DeepSeek Harness Desktop"),
+            "unexpected unmanaged desktop message: {message}"
+        );
+
+        let standalone_default = [
+            install(
+                "/usr/local/bin/dsh",
+                "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+                "desktop",
+                false,
+            ),
+            install(
+                "/opt/homebrew/bin/dsh",
+                "/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/lib/bin.js",
+                "homebrew",
+                true,
+            ),
+        ];
+        assert_ne!(
+            resolve_update_command("dsh", &standalone_default),
+            UpdateCommand::Unmanaged
+        );
+    }
+
+    #[test]
+    fn macos_app_bundle_script_launcher_is_unmanaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle_root = dir.path().join("DeepSeek Harness.app");
+        let bundled = bundle_root.join("Contents/Resources/runtime/cli/bin/dsh");
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::write(&bundled, "#!/bin/sh\necho dsh\n").unwrap();
+
+        let bundled_install = ToolInstallation {
+            path: "/usr/local/bin/dsh".to_string(),
+            version: Some("0.2.2-rc.5".to_string()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: bundled,
+        };
+        assert_eq!(
+            resolve_update_command("dsh", &[bundled_install]),
+            UpdateCommand::Unmanaged
+        );
+
+        // 普通目录里的 shell shim（如 asdf/nodenv）不受 .app 规则误伤，仍可走静态兜底。
+        let shim = dir.path().join("shims/dsh");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(&shim, "#!/bin/sh\nexec node dsh.js\n").unwrap();
+        let shim_install = ToolInstallation {
+            path: shim.to_string_lossy().to_string(),
+            version: Some("0.2.2-rc.5".to_string()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: shim,
+        };
+        assert!(matches!(
+            resolve_update_command("dsh", &[shim_install]),
+            UpdateCommand::Static(_)
+        ));
     }
 
     #[test]

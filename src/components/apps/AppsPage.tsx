@@ -124,8 +124,12 @@ const SOURCE_LABEL: Record<string, string> = {
   pnpm: "pnpm",
   scoop: "Scoop",
   pip: "pip",
-  desktop: "OpenCode Desktop",
 };
+
+function sourceLabelFor(tool: ToolName, source: string): string | undefined {
+  if (source === "desktop") return `${toolDisplayName(tool)} Desktop`;
+  return SOURCE_LABEL[source];
+}
 
 // WorkBuddy 是桌面应用、自己负责更新，这里和 Claude Desktop 一样只管侧栏显示
 type Row =
@@ -978,7 +982,8 @@ function ToolRow({
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
   const isOutdated = isUpdateAvailable(info?.version, info?.latest_version);
   const nodeGap = isOutdated ? info?.update_blocked_by_node : null;
-  // OpenCode Desktop 自带的命令行随 Desktop 更新，这里不给升级，只说明一句
+  // 桌面端（如 OpenCode Desktop、DeepSeek Harness Desktop）自带的命令行随桌面端更新，
+  // 这里不给升级，只说明一句
   const desktopManaged = isDesktopManagedTool(tool, tools.installReports);
   const broken = Boolean(info?.installed_but_broken);
   const isBusy = tools.busyTools.has(tool);
@@ -996,7 +1001,7 @@ function ToolRow({
           ? "update"
           : null);
   const sourceLabel = defaultInstall
-    ? SOURCE_LABEL[defaultInstall.source]
+    ? sourceLabelFor(tool, defaultInstall.source)
     : undefined;
   const envBadge =
     info?.env_type === "wsl" && ENV_BADGE_CONFIG.wsl
@@ -1171,7 +1176,9 @@ function ToolRow({
     !isVersionLoading && isOutdated && desktopManaged ? (
       <p className="flex items-start gap-1 text-caption text-fg-2">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        {t("settings.toolUpgradeDesktopManagedDetail")}
+        {t("settings.toolUpgradeDesktopManagedDetail", {
+          tool: toolDisplayName(tool),
+        })}
       </p>
     ) : null;
 
