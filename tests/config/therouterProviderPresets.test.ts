@@ -41,7 +41,7 @@ describe("TheRouter provider presets", () => {
     expect(preset?.config).toContain('model_provider = "custom"');
     expect(preset?.config).toContain("[model_providers.custom]");
     expect(preset?.config).toContain('name = "therouter"');
-    expect(preset?.config).toContain('model = "openai/gpt-6.1-sol"');
+    expect(preset?.config).toContain('model = "openai/gpt-6.2-sol"');
     expect(preset?.config).not.toContain("goals = true");
     expect(preset?.config).toContain(
       'base_url = "https://api.therouter.ai/v1"',

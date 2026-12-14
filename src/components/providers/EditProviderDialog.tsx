@@ -266,6 +266,7 @@ export function EditProviderDialog({
         appId === "pi" ||
         appId === "mcode" ||
         appId === "kimi" ||
+        appId === "qoder" ||
         appId === "dsh" ||
         appId === "omp" ||
         appId === "copilot" ||

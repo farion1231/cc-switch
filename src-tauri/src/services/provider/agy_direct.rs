@@ -66,6 +66,32 @@ pub(crate) fn bound_account_id(provider: &Provider) -> Option<String> {
 pub(crate) fn save_from_editor(
     state: &AppState,
     accounts: &AgyAccountManager,
+    provider: Provider,
+    editor: Option<EditorSave>,
+) -> Result<bool, AppError> {
+    let third_party = !is_official(&provider);
+    let saved = save_row(state, accounts, provider, editor)?;
+    if third_party {
+        // 第三方卡在用时 agy 登不了 Google：先备好回官方的那张卡（#10539）。补卡失败不影响这次保存。
+        let local: Vec<String> = tauri::async_runtime::block_on(accounts.list())
+            .into_iter()
+            .map(|account| account.id)
+            .collect();
+        let _guard = lock_native_provider_operations(state, &AppType::Agy);
+        if let Err(error) =
+            super::official_account_cards::ensure_agy_native_login_card(&state.db, |id| {
+                local.iter().any(|local| local == id)
+            })
+        {
+            log::warn!("[AgyDirect] 补本机登录官方卡失败: {error}");
+        }
+    }
+    Ok(saved)
+}
+
+fn save_row(
+    state: &AppState,
+    accounts: &AgyAccountManager,
     mut provider: Provider,
     editor: Option<EditorSave>,
 ) -> Result<bool, AppError> {
@@ -92,6 +118,11 @@ pub(crate) fn save_from_editor(
     // 写文件前先校验，不合法的行连库都不进。
     projection(&provider)?;
     let previous = state.db.get_provider_by_id(&provider.id, &app)?;
+    super::official_account_cards::ensure_official_binding_unchanged(
+        &app,
+        previous.as_ref(),
+        &provider,
+    )?;
     let binding_changed = binding != previous.as_ref().and_then(bound_account_id);
     let current =
         crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?;
@@ -467,7 +498,10 @@ fn live_settings_of(row: &Value, official: bool) -> Result<Value, AppError> {
 /// 行里 `gateway` 选项的形状：都是单行字符串（模型是字符串数组，请求头是字符串到字符串的
 /// 对象）。agy 只认 `genai` / `openai`；OpenAI 协议必须填地址，Google 的默认地址不是
 /// Chat Completions。
-fn validate_gateway_options(options: Option<&Value>, has_endpoint: bool) -> Result<(), AppError> {
+pub(crate) fn validate_gateway_options(
+    options: Option<&Value>,
+    has_endpoint: bool,
+) -> Result<(), AppError> {
     let invalid = |what: &str| {
         AppError::localized(
             "agy.gateway.invalid",
@@ -621,7 +655,8 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
                 ))
             }
         }
-        // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（xhigh、max）发布时跳过，
+        // 推理强度变体在路由模式下发布，直连只有 Gemini 4 用得上；当前协议或模型用不到的档位
+        // （如 genai 的 max）发布时跳过，
         // 不在这里拦，换协议不会让已存的卡存不进去。
         let levels_ok = match options.get("effortVariants") {
             None | Some(Value::Null) => true,
@@ -656,7 +691,7 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
 pub(crate) fn terminal_launch(provider: &Provider) -> Result<agy_config::AgyLaunch, AppError> {
     let settings = live_settings(provider)?;
     let launch = agy_config::prepare_launch(&provider.id, &settings)?;
-    if launch.gemini_dir.is_none() && agy_config::live_gateway_enabled() {
+    if !launch.key_mode && agy_config::live_gateway_enabled() {
         return Err(AppError::localized(
             "agy.terminal.gateway_active",
             format!(
