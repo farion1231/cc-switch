@@ -472,7 +472,10 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                 value={countTokensProviderId || "current"}
                 onValueChange={saveCountTokensProvider}
               >
-                <SelectTrigger className="h-9 w-[220px]">
+                <SelectTrigger
+                  className="h-9 w-[220px]"
+                  aria-label={t("routingSettings.countTokens")}
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
