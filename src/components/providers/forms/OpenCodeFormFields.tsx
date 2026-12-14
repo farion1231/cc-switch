@@ -720,7 +720,15 @@ export function OpenCodeFormFields({
             defaultValue: "接口格式",
           })}
         </FormLabel>
-        <Select value={npm} onValueChange={onNpmChange}>
+        {/* Radix reports "" when the value matches no option (a custom
+            package typed into the JSON editor); no option is empty, so that
+            is never a user choice and must not clear the stored package. */}
+        <Select
+          value={npm}
+          onValueChange={(value) => {
+            if (value) onNpmChange(value);
+          }}
+        >
           <SelectTrigger id="opencode-npm">
             <SelectValue
               placeholder={
