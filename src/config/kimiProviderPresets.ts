@@ -29,6 +29,7 @@ const kimiCapabilitiesSchema = z.array(z.string());
 const kimiEffortFields = {
   support_efforts: z.array(z.string()).optional(),
   default_effort: z.string().optional(),
+  off_effort: z.string().optional(),
 };
 
 export const kimiConfigSchema = z

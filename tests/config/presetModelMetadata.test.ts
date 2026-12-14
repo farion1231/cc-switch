@@ -9,6 +9,7 @@ import {
   opencodePresetModelSources,
   piPresetModelSources,
 } from "@/config/presetModelMetadata";
+import { fillKimiModel } from "@/components/providers/forms/modelMetadataFill";
 import { OPENCODE_PRESET_MODEL_VARIANTS } from "@/config/opencodeProviderPresets";
 import { piModelCatalog } from "@/config/piModelCatalog";
 import {
@@ -26,6 +27,30 @@ describe("preset model metadata sources", () => {
         presets: kimiPresetModelSources(),
       }),
     ).toMatchObject({ reasoningEfforts: ["low", "high", "max"] });
+  });
+
+  it("carries a Kimi preset's off_effort into resolved metadata", () => {
+    const metadata = resolveModelMetadata("gpt-6.2-sol", {
+      baseUrl: "https://api.sudocode.chat/v1",
+      presets: kimiPresetModelSources(),
+    })!;
+    expect(metadata.reasoningEfforts).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "none",
+    ]);
+    expect(
+      fillKimiModel({ model: "gpt-6.2-sol", max_context_size: 1 }, metadata, {
+        replaceContext: true,
+      }),
+    ).toMatchObject({
+      support_efforts: ["low", "medium", "high", "xhigh", "max"],
+      default_effort: "medium",
+      off_effort: "none",
+    });
   });
 
   it("carries a reviewed Pi thinking map with the protocol it depends on", () => {

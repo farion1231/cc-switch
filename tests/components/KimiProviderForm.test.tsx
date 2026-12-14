@@ -168,6 +168,75 @@ describe("KimiProviderForm", () => {
     });
   });
 
+  it("keeps minimal in canonical ascending order when editing efforts", async () => {
+    const user = userEvent.setup();
+    const submit = setup(vi.fn(), "custom", {
+      provider: {
+        type: "openai",
+        base_url: "https://relay.example/v1",
+        api_key: "test",
+      },
+      models: {
+        m: {
+          model: "gpt-5",
+          max_context_size: 400000,
+          capabilities: ["thinking"],
+          support_efforts: ["minimal", "low", "medium", "high"],
+          default_effort: "medium",
+        },
+      },
+    });
+    expandModels();
+    await user.click(
+      screen.getByRole("combobox", { name: "kimi.thinkingEfforts" }),
+    );
+    await user.click(screen.getByRole("option", { name: "high" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const model = JSON.parse(submit.mock.calls[0][0].settingsConfig).models.m;
+    expect(model.support_efforts).toEqual(["minimal", "low", "medium"]);
+  });
+
+  it("omits overrides when clearing its only effort field", async () => {
+    const user = userEvent.setup();
+    const submit = setup(vi.fn(), "custom", {
+      provider: {
+        type: "openai",
+        base_url: "https://relay.example/v1",
+        api_key: "test",
+      },
+      models: {
+        m: {
+          model: "m",
+          max_context_size: 4096,
+          capabilities: ["thinking"],
+          support_efforts: ["low", "max"],
+          default_effort: "max",
+          overrides: { default_effort: "max" },
+        },
+      },
+    });
+    expandModels();
+    await user.click(
+      screen.getByRole("combobox", { name: "kimi.thinkingEfforts" }),
+    );
+    await user.click(screen.getByRole("option", { name: "max" }));
+    await user.keyboard("{Escape}");
+    const editor = screen.getByLabelText(
+      "providerForm.nativeConfig.title",
+    ) as HTMLTextAreaElement;
+    expect(
+      (parseToml(editor.value) as { models: { m: Record<string, unknown> } })
+        .models.m,
+    ).not.toHaveProperty("overrides");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const model = JSON.parse(submit.mock.calls[0][0].settingsConfig).models.m;
+    expect(model).not.toHaveProperty("overrides");
+    expect(model).not.toHaveProperty("default_effort");
+  });
+
   it.each(["import", "toml"] as const)(
     "preserves native capabilities from %s without exposing audio or video controls",
     async (source) => {

@@ -70,7 +70,10 @@ import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import type { ProviderFormProps } from "./ProviderForm";
 import { normalizeProviderKey } from "./helpers/providerKey";
-import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
+import {
+  REASONING_LEVELS,
+  ReasoningLevelsPicker,
+} from "./shared/ReasoningLevelsPicker";
 
 // 新加的行先用这个窗口占位（max_context_size 必填），选中模型后换成查到的值。
 const PLACEHOLDER_CONTEXT_SIZE = 262144;
@@ -109,7 +112,7 @@ const PRESETS = [
   })),
 ];
 
-const KIMI_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const KIMI_EFFORTS = new Set<string>(["low", "medium", "high", "xhigh", "max"]);
 type EffortField = "support_efforts" | "default_effort";
 
 function KimiEffortPicker({
@@ -122,10 +125,18 @@ function KimiEffortPicker({
   const { t } = useTranslation();
   const levels = model.overrides?.support_efforts ?? model.support_efforts;
   const defaultLevel = model.overrides?.default_effort ?? model.default_effort;
-  // 预设或原生配置可以有厂商自己的档位名，编辑其他档位时也要保留。
-  const options = KIMI_EFFORTS.map(
-    (level) => levels?.find((value) => value.toLowerCase() === level) ?? level,
+  // 预设或原生配置可以带 minimal 或厂商自己的档位名，编辑时按统一深浅顺序保留。
+  const presentLower = new Set(
+    (levels ?? []).map((value) => value.toLowerCase()),
   );
+  const options: string[] = [];
+  for (const level of REASONING_LEVELS) {
+    if (level === "none") continue;
+    if (!KIMI_EFFORTS.has(level) && !presentLower.has(level)) continue;
+    options.push(
+      levels?.find((value) => value.toLowerCase() === level) ?? level,
+    );
+  }
   for (const level of levels ?? []) {
     if (level && !options.includes(level)) options.push(level);
   }
@@ -441,10 +452,14 @@ export function KimiProviderForm({
     const { overrides } = configRef.current.models[key];
     const patch = { [field]: value };
     if (overrides?.[field] === undefined) return updateModel(key, patch);
-    // 清空时也去掉同名的基础值，避免已取消的默认档位重新生效。
+    const nextOverrides = { ...overrides, ...patch };
+    const hasOverrides = Object.values(nextOverrides).some(
+      (entry) => entry !== undefined,
+    );
+    // 清空时也去掉同名的基础值，避免已取消的默认档位重新生效；overrides 为空时一并清理。
     updateModel(key, {
       ...(value === undefined ? patch : {}),
-      overrides: { ...overrides, ...patch },
+      overrides: hasOverrides ? nextOverrides : undefined,
     });
   };
   const presetSelector = (
