@@ -1529,7 +1529,7 @@ pub fn parse_and_merge_config(
         "grokbuild" => merge_grokbuild_config(&mut merged, &config_value)?,
         // Additive mode apps use JSON config directly; pass through as-is
         "openclaw" | "opencode" | "hermes" | "pi" | "mcode" | "kimi" | "dsh" | "omp"
-        | "workbuddy" => {
+        | "workbuddy" | "zcode" => {
             merge_additive_config(&mut merged, &config_value)?;
             // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
             if let Ok(app_type) = AppType::from_str(request.app.as_deref().unwrap_or("")) {
@@ -1918,8 +1918,8 @@ fn merge_additive_config(
     request: &mut DeepLinkImportRequest,
     config: &serde_json::Value,
 ) -> Result<(), AppError> {
-    // Extract api_key from config if not provided in URL. MCode / DeepSeek Harness nodes keep it
-    // under `options`, Kimi Code under `provider`.
+    // Extract api_key from config if not provided in URL. MCode / DeepSeek Harness / ZCode nodes
+    // keep it under `options`, Kimi Code under `provider`.
     if request.api_key.as_ref().is_none_or(|s| s.is_empty()) {
         if let Some(api_key) = config
             .get("apiKey")

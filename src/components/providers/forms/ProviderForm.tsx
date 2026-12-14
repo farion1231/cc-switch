@@ -121,6 +121,11 @@ import {
   type ClaudeReasoningEffortChoice,
 } from "./ClaudeReasoningEffortField";
 import {
+  toUpstreamStreamModeChoice,
+  upstreamStreamModeMeta,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
+import {
   OfficialAccountAddForm,
   OfficialAccountManagedInfo,
   useClaudeOfficialAddBlockedByWsl,
@@ -559,6 +564,9 @@ function ProviderFormFull({
         initialData?.meta?.localProxyRequestOverrides?.body,
       ),
     );
+    setUpstreamStreamMode(
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
     setClaudeStackRows(initialClaudeStackRows(initialData?.meta?.stackModels));
   }, [appId, initialData, supportsFullUrl]);
 
@@ -828,6 +836,10 @@ function ProviderFormFull({
         initialData?.meta?.localProxyRequestOverrides?.body,
       ),
   );
+  const [upstreamStreamMode, setUpstreamStreamMode] =
+    useState<UpstreamStreamModeChoice>(() =>
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
   // Stack 模式：Claude Code 的模型列表存在 meta.stackModels；Codex 复用模型目录。`null` 表示
   // 没配列表，显示（后端也按它发布）模型映射里的模型，跟着映射变；动过列表才存。
   const [claudeStackRows, setClaudeStackRows] = useState<
@@ -2341,6 +2353,9 @@ function ProviderFormFull({
       localProxyRequestOverrides: shouldApplyLocalProxyRequestOverrides
         ? overridesResult.overrides
         : undefined,
+      upstreamStreamMode: shouldApplyLocalProxyRequestOverrides
+        ? upstreamStreamModeMeta(upstreamStreamMode)
+        : undefined,
       apiFormat:
         appId === "claude" && category !== "official"
           ? isXaiOauthProvider
@@ -3165,6 +3180,12 @@ function ProviderFormFull({
               onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
               localProxyBodyOverride={localProxyBodyOverride}
               onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
+              upstreamStreamMode={upstreamStreamMode}
+              onUpstreamStreamModeChange={
+                shouldApplyLocalProxyRequestOverrides
+                  ? setUpstreamStreamMode
+                  : undefined
+              }
               variant={useStackLayout ? "stack" : "classic"}
               directModeFormatNotice={directModeFormatNotice}
               stackModelRows={shownClaudeStackRows}
@@ -3257,6 +3278,12 @@ function ProviderFormFull({
                 onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
                 localProxyBodyOverride={localProxyBodyOverride}
                 onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
+                upstreamStreamMode={upstreamStreamMode}
+                onUpstreamStreamModeChange={
+                  shouldApplyLocalProxyRequestOverrides
+                    ? setUpstreamStreamMode
+                    : undefined
+                }
                 variant={useStackLayout ? "stack" : "classic"}
                 directModeFormatNotice={directModeFormatNotice}
               />

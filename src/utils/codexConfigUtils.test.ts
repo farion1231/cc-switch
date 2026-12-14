@@ -1,3 +1,4 @@
+import legacySaveCases from "../../tests/fixtures/codex-form-save-legacy-aliases.json";
 import { describe, expect, it } from "vitest";
 import {
   codexApiFormatFromWireApi,
@@ -13,6 +14,35 @@ import {
 } from "./codexConfigUtils";
 
 describe("Codex guided-form settings", () => {
+  it.each(legacySaveCases)(
+    "$name: removes aliases that override the saved endpoint or key",
+    (fixture) => {
+      const before = structuredClone(fixture.initial);
+      const saved = mergeCodexSettingsConfigForSave(
+        fixture.initial,
+        fixture.formAuth,
+        fixture.formConfig,
+      );
+      expect(saved).toEqual(fixture.saved);
+      expect(fixture.initial).toEqual(before);
+    },
+  );
+  it("removes an empty legacy credential environment without dropping independent settings", () => {
+    const saved = mergeCodexSettingsConfigForSave(
+      {
+        env: { OPENAI_API_KEY: "old-key" },
+        responsesCompatibility: { flattenNamespaces: true },
+      },
+      {},
+      "",
+    );
+    expect(saved).toEqual({
+      responsesCompatibility: { flattenNamespaces: true },
+      auth: {},
+      config: "",
+    });
+  });
+
   it("preserves advanced settings while replacing form-owned fields", () => {
     const saved = mergeCodexSettingsConfigForSave(
       {
@@ -132,6 +162,18 @@ model = "gpt-5"
 experimental_bearer_token = "top-level-key"
 
 [model_providers.amazon-bedrock-runtime]
+experimental_bearer_token = "stale-table-key"
+`;
+
+    expect(extractCodexExperimentalBearerToken(input)).toBe("top-level-key");
+  });
+
+  it("treats gcp as reserved, matching the backend list", () => {
+    // Codex 0.177 reserves gcp as a built-in provider (override tables allowed).
+    const input = `model_provider = "gcp"
+experimental_bearer_token = "top-level-key"
+
+[model_providers.gcp]
 experimental_bearer_token = "stale-table-key"
 `;
 

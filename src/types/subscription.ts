@@ -58,6 +58,8 @@ export interface SubscriptionQuota {
 export interface ClaudeAccountPlan {
   subscriptionType: string | null;
   rateLimitTier: string | null;
+  /** Claude Code 缓存的服务器套餐显示名（`.claude.json` 的 `oauthAccount.planDisplayName`，如 "Ultra"）；目前只有默认登录的套餐带它 */
+  displayName?: string | null;
 }
 
 /** 绑号卡的额度，带上这个号的套餐（读不到时缺省） */

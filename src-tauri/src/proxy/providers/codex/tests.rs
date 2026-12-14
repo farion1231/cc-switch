@@ -1824,3 +1824,40 @@ fn encrypted_include_normalization_is_opt_in_and_idempotent() {
     ));
     assert_eq!(body, before);
 }
+
+#[test]
+fn guided_form_saved_config_resolves_updated_endpoint_and_credentials() {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/codex-form-save-legacy-aliases.json"
+    )))
+    .unwrap();
+    let adapter = CodexAdapter::new();
+    for case in cases {
+        let initial = create_provider(case["initial"].clone());
+        assert_eq!(
+            adapter.extract_base_url(&initial).unwrap(),
+            "https://old.example/v1"
+        );
+        assert_eq!(
+            adapter.extract_auth(&initial).unwrap().api_key,
+            "old-env-key"
+        );
+        // The frontend regression requires its actual save result to equal this
+        // shared fixture. Resolve that exact JSON with the production adapter.
+        let saved = create_provider(case["saved"].clone());
+        assert_eq!(
+            adapter.extract_base_url(&saved).unwrap(),
+            case["expectedBaseUrl"].as_str().unwrap(),
+            "{}",
+            case["name"]
+        );
+        let auth = adapter.extract_auth(&saved);
+        assert_eq!(
+            auth.as_ref().map(|auth| auth.api_key.as_str()),
+            case["expectedKey"].as_str(),
+            "{}",
+            case["name"]
+        );
+    }
+}

@@ -8,9 +8,9 @@ const isPlainObject = (value: unknown): value is Record<string, any> => {
   return Object.prototype.toString.call(value) === "[object Object]";
 };
 
-// Codex's guided form only owns these three top-level settings. Preserve any
-// other valid settings when the card is saved so advanced proxy options added
-// outside the form are not silently discarded.
+// The guided form owns auth/config/catalog and their legacy endpoint/key
+// aliases. Keep independent options, but remove aliases the proxy would read
+// ahead of (or fall back to after) the newly saved canonical fields.
 export const mergeCodexSettingsConfigForSave = (
   initialSettingsConfig: Record<string, unknown> | undefined,
   auth: unknown,
@@ -20,10 +20,30 @@ export const mergeCodexSettingsConfigForSave = (
   const preserved = isPlainObject(initialSettingsConfig)
     ? Object.fromEntries(
         Object.entries(initialSettingsConfig).filter(
-          ([key]) => !["auth", "config", "modelCatalog"].includes(key),
+          ([key]) =>
+            ![
+              "auth",
+              "config",
+              "modelCatalog",
+              "base_url",
+              "baseURL",
+              "apiKey",
+              "api_key",
+            ].includes(key),
         ),
       )
     : {};
+
+  // Preserve unrelated environment options and leave the input untouched.
+  if (isPlainObject(preserved.env)) {
+    const env = { ...preserved.env };
+    delete env.OPENAI_API_KEY;
+    if (Object.keys(env).length > 0) {
+      preserved.env = env;
+    } else {
+      delete preserved.env;
+    }
+  }
 
   return {
     ...preserved,
@@ -72,6 +92,7 @@ const TOML_PROVIDER_NAME_REPLACE_PATTERN =
 export const CODEX_RESERVED_MODEL_PROVIDER_IDS = new Set([
   "amazon-bedrock",
   "amazon-bedrock-runtime",
+  "gcp",
   "openai",
   "ollama",
   "lmstudio",

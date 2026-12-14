@@ -225,7 +225,7 @@ fn switch_provider_internal(
     app_type: AppType,
     id: &str,
 ) -> Result<SwitchResult, AppError> {
-    // Codex：切换前后各看一次新会话落在哪组，跨组时提示（新版 Codex 会锁住另一组）。
+    // Codex：切换前后各看一次新会话落在哪组，跨组时提示（另一组的旧会话不会跟着切换）。
     let codex_bucket_before = matches!(app_type, AppType::Codex)
         .then(crate::codex_history_migration::codex_live_history_bucket)
         .flatten();

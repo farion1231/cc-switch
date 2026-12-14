@@ -1,0 +1,86 @@
+[
+  {
+    "name": "edited address and key",
+    "initial": {
+      "base_url": "https://old.example/v1",
+      "baseURL": "https://legacy.example/v1",
+      "apiKey": "old-top-key",
+      "api_key": "old-snake-key",
+      "env": {
+        "OPENAI_API_KEY": "old-env-key",
+        "KEEP_OPTION": "retained"
+      },
+      "auth": {
+        "OPENAI_API_KEY": "old-auth-key"
+      },
+      "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://old.example/v1\"\n",
+      "responsesCompatibility": {
+        "flattenNamespaces": true,
+        "normalizeEncryptedInclude": true
+      },
+      "customGatewayOption": "retained"
+    },
+    "formAuth": {
+      "OPENAI_API_KEY": "new-form-key"
+    },
+    "formConfig": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://new.example/v1\"\nwire_api = \"responses\"\n",
+    "saved": {
+      "env": {
+        "KEEP_OPTION": "retained"
+      },
+      "responsesCompatibility": {
+        "flattenNamespaces": true,
+        "normalizeEncryptedInclude": true
+      },
+      "customGatewayOption": "retained",
+      "auth": {
+        "OPENAI_API_KEY": "new-form-key"
+      },
+      "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://new.example/v1\"\nwire_api = \"responses\"\n"
+    },
+    "expectedBaseUrl": "https://new.example/v1",
+    "expectedKey": "new-form-key"
+  },
+  {
+    "name": "cleared key",
+    "initial": {
+      "base_url": "https://old.example/v1",
+      "baseURL": "https://legacy.example/v1",
+      "apiKey": "old-top-key",
+      "api_key": "old-snake-key",
+      "env": {
+        "OPENAI_API_KEY": "old-env-key",
+        "KEEP_OPTION": "retained"
+      },
+      "auth": {
+        "OPENAI_API_KEY": "old-auth-key"
+      },
+      "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://old.example/v1\"\n",
+      "responsesCompatibility": {
+        "flattenNamespaces": true,
+        "normalizeEncryptedInclude": true
+      },
+      "customGatewayOption": "retained"
+    },
+    "formAuth": {
+      "OPENAI_API_KEY": ""
+    },
+    "formConfig": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://new.example/v1\"\nwire_api = \"responses\"\n",
+    "saved": {
+      "env": {
+        "KEEP_OPTION": "retained"
+      },
+      "responsesCompatibility": {
+        "flattenNamespaces": true,
+        "normalizeEncryptedInclude": true
+      },
+      "customGatewayOption": "retained",
+      "auth": {
+        "OPENAI_API_KEY": ""
+      },
+      "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://new.example/v1\"\nwire_api = \"responses\"\n"
+    },
+    "expectedBaseUrl": "https://new.example/v1",
+    "expectedKey": null
+  }
+]

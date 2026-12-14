@@ -385,6 +385,38 @@ async fn submit_paste_with(
     Ok(())
 }
 
+/// agy 没给登录链接就退出了。Enterprise Gateway 开着时 agy 走网关、不登录 Google（#10539），
+/// 这时「确认 agy 版本」是误导：改说网关，告诉用户先切回官方卡。只读文件判断，不碰 agy。
+fn no_auth_url_error() -> AppError {
+    if let Some(path) = crate::agy_config::admin_gateway_path() {
+        log::warn!("[AgyAcpLogin] 系统级配置开着 Enterprise Gateway，agy 不会登录 Google");
+        return AppError::localized(
+            "agy.account.acp_admin_gateway",
+            format!(
+                "系统级配置 {} 开着 Enterprise Gateway，agy 不会登录 Google。请联系管理员关闭网关后再添加账号",
+                path.display()
+            ),
+            format!(
+                "The system-wide config {} turns on an Enterprise Gateway, so agy won't sign in to Google. Ask your administrator to turn the gateway off, then add the account.",
+                path.display()
+            ),
+        );
+    }
+    if crate::agy_config::live_gateway_enabled() {
+        log::warn!("[AgyAcpLogin] 第三方网关卡在用，agy 不会登录 Google");
+        return AppError::localized(
+            "agy.account.acp_gateway_in_use",
+            "Antigravity 现在用的是第三方网关卡，网关开着时 agy 不会登录 Google。请先在供应商列表切到官方卡「Antigravity」，再添加账号",
+            "Antigravity is using a third-party gateway card, and agy won't sign in to Google while the gateway is on. Switch to the official \"Antigravity\" card in the provider list first, then add the account.",
+        );
+    }
+    AppError::localized(
+        "agy.account.acp_no_auth_url",
+        "Antigravity CLI 未返回有效的登录链接，请确认 agy 版本或重试",
+        "Antigravity CLI did not return a valid sign-in URL. Check your agy version and try again.",
+    )
+}
+
 fn login_over_error() -> AppError {
     AppError::localized(
         "agy.account.login_over",
@@ -631,11 +663,7 @@ impl RunningAcpLogin {
 
         let Some(stdout) = stdout_pipe else {
             guard.kill_and_wait().await;
-            return Err(AppError::localized(
-                "agy.account.acp_no_auth_url",
-                "Antigravity CLI 未返回有效的登录链接，请确认 agy 版本或重试",
-                "Antigravity CLI did not return a valid sign-in URL. Check your agy version and try again.",
-            ));
+            return Err(no_auth_url_error());
         };
 
         let mut stdout_reader = BufReader::new(stdout);
@@ -662,11 +690,7 @@ impl RunningAcpLogin {
                 // stdout 关闭或读取失败不代表进程退出，必须先杀掉进程组再等待。
                 guard.kill_and_wait().await;
                 log::warn!("[AgyAcpLogin] agy acp --login 在给出登录链接前关闭输出");
-                return Err(AppError::localized(
-                    "agy.account.acp_no_auth_url",
-                    "Antigravity CLI 未返回有效的登录链接，请确认 agy 版本或重试",
-                    "Antigravity CLI did not return a valid sign-in URL. Check your agy version and try again.",
-                ));
+                return Err(no_auth_url_error());
             }
             Err(_) => {
                 guard.kill_and_wait().await;

@@ -154,6 +154,54 @@ mod switching {
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
     }
 
+    /// #10539: the first third-party card becomes current and turns the gateway on, which keeps
+    /// agy from signing in to Google. A native-login official card must be there to go back.
+    #[test]
+    #[serial]
+    fn first_third_party_card_keeps_a_native_login_card_to_return_to() {
+        let _home = TestHome::new();
+        let (_dir, _login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let relay = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},"config":{}}),
+            None,
+        );
+        save_from_editor(&state, &manager, relay, None).unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert_eq!(
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .map(|card| card.id),
+            Some("relay".into())
+        );
+
+        let providers = state.db.get_all_providers(&AppType::Agy).unwrap();
+        let native = providers
+            .values()
+            .find(|card| card.category.as_deref() == Some("official"))
+            .expect("native-login official card")
+            .clone();
+        assert!(native
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.auth_binding.as_ref())
+            .is_none());
+
+        crate::services::provider::agy_direct::switch(&state, Some(&manager), &native.id).unwrap();
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // Saving the third-party card again does not add another one.
+        let relay = state
+            .db
+            .get_provider_by_id("relay", &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        save_from_editor(&state, &manager, relay, None).unwrap();
+        assert_eq!(state.db.get_all_providers(&AppType::Agy).unwrap().len(), 2);
+    }
+
     #[test]
     #[serial]
     fn switching_accounts_enables_the_matching_direct_provider() {
@@ -2221,6 +2269,35 @@ exit 1
             let msg = err.to_string();
             assert!(!msg.contains("SECRET_EARLY_OUT"));
             assert!(!msg.contains("SECRET_EARLY_ERR"));
+        }
+
+        /// #10539: with a gateway card in use agy exits without a sign-in link; say so instead
+        /// of "check your agy version".
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn early_exit_with_gateway_in_use_points_to_the_official_card() {
+            let _home = crate::test_support::TestHome::new();
+            let config = crate::agy_config::gateway_config_path();
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            std::fs::write(
+                &config,
+                r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture"}}"#,
+            )
+            .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let bin = mock_agy(dir.path(), "echo 'Already authenticated.'\nexit 0", true);
+            let login = Arc::new(MemoryLogin::default());
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            let err = match manager.start_login_acp(&bin).await {
+                Ok(_) => panic!("expected early exit to fail"),
+                Err(err) => err,
+            };
+            assert!(matches!(
+                err,
+                AppError::Localized { key, .. } if key == "agy.account.acp_gateway_in_use"
+            ));
+            assert!(!err.to_string().contains("fixture"));
         }
 
         #[tokio::test]

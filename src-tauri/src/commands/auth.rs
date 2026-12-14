@@ -797,8 +797,7 @@ pub(crate) async fn remove_account_and_cards<R: tauri::Runtime>(
     if !app.spec().additive
         && !super::official_cards_sync::collect_saved_official_accounts(handle, app, None)
             .await
-            .iter()
-            .any(|account| account.id == account_id)
+            .is_some_and(|accounts| accounts.iter().any(|account| account.id == account_id))
     {
         return Err(AppError::localized(
             "auth.account.notFound",

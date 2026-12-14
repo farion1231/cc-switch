@@ -2125,6 +2125,9 @@ impl Database {
             // https://developers.openai.com/api/docs/models/gpt-6.2-astra
             ("gpt-6.2-sol", "GPT-6.2 Sol", "2", "10", "0.10", "2.50"),
             ("gpt-6.2-astra", "GPT-6.2 Astra", "8", "40", "0.40", "10"),
+            // Standard 短上下文价，缓存写入按 30 分钟计。
+            // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+            ("gpt-6.3-astra", "GPT-6.3 Astra", "8", "40", "0.40", "10"),
             // GPT-6.1 Sol: Standard short-context pricing; cached input is 0.05× input.
             // https://developers.openai.com/api/docs/models/gpt-6.1-sol
             ("gpt-6.1-sol", "GPT-6.1 Sol", "2", "10", "0.10", "2.50"),
@@ -2959,6 +2962,16 @@ impl Database {
             // 2026-11-16：https://www.qwencloud.com/models/qwen4-max（新加坡，USD/百万 token）；
             // 无阶梯，思考/非思考同价；缓存写入取默认 5 分钟档（1 小时档 $3）。
             ("qwen4-max", "Qwen4 Max", "1.50", "4.50", "0.075", "1.875"),
+            // 2026-12-11：https://www.qwencloud.com/models/qwen4-35b-a3b（开放权重，2026-12 发布，
+            // 新加坡 USD）；无阶梯，思考/非思考同价；缓存写入取 5 分钟档（1 小时档 $0.12）。
+            (
+                "qwen4-35b-a3b",
+                "Qwen4 35B A3B",
+                "0.06",
+                "0.36",
+                "0.003",
+                "0.075",
+            ),
             ("qwen3.8-max", "Qwen3.8 Max", "2", "6", "0.25", "2.50"),
             // 2026-09-06：阿里国际站价页 0.15/0.47 全区间（0<Token≤1M）平价、无阶梯；
             // 缓存两列官方只注明"非常规比例"未给数字，取 models.dev（与 qwen3.8-max 同口径）
