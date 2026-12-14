@@ -9,6 +9,7 @@ import {
   useSensor,
   useSensors,
   type DragEndEvent,
+  type Modifier,
 } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -26,6 +27,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
+import { workbuddyAppName, workbuddyEdition } from "@/config/workbuddy";
 import { settingsApi, type AuthCenterTarget } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query/queries";
 import { toast } from "@/lib/toast";
@@ -39,8 +41,29 @@ import {
   type AuthSectionMeta,
 } from "./authSectionOrder";
 
+type AuthSectionPatch = Partial<
+  Pick<Settings, "hiddenAuthSections" | "authSectionOrder">
+>;
+
+// Keep row dragging strictly vertical and bounded inside the scrollable list.
+const verticalDragModifiers: Modifier[] = [
+  ({ transform, draggingNodeRect, containerNodeRect }) => {
+    if (!draggingNodeRect || !containerNodeRect) {
+      return { ...transform, x: 0 };
+    }
+    const minY = containerNodeRect.top - draggingNodeRect.top;
+    const maxY = containerNodeRect.bottom - draggingNodeRect.bottom;
+    return {
+      ...transform,
+      x: 0,
+      y: Math.min(Math.max(transform.y, minY), maxY),
+    };
+  },
+];
+
 interface SortableSectionRowProps {
   section: AuthSectionMeta;
+  displayName: string;
   visible: boolean;
   disabled: boolean;
   onToggle: (visible: boolean) => void;
@@ -48,6 +71,7 @@ interface SortableSectionRowProps {
 
 function SortableSectionRow({
   section,
+  displayName,
   visible,
   disabled,
   onToggle,
@@ -82,7 +106,7 @@ function SortableSectionRow({
         disabled={disabled}
         aria-label={t("authCenter.sections.dragHandle", {
           defaultValue: "Reorder {{service}}",
-          service: section.name,
+          service: displayName,
         })}
         className="flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 hover:text-fg-1 active:cursor-grabbing disabled:pointer-events-none disabled:opacity-40"
         {...attributes}
@@ -96,7 +120,7 @@ function SortableSectionRow({
       >
         <ProviderIcon
           icon={section.iconName}
-          name={section.name}
+          name={displayName}
           size={16}
           showFallback
         />
@@ -107,12 +131,12 @@ function SortableSectionRow({
           visible ? "text-fg-1" : "text-fg-3",
         )}
       >
-        {section.name}
+        {displayName}
       </span>
       <Switch
         aria-label={t("authCenter.sections.toggleLabel", {
           defaultValue: "Show {{service}}",
-          service: section.name,
+          service: displayName,
         })}
         checked={visible}
         disabled={disabled}
@@ -122,16 +146,28 @@ function SortableSectionRow({
   );
 }
 
+export interface AuthSectionsControlProps {
+  onHideSection?: (target: AuthCenterTarget) => void;
+}
+
 /**
  * Header control for customizing Auth Center service sections:
  * toggle individual services on/off and drag to reorder them.
  */
-export function AuthSectionsControl() {
-  const { t } = useTranslation();
+export function AuthSectionsControl({
+  onHideSection,
+}: AuthSectionsControlProps = {}) {
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
   const [open, setOpen] = useState(false);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSavesRef = useRef(0);
+  const rollbackRef = useRef<Settings | undefined>(undefined);
+
+  const workbuddyName = workbuddyAppName(
+    workbuddyEdition(settings, i18n.language),
+  );
 
   const { orderedEligible } = useMemo(
     () =>
@@ -171,66 +207,99 @@ export function AuthSectionsControl() {
   );
 
   const commitPatch = (
-    patch: Partial<Pick<Settings, "hiddenAuthSections" | "authSectionOrder">>,
+    buildPatch: (base: Settings) => AuthSectionPatch | null,
   ) => {
+    void queryClient.cancelQueries({ queryKey: ["settings"] });
     const previous = queryClient.getQueryData<Settings>(["settings"]);
+    if (pendingSavesRef.current === 0) {
+      rollbackRef.current = previous;
+    }
     if (previous) {
-      queryClient.setQueryData<Settings>(["settings"], {
-        ...previous,
-        ...patch,
-      });
+      const optimisticPatch = buildPatch(previous);
+      if (optimisticPatch) {
+        queryClient.setQueryData<Settings>(["settings"], {
+          ...previous,
+          ...optimisticPatch,
+        });
+      }
     }
 
+    pendingSavesRef.current += 1;
     saveChainRef.current = saveChainRef.current.then(async () => {
       try {
         const current = await settingsApi.get();
-        await settingsApi.save({
-          ...current,
-          ...patch,
-        });
+        const patch = buildPatch(current);
+        if (patch) {
+          const nextSettings: Settings = {
+            ...current,
+            ...patch,
+          };
+          await settingsApi.save(nextSettings);
+          rollbackRef.current = nextSettings;
+        }
       } catch (error) {
-        if (previous) {
-          queryClient.setQueryData(["settings"], previous);
+        if (rollbackRef.current && pendingSavesRef.current === 1) {
+          queryClient.setQueryData(["settings"], rollbackRef.current);
         }
         toast.error(t("common.error"), {
           description: extractErrorMessage(error) || String(error),
         });
       } finally {
-        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+        pendingSavesRef.current -= 1;
+        if (pendingSavesRef.current === 0) {
+          rollbackRef.current = undefined;
+          await queryClient.invalidateQueries({ queryKey: ["settings"] });
+        }
       }
     });
   };
 
   const handleToggle = (target: AuthCenterTarget, visible: boolean) => {
     if (!settings) return;
-    const latest = queryClient.getQueryData<Settings>(["settings"]) ?? settings;
-    const nextHidden = toggleAuthSectionHidden(
-      latest.hiddenAuthSections,
-      target,
-      visible,
-    );
-    commitPatch({ hiddenAuthSections: nextHidden });
+    if (!visible) {
+      onHideSection?.(target);
+    }
+    commitPatch((base) => ({
+      hiddenAuthSections: toggleAuthSectionHidden(
+        base.hiddenAuthSections,
+        target,
+        visible,
+      ),
+    }));
   };
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!settings || !over || active.id === over.id) return;
-    const latest = queryClient.getQueryData<Settings>(["settings"]) ?? settings;
-    const nextOrder = reorderAuthSections(
-      orderedEligible.map((s) => s.target),
-      active.id as AuthCenterTarget,
-      over.id as AuthCenterTarget,
-      latest.authSectionOrder,
-    );
-    if (!nextOrder) return;
-    commitPatch({ authSectionOrder: nextOrder });
+    const activeTarget = active.id as AuthCenterTarget;
+    const overTarget = over.id as AuthCenterTarget;
+    const visibleOrder = orderedEligible.map((s) => s.target);
+    if (
+      !reorderAuthSections(
+        visibleOrder,
+        activeTarget,
+        overTarget,
+        settings.authSectionOrder,
+      )
+    ) {
+      return;
+    }
+    commitPatch((base) => {
+      const nextOrder = reorderAuthSections(
+        visibleOrder,
+        activeTarget,
+        overTarget,
+        base.authSectionOrder,
+      );
+      return nextOrder ? { authSectionOrder: nextOrder } : null;
+    });
   };
 
   const handleReset = () => {
     if (!settings) return;
-    commitPatch({
+    commitPatch(() => ({
       hiddenAuthSections: undefined,
       authSectionOrder: undefined,
-    });
+    }));
   };
 
   if (orderedEligible.length === 0) return null;
@@ -283,6 +352,7 @@ export function AuthSectionsControl() {
         </div>
         <DndContext
           sensors={sensors}
+          modifiers={verticalDragModifiers}
           collisionDetection={closestCenter}
           onDragEnd={handleDragEnd}
         >
@@ -290,11 +360,16 @@ export function AuthSectionsControl() {
             items={orderedEligible.map((s) => s.target)}
             strategy={verticalListSortingStrategy}
           >
-            <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto">
+            <div className="flex max-h-80 flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
               {orderedEligible.map((section) => (
                 <SortableSectionRow
                   key={section.target}
                   section={section}
+                  displayName={
+                    section.target === "workbuddy_account"
+                      ? workbuddyName
+                      : section.name
+                  }
                   visible={!hiddenSet.has(section.target)}
                   disabled={!settings}
                   onToggle={(visible) => handleToggle(section.target, visible)}

@@ -9,7 +9,10 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DragEndEvent } from "@dnd-kit/core";
-import { AuthSectionsControl } from "@/components/settings/auth/AuthSectionsControl";
+import {
+  AuthSectionsControl,
+  type AuthSectionsControlProps,
+} from "@/components/settings/auth/AuthSectionsControl";
 import {
   reorderAuthSections,
   resolveAuthSections,
@@ -76,7 +79,10 @@ function onlyVisibleApps(
   ) as Settings["visibleApps"];
 }
 
-function renderControl(initialSettings: Settings) {
+function renderControl(
+  initialSettings: Settings,
+  props: AuthSectionsControlProps = {},
+) {
   let persistedSettings: Settings = { ...initialSettings };
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -91,7 +97,7 @@ function renderControl(initialSettings: Settings) {
 
   const utils = render(
     <QueryClientProvider client={queryClient}>
-      <AuthSectionsControl />
+      <AuthSectionsControl {...props} />
     </QueryClientProvider>,
   );
 
@@ -267,5 +273,207 @@ describe("AuthSectionsControl", () => {
     expect(
       queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
     ).toBeUndefined();
+  });
+
+  it("keeps optimistic state and persists all rapid consecutive toggles", async () => {
+    const { queryClient } = renderControl({
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+    } as Settings);
+
+    let persisted: Settings = {
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+    } as Settings;
+    mocks.getSettings.mockImplementation(async () => persisted);
+
+    const deferredSaves: Array<{
+      next: Settings;
+      resolve: () => void;
+    }> = [];
+    mocks.saveSettings.mockImplementation(
+      (next: Settings) =>
+        new Promise<void>((resolve) => {
+          deferredSaves.push({
+            next,
+            resolve: () => {
+              persisted = next;
+              resolve();
+            },
+          });
+        }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Show GitHub Copilot" }),
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "Show ChatGPT" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Show xAI" }));
+
+    expect(
+      queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
+    ).toEqual(["github_copilot", "codex_oauth", "xai_oauth"]);
+
+    await waitFor(() => {
+      expect(deferredSaves).toHaveLength(1);
+    });
+    expect(deferredSaves[0].next.hiddenAuthSections).toEqual([
+      "github_copilot",
+    ]);
+
+    await act(async () => {
+      deferredSaves[0].resolve();
+    });
+
+    // Intermediate completion must NOT revert queued toggles in cache
+    expect(
+      queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
+    ).toEqual(["github_copilot", "codex_oauth", "xai_oauth"]);
+
+    await waitFor(() => {
+      expect(deferredSaves).toHaveLength(2);
+    });
+    expect(deferredSaves[1].next.hiddenAuthSections).toEqual([
+      "github_copilot",
+      "codex_oauth",
+    ]);
+
+    await act(async () => {
+      deferredSaves[1].resolve();
+    });
+
+    await waitFor(() => {
+      expect(deferredSaves).toHaveLength(3);
+    });
+    expect(deferredSaves[2].next.hiddenAuthSections).toEqual([
+      "github_copilot",
+      "codex_oauth",
+      "xai_oauth",
+    ]);
+
+    await act(async () => {
+      deferredSaves[2].resolve();
+    });
+
+    await waitFor(() => {
+      expect(mocks.saveSettings).toHaveBeenCalledTimes(3);
+    });
+    expect(persisted.hiddenAuthSections).toEqual([
+      "github_copilot",
+      "codex_oauth",
+      "xai_oauth",
+    ]);
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
+      ).toEqual(["github_copilot", "codex_oauth", "xai_oauth"]);
+    });
+  });
+
+  it("does not resurrect a failed earlier toggle when a queued toggle saves", async () => {
+    const { queryClient } = renderControl({
+      visibleApps: onlyVisibleApps("claude", "codex"),
+    } as Settings);
+
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    let persisted: Settings = {
+      visibleApps: onlyVisibleApps("claude", "codex"),
+    } as Settings;
+
+    mocks.getSettings.mockImplementation(async () => persisted);
+    mocks.saveSettings
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        (next: Settings) =>
+          new Promise<void>((resolve) => {
+            persisted = next;
+            resolveSecond = resolve;
+          }),
+      );
+
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Show GitHub Copilot" }),
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "Show ChatGPT" }));
+
+    await waitFor(() => {
+      expect(mocks.saveSettings).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => {
+      rejectFirst(new Error("first failed"));
+    });
+
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalledTimes(1);
+      expect(mocks.saveSettings).toHaveBeenCalledTimes(2);
+    });
+
+    // Second save must read disk state (where copilot was NOT saved) and only hide codex_oauth
+    expect(mocks.saveSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hiddenAuthSections: ["codex_oauth"],
+      }),
+    );
+
+    await act(async () => {
+      resolveSecond();
+    });
+
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
+      ).toEqual(["codex_oauth"]);
+    });
+  });
+
+  it("notifies onHideSection only when hiding a section", async () => {
+    const onHideSection = vi.fn();
+    renderControl(
+      {
+        visibleApps: onlyVisibleApps("claude", "codex"),
+        hiddenAuthSections: ["codex_oauth"],
+      } as Settings,
+      { onHideSection },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Show GitHub Copilot" }),
+    );
+    expect(onHideSection).toHaveBeenCalledTimes(1);
+    expect(onHideSection).toHaveBeenCalledWith("github_copilot");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show ChatGPT" }));
+    expect(onHideSection).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses WorkBuddy AI / WorkBuddy edition display name", () => {
+    const { unmount } = renderControl({
+      visibleApps: onlyVisibleApps("workbuddy"),
+      workbuddyEdition: "global",
+    } as Settings);
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+    expect(
+      screen.getByRole("switch", { name: "Show WorkBuddy AI" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderControl({
+      visibleApps: onlyVisibleApps("workbuddy"),
+      workbuddyEdition: "cn",
+    } as Settings);
+    fireEvent.click(screen.getByRole("button", { name: /Customize/i }));
+    expect(
+      screen.getByRole("switch", { name: "Show WorkBuddy" }),
+    ).toBeInTheDocument();
   });
 });

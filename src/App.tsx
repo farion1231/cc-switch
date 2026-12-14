@@ -1861,7 +1861,13 @@ function App() {
               }
               actions={
                 <div className="inline-flex items-center gap-1.5">
-                  <AuthSectionsControl />
+                  <AuthSectionsControl
+                    onHideSection={(target) => {
+                      setAuthScrollTarget((prev) =>
+                        prev === target ? null : prev,
+                      );
+                    }}
+                  />
                   <span data-tour="auth-refresh" className="inline-flex">
                     <RefreshAllQuotaButton />
                   </span>
