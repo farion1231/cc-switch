@@ -204,7 +204,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   agy: "Antigravity CLI",
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
-  codebuddy: "CodeBuddy",
+  codebuddy: "CodeBuddy CLI",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
 };

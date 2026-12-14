@@ -1257,6 +1257,7 @@ async fn codex_official_route_keeps_the_direct_session_bucket() {
 
 // ---------- Codex：只替换关键字段 ----------
 
+/// CC Switch 建的第三方卡（预设、表单、深链接都写成 custom）。
 fn codex_row(id: &str, url: &str, extra: &str) -> Provider {
     Provider::with_id(
         id.to_string(),
@@ -1264,7 +1265,7 @@ fn codex_row(id: &str, url: &str, extra: &str) -> Provider {
         json!({
             "auth": { "OPENAI_API_KEY": format!("sk-{id}") },
             "config": format!(
-                "model_provider = \"{id}\"\nmodel = \"gpt-{id}\"\n{extra}\n[model_providers.{id}]\nname = \"{id}\"\nbase_url = \"{url}\"\nwire_api = \"responses\"\n"
+                "model_provider = \"custom\"\nmodel = \"gpt-{id}\"\n{extra}\n[model_providers.custom]\nname = \"{id}\"\nbase_url = \"{url}\"\nwire_api = \"responses\"\n"
             ),
         }),
         None,
@@ -1618,26 +1619,24 @@ async fn codex_a_profile_selecting_the_built_in_openai_allows_the_official_card(
 
 #[tokio::test]
 #[serial]
-async fn codex_migration_retires_only_tables_cc_switch_wrote() {
+async fn codex_switch_keeps_tables_cc_switch_cannot_prove_it_wrote() {
     let _home = Home::new();
     set_preservation(true);
-    // 旧版按行的 id 整份写进来的表：a（id 和地址都对得上 a 的行）、b 的地址被用户改过、
-    // 被 profile 引用的 c、代理占位残留、用户自己的 ollama_local。
-    let live = r#"model_provider = "a"
-model = "gpt-a"
+    // 首启导入的手写配置（mine，用户自己的 id），旧版把顶层 openai_base_url 归一成的
+    // cc-switch 表，代理占位残留，用户自己的 ollama_local。
+    let live = r#"model_provider = "mine"
+model = "gpt-mine"
 
-[model_providers.a]
-name = "a"
-base_url = "https://a.example/v1"
-experimental_bearer_token = "sk-a"
+[model_providers.mine]
+name = "Mine"
+base_url = "https://mine.example/v1"
+wire_api = "responses"
+experimental_bearer_token = "sk-mine"
 
-[model_providers.b]
-name = "b"
-base_url = "https://my-own-b.example/v1"
-
-[model_providers.c]
-name = "c"
-base_url = "https://c.example/v1"
+[model_providers.cc-switch]
+name = "Custom"
+base_url = "https://legacy.example/v1"
+experimental_bearer_token = "sk-legacy"
 
 [model_providers.deepseek]
 name = "deepseek"
@@ -1647,33 +1646,68 @@ experimental_bearer_token = "PROXY_MANAGED"
 [model_providers.ollama_local]
 name = "Ollama"
 base_url = "http://localhost:11434/v1"
-
-[profiles.side]
-model_provider = "c"
 "#;
     seed_codex(live, None);
-    let [a, b] = codex_a_b();
-    let c = codex_row("c", "https://c.example/v1", "");
-    let state = state_with(AppType::Codex, &[a, b, c], "a").await;
+    let mine = Provider::with_id(
+        "default".to_string(),
+        "default".to_string(),
+        json!({ "auth": {}, "config": live }),
+        None,
+    );
+    let legacy = Provider::with_id(
+        "legacy".to_string(),
+        "Legacy".to_string(),
+        json!({
+            "auth": { "OPENAI_API_KEY": "sk-legacy" },
+            "config": "model = \"gpt-legacy\"\nopenai_base_url = \"https://legacy.example/v1\"\n",
+        }),
+        None,
+    );
+    let [_, b] = codex_a_b();
+    let state = state_with(AppType::Codex, &[mine, b, legacy], "default").await;
+
+    // 切回当前这张导入的卡：选路和表都留在用户自己的 id 下。
+    ProviderService::switch(&state, AppType::Codex, "default").expect("reselect mine");
+    let doc = codex_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+    assert_eq!(
+        doc["model_providers"]["mine"]["base_url"].as_str(),
+        Some("https://mine.example/v1")
+    );
 
     ProviderService::switch(&state, AppType::Codex, "b").expect("switch to b");
     let text = codex_text();
-    let providers = codex_doc()["model_providers"].as_table().unwrap().clone();
-    assert!(!providers.contains_key("a"), "provably ours: {text}");
+    let doc = codex_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    let providers = doc["model_providers"].as_table().unwrap().clone();
+    assert_eq!(
+        providers["mine"]["base_url"].as_str(),
+        Some("https://mine.example/v1"),
+        "sessions recorded under the user's id still resume: {text}"
+    );
+    assert!(
+        !providers.contains_key("cc-switch"),
+        "CC Switch's own legacy reroute table: {text}"
+    );
     assert!(
         !providers.contains_key("deepseek"),
         "placeholder leftover: {text}"
     );
     assert!(
-        providers.contains_key("b"),
-        "address differs, not provably ours"
-    );
-    assert!(providers.contains_key("c"), "a profile still selects it");
-    assert!(
         providers.contains_key("ollama_local"),
         "the user's own table"
     );
-    assert!(!text.contains("sk-a"), "{text}");
+
+    // 再切回用户自己的 id：上一家的 custom 表改成休眠形态，不留它的真实 Key。
+    ProviderService::switch(&state, AppType::Codex, "default").expect("back to mine");
+    let text = codex_text();
+    let doc = codex_doc();
+    assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+    assert_eq!(
+        doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
+        Some("PROXY_MANAGED")
+    );
+    assert!(!text.contains("sk-b"), "{text}");
 }
 
 #[tokio::test]
@@ -3119,6 +3153,58 @@ async fn grok_switch_deletes_the_written_table_even_after_the_client_changed_the
     // 切回去照样能用。
     ProviderService::switch(&state, AppType::GrokBuild, "a").expect("back to a");
     assert_eq!(grok_tables(), vec!["grok-4.5", "mine"]);
+}
+
+/// #7724：用户手写的 config.toml（这台设备没有 CC Switch 的写入记录，指针就在官方卡上）
+/// 切到官方不得清空文件。旧版 v3.20.4 会把官方行的空 config 整份写进 live；现在的边界
+/// 是：官方态激活只拿走 `models.default`，用户的表和其余内容原样保留。
+#[tokio::test]
+#[serial]
+async fn grok_switch_to_official_keeps_user_content_without_a_write_record() {
+    let _home = Home::new();
+    let user_live = "# mine\n[ui]\ntheme = \"dark\"\n\n[models]\ndefault = \"mine\"\nweb_search = \"grok-4.6\"\n\n[model.mine]\nmodel = \"m\"\nname = \"Mine\"\n\n[mcp_servers.fs]\ncommand = \"fs\"\n";
+    seed_grok(user_live);
+    let state = state_with(AppType::GrokBuild, &[grok_official()], "grok-official").await;
+
+    ProviderService::switch(&state, AppType::GrokBuild, "grok-official").expect("to official");
+
+    let text = grok_text();
+    assert!(
+        text.starts_with("# mine\n[ui]\ntheme = \"dark\"\n"),
+        "user content before the model tables must survive: {text}"
+    );
+    assert_eq!(
+        grok_doc()["model"]["mine"]["model"].as_str(),
+        Some("m"),
+        "{text}"
+    );
+    assert_eq!(
+        grok_doc()["models"]["web_search"].as_str(),
+        Some("grok-4.6"),
+        "{text}"
+    );
+    assert!(text.contains("[mcp_servers.fs]"), "{text}");
+    // 官方态激活：models.default 移除（Grok 回落内置模型 + 自带 OAuth）。
+    assert!(grok_doc()["models"].get("default").is_none(), "{text}");
+}
+
+/// #7724：live 已经是官方态（没有自定义模型表，只有用户的其它设置）时，切到官方
+/// 对文件零改动——旧版会用官方行的空 config 重写整个文件。
+#[tokio::test]
+#[serial]
+async fn grok_switch_to_official_leaves_an_already_official_live_untouched() {
+    let _home = Home::new();
+    let user_live = "# mine\n[ui]\ntheme = \"dark\"\n\n[mcp_servers.fs]\ncommand = \"fs\"\n";
+    seed_grok(user_live);
+    let state = state_with(AppType::GrokBuild, &[grok_official()], "grok-official").await;
+
+    ProviderService::switch(&state, AppType::GrokBuild, "grok-official").expect("to official");
+
+    assert_eq!(
+        grok_text(),
+        user_live,
+        "an official switch without anything to change must not touch the file"
+    );
 }
 
 #[tokio::test]
@@ -4897,7 +4983,7 @@ async fn check_codex_proxy_compaction_preference(name: &str, capability: Option<
             .unwrap()
             .parse::<toml_edit::DocumentMut>()
             .unwrap();
-        let provider = &mut config["model_providers"]["relay"];
+        let provider = &mut config["model_providers"]["custom"];
         provider["name"] = toml_edit::value(name);
         provider["http_headers"]["X-Upstream-Only"] = toml_edit::value("private");
         provider["capabilities"]["external_web_access"] = toml_edit::value(false);
@@ -6718,7 +6804,8 @@ async fn codex_the_login_comes_from_where_codex_keeps_it() {
     set_codex_member(&state, "deepseek", false).await;
     drop(fake);
 
-    // 登录超过 8 天没刷新：不拉取，提示里说清是登录过期，而不是笼统的「读取不到」。
+    // 登录超过 8 天没刷新：不拉取。alice 上面取过列表，照用她的缓存，自带列表取不到时
+    // 聚合的模型也照常发布（#10522）。
     let mut stale = chatgpt("ws", "alice");
     stale["last_refresh"] = serde_json::json!("2026-01-01T00:00:00Z");
     seed_codex("", Some(&stale));
@@ -6726,6 +6813,21 @@ async fn codex_the_login_comes_from_where_codex_keeps_it() {
     enter(&state, &AppType::Codex, true).await.expect("enter");
     set_codex_member(&state, "deepseek", true).await;
     assert!(fake.calls.lock().unwrap().is_empty());
+    assert!(codex_doc().get("model_catalog_json").is_some());
+    assert_eq!(stack_views(&state, &AppType::Codex).unwrap().notice, None);
+    exit(&state, &AppType::Codex).await.expect("exit");
+    set_codex_member(&state, "deepseek", false).await;
+    drop(fake);
+
+    // 没取过列表的账号：不拉取，提示里说清是登录过期，而不是笼统的「读取不到」。
+    let mut stale = chatgpt("ws", "carol");
+    stale["last_refresh"] = serde_json::json!("2026-01-01T00:00:00Z");
+    seed_codex("", Some(&stale));
+    let fake = fake_models(vec![official_list(&[])], CodexKeychainLogin::Missing, None);
+    enter(&state, &AppType::Codex, true).await.expect("enter");
+    set_codex_member(&state, "deepseek", true).await;
+    assert!(fake.calls.lock().unwrap().is_empty());
+    assert!(codex_doc().get("model_catalog_json").is_none());
     let view = stack_views(&state, &AppType::Codex).unwrap();
     assert_eq!(view.notice, Some("officialModelsUnavailable"));
     assert_eq!(view.notice_reasons, vec!["loginStale", "noCli"]);

@@ -187,7 +187,7 @@
     "officialModelsOutdated": "Codex on this computer is too old to get the full official model list: update Codex (including the CLI) to the latest version",
     "officialModelsReason": {
       "noLogin": "Official list: Codex has no usable ChatGPT login. Sign in to Codex with a ChatGPT account",
-      "loginStale": "Official list: the Codex login hasn't been refreshed for over 8 days. Use Codex once and it refreshes automatically",
+      "loginStale": "Official list: the Codex login has expired. Use Codex once and it refreshes automatically",
       "loginIncomplete": "Official list: the Codex login is incomplete (missing the workspace or user ID). Sign in to Codex again",
       "noVersion": "Official list: can't read the Codex version on this computer. It will retry after you start a conversation in Codex",
       "fetchFailed": "Official list: fetching it failed; retrying every 15 minutes (see the log for details)",
@@ -490,7 +490,7 @@
     "proxyOfficialWarning": "Current provider {{name}} is official. Consider switching to a third-party provider before using local routing.",
     "proxyLoopbackHijacked": "Requests from {{app}} to the local route {{origin}} will be picked up by the system proxy, so {{app}} will fail with 502 errors. Make loopback addresses connect directly in your proxy tool (for example, add IP-CIDR,127.0.0.0/8,DIRECT,no-resolve at the top of your Clash rules), then fully quit and reopen {{app}}.",
     "codexHistorySplit": {
-      "hint": "{{count}} sessions from {{previous}} are now read-only",
+      "hint": "{{count}} sessions from {{previous}} won't move to the new provider. Turn on \"Unified Codex session history\" in Settings to switch them too",
       "officialBucket": "the official subscription",
       "thirdPartyBucket": "third-party providers",
       "migrationFinished": "Migrated {{count}} old sessions. Restart Codex to continue them.",
@@ -516,13 +516,13 @@
     },
     "unifyCodexHistory": {
       "title": "Unified Codex session history",
-      "message": "When enabled, the official subscription runs under the shared \"custom\" provider id, so official and third-party sessions share one group: newer Codex can continue both, and the CLI resume list shows them together.\n\nYou can also migrate your existing official sessions; if you do, CC Switch also moves any official sessions left behind on every launch (backed up to ~/.cc-switch/backups first; you can restore them when turning this off). Sessions you don't migrate stay read-only in newer Codex. Restart Codex after the migration.\n\nNote: resuming an old session across providers may fail because the other backend cannot decrypt its encrypted_content reasoning.",
+      "message": "When enabled, the official subscription runs under the shared \"custom\" provider id, so official and third-party sessions share one group: when you switch between official and third-party, old sessions on both sides follow the newly selected provider.\n\nYou can also migrate your existing official sessions; if you do, CC Switch also moves any official sessions left behind on every launch (backed up to ~/.cc-switch/backups first; you can restore them when turning this off). Sessions you don't migrate keep using the official subscription when continued. Restart Codex after the migration.\n\nNote: resuming an old session across providers may fail because the other backend cannot decrypt its encrypted_content reasoning.",
       "migrateExisting": "Also migrate existing official session history",
       "confirm": "I understand, enable"
     },
     "unifyCodexHistoryOff": {
       "title": "Turn off unified session history",
-      "message": "When turned off, official and third-party sessions split into two groups again: newer Codex can only continue the current provider's group, and the other group becomes read-only. Sessions created while this was on can't be told apart, so they stay in the third-party group.",
+      "message": "When turned off, official and third-party sessions split into two groups again: when you switch between official and third-party, old sessions in the other group no longer follow the switch. Sessions created while this was on can't be told apart, so they stay in the third-party group.",
       "restoreBackup": "Restore the migrated official sessions to the official group (exact restore from backup)",
       "confirm": "Turn off"
     },
@@ -1046,7 +1046,7 @@
     "codexPauseOfficialLogin": {
       "title": "Pause the official login",
       "description": "Turn this on when the official quota is used up and Codex has locked the send button; third-party models in Aggregation and Routing keep working. Fully quit and reopen Codex after turning it on or off.",
-      "help": "Turn this on when the official quota is used up and Codex has locked the send button (even third-party models can't be sent). Codex then stops using the official login, so it no longer locks the send button over the official quota, and third-party models in Aggregation and Routing keep working. The login stays saved on this computer; you are not signed out. Applies only in Routing or Aggregation mode; Direct is unaffected. While it's on: official models can't be used and you'll be asked to pick a third-party model; Codex hides account and usage info and may show its onboarding questions on the first launch; your existing threads under Projects in the sidebar are hidden for now (not lost; they come back when you turn this off); new sessions are recorded under the custom group and become view-only after you switch back to official. Turn it off once the official quota is back. Fully quit and reopen Codex after turning it on or off.",
+      "help": "Turn this on when the official quota is used up and Codex has locked the send button (even third-party models can't be sent). Codex then stops using the official login, so it no longer locks the send button over the official quota, and third-party models in Aggregation and Routing keep working. The login stays saved on this computer; you are not signed out. Applies only in Routing or Aggregation mode; Direct is unaffected. While it's on: official models can't be used and you'll be asked to pick a third-party model; Codex hides account and usage info and may show its onboarding questions on the first launch; your existing threads under Projects in the sidebar are hidden for now (not lost; they come back when you turn this off). Turn it off once the official quota is back. Fully quit and reopen Codex after turning it on or off.",
       "pausedToast": "Official login paused. Fully quit and reopen Codex for it to take effect",
       "resumedToast": "Official login resumed. Fully quit and reopen Codex for it to take effect",
       "saveFailed": "Failed to save: {{error}}"
@@ -1054,7 +1054,7 @@
     "preserveCodexOfficialAuthOnSwitch": "Keep official login for direct switches",
     "preserveCodexOfficialAuthOnSwitchDescription": "Controls third-party switches when local routing is off. Takeover routing always preserves the Codex official login.",
     "unifyCodexSessionHistory": "Unified Codex session history",
-    "unifyCodexSessionHistoryDescription": "Official subscriptions run under the same \"custom\" provider id as third-party providers, so all sessions share one group. Newer Codex (desktop 26.1103 / CLI 0.167 and later) can only continue sessions in the current provider's group; the other group becomes read-only, and the CLI resume list only shows the current group. Turn this on if you switch between official and third-party providers. You can optionally migrate official sessions into the shared group (backed up first) and restore them from backup when you turn it off. Note: resuming an old session across providers may fail because its encrypted_content reasoning can only be decrypted by the backend that created it.",
+    "unifyCodexSessionHistoryDescription": "Official subscriptions run under the same \"custom\" provider id as third-party providers, so all sessions share one group. Codex continues each session under the provider id it recorded: with this off, old sessions in the other group don't follow a switch between official and third-party providers. Turn this on if you switch between official and third-party providers. You can optionally migrate official sessions into the shared group (backed up first) and restore them from backup when you turn it off. Note: resuming an old session across providers may fail because its encrypted_content reasoning can only be decrypted by the backend that created it.",
     "codexStackClassicSubagents": "Classic sub-agent tools in aggregation",
     "codexStackClassicSubagentsDescription": "Must be on when the main agent and a sub-agent use different providers, or the sub-agent cannot receive its task.",
     "codexStackClassicSubagentsForcedV2": "Codex config.toml turns on [features] multi_agent_v2, which takes precedence over this setting, so it has no effect.",
@@ -1730,7 +1730,7 @@
     "cdResumeCopied": "“cd and resume” command copied",
     "changeTerminal": "Change preferred terminal",
     "changeTerminalAction": "Change terminal",
-    "codexResumeNote": "Older sessions may not resume after switching providers: Codex keeps history separately per provider.",
+    "codexResumeNote": "Codex resumes a session with the provider it recorded; once that provider's config is removed, the session can't resume.",
     "noResumeOpenclaw": "OpenClaw sessions are managed by its gateway and can’t be resumed in a terminal",
     "noResumeHermes": "Resuming Hermes sessions from the command line isn’t supported yet",
     "noResumeAgyDesktop": "Continue this session in the Antigravity desktop app",
@@ -1906,6 +1906,7 @@
       "outlineAborted": "Interrupted",
       "outlineNoReply": "No reply",
       "chapter": "Chapter",
+      "outlineChaptersOnly": "Chapters only",
       "viewOptions": "Display options",
       "noChanges": "No file changes in this session",
       "rawMatch": "Matches in source",
@@ -2151,6 +2152,11 @@
     "requiredFields": "Please fill in provider name, API endpoint, API Key and model",
     "customUserAgentHelp": "Replaces the User-Agent of requests forwarded to the provider.",
     "localProxyRequestOverridesHelp": "Applies to the upstream request after format conversion.",
+    "upstreamStreamMode": "Upstream streaming",
+    "upstreamStreamModeAuto": "Don't change (default)",
+    "upstreamStreamModeStream": "Force streaming (for upstreams that only accept streaming)",
+    "upstreamStreamModeNonStream": "Force non-streaming (for upstreams whose streaming breaks)",
+    "upstreamStreamModeHelp": "Only changes the request CC Switch sends to this provider; the client still gets the format it asked for. With non-streaming, nothing appears until the whole answer is ready, and very long answers may time out.",
     "apiFormatHelp": "Pick the protocol the provider supports natively: Anthropic Messages is forwarded as is without conversion; routing converts the other three to Anthropic Messages.",
     "reasoningEffort": "Reasoning effort",
     "reasoningEffortHelp": "How the thinking level chosen in the client is sent upstream when routing converts requests to OpenAI format. Auto: sent at a level the upstream supports; unrecognized upstreams get at most high, and nothing is sent when thinking is off. Send as is: whatever level the client picks is sent, so upstreams that don't support xhigh or max will return an error. Don't send: use this if the upstream rejects the parameter.",
@@ -2315,6 +2321,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "Remove endpoint {{url}}",
     "title": "API Endpoint Management",
     "endpoints": "endpoints",
     "autoSelect": "Auto Select",
@@ -5007,6 +5014,23 @@
     }
   },
   "mcpPage": {
+    "discovery": {
+      "available": "Unmanaged local MCP servers: {{count}}.",
+      "review": "Review and import",
+      "ignore": "Ignore",
+      "readOnly": "Discovery only reads user-level app configurations. Nothing is imported until you choose to import.",
+      "partial": "Could not read MCP configurations for: {{apps}}. Other sources were checked.",
+      "failed": "Could not check local MCP configurations.",
+      "retry": "Check again",
+      "dialogTitle": "Import local MCP servers",
+      "dialogLead": "Choose the MCP servers to import. Each one is enabled in the apps where it was found; the original config files stay as they are.",
+      "searchPlaceholder": "Search name or app",
+      "searchAria": "Search MCP servers to import",
+      "selectAll": "Select all",
+      "selectNone": "Select none",
+      "foundIn": "Found in: {{apps}}",
+      "submit": "Import {{count}}"
+    },
     "checkConnectivity": "Check connectivity",
     "testConnection": "Test connection",
     "connection": {
@@ -5544,6 +5568,7 @@
       "openDesktop": "Open Antigravity",
       "quotaNotCurrent": "Switch to this account to check its quota",
       "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
+      "quotaRefreshGatewayInUse": "Antigravity is currently using a third-party gateway, so the official quota can only be refreshed after switching back to the official card. Showing the last result.",
       "quotaRefreshDisabledHint": "Switch to this account to check its latest quota",
       "quotaNotFound": "agy was not found or the sign-in state changed. Try again."
     },

@@ -11,6 +11,7 @@
   "codexReservedModelProviderIds": [
     "amazon-bedrock",
     "amazon-bedrock-runtime",
+    "gcp",
     "openai",
     "ollama",
     "lmstudio"

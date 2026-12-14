@@ -58,6 +58,7 @@ import type { WorkBuddyQuota } from "@/lib/api/auth";
 import {
   useWorkBuddyAccountQuota,
   creditExpiryLine,
+  hasPendingCreditExpiry,
   workbuddyCreditsLine,
   workbuddyExpiryLine,
 } from "@/components/providers/workbuddyQuota";
@@ -672,6 +673,18 @@ function CurrentAgyAccountQuota({
     if (!settledError && !settledData) return;
     if (settledError && isCancelledError(result.error)) return;
 
+    // 网关在用时后端不起 agy，只读回上次的快照：照原样会「闪一下」毫无反应，这里说明原因
+    if (settledData && result.data?.gatewayInUse) {
+      toast.info(
+        t("authCenter.agy.quotaRefreshGatewayInUse", {
+          defaultValue:
+            "Antigravity 现在用的是第三方网关，官方额度要切回官方卡后才能刷新。这里显示的是上次查到的。",
+        }),
+        { duration: 5000 },
+      );
+      return;
+    }
+
     const reason = settledError
       ? extractErrorMessage(result.error) || t("subscription.queryFailed")
       : agyRefreshFailureReason(t, result.data);
@@ -788,7 +801,10 @@ export function codebuddyQuotaState(
   loading: boolean,
   locale: string,
   display: QuotaDisplay = "left",
-  { planInLabel = true }: { planInLabel?: boolean } = {},
+  {
+    planInLabel = true,
+    now = Date.now(),
+  }: { planInLabel?: boolean; now?: number } = {},
 ): AccountQuotaState {
   if (!quota) return loading ? { kind: "loading" } : null;
   if (
@@ -857,6 +873,7 @@ export function codebuddyQuotaState(
     quota.expiries,
     locale,
     "codebuddy_expiry",
+    now,
   );
   return {
     kind: "rows",
@@ -903,6 +920,13 @@ export function CodebuddyAccountQuota({
     refresh,
     manualIdle,
   } = useCodebuddyAccountQuota(accountId, lang);
+  const now = useNow(
+    Boolean(
+      quota?.success &&
+        !quota.unlimited &&
+        hasPendingCreditExpiry(quota.expiries),
+    ),
+  );
   const state: AccountQuotaState =
     !quota && isError
       ? {
@@ -911,6 +935,7 @@ export function CodebuddyAccountQuota({
         }
       : codebuddyQuotaState(t, quota, loading, i18n.language, display, {
           planInLabel: false,
+          now,
         });
   return (
     <AccountQuotaColumn
@@ -941,11 +966,12 @@ export function workbuddyQuotaState(
   locale: string,
   display: QuotaDisplay = "left",
   planInLabel = true,
+  now = Date.now(),
 ): AccountQuotaState {
   if (!quota) return loading ? { kind: "loading" } : null;
   const credits = workbuddyCreditsLine(t, quota, locale, display);
   if (credits) {
-    const expiry = workbuddyExpiryLine(t, quota, locale);
+    const expiry = workbuddyExpiryLine(t, quota, locale, now);
     return {
       kind: "rows",
       rows: [
@@ -1011,6 +1037,7 @@ export function WorkBuddyAccountQuota({
     refresh,
     manualIdle,
   } = useWorkBuddyAccountQuota(accountId);
+  const now = useNow(hasPendingCreditExpiry(quota?.snapshot?.expiries));
   const state: AccountQuotaState =
     !quota && isError
       ? {
@@ -1025,6 +1052,7 @@ export function WorkBuddyAccountQuota({
           i18n.language,
           display,
           planInLabel,
+          now,
         );
   return (
     <AccountQuotaColumn

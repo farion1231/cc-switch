@@ -187,7 +187,7 @@
     "officialModelsOutdated": "Codex auf diesem Computer ist zu alt, um die vollständige offizielle Modellliste abzurufen: Aktualisieren Sie Codex (einschließlich der CLI) auf die neueste Version",
     "officialModelsReason": {
       "noLogin": "Offizielle Liste: Codex hat keine nutzbare ChatGPT-Anmeldung. Melden Sie sich in Codex mit einem ChatGPT-Konto an",
-      "loginStale": "Offizielle Liste: Die Codex-Anmeldung wurde seit über 8 Tagen nicht erneuert. Verwenden Sie Codex einmal, dann wird sie automatisch erneuert",
+      "loginStale": "Offizielle Liste: Die Codex-Anmeldung ist abgelaufen. Verwenden Sie Codex einmal, dann wird sie automatisch erneuert",
       "loginIncomplete": "Offizielle Liste: Die Codex-Anmeldung ist unvollständig (Workspace- oder Benutzer-ID fehlt). Melden Sie sich erneut in Codex an",
       "noVersion": "Offizielle Liste: Die Codex-Version auf diesem Computer kann nicht gelesen werden. Es wird erneut versucht, sobald Sie in Codex eine Unterhaltung beginnen",
       "fetchFailed": "Offizielle Liste: Der Abruf ist fehlgeschlagen; alle 15 Minuten wird es erneut versucht (Details im Log)",
@@ -490,7 +490,7 @@
     "proxyOfficialWarning": "Der aktuelle Anbieter {{name}} ist offiziell. Erwägen Sie den Wechsel zu einem Drittanbieter, bevor Sie das lokale Routing verwenden.",
     "proxyLoopbackHijacked": "Anfragen von {{app}} an die lokale Route {{origin}} werden vom System-Proxy abgefangen, sodass {{app}} mit 502-Fehlern fehlschlägt. Lassen Sie Loopback-Adressen in Ihrem Proxy-Tool direkt verbinden (fügen Sie z. B. IP-CIDR,127.0.0.0/8,DIRECT,no-resolve ganz oben in Ihre Clash-Regeln ein) und beenden Sie {{app}} dann vollständig und öffnen Sie es erneut.",
     "codexHistorySplit": {
-      "hint": "{{count}} Sitzungen von {{previous}} sind jetzt schreibgeschützt",
+      "hint": "{{count}} Sitzungen von {{previous}} wechseln nicht zum neuen Anbieter. Aktivieren Sie „Einheitlicher Codex-Sitzungsverlauf“ in den Einstellungen, damit sie mitwechseln",
       "officialBucket": "dem offiziellen Abonnement",
       "thirdPartyBucket": "Drittanbietern",
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
@@ -516,13 +516,13 @@
     },
     "unifyCodexHistory": {
       "title": "Einheitlicher Codex-Sitzungsverlauf",
-      "message": "Wenn aktiviert, läuft das offizielle Abonnement unter der gemeinsamen Anbieter-ID „custom“. Offizielle und Drittanbieter-Sitzungen bilden damit eine Gruppe: Neuere Codex-Versionen können beide fortsetzen, und die Fortsetzungsliste der CLI zeigt sie gemeinsam an.\n\nSie können auch Ihre vorhandenen offiziellen Sitzungen migrieren; in diesem Fall verschiebt CC Switch bei jedem Start außerdem alle zurückgebliebenen offiziellen Sitzungen (zuvor wird in ~/.cc-switch/backups gesichert; beim Deaktivieren können Sie sie wiederherstellen). Nicht migrierte Sitzungen bleiben in neueren Codex-Versionen schreibgeschützt. Starten Sie Codex nach der Migration neu.\n\nHinweis: Das Fortsetzen einer alten Sitzung über Anbietergrenzen hinweg kann fehlschlagen, weil das andere Backend den verschlüsselten encrypted_content des Reasonings nicht entschlüsseln kann.",
+      "message": "Wenn aktiviert, läuft das offizielle Abonnement unter der gemeinsamen Anbieter-ID „custom“. Offizielle und Drittanbieter-Sitzungen bilden damit eine Gruppe: Wenn Sie zwischen offiziellem Abonnement und Drittanbietern wechseln, verwenden alte Sitzungen beider Seiten den neu gewählten Anbieter.\n\nSie können auch Ihre vorhandenen offiziellen Sitzungen migrieren; in diesem Fall verschiebt CC Switch bei jedem Start außerdem alle zurückgebliebenen offiziellen Sitzungen (zuvor wird in ~/.cc-switch/backups gesichert; beim Deaktivieren können Sie sie wiederherstellen). Nicht migrierte Sitzungen verwenden beim Fortsetzen weiterhin das offizielle Abonnement. Starten Sie Codex nach der Migration neu.\n\nHinweis: Das Fortsetzen einer alten Sitzung über Anbietergrenzen hinweg kann fehlschlagen, weil das andere Backend den verschlüsselten encrypted_content des Reasonings nicht entschlüsseln kann.",
       "migrateExisting": "Auch vorhandenen offiziellen Sitzungsverlauf migrieren",
       "confirm": "Verstanden, aktivieren"
     },
     "unifyCodexHistoryOff": {
       "title": "Einheitlichen Sitzungsverlauf deaktivieren",
-      "message": "Nach dem Deaktivieren werden offizielle und Drittanbieter-Sitzungen wieder in zwei Gruppen getrennt: Neuere Codex-Versionen können nur die Gruppe des aktuellen Anbieters fortsetzen, die andere Gruppe wird schreibgeschützt. Sitzungen, die bei aktivierter Option erstellt wurden, lassen sich nicht unterscheiden und bleiben deshalb in der Drittanbieter-Gruppe.",
+      "message": "Nach dem Deaktivieren werden offizielle und Drittanbieter-Sitzungen wieder in zwei Gruppen getrennt: Beim Wechsel zwischen offiziellem Abonnement und Drittanbietern folgen alte Sitzungen der anderen Gruppe dem Wechsel nicht mehr. Sitzungen, die bei aktivierter Option erstellt wurden, lassen sich nicht unterscheiden und bleiben deshalb in der Drittanbieter-Gruppe.",
       "restoreBackup": "Migrierte offizielle Sitzungen in die offizielle Gruppe zurückführen (exakte Wiederherstellung aus dem Backup)",
       "confirm": "Deaktivieren"
     },
@@ -1046,7 +1046,7 @@
     "codexPauseOfficialLogin": {
       "title": "Offizielle Anmeldung pausieren",
       "description": "Aktivieren Sie dies, wenn das offizielle Kontingent aufgebraucht ist und Codex die Senden-Schaltfläche gesperrt hat; Modelle von Drittanbietern im Aggregations- und Routing-Modus funktionieren weiter. Beenden Sie Codex nach dem Ein- oder Ausschalten vollständig und öffnen Sie es erneut.",
-      "help": "Aktivieren Sie dies, wenn das offizielle Kontingent aufgebraucht ist und Codex die Senden-Schaltfläche gesperrt hat (selbst Modelle von Drittanbietern lassen sich nicht senden). Codex verwendet dann die offizielle Anmeldung nicht mehr, sperrt die Senden-Schaltfläche also nicht mehr wegen des offiziellen Kontingents, und Modelle von Drittanbietern im Aggregations- und Routing-Modus funktionieren weiter. Die Anmeldung bleibt auf diesem Computer gespeichert; Sie werden nicht abgemeldet. Gilt nur im Routing- oder Aggregationsmodus; Direkt ist nicht betroffen. Solange die Option aktiv ist: Offizielle Modelle sind nicht nutzbar und Sie werden aufgefordert, ein Drittanbieter-Modell zu wählen; Codex blendet Konto- und Nutzungsinformationen aus und zeigt beim ersten Start möglicherweise seine Einrichtungsfragen an; Ihre bestehenden Threads unter „Projects“ in der Seitenleiste sind vorerst ausgeblendet (nicht verloren; sie kommen zurück, wenn Sie die Option ausschalten); neue Sitzungen werden unter der Gruppe „custom“ aufgezeichnet und sind nach dem Zurückwechseln zu „Offiziell“ nur noch lesbar. Schalten Sie die Option aus, sobald das offizielle Kontingent wieder verfügbar ist. Beenden Sie Codex nach dem Ein- oder Ausschalten vollständig und öffnen Sie es erneut.",
+      "help": "Aktivieren Sie dies, wenn das offizielle Kontingent aufgebraucht ist und Codex die Senden-Schaltfläche gesperrt hat (selbst Modelle von Drittanbietern lassen sich nicht senden). Codex verwendet dann die offizielle Anmeldung nicht mehr, sperrt die Senden-Schaltfläche also nicht mehr wegen des offiziellen Kontingents, und Modelle von Drittanbietern im Aggregations- und Routing-Modus funktionieren weiter. Die Anmeldung bleibt auf diesem Computer gespeichert; Sie werden nicht abgemeldet. Gilt nur im Routing- oder Aggregationsmodus; Direkt ist nicht betroffen. Solange die Option aktiv ist: Offizielle Modelle sind nicht nutzbar und Sie werden aufgefordert, ein Drittanbieter-Modell zu wählen; Codex blendet Konto- und Nutzungsinformationen aus und zeigt beim ersten Start möglicherweise seine Einrichtungsfragen an; Ihre bestehenden Threads unter „Projects“ in der Seitenleiste sind vorerst ausgeblendet (nicht verloren; sie kommen zurück, wenn Sie die Option ausschalten). Schalten Sie die Option aus, sobald das offizielle Kontingent wieder verfügbar ist. Beenden Sie Codex nach dem Ein- oder Ausschalten vollständig und öffnen Sie es erneut.",
       "pausedToast": "Offizielle Anmeldung pausiert. Beenden Sie Codex vollständig und öffnen Sie es erneut, damit es wirksam wird",
       "resumedToast": "Offizielle Anmeldung wieder aktiv. Beenden Sie Codex vollständig und öffnen Sie es erneut, damit es wirksam wird",
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
@@ -1054,7 +1054,7 @@
     "preserveCodexOfficialAuthOnSwitch": "Offizielle Anmeldung bei direkten Wechseln beibehalten",
     "preserveCodexOfficialAuthOnSwitchDescription": "Steuert Wechsel zu Drittanbietern, wenn das lokale Routing ausgeschaltet ist. Die Routing-Übernahme behält die offizielle Codex-Anmeldung immer bei.",
     "unifyCodexSessionHistory": "Einheitlicher Codex-Sitzungsverlauf",
-    "unifyCodexSessionHistoryDescription": "Offizielle Abonnements laufen unter derselben Anbieter-ID „custom“ wie Drittanbieter, sodass alle Sitzungen eine gemeinsame Gruppe bilden. Neuere Codex-Versionen (Desktop 26.1103 / CLI 0.167 und später) können Sitzungen nur in der Gruppe des aktuellen Anbieters fortsetzen; die andere Gruppe wird schreibgeschützt, und die Fortsetzungsliste der CLI zeigt nur die aktuelle Gruppe. Aktivieren Sie dies, wenn Sie zwischen offiziellen und Drittanbietern wechseln. Optional können Sie offizielle Sitzungen in die gemeinsame Gruppe migrieren (zuvor wird gesichert) und beim Ausschalten aus der Sicherung wiederherstellen. Hinweis: Das Fortsetzen einer alten Sitzung über Anbietergrenzen hinweg kann fehlschlagen, da das verschlüsselte Reasoning in encrypted_content nur vom Backend entschlüsselt werden kann, das es erzeugt hat.",
+    "unifyCodexSessionHistoryDescription": "Offizielle Abonnements laufen unter derselben Anbieter-ID „custom“ wie Drittanbieter, sodass alle Sitzungen eine gemeinsame Gruppe bilden. Codex setzt jede Sitzung unter der Anbieter-ID fort, die sie gespeichert hat: Ist die Option aus, folgen alte Sitzungen der anderen Gruppe einem Wechsel zwischen offiziellem Abonnement und Drittanbietern nicht. Aktivieren Sie dies, wenn Sie zwischen offiziellen und Drittanbietern wechseln. Optional können Sie offizielle Sitzungen in die gemeinsame Gruppe migrieren (zuvor wird gesichert) und beim Ausschalten aus der Sicherung wiederherstellen. Hinweis: Das Fortsetzen einer alten Sitzung über Anbietergrenzen hinweg kann fehlschlagen, da das verschlüsselte Reasoning in encrypted_content nur vom Backend entschlüsselt werden kann, das es erzeugt hat.",
     "codexStackClassicSubagents": "Klassische Sub-Agent-Tools in der Aggregation",
     "codexStackClassicSubagentsDescription": "Muss aktiviert sein, wenn der Haupt-Agent und ein Sub-Agent unterschiedliche Anbieter verwenden, sonst kann der Sub-Agent seine Aufgabe nicht empfangen.",
     "codexStackClassicSubagentsForcedV2": "Die Codex-config.toml aktiviert [features] multi_agent_v2, das Vorrang vor dieser Einstellung hat; sie hat daher keine Wirkung.",
@@ -1730,7 +1730,7 @@
     "cdResumeCopied": "Befehl „cd und fortsetzen“ kopiert",
     "changeTerminal": "Bevorzugtes Terminal ändern",
     "changeTerminalAction": "Terminal ändern",
-    "codexResumeNote": "Ältere Sitzungen lassen sich nach einem Anbieterwechsel möglicherweise nicht fortsetzen: Codex führt den Verlauf pro Anbieter getrennt.",
+    "codexResumeNote": "Codex setzt eine Sitzung mit dem darin vermerkten Anbieter fort; wird dessen Konfiguration entfernt, lässt sich die Sitzung nicht mehr fortsetzen.",
     "noResumeOpenclaw": "OpenClaw-Sitzungen werden von dessen Gateway verwaltet und können nicht in einem Terminal fortgesetzt werden",
     "noResumeHermes": "Das Fortsetzen von Hermes-Sitzungen über die Befehlszeile wird noch nicht unterstützt",
     "noResumeAgyDesktop": "Setzen Sie diese Sitzung in der Antigravity-Desktop-App fort",
@@ -1906,6 +1906,7 @@
       "outlineAborted": "Unterbrochen",
       "outlineNoReply": "Keine Antwort",
       "chapter": "Kapitel",
+      "outlineChaptersOnly": "Nur Kapitel",
       "viewOptions": "Anzeigeoptionen",
       "noChanges": "Keine Dateiänderungen in dieser Sitzung",
       "rawMatch": "Treffer in der Quelle",
@@ -2151,6 +2152,11 @@
     "requiredFields": "Bitte Anbietername, API-Endpunkt, API-Schlüssel und Modell eingeben",
     "customUserAgentHelp": "Ersetzt den User-Agent der an den Anbieter weitergeleiteten Anfragen.",
     "localProxyRequestOverridesHelp": "Wird nach der Formatumwandlung auf die Upstream-Anfrage angewendet.",
+    "upstreamStreamMode": "Upstream-Streaming",
+    "upstreamStreamModeAuto": "Nicht ändern (Standard)",
+    "upstreamStreamModeStream": "Streaming erzwingen (für Upstreams, die nur Streaming akzeptieren)",
+    "upstreamStreamModeNonStream": "Streaming abschalten (für Upstreams mit fehlerhaftem Streaming)",
+    "upstreamStreamModeHelp": "Ändert nur die Anfrage, die CC Switch an diesen Anbieter sendet; der Client erhält weiterhin das angeforderte Format. Ohne Streaming erscheint erst etwas, wenn die ganze Antwort fertig ist, und sehr lange Antworten können in ein Timeout laufen.",
     "apiFormatHelp": "Wählen Sie das Protokoll, das der Anbieter nativ unterstützt: Anthropic Messages wird unverändert und ohne Umwandlung weitergeleitet; beim Routing werden die anderen drei in Anthropic Messages umgewandelt.",
     "reasoningEffort": "Reasoning-Aufwand",
     "reasoningEffortHelp": "Wie die im Client gewählte Denkstufe an den Upstream gesendet wird, wenn das Routing Anfragen ins OpenAI-Format umwandelt. Automatisch: wird in einer vom Upstream unterstützten Stufe gesendet; unbekannte Upstreams erhalten höchstens high, und bei ausgeschaltetem Denken wird nichts gesendet. Unverändert senden: Die vom Client gewählte Stufe wird so gesendet, daher geben Upstreams, die xhigh oder max nicht unterstützen, einen Fehler zurück. Nicht senden: Verwenden Sie dies, wenn der Upstream den Parameter ablehnt.",
@@ -2315,6 +2321,7 @@
     }
   },
   "endpointTest": {
+    "removeEndpoint": "Endpunkt {{url}} entfernen",
     "title": "API-Endpunkte verwalten",
     "endpoints": "Endpunkte",
     "autoSelect": "Automatisch wählen",
@@ -5007,6 +5014,23 @@
     }
   },
   "mcpPage": {
+    "discovery": {
+      "available": "Nicht verwaltete lokale MCP-Server: {{count}}.",
+      "review": "Prüfen und importieren",
+      "ignore": "Ignorieren",
+      "readOnly": "Die Erkennung liest nur Benutzerkonfigurationen der Apps. Erst beim Import werden Einträge übernommen.",
+      "partial": "MCP-Konfigurationen konnten für folgende Apps nicht gelesen werden: {{apps}}. Andere Quellen wurden geprüft.",
+      "failed": "Lokale MCP-Konfigurationen konnten nicht geprüft werden.",
+      "retry": "Erneut prüfen",
+      "dialogTitle": "Lokale MCP-Server importieren",
+      "dialogLead": "Wählen Sie die MCP-Server zum Importieren aus. Jeder wird in den Apps aktiviert, in denen er gefunden wurde; die ursprünglichen Konfigurationsdateien bleiben unverändert.",
+      "searchPlaceholder": "Name oder App suchen",
+      "searchAria": "MCP-Server zum Importieren suchen",
+      "selectAll": "Alle auswählen",
+      "selectNone": "Keine auswählen",
+      "foundIn": "Gefunden in: {{apps}}",
+      "submit": "{{count}} importieren"
+    },
     "checkConnectivity": "Konnektivität prüfen",
     "testConnection": "Verbindung testen",
     "connection": {
@@ -5544,6 +5568,7 @@
       "openDesktop": "Antigravity öffnen",
       "quotaNotCurrent": "Wechsle zu diesem Konto, um sein Kontingent abzufragen",
       "quotaRefreshNotCurrent": "agy kann nur das Kontingent des angemeldeten Kontos abfragen. Angezeigt wird der zuletzt vor dem Wechsel abgefragte Stand. Wechsle zu diesem Konto und aktualisiere dann.",
+      "quotaRefreshGatewayInUse": "Antigravity nutzt gerade ein Drittanbieter-Gateway. Das offizielle Kontingent lässt sich erst nach dem Wechsel zurück zur offiziellen Karte aktualisieren. Angezeigt wird das letzte Ergebnis.",
       "quotaRefreshDisabledHint": "Wechsle zu diesem Konto, um das aktuelle Kontingent abzufragen",
       "quotaNotFound": "agy wurde nicht gefunden oder der Anmeldestatus hat sich geändert. Bitte erneut versuchen."
     },

@@ -816,7 +816,7 @@ describe("AppsPage install commands", () => {
         const user = userEvent.setup();
         await openInstallCommands(user);
         const dialog = within(screen.getByRole("dialog"));
-        await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
+        await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
         expect(
           dialog.getByRole("button", { name: "settings.toolInstall npm" }),
         ).toBeEnabled();
@@ -844,7 +844,7 @@ describe("AppsPage install commands", () => {
     const user = userEvent.setup();
     await openInstallCommands(user);
     const dialog = within(screen.getByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
+    await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
     await waitFor(() =>
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall npm" }),

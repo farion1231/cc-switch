@@ -1609,7 +1609,10 @@ function ToolRow({
           }
           disabled={isVersionLoading || isBusy}
         >
-          <SelectTrigger className="h-7 w-[82px] text-caption">
+          <SelectTrigger
+            className="h-7 w-[82px] text-caption"
+            aria-label={t("settings.wslShell")}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -1629,7 +1632,10 @@ function ToolRow({
           }
           disabled={isVersionLoading || isBusy}
         >
-          <SelectTrigger className="h-7 w-[82px] text-caption">
+          <SelectTrigger
+            className="h-7 w-[82px] text-caption"
+            aria-label={t("appsPage.wslFlag")}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
