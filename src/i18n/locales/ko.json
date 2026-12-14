@@ -563,7 +563,8 @@
       "trayStyleMenu": "메뉴",
       "trayStyleHelp": "트레이 아이콘을 클릭할 때 열리는 화면입니다. Windows에서는 왼쪽 클릭으로 항상 메인 창을 열고, 오른쪽 클릭으로 선택한 스타일을 엽니다. 패널에서는 각 앱의 사용 중인 공급자, 할당량 및 사용량을 확인하고 검색과 전환을 할 수 있습니다. 메뉴는 시스템 기본 메뉴를 사용합니다. 즉시 적용됩니다.",
       "minimizeToTrayHelp": "켜면 닫기 버튼을 눌러도 창만 숨겨지고 CC Switch는 시스템 트레이에서 계속 실행됩니다(경량 모드는 트레이 메뉴에서 선택할 수 있습니다). 끄면 닫기 버튼을 누를 때 CC Switch가 종료됩니다.",
-      "terminalHelp": "공급자 카드의 ‘터미널 열기’에 사용할 터미널입니다. 사용할 수 없으면 시스템 기본 터미널을 사용합니다."
+      "terminalHelp": "공급자 카드의 ‘터미널 열기’에 사용할 터미널입니다. 사용할 수 없으면 시스템 기본 터미널을 사용합니다.",
+      "confirmDesktopRestartHelp": "끄면 알림에서 '앱 다시 시작'을 클릭할 때 확인 대화상자를 건너뛰고 실행 중인 데스크톱 앱을 즉시 다시 시작합니다."
     },
     "tabGeneral": "일반",
     "tabAuth": "인증",
@@ -1016,6 +1017,7 @@
     "silentStartupDescription": "앱 시작 시 메인 창을 표시하지 않고 시스템 트레이에서만 실행합니다.",
     "autoLaunchFailed": "자동 실행을 설정하지 못했습니다.",
     "minimizeToTray": "닫을 때 트레이로 최소화",
+    "confirmDesktopRestart": "데스크톱 앱 다시 시작 전 확인",
     "minimizeToTrayDescription": "켜면 닫기 버튼을 눌러도 앱이 종료되지 않고 시스템 트레이로 숨겨집니다. 끄면 앱이 바로 종료됩니다.",
     "useAppWindowControls": "앱 수준 창 컨트롤 활성화",
     "useAppWindowControlsDescription": "앱 상단에 내장된 최소화, 최대화/복원 및 닫기 버튼을 사용합니다. 끄면 시스템 창 모드를 사용합니다.",

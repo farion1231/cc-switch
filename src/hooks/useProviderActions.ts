@@ -9,7 +9,6 @@ import {
   openclawApi,
   type AppId,
 } from "@/lib/api";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import type {
   Provider,
   UsageScript,
@@ -360,9 +359,11 @@ export function useProviderActions(
             appHas(activeApp, "additive") &&
             activeApp !== "hermes" &&
             activeApp !== "kimi" &&
-            DESKTOP_CAPABLE_APPS.has(activeApp);
+            appHas(activeApp, "desktopApp") &&
+            appHas(activeApp, "restartToApply");
           if (
-            DESKTOP_CAPABLE_APPS.has(activeApp) &&
+            appHas(activeApp, "desktopApp") &&
+            appHas(activeApp, "restartToApply") &&
             ((result?.route ? routeNeedsRestart : directNeedsRestart) ||
               additiveNeedsRestart)
           ) {

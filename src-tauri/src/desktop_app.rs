@@ -33,17 +33,29 @@ pub fn is_installed(product_name: &str) -> bool {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn is_macos_bundle(path: &Path) -> bool {
     path.is_dir() && path.join("Contents/Info.plist").is_file()
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn find_macos_bundle_in(
+    dirs: &[PathBuf],
+    bundle_name: &str,
+    predicate: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|dir| dir.join(bundle_name))
+        .find(|bundle| is_macos_bundle(bundle) && predicate(bundle))
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn find_macos_bundle(home: &Path, bundle_name: &str) -> Option<PathBuf> {
-    [PathBuf::from("/Applications"), home.join("Applications")]
-        .into_iter()
-        .map(|dir| dir.join(bundle_name))
-        .find(|bundle| is_macos_bundle(bundle))
+    find_macos_bundle_in(
+        &[PathBuf::from("/Applications"), home.join("Applications")],
+        bundle_name,
+        |_| true,
+    )
 }
 
 #[cfg(target_os = "macos")]

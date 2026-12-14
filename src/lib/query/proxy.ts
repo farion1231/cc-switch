@@ -11,8 +11,8 @@ import type {
 } from "@/types/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAppLabel } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 
 export const proxyKeys = {
@@ -123,7 +123,10 @@ export function useSetProxyStackMember() {
           : undefined,
         closeButton: true,
       };
-      if (DESKTOP_CAPABLE_APPS.has(variables.appType as AppId)) {
+      if (
+        appHas(variables.appType, "desktopApp") &&
+        appHas(variables.appType, "restartToApply")
+      ) {
         showDesktopRestartableToast({
           app: variables.appType as AppId,
           message: stackMessage,

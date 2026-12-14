@@ -404,7 +404,7 @@ describe("useAddProviderMutation", () => {
     expect(toastMocks.warning).not.toHaveBeenCalled();
   });
 
-  it("attaches desktop restart action and hint when adding an additive desktop provider writes live", async () => {
+  it("attaches desktop restart action and hint only when backend reports clientConfigChanged and restartToApply is enabled", async () => {
     server.use(
       http.post("http://tauri.local/get_desktop_app_status", () =>
         HttpResponse.json({
@@ -416,6 +416,7 @@ describe("useAddProviderMutation", () => {
       ),
     );
 
+    apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: true });
     const { wrapper } = createWrapper();
     const { result } = renderHook(() => useAddProviderMutation("dsh"), {
       wrapper,
@@ -442,12 +443,34 @@ describe("useAddProviderMutation", () => {
     );
 
     toastMocks.success.mockClear();
+    apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: false });
 
     await act(async () => {
       await result.current.mutateAsync({
         name: "DSH Saved Only",
         providerKey: "dsh-saved-only",
         addToLive: false,
+        settingsConfig: {},
+      });
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toastMocks.success).toHaveBeenCalledTimes(1);
+    expect(toastMocks.success).toHaveBeenCalledWith("供应商已添加", {
+      closeButton: true,
+    });
+
+    toastMocks.success.mockClear();
+    apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: true });
+    const { result: wbResult } = renderHook(
+      () => useAddProviderMutation("workbuddy"),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await wbResult.current.mutateAsync({
+        name: "WorkBuddy Hot Reload",
+        providerKey: "wb-live",
         settingsConfig: {},
       });
     });

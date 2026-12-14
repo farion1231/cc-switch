@@ -2,10 +2,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
-import type { ProviderEditorSave, SwitchResult } from "@/lib/api/providers";
+import type {
+  ProviderEditorSave,
+  ProviderMutationResult,
+  SwitchResult,
+} from "@/lib/api/providers";
 import { parseLiveEditConflict } from "@/lib/errors/liveEditConflict";
 import type { Provider, SessionMeta, Settings } from "@/types";
 import {
@@ -31,6 +34,14 @@ import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
 import { qoderEdition } from "@/config/qoder";
 import { workbuddyEdition } from "@/config/workbuddy";
+
+function extractClientConfigChanged(
+  result: ProviderMutationResult | boolean | undefined,
+): boolean {
+  return Boolean(
+    result && typeof result === "object" && result.clientConfigChanged,
+  );
+}
 
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
@@ -68,7 +79,7 @@ export const useAddProviderMutation = (appId: AppId) => {
         return {
           provider: officialProvider,
           alreadyExisted: !inserted,
-          wroteLive: false,
+          clientConfigChanged: false,
         };
       }
 
@@ -82,7 +93,7 @@ export const useAddProviderMutation = (appId: AppId) => {
         return {
           provider: officialProvider,
           alreadyExisted: !inserted,
-          wroteLive: false,
+          clientConfigChanged: false,
         };
       }
 
@@ -118,12 +129,17 @@ export const useAddProviderMutation = (appId: AppId) => {
       };
       delete (newProvider as any).providerKey;
 
-      await providersApi.add(newProvider, appId, liveTarget, editorSave);
-      const wroteLive =
-        appHas(appId, "additive") &&
-        liveTarget !== false &&
-        !(appId === "workbuddy" && newProvider.category === "official");
-      return { provider: newProvider, alreadyExisted: false, wroteLive };
+      const mutation = await providersApi.add(
+        newProvider,
+        appId,
+        liveTarget,
+        editorSave,
+      );
+      return {
+        provider: newProvider,
+        alreadyExisted: false,
+        clientConfigChanged: extractClientConfigChanged(mutation),
+      };
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
@@ -181,7 +197,11 @@ export const useAddProviderMutation = (appId: AppId) => {
         const addedMessage = t("notifications.providerAdded", {
           defaultValue: "供应商已添加",
         });
-        if (result.wroteLive && DESKTOP_CAPABLE_APPS.has(appId)) {
+        if (
+          result.clientConfigChanged &&
+          appHas(appId, "desktopApp") &&
+          appHas(appId, "restartToApply")
+        ) {
           showDesktopRestartableToast({
             app: appId,
             message: addedMessage,
@@ -253,10 +273,19 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       originalId?: string;
       editorSave?: ProviderEditorSave;
     }) => {
-      await providersApi.update(provider, appId, originalId, editorSave);
-      return provider;
+      const mutation = await providersApi.update(
+        provider,
+        appId,
+        originalId,
+        editorSave,
+      );
+      return {
+        provider,
+        clientConfigChanged: extractClientConfigChanged(mutation),
+      };
     },
-    onSuccess: async (provider, variables) => {
+    onSuccess: async (result, variables) => {
+      const { provider, clientConfigChanged } = result;
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
       await queryClient.invalidateQueries({
         queryKey: usageKeys.script(provider.id, appId),
@@ -280,7 +309,11 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       const updateMessage = t("notifications.updateSuccess", {
         defaultValue: "供应商更新成功",
       });
-      if (DESKTOP_CAPABLE_APPS.has(appId)) {
+      if (
+        clientConfigChanged &&
+        appHas(appId, "desktopApp") &&
+        appHas(appId, "restartToApply")
+      ) {
         showDesktopRestartableToast({
           app: appId,
           message: updateMessage,
@@ -346,9 +379,10 @@ export const useDeleteProviderMutation = (appId: AppId) => {
 
   return useMutation({
     mutationFn: async (providerId: string) => {
-      await providersApi.delete(providerId, appId);
+      const mutation = await providersApi.delete(providerId, appId);
+      return extractClientConfigChanged(mutation);
     },
-    onSuccess: async () => {
+    onSuccess: async (clientConfigChanged) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
 
       if (appId === "opencode") {
@@ -390,7 +424,11 @@ export const useDeleteProviderMutation = (appId: AppId) => {
       const deleteMessage = t("notifications.deleteSuccess", {
         defaultValue: "供应商已删除",
       });
-      if (DESKTOP_CAPABLE_APPS.has(appId) && appHas(appId, "additive")) {
+      if (
+        clientConfigChanged &&
+        appHas(appId, "desktopApp") &&
+        appHas(appId, "restartToApply")
+      ) {
         showDesktopRestartableToast({
           app: appId,
           message: deleteMessage,

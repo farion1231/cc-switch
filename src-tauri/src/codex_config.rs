@@ -1792,6 +1792,23 @@ const CODEX_DESKTOP_CLI_LINUX: &[&str] = &["usr/lib/chatgpt/resources/codex"];
 /// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
 const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str = "Contents/Resources/codex-cli/codex-package.json";
 
+/// macOS 桌面版识别：`Codex.app` 直接认定；`ChatGPT.app` 可能是独立聊天客户端，必须检查内含
+/// Codex CLI 资源，避免同时装有旧版 ChatGPT.app 和 Codex.app 时误判。
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn is_macos_codex_desktop_bundle(bundle: &Path) -> bool {
+    if bundle
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("Codex.app"))
+    {
+        return true;
+    }
+    CODEX_DESKTOP_CLI_IN_BUNDLE
+        .iter()
+        .any(|rel| bundle.join(rel).is_file())
+        || bundle.join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE).is_file()
+}
+
 /// 桌面版自带的 Codex CLI 的版本，读文件、不跑子进程：
 ///
 /// - macOS：ChatGPT.app / Codex.app 里 `codex-cli/codex-package.json` 的 `version`；

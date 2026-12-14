@@ -563,7 +563,8 @@
       "trayStyleMenu": "Menü",
       "trayStyleHelp": "Was sich beim Klick auf das Tray-Symbol öffnet (unter Windows öffnet ein Linksklick immer das Hauptfenster und ein Rechtsklick den gewählten Stil). Panel: der aktive Anbieter, das Kontingent und die Nutzung jeder App, mit Suche und Wechsel. Menü: das native Systemmenü. Wirkt sofort.",
       "minimizeToTrayHelp": "Wenn aktiviert, blendet die Schließen-Schaltfläche das Fenster nur aus und CC Switch läuft weiter im System-Tray (der Lightweight-Modus befindet sich im Tray-Menü). Wenn deaktiviert, beendet die Schließen-Schaltfläche die App.",
-      "terminalHelp": "Das Terminal, das „Terminal öffnen“ auf Anbieterkarten verwendet. Ist es nicht verfügbar, wird das Standardterminal des Systems verwendet."
+      "terminalHelp": "Das Terminal, das „Terminal öffnen“ auf Anbieterkarten verwendet. Ist es nicht verfügbar, wird das Standardterminal des Systems verwendet.",
+      "confirmDesktopRestartHelp": "Wenn deaktiviert, wird beim Klicken auf „App neu starten“ in Benachrichtigungen kein Bestätigungsdialog angezeigt und laufende Desktop-Apps werden sofort neu gestartet."
     },
     "tabGeneral": "Allgemein",
     "tabAuth": "Autorisierung",
@@ -1016,6 +1017,7 @@
     "silentStartupDescription": "Im Hintergrund starten, ohne das Hauptfenster anzuzeigen",
     "autoLaunchFailed": "Autostart konnte nicht eingerichtet werden",
     "minimizeToTray": "Beim Schließen in den Tray minimieren",
+    "confirmDesktopRestart": "Vor dem Neustart von Desktop-Apps bestätigen",
     "minimizeToTrayDescription": "Wenn aktiviert, blendet die Schließen-Schaltfläche das Fenster im System-Tray aus, andernfalls wird die App direkt beendet.",
     "useAppWindowControls": "Fenstersteuerung der App aktivieren",
     "useAppWindowControlsDescription": "Integrierte Schaltflächen zum Minimieren, Maximieren/Wiederherstellen und Schließen in der Kopfzeile der App verwenden.",

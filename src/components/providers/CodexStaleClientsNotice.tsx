@@ -74,8 +74,22 @@ export function CodexStaleClientsNotice({
     }
   };
 
-  const handleDesktopRestartClick = () => {
-    if (desktopStatus?.running && !shouldSkipDesktopRestartConfirm()) {
+  const handleDesktopRestartClick = async () => {
+    if (desktopRestarting) return;
+    let latestRunning = Boolean(desktopStatus?.running);
+    try {
+      const latest = await desktopAppApi.getStatus("codex", false);
+      if (!latest.supported || !latest.installed) {
+        await queryClient.invalidateQueries({
+          queryKey: ["desktop-app-status", "codex"],
+        });
+        return;
+      }
+      latestRunning = latest.running;
+    } catch {
+      // Fall back to cached running status if live check fails.
+    }
+    if (latestRunning && !shouldSkipDesktopRestartConfirm()) {
       setConfirmingDesktop(true);
       return;
     }
@@ -103,7 +117,7 @@ export function CodexStaleClientsNotice({
             variant="neutral"
             size="compact"
             disabled={desktopRestarting}
-            onClick={handleDesktopRestartClick}
+            onClick={() => void handleDesktopRestartClick()}
           >
             <RotateCw
               className={`h-3.5 w-3.5 ${desktopRestarting ? "animate-spin" : ""}`}

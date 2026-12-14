@@ -35,6 +35,11 @@ vi.mock("@/lib/toast", () => ({
     info: vi.fn(),
     warning: vi.fn(),
   },
+  showScopedSuccess: (
+    _scope: string,
+    message: unknown,
+    options?: ExternalToast,
+  ) => toastMocks.success(message, options),
 }));
 
 const TAURI_ENDPOINT = "http://tauri.local";
@@ -306,5 +311,47 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
         description: "custom description",
       }),
     );
+  });
+
+  it("re-probes running state when the restart action is clicked", async () => {
+    let probeCount = 0;
+    let restarts = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () => {
+        probeCount += 1;
+        return HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: probeCount > 1,
+          displayName: "Codex",
+        });
+      }),
+      http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => {
+        restarts += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+
+    render(<DesktopAppRestartHost />);
+    showDesktopRestartableToast({
+      app: "codex",
+      message: "notifications.codexRestartRequired",
+      t,
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    const action = toastMocks.success.mock.calls[1][1]?.action as unknown as {
+      onClick: () => void;
+    };
+
+    act(() => {
+      action.onClick();
+    });
+
+    expect(
+      await screen.findByText("appPage.desktopApp.confirmRestartTitle"),
+    ).toBeInTheDocument();
+    expect(restarts).toBe(0);
+    expect(probeCount).toBe(2);
   });
 });

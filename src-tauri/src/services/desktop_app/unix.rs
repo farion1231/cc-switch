@@ -37,15 +37,27 @@ pub(super) struct Discovery {
 #[cfg(target_os = "macos")]
 const MACOS_QUIT_SCRIPT: &str = "on run argv\ntell application (item 1 of argv) to quit\nend run";
 
+#[cfg(any(target_os = "macos", test))]
+fn find_macos_codex_bundle_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    crate::codex_config::CODEX_DESKTOP_APP_BUNDLES
+        .iter()
+        .find_map(|bundle| {
+            crate::desktop_app::find_macos_bundle_in(
+                dirs,
+                bundle,
+                crate::codex_config::is_macos_codex_desktop_bundle,
+            )
+        })
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn find_target(key: &CacheKey, home: &Path, _discovery: &Discovery) -> Option<Target> {
-    use crate::codex_config::CODEX_DESKTOP_APP_BUNDLES;
     use crate::desktop_app::find_macos_bundle;
 
     match key.app {
-        AppType::Codex => CODEX_DESKTOP_APP_BUNDLES
-            .iter()
-            .find_map(|bundle| find_macos_bundle(home, bundle)),
+        AppType::Codex => {
+            find_macos_codex_bundle_in(&[PathBuf::from("/Applications"), home.join("Applications")])
+        }
         AppType::ClaudeDesktop => crate::claude_desktop_config::macos_app_bundle_candidates()?
             .into_iter()
             .find(|path| is_macos_bundle(path)),
@@ -72,6 +84,9 @@ pub(super) fn find_target(key: &CacheKey, home: &Path, _discovery: &Discovery) -
 pub(super) fn is_current(target: &Path, key: &CacheKey) -> bool {
     if !is_macos_bundle(target) {
         return false;
+    }
+    if key.app == AppType::Codex {
+        return crate::codex_config::is_macos_codex_desktop_bundle(target);
     }
     if key.app == AppType::Agy {
         return !target.join("Contents/Resources/app/product.json").is_file();
@@ -161,6 +176,24 @@ pub(super) fn launch(target: &Path, label: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_bundle_process_prefixes(bundle: &Path) -> Vec<PathBuf> {
+    let mut prefixes = Vec::new();
+    let mut push_bundle = |root: &Path| {
+        for sub in ["Contents/MacOS", "Contents/Frameworks"] {
+            let prefix = root.join(sub);
+            if !prefixes.contains(&prefix) {
+                prefixes.push(prefix);
+            }
+        }
+    };
+    push_bundle(bundle);
+    if let Ok(canonical) = std::fs::canonicalize(bundle) {
+        push_bundle(&canonical);
+    }
+    prefixes
+}
+
 #[cfg(target_os = "macos")]
 struct MacOsProcessTracker {
     bundle_prefixes: Vec<PathBuf>,
@@ -169,14 +202,9 @@ struct MacOsProcessTracker {
 #[cfg(target_os = "macos")]
 impl MacOsProcessTracker {
     fn new(bundle: &Path) -> Self {
-        let mut bundle_prefixes = vec![bundle.join("Contents")];
-        if let Ok(canonical) = std::fs::canonicalize(bundle) {
-            let contents = canonical.join("Contents");
-            if !bundle_prefixes.contains(&contents) {
-                bundle_prefixes.push(contents);
-            }
+        Self {
+            bundle_prefixes: macos_bundle_process_prefixes(bundle),
         }
-        Self { bundle_prefixes }
     }
 
     fn matches_command(&self, comm: &str) -> bool {
@@ -678,29 +706,11 @@ fn scan_linux_appimages(home: &Path) -> HashMap<&'static str, LinuxTarget> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            let Some(app) = linux_appimage_app(&path) else {
                 continue;
             };
-            if !name.to_ascii_lowercase().ends_with(".appimage") || !linux_executable(&path) {
-                continue;
-            }
-            let lower = name.to_ascii_lowercase();
-            let app = if is_opencode_desktop_appimage(&path) {
-                Some("opencode")
-            } else if lower.contains("deepseek-harness") || lower.contains("deepseek_harness") {
-                Some("dsh")
-            } else if lower.contains("zcode") {
-                Some("zcode")
-            } else if lower.contains("claude") && !lower.contains("claude-code") {
-                Some("claude-desktop")
-            } else {
-                None
-            };
-            if let Some(app) = app {
-                found.entry(app).or_insert_with(|| LinuxTarget {
-                    launcher: path.clone(),
-                    executable: path,
-                });
+            if let Some(target) = LinuxTarget::resolve(app, &path, None) {
+                found.entry(app).or_insert(target);
             }
         }
     }
@@ -808,17 +818,29 @@ fn is_codex_desktop_identifier(value: &str) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn is_opencode_desktop_appimage(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    let lower = name.to_ascii_lowercase();
-    lower.ends_with(".appimage")
-        && (lower.contains("opencode") || lower.contains("ai.opencode.desktop"))
+fn linux_appimage_app(path: &Path) -> Option<&'static str> {
+    let lower = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if !lower.ends_with(".appimage") {
+        return None;
+    }
+    if lower.contains("opencode") || lower.contains("ai.opencode.desktop") {
+        Some("opencode")
+    } else if lower.contains("deepseek-harness") || lower.contains("deepseek_harness") {
+        Some("dsh")
+    } else if lower.contains("zcode") {
+        Some("zcode")
+    } else if lower.contains("claude") && !lower.contains("claude-code") {
+        Some("claude-desktop")
+    } else {
+        None
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
 fn linux_gui_command(path: &Path) -> Option<&'static str> {
+    if let Some(app) = linux_appimage_app(path) {
+        return Some(app);
+    }
     let name = path.file_name()?.to_str()?;
     let lower = name.to_ascii_lowercase();
     if name.eq_ignore_ascii_case("chatgpt")
@@ -837,7 +859,6 @@ fn linux_gui_command(path: &Path) -> Option<&'static str> {
     } else if OPENCODE_DESKTOP_NAMES
         .iter()
         .any(|expected| expected.eq_ignore_ascii_case(name))
-        || is_opencode_desktop_appimage(path)
     {
         Some("opencode")
     } else if lower == "antigravity" {
@@ -1017,14 +1038,36 @@ mod tests {
 
     #[test]
     fn macos_bundle_matching_isolates_editions() {
-        let cn_prefixes = [PathBuf::from("/Applications/WorkBuddy.app/Contents")];
+        let prefixes = macos_bundle_process_prefixes(Path::new("/Applications/WorkBuddy.app"));
         assert!(macos_comm_matches_bundle_prefixes(
             "/Applications/WorkBuddy.app/Contents/MacOS/Electron",
-            &cn_prefixes
+            &prefixes
+        ));
+        assert!(macos_comm_matches_bundle_prefixes(
+            "/Applications/WorkBuddy.app/Contents/Frameworks/WorkBuddy Helper.app/Contents/MacOS/WorkBuddy Helper",
+            &prefixes
         ));
         assert!(!macos_comm_matches_bundle_prefixes(
             "/Applications/WorkBuddy AI.app/Contents/MacOS/Electron",
-            &cn_prefixes
+            &prefixes
+        ));
+
+        let codex_prefixes = macos_bundle_process_prefixes(Path::new("/Applications/ChatGPT.app"));
+        assert!(macos_comm_matches_bundle_prefixes(
+            "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
+            &codex_prefixes
+        ));
+        assert!(macos_comm_matches_bundle_prefixes(
+            "/Applications/ChatGPT.app/Contents/Frameworks/ChatGPT Helper.app/Contents/MacOS/ChatGPT Helper",
+            &codex_prefixes
+        ));
+        assert!(!macos_comm_matches_bundle_prefixes(
+            "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl",
+            &codex_prefixes
+        ));
+        assert!(!macos_comm_matches_bundle_prefixes(
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+            &codex_prefixes
         ));
         assert_eq!(
             parse_ps_pid_and_comm("  4321 /Applications/Antigravity.app/Contents/MacOS/Electron "),
@@ -1032,6 +1075,34 @@ mod tests {
                 4321,
                 "/Applications/Antigravity.app/Contents/MacOS/Electron"
             ))
+        );
+    }
+
+    #[test]
+    fn macos_codex_bundle_requires_codex_resources_for_chatgpt_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps_dir = dir.path().join("Applications");
+        let standalone_chatgpt = apps_dir.join("ChatGPT.app");
+        let codex_fallback = apps_dir.join("Codex.app");
+
+        fs::create_dir_all(standalone_chatgpt.join("Contents")).unwrap();
+        fs::write(standalone_chatgpt.join("Contents/Info.plist"), "").unwrap();
+        fs::create_dir_all(codex_fallback.join("Contents")).unwrap();
+        fs::write(codex_fallback.join("Contents/Info.plist"), "").unwrap();
+
+        let dirs = vec![apps_dir];
+        assert_eq!(
+            find_macos_codex_bundle_in(&dirs).as_deref(),
+            Some(codex_fallback.as_path())
+        );
+
+        let cli_bin = standalone_chatgpt.join("Contents/Resources/codex-cli/bin/codex");
+        fs::create_dir_all(cli_bin.parent().unwrap()).unwrap();
+        fs::write(cli_bin, "").unwrap();
+
+        assert_eq!(
+            find_macos_codex_bundle_in(&dirs).as_deref(),
+            Some(standalone_chatgpt.as_path())
         );
     }
 
@@ -1206,5 +1277,36 @@ mod tests {
                 .launcher,
             claude
         );
+    }
+
+    #[test]
+    fn linux_appimages_are_discovered_and_pass_target_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps_dir = dir.path().join("Applications");
+        fs::create_dir_all(&apps_dir).unwrap();
+
+        let cases = [
+            ("opencode", "OpenCode-1.0.0.AppImage"),
+            ("dsh", "DeepSeek-Harness-0.2.2.AppImage"),
+            ("zcode", "ZCode-4.0.0.AppImage"),
+            ("claude-desktop", "Claude-Desktop-1.0.0.AppImage"),
+        ];
+        for (_, filename) in cases {
+            write_executable(&apps_dir.join(filename), b"");
+        }
+
+        let index = LinuxDesktopIndex::default();
+        for (app, filename) in cases {
+            let expected = apps_dir.join(filename);
+            let target = index
+                .find(app, dir.path(), &[], None)
+                .unwrap_or_else(|| panic!("expected AppImage target for {app}"));
+            assert_eq!(target.launcher, expected);
+            assert_eq!(target.executable, fs::canonicalize(&expected).unwrap());
+            assert_eq!(
+                LinuxTarget::resolve(app, &target.launcher, None),
+                Some(target)
+            );
+        }
     }
 }

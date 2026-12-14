@@ -3,9 +3,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import type { ExternalToast } from "sonner";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import { DESKTOP_CAPABLE_APPS, desktopAppApi } from "@/lib/api/desktopApp";
+import { appHas } from "@/config/appSpecs";
+import { desktopAppApi } from "@/lib/api/desktopApp";
 import type { AppId } from "@/lib/api/types";
-import { toast } from "@/lib/toast";
+import { showScopedSuccess, toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 export const SKIP_DESKTOP_RESTART_CONFIRM_KEY =
@@ -21,12 +22,34 @@ export interface DesktopRestartRequest {
 
 let activeRequest: DesktopRestartRequest | null = null;
 const requestListeners = new Set<() => void>();
+const skipConfirmListeners = new Set<() => void>();
 const restartingApps = new Set<AppId>();
 
 function emitRequestChange() {
   for (const listener of requestListeners) {
     listener();
   }
+}
+
+function emitSkipConfirmChange() {
+  for (const listener of skipConfirmListeners) {
+    listener();
+  }
+}
+
+export function subscribeSkipDesktopRestartConfirm(listener: () => void) {
+  skipConfirmListeners.add(listener);
+  return () => {
+    skipConfirmListeners.delete(listener);
+  };
+}
+
+export function useSkipDesktopRestartConfirm(): boolean {
+  return useSyncExternalStore(
+    subscribeSkipDesktopRestartConfirm,
+    shouldSkipDesktopRestartConfirm,
+    () => false,
+  );
 }
 
 export function subscribeDesktopRestartRequest(listener: () => void) {
@@ -71,6 +94,7 @@ export function setSkipDesktopRestartConfirm(skip: boolean): void {
     } else {
       window.localStorage.removeItem(SKIP_DESKTOP_RESTART_CONFIRM_KEY);
     }
+    emitSkipConfirmChange();
   } catch {
     // Ignore storage errors in restricted environments.
   }
@@ -169,8 +193,12 @@ export function showDesktopRestartableToast({
   requireRunning?: boolean;
   appendRestartHint?: boolean;
 }): string | number {
-  const id = toast.success(message, options);
-  if (!DESKTOP_CAPABLE_APPS.has(app) || options?.action) {
+  const fireSuccess =
+    typeof showScopedSuccess === "function"
+      ? (msg: string, opts?: ExternalToast) => showScopedSuccess(app, msg, opts)
+      : (msg: string, opts?: ExternalToast) => toast.success(msg, opts);
+  const id = fireSuccess(message, options);
+  if (!appHas(app, "desktopApp") || options?.action) {
     return id;
   }
 
@@ -190,7 +218,7 @@ export function showDesktopRestartableToast({
           ? t("mode.toast.restartHint", { app: displayName }).trim() ||
             undefined
           : undefined);
-      toast.success(message, {
+      fireSuccess(message, {
         ...options,
         ...(id !== undefined ? { id } : {}),
         ...(description ? { description } : {}),
@@ -202,13 +230,27 @@ export function showDesktopRestartableToast({
         action: {
           label: t("appPage.desktopApp.restartApp"),
           onClick: () => {
-            requestDesktopAppRestart({
-              app,
-              displayName,
-              running: status.running,
-              t,
-              queryClient,
-            });
+            void (async () => {
+              let latestRunning = status.running;
+              let latestDisplayName = displayName;
+              try {
+                const latest = await desktopAppApi.getStatus(app, false);
+                if (!latest.supported || !latest.installed) {
+                  return;
+                }
+                latestRunning = latest.running;
+                latestDisplayName = latest.displayName || latestDisplayName;
+              } catch {
+                // Fall back to initial status if live probe fails.
+              }
+              requestDesktopAppRestart({
+                app,
+                displayName: latestDisplayName,
+                running: latestRunning,
+                t,
+                queryClient,
+              });
+            })();
           },
         },
       });

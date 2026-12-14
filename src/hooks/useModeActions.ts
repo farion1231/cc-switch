@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import type { AppId } from "@/lib/api";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
+import { appHas } from "@/config/appSpecs";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
@@ -12,22 +12,13 @@ import { invalidateClaudeOfficialLoginCaches } from "@/lib/query/subscription";
 import type { AppMode } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
-/** 这几个客户端只在启动时读配置：改写了客户端文件要提示重启（Claude Code 会自己重读）。 */
-const RESTART_TO_APPLY = new Set<AppId>([
-  "codex",
-  "gemini",
-  "grokbuild",
-  "claude-desktop",
-  "agy",
-]);
-
 /** 进入 / 离开路由和聚合模式。两个方向都先在确认框里确认，出错由确认框就地显示。 */
 export function useModeActions(app: AppId) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const appName = APP_DISPLAY_NAME[app];
-  const restartHint = RESTART_TO_APPLY.has(app)
+  const restartHint = appHas(app, "restartToApply")
     ? t("mode.toast.restartHint", { app: appName })
     : "";
 
@@ -75,7 +66,7 @@ export function useModeActions(app: AppId) {
                 { app: appName },
               );
         const needsDesktopRestart =
-          DESKTOP_CAPABLE_APPS.has(app) && RESTART_TO_APPLY.has(app);
+          appHas(app, "desktopApp") && appHas(app, "restartToApply");
         if (needsDesktopRestart) {
           showDesktopRestartableToast({
             app,
@@ -127,7 +118,7 @@ export function useModeActions(app: AppId) {
         ]
           .filter(Boolean)
           .join("");
-        if (DESKTOP_CAPABLE_APPS.has(app) && RESTART_TO_APPLY.has(app)) {
+        if (appHas(app, "desktopApp") && appHas(app, "restartToApply")) {
           showDesktopRestartableToast({
             app,
             message: exitMessage,

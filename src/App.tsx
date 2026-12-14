@@ -138,7 +138,6 @@ import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
-import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
@@ -1224,7 +1223,10 @@ function App() {
         const removedMessage = t("notifications.removeFromConfigSuccess", {
           defaultValue: "已从配置移除",
         });
-        if (DESKTOP_CAPABLE_APPS.has(activeApp)) {
+        if (
+          appHas(activeApp, "desktopApp") &&
+          appHas(activeApp, "restartToApply")
+        ) {
           showDesktopRestartableToast({
             app: activeApp,
             message: removedMessage,

@@ -223,7 +223,7 @@ describe("CodexStaleClientsNotice", () => {
     });
     fireEvent.click(desktopRestartBtn);
     expect(
-      screen.getByText("appPage.desktopApp.confirmRestartTitle"),
+      await screen.findByText("appPage.desktopApp.confirmRestartTitle"),
     ).toBeInTheDocument();
     expect(desktopRestarts).toBe(0);
 

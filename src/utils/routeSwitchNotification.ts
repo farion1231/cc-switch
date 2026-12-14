@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { appHas } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api/types";
 import type { RouteSwitchResult } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
@@ -10,14 +11,7 @@ export function routeSwitchNeedsRestart(
   if (result.kind === "remembered") {
     return false;
   }
-  if (
-    result.clientConfigChanged &&
-    (app === "codex" ||
-      app === "gemini" ||
-      app === "grokbuild" ||
-      app === "claude-desktop" ||
-      app === "agy")
-  ) {
+  if (result.clientConfigChanged && appHas(app, "restartToApply")) {
     return true;
   }
   return result.kind === "route" && app === "agy";
@@ -61,11 +55,7 @@ export function routeSwitchNotification(
   if (
     result.kind !== "remembered" &&
     result.clientConfigChanged &&
-    (app === "codex" ||
-      app === "gemini" ||
-      app === "grokbuild" ||
-      app === "claude-desktop" ||
-      app === "agy")
+    appHas(app, "restartToApply")
   ) {
     message += t("mode.toast.clientConfigChanged", {
       app: APP_DISPLAY_NAME[app],

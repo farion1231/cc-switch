@@ -22,16 +22,6 @@ use unix as platform;
 #[cfg(windows)]
 use windows as platform;
 
-pub(crate) const DESKTOP_CAPABLE_APPS: &[AppType] = &[
-    AppType::ClaudeDesktop,
-    AppType::Codex,
-    AppType::OpenCode,
-    AppType::Agy,
-    AppType::Dsh,
-    AppType::WorkBuddy,
-    AppType::ZCode,
-];
-
 #[derive(Debug, Default, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAppStatus {
@@ -69,7 +59,7 @@ impl CacheKey {
 
 fn desktop_app(id: &str) -> Option<AppType> {
     let app = id.parse::<AppType>().ok()?;
-    DESKTOP_CAPABLE_APPS.contains(&app).then_some(app)
+    app.spec().desktop_app.then_some(app)
 }
 
 #[derive(Clone, Default)]
