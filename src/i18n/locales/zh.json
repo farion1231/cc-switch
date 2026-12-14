@@ -4989,6 +4989,8 @@
       "submit": "导入 {{count}} 个"
     },
     "checkConnectivity": "检查连通性",
+    "autoCheck": "本次会话自动检查连接",
+    "autoCheckHint": "开启后立即检查，之后在打开此页、启用服务器或修改连接配置时检查。检查会运行本地命令或访问远程服务器。",
     "testConnection": "测试连接",
     "connection": {
       "unchecked": "未检查",

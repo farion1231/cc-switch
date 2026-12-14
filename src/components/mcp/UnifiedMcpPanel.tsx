@@ -16,6 +16,7 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { Notice, NoticeSlot } from "@/components/ui/notice";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -159,6 +160,16 @@ const NAME_COLUMN_STYLE: React.CSSProperties = {
   flex: `1 0 ${NAME_COLUMN_MIN_WIDTH}px`,
 };
 
+const AUTO_CHECK_KEY = "cc-switch:mcp-auto-check:v1";
+
+function readAutoCheck() {
+  try {
+    return sessionStorage.getItem(AUTO_CHECK_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 interface UnifiedMcpPanelProps {
   onInteractionBlockedChange?: (blocked: boolean) => void;
 }
@@ -215,7 +226,19 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   );
   const showDiscoveryFailure =
     discovery.isError || discoveryFailedApps.length > 0;
-  const connectivity = useMcpConnectivity(isError ? undefined : serversMap);
+  const [autoCheck, setAutoCheck] = useState(readAutoCheck);
+  const connectivity = useMcpConnectivity(isError ? undefined : serversMap, {
+    autoCheck,
+  });
+  const changeAutoCheck = (enabled: boolean) => {
+    setAutoCheck(enabled);
+    try {
+      if (enabled) sessionStorage.setItem(AUTO_CHECK_KEY, "true");
+      else sessionStorage.removeItem(AUTO_CHECK_KEY);
+    } catch {
+      // Without session storage the choice applies only to this mount.
+    }
+  };
   const toggleAppMutation = useToggleMcpApp();
   const bulkToggleAppMutation = useBulkToggleMcpApp();
   const deleteServerMutation = useDeleteMcpServer();
@@ -740,6 +763,20 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                 >
                   {t("mcpPage.copyAll")}
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={autoCheck}
+                  onCheckedChange={changeAutoCheck}
+                  disabled={controlsDisabled}
+                  className="max-w-[320px] items-start"
+                >
+                  <span className="flex flex-col gap-1">
+                    <span>{t("mcpPage.autoCheck")}</span>
+                    <span className="text-caption text-fg-2">
+                      {t("mcpPage.autoCheckHint")}
+                    </span>
+                  </span>
+                </DropdownMenuCheckboxItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </>

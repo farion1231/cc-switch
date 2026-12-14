@@ -4989,6 +4989,8 @@
       "submit": "{{count}} importieren"
     },
     "checkConnectivity": "Konnektivität prüfen",
+    "autoCheck": "In dieser Sitzung automatisch prüfen",
+    "autoCheckHint": "Die Prüfung startet sofort und wenn Sie diese Seite öffnen, einen Server aktivieren oder seine Verbindungseinstellungen ändern. Dabei wird ein lokaler Befehl ausgeführt oder ein entfernter Server kontaktiert.",
     "testConnection": "Verbindung testen",
     "connection": {
       "unchecked": "Nicht geprüft",

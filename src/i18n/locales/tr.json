@@ -4902,6 +4902,8 @@
       "submit": "{{count}} tanesini içe aktar"
     },
     "checkConnectivity": "Bağlantıyı kontrol et",
+    "autoCheck": "Bu oturumda bağlantıları otomatik denetle",
+    "autoCheckHint": "Şimdi ve bu sayfayı açtığınızda, bir sunucuyu etkinleştirdiğinizde veya bağlantı ayarlarını değiştirdiğinizde denetim yapılır. Her denetimde yerel bir komut çalıştırılır veya uzak sunucuya bağlanılır.",
     "testConnection": "Bağlantıyı test et",
     "connection": {
       "unchecked": "Kontrol edilmedi",

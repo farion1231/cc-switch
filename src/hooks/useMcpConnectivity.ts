@@ -21,6 +21,7 @@ type CheckResult = {
 type ActiveCheck = {
   configHash: string;
   foreground: boolean;
+  cancel: () => void;
 };
 
 const STORAGE_KEY = "cc-switch:mcp-connectivity:v1";
@@ -52,7 +53,6 @@ function isPersistedState(value: unknown): value is PersistedConnectionState {
 }
 
 function readStoredResults(): Record<string, CheckResult> {
-  if (typeof sessionStorage === "undefined") return {};
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
@@ -79,7 +79,6 @@ function readStoredResults(): Record<string, CheckResult> {
 }
 
 function writeStoredResults(results: Record<string, CheckResult>) {
-  if (typeof sessionStorage === "undefined") return;
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(results));
   } catch {
@@ -92,219 +91,174 @@ function writeStoredResults(results: Record<string, CheckResult>) {
  * keeping settled results in sessionStorage (keyed by a non-reversible config
  * hash so credentials never persist) to avoid reverting to "unchecked" on reload.
  */
-export function useMcpConnectivity(servers: McpServersMap | undefined) {
+export function useMcpConnectivity(
+  servers: McpServersMap | undefined,
+  // Probes can run local commands. Automatic checks require a session opt-in.
+  { autoCheck = false }: { autoCheck?: boolean } = {},
+) {
+  const configs = useMemo(() => {
+    if (!servers) return;
+    const enabled = new Map<string, string>();
+    for (const [id, server] of Object.entries(servers)) {
+      if (isEnabled(server)) enabled.set(id, configHashOf(server));
+    }
+    return enabled;
+  }, [servers]);
   const [results, setResults] =
     useState<Record<string, CheckResult>>(readStoredResults);
-  const [checkingConfigs, setCheckingConfigs] = useState<
-    Record<string, ActiveCheck>
-  >({});
-  // Only the latest request for a server may write its result.
-  const generationRef = useRef(0);
-  const latestRef = useRef<Record<string, number>>({});
+  const [checkingConfigs, setCheckingConfigs] = useState(
+    () => new Map<string, ActiveCheck>(),
+  );
   // Hash of each server's latest unfinished check.
-  const runningRef = useRef(new Map<string, string>());
+  const runningRef = useRef(new Map<string, ActiveCheck>());
   // Hash of each enabled server already auto-checked in this hook lifetime.
   const autoCheckedRef = useRef(new Map<string, string>());
-  const cancelsRef = useRef(new Set<() => void>());
 
   const cancelAll = useCallback(() => {
-    for (const cancel of cancelsRef.current) cancel();
-    cancelsRef.current.clear();
-    runningRef.current.clear();
-    setCheckingConfigs({});
+    for (const active of runningRef.current.values()) active.cancel();
+    setCheckingConfigs(new Map());
   }, []);
 
   useEffect(
     () => () => {
       cancelAll();
-      autoCheckedRef.current.clear();
+      autoCheckedRef.current = new Map();
     },
     [cancelAll],
   );
 
   const check = useCallback(
-    (ids: string[], options?: { foreground?: boolean }) => {
-      const foreground = options?.foreground ?? true;
-      const hashes: Record<string, string> = {};
-      const upgradeForegroundIds: string[] = [];
+    (ids: string[], { foreground = true }: { foreground?: boolean } = {}) => {
+      const running = runningRef.current;
+      const pending = new Map<string, string>();
+      let promoted = false;
       for (const id of ids) {
-        const server = servers?.[id];
-        if (!server || !isEnabled(server)) continue;
-        const hash = configHashOf(server);
+        const hash = configs?.get(id);
+        if (!hash) continue;
+        const active = running.get(id);
         // The running check will answer for this config; don't probe it twice.
-        if (runningRef.current.get(id) !== hash) {
-          hashes[id] = hash;
-        } else if (foreground) {
-          upgradeForegroundIds.push(id);
-        }
-      }
-
-      if (upgradeForegroundIds.length > 0) {
-        setCheckingConfigs((previous) => {
-          let changed = false;
-          const next = { ...previous };
-          for (const id of upgradeForegroundIds) {
-            const active = next[id];
-            if (active && !active.foreground) {
-              next[id] = { ...active, foreground: true };
-              changed = true;
-            }
+        if (active?.configHash === hash) {
+          if (foreground && !active.foreground) {
+            running.set(id, { ...active, foreground: true });
+            promoted = true;
           }
-          return changed ? next : previous;
-        });
-      }
-
-      const targets = Object.keys(hashes);
-      if (targets.length === 0) return;
-
-      const generation = ++generationRef.current;
-      for (const id of targets) {
-        latestRef.current[id] = generation;
-        runningRef.current.set(id, hashes[id]);
-      }
-
-      setCheckingConfigs((previous) => {
-        const next = { ...previous };
-        for (const id of targets) {
-          next[id] = { configHash: hashes[id], foreground };
+          continue;
         }
-        return next;
-      });
+        active?.cancel();
+        pending.set(id, hash);
+      }
+      if (pending.size === 0) {
+        if (promoted) setCheckingConfigs(new Map(running));
+        return;
+      }
 
-      const pending = new Set(targets);
+      // Only the latest request for a server may write its result.
+      // Each batch owns its pending IDs. A retired ID cannot match a later
+      // request, even if the server is re-created with exactly the same config.
       const settle = (id: string, state: PersistedConnectionState) => {
-        if (latestRef.current[id] !== generation) return;
-        runningRef.current.delete(id);
-        setCheckingConfigs((previous) => {
-          if (!(id in previous)) return previous;
-          const next = { ...previous };
-          delete next[id];
-          return next;
-        });
-        setResults((previous) => {
-          const next = {
-            ...previous,
-            [id]: { configHash: hashes[id], state },
-          };
-          writeStoredResults(next);
-          return next;
-        });
+        const configHash = pending.get(id);
+        if (!configHash) return;
+        pending.delete(id);
+        running.delete(id);
+        setCheckingConfigs(new Map(running));
+        setResults((previous) => ({
+          ...previous,
+          [id]: { configHash, state },
+        }));
       };
 
-      let disposed = false;
-      let cancel = () => {};
-      const finish = () => cancelsRef.current.delete(cancel);
-      const batch = mcpApi.startConnectivityChecks(
-        targets,
-        ({ serverId, status }) => {
-          if (disposed || !pending.delete(serverId)) return;
-          settle(serverId, status === "failed" ? "disconnected" : status);
-          if (pending.size === 0) finish();
-        },
-      );
-      cancel = () => {
-        disposed = true;
-        const cancelledIds: string[] = [];
-        pending.forEach((id) => {
-          if (latestRef.current[id] === generation) {
-            runningRef.current.delete(id);
-            cancelledIds.push(id);
-          }
+      for (const [id, configHash] of pending) {
+        running.set(id, {
+          configHash,
+          foreground,
+          cancel: () => {
+            if (!pending.delete(id)) return;
+            running.delete(id);
+            // Keep unrelated servers in the same batch running.
+            if (pending.size > 0) return;
+            // Wait for registration even when cancelling wins the start-command race.
+            void batch
+              .then((batchId) => mcpApi.cancelConnectivityChecks(batchId))
+              .catch(() => {});
+          },
         });
-        if (cancelledIds.length > 0) {
-          setCheckingConfigs((previous) => {
-            let changed = false;
-            const next = { ...previous };
-            for (const id of cancelledIds) {
-              if (id in next) {
-                delete next[id];
-                changed = true;
-              }
-            }
-            return changed ? next : previous;
-          });
-        }
-        // Wait for registration even when cancelling wins the start-command race.
-        void batch
-          .then((id) => mcpApi.cancelConnectivityChecks(id))
-          .catch(() => {});
-      };
-      cancelsRef.current.add(cancel);
+      }
+      setCheckingConfigs(new Map(running));
+      const batch = mcpApi.startConnectivityChecks(
+        Array.from(pending.keys()),
+        ({ serverId, status }) =>
+          settle(serverId, status === "failed" ? "disconnected" : status),
+      );
       void batch.catch(() => {
-        if (disposed) return;
-        finish();
-        pending.forEach((id) => settle(id, "disconnected"));
+        for (const id of pending.keys()) settle(id, "disconnected");
       });
     },
-    [servers],
+    [configs],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    for (const [id, active] of runningRef.current) {
+      if (
+        configs?.get(id) !== active.configHash ||
+        (!autoCheck && !active.foreground)
+      ) {
+        active.cancel();
+        cancelled = true;
+      }
+    }
+    if (cancelled) setCheckingConfigs(new Map(runningRef.current));
+  }, [configs, autoCheck]);
 
   // Automatically fetch/refresh live connectivity when servers load, reload,
   // become enabled, or have their connection config modified.
   useEffect(() => {
-    if (!servers) return;
-
-    const enabledIds = new Set<string>();
+    if (!autoCheck || !configs) {
+      autoCheckedRef.current = new Map();
+      return;
+    }
     const toCheck: string[] = [];
-    for (const [id, server] of Object.entries(servers)) {
-      if (!isEnabled(server)) continue;
-      enabledIds.add(id);
-      const hash = configHashOf(server);
-      if (autoCheckedRef.current.get(id) !== hash) {
-        autoCheckedRef.current.set(id, hash);
-        toCheck.push(id);
-      }
+    for (const [id, hash] of configs) {
+      if (autoCheckedRef.current.get(id) !== hash) toCheck.push(id);
     }
-
-    for (const id of Array.from(autoCheckedRef.current.keys())) {
-      if (!enabledIds.has(id)) {
-        autoCheckedRef.current.delete(id);
-      }
-    }
-
-    if (toCheck.length > 0) {
-      check(toCheck, { foreground: false });
-    }
-  }, [servers, check]);
+    autoCheckedRef.current = configs;
+    if (toCheck.length > 0) check(toCheck, { foreground: false });
+  }, [autoCheck, configs, check]);
 
   // Prune deleted servers from persisted connectivity results.
   useEffect(() => {
-    if (!servers) return;
+    if (!configs) return;
     setResults((previous) => {
-      const keys = Object.keys(previous);
-      const stale = keys.some((id) => !(id in servers));
-      if (!stale) return previous;
-      const next: Record<string, CheckResult> = {};
-      for (const id of keys) {
-        if (id in servers) next[id] = previous[id];
-      }
-      writeStoredResults(next);
-      return next;
+      const entries = Object.entries(previous);
+      const current = entries.filter(
+        ([id, result]) => configs.get(id) === result.configHash,
+      );
+      return current.length === entries.length
+        ? previous
+        : Object.fromEntries(current);
     });
-  }, [servers]);
+  }, [configs]);
+
+  useEffect(() => writeStoredResults(results), [results]);
 
   /** Check every enabled server, replacing any checks still running. */
   const checkAll = useCallback(() => {
     cancelAll();
-    check(Object.keys(servers ?? {}), { foreground: true });
-  }, [cancelAll, check, servers]);
+    if (configs) check(Array.from(configs.keys()));
+  }, [cancelAll, check, configs]);
 
-  const checkServer = useCallback(
-    (id: string) => check([id], { foreground: true }),
-    [check],
-  );
+  const checkServer = useCallback((id: string) => check([id]), [check]);
 
   // Metadata, filtering and toggling another app keep a result; editing the
   // connection config invalidates it until re-checked. Disabled servers have no state.
   const states = useMemo(() => {
     const next: Record<string, McpConnectionState> = {};
-    for (const [id, server] of Object.entries(servers ?? {})) {
-      if (!isEnabled(server)) continue;
-      const hash = configHashOf(server);
+    if (!configs) return next;
+    for (const [id, hash] of configs) {
       const result = results[id];
       const cached =
         result && result.configHash === hash ? result.state : undefined;
-      const active = checkingConfigs[id];
+      const active = checkingConfigs.get(id);
       if (active && active.configHash === hash) {
         next[id] = active.foreground || !cached ? "checking" : cached;
       } else {
@@ -312,7 +266,7 @@ export function useMcpConnectivity(servers: McpServersMap | undefined) {
       }
     }
     return next;
-  }, [servers, results, checkingConfigs]);
+  }, [configs, results, checkingConfigs]);
 
   const checking = Object.values(states).includes("checking");
   const canCheck = Object.keys(states).length > 0;

@@ -4989,6 +4989,8 @@
       "submit": "Import {{count}}"
     },
     "checkConnectivity": "Check connectivity",
+    "autoCheck": "Auto-check connections this session",
+    "autoCheckHint": "Checks run now and when you open this page, enable a server or change its connection settings. Each check runs a local command or contacts a remote server.",
     "testConnection": "Test connection",
     "connection": {
       "unchecked": "Not checked",

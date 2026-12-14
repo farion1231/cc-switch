@@ -4989,6 +4989,8 @@
       "submit": "{{count}}개 가져오기"
     },
     "checkConnectivity": "연결 상태 확인",
+    "autoCheck": "이번 세션에서 연결 자동 확인",
+    "autoCheckHint": "지금 바로 확인하고 이 페이지를 열거나 서버를 활성화하거나 연결 설정을 변경할 때 다시 확인합니다. 확인 시 로컬 명령을 실행하거나 원격 서버에 연결합니다.",
     "testConnection": "연결 테스트",
     "connection": {
       "unchecked": "확인하지 않음",
