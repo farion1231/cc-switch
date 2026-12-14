@@ -1598,7 +1598,7 @@
     "selectSessionLabel": "{{title}}'yi seçin",
     "agyDeleteHint": "Çalışma zamanı durumunu da kaldırmak için bu oturumu Antigravity'de silin.",
     "mcodeDeleteHint": "MiniMax Code'de silin",
-    "codebuddyDeleteHint": "Bu oturumu CodeBuddy'da yönetin: arka plan işleri, ekip üyeleri ve dosya geçmişi bu kayda başvurur",
+    "codebuddyDeleteHint": "Bu oturumu WorkBuddy Code'da yönetin: arka plan işleri, ekip üyeleri ve dosya geçmişi bu kayda başvurur",
     "zcodeDeleteHint": "Geçmişin ve kullanım kayıtlarının tutarlı kalması için bu oturumu ZCode içinde silin",
     "groupMeta": "{{count}} oturumları · {{time}}",
     "bucketToday": "Bugün",
@@ -2462,7 +2462,7 @@
     "loginWith": {
       "deepseek": "DeepSeek hesabıyla giriş yap",
       "workbuddy": "WorkBuddy hesabıyla giriş yap",
-      "codebuddy": "CodeBuddy hesabıyla giriş yap",
+      "codebuddy": "WorkBuddy Code hesabıyla giriş yap",
       "kimi": "Kimi hesabıyla oturum aç",
       "claude": "Claude hesabıyla oturum açın",
       "chatgpt": "ChatGPT hesabıyla oturum açın",
@@ -5362,7 +5362,7 @@
       "chatgptHelp": "Claude Code ve Claude Desktop'deki ChatGPT ön ayarları ve Codex'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "xaiHelp": "Claude Code, Claude Desktop ve Codex'deki xAI ön ayarları ve Grok Build'in resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, tarayıcınızda yetkilendirmeniz için agy üzerinden bir oturum açma bağlantısı alır (eski agy sürümleri bir terminal açar; agy yüklü değilse ama masaüstü uygulaması varsa, orada oturum açmanız için masaüstü uygulaması açılır). Kota agy'nin kendi /usage komutuyla sorgulanır, bu yüzden yalnızca şu anda oturum açmış hesap kontrol edilebilir; diğer hesaplar önbellekteki son kotayı gösterir.",
-      "codebuddyHelp": "CodeBuddy'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"CodeBuddy için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"CodeBuddy Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; CodeBuddy zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri CodeBuddy kendisi yeniler.",
+      "codebuddyHelp": "WorkBuddy Code'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"WorkBuddy Code için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"WorkBuddy Code Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; WorkBuddy Code zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri WorkBuddy Code kendisi yeniler.",
       "claudeHelpTerminal": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü Ayarlar'da geçersiz kılınmış, bu yüzden kart değiştirmek Claude Code'un oturumunu değiştirmez. Resmi bir kartta hesap seçin ve karttaki Terminal aç seçeneğini kullanın.",
       "claudeHelpWsl": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü WSL'deyken henüz desteklenmiyor.",
       "claudeHelp": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Resmi bir Claude kartında hesap seçin: karta geçtiğinizde Claude Code'un oturumu hemen o hesaba değişir. Birden çok hesabı aynı anda kullanmak için karttaki Terminal aç seçeneğini kullanın. Oturum belirteçleri bu bilgisayarda kalır; hiçbir zaman yüklenmez, yenilenmez veya oturumu kapatılmaz. İlk geçişte Claude Code'un o an oturum açtığı hesap kaydedilir; geçiş yapmak Remote Control'ü sonlandırır ve istem önbelleğini yeniden oluşturur.",
@@ -5448,17 +5448,17 @@
       "expiredNote": "Oturumun süresi doldu, yeniden oturum açın",
       "addedOn": "{{date}} tarihinde eklendi",
       "imported": "{{login}} eklendi.",
-      "uncollected": "CodeBuddy şu anda {{login}} ile oturum açmış, ancak bu hesap henüz listede yok.",
+      "uncollected": "WorkBuddy Code şu anda {{login}} ile oturum açmış, ancak bu hesap henüz listede yok.",
       "importCurrent": "Geçerli hesabı ekle",
-      "unrecognized": "CodeBuddy'nin oturum dosyasının biçimi tanınmadı",
+      "unrecognized": "WorkBuddy Code'un oturum dosyasının biçimi tanınmadı",
       "unrecognizedNote": "WorkBuddy tarafından şifrelenmiş olabilir. CC Switch dosyaya dokunmaz ve hesap değiştiremez.",
-      "statusLoadFailed": "CodeBuddy hesapları okunamadı. Tekrar deneyin.",
-      "empty": "Henüz CodeBuddy hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya CodeBuddy'nin şu anki hesabını ekleyin.",
+      "statusLoadFailed": "WorkBuddy Code hesapları okunamadı. Tekrar deneyin.",
+      "empty": "Henüz WorkBuddy Code hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya WorkBuddy Code'un şu anki hesabını ekleyin.",
       "login": "Yeni hesapla oturum aç",
-      "current": "CodeBuddy kullanıyor",
+      "current": "WorkBuddy Code kullanıyor",
       "pendingNote": "codebuddy bir terminalde açıldı. Oturum açmak için yönergeleri izleyin (oturum açma ekranı çıkmazsa /login yazın); bitince hesap buraya eklenir.",
       "reopenTerminal": "Terminali yeniden aç",
-      "removeNote": "Yalnızca CC Switch'teki kopyayı siler. CodeBuddy oturumu açık kalır.",
+      "removeNote": "Yalnızca CC Switch'teki kopyayı siler. WorkBuddy Code oturumu açık kalır.",
       "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda saklanır ve eşitlenmez. Başka bir bilgisayarda hesapları yeniden ekleyin.",
       "quota": {
         "credits": "Kredi",
@@ -5466,7 +5466,7 @@
         "unlimited": "Sınırsız",
         "detail": "{{total}} kredinin {{remaining}} kadarı kaldı, {{used}} kullanıldı",
         "usedDetail": "Bu dönemde {{used}} kredi kullanıldı",
-        "refreshPending": "Belirteç CodeBuddy tarafından yenilenmeyi bekliyor. Bu hesaba geçip bir kez kullanın, sonra tekrar kontrol edin."
+        "refreshPending": "Belirteç WorkBuddy Code tarafından yenilenmeyi bekliyor. Bu hesaba geçip bir kez kullanın, sonra tekrar kontrol edin."
       }
     },
     "claude": {
@@ -5634,7 +5634,7 @@
   "codebuddy": {
     "empty": {
       "title": "Henüz özel model yok",
-      "description": "CodeBuddy'nin resmi modelleri CodeBuddy tarafından yönetilir. Resmi hesaplar arasında geçiş için hesap için bir \"CodeBuddy Resmi Oturum\" kartı oluşturup burada Ekle'ye tıklayın. ~/.codebuddy/models.json içinde zaten bulunan özel modeller burada otomatik olarak görünür. Ön ayar veya özel model eklemek için sağ üst köşedeki + düğmesini kullanın."
+      "description": "WorkBuddy Code'un resmi modelleri WorkBuddy Code tarafından yönetilir. Resmi hesaplar arasında geçiş için hesap için bir \"WorkBuddy Code Resmi Oturum\" kartı oluşturup burada Ekle'ye tıklayın. ~/.codebuddy/models.json içinde zaten bulunan özel modeller burada otomatik olarak görünür. Ön ayar veya özel model eklemek için sağ üst köşedeki + düğmesini kullanın."
     },
     "modelsHint": "Model kimliği models.json'a yazılan id ve /model içinde seçtiğiniz addır; genellikle uç noktanın model adıdır ve eklendikten sonra değiştirilemez. Görünen ad, yukarıdaki İsim ile aynı değerdir.",
     "modelIdDuplicate": "Bu model kimliği zaten kullanılıyor",
@@ -5645,11 +5645,11 @@
     "apiKeyPlaceholder": "API anahtarını girin veya ${MY_API_KEY} ile bir ortam değişkenine başvurun",
     "maxInputTokens": "Maksimum giriş token",
     "maxOutputTokens": "Maksimum çıkış token",
-    "jsonHint": "models.json içindeki tek bir model girdisi (id yukarıdaki Model kimliğinden gelir). Kaydettikten sonra CodeBuddy dosyayı kendisi yeniden yükler.",
+    "jsonHint": "models.json içindeki tek bir model girdisi (id yukarıdaki Model kimliğinden gelir). Kaydettikten sonra WorkBuddy Code dosyayı kendisi yeniden yükler.",
     "official": {
-      "presetName": "CodeBuddy Resmi Oturum",
+      "presetName": "WorkBuddy Code Resmi Oturum",
       "account": "Hesap",
-      "accountHint": "Bu kartın kullanacağı CodeBuddy hesabını seçin. CodeBuddy aynı anda yalnızca bir hesapla oturum açabilir: sağlayıcı listesinde bu karttaki Ekle'ye tıklayınca CodeBuddy bu hesapla oturum açar; çalışan CodeBuddy de otomatik olarak geçiş yapar.",
+      "accountHint": "Bu kartın kullanacağı WorkBuddy Code hesabını seçin. WorkBuddy Code aynı anda yalnızca bir hesapla oturum açabilir: sağlayıcı listesinde bu karttaki Ekle'ye tıklayınca WorkBuddy Code bu hesapla oturum açar; çalışan WorkBuddy Code de otomatik olarak geçiş yapar.",
       "accountDeleted": "Hesap silindi. Başka bir hesap seçin.",
       "accountDeletedChip": "Hesap silindi",
       "unbound": "Henüz hesap seçilmedi. Kartı düzenleyip bir hesap seçin.",
@@ -5657,23 +5657,23 @@
       "expired": "Bu hesabın oturumunun süresi doldu. Eklemeden önce Yetkilendirme Merkezi'nde yeniden oturum açın.",
       "importCurrent": "Geçerli oturumu ekle ({{login}})",
       "adding": "Ekleniyor…",
-      "added": "{{name}} eklendi. CodeBuddy artık bu hesapla oturum açtı; çalışan CodeBuddy otomatik geçiş yapar, yeni oturumlar da bunu kullanır.",
+      "added": "{{name}} eklendi. WorkBuddy Code artık bu hesapla oturum açtı; çalışan WorkBuddy Code otomatik geçiş yapar, yeni oturumlar da bunu kullanır.",
       "addFailed": "Eklenemedi: {{error}}",
-      "switched": "CodeBuddy artık {{name}} ile oturum açtı; çalışan CodeBuddy otomatik geçiş yapar, yeni oturumlar da bunu kullanır.",
+      "switched": "WorkBuddy Code artık {{name}} ile oturum açtı; çalışan WorkBuddy Code otomatik geçiş yapar, yeni oturumlar da bunu kullanır.",
       "switchFailed": "Geçiş yapılamadı: {{error}}",
-      "removeHint": "CodeBuddy aynı anda yalnızca bir hesapla oturum açabilir. Geçiş yapmak için başka bir resmi kart ekleyin.",
+      "removeHint": "WorkBuddy Code aynı anda yalnızca bir hesapla oturum açabilir. Geçiş yapmak için başka bir resmi kart ekleyin.",
       "accountRemoved": "Bu hesap Auth Center'dan kaldırıldı",
       "unboundManaged": "Bağlı resmi hesap yok. Lütfen Auth Center üzerinden giriş yapın"
     },
     "login": {
-      "confirmTitle": "Başka bir CodeBuddy hesabıyla oturum aç",
-      "confirmMessage": "CodeBuddy şu anda {{login}} ile oturum açmış durumda ve aynı anda yalnızca bir hesap kullanabilir. Devam ederseniz önce bu hesap Yetkilendirme Merkezi'ne eklenir, ardından CodeBuddy'nin oturumu geçici olarak kapatılır (oturum bilgileri silinmez, sunucuya bildirilmez) ve yeni hesapla oturum açmak için bir terminal açılır.\n\nBundan sonra oturum açmayı bitirene kadar çalışan CodeBuddy oturumları oturum kapalı görünür. Vazgeçerseniz özgün oturumu tek tıkla geri yükleyebilirsiniz.",
+      "confirmTitle": "Başka bir WorkBuddy Code hesabıyla oturum aç",
+      "confirmMessage": "WorkBuddy Code şu anda {{login}} ile oturum açmış durumda ve aynı anda yalnızca bir hesap kullanabilir. Devam ederseniz önce bu hesap Yetkilendirme Merkezi'ne eklenir, ardından WorkBuddy Code'un oturumu geçici olarak kapatılır (oturum bilgileri silinmez, sunucuya bildirilmez) ve yeni hesapla oturum açmak için bir terminal açılır.\n\nBundan sonra oturum açmayı bitirene kadar çalışan WorkBuddy Code oturumları oturum kapalı görünür. Vazgeçerseniz özgün oturumu tek tıkla geri yükleyebilirsiniz.",
       "confirm": "Devam et",
-      "signedInHint": "CodeBuddy oturum açıkken yeni bir hesapla oturum açmak önce mevcut oturumu geçici olarak kapatır: oturum açmayı bitirene kadar çalışan CodeBuddy oturumları oturum kapalı görünür.",
-      "pendingReplacing": "CodeBuddy'nin mevcut oturumu geçici olarak kapatıldı ve codebuddy bir terminalde açıldı. Yeni hesapla oturum açmak için yönergeleri izleyin; bitince hesap buraya eklenir.",
+      "signedInHint": "WorkBuddy Code oturum açıkken yeni bir hesapla oturum açmak önce mevcut oturumu geçici olarak kapatır: oturum açmayı bitirene kadar çalışan WorkBuddy Code oturumları oturum kapalı görünür.",
+      "pendingReplacing": "WorkBuddy Code'un mevcut oturumu geçici olarak kapatıldı ve codebuddy bir terminalde açıldı. Yeni hesapla oturum açmak için yönergeleri izleyin; bitince hesap buraya eklenir.",
       "restore": "Özgün oturumu geri yükle",
-      "restored": "Özgün CodeBuddy oturumu geri yüklendi.",
-      "restoreFailed": "Özgün oturum geri yüklenemedi (CodeBuddy oturum dosyasını yazıyor olabilir). Yetkilendirme Merkezi'nden veya bir terminalden yeniden oturum açın."
+      "restored": "Özgün WorkBuddy Code oturumu geri yüklendi.",
+      "restoreFailed": "Özgün oturum geri yüklenemedi (WorkBuddy Code oturum dosyasını yazıyor olabilir). Yetkilendirme Merkezi'nden veya bir terminalden yeniden oturum açın."
     }
   },
   "dsh": {

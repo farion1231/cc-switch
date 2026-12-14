@@ -83,7 +83,7 @@ fn check_servers(value: &Value, path: &Path) -> Result<(), AppError> {
             .is_some_and(|servers| !servers.is_null() && !servers.is_object())
     {
         return Err(AppError::Config(format!(
-            "Invalid CodeBuddy MCP configuration (mcpServers must be an object): {}",
+            "Invalid WorkBuddy Code MCP configuration (mcpServers must be an object): {}",
             path.display()
         )));
     }
@@ -97,7 +97,7 @@ fn read(path: &Path) -> Result<Value, AppError> {
         return Ok(json!({}));
     }
     let document = JsoncDocument::parse(&text)
-        .map_err(|_| AppError::Config(format!("Invalid CodeBuddy MCP JSON: {}", path.display())))?;
+        .map_err(|_| AppError::Config(format!("Invalid WorkBuddy Code MCP JSON: {}", path.display())))?;
     check_servers(document.value(), path)?;
     Ok(document.value().clone())
 }
@@ -110,12 +110,12 @@ fn read_for_write(path: &Path) -> Result<JsoncDocument, AppError> {
     }
     serde_json::from_str::<Value>(&text).map_err(|_| {
         AppError::Config(format!(
-            "CodeBuddy MCP file {} is not plain JSON (comments or trailing commas); CC Switch will not rewrite it",
+            "WorkBuddy Code MCP file {} is not plain JSON (comments or trailing commas); CC Switch will not rewrite it",
             path.display()
         ))
     })?;
     let document = JsoncDocument::parse(&text)
-        .map_err(|_| AppError::Config(format!("Invalid CodeBuddy MCP JSON: {}", path.display())))?;
+        .map_err(|_| AppError::Config(format!("Invalid WorkBuddy Code MCP JSON: {}", path.display())))?;
     check_servers(document.value(), path)?;
     Ok(document)
 }
@@ -161,7 +161,7 @@ fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError
             let mut merged = servers.get(id).cloned().unwrap_or_else(|| json!({}));
             let object = merged
                 .as_object_mut()
-                .ok_or_else(|| AppError::Config("Invalid CodeBuddy MCP entry".into()))?;
+                .ok_or_else(|| AppError::Config("Invalid WorkBuddy Code MCP entry".into()))?;
             for field in TRANSPORT_FIELDS {
                 object.remove(field);
             }
@@ -268,7 +268,7 @@ pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result
         Ok(count)
     } else {
         Err(AppError::InvalidInput(format!(
-            "Imported {count} CodeBuddy MCP servers; skipped {}. Native configurations were preserved.",
+            "Imported {count} WorkBuddy Code MCP servers; skipped {}. Native configurations were preserved.",
             skipped.join("; ")
         )))
     }

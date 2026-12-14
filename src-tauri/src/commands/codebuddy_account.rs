@@ -118,15 +118,15 @@ fn official_card_account_id(provider: &crate::provider::Provider) -> Result<Stri
     if !crate::codebuddy_config::is_official_provider(provider) {
         return Err(AppError::localized(
             "codebuddy.official.not_official",
-            "这张卡不是 CodeBuddy 官方登录卡",
-            "This card is not a CodeBuddy official sign-in card",
+            "这张卡不是 WorkBuddy Code 官方登录卡",
+            "This card is not a WorkBuddy Code official sign-in card",
         ));
     }
     crate::codebuddy_config::official_account_id(provider).ok_or_else(|| {
         AppError::localized(
             "codebuddy.official.unbound",
-            "这张卡还没有选择 CodeBuddy 账号，请编辑卡片选择一个",
-            "This card has no CodeBuddy account yet; edit it and choose one",
+            "这张卡还没有选择 WorkBuddy Code 账号，请编辑卡片选择一个",
+            "This card has no WorkBuddy Code account yet; edit it and choose one",
         )
     })
 }

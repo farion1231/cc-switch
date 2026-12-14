@@ -819,7 +819,8 @@ export function codebuddyQuotaState(
         ? t("quota.reason.loginExpired")
         : quota.credentialStatus === "refresh_pending"
           ? t("authCenter.codebuddy.quota.refreshPending", {
-              defaultValue: "令牌待 CodeBuddy 续期，切到这个号用一次后再查",
+              defaultValue:
+                "令牌待 WorkBuddy Code 续期，切到这个号用一次后再查",
             })
           : quota.error || t("subscription.queryFailed");
     return { kind: "failed", reason };

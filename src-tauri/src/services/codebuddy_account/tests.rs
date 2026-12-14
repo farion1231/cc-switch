@@ -558,6 +558,14 @@ fn quota_base_url_only_for_known_sites() {
         Some("https://www.codebuddy.ai")
     );
     assert_eq!(
+        quota::base_url(Some("www.workbuddy.cn")).as_deref(),
+        Some("https://www.workbuddy.cn")
+    );
+    assert_eq!(
+        quota::base_url(Some("www.workbuddy.ai")).as_deref(),
+        Some("https://www.workbuddy.ai")
+    );
+    assert_eq!(
         quota::base_url(Some("acme.sso.copilot.qq.com")).as_deref(),
         Some("https://acme.sso.copilot.qq.com")
     );
@@ -603,7 +611,7 @@ fn quota_reports_business_errors() {
     );
     assert_eq!(
         quota::parse_personal(br#"{"code":0}"#),
-        quota::ParseOutcome::Rejected("CodeBuddy 没有返回额度".into())
+        quota::ParseOutcome::Rejected("WorkBuddy Code 没有返回额度".into())
     );
     assert!(matches!(
         quota::parse_personal(b"<html>"),

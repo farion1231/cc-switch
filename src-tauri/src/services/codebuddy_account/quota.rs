@@ -36,6 +36,7 @@ const ALLOWED_DOMAIN_SUFFIXES: &[&str] = &[
     "codebuddy.cn",
     "codebuddy.ai",
     "workbuddy.cn",
+    "workbuddy.ai",
     "copilot.tencent.com",
     "copilot-staging.tencent.com",
     "copilot.qq.com",
@@ -217,7 +218,7 @@ pub(super) enum ParseOutcome {
 /// 拆开 `{code, msg, data}`：`code != 0` 时返回后端的 msg；`data` 不是对象时为 `None`。
 fn envelope(body: &[u8]) -> Result<Option<Value>, String> {
     let value: Value =
-        serde_json::from_slice(body).map_err(|_| "CodeBuddy 返回的内容认不出".to_string())?;
+        serde_json::from_slice(body).map_err(|_| "WorkBuddy Code 返回的内容认不出".to_string())?;
     let code = value.get("code").and_then(Value::as_i64).unwrap_or(0);
     if code != 0 {
         let message = value
@@ -237,7 +238,7 @@ fn envelope(body: &[u8]) -> Result<Option<Value>, String> {
 pub(super) fn parse_personal(body: &[u8]) -> ParseOutcome {
     let data = match envelope(body) {
         Ok(Some(data)) => data,
-        Ok(None) => return ParseOutcome::Rejected("CodeBuddy 没有返回额度".into()),
+        Ok(None) => return ParseOutcome::Rejected("WorkBuddy Code 没有返回额度".into()),
         Err(message) => return ParseOutcome::Rejected(message),
     };
     let (mut total, mut remaining, mut used) = (0.0, 0.0, 0.0);
@@ -276,7 +277,7 @@ pub(super) fn parse_personal(body: &[u8]) -> ParseOutcome {
 pub(super) fn parse_enterprise(body: &[u8], now: i64) -> ParseOutcome {
     let data = match envelope(body) {
         Ok(Some(data)) => data,
-        Ok(None) => return ParseOutcome::Rejected("CodeBuddy 没有返回额度".into()),
+        Ok(None) => return ParseOutcome::Rejected("WorkBuddy Code 没有返回额度".into()),
         Err(message) => return ParseOutcome::Rejected(message),
     };
     let raw_limit = data
@@ -353,9 +354,9 @@ async fn post(
             return Err(CodebuddyQuota::failed(
                 CredentialStatus::Valid,
                 if error.is_timeout() {
-                    "查询 CodeBuddy 额度超时".to_string()
+                    "查询 WorkBuddy Code 额度超时".to_string()
                 } else {
-                    "连不上 CodeBuddy，没查到额度".to_string()
+                    "连不上 WorkBuddy Code，没查到额度".to_string()
                 },
             ));
         }
@@ -364,20 +365,20 @@ async fn post(
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(CodebuddyQuota::failed(
             CredentialStatus::Expired,
-            "CodeBuddy 登录已失效",
+            "WorkBuddy Code 登录已失效",
         ));
     }
     match response.bytes().await {
         Ok(body) if body.len() <= MAX_BODY => Ok((status, body)),
         Ok(_) => Err(CodebuddyQuota::failed(
             CredentialStatus::Valid,
-            "CodeBuddy 返回的内容太大",
+            "WorkBuddy Code 返回的内容太大",
         )),
         Err(error) => {
             log::warn!("[CodebuddyAccount] 读取额度响应失败: {error}");
             Err(CodebuddyQuota::failed(
                 CredentialStatus::Valid,
-                "没读到 CodeBuddy 的响应",
+                "没读到 WorkBuddy Code 的响应",
             ))
         }
     }

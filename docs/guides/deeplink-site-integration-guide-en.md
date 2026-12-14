@@ -675,6 +675,6 @@ Not all of your users have upgraded to the latest version. These behaviors diffe
 | `iconUrl` | Downloaded and used as the card icon | Ignored; shows `icon` or the first letter of the name |
 | Switch / enable after import | A switch in the confirmation dialog, with `enabled` as its initial value | Follows `enabled` in the link directly; OpenCode / OpenClaw / Hermes always write to the app config |
 
-Apps added later are rejected by older versions. In provider links, Claude Desktop, MiniMax Code, Kimi Code, DeepSeek Harness and Oh My Pi need v4.0.26, GitHub Copilot CLI v4.0.29, WorkBuddy v4.0.38 and ZCode v4.0.44 (v4.0.55 with `config`). In MCP `apps`, WorkBuddy needs v4.0.31, CodeBuddy v4.0.41 and Qoder v4.0.48.
+Apps added later are rejected by older versions. In provider links, Claude Desktop, MiniMax Code, Kimi Code, DeepSeek Harness and Oh My Pi need v4.0.26, GitHub Copilot CLI v4.0.29, WorkBuddy v4.0.38 and ZCode v4.0.44 (v4.0.55 with `config`). In MCP `apps`, WorkBuddy needs v4.0.31, WorkBuddy Code v4.0.41 and Qoder v4.0.48.
 
 To get consistent behavior across versions: set `usageEnabled=true` explicitly for the usage query, and for Codex / Grok Build put the key information (endpoint, key, model) in URL parameters too, not only in `config`. If your API is not the app's default format, cards imported on older versions will have the wrong format; you can add a hint next to the button asking users to upgrade CC Switch.

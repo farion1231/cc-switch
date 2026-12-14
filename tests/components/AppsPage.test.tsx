@@ -417,15 +417,17 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       view.container.querySelectorAll("[data-tool-row]"),
       (row) => row.textContent ?? "",
     );
-    const codebuddy = names.findIndex((name) => name.includes("CodeBuddy"));
+    const codebuddy = names.findIndex((name) =>
+      name.includes("WorkBuddy Code"),
+    );
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
     expect(codebuddy + 2).toBe(names.length - 1);
-    expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
+    expect(card("WorkBuddy Code").getByText("1.0.0")).toBeInTheDocument();
 
-    fireEvent.click(updateButton("CodeBuddy CLI"));
-    await waitFor(() => expect(isReady("CodeBuddy CLI")).toBe(true));
+    fireEvent.click(updateButton("WorkBuddy Code"));
+    await waitFor(() => expect(isReady("WorkBuddy Code")).toBe(true));
     expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
@@ -436,12 +438,12 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     missing.add("codebuddy");
     await renderApps();
     expect(
-      card("CodeBuddy CLI").queryByRole("button", {
+      card("WorkBuddy Code").queryByRole("button", {
         name: "appPage.moreActions",
       }),
     ).toBeNull();
     fireEvent.click(
-      card("CodeBuddy CLI").getByRole("button", {
+      card("WorkBuddy Code").getByRole("button", {
         name: "settings.toolInstall",
       }),
     );
@@ -794,7 +796,7 @@ describe("AppsPage visibility column", () => {
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     await renderApps();
-    const toggle = card("CodeBuddy CLI").getByRole("switch", {
+    const toggle = card("WorkBuddy Code").getByRole("switch", {
       name: /appsPage\.showInSidebar/,
     });
     expect(toggle).toBeChecked();
@@ -836,7 +838,7 @@ describe("AppsPage visibility column", () => {
     };
     try {
       await renderApps();
-      const toggle = card("CodeBuddy CLI").getByRole("switch", {
+      const toggle = card("WorkBuddy Code").getByRole("switch", {
         name: /appsPage\.showInSidebar/,
       });
       expect(toggle).toBeChecked();

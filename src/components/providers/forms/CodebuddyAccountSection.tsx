@@ -166,7 +166,7 @@ export const CodebuddyAccountSection: React.FC<
     live?.state === "uncollected" ? (
       <Notice
         title={t("authCenter.codebuddy.uncollected", {
-          defaultValue: "CodeBuddy 现在登着 {{login}}，还没收录到这里。",
+          defaultValue: "WorkBuddy Code 现在登着 {{login}}，还没收录到这里。",
           login: [live.label, regionLabel(live.domain)]
             .filter(Boolean)
             .join(" · "),
@@ -189,7 +189,7 @@ export const CodebuddyAccountSection: React.FC<
       <Notice
         tone="warning"
         title={t("authCenter.codebuddy.unrecognized", {
-          defaultValue: "CodeBuddy 的登录文件格式认不出",
+          defaultValue: "WorkBuddy Code 的登录文件格式认不出",
         })}
       >
         {t("authCenter.codebuddy.unrecognizedNote", {
@@ -202,31 +202,31 @@ export const CodebuddyAccountSection: React.FC<
   return (
     <ManagedAccountsGroup
       slug="codebuddy"
-      name="CodeBuddy"
+      name="WorkBuddy Code"
       iconName="codebuddy"
       help={t("authCenter.group.codebuddyHelp", {
         defaultValue:
-          "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。",
+          "WorkBuddy Code 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 WorkBuddy Code 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy Code 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 WorkBuddy Code 暂时退出原来的登录，放弃可恢复。令牌由 WorkBuddy Code 自己续期。",
       })}
       helpSide={helpSide}
       accounts={rows}
       status={isStatusError ? "error" : isStatusSuccess ? "ready" : "loading"}
       statusErrorText={t("authCenter.codebuddy.statusLoadFailed", {
-        defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+        defaultValue: "无法读取 WorkBuddy Code 账号，请重试。",
       })}
       onRetryStatus={() => void refetchStatus()}
       notice={notice}
       emptyText={t("authCenter.codebuddy.empty", {
         defaultValue:
-          "还没有 CodeBuddy 账号。点「添加账号」登录，或收录 CodeBuddy 当前登录的号。",
+          "还没有 WorkBuddy Code 账号。点「添加账号」登录，或收录 WorkBuddy Code 当前登录的号。",
       })}
       onAdd={() => login.requestLogin()}
       defaultLabel={t("authCenter.codebuddy.current", {
-        defaultValue: "CodeBuddy 在用",
+        defaultValue: "WorkBuddy Code 在用",
       })}
       setDefaultLabel={t("authCenter.switchAppTo", {
         defaultValue: "切换 {{app}} 到这个账号",
-        app: "CodeBuddy CLI",
+        app: "WorkBuddy Code",
       })}
       onSetDefault={(accountId) => {
         const login =
@@ -268,7 +268,7 @@ export const CodebuddyAccountSection: React.FC<
       <CodebuddyLoginConfirmDialog {...login.confirmDialogProps} />
       <ManagedAccountRemoveDialog
         target={removeTarget}
-        serviceName="CodeBuddy"
+        serviceName="WorkBuddy Code"
         users={
           removeTarget?.kind === "one"
             ? accountUsers([removeTarget.accountId])
@@ -277,7 +277,7 @@ export const CodebuddyAccountSection: React.FC<
         othersRemain={accounts.length > 1}
         note={t("authCenter.codebuddy.removeNote", {
           defaultValue:
-            "只删除 CC Switch 里的副本，不会让 CodeBuddy 退出登录。",
+            "只删除 CC Switch 里的副本，不会让 WorkBuddy Code 退出登录。",
         })}
         pending={isRemovingAccount}
         onConfirm={confirmRemove}

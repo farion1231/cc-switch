@@ -1685,7 +1685,7 @@
     "selectSessionLabel": "{{title}} を選択",
     "agyDeleteHint": "実行状態も削除するには Antigravity でセッションを削除してください",
     "mcodeDeleteHint": "MiniMax Code で削除してください",
-    "codebuddyDeleteHint": "このセッションは CodeBuddy で管理してください。バックグラウンドジョブ、チームメンバー、ファイル履歴がその記録を参照しています",
+    "codebuddyDeleteHint": "このセッションは WorkBuddy Code で管理してください。バックグラウンドジョブ、チームメンバー、ファイル履歴がその記録を参照しています",
     "zcodeDeleteHint": "履歴と使用量の記録の整合性を保つため、このセッションは ZCode で削除してください",
     "groupMeta": "{{count}} 件 · {{time}}",
     "bucketToday": "今日",
@@ -2549,7 +2549,7 @@
     "loginWith": {
       "deepseek": "DeepSeek アカウントでログイン",
       "workbuddy": "WorkBuddy アカウントでログイン",
-      "codebuddy": "CodeBuddy アカウントでログイン",
+      "codebuddy": "WorkBuddy Code アカウントでログイン",
       "kimi": "Kimi アカウントでログイン",
       "claude": "Claude アカウントでログイン",
       "chatgpt": "ChatGPT アカウントでログイン",
@@ -5449,7 +5449,7 @@
       "chatgptHelp": "Claude Code、Claude Desktop の ChatGPT プリセットと、Codex の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
       "xaiHelp": "Claude Code、Claude Desktop、Codex の xAI プリセットと、Grok Build の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
       "agyHelp": "Antigravity デスクトップと CLI（agy）で共有される公式ログインです。同時にログインできるアカウントは 1 つだけです。「切り替え」を選ぶと選択したアカウントが書き込まれ、デスクトップアプリ側の状態がクリアされ、Antigravity を開き直すと反映されます。「アカウントを追加」は agy 経由でログインリンクを取得し、ブラウザで認証を完了します（古いバージョンの agy はターミナルを開きます。agy が未インストールでもデスクトップアプリがあれば、デスクトップアプリが開くのでそこでログインしてください）。残量は agy 自身の /usage で取得するため、確認できるのは現在ログイン中のアカウントだけです。他のアカウントには切り替え前に最後に取得した残量を表示します。",
-      "codebuddyHelp": "CodeBuddy の公式ログイン（中国版・国際版の両方）。アカウントを切り替えるには、アカウントの「…」から「CodeBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「CodeBuddy 公式ログイン」カードを追加します。「アカウントを追加」はターミナルで codebuddy を起動し、ログイン後ここに自動で追加します。ログイン中の場合はいったんログアウトさせ、やめれば元に戻せます。トークンは CodeBuddy 自身が更新します。",
+      "codebuddyHelp": "WorkBuddy Code の公式ログイン（中国版・国際版の両方）。アカウントを切り替えるには、アカウントの「…」から「WorkBuddy Code をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy Code 公式ログイン」カードを追加します。「アカウントを追加」はターミナルで codebuddy を起動し、ログイン後ここに自動で追加します。ログイン中の場合はいったんログアウトさせ、やめれば元に戻せます。トークンは WorkBuddy Code 自身が更新します。",
       "workbuddyHelp": "{{app}} デスクトップ版の公式ログインです。CC Switch は {{app}} に代わってログインできず、{{app}} が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
@@ -5535,17 +5535,17 @@
       "expiredNote": "ログインの有効期限切れ、再ログインが必要です",
       "addedOn": "{{date}}に追加",
       "imported": "{{login}} を追加しました。",
-      "uncollected": "CodeBuddy は {{login}} でログイン中ですが、まだここに追加されていません。",
+      "uncollected": "WorkBuddy Code は {{login}} でログイン中ですが、まだここに追加されていません。",
       "importCurrent": "現在のアカウントを追加",
-      "unrecognized": "CodeBuddy のログインファイルの形式を認識できません",
+      "unrecognized": "WorkBuddy Code のログインファイルの形式を認識できません",
       "unrecognizedNote": "WorkBuddy によって暗号化管理されている可能性があります。CC Switch はこのファイルを変更せず、アカウントを切り替えることもできません。",
-      "statusLoadFailed": "CodeBuddy のアカウントを読み込めませんでした。もう一度お試しください。",
-      "empty": "CodeBuddy のアカウントはまだありません。「アカウントを追加」からログインするか、CodeBuddy で現在ログイン中のアカウントを追加してください。",
+      "statusLoadFailed": "WorkBuddy Code のアカウントを読み込めませんでした。もう一度お試しください。",
+      "empty": "WorkBuddy Code のアカウントはまだありません。「アカウントを追加」からログインするか、WorkBuddy Code で現在ログイン中のアカウントを追加してください。",
       "login": "新しいアカウントでログイン",
-      "current": "CodeBuddy で使用中",
+      "current": "WorkBuddy Code で使用中",
       "pendingNote": "ターミナルで codebuddy を起動しました。案内に従ってログインしてください（ログイン画面が出ない場合は /login を入力）。完了するとここに自動で追加されます。",
       "reopenTerminal": "ターミナルを再度開く",
-      "removeNote": "CC Switch 内のコピーだけを削除します。CodeBuddy からはログアウトしません。",
+      "removeNote": "CC Switch 内のコピーだけを削除します。WorkBuddy Code からはログアウトしません。",
       "localOnly": "アカウントのコピーはこのコンピューターにのみ保存され、クラウド同期されません。別のコンピューターでは取り込み直してください。",
       "quota": {
         "credits": "クレジット",
@@ -5553,7 +5553,7 @@
         "unlimited": "無制限",
         "detail": "クレジット残り {{remaining}} / 合計 {{total}}、使用済み {{used}}",
         "usedDetail": "今期の使用済みクレジット {{used}}",
-        "refreshPending": "トークンは CodeBuddy による更新待ちです。このアカウントに切り替えて一度使ってから再確認してください。"
+        "refreshPending": "トークンは WorkBuddy Code による更新待ちです。このアカウントに切り替えて一度使ってから再確認してください。"
       }
     },
     "workbuddy": {
@@ -5721,7 +5721,7 @@
   "codebuddy": {
     "empty": {
       "title": "カスタムモデルがまだありません",
-      "description": "CodeBuddy の公式モデルは CodeBuddy 自身が管理します。公式アカウントを切り替えるには、アカウントごとに「CodeBuddy 公式ログイン」カードを作成し、ここで「追加」を押します。~/.codebuddy/models.json に既にあるカスタムモデルはここに自動で表示されます。右上の + から、プリセットまたはカスタムモデルを追加できます。"
+      "description": "WorkBuddy Code の公式モデルは WorkBuddy Code 自身が管理します。公式アカウントを切り替えるには、アカウントごとに「WorkBuddy Code 公式ログイン」カードを作成し、ここで「追加」を押します。~/.codebuddy/models.json に既にあるカスタムモデルはここに自動で表示されます。右上の + から、プリセットまたはカスタムモデルを追加できます。"
     },
     "modelsHint": "モデル ID は models.json に書き込まれる id で、/model で選ぶ名前です。通常はエンドポイントのモデル名で、追加後は変更できません。表示名は上の「名前」と同じ値です。",
     "modelIdDuplicate": "このモデル ID は既に使用されています",
@@ -5732,11 +5732,11 @@
     "apiKeyPlaceholder": "API キーを入力するか、${MY_API_KEY} で環境変数を参照します",
     "maxInputTokens": "最大入力トークン",
     "maxOutputTokens": "最大出力トークン",
-    "jsonHint": "models.json のモデル 1 件分の設定です（id は上のモデル ID で決まります）。保存すると CodeBuddy が自動で再読み込みします。",
+    "jsonHint": "models.json のモデル 1 件分の設定です（id は上のモデル ID で決まります）。保存すると WorkBuddy Code が自動で再読み込みします。",
     "official": {
-      "presetName": "CodeBuddy 公式ログイン",
+      "presetName": "WorkBuddy Code 公式ログイン",
       "account": "ログインアカウント",
-      "accountHint": "このカードで使う CodeBuddy アカウントを選びます。CodeBuddy は同時に 1 つのアカウントにしかログインできません。プロバイダー一覧でこのカードの「追加」を押すと CodeBuddy のログインがこのアカウントに切り替わり、実行中の CodeBuddy も自動で切り替わります。",
+      "accountHint": "このカードで使う WorkBuddy Code アカウントを選びます。WorkBuddy Code は同時に 1 つのアカウントにしかログインできません。プロバイダー一覧でこのカードの「追加」を押すと WorkBuddy Code のログインがこのアカウントに切り替わり、実行中の WorkBuddy Code も自動で切り替わります。",
       "accountDeleted": "アカウントが削除されました。選び直してください",
       "accountDeletedChip": "アカウント削除済み",
       "unbound": "アカウントが未選択です。カードを編集して選んでください",
@@ -5744,23 +5744,23 @@
       "expired": "このアカウントのログインは期限切れです。認証センターで再ログインしてから追加してください",
       "importCurrent": "現在のログインを追加（{{login}}）",
       "adding": "追加しています…",
-      "added": "{{name}} を追加しました。CodeBuddy はこのアカウントでログイン中です。実行中の CodeBuddy も自動で切り替わり、新しいセッションもこのアカウントを使います。",
+      "added": "{{name}} を追加しました。WorkBuddy Code はこのアカウントでログイン中です。実行中の WorkBuddy Code も自動で切り替わり、新しいセッションもこのアカウントを使います。",
       "addFailed": "追加に失敗しました：{{error}}",
-      "switched": "CodeBuddy を {{name}} に切り替えました。実行中の CodeBuddy も自動で切り替わり、新しいセッションもこのアカウントを使います。",
+      "switched": "WorkBuddy Code を {{name}} に切り替えました。実行中の WorkBuddy Code も自動で切り替わり、新しいセッションもこのアカウントを使います。",
       "switchFailed": "切り替えに失敗しました：{{error}}",
-      "removeHint": "CodeBuddy は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
+      "removeHint": "WorkBuddy Code は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
       "accountRemoved": "このアカウントは認証センターから削除されました",
       "unboundManaged": "公式アカウントが連携されていません。認証センターからサインインしてください"
     },
     "login": {
-      "confirmTitle": "別の CodeBuddy アカウントでログイン",
-      "confirmMessage": "CodeBuddy は現在 {{login}} でログインしていて、同時に使えるのは 1 アカウントだけです。続行すると、まずこのアカウントを認証センターに追加し、CodeBuddy を一時的にログアウトさせて（ログイン情報は削除せず、サーバーにも通知しません）、ターミナルを開いて新しいアカウントでログインします。\n\nこの後、ログインが完了するまで実行中の CodeBuddy セッションは未ログイン状態になります。途中でやめる場合は、ワンクリックで元のログインに戻せます。",
+      "confirmTitle": "別の WorkBuddy Code アカウントでログイン",
+      "confirmMessage": "WorkBuddy Code は現在 {{login}} でログインしていて、同時に使えるのは 1 アカウントだけです。続行すると、まずこのアカウントを認証センターに追加し、WorkBuddy Code を一時的にログアウトさせて（ログイン情報は削除せず、サーバーにも通知しません）、ターミナルを開いて新しいアカウントでログインします。\n\nこの後、ログインが完了するまで実行中の WorkBuddy Code セッションは未ログイン状態になります。途中でやめる場合は、ワンクリックで元のログインに戻せます。",
       "confirm": "続行",
-      "signedInHint": "CodeBuddy がログイン中の場合、新しいアカウントでログインするとまず現在のログインが一時的に解除されます。ログインが完了するまで、実行中の CodeBuddy セッションは未ログイン状態になります。",
-      "pendingReplacing": "CodeBuddy の現在のログインを一時的に解除し、ターミナルで codebuddy を起動しました。案内に従って新しいアカウントでログインすると、ここに自動で追加されます。",
+      "signedInHint": "WorkBuddy Code がログイン中の場合、新しいアカウントでログインするとまず現在のログインが一時的に解除されます。ログインが完了するまで、実行中の WorkBuddy Code セッションは未ログイン状態になります。",
+      "pendingReplacing": "WorkBuddy Code の現在のログインを一時的に解除し、ターミナルで codebuddy を起動しました。案内に従って新しいアカウントでログインすると、ここに自動で追加されます。",
       "restore": "元のログインに戻す",
-      "restored": "元の CodeBuddy ログインに戻しました。",
-      "restoreFailed": "元のログインに戻せませんでした（CodeBuddy がログインファイルを書き込み中の可能性があります）。認証センターまたはターミナルで再ログインしてください。"
+      "restored": "元の WorkBuddy Code ログインに戻しました。",
+      "restoreFailed": "元のログインに戻せませんでした（WorkBuddy Code がログインファイルを書き込み中の可能性があります）。認証センターまたはターミナルで再ログインしてください。"
     }
   },
   "dsh": {
