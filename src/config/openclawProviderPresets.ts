@@ -664,6 +664,17 @@ const microsoftFoundryModels = (): NonNullable<
 ];
 
 /**
+ * 国内千问AI平台 Token Plan 的 OpenAI 兼容端点（#10542）。
+ *
+ * 该套餐在 OpenClaw 下只认 OpenAI 兼容层：预设原先指向 Anthropic Messages
+ * 网关 `.../apps/anthropic`，OpenClaw 发起请求一律 404，改成这个地址才通。
+ * settingsConfig 与表单模板的 placeholder / defaultValue 同源引用，避免表单里
+ * 显示一条已经失效的地址。
+ */
+const QIANWEN_TOKEN_PLAN_BASE_URL =
+  "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1";
+
+/**
  * OpenClaw provider presets list
  */
 export const openclawProviderPresets: OpenClawProviderPreset[] = [
@@ -3873,9 +3884,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     apiKeyUrl:
       "https://platform.qianwenai.com/home/api-keys?utm_content=g_20000002978",
     settingsConfig: {
-      baseUrl: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+      baseUrl: QIANWEN_TOKEN_PLAN_BASE_URL,
       apiKey: "",
-      api: "anthropic-messages",
+      api: "openai-completions",
       models: [
         {
           id: "qwen3.8-max",
@@ -3901,8 +3912,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     templateValues: {
       baseUrl: {
         label: "Base URL",
-        placeholder: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
-        defaultValue: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+        placeholder: QIANWEN_TOKEN_PLAN_BASE_URL,
+        defaultValue: QIANWEN_TOKEN_PLAN_BASE_URL,
         editorValue: "",
       },
       apiKey: {
@@ -3921,9 +3932,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   // ===== QwenCloud（DashScope 国际站）=====
   // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
-  // QwenCloud 与 Token Plan 都走 anthropic-messages，地址比 Claude Code 的
-  // 多一段 /v1；国内 Token Plan 是唯一例外，官方文档给的就是不带 /v1 的
-  // /apps/anthropic，勿照搬国际站补齐。
+  // QwenCloud 两条都走 anthropic-messages，地址比 Claude Code 的多一段 /v1。
+  // 国内千问 Token Plan 不走 Anthropic 网关（/apps/anthropic 在 OpenClaw 下
+  // 404，见 #10542），改用 compatible-mode 的 OpenAI 兼容层。
   // modelCatalog 必须逐条覆盖 models：OpenClaw 把 agents.defaults.models
   // 当白名单，漏写的模型会在客户端里被隐藏。
   {
