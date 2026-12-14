@@ -2326,14 +2326,14 @@ fn test_cache_write_tokens_are_billed_as_cache_creation() -> Result<(), AppError
         },
     )?;
     assert_eq!((fresh, cache_read, cache_creation), (100, 300, 600));
-    // gpt-5.6-sol: $4 input, $20 output, $0.40 cache read, $5 cache write per MTok.
+    // gpt-5.6-sol: $5 input, $30 output, $0.50 cache read, $6.25 cache write per MTok.
     assert_eq!(
         cache_creation_cost.parse::<Decimal>().unwrap(),
-        "0.003".parse().unwrap()
+        "0.00375".parse().unwrap()
     );
     assert_eq!(
         total_cost.parse::<Decimal>().unwrap(),
-        "0.00452".parse().unwrap()
+        "0.0059".parse().unwrap()
     );
     Ok(())
 }
@@ -2527,6 +2527,273 @@ fn test_thread_settings_model_switch_imports_correct_usage_and_cost() -> Result<
         );
     }
     Ok(())
+}
+
+fn assert_codex_costs(db: &Database, expected: &[(&str, i64, &str)]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let mut stmt = conn.prepare(
+        "SELECT model, cost_multiplier, total_cost_usd FROM proxy_request_logs ORDER BY created_at",
+    )?;
+    let mut rows = stmt.query([])?;
+    for &(model, multiplier, cost) in expected {
+        let row = rows.next()?.unwrap();
+        assert_eq!(row.get::<_, String>(0)?, model);
+        assert_eq!(
+            row.get::<_, String>(1)?.parse::<Decimal>().unwrap(),
+            Decimal::from(multiplier)
+        );
+        assert_eq!(
+            row.get::<_, String>(2)?.parse::<Decimal>().unwrap(),
+            cost.parse::<Decimal>().unwrap()
+        );
+    }
+    assert!(rows.next()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    let mut reset = turn_context_for_model_at(model, "2026-07-10T03:00:06Z");
+    reset["payload"]["service_tier"] = serde_json::Value::Null;
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn_context_for_model_at(model, "2026-07-10T03:00:01Z"),
+            token_count(100, 50, 10),
+            fast,
+            // Desktop emits turn_context without repeating the thread's service tier.
+            turn_context_for_model_at(model, "2026-07-10T03:00:04Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            reset,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_unchanged_codex_file_is_skipped(&db, &file)?;
+
+    // 50 fresh input, 50 cached input and 10 output tokens cost $0.00082.
+    let expected = [
+        (model, 1, "0.00082"),
+        (model, 2, "0.00164"),
+        (model, 1, "0.00082"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn codex_long_context_uses_total_input_and_does_not_mutate_cached_prices() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(272_000, 272_000, 10),
+            token_count_at(544_001, 544_000, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(544_101, 544_050, 30, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    let expected = [
+        (model, 2, "0.2184"),
+        (model, 2, "0.436432"),
+        (model, 2, "0.00164"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd='0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(100, 50, 10),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(300, 150, 30, "2026-07-10T03:00:04Z"),
+            token_count_at(400, 200, 40, "2026-07-10T03:00:05Z"),
+            token_count_at(272_401, 272_200, 50, "2026-07-10T03:00:06Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    lock_conn!(db.conn).execute_batch(
+        "UPDATE session_log_sync SET parser_state=NULL;
+         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082';
+         UPDATE proxy_request_logs SET total_cost_usd='0.109208' WHERE input_tokens=272001;
+         UPDATE proxy_request_logs SET output_tokens=11 WHERE created_at=strftime('%s','2026-07-10T03:00:03Z');
+         UPDATE proxy_request_logs SET total_cost_usd='77' WHERE created_at=strftime('%s','2026-07-10T03:00:04Z');
+         DELETE FROM proxy_request_logs WHERE created_at=strftime('%s','2026-07-10T03:00:05Z');"
+    )?;
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00164"),
+            (model, 1, "0.00082"),
+            (model, 1, "77"),
+            (model, 2, "0.436432"),
+        ],
+    )?;
+    assert_unchanged_codex_file_is_skipped(&db, &file)
+}
+
+#[test]
+fn codex_fast_pricing_keeps_the_tier_of_pending_compaction() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.2-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("fast");
+    let mut reset = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("default");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_usage_record_at("resp_compact", 100, 50, 10, "2026-07-10T03:00:02Z"),
+            reset,
+            token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:04Z"),
+            token_count_at(100, 50, 10, "2026-07-10T03:00:05Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+fn codex_fast_pricing_matches_request_before_tier_change_and_skips_other_models(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    let mut usage = token_usage_record_at("resp_turn", 100, 50, 10, "2026-07-10T03:00:02Z");
+    usage["payload"]["usage"]["cache_write_input_tokens"] = serde_json::json!(20);
+    let mut count =
+        token_count_with_last_at(100, 50, 10, 100, 50, 10, "default", "2026-07-10T03:00:04Z");
+    count["payload"]["info"]["last_token_usage"] = usage["payload"]["usage"].clone();
+    let next_model = "gpt-6.2-sol";
+    let mut reset = thread_settings_at(serde_json::json!(next_model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("auto");
+    let mut custom = turn_context_for_model_at("gpt-6-custom", "2026-07-10T03:00:06Z");
+    custom["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            usage,
+            reset,
+            count,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            custom,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00172"),
+            (next_model, 1, "0.000205"),
+            ("gpt-6-custom", 1, "0"),
+        ],
+    )
+}
+
+#[test]
+fn codex_fast_pricing_ends_when_a_snapshot_omits_the_tier() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    // ThreadSettingsSnapshot is complete and skips `service_tier` once cleared.
+    let cleared = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+            cleared,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_continuation_page_inherits_the_previous_page_tier() -> Result<(), AppError> {
+    clear_codex_replay_caches();
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let model = "gpt-6.3-astra";
+    let first = rollout_path(dir.path(), PARENT_ID);
+    let page = dir.path().join(format!(
+        "rollout-2026-07-10T03-00-20-{PARENT_ID}_{PARENT_PAGE_ID}.jsonl"
+    ));
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &first,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+        ],
+    );
+    write_jsonl(
+        &page,
+        &[
+            paginated_session_meta_at(
+                PARENT_ID,
+                None,
+                None,
+                Some(PARENT_ID),
+                "2026-07-10T03:00:20Z",
+            ),
+            // turn_context does not carry the tier, so the page has no tier signal of its own.
+            turn_context_for_model_at(model, "2026-07-10T03:00:21Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:22Z"),
+        ],
+    );
+    let files = [first.as_path(), page.as_path()];
+    assert_eq!(sync_test_file(&db, &first, &files)?.imported, 1);
+    assert_eq!(sync_test_file(&db, &page, &files)?.imported, 1);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 2, "0.00164")])
 }
 
 #[test]
@@ -5124,4 +5391,130 @@ fn test_latency_does_not_inherit_the_start_of_an_aborted_request() {
     ];
 
     assert_eq!(parsed_latencies(&lines), vec![Some(30_090), Some(10_100)]);
+}
+
+#[test]
+#[serial_test::serial]
+fn test_prune_codex_replay_caches_drops_deleted_and_oversized_entries() {
+    clear_codex_replay_caches();
+
+    let live = PathBuf::from("/tmp/codex-live.jsonl");
+    let stale = PathBuf::from("/tmp/codex-stale.jsonl");
+    {
+        let mut caches = replay_caches().lock().unwrap();
+        caches.replay_prefixes.insert(
+            live.clone(),
+            CachedReplayPrefix {
+                modified: 1,
+                size: 10,
+                prefix: 2,
+            },
+        );
+        caches.replay_prefixes.insert(
+            stale.clone(),
+            CachedReplayPrefix {
+                modified: 1,
+                size: 10,
+                prefix: 1,
+            },
+        );
+        caches.pending.insert(
+            stale.clone(),
+            PendingEntry {
+                modified: 1,
+                size: 10,
+                reason: PendingReason::Stable("stale".to_string()),
+            },
+        );
+    }
+
+    prune_codex_replay_caches(std::slice::from_ref(&live));
+    {
+        let caches = replay_caches().lock().unwrap();
+        assert!(caches.replay_prefixes.contains_key(&live));
+        assert!(!caches.replay_prefixes.contains_key(&stale));
+        assert!(caches.pending.is_empty());
+    }
+
+    // Exceeding the cache caps evicts only the oldest excess entries from
+    // `parent_timelines` and `replay_prefixes`, while live `pending` entries
+    // stay intact to avoid repeated deferred re-parses and WARN spam.
+    let total_live = MAX_REPLAY_PREFIX_CACHE_ENTRIES + 88; // 600 live files
+    let many_live: Vec<PathBuf> = (0..total_live)
+        .map(|i| PathBuf::from(format!("/tmp/codex-live-{i:04}.jsonl")))
+        .collect();
+    {
+        let mut caches = replay_caches().lock().unwrap();
+        caches.replay_prefixes.clear();
+        for (i, path) in many_live.iter().enumerate() {
+            caches.replay_prefixes.insert(
+                path.clone(),
+                CachedReplayPrefix {
+                    modified: i as i64,
+                    size: 10,
+                    prefix: 1,
+                },
+            );
+            caches.pending.insert(
+                path.clone(),
+                PendingEntry {
+                    modified: i as i64,
+                    size: 10,
+                    reason: PendingReason::MissingParent(format!("parent-{i}")),
+                },
+            );
+            if i < MAX_PARENT_TIMELINE_CACHE_ENTRIES + 20 {
+                caches.parent_timelines.insert(
+                    path.clone(),
+                    CachedParentTimeline {
+                        stamp: ParentFileStamp {
+                            modified_nanos: i as i64,
+                            size: 10,
+                            #[cfg(unix)]
+                            device: 0,
+                            #[cfg(unix)]
+                            inode: i as u64,
+                            #[cfg(windows)]
+                            identity: None,
+                        },
+                        timeline: Arc::new(ParentTokenTimeline {
+                            events: Vec::new(),
+                            max_timestamp: None,
+                            has_token_without_timestamp: false,
+                            high_water: None,
+                            verified_snapshot: false,
+                        }),
+                    },
+                );
+            }
+        }
+    }
+    prune_codex_replay_caches(&many_live);
+    {
+        let caches = replay_caches().lock().unwrap();
+        assert_eq!(caches.pending.len(), total_live);
+        assert_eq!(
+            caches.replay_prefixes.len(),
+            MAX_REPLAY_PREFIX_CACHE_ENTRIES
+        );
+        assert!(!caches.replay_prefixes.contains_key(&many_live[0]));
+        assert!(!caches.replay_prefixes.contains_key(&many_live[87]));
+        assert!(caches.replay_prefixes.contains_key(&many_live[88]));
+        assert!(caches
+            .replay_prefixes
+            .contains_key(&many_live[total_live - 1]));
+
+        assert_eq!(
+            caches.parent_timelines.len(),
+            MAX_PARENT_TIMELINE_CACHE_ENTRIES
+        );
+        assert!(!caches.parent_timelines.contains_key(&many_live[0]));
+        assert!(!caches.parent_timelines.contains_key(&many_live[19]));
+        assert!(caches.parent_timelines.contains_key(&many_live[20]));
+        assert!(caches
+            .parent_timelines
+            .contains_key(&many_live[MAX_PARENT_TIMELINE_CACHE_ENTRIES + 19]));
+    }
+
+    clear_codex_replay_caches();
 }

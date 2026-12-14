@@ -114,6 +114,23 @@ export function hasOpencodeDefinition(
   );
 }
 
+/** The V1 form's check, read from the JSON that will be saved (the JSON
+ * editor writes settingsConfig directly, so the structured fields can lag a
+ * pasted declaration). A pasted full config holds the declaration under
+ * `provider.<id>`, where the backend also takes it from.
+ */
+export function hasLegacyOpencodeDefinition(
+  json: string,
+  providerId: string,
+): boolean {
+  const value = parseJson(json);
+  const provider = isPlainObject(value) ? value.provider : undefined;
+  const declaration = isPlainObject(provider)
+    ? (provider[providerId] ?? value)
+    : value;
+  return hasOpencodeDefinition(declaration, "npm");
+}
+
 /** The native form's check: a pasted full config holds the declaration under
  * `providers.<id>`, where the backend also takes it from.
  */

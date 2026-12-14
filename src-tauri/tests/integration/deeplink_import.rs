@@ -142,7 +142,7 @@ fn agy_deeplink_disabled_provider_does_not_write_native_files() {
     let id = import_provider_from_deeplink(&state, request).unwrap();
     let rows = db.get_all_providers(&AppType::Agy).unwrap();
     assert_eq!(
-        rows[&id].settings_config["config"]["model"]["name"],
+        rows[&id].settings_config["gateway"]["defaultModel"],
         "test-model"
     );
     assert!(db.get_current_provider(&AppType::Agy).unwrap().is_none());

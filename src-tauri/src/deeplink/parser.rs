@@ -157,6 +157,7 @@ fn parse_provider_deeplink(
     let haiku_model = params.get("haikuModel").cloned();
     let sonnet_model = params.get("sonnetModel").cloned();
     let opus_model = params.get("opusModel").cloned();
+    let fable_model = params.get("fableModel").cloned();
     // 在解析阶段就核对，用户当场看到「这个应用不支持这种接口」，而不是确认导入之后才失败
     let api_format = params.get("apiFormat").cloned();
     if let Some(ref format) = api_format {
@@ -220,6 +221,7 @@ fn parse_provider_deeplink(
         haiku_model,
         sonnet_model,
         opus_model,
+        fable_model,
         api_format,
         content: None,
         description: None,
@@ -314,6 +316,7 @@ fn parse_prompt_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         apps: None,
         repo: None,
@@ -370,9 +373,10 @@ fn parse_mcp_deeplink(
                 | "work-buddy"
                 | "codebuddy"
                 | "zcode"
+                | "qoder"
         ) {
             return Err(AppError::InvalidInput(format!(
-                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', or 'zcode', got '{trimmed}'"
+                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', 'zcode', or 'qoder', got '{trimmed}'"
             )));
         }
     }
@@ -402,6 +406,7 @@ fn parse_mcp_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         content: None,
         description: None,
@@ -459,6 +464,7 @@ fn parse_skill_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         content: None,
         description: None,

@@ -47,6 +47,8 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
       tool: "codebuddy",
       command: "npm uninstall -g @tencent-ai/codebuddy-code",
     },
+    { tool: "qoder", command: "npm uninstall -g @qoder-ai/qodercli" },
+    { tool: "qodercn", command: "npm uninstall -g @qodercn-ai/qoderclicn" },
   ],
   pnpm: [
     { tool: "opencode", command: "pnpm remove -g opencode-ai", variant: "1.x" },
@@ -133,8 +135,12 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
 export function uninstallCommandsFor(
   method: UninstallMethod,
   environmentForTool: (tool: ToolName) => UninstallEnvironment | undefined,
+  // 只列设置里选的那个 Qoder 版本
+  qoderTool: "qoder" | "qodercn" = "qoder",
 ) {
   return COMMANDS[method].filter(({ tool, environments }) => {
+    if ((tool === "qoder" || tool === "qodercn") && tool !== qoderTool)
+      return false;
     const environment = environmentForTool(tool);
     return (
       !environments ||

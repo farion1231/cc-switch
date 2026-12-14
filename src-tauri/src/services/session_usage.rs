@@ -188,6 +188,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
             ),
             (
+                "Qoder CLI",
+                crate::services::session_usage_qoder::sync_qoder_usage,
+            ),
+            (
                 "GitHub Copilot CLI",
                 crate::services::session_usage_copilot::sync_copilot_usage,
             ),
@@ -196,7 +200,7 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_workbuddy::sync_workbuddy_usage,
             ),
             (
-                "CodeBuddy",
+                "CodeBuddy CLI",
                 crate::services::session_usage_codebuddy::sync_codebuddy_usage,
             ),
             (

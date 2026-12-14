@@ -24,8 +24,11 @@ static MODELS_LOCK: Mutex<()> = Mutex::new(());
 /// Prefix CodeBuddy shows for models.json entries (e.g. in `--help` and `/model`).
 const CUSTOM_MODEL_PREFIX: &str = "custom-local:";
 
-/// `CODEBUDDY_CONFIG_DIR` relocates CodeBuddy's configuration and data files.
+/// CodeBuddy 配置目录：优先使用设置里的 `codebuddy_config_dir`，其次 `CODEBUDDY_CONFIG_DIR`，默认 `~/.codebuddy`。
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Codebuddy) {
+        return dir;
+    }
     explicit_data_dir(std::env::var("CODEBUDDY_CONFIG_DIR").ok().as_deref())
         .unwrap_or_else(|| get_home_dir().join(".codebuddy"))
 }
@@ -516,5 +519,25 @@ mod tests {
         )
         .is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"models":{"a":1}}"#);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("CODEBUDDY_CONFIG_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.codebuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }
