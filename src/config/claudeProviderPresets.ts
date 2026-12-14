@@ -1321,16 +1321,41 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#1E88E5",
   },
   {
+    // V2：官方文档 https://opencode.ai/docs/console/harnesses/claude-code
+    // 列出的 Go Anthropic 入口，要求用 ANTHROPIC_AUTH_TOKEN。
     name: "OpenCode Go",
     family: "opencode",
     planKey: "coding",
+    versionKey: "v2",
     websiteUrl: "https://opencode.ai/go",
     apiKeyUrl: "https://opencode.ai/go",
     partnerPromotionKey: "opencode_go",
-    // Go 网关 /v1/messages 只认 x-api-key（Bearer 被静默忽略），
-    // 必须用 ANTHROPIC_API_KEY，不能换回 ANTHROPIC_AUTH_TOKEN。
-    // 直连 Anthropic 端点可用除 grok-4.5 外的全部 Go 模型；
-    // Chat 组模型（DeepSeek/GLM/Kimi 等）依赖网关服务端格式转换（未见文档承诺）。
+    apiKeyField: "ANTHROPIC_AUTH_TOKEN",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://opencode.ai/inference/go/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash[1m]",
+      },
+    },
+    category: "third_party",
+    endpointCandidates: ["https://opencode.ai/inference/go/anthropic"],
+    icon: "opencode",
+    iconColor: "#211E1E",
+  },
+  {
+    // V1：旧 /zen/go 入口。旧网关只认 x-api-key（Bearer 被静默忽略），
+    // 保留给选择 V1 的兼容配置，不能用 ANTHROPIC_AUTH_TOKEN。
+    name: "OpenCode Go (V1)",
+    family: "opencode",
+    planKey: "coding",
+    versionKey: "v1",
+    websiteUrl: "https://opencode.ai/go",
+    apiKeyUrl: "https://opencode.ai/go",
+    partnerPromotionKey: "opencode_go",
     apiKeyField: "ANTHROPIC_API_KEY",
     settingsConfig: {
       env: {
@@ -1348,12 +1373,36 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#211E1E",
   },
   {
-    // Zen 按量网关：Claude 模型原生走 /v1/messages，直连不需要路由。
-    // 和 Go 一样只认 x-api-key（Bearer 报 Missing API key）。
+    // V2：官方文档的按量 Anthropic 入口，使用 ANTHROPIC_AUTH_TOKEN。
     // 免费模型只能在 OpenCode 里用（外部调用 403 FreeTierError），默认不用。
     name: "OpenCode Zen",
     family: "opencode",
     planKey: "payg",
+    versionKey: "v2",
+    websiteUrl: "https://opencode.ai/zen",
+    apiKeyUrl: "https://opencode.ai/auth",
+    apiKeyField: "ANTHROPIC_AUTH_TOKEN",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://opencode.ai/inference/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5-5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+      },
+    },
+    category: "aggregator",
+    endpointCandidates: ["https://opencode.ai/inference/anthropic"],
+    icon: "opencode",
+    iconColor: "#211E1E",
+  },
+  {
+    // V1：旧 /zen 入口，只认 x-api-key（Bearer 报 Missing API key）。
+    name: "OpenCode Zen (V1)",
+    family: "opencode",
+    planKey: "payg",
+    versionKey: "v1",
     websiteUrl: "https://opencode.ai/zen",
     apiKeyUrl: "https://opencode.ai/auth",
     apiKeyField: "ANTHROPIC_API_KEY",

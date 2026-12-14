@@ -38,6 +38,7 @@ import {
   PRESET_FAMILIES,
   PRESET_PLAN_KEYS,
   PRESET_REGION_KEYS,
+  PRESET_VERSION_KEYS,
 } from "@/config/presetFamilies";
 import zh from "@/i18n/locales/zh.json";
 import zhTW from "@/i18n/locales/zh-TW.json";
@@ -164,6 +165,46 @@ const zhipuFamily: PresetEntry[] = [
     }),
   },
 ];
+
+// 只有一个维度在变（火山：套餐）
+const planOnlyFamily: PresetEntry[] = [
+  {
+    id: "volc-agent",
+    preset: preset(
+      "Volcengine Agent",
+      "cn_official",
+      "https://volcengine.com",
+      {
+        family: "volcengine",
+        planKey: "agentPlan",
+      },
+    ),
+  },
+  {
+    id: "volc-coding",
+    preset: preset(
+      "Volcengine Coding",
+      "cn_official",
+      "https://volcengine.com",
+      { family: "volcengine", planKey: "codingPlan" },
+    ),
+  },
+];
+
+// OpenCode：套餐 × 端点版本（V1 旧 /zen，V2 新 /inference），默认 V2
+const openCodeEntries: PresetEntry[] = [
+  ["oc-go-v1", "OpenCode Go (V1)", "coding", "v1"],
+  ["oc-go-v2", "OpenCode Go", "coding", "v2"],
+  ["oc-zen-v1", "OpenCode Zen (V1)", "payg", "v1"],
+  ["oc-zen-v2", "OpenCode Zen", "payg", "v2"],
+].map(([id, name, planKey, versionKey]) => ({
+  id,
+  preset: preset(name, "third_party", "https://opencode.ai/go", {
+    family: "opencode",
+    planKey,
+    versionKey,
+  }),
+}));
 
 // 两维都变但缺格子（腾讯在 Codex 里多一个只有国内的按量付费）
 const tencentPartial: PresetEntry[] = [
@@ -341,13 +382,27 @@ describe("preset families", () => {
 
     expect(layoutOf(claude, "kimi")).toEqual({
       kind: "grid",
-      plans: ["payg", "coding"],
-      regions: ["cn", "intl"],
+      dimensions: [
+        { key: "plan", values: ["payg", "coding"] },
+        { key: "region", values: ["cn", "intl"] },
+      ],
     });
     expect(layoutOf(claude, "tencent")).toEqual({
       kind: "grid",
-      plans: ["tokenPlan", "enterpriseLite", "enterprisePro"],
-      regions: ["cn", "intl"],
+      dimensions: [
+        {
+          key: "plan",
+          values: ["tokenPlan", "enterpriseLite", "enterprisePro"],
+        },
+        { key: "region", values: ["cn", "intl"] },
+      ],
+    });
+    expect(layoutOf(claude, "opencode")).toEqual({
+      kind: "grid",
+      dimensions: [
+        { key: "plan", values: ["coding", "payg"] },
+        { key: "version", values: ["v1", "v2"] },
+      ],
     });
     // Codex 的腾讯多一个只有国内的混元：不成网格，用下拉
     expect(layoutOf(codexProviderPresets, "tencent")).toEqual({
@@ -401,6 +456,7 @@ describe("preset families", () => {
       "providerPreset.regionLabel",
       ...PRESET_PLAN_KEYS.map((key) => `providerPreset.plan.${key}`),
       ...PRESET_REGION_KEYS.map((key) => `providerPreset.region.${key}`),
+      ...PRESET_VERSION_KEYS.map((key) => `providerPreset.version.${key}`),
       ...Object.values(PRESET_FAMILIES).flatMap((info) =>
         "nameKey" in info ? [info.nameKey] : [],
       ),
@@ -708,7 +764,7 @@ describe("ProviderPresetSelector", () => {
     expect(onPresetChange).toHaveBeenLastCalledWith("glm-cn");
 
     const versions = screen.getByRole("group", {
-      name: "providerPreset.versionLabel",
+      name: "providerPreset.regionLabel",
     });
     expect(
       within(versions)
@@ -718,8 +774,111 @@ describe("ProviderPresetSelector", () => {
     expect(
       screen.queryByRole("group", { name: "providerPreset.planLabel" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "providerPreset.versionLabel" }),
+    ).not.toBeInTheDocument();
     await user.click(within(versions).getAllByRole("button")[1]);
     expect(onPresetChange).toHaveBeenLastCalledWith("glm-intl");
+  });
+
+  it("labels a plan-only family as Plan instead of Version", async () => {
+    const user = userEvent.setup();
+    const onPresetChange = vi.fn();
+    render(
+      <TwoSteps
+        onPresetChange={onPresetChange}
+        presetEntries={[...entries.slice(0, 1), ...planOnlyFamily]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    await user.click(
+      within(host).getByRole("button", {
+        name: "providerPreset.family.volcengine",
+      }),
+    );
+    expect(onPresetChange).toHaveBeenLastCalledWith("volc-agent");
+
+    const plans = screen.getByRole("group", {
+      name: "providerPreset.planLabel",
+    });
+    expect(
+      within(plans)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([
+      "providerPreset.plan.agentPlan",
+      "providerPreset.plan.codingPlan",
+    ]);
+    expect(
+      screen.queryByRole("group", { name: "providerPreset.versionLabel" }),
+    ).not.toBeInTheDocument();
+    await user.click(within(plans).getAllByRole("button")[1]);
+    expect(onPresetChange).toHaveBeenLastCalledWith("volc-coding");
+  });
+
+  it("offers Plan and Version for OpenCode and defaults to V2", async () => {
+    const user = userEvent.setup();
+    const onPresetChange = vi.fn();
+    render(
+      <TwoSteps
+        onPresetChange={onPresetChange}
+        presetEntries={[...entries.slice(0, 1), ...openCodeEntries]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    await user.click(within(host).getByRole("button", { name: "OpenCode" }));
+    expect(onPresetChange).toHaveBeenLastCalledWith("oc-go-v2");
+
+    const plans = () =>
+      within(
+        screen.getByRole("group", { name: "providerPreset.planLabel" }),
+      ).getAllByRole("button");
+    const versions = () =>
+      within(
+        screen.getByRole("group", { name: "providerPreset.versionLabel" }),
+      ).getAllByRole("button");
+    expect(plans().map((button) => button.textContent)).toEqual([
+      "providerPreset.plan.coding",
+      "providerPreset.plan.payg",
+    ]);
+    expect(versions().map((button) => button.textContent)).toEqual([
+      "providerPreset.version.v1",
+      "providerPreset.version.v2",
+    ]);
+    expect(plans()[0]).toHaveAttribute("aria-pressed", "true");
+    expect(versions()[1]).toHaveAttribute("aria-pressed", "true");
+
+    // 切 Version 保留 Plan
+    await user.click(versions()[0]);
+    expect(onPresetChange).toHaveBeenLastCalledWith("oc-go-v1");
+    expect(plans()[0]).toHaveAttribute("aria-pressed", "true");
+    expect(versions()[0]).toHaveAttribute("aria-pressed", "true");
+
+    // 切 Plan 保留 Version
+    await user.click(plans()[1]);
+    expect(onPresetChange).toHaveBeenLastCalledWith("oc-zen-v1");
+    expect(plans()[1]).toHaveAttribute("aria-pressed", "true");
+    expect(versions()[0]).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("selects V1 when the search matched V1", async () => {
+    const user = userEvent.setup();
+    const onPresetChange = vi.fn();
+    render(
+      <TwoSteps
+        onPresetChange={onPresetChange}
+        presetEntries={[...entries.slice(0, 1), ...openCodeEntries]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    await user.type(
+      within(host).getByRole("textbox", {
+        name: "providerPreset.searchAriaLabel",
+      }),
+      "V1",
+    );
+    await user.click(within(host).getByRole("button", { name: "OpenCode" }));
+    expect(onPresetChange).toHaveBeenLastCalledWith("oc-go-v1");
   });
 
   it("falls back to a dropdown when plans and regions do not form a grid", async () => {

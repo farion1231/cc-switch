@@ -320,6 +320,76 @@ const gpt6Models = (): PiPresetModel[] => [
  * aligned with the OpenCode catalog, but Pi does not import or derive from
  * another application's presets at runtime.
  */
+
+function openCodeGoPiPreset(
+  name: string,
+  providerKey: string,
+  versionKey: "v1" | "v2",
+  baseUrl: string,
+): PiProviderPreset {
+  return {
+    name,
+    providerKey,
+    family: "opencode",
+    planKey: "coding",
+    versionKey,
+    websiteUrl: "https://opencode.ai/go",
+    apiKeyUrl: "https://opencode.ai/go",
+    settingsConfig: {
+      name,
+      baseUrl,
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          ...piModel("zai/glm-5.3", {
+            id: "glm-5.3",
+            thinkingProfile: "openCodeGoGlm52",
+          }),
+          compat: { ...OPENAI_COMPLETIONS_COMPAT },
+        },
+        {
+          ...piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
+          compat: { ...OPENAI_COMPLETIONS_COMPAT },
+        },
+        {
+          ...piModel("moonshotai/kimi-k3.1-pro", {
+            id: "kimi-k3.1-pro",
+          }),
+          compat: { ...OPENAI_COMPLETIONS_COMPAT },
+        },
+        {
+          ...piModel("deepseek/deepseek-flash", {
+            id: "deepseek-v4.1-flash",
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: { ...DEEPSEEK_THINKING_COMPAT },
+        },
+        {
+          ...piModel("xiaomi/mimo-v2.6-pro", {
+            id: "mimo-v2.6-pro",
+          }),
+          compat: { ...OPENAI_COMPLETIONS_COMPAT },
+        },
+        {
+          ...piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
+          compat: { ...OPENAI_COMPLETIONS_COMPAT },
+        },
+        {
+          ...piModel("minimax/minimax-m3.1-flash", {
+            id: "minimax-m3.1-flash",
+          }),
+          compat: { ...OPENAI_COMPLETIONS_COMPAT },
+        },
+      ],
+    },
+    category: "third_party",
+    partnerPromotionKey: "opencode_go",
+    icon: "opencode",
+    iconColor: "#211E1E",
+  };
+}
+
 const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "TokenPlus",
@@ -1938,64 +2008,19 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "xiaomimimo",
     iconColor: "#000000",
   },
-  {
-    name: "OpenCode Go",
-    providerKey: "cc-switch-open-code-go",
-    websiteUrl: "https://opencode.ai/go",
-    apiKeyUrl: "https://opencode.ai/go",
-    settingsConfig: {
-      name: "OpenCode Go",
-      baseUrl: "https://opencode.ai/zen/go/v1",
-      api: "openai-completions",
-      apiKey: "",
-      models: [
-        {
-          ...piModel("zai/glm-5.3", {
-            id: "glm-5.3",
-            thinkingProfile: "openCodeGoGlm52",
-          }),
-          compat: { ...OPENAI_COMPLETIONS_COMPAT },
-        },
-        {
-          ...piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
-          compat: { ...OPENAI_COMPLETIONS_COMPAT },
-        },
-        {
-          ...piModel("moonshotai/kimi-k3.1-pro", {
-            id: "kimi-k3.1-pro",
-          }),
-          compat: { ...OPENAI_COMPLETIONS_COMPAT },
-        },
-        {
-          ...piModel("deepseek/deepseek-flash", {
-            id: "deepseek-v4.1-flash",
-            thinkingProfile: "deepseekV4",
-          }),
-          compat: { ...DEEPSEEK_THINKING_COMPAT },
-        },
-        {
-          ...piModel("xiaomi/mimo-v2.6-pro", {
-            id: "mimo-v2.6-pro",
-          }),
-          compat: { ...OPENAI_COMPLETIONS_COMPAT },
-        },
-        {
-          ...piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
-          compat: { ...OPENAI_COMPLETIONS_COMPAT },
-        },
-        {
-          ...piModel("minimax/minimax-m3.1-flash", {
-            id: "minimax-m3.1-flash",
-          }),
-          compat: { ...OPENAI_COMPLETIONS_COMPAT },
-        },
-      ],
-    },
-    category: "third_party",
-    partnerPromotionKey: "opencode_go",
-    icon: "opencode",
-    iconColor: "#211E1E",
-  },
+  // OpenCode Go：V2（默认）走官方 /inference/go/openai/v1，V1 保留旧 /zen/go/v1。
+  openCodeGoPiPreset(
+    "OpenCode Go",
+    "cc-switch-open-code-go",
+    "v2",
+    "https://opencode.ai/inference/go/openai/v1",
+  ),
+  openCodeGoPiPreset(
+    "OpenCode Go (V1)",
+    "cc-switch-open-code-go-v1",
+    "v1",
+    "https://opencode.ai/zen/go/v1",
+  ),
   {
     name: "AiHubMix",
     providerKey: "cc-switch-ai-hub-mix",

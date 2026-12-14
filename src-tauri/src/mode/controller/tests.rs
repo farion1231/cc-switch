@@ -594,8 +594,9 @@ fn normal_claude_takeover_without_token_keeps_auth_token_fallback() {
 
 #[test]
 fn normal_claude_takeover_keeps_api_key_rows_off_the_local_hop() {
-    // #8104：OpenCode Go 这类预设把凭据存在 `ANTHROPIC_API_KEY`（上游跳要
-    // x-api-key），路由模式的本地占位符只能写 `ANTHROPIC_AUTH_TOKEN`；
+    // #8104：旧 OpenCode Go 配置（V1 预设或存量卡片）把凭据存在
+    // `ANTHROPIC_API_KEY`（上游跳要 x-api-key），路由模式的本地占位符只能写
+    // `ANTHROPIC_AUTH_TOKEN`；
     // 残留的 `ANTHROPIC_API_KEY` 一并清掉，否则 Claude Code 弹自定义 key
     // 确认框，默认拒绝后就是未登录会话。
     let provider = Provider::with_id(

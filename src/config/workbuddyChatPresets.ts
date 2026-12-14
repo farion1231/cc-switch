@@ -25,7 +25,10 @@ import { getPiThinkingProfile } from "./piThinkingProfiles";
  */
 interface ChatPreset
   extends Partial<
-    Pick<PiProviderPreset, "category" | "family" | "planKey" | "regionKey">
+    Pick<
+      PiProviderPreset,
+      "category" | "family" | "planKey" | "regionKey" | "versionKey"
+    >
   > {
   name: string;
   /** Pi 里没有同名预设时必填 */
@@ -216,10 +219,29 @@ const CHAT_PRESETS: ChatPreset[] = [
     ],
   },
   {
-    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/zen/v1/models），
-    // Chat 只有开源和国产模型
+    // V2：官方 /inference 的 OpenAI Chat Completions 入口。
+    // Zen 的 GPT 只走 Responses、Claude 只走 Messages，Chat 只有开源和国产模型
     name: "OpenCode Zen",
     providerKey: "cc-switch-opencode-zen",
+    family: "opencode",
+    planKey: "payg",
+    versionKey: "v2",
+    baseUrl: "https://opencode.ai/inference/openai/v1",
+    models: [
+      piModel("zai/glm-5.3", { id: "glm-5.3" }),
+      piModel("moonshotai/kimi-k3", { id: "kimi-k3" }),
+      piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
+      piModel("minimax/minimax-m3", { id: "minimax-m3" }),
+      piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
+    ],
+  },
+  {
+    // V1：旧 /zen 入口。
+    name: "OpenCode Zen (V1)",
+    providerKey: "cc-switch-opencode-zen-v1",
+    family: "opencode",
+    planKey: "payg",
+    versionKey: "v1",
     baseUrl: "https://opencode.ai/zen/v1",
     models: [
       piModel("zai/glm-5.3", { id: "glm-5.3" }),

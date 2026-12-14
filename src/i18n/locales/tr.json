@@ -2479,7 +2479,10 @@
       "volcengine": "Volcengin",
       "tencent": "Tencent Bulutu"
     },
-    "version": {},
+    "version": {
+      "v1": "V1",
+      "v2": "V2"
+    },
     "switchVersionTitle": "{{version}}'ye geçilsin mi?",
     "switchVersionMessage": "Yeni sürüm için form yeniden doldurulacaktır. Girdiğiniz API anahtarı ve diğer değişiklikler silinecektir.",
     "switchVersionConfirm": "Geçiş yap",
