@@ -62,6 +62,7 @@ export function useAppMode(appType: string, enabled = true) {
     queryKey: ["providers", appType, "mode"] as const,
     queryFn: () => proxyApi.getAppMode(appType),
     enabled,
+    staleTime: 30_000,
     placeholderData: (previous: AppModeView | undefined) => previous,
   });
 }

@@ -65,7 +65,7 @@ type ConnectionDrafts = { default: McpDraftConnection } & Partial<
  * 写入直接拒绝 SSE（`mcp/pi.rs`、`mcp/agy.rs`）。
  */
 const SSE_AS_HTTP_APPS: readonly AppIdWith<"mcp">[] = ["codex"];
-const SSE_REJECTED_APPS: readonly AppIdWith<"mcp">[] = ["pi", "agy", "dsh"];
+const SSE_REJECTED_APPS: readonly AppIdWith<"mcp">[] = ["pi", "agy"];
 
 interface MetaDraft {
   name: string;
@@ -238,7 +238,9 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
             : configurations[effectiveScope]?.transport === "sse";
         });
   const sseAsHttpApps = sseAppsIn(SSE_AS_HTTP_APPS);
-  const sseRejectedApps = sseAppsIn(SSE_REJECTED_APPS);
+  const sseRejectedApps = sseAppsIn(
+    configurations.dsh ? [...SSE_REJECTED_APPS, "dsh"] : SSE_REJECTED_APPS,
+  );
   const appNames = (list: AppIdWith<"mcp">[]) =>
     list.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
@@ -499,7 +501,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     setSaving(true);
     let added = 0;
     let replaced = 0;
-    const failed: string[] = [];
+    const savedIds = new Set<string>();
     try {
       for (const item of chosen) {
         const base = item.exists ? existingServers[item.name] : undefined;
@@ -507,10 +509,10 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
           await upsertMutation.mutateAsync(
             buildEntry(item.name, item.spec, base),
           );
+          savedIds.add(item.name);
           if (item.exists) replaced += 1;
           else added += 1;
         } catch (error) {
-          failed.push(item.name);
           reportSaveError(error);
         }
       }
@@ -529,7 +531,17 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
         { closeButton: true },
       );
     }
-    if (failed.length === 0) await onSave();
+    if (savedIds.size === chosen.length) {
+      await onSave();
+    } else if (savedIds.size > 0) {
+      setBatch(
+        (current) =>
+          current && {
+            ...current,
+            items: current.items.filter((item) => !savedIds.has(item.name)),
+          },
+      );
+    }
   };
 
   const submitSingle = async () => {
@@ -791,6 +803,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                         key={preset.id}
                         type="button"
                         aria-pressed={template === preset.id}
+                        disabled={saving}
                         onClick={() => pickTemplate(preset.id)}
                         className="h-7 whitespace-nowrap rounded-full border border-border-strong bg-surface px-3 text-body transition-colors hover:bg-subtle aria-pressed:bg-selected aria-pressed:font-medium"
                       >
@@ -808,6 +821,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                 </label>
                 <textarea
                   id="mcp-paste"
+                  disabled={saving}
                   value={pasteText}
                   onChange={(event) => handlePaste(event.target.value)}
                   placeholder={t("mcpPage.drawer.pastePlaceholder")}
@@ -873,6 +887,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                 </h3>
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => {
                     setBatch(null);
                     setPaste(null);

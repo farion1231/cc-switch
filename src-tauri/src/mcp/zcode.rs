@@ -160,6 +160,7 @@ pub fn import_from_zcode(config: &mut MultiAppConfig) -> Result<usize, AppError>
                         workbuddy: false,
                         codebuddy: false,
                         zcode: zcode_enabled,
+                        qoder: false,
                     },
                     description: None,
                     homepage: None,

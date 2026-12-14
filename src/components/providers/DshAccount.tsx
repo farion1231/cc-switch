@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/dsh";
 import { deliverLoginLink } from "@/lib/authLoginLink";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { useQuotaPolicy } from "@/lib/query/quotaPolicy";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { resolveProviderIcon } from "@/utils/providerIcon";
 import { CardChipBadge } from "./ProviderCard";
@@ -25,13 +26,69 @@ import type { CardChip } from "./presentation";
 /** 授权中心和两个 DeepSeek Harness 供应商页共用一份查询：登录本来就是 Web / Desktop 共用的 */
 export const DSH_ACCOUNT_STATUS_KEY = ["dsh-account-status"] as const;
 
+let dshForceRefreshEpoch = 0;
+
+/** 授权中心「全部刷新」时调用：只手动查询时，下一次查询也去平台查资料和余额。 */
+export function markDshForceRefresh() {
+  dshForceRefreshEpoch += 1;
+}
+
+/**
+ * 登录状态，自动查询时连同资料和余额。余额算官方额度：只手动查询时只读本机登录，
+ * 点 ↻ 或「全部刷新」才去平台查。
+ */
 export function useDshAccountStatus(enabled = true) {
-  return useQuery({
+  const queryClient = useQueryClient();
+  const { autoAllowed, manualOnly } = useQuotaPolicy();
+  const force = useRef(false);
+  const seenForceEpoch = useRef(dshForceRefreshEpoch);
+  const query = useQuery({
     queryKey: DSH_ACCOUNT_STATUS_KEY,
-    queryFn: dshApi.accountStatus,
-    staleTime: 60_000,
-    enabled,
+    queryFn: async () => {
+      const remote =
+        autoAllowed ||
+        force.current ||
+        seenForceEpoch.current !== dshForceRefreshEpoch;
+      force.current = false;
+      seenForceEpoch.current = dshForceRefreshEpoch;
+      const next = await dshApi.accountStatus(remote);
+      if (remote || !next.signedIn) return next;
+      const prev = queryClient.getQueryData<DshAccountStatus>(
+        DSH_ACCOUNT_STATUS_KEY,
+      );
+      // 同一登录则留下一次 ↻ 的资料和余额，避免本机刷新把它们冲掉
+      return prev?.signedIn &&
+        prev.queried &&
+        prev.grantFingerprint &&
+        prev.grantFingerprint === next.grantFingerprint
+        ? {
+            ...next,
+            profile: prev.profile,
+            wallets: prev.wallets,
+            bonusWallets: prev.bonusWallets,
+            queried: true,
+            error: prev.error,
+            expired: prev.expired,
+          }
+        : next;
+    },
+    // 只手动查询时本机登录立刻算过期：切回窗口或重新挂载就会重读，登入登出能马上看到。
+    // 余额仍靠下面把同一登录的上次 ↻ 结果补回去，不会被本机刷新冲掉。
+    staleTime: manualOnly ? 0 : 60_000,
+    refetchOnWindowFocus: true,
+    enabled: enabled && (autoAllowed || manualOnly),
   });
+  // 开关重新打开后查询本来就是 enabled，60 秒内不会自动重查，行会一直停在「点刷新查询额度」。
+  useEffect(() => {
+    if (autoAllowed && query.data?.signedIn && query.data.queried === false) {
+      void query.refetch();
+    }
+  }, [autoAllowed, query.data?.signedIn, query.data?.queried, query.refetch]);
+  const refresh = () => {
+    force.current = true;
+    return query.refetch();
+  };
+  return { ...query, refresh };
 }
 
 const CURRENCY_SYMBOL: Record<string, string> = { CNY: "¥", USD: "$" };
@@ -63,7 +120,7 @@ function DshBalance({
 }: {
   login: string;
   status: DshAccountStatus;
-  queriedAt: number;
+  queriedAt: number | null;
   loading: boolean;
   onRefresh: () => void;
 }) {
@@ -74,7 +131,9 @@ function DshBalance({
   return (
     <>
       <div className="flex min-w-0 shrink-0 flex-col items-end justify-center gap-0.5 text-end">
-        {status.error ? (
+        {!status.queried ? (
+          <span className={`${cell} text-fg-3`}>{t("quota.manualIdle")}</span>
+        ) : status.error ? (
           <span className={`${cell} text-fg-3`}>
             {t("dsh.account.balanceFailed")}
           </span>
@@ -238,9 +297,9 @@ export function DshAccountLogin({ helpSide }: DshAccountLoginProps) {
               <DshBalance
                 login={name}
                 status={data}
-                queriedAt={status.dataUpdatedAt}
+                queriedAt={data.queried ? status.dataUpdatedAt : null}
                 loading={status.isFetching}
-                onRefresh={() => void status.refetch()}
+                onRefresh={() => void status.refresh()}
               />
             ),
             removeLabel: t("dsh.account.signOut"),
@@ -306,7 +365,10 @@ export function DshAccountCard({ status }: { status: DshAccountStatus }) {
   }
   const balance = status.wallets.map(formatWallet).join(" · ");
   return (
-    <div className="group relative rounded-panel border border-border bg-surface transition-[border-color,box-shadow,background-color] duration-150 hover:border-border-strong hover:shadow-v7-sm">
+    <div
+      data-tour="provider-card"
+      className="group relative rounded-panel border border-border bg-surface transition-[border-color,box-shadow,background-color] duration-150 hover:border-border-strong hover:shadow-v7-sm"
+    >
       <div className="flex min-h-[58px] items-center gap-3 py-2.5 pe-3 ps-2">
         <span className="w-4 shrink-0" />
         <ProviderIconBox

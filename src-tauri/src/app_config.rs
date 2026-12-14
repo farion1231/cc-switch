@@ -30,6 +30,8 @@ macro_rules! app_flags {
             #[serde(default)]
             pub zcode: bool,
             #[serde(default)]
+            pub qoder: bool,
+            #[serde(default)]
             pub claude: bool,
             #[serde(default)]
             pub codex: bool,
@@ -49,7 +51,7 @@ macro_rules! app_flags {
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 16] = [
+            const ORDER: [AppType; 17] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -66,6 +68,7 @@ macro_rules! app_flags {
                 AppType::Pi,
                 AppType::Omp,
                 AppType::ZCode,
+                AppType::Qoder,
             ];
 
             fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
@@ -86,13 +89,14 @@ macro_rules! app_flags {
                     AppType::WorkBuddy => Some(&mut self.workbuddy),
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
+                    AppType::Qoder => Some(&mut self.qoder),
                     AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
 
             /// 检查指定应用是否启用
             pub fn is_enabled_for(&self, app: &AppType) -> bool {
-                // 只维护一张 `slot` 映射表；读取时复制 16 个 bool 换取不写第二张表
+                // 只维护一张 `slot` 映射表；读取时复制 17 个 bool 换取不写第二张表
                 self.clone().slot(app).is_some_and(|enabled| *enabled)
             }
 
@@ -228,6 +232,8 @@ pub struct McpAppOverrides {
     pub codebuddy: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zcode: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qoder: Option<serde_json::Value>,
 }
 
 impl McpAppOverrides {
@@ -251,6 +257,7 @@ impl McpAppOverrides {
             AppType::WorkBuddy => self.workbuddy.as_ref(),
             AppType::Codebuddy => self.codebuddy.as_ref(),
             AppType::ZCode => self.zcode.as_ref(),
+            AppType::Qoder => self.qoder.as_ref(),
             AppType::Agy => self.agy.as_ref(),
             AppType::Omp => self.omp.as_ref(),
             AppType::ClaudeDesktop | AppType::OpenClaw => None,
@@ -273,6 +280,7 @@ impl McpAppOverrides {
             AppType::WorkBuddy => self.workbuddy = spec,
             AppType::Codebuddy => self.codebuddy = spec,
             AppType::ZCode => self.zcode = spec,
+            AppType::Qoder => self.qoder = spec,
             AppType::Agy => self.agy = spec,
             AppType::Omp => self.omp = spec,
             AppType::ClaudeDesktop | AppType::OpenClaw => {}
@@ -446,6 +454,7 @@ pub enum AppType {
     WorkBuddy,
     Codebuddy,
     ZCode,
+    Qoder,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -561,9 +570,9 @@ impl AppType {
             AppType::Agy => AppSpec {
                 id: "agy",
                 additive: false,
-                local_proxy: false,
-                route_mode: false,
-                stack: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
             },
             AppType::Omp => AppSpec {
                 id: "omp",
@@ -600,6 +609,15 @@ impl AppType {
                 route_mode: false,
                 stack: false,
             },
+            // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
+            // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。
+            AppType::Qoder => AppSpec {
+                id: "qoder",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
         }
     }
 
@@ -627,13 +645,14 @@ impl AppType {
             AppType::Agy => "Antigravity",
             AppType::Omp => "Oh My Pi",
             AppType::Copilot => "Copilot CLI",
-            AppType::Codebuddy => "CodeBuddy",
+            AppType::Codebuddy => "CodeBuddy CLI",
             AppType::ZCode => "ZCode",
+            AppType::Qoder => "Qoder CLI",
         }
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 18] = [
+    pub const ALL: [AppType; 19] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -652,10 +671,37 @@ impl AppType {
         AppType::WorkBuddy,
         AppType::Codebuddy,
         AppType::ZCode,
+        AppType::Qoder,
     ];
 
     pub fn all() -> impl Iterator<Item = AppType> {
         Self::ALL.into_iter()
+    }
+
+    /// 按设置里的 `appOrder` 排好的全部应用（与前端 `orderAppIds` 同一规则）：保存的 ID
+    /// 依次在前，不认识的和重复的忽略；没保存的应用插在默认顺序里它前一个应用之后，
+    /// 前面都没有就放最前。
+    pub fn ordered(saved: Option<&[String]>) -> Vec<AppType> {
+        let mut ordered: Vec<AppType> = Vec::with_capacity(Self::ALL.len());
+        for id in saved.unwrap_or_default() {
+            if let Some(app) = Self::ALL.iter().find(|app| app.as_str() == id) {
+                if !ordered.contains(app) {
+                    ordered.push(app.clone());
+                }
+            }
+        }
+        for (index, app) in Self::ALL.iter().enumerate() {
+            if ordered.contains(app) {
+                continue;
+            }
+            let at = Self::ALL[..index]
+                .iter()
+                .rev()
+                .find_map(|prev| ordered.iter().position(|o| o == prev))
+                .map_or(0, |pos| pos + 1);
+            ordered.insert(at, app.clone());
+        }
+        ordered
     }
 }
 
@@ -691,10 +737,11 @@ impl FromStr for AppType {
             "workbuddy" | "work-buddy" | "work_buddy" => Ok(AppType::WorkBuddy),
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
+            "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
             )),
         }
     }
@@ -1050,6 +1097,7 @@ impl MultiAppConfig {
             | AppType::Kimi
             | AppType::Dsh
             | AppType::ZCode
+            | AppType::Qoder
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
@@ -1103,6 +1151,7 @@ impl MultiAppConfig {
                 | AppType::Kimi
                 | AppType::Dsh
                 | AppType::ZCode
+                | AppType::Qoder
                 | AppType::Agy
                 | AppType::Omp
                 | AppType::Copilot

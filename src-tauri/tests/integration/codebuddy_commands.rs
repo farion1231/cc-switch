@@ -203,7 +203,7 @@ fn codebuddy_official_cards_never_touch_models_json() {
     )
     .unwrap();
 
-    // Listing keeps them out of live; editing (rebinding) does not write either.
+    // Listing keeps them out of live; metadata edits do not write either, and rebinding is refused.
     let listed = ProviderService::list(&state, AppType::Codebuddy).unwrap();
     assert_eq!(
         listed["codebuddy-official-a"]
@@ -213,9 +213,14 @@ fn codebuddy_official_cards_never_touch_models_json() {
             .live_config_managed,
         Some(false)
     );
+    let mut edited = official_card("codebuddy-official-a", "u1@codebuddy.ai");
+    edited.name = "Renamed".into();
+    ProviderService::update(&state, AppType::Codebuddy, None, edited).unwrap();
+    assert_eq!(fs::read_to_string(home.models()).unwrap(), original);
+
     let mut rebound = official_card("codebuddy-official-a", "u3@codebuddy.ai");
-    rebound.name = "Renamed".into();
-    ProviderService::update(&state, AppType::Codebuddy, None, rebound).unwrap();
+    rebound.name = "Rebound".into();
+    assert!(ProviderService::update(&state, AppType::Codebuddy, None, rebound).is_err());
     assert_eq!(fs::read_to_string(home.models()).unwrap(), original);
 
     // "Add" / "remove" for models do not apply to official cards.
@@ -228,13 +233,15 @@ fn codebuddy_official_cards_never_touch_models_json() {
     .is_err());
     assert_eq!(fs::read_to_string(home.models()).unwrap(), original);
 
-    // Deleting the card only removes the row.
-    ProviderService::delete(&state, AppType::Codebuddy, "codebuddy-official-a").unwrap();
+    // Account removal belongs to Auth Center; deleting the card preserves its row and native files.
+    let error =
+        ProviderService::delete(&state, AppType::Codebuddy, "codebuddy-official-a").unwrap_err();
+    assert!(error.to_string().contains("授权中心"));
     assert!(state
         .db
         .get_provider_by_id("codebuddy-official-a", &AppType::Codebuddy)
         .unwrap()
-        .is_none());
+        .is_some());
     assert_eq!(fs::read_to_string(home.models()).unwrap(), original);
 }
 

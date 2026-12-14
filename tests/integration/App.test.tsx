@@ -231,6 +231,11 @@ const renderApp = (AppComponent: ComponentType) => {
 describe("App integration with MSW", () => {
   beforeEach(() => {
     resetProviderState();
+    setSettings({
+      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
+      newLayoutNoticeConfirmed: true,
+    });
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
     skillsPanelMocks.initialViews = [];
@@ -311,6 +316,33 @@ describe("App integration with MSW", () => {
     expect(toastSuccessMock).toHaveBeenCalled();
   }, 10_000);
 
+  it("opens the shared add-provider dialog from Qoder's standard header", async () => {
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list")).toBeInTheDocument(),
+    );
+    fireEvent.click(sidebarApp("Qoder CLI"));
+    // Qoder 现在用通用的页头、新增对话框和供应商列表（这里都是替身）
+    await waitFor(() =>
+      expect(
+        document.querySelector("#content-area header")?.textContent,
+      ).toContain("Qoder CLI"),
+    );
+    const header = document.querySelector(
+      "#content-area header",
+    ) as HTMLElement;
+    fireEvent.click(
+      within(header).getByRole("button", {
+        name: /^(添加供应商|provider.addProvider|Add provider)$/,
+        hidden: true,
+      }),
+    );
+    expect(
+      await screen.findByTestId("add-provider-dialog"),
+    ).toBeInTheDocument();
+  }, 15_000);
+
   it("refreshes the route pointer when the proxy fails over to another provider", async () => {
     let routeProviderId = "claude-1";
     let modeRequests = 0;
@@ -371,6 +403,109 @@ describe("App integration with MSW", () => {
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ["subscription", "quota", "grokbuild"],
       });
+    });
+  });
+
+  // 托盘切到 Antigravity 供应商时只等快速的登录状态，不能被 7–30s 的额度查询卡住后续事件处理
+  it("refreshes Antigravity auth status and fires quota invalidations without blocking on provider-switched", async () => {
+    server.use(
+      http.post("http://tauri.local/auth_get_status", async ({ request }) => {
+        const body = (await request.json()) as { authProvider?: string };
+        if (body.authProvider === "agy_oauth") {
+          return HttpResponse.json({
+            provider: "agy_oauth",
+            authenticated: true,
+            default_account_id: "b",
+            accounts: [],
+          });
+        }
+        return HttpResponse.json({
+          provider: body.authProvider ?? "",
+          authenticated: false,
+          default_account_id: null,
+          accounts: [],
+        });
+      }),
+    );
+
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+
+    client.setQueryData(["managed-auth-status", "agy_oauth"], {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const originalInvalidate = client.invalidateQueries.bind(client);
+    const invalidateSpy = vi
+      .spyOn(client, "invalidateQueries")
+      .mockImplementation((filters, options) => {
+        const key = filters?.queryKey;
+        if (
+          Array.isArray(key) &&
+          (key[0] === "subscription" || key[0] === "agy_oauth")
+        ) {
+          return new Promise<void>(() => {});
+        }
+        return originalInvalidate(filters, options);
+      });
+
+    emitTauriEvent("provider-switched", {
+      appType: "agy",
+      providerId: "agy-2",
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-auth-status", "agy_oauth"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["subscription", "quota", "agy"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "last_quota"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "quota"],
+      });
+      // 必须已越过 await invalidateAgyLoginCaches 继续跑到后面的 codex_oauth 失效，证明未被挂起的额度查询阻塞
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ predicate: expect.any(Function) }),
+      );
+    });
+  });
+
+  it("invalidates OpenCode membership and both OMO selections after a tray add", async () => {
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+    const keys = [
+      ["opencodeLiveProviderIds"],
+      ["opencodeDefaultModel"],
+      ["omo", "current-provider-id"],
+      ["omo-slim", "current-provider-id"],
+    ];
+    for (const key of keys) client.setQueryData(key, "old-value");
+    emitTauriEvent("provider-switched", {
+      appType: "opencode",
+      providerId: "new-provider",
+    });
+    await waitFor(() => {
+      for (const key of keys) {
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      }
     });
   });
 

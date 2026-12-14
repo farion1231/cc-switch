@@ -34,12 +34,28 @@ pub(crate) fn projects_dir() -> PathBuf {
     crate::workbuddy_config::data_dir().join("projects")
 }
 
+pub(crate) fn projects_dirs() -> Vec<PathBuf> {
+    crate::workbuddy_config::all_existing_data_dirs()
+        .into_iter()
+        .map(|dir| dir.join("projects"))
+        .collect()
+}
+
 pub(crate) fn session_roots() -> Vec<PathBuf> {
-    vec![projects_dir()]
+    let dirs = projects_dirs();
+    if dirs.is_empty() {
+        vec![projects_dir()]
+    } else {
+        dirs
+    }
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan(&projects_dir())
+    let mut sessions = Vec::new();
+    for dir in session_roots() {
+        sessions.extend(scan(&dir));
+    }
+    sessions
 }
 
 /// 每个项目目录下的顶层 `*.jsonl`（子目录里的子代理记录不是独立会话）。

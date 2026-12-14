@@ -337,7 +337,7 @@ fn sync_file(
     Ok(result)
 }
 
-fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
+pub(crate) fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
     find_model_pricing(conn, model)
         .map(|pricing| {
             let cost =

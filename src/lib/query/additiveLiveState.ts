@@ -8,7 +8,7 @@ import { invalidatePiProviderCaches } from "./pi";
 
 /**
  * 累加式应用的「已添加」和「默认」都现读客户端文件：往客户端文件里加了、删了供应商
- * （列表上的添加 / 移除、深链接导入）之后都要重读，否则卡片会停在旧的分组里。
+ * （列表上的添加 / 移除、深链接导入、托盘添加）之后都要重读，否则卡片会停在旧的分组里。
  */
 export async function refreshAdditiveLiveState(
   queryClient: QueryClient,
@@ -22,6 +22,12 @@ export async function refreshAdditiveLiveState(
         queryKey: ["opencodeLiveProviderIds"],
       }),
       queryClient.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["omo", "current-provider-id"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["omo-slim", "current-provider-id"],
+      }),
     ]);
   } else if (app === "openclaw") {
     await Promise.all([
@@ -38,14 +44,7 @@ export async function refreshAdditiveLiveState(
     ]);
   } else if (app === "zcode") {
     await invalidateZcodeProviderCaches(queryClient);
-  } else if (
-    app === "mcode" ||
-    app === "dsh" ||
-    app === "kimi" ||
-    app === "copilot" ||
-    app === "workbuddy" ||
-    app === "codebuddy"
-  ) {
+  } else if (appHas(app, "additive")) {
     await queryClient.invalidateQueries({ queryKey: ["providers", app] });
   }
 }

@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+} from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -12,10 +16,15 @@ import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  invalidateManagedAuthQuotaCaches,
   useClaudeAccountQuota,
   useCodebuddyAccountQuota,
+  useCodexOauthQuota,
 } from "@/lib/query/subscription";
+import { useQuotaPlan } from "@/lib/query/accountPlans";
 import { useWorkBuddyAccountQuota } from "@/components/providers/workbuddyQuota";
+import { useDshAccountStatus } from "@/components/providers/DshAccount";
+import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
@@ -23,13 +32,27 @@ import zh from "@/i18n/locales/zh.json";
 
 const mocks = vi.hoisted(() => ({
   getClaudeAccountQuota: vi.fn(),
+  getCodexOauthQuota: vi.fn(),
   workbuddyAccountQuota: vi.fn(),
   codebuddyAccountQuota: vi.fn(),
   getSettings: vi.fn(),
   saveSettings: vi.fn(),
+  dshAccountStatus: vi.fn(),
+  kimiStatus: vi.fn(),
+  kimiQuota: vi.fn(),
+}));
+vi.mock("@/lib/api/dsh", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/dsh")>()),
+  dshApi: { accountStatus: mocks.dshAccountStatus },
+}));
+vi.mock("@/lib/api/kimiOAuth", () => ({
+  kimiOAuthApi: { status: mocks.kimiStatus, quota: mocks.kimiQuota },
 }));
 vi.mock("@/lib/api/subscription", () => ({
-  subscriptionApi: { getClaudeAccountQuota: mocks.getClaudeAccountQuota },
+  subscriptionApi: {
+    getClaudeAccountQuota: mocks.getClaudeAccountQuota,
+    getCodexOauthQuota: mocks.getCodexOauthQuota,
+  },
 }));
 vi.mock("@/lib/api/settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/settings")>()),
@@ -78,6 +101,7 @@ const newClient = () =>
 describe("manual-only official quota (#8990)", () => {
   beforeEach(() => {
     mocks.getClaudeAccountQuota.mockReset().mockResolvedValue(quota);
+    mocks.getCodexOauthQuota.mockReset().mockResolvedValue(quota);
     mocks.workbuddyAccountQuota.mockReset().mockResolvedValue({
       snapshot: null,
       current: false,
@@ -87,6 +111,18 @@ describe("manual-only official quota (#8990)", () => {
       queriedAt: 1,
     });
     mocks.getSettings.mockReset();
+    mocks.dshAccountStatus.mockReset().mockResolvedValue({
+      signedIn: true,
+      expired: false,
+      wallets: [],
+      bonusWallets: [],
+    });
+    mocks.kimiStatus.mockReset().mockResolvedValue({
+      accounts: [],
+      currentAccountId: null,
+      primaryHidden: false,
+    });
+    mocks.kimiQuota.mockReset().mockResolvedValue(quota);
     mocks.saveSettings.mockReset().mockResolvedValue(true);
   });
 
@@ -297,5 +333,297 @@ describe("manual-only official quota (#8990)", () => {
         officialQuotaManualOnly: true,
       }),
     );
+  });
+
+  // `dsh_account_status(remote)` and `kimi_oauth_status(identify)` only contact
+  // DeepSeek / Kimi when their flag is true.
+  it("keeps the DeepSeek balance query off the network until a refresh click", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const { result } = renderHook(() => useDshAccountStatus(), {
+      wrapper: wrapperFor(newClient()),
+    });
+    await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+    expect(mocks.dshAccountStatus.mock.calls).toEqual([[false]]);
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(mocks.dshAccountStatus).toHaveBeenLastCalledWith(true);
+  });
+
+  it("queries the DeepSeek balance on its own when automatic queries are on", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    const { result } = renderHook(() => useDshAccountStatus(), {
+      wrapper: wrapperFor(newClient()),
+    });
+    await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+    expect(mocks.dshAccountStatus.mock.calls).toEqual([[true]]);
+  });
+
+  it("lets Refresh all query the DeepSeek balance when automatic queries are off", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    function Row() {
+      const { data } = useDshAccountStatus();
+      return <span>{data ? "shown" : "pending"}</span>;
+    }
+    render(
+      <>
+        <Row />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(newClient()) },
+    );
+    await screen.findByText("shown");
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await waitFor(() =>
+      expect(mocks.dshAccountStatus).toHaveBeenLastCalledWith(true),
+    );
+  });
+
+  it("does not ask Kimi for account identities from a card while automatic queries are off", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    render(
+      <KimiAccountQuotaFooter accountId="kimi-a" name="Kimi" isCurrent />,
+      {
+        wrapper: wrapperFor(newClient()),
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.kimiQuota).not.toHaveBeenCalled();
+    for (const call of mocks.kimiStatus.mock.calls)
+      expect(call).toEqual([false]);
+  });
+
+  it("queries the DeepSeek balance when automatic queries are turned back on", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.dshAccountStatus.mockImplementation(async (remote: boolean) => ({
+      signedIn: true,
+      expired: false,
+      wallets: [],
+      bonusWallets: [],
+      queried: remote,
+    }));
+    const client = newClient();
+    const { result } = renderHook(() => useDshAccountStatus(), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.data?.queried).toBe(false));
+    expect(mocks.dshAccountStatus.mock.calls).toEqual([[false]]);
+
+    mocks.getSettings.mockResolvedValue({});
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["settings"] });
+    });
+
+    await waitFor(() => expect(result.current.data?.queried).toBe(true));
+    expect(mocks.dshAccountStatus).toHaveBeenCalledWith(true);
+  });
+
+  it("asks Kimi for account identities when automatic queries are turned back on", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const client = newClient();
+    render(
+      <KimiAccountQuotaFooter accountId="kimi-a" name="Kimi" isCurrent />,
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(mocks.kimiStatus).toHaveBeenCalled());
+    expect(mocks.kimiStatus.mock.calls).toEqual([[false]]);
+    expect(mocks.kimiQuota).not.toHaveBeenCalled();
+
+    mocks.getSettings.mockResolvedValue({});
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["settings"] });
+    });
+
+    await waitFor(() => expect(mocks.kimiStatus).toHaveBeenCalledWith(true));
+  });
+
+  it("updates the DeepSeek login state on window focus when automatic queries are off", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.dshAccountStatus.mockResolvedValue({
+      signedIn: true,
+      expired: false,
+      wallets: [],
+      bonusWallets: [],
+      queried: false,
+    });
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useDshAccountStatus(), {
+        wrapper: wrapperFor(newClient()),
+      });
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+      expect(mocks.dshAccountStatus.mock.calls).toEqual([[false]]);
+
+      mocks.dshAccountStatus.mockResolvedValue({
+        signedIn: false,
+        expired: false,
+        wallets: [],
+        bonusWallets: [],
+        queried: false,
+      });
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(false));
+      expect(mocks.dshAccountStatus.mock.calls).toEqual([[false], [false]]);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("keeps a manually queried DeepSeek balance across a local login refresh", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const local = {
+      signedIn: true,
+      expired: false,
+      issuer: "https://platform.deepseek.com",
+      grantFingerprint: "fp-a",
+      profile: null,
+      wallets: [],
+      bonusWallets: [],
+      queried: false,
+    };
+    const remote = {
+      ...local,
+      queried: true,
+      profile: { id: "u1", name: "Jason", contact: null, avatarUrl: null },
+      wallets: [{ currency: "CNY", balance: "10.00" }],
+    };
+    mocks.dshAccountStatus.mockImplementation(async (remoteQuery: boolean) =>
+      remoteQuery ? remote : local,
+    );
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useDshAccountStatus(), {
+        wrapper: wrapperFor(newClient()),
+      });
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+      await act(async () => {
+        await result.current.refresh();
+      });
+      await waitFor(() => expect(result.current.data?.queried).toBe(true));
+      expect(result.current.data?.wallets).toEqual([
+        { currency: "CNY", balance: "10.00" },
+      ]);
+
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+      await waitFor(() =>
+        expect(mocks.dshAccountStatus.mock.calls).toEqual([
+          [false],
+          [true],
+          [false],
+        ]),
+      );
+      expect(result.current.data?.queried).toBe(true);
+      expect(result.current.data?.profile?.name).toBe("Jason");
+      expect(result.current.data?.wallets).toEqual([
+        { currency: "CNY", balance: "10.00" },
+      ]);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("drops a cached DeepSeek balance when the local login changes", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const localA = {
+      signedIn: true,
+      expired: false,
+      issuer: "https://platform.deepseek.com",
+      grantFingerprint: "fp-a",
+      profile: null,
+      wallets: [],
+      bonusWallets: [],
+      queried: false,
+    };
+    const remoteA = {
+      ...localA,
+      queried: true,
+      profile: { id: "u1", name: "Jason", contact: null, avatarUrl: null },
+      wallets: [{ currency: "CNY", balance: "10.00" }],
+    };
+    mocks.dshAccountStatus.mockImplementation(async (remoteQuery: boolean) =>
+      remoteQuery ? remoteA : localA,
+    );
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useDshAccountStatus(), {
+        wrapper: wrapperFor(newClient()),
+      });
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+      await act(async () => {
+        await result.current.refresh();
+      });
+      await waitFor(() => expect(result.current.data?.queried).toBe(true));
+
+      mocks.dshAccountStatus.mockResolvedValue({
+        ...localA,
+        grantFingerprint: "fp-b",
+      });
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+      await waitFor(() => expect(result.current.data?.queried).toBe(false));
+      expect(result.current.data?.signedIn).toBe(true);
+      expect(result.current.data?.wallets).toEqual([]);
+      expect(result.current.data?.profile).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("clears the default Codex quota snapshot on account switch without auto-refetching in manual-only mode", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getCodexOauthQuota
+      .mockResolvedValueOnce({
+        ...quota,
+        tool: "codex",
+        planName: "Plus",
+      })
+      .mockResolvedValueOnce({
+        ...quota,
+        tool: "codex",
+        success: false,
+        error: "API error (HTTP 500)",
+        planName: null,
+      });
+
+    const client = newClient();
+    const { result } = renderHook(
+      () => ({
+        quota: useCodexOauthQuota(undefined),
+        plan: useQuotaPlan(["codex_oauth", "quota", "default"]),
+      }),
+      { wrapper: wrapperFor(client) },
+    );
+
+    await waitFor(() => expect(result.current.quota.manualIdle).toBe(true));
+    expect(mocks.getCodexOauthQuota).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.quota.refetch();
+    });
+    await waitFor(() => expect(result.current.quota.data?.success).toBe(true));
+    expect(result.current.plan).toBe("Plus");
+    expect(result.current.quota.manualIdle).toBe(false);
+
+    await act(async () => {
+      await invalidateManagedAuthQuotaCaches(client, "codex_oauth");
+    });
+
+    expect(result.current.quota.data).toBeUndefined();
+    expect(result.current.quota.manualIdle).toBe(true);
+    expect(result.current.plan).toBeNull();
+    expect(mocks.getCodexOauthQuota).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.quota.refetch();
+    });
+    await waitFor(() => expect(result.current.quota.data?.success).toBe(false));
+    expect(result.current.quota.data?.error).toBe("API error (HTTP 500)");
+    expect(result.current.plan).toBeNull();
   });
 });

@@ -247,6 +247,33 @@ fn server(id: usize, spec: Value, enabled: bool) -> McpServer {
     .unwrap()
 }
 
+#[tokio::test]
+async fn checks_only_distinct_enabled_connections_including_qoder_overrides() {
+    let state = MockServer::default();
+    let (url, task) = mock_http(state.clone()).await;
+    let mut item = server(0, json!({}), false);
+    let spec = http_spec(&format!("{url}/mcp"), "http");
+    item.app_overrides.qoder = Some(spec.clone());
+    item.app_overrides.codex = Some(spec);
+    assert_eq!(check_enabled_connections(&item).await, Failed);
+    item.apps.qoder = true;
+    item.apps.codex = true;
+    assert_eq!(check_enabled_connections(&item).await, Connected);
+    assert_eq!(
+        state
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m["method"] == "initialize")
+            .count(),
+        1
+    );
+    item.apps.claude = true;
+    assert_eq!(check_enabled_connections(&item).await, Failed);
+    task.abort();
+}
+
 async fn wait_until(mut condition: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while !condition() {

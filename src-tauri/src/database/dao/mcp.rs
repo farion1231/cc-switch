@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use rusqlite::{params, OptionalExtension, Row};
 
 const MCP_SERVER_SELECT: &str =
-    "SELECT id, name, server_config, description, homepage, docs, tags, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, app_overrides FROM mcp_servers";
+    "SELECT id, name, server_config, description, homepage, docs, tags, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, app_overrides FROM mcp_servers";
 
 fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
     let id: String = row.get(0)?;
@@ -28,7 +28,7 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
     let entry = format!("MCP 服务器 {id}");
     let server = super::json_column(row, 2, &entry)?;
     let tags = super::json_column(row, 6, &entry)?;
-    let app_overrides = super::json_column(row, 23, &entry)?;
+    let app_overrides = super::json_column(row, 24, &entry)?;
 
     Ok((
         id.clone(),
@@ -54,6 +54,7 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
                 workbuddy: row.get(20)?,
                 codebuddy: row.get(21)?,
                 zcode: row.get(22)?,
+                qoder: row.get(23)?,
             },
             description,
             homepage,
@@ -82,6 +83,7 @@ fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
         AppType::Agy => Some("enabled_agy"),
         AppType::Codebuddy => Some("enabled_codebuddy"),
         AppType::ZCode => Some("enabled_zcode"),
+        AppType::Qoder => Some("enabled_qoder"),
         AppType::ClaudeDesktop | AppType::OpenClaw => None,
     }
 }
@@ -220,8 +222,8 @@ impl Database {
         conn.execute(
             "INSERT OR REPLACE INTO mcp_servers (
                 id, name, server_config, description, homepage, docs, tags,
-                enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, app_overrides
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, app_overrides
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
             params![
                 server.id,
                 server.name,
@@ -249,6 +251,7 @@ impl Database {
                 server.apps.workbuddy,
                 server.apps.codebuddy,
                 server.apps.zcode,
+                server.apps.qoder,
                 serde_json::to_string(&server.app_overrides)
                     .map_err(|e| AppError::Database(format!("Failed to serialize MCP app overrides: {e}")))?,
             ],
@@ -288,6 +291,30 @@ mod tests {
             docs: None,
             tags: vec!["shared".to_string()],
         }
+    }
+
+    #[test]
+    fn qoder_flag_and_override_are_independent_and_round_trip() {
+        let db = Database::memory().unwrap();
+        let mut item = test_server();
+        let spec = json!({"command": "qoder-specific"});
+        item.import_app_server(&AppType::Qoder, spec.clone());
+        db.save_mcp_server(&item).unwrap();
+        let stored = db.get_all_mcp_servers().unwrap();
+        assert!(!stored[&item.id].apps.qoder);
+        let enabled = db
+            .update_mcp_server_app_enabled(&item.id, &AppType::Qoder, true)
+            .unwrap()
+            .unwrap();
+        assert!(enabled.apps.qoder);
+        assert_eq!(enabled.server_for_app(&AppType::Qoder), &spec);
+        assert_eq!(enabled.server_for_app(&AppType::Gemini), &item.server);
+        item.app_overrides.qoder = Some(json!({"type": "stdio"}));
+        assert!(db.save_mcp_server(&item).is_err());
+        assert_eq!(
+            db.get_all_mcp_servers().unwrap()[&item.id].app_overrides,
+            enabled.app_overrides
+        );
     }
 
     #[test]

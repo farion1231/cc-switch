@@ -64,6 +64,9 @@ vi.mock("@/components/providers/DshAccount", () => ({
     <div data-testid="dsh" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/providers/QoderAuthSection", () => ({
+  QoderAuthSection: () => <div data-testid="qoder" />,
+}));
 
 let resizeCallbacks: Array<() => void> = [];
 
@@ -178,7 +181,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy)$/;
+  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -214,6 +217,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "agy",
       "workbuddy",
       "codebuddy",
+      "qoder",
     ]);
   });
 
@@ -239,6 +243,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "kimi",
       "dsh",
       "codebuddy",
+      "qoder",
       "claude",
     ]);
   });
@@ -262,6 +267,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "workbuddy",
       "codebuddy",
+      "qoder",
     ]);
   });
 
@@ -282,6 +288,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "workbuddy",
       "codebuddy",
+      "qoder",
     ]);
 
     // 只保留 Grok Build 一个应用时，xAI 卡仍然可见且只有这一张
@@ -311,7 +318,9 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["dsh", "bottom"],
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
-      ["codebuddy", "top"],
+      ["codebuddy", "bottom"],
+      // Qoder 的账号区没有帮助气泡，不接 helpSide
+      ["qoder", undefined],
     ]);
 
     // 拖拽排序后：WorkBuddy 排在最前改为向下弹，Claude 排在最后改为向上弹

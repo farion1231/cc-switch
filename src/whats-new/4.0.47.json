@@ -1,0 +1,33 @@
+{
+  "version": "4.0.47",
+  "items": [
+    {
+      "type": "new",
+      "zh": "云同步可以加密：填了密钥，数据在本机加密后再上传",
+      "zh-TW": "雲端同步可以加密：填了金鑰，資料在本機加密後再上傳",
+      "en": "Cloud sync can encrypt data on your device before upload",
+      "ja": "クラウド同期を暗号化可能に：鍵を設定するとアップロード前に端末で暗号化"
+    },
+    {
+      "type": "new",
+      "zh": "用量热力图点一下某天即可查看详情，Shift 可选日期范围",
+      "zh-TW": "用量熱力圖點一下某天即可查看詳情，Shift 可選日期範圍",
+      "en": "Click a day in the usage heatmap for details; Shift+click picks a range",
+      "ja": "使用量ヒートマップで日付をクリックして詳細表示、Shift で範囲選択"
+    },
+    {
+      "type": "improve",
+      "zh": "授权中心不再自动收录你没添加过的登录",
+      "zh-TW": "授權中心不再自動收錄你沒新增過的登入",
+      "en": "The Auth Center no longer collects logins you have not added",
+      "ja": "追加していないログインをアカウント画面が自動で取り込まなくなりました"
+    },
+    {
+      "type": "new",
+      "zh": "Antigravity 的第三方模型可以读取图片",
+      "zh-TW": "Antigravity 的第三方模型可以讀取圖片",
+      "en": "Antigravity third-party models can read images",
+      "ja": "Antigravity のサードパーティモデルが画像を読み取れるように"
+    }
+  ]
+}

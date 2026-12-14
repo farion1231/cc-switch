@@ -110,10 +110,7 @@ export function specOf(
     spec.command = options.preserveLiteralValues
       ? conn.command
       : conn.command.trim();
-    const args = options.preserveLiteralValues
-      ? [...conn.args]
-      : conn.args.filter((arg) => arg !== "");
-    if (args.length) spec.args = args;
+    if (conn.args.length) spec.args = [...conn.args];
     const env = objectOf(conn.env);
     if (Object.keys(env).length) spec.env = env;
     const cwd = options.preserveLiteralValues ? conn.cwd : conn.cwd.trim();
