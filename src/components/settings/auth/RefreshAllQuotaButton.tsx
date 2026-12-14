@@ -9,13 +9,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ManagedAuthStatus } from "@/lib/api/auth";
-import { DSH_ACCOUNT_STATUS_KEY } from "@/components/providers/DshAccount";
+import {
+  DSH_ACCOUNT_STATUS_KEY,
+  markDshForceRefresh,
+} from "@/components/providers/DshAccount";
 import {
   WORKBUDDY_QUOTA_KEY,
   markWorkBuddyQuotaForceRefresh,
 } from "@/components/providers/workbuddyQuota";
 import {
   agyAuthStatusQuery,
+  markAgyQuotaForceRefresh,
   markCodebuddyQuotaForceRefresh,
 } from "@/lib/query/subscription";
 
@@ -86,7 +90,9 @@ export function RefreshAllQuotaButton() {
       size="regular"
       disabled={fetching}
       onClick={() => {
+        markAgyQuotaForceRefresh();
         markCodebuddyQuotaForceRefresh();
+        markDshForceRefresh();
         markWorkBuddyQuotaForceRefresh();
         void Promise.all(
           queryClient

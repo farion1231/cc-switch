@@ -6,7 +6,7 @@ import type { SessionMeta, SessionTextRange } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：13 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** 会话来源：18 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -25,6 +25,7 @@ export const SESSION_APP_IDS = [
   "copilot",
   "workbuddy",
   "zcode",
+  "qoder",
 ] as const satisfies readonly AppId[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
@@ -49,12 +50,15 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   dsh: ["~/.dsh/sessions/<project>/<session>/session.v*.jsonl[.zstd]"],
   workbuddy: ["~/.workbuddy/projects"],
   zcode: ["~/.zcode/cli/db/db.sqlite"],
+  // 国际版和国内版的会话都列出来
+  qoder: ["~/.qoder/projects", "~/.qoder-cn/projects"],
   agy: [
     "~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs",
     "~/.gemini/antigravity/brain/<conversation>/.system_generated/logs",
     "~/.gemini/antigravity-ide/brain/<conversation>/.system_generated/logs",
     "~/.gemini/antigravity-acp/brain/<conversation>/.system_generated/logs",
     "~/.t3/userdata/providers/antigravity/<instance>/antigravity-acp/brain/<conversation>/.system_generated/logs",
+    "<app data>/orca/agy-sessions/<chat>/brain/<conversation>/.system_generated/logs",
   ],
   copilot: ["~/.copilot/session-state"],
 };
@@ -67,11 +71,12 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   workbuddy: "workbuddy.deleteSessionHint",
   codebuddy: "sessionManager.codebuddyDeleteHint",
   zcode: "sessionManager.zcodeDeleteHint",
+  qoder: "qoder.deleteSessionHint",
 };
 
 /** Antigravity 只有 CLI 的会话（`antigravity-cli/brain`）能在这里删（后端连索引一起清）；
  *  桌面版（`antigravity/brain`）、独立 IDE（`antigravity-ide/brain`）和 ACP 客户端
- *  （`antigravity-acp/brain`，如 T3 Code）的会话索引由原软件维护，
+ *  （`antigravity-acp/brain`，如 T3 Code；Orca 是 `agy-sessions/<hash>/brain`）的会话索引由原软件维护，
  *  没有导出记录的会话也没有可删的来源。 */
 const agyDeleteBlocked = (session: SessionMeta) =>
   !session.sourcePath ||

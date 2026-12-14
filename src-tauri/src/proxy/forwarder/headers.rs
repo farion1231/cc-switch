@@ -95,36 +95,18 @@ pub(super) fn is_codex_client_fingerprint_header(key_str: &str) -> bool {
 /// Decide whether a Codex fingerprint header must be removed before the request
 /// reaches an upstream.
 ///
-/// Stack requests to a third party still must not carry ChatGPT session or
-/// account identity. A native Responses third party, however, may use the
-/// non-identity `x-codex-beta-features` marker to recognize the Codex protocol
-/// and reject requests without it. Keep only that marker; all other Codex and
-/// OpenAI identity headers remain stripped. Converted Chat/Anthropic requests
-/// continue to receive a clean client fingerprint.
-///
-/// Any other Codex request to a third party (`codex_unmanaged_upstream`: Codex and
-/// not a CC Switch-managed ChatGPT account) drops only the ChatGPT account identity
-/// ([`is_chatgpt_identity_header`]): the client may be the built-in `openai`
-/// provider carrying the user's ChatGPT login. Session and client headers stay,
-/// so requests from a plain custom table are unchanged.
+/// Anthropic conversion removes the Codex client fingerprint. Otherwise, Routing
+/// and Stack requests to third parties drop only ChatGPT account identity
+/// ([`is_chatgpt_identity_header`]). Session and client headers stay available for
+/// cache routing and protocol negotiation in both modes.
 pub(super) fn should_strip_codex_client_fingerprint_header(
     key_str: &str,
-    endpoint: &str,
     codex_responses_to_anthropic: bool,
-    codex_responses_to_chat: bool,
-    codex_stack_request: bool,
     codex_official_auth_passthrough: bool,
     codex_unmanaged_upstream: bool,
 ) -> bool {
     if codex_responses_to_anthropic {
         return is_codex_client_fingerprint_header(key_str);
-    }
-
-    if codex_stack_request && !codex_official_auth_passthrough {
-        let native_third_party_responses = !codex_responses_to_chat
-            && crate::proxy::providers::is_codex_responses_endpoint(endpoint);
-        return is_codex_client_fingerprint_header(key_str)
-            && !(native_third_party_responses && key_str == "x-codex-beta-features");
     }
 
     codex_unmanaged_upstream
@@ -275,6 +257,31 @@ pub(super) fn apply_local_proxy_header_overrides(
     }
 }
 
+/// Antigravity 行里用户配的请求头（`gateway.customHeaders`）。直连时 agy 原样发出去，
+/// 路由模式下由代理补上，同名的盖过已有的。传输类的头不让改；鉴权头里只放行
+/// `x-goog-api-key`：直连时用户填了它，CC Switch 就不再写自己的，这里保持同样的结果。
+pub(super) fn apply_agy_row_headers(headers: &mut http::HeaderMap, row: Vec<(String, String)>) {
+    for (raw_name, raw_value) in row {
+        let Ok(name) = http::HeaderName::from_bytes(raw_name.to_ascii_lowercase().as_bytes())
+        else {
+            log::warn!("[Agy] Ignoring invalid custom header name: {raw_name}");
+            continue;
+        };
+        if name.as_str() != "x-goog-api-key" && is_protected_local_proxy_override_header(&name) {
+            log::debug!("[Agy] Ignoring protected custom header: {}", name.as_str());
+            continue;
+        }
+        let Ok(value) = http::HeaderValue::from_str(&raw_value) else {
+            log::warn!(
+                "[Agy] Ignoring invalid custom header value for {}",
+                name.as_str()
+            );
+            continue;
+        };
+        headers.insert(name, value);
+    }
+}
+
 pub(super) fn is_protected_local_proxy_override_header(name: &http::HeaderName) -> bool {
     matches!(
         name.as_str(),
@@ -391,11 +398,8 @@ pub(super) struct OutboundHeaderPlan<'a> {
     pub(super) codex_official_auth_passthrough: bool,
     pub(super) codex_impersonate_claude_code: bool,
     pub(super) codex_responses_to_anthropic: bool,
-    pub(super) codex_responses_to_chat: bool,
-    pub(super) codex_stack_request: bool,
     /// A Codex request whose upstream is not a managed ChatGPT account.
     pub(super) codex_unmanaged_upstream: bool,
-    pub(super) effective_endpoint: &'a str,
     pub(super) force_identity_encoding: bool,
     pub(super) is_copilot: bool,
     pub(super) custom_user_agent: Option<http::HeaderValue>,
@@ -501,24 +505,12 @@ impl OutboundHeaderPlan<'_> {
                 continue;
             }
 
-            // --- Codex/OpenAI fingerprint headers — never leak to an Anthropic upstream ---
-            // These are client/session identifiers from the incoming Codex request,
-            // not Anthropic protocol headers. Forwarding them both leaks identity and
-            // can defeat strict gateway fingerprint checks.
-            // The full set lives in `is_codex_client_fingerprint_header` so it stays in one
-            // place. (HeaderName is lowercased by the http crate, so a direct match is safe.)
-            // Codex Stack 请求发往第三方时同样剥掉：官方做路由时 Codex 每个请求都带着 ChatGPT
-            // 身份（`chatgpt-account-id` 等），它们只能发往官方上游。Stack 目标不会是官方账号，
-            // 这里仍按上游判断，防止以后放宽。只限 Codex：Claude Code 自己的 `x-stainless-*`
-            // 是 Anthropic SDK 的正常请求头，Stack 请求照常转发。
-            // 路由那家是第三方时 Codex 也可能以内置 openai 身份、带着 ChatGPT 登录发请求
-            // （`codex_direct` 的 `openai_route`），身份头同样只能发往官方或 ChatGPT 托管账号。
+            // Anthropic conversion drops the Codex fingerprint; Routing and Stack
+            // requests to other third-party upstreams drop only ChatGPT account
+            // identity, preserving session headers used for cache affinity.
             if should_strip_codex_client_fingerprint_header(
                 key_str,
-                self.effective_endpoint,
                 self.codex_responses_to_anthropic,
-                self.codex_responses_to_chat,
-                self.codex_stack_request,
                 self.codex_official_auth_passthrough,
                 self.codex_unmanaged_upstream,
             ) {

@@ -5,12 +5,13 @@ import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
 import type { CodexLoginMethod, ManagedLoginMethod } from "@/lib/api/auth";
+import { appIdForAuthTarget } from "@/lib/authBinding";
 import { deliverLoginLink, readAuthOpenBrowser } from "@/lib/authLoginLink";
 import { copyText } from "@/lib/clipboard";
 import {
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
-  invalidateAgyQuotaCaches,
+  invalidateManagedAuthQuotaCaches,
   subscriptionKeys,
   syncAgyLoginOnWindowFocus,
 } from "@/lib/query/subscription";
@@ -37,6 +38,8 @@ export interface CompletedManagedLogin {
 export interface ManagedAuthOptions {
   /** 登录完成、账号已收录（状态已刷新）后回调，参数是这次登上的账号 */
   onLoginComplete?: (account: ManagedAuthAccount) => void;
+  /** 按版本隔离查询缓存时传入（前缀 `["managed-auth-status", authProvider]` 仍可整体失效） */
+  queryKeyScope?: string;
 }
 
 export function useManagedAuth(
@@ -47,7 +50,9 @@ export function useManagedAuth(
 ) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  const queryKey = ["managed-auth-status", authProvider];
+  const queryKey = options?.queryKeyScope
+    ? (["managed-auth-status", authProvider, options.queryKeyScope] as const)
+    : (["managed-auth-status", authProvider] as const);
 
   const [pollingState, setPollingState] = useState<PollingState>("idle");
   const [deviceCode, setDeviceCode] =
@@ -100,6 +105,15 @@ export function useManagedAuth(
             : false,
   });
 
+  const invalidateAppProviders = useCallback(
+    () =>
+      queryClient.invalidateQueries({
+        queryKey: ["providers", appIdForAuthTarget(authProvider)],
+        refetchType: "all",
+      }),
+    [authProvider, queryClient],
+  );
+
   const stopPolling = useCallback(() => {
     if (pollingIntervalRef.current) {
       clearInterval(pollingIntervalRef.current);
@@ -132,6 +146,7 @@ export function useManagedAuth(
           await queryClient.invalidateQueries({
             queryKey: ["managed-auth-status", authProvider],
           });
+          await invalidateAppProviders();
         }
         return cancelled;
       } catch (e) {
@@ -139,10 +154,11 @@ export function useManagedAuth(
         await queryClient.invalidateQueries({
           queryKey: ["managed-auth-status", authProvider],
         });
+        await invalidateAppProviders();
         return false;
       }
     },
-    [authProvider, queryClient],
+    [authProvider, invalidateAppProviders, queryClient],
   );
 
   const queueBackendCancellation = useCallback(
@@ -261,22 +277,15 @@ export function useManagedAuth(
             const created = !previousIds.has(newAccount.id);
             setLastCompletedLogin({ account: newAccount, created });
             setPollingState("success");
-            const refreshedStatus = await refetchStatus();
-            await queryClient.invalidateQueries({ queryKey });
             if (authProvider === "agy_oauth") {
-              await invalidateAgyLoginCaches(queryClient);
+              await invalidateAgyLoginCaches(queryClient, {
+                awaitQuota: false,
+              });
+            } else {
+              await queryClient.invalidateQueries({ queryKey });
             }
+            await invalidateAppProviders();
             if (completionGeneration !== flowGenerationRef.current) return;
-            if (authProvider === "agy_oauth") {
-              const nextStatus =
-                refreshedStatus.data ??
-                queryClient.getQueryData<ManagedAuthStatus>(queryKey);
-              await invalidateAgyQuotaCaches(
-                queryClient,
-                nextStatus?.default_account_id ?? null,
-              );
-              if (completionGeneration !== flowGenerationRef.current) return;
-            }
             onLoginCompleteRef.current?.(newAccount);
             setPollingState("idle");
             setDeviceCode(null);
@@ -351,11 +360,7 @@ export function useManagedAuth(
       await refetchStatus();
     },
     onSettled: async () => {
-      if (authProvider === "codex_oauth") {
-        await queryClient.invalidateQueries({
-          queryKey: ["providers", "codex"],
-        });
-      }
+      await invalidateAppProviders();
       // 移除/登出的 xAI 账号若正是 Grok CLI 当前登录的号，后端会把 CLI 登录让出来：
       // 没绑号的 Grok 官方卡查的就是 CLI 当前登录，要重查
       if (authProvider === "xai_oauth") {
@@ -363,6 +368,9 @@ export function useManagedAuth(
           queryKey: subscriptionKeys.quota("grokbuild"),
         });
       }
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        allAccounts: true,
+      });
     },
   });
 
@@ -370,6 +378,14 @@ export function useManagedAuth(
     mutationFn: (accountId: string) =>
       authApi.authRemoveAccount(authProvider, accountId),
     onSuccess: async () => {
+      // 删号会结束进行中的登录：停掉轮询并通知后端取消，免得旧流程之后被当成完成
+      flowGenerationRef.current += 1;
+      const previousDeviceCode = activeDeviceCodeRef.current;
+      activeDeviceCodeRef.current = null;
+      stopPolling();
+      if (previousDeviceCode) {
+        void cancelBackendFlow(previousDeviceCode);
+      }
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);
@@ -387,12 +403,8 @@ export function useManagedAuth(
       // Account removal can succeed before provider unbinding fails.
       if (authProvider === "codex_oauth") await refetchStatus();
     },
-    onSettled: async () => {
-      if (authProvider === "codex_oauth") {
-        await queryClient.invalidateQueries({
-          queryKey: ["providers", "codex"],
-        });
-      }
+    onSettled: async (_, __, accountId) => {
+      await invalidateAppProviders();
       // 移除/登出的 xAI 账号若正是 Grok CLI 当前登录的号，后端会把 CLI 登录让出来：
       // 没绑号的 Grok 官方卡查的就是 CLI 当前登录，要重查
       if (authProvider === "xai_oauth") {
@@ -400,6 +412,9 @@ export function useManagedAuth(
           queryKey: subscriptionKeys.quota("grokbuild"),
         });
       }
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        accountId,
+      });
     },
   });
 
@@ -426,9 +441,7 @@ export function useManagedAuth(
       }
     },
     onSettled: async () => {
-      if (authProvider === "agy_oauth") {
-        await invalidateAgyLoginCaches(queryClient);
-      }
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider);
     },
   });
 

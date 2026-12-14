@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { AppId, ManagedAuthStatus } from "@/lib/api";
-import { agyAuthStatusQuery } from "@/lib/query/subscription";
+import { agyAuthStatusQuery, subscriptionKeys } from "@/lib/query/subscription";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -43,11 +43,22 @@ function renderCard(
   provider: Provider,
   appId: AppId = "agy",
   cachedAgyAuthStatus?: ManagedAuthStatus,
+  cachedPlanName?: string,
 ) {
   const queryClient = createTestQueryClient();
   if (cachedAgyAuthStatus) {
     // A disabled React Query observer still receives existing cache entries.
     queryClient.setQueryData(agyAuthStatusQuery.queryKey, cachedAgyAuthStatus);
+  }
+  if (cachedPlanName) {
+    const accountId = provider.meta?.authBinding?.accountId;
+    const planKey = accountId
+      ? ["agy_oauth", "quota", accountId]
+      : subscriptionKeys.quota(appId);
+    queryClient.setQueryData(planKey, {
+      success: true,
+      planName: cachedPlanName,
+    });
   }
   return render(
     <QueryClientProvider client={queryClient}>
@@ -83,26 +94,31 @@ const relay: Provider = {
   },
 };
 
-describe("ProviderCard Antigravity model", () => {
-  it("shows the configured model instead of the endpoint", () => {
-    renderCard(relay);
-    expect(screen.getByText("Gemini 3.1 Pro (High)")).toBeInTheDocument();
-    expect(
-      screen.queryByText("https://relay.example.com"),
-    ).not.toBeInTheDocument();
+describe("ProviderCard Antigravity subtitle", () => {
+  it("shows the endpoint on key cards like Claude Code / Codex, not the gateway models", () => {
+    renderCard({
+      ...relay,
+      settingsConfig: {
+        ...relay.settingsConfig,
+        gateway: {
+          models: ["gemini-3.6-pro", "gemini-3.8-flash"],
+          defaultModel: "gemini-3.8-flash",
+        },
+      },
+    });
+    expect(screen.getByText("https://relay.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("gemini-3.8-flash +1")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
   });
 
-  it("falls back to GEMINI_MODEL and leaves other apps alone", () => {
+  it("does not show the legacy display-name model", () => {
     renderCard({
       ...relay,
       settingsConfig: { env: { GEMINI_MODEL: "Gemini 3.8 Flash (Low)" } },
     });
-    expect(screen.getByText("Gemini 3.8 Flash (Low)")).toBeInTheDocument();
-  });
-
-  it("keeps showing the endpoint for Gemini CLI cards", () => {
-    renderCard(relay, "gemini");
-    expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Gemini 3.8 Flash (Low)"),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -247,7 +263,7 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
     platform.mac = true;
     renderCard(relay, "agy", cachedAgyAuthStatus);
 
-    expect(screen.getByText("Gemini 3.1 Pro (High)")).toBeInTheDocument();
+    expect(screen.getByText("https://relay.example.com")).toBeInTheDocument();
     expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
     expect(screen.queryByText("authCenter.inUseBy")).not.toBeInTheDocument();
   });
@@ -261,12 +277,12 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
     expect(screen.queryByText("authCenter.inUseBy")).not.toBeInTheDocument();
   });
 
-  it("shows active agy email and in-use badge on supported Antigravity official cards", () => {
+  it("shows the active agy email without an in-use badge (the current card says so)", () => {
     platform.mac = true;
     renderCard(agyOfficial, "agy", cachedAgyAuthStatus);
 
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
-    expect(screen.getByText("authCenter.inUseBy")).toBeInTheDocument();
+    expect(screen.queryByText("authCenter.inUseBy")).not.toBeInTheDocument();
   });
 
   it("shows bound account email without in-use badge when another agy account is active", () => {
@@ -289,5 +305,73 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
     expect(screen.getByText("bob@example.com")).toBeInTheDocument();
     expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
     expect(screen.queryByText("authCenter.inUseBy")).not.toBeInTheDocument();
+  });
+
+  it("preserves manual notes alongside the subscription tier on bound official cards", () => {
+    platform.mac = true;
+    renderCard(
+      {
+        ...agyOfficial,
+        notes: "  Work account  ",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "agy_oauth",
+            accountId: "agy-other",
+          },
+        },
+      },
+      "agy",
+      cachedAgyAuthStatus,
+      "AI Pro",
+    );
+
+    const subtitle = screen.getByText("Work account");
+    expect(subtitle).toHaveAttribute("title", "Work account");
+    expect(subtitle).toHaveClass("truncate");
+    expect(screen.getByText("· AI Pro")).toBeInTheDocument();
+    expect(screen.queryByText("bob@example.com")).not.toBeInTheDocument();
+  });
+
+  it("preserves manual notes alongside the subscription tier on unbound official cards", () => {
+    platform.mac = true;
+    renderCard(
+      {
+        ...agyOfficial,
+        notes: "Personal account",
+      },
+      "agy",
+      cachedAgyAuthStatus,
+      "AI Ultra",
+    );
+
+    const subtitle = screen.getByText("Personal account");
+    expect(subtitle).toHaveAttribute("title", "Personal account");
+    expect(screen.getByText("· AI Ultra")).toBeInTheDocument();
+    expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the account email when manual notes are whitespace only", () => {
+    platform.mac = true;
+    renderCard(
+      {
+        ...agyOfficial,
+        notes: "   ",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "agy_oauth",
+            accountId: "agy-other",
+          },
+        },
+      },
+      "agy",
+      cachedAgyAuthStatus,
+    );
+
+    expect(screen.getByText("bob@example.com")).toHaveAttribute(
+      "title",
+      "bob@example.com",
+    );
   });
 });

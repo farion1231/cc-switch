@@ -32,6 +32,8 @@ const sortProviders = (
   return Object.fromEntries(sortedEntries);
 };
 
+export const CLAUDE_DESKTOP_STATUS_QUERY_KEY = ["claudeDesktopStatus"] as const;
+
 export interface ProvidersQueryData {
   providers: Record<string, Provider>;
   currentProviderId: string;
@@ -49,6 +51,8 @@ export const providersQueryOptions = (appId: AppId) => ({
   queryKey: ["providers", appId] as const,
   // 列表很小：没人订阅时也一直留在缓存里，过了默认的 5 分钟再切过去也不画骨架
   gcTime: Infinity,
+  // 不设 staleTime：Pi、Kimi、Copilot CLI 等应用的列表现读客户端自己的文件，终端里改完
+  // 切回窗口要立刻重读。只想复用缓存的地方（如授权中心）在自己的订阅上加 staleTime。
   queryFn: async (): Promise<ProvidersQueryData> => {
     let providers: Record<string, Provider> = {};
     let currentProviderId = "";

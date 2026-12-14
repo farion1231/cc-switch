@@ -146,8 +146,10 @@ impl<'a> UsageLogger<'a> {
 
         let (request_id, replace_session_log, collision) = match existing {
             None => (log.request_id.clone(), false, false),
+            // 会话日志先导入了同一个请求（Antigravity 的 genai 请求和会话导入共用
+            // `agy:<会话>:<步骤>`）：以代理这份为准，带着真实的供应商替换掉。
             Some((data_source, _existing_semantic))
-                if data_source.as_deref() == Some("session_log") =>
+                if matches!(data_source.as_deref(), Some("session_log" | "agy_session")) =>
             {
                 (log.request_id.clone(), true, false)
             }
@@ -358,7 +360,15 @@ impl<'a> UsageLogger<'a> {
         provider_type: Option<String>,
         is_streaming: bool,
     ) -> Result<(), AppError> {
-        let pricing = self.get_model_pricing(&pricing_model)?;
+        let mut pricing = self.get_model_pricing(&pricing_model)?;
+        if let Some(price) = pricing.as_mut() {
+            super::codex_pricing::adjust_context(
+                price,
+                &app_type,
+                &pricing_model,
+                usage.input_tokens,
+            );
+        }
 
         let has_usage = usage.input_tokens > 0
             || usage.output_tokens > 0

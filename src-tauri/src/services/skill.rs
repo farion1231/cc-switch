@@ -806,7 +806,8 @@ impl SkillService {
             | AppType::Dsh
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => {}
+            | AppType::Codebuddy
+            | AppType::Qoder => {}
             AppType::ZCode => {}
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
@@ -815,10 +816,7 @@ impl SkillService {
                 return Ok(crate::omp_config::get_omp_agent_dir()?.join("skills"));
             }
             AppType::Agy => {
-                return Ok(crate::config::get_home_dir()
-                    .join(".gemini")
-                    .join("config")
-                    .join("skills"));
+                return Ok(crate::agy_config::customizations_dir().join("skills"));
             }
         }
 
@@ -834,6 +832,10 @@ impl SkillService {
             AppType::Copilot => crate::copilot_config::skills_dir(),
             AppType::WorkBuddy => crate::workbuddy_config::data_dir().join("skills"),
             AppType::Codebuddy => crate::codebuddy_config::data_dir().join("skills"),
+            // 只同步到设备上选中的版本；切换版本时由设置保存重新投影
+            AppType::Qoder => {
+                crate::qoder_config::data_dir(crate::qoder_config::current_edition()).join("skills")
+            }
             AppType::Claude => home.join(".claude").join("skills"),
             AppType::ClaudeDesktop => home.join(".claude-desktop").join("skills"),
             AppType::Codex => home.join(".codex").join("skills"),
@@ -844,7 +846,7 @@ impl SkillService {
             AppType::Hermes => crate::hermes_config::get_hermes_dir().join("skills"),
             AppType::Pi => crate::pi_config::get_pi_agent_dir()?.join("skills"),
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
-            AppType::Agy => home.join(".gemini").join("config").join("skills"),
+            AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
         })
     }
@@ -1201,6 +1203,7 @@ impl SkillService {
                         AppType::Copilot,
                         AppType::WorkBuddy,
                         AppType::Codebuddy,
+                        AppType::Qoder,
                     ] {
                         if skill.apps.is_enabled_for(&app) {
                             let destination = Self::get_distinct_app_skills_dir(&ssot_dir, &app)?
@@ -1309,6 +1312,7 @@ impl SkillService {
                                 | AppType::Dsh
                                 | AppType::Omp
                                 | AppType::Copilot
+                                | AppType::Qoder
                         ) {
                             continue;
                         }
@@ -1444,6 +1448,7 @@ impl SkillService {
                 AppType::Copilot,
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
+                AppType::Qoder,
             ] {
                 if skill.apps.is_enabled_for(&app) {
                     let destination = Self::get_app_skills_dir(&app)?.join(&directory);
@@ -1575,6 +1580,7 @@ impl SkillService {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
+                | AppType::Qoder
         ) {
             if !enabled && !skill.apps.is_enabled_for(app) {
                 return Ok(());
@@ -1595,7 +1601,7 @@ impl SkillService {
                 fs::rename(&native, &previous)?;
             }
             skill.apps.set_enabled_for(app, enabled);
-            let result = (|| -> Result<()> {
+            let change = || -> Result<()> {
                 if enabled {
                     Self::sync_to_app_dir(&directory, app)?;
                 }
@@ -1603,7 +1609,19 @@ impl SkillService {
                     return Err(anyhow!("Skill no longer installed: {id}"));
                 }
                 Ok(())
-            })();
+            };
+            // Qoder 可以在 settings.json 里停用一个目录还在的 skill：启用时一并清掉它的停用标记，
+            // 目录或数据库失败时 settings.json 跟着回滚
+            let result = if enabled && *app == AppType::Qoder {
+                crate::qoder_config::enable_skill_and_commit(
+                    crate::qoder_config::current_edition(),
+                    &directory,
+                    || change().map_err(|error| crate::error::AppError::Message(error.to_string())),
+                )
+                .map_err(Into::into)
+            } else {
+                change()
+            };
             if let Err(error) = result {
                 if native.exists() || Self::is_symlink(&native) {
                     Self::remove_path(&native)?;
@@ -1796,6 +1814,7 @@ impl SkillService {
                 AppType::Copilot,
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
+                AppType::Qoder,
             ] {
                 if apps.is_enabled_for(&app) {
                     let projection = (|| -> Result<()> {
@@ -1823,7 +1842,9 @@ impl SkillService {
                         } else {
                             Self::preflight_install_destination(&dest, &dir_name, &app)?;
                         }
-                        if !native.exists() {
+                        if !native.exists()
+                            || (Self::app_requires_copy_sync(&app) && Self::is_symlink(&native))
+                        {
                             Self::sync_to_app_dir(&dir_name, &app)?;
                         }
                         Ok(())
@@ -1850,6 +1871,7 @@ impl SkillService {
                         | AppType::Omp
                         | AppType::Copilot
                         | AppType::WorkBuddy
+                        | AppType::Qoder
                 ) || !apps.is_enabled_for(&app)
                     || Self::skill_exists_in_app(&dir_name, &app)
                 {

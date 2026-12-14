@@ -507,6 +507,27 @@ impl OmoService {
         Ok(())
     }
 
+    /// 停用这一类的 OMO 配置：先删 live（失败时 delete_config_file 自己回滚），再清指针；
+    /// 清指针失败时记录仍是当前，按它把配置写回去，两边保持一致。
+    pub fn disable_current(state: &AppState, v: &OmoVariant) -> Result<(), AppError> {
+        Self::delete_config_file(v)?;
+        if let Err(err) = state
+            .db
+            .clear_omo_category_current(&AppType::OpenCode, v.category)
+        {
+            Self::restore_config_after_db_failure(state, v);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// 删掉配置之后改库失败：库里的当前项没变，尽力按它把配置写回去。
+    pub(crate) fn restore_config_after_db_failure(state: &AppState, v: &OmoVariant) {
+        if let Err(restore_err) = Self::write_config_to_file(state, v) {
+            log::warn!("{} 改库失败后写回配置也失败: {restore_err}", v.label);
+        }
+    }
+
     pub fn write_config_to_file(state: &AppState, v: &OmoVariant) -> Result<(), AppError> {
         let current_omo = state
             .db

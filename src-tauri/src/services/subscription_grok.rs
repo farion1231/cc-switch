@@ -731,6 +731,7 @@ pub(crate) async fn query_grok_quota(
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
             .map(|dt| dt.to_rfc3339()),
         used_value_usd: None,
+        pace_window: crate::provider::PaceWindow::Unknown,
         max_value_usd: None,
     };
 

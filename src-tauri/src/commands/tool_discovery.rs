@@ -253,9 +253,13 @@ fn shadowed_by_pathext_sibling(path: &Path, pathext: Option<&str>) -> bool {
 }
 
 pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf> {
+    let tool = super::tool_executable(tool);
     #[cfg(target_os = "windows")]
     {
         let extensionless = dir.join(tool);
+        if tool == "omp" && is_tern_owned_omp(&extensionless) {
+            return Vec::new();
+        }
         let exe = dir.join(format!("{tool}.exe"));
         let mut candidates = vec![dir.join(format!("{tool}.cmd"))];
         if let Some(exe) = windows_preferred_tool_executable(tool, &exe) {
@@ -269,7 +273,11 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
 
     #[cfg(not(target_os = "windows"))]
     {
-        vec![dir.join(tool)]
+        let candidate = dir.join(tool);
+        if is_vscode_copilot_shim_launcher(tool, &candidate) {
+            return Vec::new();
+        }
+        vec![candidate]
     }
 }
 
@@ -278,7 +286,7 @@ fn extend_mise_node_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home:
         return;
     }
 
-    let mise_base = home.join(".local/share/mise");
+    let mise_base = home.join(".local").join("share").join("mise");
     push_unique_path(paths, mise_base.join("shims"));
 
     let node_installs = mise_base.join("installs").join("node");
@@ -504,6 +512,18 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             push_unique_path(&mut search_paths, path);
         }
     }
+    if matches!(tool, "qoder" | "qodercn") {
+        // 官方 installer 把 CLI 放在各版本数据目录的 bin 下，GUI 进程的 PATH 里通常没有
+        let edition = if tool == "qodercn" {
+            crate::qoder_config::QoderEdition::Cn
+        } else {
+            crate::qoder_config::QoderEdition::Global
+        };
+        push_unique_path(
+            &mut search_paths,
+            crate::qoder_config::data_dir(edition).join("bin"),
+        );
+    }
     if tool == "omp" {
         // A Bun global install (`bun install -g @oh-my-pi/pi-coding-agent`) puts
         // the launcher in Bun's global bin, which is not on the PATH a GUI process
@@ -528,10 +548,12 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
     if !home.as_os_str().is_empty() {
-        push_unique_path(&mut search_paths, home.join(".local/bin"));
-        push_unique_path(&mut search_paths, home.join(".npm-global/bin"));
-        push_unique_path(&mut search_paths, home.join("n/bin"));
-        push_unique_path(&mut search_paths, home.join(".volta/bin"));
+        // One segment per join: on Windows `join(".local/bin")` keeps the `/`
+        // and the Apps page shows `C:\Users\me\.local/bin\claude.exe` (#10454).
+        push_unique_path(&mut search_paths, home.join(".local").join("bin"));
+        push_unique_path(&mut search_paths, home.join(".npm-global").join("bin"));
+        push_unique_path(&mut search_paths, home.join("n").join("bin"));
+        push_unique_path(&mut search_paths, home.join(".volta").join("bin"));
         extend_mise_node_search_paths(&mut search_paths, &home);
     }
 
@@ -588,6 +610,13 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         push_unique_path(&mut search_paths, std::path::PathBuf::from("/usr/bin"));
     }
 
+    #[cfg(not(target_os = "windows"))]
+    if tool == "agy" && !home.as_os_str().is_empty() {
+        // The Antigravity desktop app ships `agy` here without adding it to
+        // PATH (#10162; the Windows counterpart is #10105).
+        push_unique_path(&mut search_paths, home.join(".gemini").join("bin"));
+    }
+
     #[cfg(target_os = "windows")]
     {
         // Official standalone (non-npm) installer locations — belt-and-suspenders
@@ -622,6 +651,11 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                 // Antigravity CLI official install.ps1 location.
                 push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
             }
+        }
+        if tool == "agy" && !home.as_os_str().is_empty() {
+            // The Antigravity desktop installer ships `agy.exe` here without
+            // adding it to PATH (#10105).
+            push_unique_path(&mut search_paths, home.join(".gemini").join("bin"));
         }
         if let Some(appdata) = dirs::data_dir() {
             push_unique_path(&mut search_paths, appdata.join("npm"));
@@ -661,7 +695,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         extend_windows_cli_manager_search_paths(&mut search_paths, &home);
     }
 
-    let fnm_base = home.join(".local/state/fnm_multishells");
+    let fnm_base = home.join(".local").join("state").join("fnm_multishells");
     if fnm_base.exists() {
         if let Ok(entries) = std::fs::read_dir(&fnm_base) {
             for entry in entries.flatten() {
@@ -673,7 +707,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
 
-    let nvm_base = home.join(".nvm/versions/node");
+    let nvm_base = home.join(".nvm").join("versions").join("node");
     if nvm_base.exists() {
         if let Ok(entries) = std::fs::read_dir(&nvm_base) {
             for entry in entries.flatten() {
@@ -742,7 +776,6 @@ fn is_foreign_pip_launcher(tool: &str, path: &Path) -> bool {
 /// "GitHub Copilot CLI was not found" when the real CLI is missing. It sits on PATH under
 /// the tool's own name but is never the CLI, so probing it reports "installed but broken"
 /// instead of "not installed". Matched by its directory, which covers `.exe` and `.cmd`.
-#[cfg(any(target_os = "windows", test))]
 fn is_vscode_copilot_shim(tool: &str, path: &Path) -> bool {
     tool == "copilot"
         && path
@@ -752,6 +785,47 @@ fn is_vscode_copilot_shim(tool: &str, path: &Path) -> bool {
             .contains("/copilot-shim/")
 }
 
+/// On Linux the VS Code package links `/usr/bin/copilot` to its
+/// `bin/copilot-shim/copilot` placeholder (#10228), so the launcher path alone does not
+/// show it: follow the link and match the target as well.
+#[cfg(not(target_os = "windows"))]
+fn is_vscode_copilot_shim_launcher(tool: &str, path: &Path) -> bool {
+    tool == "copilot"
+        && (is_vscode_copilot_shim(tool, path)
+            || std::fs::canonicalize(path).is_ok_and(|real| is_vscode_copilot_shim(tool, &real)))
+}
+
+/// Tern owns its managed OMP executable; it is not a standalone installation for CC Switch.
+/// The managed installer writes `<root>/manager.json` and places OMP under `<root>/bin`.
+/// Bundled OMP is recognized only inside a Tern app bundle, not a shared `bin`/`shims` folder.
+#[cfg(windows)]
+fn is_tern_owned_omp(path: &Path) -> bool {
+    let compatible = windows_shell_compatible_path(path);
+    let is_under = |root: &Path| {
+        let root = windows_shell_compatible_path(root);
+        compatible
+            .ancestors()
+            .any(|parent| parent.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
+    };
+
+    [dirs::data_local_dir(), dirs::data_dir()]
+        .into_iter()
+        .flatten()
+        .any(|data| is_under(&data.join("Tern")))
+        || compatible.ancestors().skip(1).any(|root| {
+            std::fs::read(root.join("manager.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .and_then(|manifest| manifest.get("manager")?.as_str().map(str::to_owned))
+                .is_some_and(|manager| manager.eq_ignore_ascii_case("tern"))
+        })
+        || compatible.ancestors().skip(1).any(|root| {
+            root.join("tern.exe").is_file()
+                && root.join("tern.com").is_file()
+                && root.join("resources").join("app.asar").is_file()
+        })
+}
+
 /// OpenCode Desktop has shipped both root-level and Electron `resources/` CLI sidecars.
 /// Some Electron releases omitted the sidecar; `resources/app.asar` still identifies the
 /// Desktop bundle, so skip its GUI instead of probing `opencode.exe` with `--version`.
@@ -759,7 +833,10 @@ fn is_vscode_copilot_shim(tool: &str, path: &Path) -> bool {
 /// Also skips launchers that only share the tool's name (`is_foreign_pip_launcher`).
 #[cfg(target_os = "windows")]
 fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::path::PathBuf> {
-    if is_foreign_pip_launcher(tool, path) || is_vscode_copilot_shim(tool, path) {
+    if is_foreign_pip_launcher(tool, path)
+        || is_vscode_copilot_shim(tool, path)
+        || (tool == "omp" && is_tern_owned_omp(path))
+    {
         return None;
     }
     if tool == "opencode"
@@ -1271,6 +1348,7 @@ pub(super) fn resolve_path_default_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
+    let tool = super::tool_executable(tool);
     use std::process::{Command, Stdio};
 
     let shell = std::env::var("SHELL")
@@ -1302,6 +1380,9 @@ pub(super) fn resolve_path_default_entry(
     let Some(real) = std::fs::canonicalize(&launcher).ok() else {
         return Ok(None);
     };
+    if is_vscode_copilot_shim(tool, &launcher) || is_vscode_copilot_shim(tool, &real) {
+        return Ok(None);
+    }
     Ok(Some(ResolvedPathDefault { launcher, real }))
 }
 
@@ -1348,6 +1429,7 @@ pub(super) fn resolve_path_default_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
+    let tool = super::tool_executable(tool);
     // Restrict `where` to the merged effective PATH. A bare `where {tool}` also
     // searches the current directory first, which would let a project-local
     // `codex.cmd` be executed by a passive version check. The `$PATH:pattern`

@@ -16,6 +16,8 @@ import type {
   TimelineStep,
   TurnChapter,
   TurnEvent,
+  TurnFinal,
+  TurnQuestion,
 } from "./turns";
 
 /**
@@ -113,6 +115,19 @@ const chapterSection = (chapter: TurnChapter) =>
 const heading = (label: string, ts?: number) =>
   `**${label}**${ts ? ` ${formatMessageTime(ts)}` : ""}`;
 
+const messageSection = (
+  label: string,
+  message: TurnQuestion | TurnFinal,
+  t: Translate,
+) => {
+  const images = message.images.map(
+    (image, index) => `[${image.alt || t("image.alt", { index: index + 1 })}]`,
+  );
+  return [heading(label, message.ts), message.text, images.join(" ")]
+    .filter(Boolean)
+    .join("\n\n");
+};
+
 export const turnToMarkdown = (
   turn: SessionTurn,
   options: MarkdownExportOptions,
@@ -121,19 +136,7 @@ export const turnToMarkdown = (
   const sections: string[] = [];
   turn.leadingEvents.forEach((event) => sections.push(eventLine(event, t)));
   if (turn.question) {
-    const images = turn.question.images.map(
-      (image, index) =>
-        `[${image.alt || t("image.alt", { index: index + 1 })}]`,
-    );
-    sections.push(
-      [
-        heading(options.youLabel, turn.question.ts),
-        turn.question.text,
-        images.join(" "),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    );
+    sections.push(messageSection(options.youLabel, turn.question, t));
   }
   // 步骤列表在章节处断开：章节小标题插在它后面第一个步骤之前
   let lines: string[] = [];
@@ -155,9 +158,7 @@ export const turnToMarkdown = (
   pushChapters();
   flush();
   if (turn.final) {
-    sections.push(
-      `${heading(options.appName, turn.final.ts)}\n\n${turn.final.text}`,
-    );
+    sections.push(messageSection(options.appName, turn.final, t));
   }
   turn.trailingEvents.forEach((event) => sections.push(eventLine(event, t)));
   return sections.join("\n\n");

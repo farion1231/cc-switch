@@ -1,14 +1,22 @@
 import type { TFunction } from "i18next";
 
 /**
- * Claude 订阅套餐的显示名：`subscriptionType`（Claude Code 记在凭据里）加 `rateLimitTier`
- * 区分 Max 5x / 20x、Team 高级席位。认不出的套餐照原样写，读不到时为 null。
+ * Claude 订阅套餐的显示名。优先用 Claude Code 缓存的服务器显示名（`displayName`，即
+ * `.claude.json` 的 `oauthAccount.planDisplayName`），官方再改名时不用改这里。没有时按
+ * `subscriptionType`（Claude Code 记在凭据里）加 `rateLimitTier` 区分 Max / Ultra、
+ * Team 高级席位。认不出的套餐照原样写，读不到时为 null。
+ *
+ * Anthropic 2026-10-30 把 Max 20x 改名为 Ultra、Max 5x 改名为 Max，凭据里的字段没变
+ * （仍是 `max` + `default_claude_max_20x` / `default_claude_max_5x`）。
  */
 export function claudePlanLabel(
   t: TFunction,
   subscriptionType: string | null | undefined,
   rateLimitTier: string | null | undefined,
+  displayName?: string | null,
 ): string | null {
+  const shown = displayName?.trim();
+  if (shown) return shown;
   const type = subscriptionType?.trim().toLowerCase();
   if (!type) return null;
   const key = "provider.form.claudeAccount.plan";
@@ -17,10 +25,7 @@ export function claudePlanLabel(
       return t(`${key}.pro`, { defaultValue: "Pro" });
     case "max":
       if (rateLimitTier === "default_claude_max_20x") {
-        return t(`${key}.max20x`, { defaultValue: "Max 20x" });
-      }
-      if (rateLimitTier === "default_claude_max_5x") {
-        return t(`${key}.max5x`, { defaultValue: "Max 5x" });
+        return t(`${key}.ultra`, { defaultValue: "Ultra" });
       }
       return t(`${key}.max`, { defaultValue: "Max" });
     case "team":

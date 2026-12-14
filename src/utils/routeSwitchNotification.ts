@@ -44,11 +44,17 @@ export function routeSwitchNotification(
     (app === "codex" ||
       app === "gemini" ||
       app === "grokbuild" ||
-      app === "claude-desktop")
+      app === "claude-desktop" ||
+      app === "agy")
   ) {
     message += t("mode.toast.clientConfigChanged", {
       app: APP_DISPLAY_NAME[app],
       defaultValue: "客户端配置也已更新；重启 {{app}} 以加载更新后的配置。",
+    });
+  } else if (result.kind === "route" && app === "agy") {
+    // genai 的模型表由路由现场给出，CLI 每次启动都会重取；桌面版只在启动时取一次
+    message += t("mode.toast.agyDesktopModelList", {
+      defaultValue: "Antigravity 桌面版要重启才能看到新的模型列表。",
     });
   }
   return message;

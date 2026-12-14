@@ -19,13 +19,25 @@ import {
   buildLocalProxyRequestOverrides,
   formatRequestOverrideObject,
 } from "@/lib/requestOverrides";
-import { providersApi, type AppId, type AuthCenterTarget } from "@/lib/api";
+import {
+  providersApi,
+  type AppId,
+  type AuthCenterTarget,
+  type ManagedAuthProvider,
+} from "@/lib/api";
 import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 import {
   overlayClaudeProviderFields,
   withClaudeGatewayDefaults,
 } from "@/utils/claudeEditorOverlay";
 import { useDarkMode } from "@/hooks/useDarkMode";
+import { AgyConfigEditor } from "./AgyConfigEditor";
+import {
+  AGY_LIVE_CONFIG_KEY,
+  agyLiveConfigText,
+  parseAgyLiveConfig,
+  useAgyLiveConfig,
+} from "./hooks/useAgyLiveConfig";
 import type {
   ProviderCategory,
   ProviderMeta,
@@ -46,6 +58,7 @@ import {
   codexProviderPresets,
   type CodexProviderPreset,
 } from "@/config/codexProviderPresets";
+import { agyPresetSettings } from "@/config/agyPresetModels";
 import {
   geminiProviderPresets,
   type GeminiProviderPreset,
@@ -106,7 +119,18 @@ import {
   toClaudeReasoningEffortChoice,
   type ClaudeReasoningEffortChoice,
 } from "./ClaudeReasoningEffortField";
-import type { DirectModeFormatNotice } from "./shared";
+import {
+  toUpstreamStreamModeChoice,
+  upstreamStreamModeMeta,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
+import {
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  useClaudeOfficialAddBlockedByWsl,
+  useOfficialAccountAddStep,
+  type DirectModeFormatNotice,
+} from "./shared";
 import {
   claudeStackModelsFromEnv,
   createClaudeStackModelRow,
@@ -120,9 +144,16 @@ import { GrokBuildProviderForm } from "./GrokBuildProviderForm";
 import { CodexFormFields } from "./CodexFormFields";
 import { GeminiFormFields } from "./GeminiFormFields";
 import { KimiProviderForm } from "./KimiProviderForm";
+import { QoderProviderForm } from "./QoderProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
-import { AgyAccountSelect } from "./AgyOAuthSection";
-import { ClaudeAccountSelect } from "./ClaudeOfficialSection";
+import {
+  AGY_MODEL_ISSUE_KEYS,
+  AgyGatewayFields,
+  agyGatewayFromSettings,
+  agyGatewayIssue,
+  agyGatewayToSettings,
+  type AgyGatewayDraft,
+} from "./AgyGatewayFields";
 import { McodeProviderForm } from "./McodeProviderForm";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
@@ -235,6 +266,9 @@ export const normalizeCodexCatalogModelsForSave = (
       model,
       ...(displayName ? { displayName } : {}),
       ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),
+      ...(typeof item.fast === "boolean" ? { fast: item.fast } : {}),
+      ...(typeof item.lite === "boolean" ? { lite: item.lite } : {}),
+      ...(item.toolMode ? { toolMode: item.toolMode } : {}),
       // Native Responses profile overrides (ignored by the chat/proxy profile).
       ...(typeof item.supportsParallelToolCalls === "boolean"
         ? { supportsParallelToolCalls: item.supportsParallelToolCalls }
@@ -376,6 +410,7 @@ function CodexConfigEditorWithName({
 
 export function ProviderForm(props: ProviderFormProps) {
   if (props.appId === "kimi") return <KimiProviderForm {...props} />;
+  if (props.appId === "qoder") return <QoderProviderForm {...props} />;
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
   if (props.appId === "mcode" || props.appId === "dsh")
     return <McodeProviderForm {...props} />;
@@ -404,6 +439,7 @@ function ProviderFormFull({
   onManageUniversalProviders,
   onManageAuthAccounts,
   onSubmittingChange,
+  onAccountLoginChange,
   initialData,
   showButtons = true,
   isProxyTakeover = false,
@@ -503,7 +539,12 @@ function ProviderFormFull({
     setSelectedCodexAccountId(
       resolveManagedAccountId(initialData?.meta, "codex_oauth"),
     );
-    setHasValidCodexOfficialSelection(true);
+    setSelectedAgyAccountId(
+      resolveManagedAccountId(initialData?.meta, "agy_oauth"),
+    );
+    setSelectedClaudeAccountId(
+      resolveManagedAccountId(initialData?.meta, "claude_official"),
+    );
     setCodexFastMode(initialData?.meta?.codexFastMode ?? false);
     setCodexChatReasoning(initialData?.meta?.codexChatReasoning ?? {});
     setClaudeReasoningEffort(
@@ -521,6 +562,9 @@ function ProviderFormFull({
       formatRequestOverrideObject(
         initialData?.meta?.localProxyRequestOverrides?.body,
       ),
+    );
+    setUpstreamStreamMode(
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
     );
     setClaudeStackRows(initialClaudeStackRows(initialData?.meta?.stackModels));
   }, [appId, initialData, supportsFullUrl]);
@@ -740,11 +784,13 @@ function ProviderFormFull({
   const [selectedCodexAccountId, setSelectedCodexAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "codex_oauth"));
-  const [hasValidCodexOfficialSelection, setHasValidCodexOfficialSelection] =
-    useState(true);
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  // Antigravity 第三方卡的网关选项（行的 `gateway` 对象：协议、模型 ID、CA 证书）
+  const [agyGateway, setAgyGateway] = useState<AgyGatewayDraft>(() =>
+    agyGatewayFromSettings(initialData?.settingsConfig),
+  );
   // Antigravity 官方卡绑定的授权中心账号；null = 跟着 agy 当前的登录
   const [selectedAgyAccountId, setSelectedAgyAccountId] = useState<
     string | null
@@ -789,6 +835,10 @@ function ProviderFormFull({
         initialData?.meta?.localProxyRequestOverrides?.body,
       ),
   );
+  const [upstreamStreamMode, setUpstreamStreamMode] =
+    useState<UpstreamStreamModeChoice>(() =>
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
   // Stack 模式：Claude Code 的模型列表存在 meta.stackModels；Codex 复用模型目录。`null` 表示
   // 没配列表，显示（后端也按它发布）模型映射里的模型，跟着映射变；动过列表才存。
   const [claudeStackRows, setClaudeStackRows] = useState<
@@ -846,13 +896,11 @@ function ProviderFormFull({
     codexMultiAgentV2Total,
     codexCatalogModels,
     codexAutoReviewModel,
-    codexOfficialSpeedTiers,
     codexAuthError,
     setCodexAuth,
     setCodexConfig,
     setCodexCatalogModels,
     setCodexAutoReviewModel,
-    setCodexOfficialSpeedTiers,
     handleCodexApiKeyChange,
     handleCodexBaseUrlChange,
     handleCodexModelChange,
@@ -1107,10 +1155,20 @@ function ProviderFormFull({
     onStackLayoutChange?.(useStackLayout);
     return () => onStackLayoutChange?.(false);
   }, [useStackLayout, onStackLayoutChange]);
-  const requiresExplicitCodexOfficialSelection =
-    isCodexOfficialProvider && !hasValidCodexOfficialSelection;
-  const requiresCodexOauthLogin =
-    isClaudeCodexOauthProvider || isCodexOfficialManagedOauthBound;
+  const requiresCodexOauthLogin = isClaudeCodexOauthProvider;
+  const claudeBlockedByWsl = useClaudeOfficialAddBlockedByWsl(appId);
+  const officialManagedAuthProvider: ManagedAuthProvider | null =
+    appId === "claude" && category === "official" && claudeBlockedByWsl !== true
+      ? "claude_official"
+      : appId === "agy" && category === "official" && canSwitchAgyAccount()
+        ? "agy_oauth"
+        : null;
+  const isOfficialAccountAdd =
+    !isEditMode && officialManagedAuthProvider !== null;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
 
   const {
     templateValues,
@@ -1146,16 +1204,44 @@ function ProviderFormFull({
     preferConfigModel: appId === "agy",
   });
 
+  // Antigravity：表单现在的行（不含编辑器投影），用来重新投影底部的 config.json
+  const agyDraftRow = useMemo(() => {
+    if (appId !== "agy") return null;
+    try {
+      const row: Record<string, unknown> = {
+        env: envStringToObj(geminiEnv),
+        config: geminiConfig.trim() ? JSON.parse(geminiConfig) : {},
+      };
+      const gateway =
+        category !== "official" ? agyGatewayToSettings(agyGateway) : undefined;
+      if (gateway) row.gateway = gateway;
+      return row;
+    } catch {
+      return null;
+    }
+  }, [appId, envStringToObj, geminiEnv, geminiConfig, category, agyGateway]);
+  const [agyLiveConfig, setAgyLiveConfig] = useAgyLiveConfig({
+    enabled: appId === "agy",
+    initialSettings: initialData?.settingsConfig,
+    draftRow: agyDraftRow,
+    category,
+  });
+  const agyLiveConfigError =
+    agyLiveConfig.trim() && !parseAgyLiveConfig(agyLiveConfig)
+      ? t("provider.form.agy.configJsonInvalid")
+      : "";
+
   const projectGeminiDraft = useCallback(
     (
       env: Record<string, unknown>,
       config: Record<string, unknown>,
       category?: string,
     ) =>
-      projectDraft({ env, config }, category, (shown) =>
-        resetGeminiConfig(asRecord(shown.env), asRecord(shown.config)),
-      ),
-    [projectDraft, resetGeminiConfig],
+      projectDraft({ env, config }, category, (shown) => {
+        resetGeminiConfig(asRecord(shown.env), asRecord(shown.config));
+        if (appId === "agy") setAgyLiveConfig(agyLiveConfigText(shown));
+      }),
+    [appId, projectDraft, resetGeminiConfig, setAgyLiveConfig],
   );
   // resetGeminiConfig 随编辑内容变，不能放进下面的依赖，否则每次编辑都会重新投影、冲掉
   // 输入；只在打开和切回「自定义」时投影。
@@ -1202,10 +1288,7 @@ function ProviderFormFull({
   const handleGeminiBaseUrlChange = useCallback(
     (url: string) => {
       originalHandleGeminiBaseUrlChange(url);
-      updateGeminiEnvField(
-        "GOOGLE_GEMINI_BASE_URL",
-        url.trim().replace(/\/+$/, ""),
-      );
+      updateGeminiEnvField("GOOGLE_GEMINI_BASE_URL", url.trim());
     },
     [originalHandleGeminiBaseUrlChange, updateGeminiEnvField],
   );
@@ -1487,6 +1570,26 @@ function ProviderFormFull({
       return;
     }
 
+    if (agyLiveConfigError) {
+      toast.error(agyLiveConfigError);
+      return;
+    }
+
+    // agy 收到不合要求的上下文 / 输出上限时每次对话都报错，保存前拦下
+    const agyIssue =
+      appId === "agy" && category !== "official"
+        ? agyGatewayIssue(agyGateway)
+        : null;
+    if (agyIssue) {
+      toast.error(
+        t("provider.form.agy.modelIssue", {
+          model: agyIssue.model,
+          reason: t(AGY_MODEL_ISSUE_KEYS[agyIssue.issue]),
+        }),
+      );
+      return;
+    }
+
     // 软性问题（业务约束，用户可选择仍要保存）
     const issues: string[] = [];
 
@@ -1677,14 +1780,6 @@ function ProviderFormFull({
       toast.error(
         t("copilot.loginRequired", {
           defaultValue: "请先登录 GitHub Copilot",
-        }),
-      );
-      return;
-    }
-    if (requiresExplicitCodexOfficialSelection) {
-      toast.error(
-        t("codexOauth.explicitSelectionRequired", {
-          defaultValue: "请先选择登录方式",
         }),
       );
       return;
@@ -1961,7 +2056,6 @@ function ProviderFormFull({
           modelCatalog?: {
             models: CodexCatalogModel[];
             autoReviewModel?: string;
-            officialSpeedTiers?: boolean;
           };
         };
         if (normalizedCatalogModels.length > 0) {
@@ -1976,9 +2070,6 @@ function ProviderFormFull({
           ) {
             configObj.modelCatalog.autoReviewModel = autoReviewModel;
           }
-          if (codexOfficialSpeedTiers) {
-            configObj.modelCatalog.officialSpeedTiers = true;
-          }
         }
         settingsConfig = JSON.stringify(configObj);
       } catch (err) {
@@ -1988,10 +2079,20 @@ function ProviderFormFull({
       try {
         const envObj = envStringToObj(geminiEnv);
         const configObj = geminiConfig.trim() ? JSON.parse(geminiConfig) : {};
-        const combined = {
+        const combined: Record<string, unknown> = {
           env: envObj,
           config: configObj,
         };
+        // 官方卡没有网关：网关和 Google 登录互斥，不给它留选项
+        const gateway =
+          appId === "agy" && category !== "official"
+            ? agyGatewayToSettings(agyGateway)
+            : undefined;
+        if (gateway) combined.gateway = gateway;
+        // 编辑器显示的 config.json：后端拆出用户改过的全局设置，存行前去掉
+        const liveConfig =
+          appId === "agy" ? parseAgyLiveConfig(agyLiveConfig) : null;
+        if (liveConfig) combined[AGY_LIVE_CONFIG_KEY] = liveConfig;
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
         settingsConfig = values.settingsConfig.trim();
@@ -2250,6 +2351,9 @@ function ProviderFormFull({
       localProxyRequestOverrides: shouldApplyLocalProxyRequestOverrides
         ? overridesResult.overrides
         : undefined,
+      upstreamStreamMode: shouldApplyLocalProxyRequestOverrides
+        ? upstreamStreamModeMeta(upstreamStreamMode)
+        : undefined,
       apiFormat:
         appId === "claude" && category !== "official"
           ? isXaiOauthProvider
@@ -2468,6 +2572,7 @@ function ProviderFormFull({
       }
       if (usesGeminiStyleForm(appId)) {
         resetGeminiConfig({}, {});
+        setAgyGateway(agyGatewayFromSettings(undefined));
         projectGeminiDraft({}, {});
       }
       if (appId === "opencode") {
@@ -2539,6 +2644,7 @@ function ProviderFormFull({
       const config = (preset.settingsConfig as any)?.config ?? {};
 
       resetGeminiConfig(env, config);
+      setAgyGateway(agyGatewayFromSettings(agyPresetSettings(preset)));
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,
@@ -2688,6 +2794,32 @@ function ProviderFormFull({
     />
   );
 
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={selectedPresetId}
+      presetEntries={presetEntries}
+      presetCategoryLabels={presetCategoryLabels}
+      onPresetChange={handlePresetChange}
+      onUniversalPresetSelect={onUniversalPresetSelect}
+      onManageUniversalProviders={onManageUniversalProviders}
+      category={category}
+      // 状态还没读到时先进表单：表单里仍有前往授权中心的入口，WSL 下也不会走进死路
+      claudeOfficialBlocked={claudeBlockedByWsl !== false}
+    />
+  );
+
+  if (isOfficialAccountAdd && officialManagedAuthProvider) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider={officialManagedAuthProvider}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
+
   return (
     <>
       <Form {...form}>
@@ -2696,17 +2828,7 @@ function ProviderFormFull({
           onSubmit={form.handleSubmit(handleSubmit)}
           className="space-y-6"
         >
-          {!initialData && (
-            <ProviderPresetSelector
-              selectedPresetId={selectedPresetId}
-              presetEntries={presetEntries}
-              presetCategoryLabels={presetCategoryLabels}
-              onPresetChange={handlePresetChange}
-              onUniversalPresetSelect={onUniversalPresetSelect}
-              onManageUniversalProviders={onManageUniversalProviders}
-              category={category}
-            />
-          )}
+          {presetSelector}
 
           <BasicFormFields
             form={form}
@@ -3056,6 +3178,12 @@ function ProviderFormFull({
               onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
               localProxyBodyOverride={localProxyBodyOverride}
               onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
+              upstreamStreamMode={upstreamStreamMode}
+              onUpstreamStreamModeChange={
+                shouldApplyLocalProxyRequestOverrides
+                  ? setUpstreamStreamMode
+                  : undefined
+              }
               variant={useStackLayout ? "stack" : "classic"}
               directModeFormatNotice={directModeFormatNotice}
               stackModelRows={shownClaudeStackRows}
@@ -3064,115 +3192,107 @@ function ProviderFormFull({
           )}
 
           {appId === "claude" && category === "official" && (
-            <ClaudeAccountSelect
-              value={selectedClaudeAccountId}
-              onChange={setSelectedClaudeAccountId}
-              onManageAccounts={
-                onManageAuthAccounts
-                  ? () => onManageAuthAccounts("claude_official")
-                  : undefined
-              }
+            <OfficialAccountManagedInfo
+              authProvider="claude_official"
+              accountId={selectedClaudeAccountId}
+              onManageAuthAccounts={onManageAuthAccounts}
             />
           )}
 
           {appId === "codex" && (
-            <CodexFormFields
-              providerId={providerId}
-              isCopilotPreset={isCopilotProvider}
-              isCopilotAuthenticated={isCopilotAuthenticated}
-              selectedGitHubAccountId={selectedGitHubAccountId}
-              onGitHubAccountSelect={setSelectedGitHubAccountId}
-              isXaiOauthPreset={
-                presetProviderType === "xai_oauth" ||
-                initialData?.meta?.providerType === "xai_oauth"
-              }
-              isXaiOauthAuthenticated={isXaiOauthAuthenticated}
-              selectedXaiAccountId={selectedXaiAccountId}
-              onXaiAccountSelect={setSelectedXaiAccountId}
-              codexApiKey={codexApiKey}
-              onApiKeyChange={handleCodexApiKeyChange}
-              category={category}
-              shouldShowApiKeyLink={shouldShowCodexApiKeyLink}
-              websiteUrl={codexWebsiteUrl}
-              isPartner={isCodexPartner}
-              partnerPromotionKey={codexPartnerPromotionKey}
-              isCodexOauthPreset={isCodexOfficialProvider}
-              selectedCodexAccountId={selectedCodexAccountId}
-              onCodexAccountSelect={setSelectedCodexAccountId}
-              onCodexAuthSelectionConfirmed={() =>
-                setHasValidCodexOfficialSelection(true)
-              }
-              onCodexAuthSelectionInvalidated={() =>
-                setHasValidCodexOfficialSelection(false)
-              }
-              onManageAuthAccounts={onManageAuthAccounts}
-              codexOauthSelectionLabel={t("codexOauth.signInMethod")}
-              codexOauthNoneOptionLabel={t("codexOauth.noneOptionLabel")}
-              codexOauthNoneOptionDescription={t(
-                "codex.followCodexLoginDescription",
+            <>
+              <CodexFormFields
+                providerId={providerId}
+                isCopilotPreset={isCopilotProvider}
+                isCopilotAuthenticated={isCopilotAuthenticated}
+                selectedGitHubAccountId={selectedGitHubAccountId}
+                onGitHubAccountSelect={setSelectedGitHubAccountId}
+                isXaiOauthPreset={
+                  presetProviderType === "xai_oauth" ||
+                  initialData?.meta?.providerType === "xai_oauth"
+                }
+                isXaiOauthAuthenticated={isXaiOauthAuthenticated}
+                selectedXaiAccountId={selectedXaiAccountId}
+                onXaiAccountSelect={setSelectedXaiAccountId}
+                codexApiKey={codexApiKey}
+                onApiKeyChange={handleCodexApiKeyChange}
+                category={category}
+                shouldShowApiKeyLink={shouldShowCodexApiKeyLink}
+                websiteUrl={codexWebsiteUrl}
+                isPartner={isCodexPartner}
+                partnerPromotionKey={codexPartnerPromotionKey}
+                onManageAuthAccounts={onManageAuthAccounts}
+                shouldShowSpeedTest={shouldShowSpeedTest}
+                codexBaseUrl={codexBaseUrl}
+                onBaseUrlChange={handleCodexBaseUrlChange}
+                isFullUrl={localIsFullUrl}
+                onFullUrlChange={setLocalIsFullUrl}
+                isEndpointModalOpen={isCodexEndpointModalOpen}
+                onEndpointModalToggle={setIsCodexEndpointModalOpen}
+                onCustomEndpointsChange={
+                  isEditMode ? undefined : setDraftCustomEndpoints
+                }
+                autoSelect={endpointAutoSelect}
+                onAutoSelectChange={setEndpointAutoSelect}
+                codexModel={codexModel}
+                onModelChange={handleCodexModelChange}
+                subagentModel={codexSubagentModel}
+                onSubagentModelChange={handleCodexSubagentModelChange}
+                subagentReasoningEffort={codexSubagentReasoningEffort}
+                onSubagentReasoningEffortChange={
+                  handleCodexSubagentReasoningEffortChange
+                }
+                agentMaxThreads={codexAgentMaxThreads}
+                multiAgentV2Total={codexMultiAgentV2Total}
+                onAgentMaxThreadsChange={handleCodexAgentMaxThreadsChange}
+                apiFormat={localCodexApiFormat}
+                onApiFormatChange={handleCodexApiFormatChange}
+                copilotApiFormat={effectiveCodexCopilotApiFormat}
+                onCopilotApiFormatChange={handleCodexCopilotApiFormatChange}
+                anthropicAuthField={localCodexAnthropicAuthField}
+                onAnthropicAuthFieldChange={setLocalCodexAnthropicAuthField}
+                impersonateClaudeCode={localCodexImpersonateClaudeCode}
+                onImpersonateClaudeCodeChange={
+                  setLocalCodexImpersonateClaudeCode
+                }
+                maxOutputTokens={localCodexMaxOutputTokens}
+                onMaxOutputTokensChange={setLocalCodexMaxOutputTokens}
+                codexChatReasoning={codexChatReasoning}
+                onCodexChatReasoningChange={setCodexChatReasoning}
+                promptCacheRouting={promptCacheRouting}
+                onPromptCacheRoutingChange={setPromptCacheRouting}
+                catalogModels={codexCatalogModels}
+                onCatalogModelsChange={setCodexCatalogModels}
+                autoReviewModel={codexAutoReviewModel}
+                onAutoReviewModelChange={setCodexAutoReviewModel}
+                speedTestEndpoints={speedTestEndpoints}
+                customUserAgent={customUserAgent}
+                onCustomUserAgentChange={setCustomUserAgent}
+                billingMultiplier={billingMultiplier}
+                onBillingMultiplierChange={
+                  supportsBillingMultiplier ? setBillingMultiplier : undefined
+                }
+                localProxyHeadersOverride={localProxyHeadersOverride}
+                onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
+                localProxyBodyOverride={localProxyBodyOverride}
+                onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
+                upstreamStreamMode={upstreamStreamMode}
+                onUpstreamStreamModeChange={
+                  shouldApplyLocalProxyRequestOverrides
+                    ? setUpstreamStreamMode
+                    : undefined
+                }
+                variant={useStackLayout ? "stack" : "classic"}
+                directModeFormatNotice={directModeFormatNotice}
+              />
+              {isCodexOfficialProvider && (
+                <OfficialAccountManagedInfo
+                  authProvider="codex_oauth"
+                  accountId={selectedCodexAccountId}
+                  onManageAuthAccounts={onManageAuthAccounts}
+                />
               )}
-              codexOauthAllowUnboundSelection
-              codexOauthAllowUnboundSelectionWithoutStatus
-              codexOauthRequireExplicitSelection={
-                requiresExplicitCodexOfficialSelection
-              }
-              shouldShowSpeedTest={shouldShowSpeedTest}
-              codexBaseUrl={codexBaseUrl}
-              onBaseUrlChange={handleCodexBaseUrlChange}
-              isFullUrl={localIsFullUrl}
-              onFullUrlChange={setLocalIsFullUrl}
-              isEndpointModalOpen={isCodexEndpointModalOpen}
-              onEndpointModalToggle={setIsCodexEndpointModalOpen}
-              onCustomEndpointsChange={
-                isEditMode ? undefined : setDraftCustomEndpoints
-              }
-              autoSelect={endpointAutoSelect}
-              onAutoSelectChange={setEndpointAutoSelect}
-              codexModel={codexModel}
-              onModelChange={handleCodexModelChange}
-              subagentModel={codexSubagentModel}
-              onSubagentModelChange={handleCodexSubagentModelChange}
-              subagentReasoningEffort={codexSubagentReasoningEffort}
-              onSubagentReasoningEffortChange={
-                handleCodexSubagentReasoningEffortChange
-              }
-              agentMaxThreads={codexAgentMaxThreads}
-              multiAgentV2Total={codexMultiAgentV2Total}
-              onAgentMaxThreadsChange={handleCodexAgentMaxThreadsChange}
-              apiFormat={localCodexApiFormat}
-              onApiFormatChange={handleCodexApiFormatChange}
-              copilotApiFormat={effectiveCodexCopilotApiFormat}
-              onCopilotApiFormatChange={handleCodexCopilotApiFormatChange}
-              anthropicAuthField={localCodexAnthropicAuthField}
-              onAnthropicAuthFieldChange={setLocalCodexAnthropicAuthField}
-              impersonateClaudeCode={localCodexImpersonateClaudeCode}
-              onImpersonateClaudeCodeChange={setLocalCodexImpersonateClaudeCode}
-              maxOutputTokens={localCodexMaxOutputTokens}
-              onMaxOutputTokensChange={setLocalCodexMaxOutputTokens}
-              codexChatReasoning={codexChatReasoning}
-              onCodexChatReasoningChange={setCodexChatReasoning}
-              promptCacheRouting={promptCacheRouting}
-              onPromptCacheRoutingChange={setPromptCacheRouting}
-              catalogModels={codexCatalogModels}
-              onCatalogModelsChange={setCodexCatalogModels}
-              autoReviewModel={codexAutoReviewModel}
-              onAutoReviewModelChange={setCodexAutoReviewModel}
-              officialSpeedTiers={codexOfficialSpeedTiers}
-              onOfficialSpeedTiersChange={setCodexOfficialSpeedTiers}
-              speedTestEndpoints={speedTestEndpoints}
-              customUserAgent={customUserAgent}
-              onCustomUserAgentChange={setCustomUserAgent}
-              billingMultiplier={billingMultiplier}
-              onBillingMultiplierChange={
-                supportsBillingMultiplier ? setBillingMultiplier : undefined
-              }
-              localProxyHeadersOverride={localProxyHeadersOverride}
-              onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
-              localProxyBodyOverride={localProxyBodyOverride}
-              onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
-              variant={useStackLayout ? "stack" : "classic"}
-              directModeFormatNotice={directModeFormatNotice}
-            />
+            </>
           )}
 
           {usesGeminiStyleForm(appId) && (
@@ -3198,7 +3318,8 @@ function ProviderFormFull({
               onCustomEndpointsChange={setDraftCustomEndpoints}
               autoSelect={endpointAutoSelect}
               onAutoSelectChange={setEndpointAutoSelect}
-              shouldShowModelField={true}
+              // Antigravity 第三方卡的模型在网关选项里填模型 ID；这里的是官方卡的显示名
+              shouldShowModelField={appId !== "agy" || category === "official"}
               model={geminiModel}
               onModelChange={handleGeminiModelChange}
               speedTestEndpoints={speedTestEndpoints}
@@ -3214,15 +3335,31 @@ function ProviderFormFull({
             />
           )}
 
-          {/* 切号只实现了 macOS、Windows；别的平台上不显示，卡上已有的绑定原样保留 */}
-          {appId === "agy" &&
-            category === "official" &&
-            canSwitchAgyAccount() && (
-              <AgyAccountSelect
-                value={selectedAgyAccountId}
-                onChange={setSelectedAgyAccountId}
-              />
-            )}
+          {appId === "agy" && category !== "official" && (
+            <AgyGatewayFields
+              value={agyGateway}
+              onChange={setAgyGateway}
+              apiKey={geminiApiKey}
+              baseUrl={geminiBaseUrl}
+            />
+          )}
+
+          {appId === "agy" && category === "official" && (
+            <OfficialAccountManagedInfo
+              authProvider="agy_oauth"
+              accountId={selectedAgyAccountId}
+              onManageAuthAccounts={
+                canSwitchAgyAccount() ? onManageAuthAccounts : undefined
+              }
+              onBind={
+                initialData &&
+                canSwitchAgyAccount() &&
+                !resolveManagedAccountId(initialData.meta, "agy_oauth")
+                  ? setSelectedAgyAccountId
+                  : undefined
+              }
+            />
+          )}
 
           {appId === "opencode" && !isAnyOmoCategory && !isNativeOpencode && (
             <OpenCodeFormFields
@@ -3362,10 +3499,17 @@ function ProviderFormFull({
               />
               {settingsConfigErrorField}
             </>
+          ) : appId === "agy" ? (
+            agyLiveConfig.trim() ? (
+              <AgyConfigEditor
+                value={agyLiveConfig}
+                onChange={setAgyLiveConfig}
+                error={agyLiveConfigError}
+              />
+            ) : null
           ) : usesGeminiStyleForm(appId) ? (
             <>
               <GeminiConfigEditor
-                isAgy={appId === "agy"}
                 envValue={geminiEnv}
                 configValue={geminiConfig}
                 onEnvChange={handleGeminiEnvChange}

@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   renderHook,
   screen,
@@ -12,6 +13,7 @@ import type { ToolInstallationReport } from "@/lib/api/settings";
 import type { DndContextProps, DragEndEvent } from "@dnd-kit/core";
 import { emitTauriEvent } from "../msw/tauriMocks";
 import {
+  candidate,
   card,
   createToolState,
   deferred,
@@ -21,6 +23,7 @@ import {
   renderApps,
   report,
   resetAppsPageMocks,
+  uninstallPlan,
   updateAllButton,
   updateButton,
   type ToolVersions,
@@ -32,6 +35,7 @@ const mocks = vi.hoisted(() => ({
     exists: true,
     path: "/home/me/.workbuddy",
   })),
+  isDesktopAppInstalled: vi.fn(async () => true),
   getAgyDesktopStatus: vi.fn(async () => ({
     supported: true,
     installed: false,
@@ -265,22 +269,32 @@ describe("AppsPage concurrent CLI upgrades", () => {
   it("ignores a late probe from the old page after the remounted page upgrades a tool", async () => {
     const stale = deferred<ToolVersions>();
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
-    let firstClaudeProbe = true;
+    let holdNextClaude = false;
     let oldResult: ToolVersions = [];
     mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
-      if (tools.includes("claude") && firstClaudeProbe) {
-        firstClaudeProbe = false;
+      if (holdNextClaude && tools.includes("claude")) {
+        holdNextClaude = false;
         oldResult = await getVersions(tools);
         return stale.promise;
       }
       return getVersions(tools);
     });
-    const { AppsPage } = await import("@/components/apps/AppsPage");
     const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
-    const view = mountApps(AppsPage);
-    await waitFor(() =>
-      expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length),
+    const view = await renderApps();
+    expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length);
+
+    holdNextClaude = true;
+    fireEvent.click(
+      within(view.container).getByRole("button", {
+        name: "appsPage.checkUpdates",
+      }),
     );
+    await waitFor(() =>
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(
+        TOOL_NAMES.length * 2,
+      ),
+    );
+
     view.unmount();
     const remounted = await renderApps();
     fireEvent.click(updateButton("Claude Code"));
@@ -848,6 +862,190 @@ describe("AppsPage concurrent CLI upgrades", () => {
       "settings.toolUpgradeUnmanagedTitle",
       expect.anything(),
     );
+  });
+
+  it("recovers a transient missing-tool result automatically without rechecking healthy tools", async () => {
+    const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
+    const { AppsPage } = await import("@/components/apps/AppsPage");
+    vi.useFakeTimers();
+    try {
+      missing.add("grok");
+      mountApps(AppsPage);
+      await act(async () => {});
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length);
+      missing.delete("grok");
+      mocks.listToolInstallations.mockResolvedValueOnce([
+        report("grok", {
+          installs: [
+            {
+              path: "C:/tools/grok.exe",
+              version: "2.0.0",
+              runnable: true,
+              error: null,
+              source: "system",
+              is_path_default: true,
+            },
+          ],
+        }),
+      ]);
+
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(isReady("Grok Build")).toBe(true);
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(
+        TOOL_NAMES.length + 1,
+      );
+      expect(mocks.getToolVersions).toHaveBeenLastCalledWith(["grok"], {});
+      expect(card("Grok Build").getByText("C:/tools/grok.exe")).toBeVisible();
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks only expired failures on remount while keeping successful versions cached", async () => {
+    const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
+    missing.add("grok");
+    const view = await renderApps();
+    view.unmount();
+    missing.delete("grok");
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+    try {
+      await renderApps();
+      await waitFor(() => expect(isReady("Grok Build")).toBe(true));
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(
+        TOOL_NAMES.length + 1,
+      );
+      expect(mocks.getToolVersions).toHaveBeenLastCalledWith(["grok"], {});
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("offers a targeted detection retry instead of treating a missing version as proof of no installation", async () => {
+    const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
+    missing.add("grok");
+    await renderApps();
+    expect(card("Grok Build").getByText("appsPage.notDetected")).toBeVisible();
+    missing.delete("grok");
+    fireEvent.click(
+      card("Grok Build").getByRole("button", { name: "common.retry" }),
+    );
+    await waitFor(() => expect(isReady("Grok Build")).toBe(true));
+    expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length + 1);
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+  });
+
+  it("does not offer another installation when a failed version probe still has an installation path", async () => {
+    missing.add("grok");
+    mocks.listToolInstallations.mockResolvedValueOnce([
+      report("grok", {
+        installs: [
+          {
+            path: "C:/tools/grok.exe",
+            version: null,
+            runnable: false,
+            error: null,
+            source: "system",
+            is_path_default: true,
+          },
+        ],
+      }),
+    ]);
+    await renderApps();
+    expect(card("Grok Build").getByText("C:/tools/grok.exe")).toBeVisible();
+    expect(
+      card("Grok Build").queryByRole("button", {
+        name: "settings.toolInstall",
+      }),
+    ).toBeNull();
+    expect(
+      card("Grok Build").getByRole("button", { name: "common.retry" }),
+    ).toBeEnabled();
+  });
+
+  it("keeps WSL installation available when only a Windows installation is found", async () => {
+    missing.add("grok");
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "grok"
+          ? { ...tool, env_type: "wsl", wsl_distro: "Ubuntu-22.04" }
+          : tool,
+      ),
+    );
+    mocks.listToolInstallations.mockResolvedValueOnce([
+      report("grok", { installs: [candidate(uninstallPlan("grok"))] }),
+    ]);
+    await renderApps();
+    expect(card("Grok Build").getByText(/Ubuntu-22.04/)).toBeVisible();
+    expect(
+      card("Grok Build").getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+  });
+
+  it.each(["focus", "remount"])(
+    "restores installation after an external uninstall on %s",
+    async (trigger) => {
+      mocks.listToolInstallations.mockResolvedValueOnce([
+        report("grok", { installs: [candidate(uninstallPlan("grok"))] }),
+      ]);
+      const view = await renderApps();
+      expect(
+        card("Grok Build").getByText(uninstallPlan("grok").path),
+      ).toBeVisible();
+      missing.add("grok");
+      mocks.listToolInstallations.mockResolvedValueOnce([report("grok")]);
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600_001);
+      try {
+        if (trigger === "focus") {
+          await act(async () => window.dispatchEvent(new Event("focus")));
+        } else {
+          view.unmount();
+          await renderApps();
+        }
+        await waitFor(() =>
+          expect(
+            card("Grok Build").getByRole("button", {
+              name: "settings.toolInstall",
+            }),
+          ).toBeEnabled(),
+        );
+        expect(
+          card("Grok Build").queryByText(uninstallPlan("grok").path),
+        ).toBeNull();
+        expect(mocks.listToolInstallations).toHaveBeenCalledTimes(2);
+        expect(mocks.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
+  it("rechecks a cached path on manual retry when the tool is still not detected", async () => {
+    missing.add("grok");
+    mocks.listToolInstallations.mockResolvedValueOnce([
+      report("grok", { installs: [candidate(uninstallPlan("grok"))] }),
+    ]);
+    await renderApps();
+    mocks.listToolInstallations.mockResolvedValueOnce([report("grok")]);
+    fireEvent.click(
+      card("Grok Build").getByRole("button", { name: "common.retry" }),
+    );
+    await waitFor(() =>
+      expect(
+        card("Grok Build").getByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeEnabled(),
+    );
+    expect(
+      card("Grok Build").queryByText(uninstallPlan("grok").path),
+    ).toBeNull();
+    expect(mocks.listToolInstallations).toHaveBeenCalledTimes(2);
+    expect(mocks.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
+    expect(mocks.getToolVersions).toHaveBeenLastCalledWith(["grok"], {});
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 });
 

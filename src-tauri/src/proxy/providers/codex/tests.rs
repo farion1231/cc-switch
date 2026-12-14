@@ -1460,6 +1460,51 @@ wire_api = "responses"
 }
 
 #[test]
+fn opencode_muse_namespace_flatten_gate_fires_only_for_muse_models() {
+    let responses_card = |base_url: &str| {
+        create_provider(json!({
+            "auth": { "OPENAI_API_KEY": "sk-x" },
+            "config": format!(
+                "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"{base_url}\"\nwire_api = \"responses\"\n"
+            )
+        }))
+    };
+    let zen = responses_card("https://opencode.ai/zen/go/v1");
+    // Zen's Muse backend dot-flattens namespace tool names on the way back,
+    // so Muse models on this route need the flatten/restore path (#10431)…
+    assert!(provider_needs_responses_namespace_flatten(
+        &zen,
+        Some("muse-ember-1.1-free")
+    ));
+    assert!(provider_needs_responses_namespace_flatten(
+        &zen,
+        Some(" MUSE-Spark ")
+    ));
+    // …but the xAI sanitizers (model remapping, schema stripping) must not
+    // leak into Zen traffic.
+    assert!(!provider_needs_xai_responses_sanitize(
+        &zen,
+        Some("muse-ember-1.1-free")
+    ));
+    // DeepSeek on the same route preserves namespaces natively: passthrough.
+    assert!(!provider_needs_responses_namespace_flatten(
+        &zen,
+        Some("deepseek-v4.1-flash")
+    ));
+    assert!(!provider_needs_responses_namespace_flatten(&zen, None));
+    // A relay URL merely mentioning opencode.ai in its path does not count.
+    let relay = responses_card("https://relay.example.com/opencode.ai/v1");
+    assert!(!provider_needs_responses_namespace_flatten(
+        &relay,
+        Some("muse-ember-1.1-free")
+    ));
+    // xAI cards still get both gates.
+    let xai = responses_card("https://api.x.ai/v1");
+    assert!(provider_needs_responses_namespace_flatten(&xai, None));
+    assert!(provider_needs_xai_responses_sanitize(&xai, None));
+}
+
+#[test]
 fn copilot_namespace_compat_uses_only_the_outbound_grok_model() {
     let mut copilot = create_copilot_provider();
     copilot.settings_config = json!({

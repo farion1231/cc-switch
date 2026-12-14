@@ -208,6 +208,22 @@ pub fn desktop_profile_floor(key: &str) -> bool {
 pub const DESKTOP_PROFILE_SEED: &[&str] =
     &["disableDeploymentModeChooser", "coworkEgressAllowedHosts"];
 
+/// Antigravity `~/.gemini/config/config.json` 顶层的关键字段：Enterprise Gateway 的网关块
+/// （地址、凭据、协议、请求头）和模型清单，各自整块属于供应商。同一个文件里的 `plugins`、
+/// `sidecars`、`userSettings` 归 Antigravity 和用户，CC Switch 不碰。
+///
+/// agy CLI 1.5.20 和桌面版 2.36.0 都读这个位置（实测）；官方文档写的
+/// `~/.antigravity/settings.json` 两者都不读。
+pub const AGY_FLOOR_TOP: &[&str] = &["gateway", "models"];
+
+pub fn agy_floor_top(key: &str) -> bool {
+    AGY_FLOOR_TOP.contains(&key)
+}
+
+/// Antigravity 的供应商独有字段（`config.json` 顶层）：自签证书网关要的 CA 文件路径，
+/// 用户也可能把它设成全局，所以切走时只删上一家带进来、值没被改过的。
+pub const AGY_EXCLUSIVE_TOP: &[&str] = &["caCertPath"];
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   useManagedAuth: vi.fn(),
   openExternal: vi.fn(),
   openLoginTerminal: vi.fn(() => Promise.resolve()),
+  openDesktop: vi.fn(() => Promise.resolve()),
+  submitPaste: vi.fn(() => Promise.resolve()),
   authSetDefaultAccount: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -49,6 +51,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
     authApi: {
       ...actual.authApi,
       agyAccountOpenLoginTerminal: mocks.openLoginTerminal,
+      agyAccountOpenDesktop: mocks.openDesktop,
+      agyAccountSubmitPaste: mocks.submitPaste,
       authSetDefaultAccount: mocks.authSetDefaultAccount,
     },
   };
@@ -100,10 +104,15 @@ const account = (id: string, login: string) => ({
 
 describe("AgyOAuthSection", () => {
   beforeEach(() => {
+    window.localStorage.removeItem("cc-switch.authCenter.openBrowser");
     mocks.useManagedAuth.mockReset();
     mocks.openExternal.mockReset();
     mocks.openLoginTerminal.mockReset();
     mocks.openLoginTerminal.mockResolvedValue(undefined);
+    mocks.openDesktop.mockReset();
+    mocks.openDesktop.mockResolvedValue(undefined);
+    mocks.submitPaste.mockReset();
+    mocks.submitPaste.mockResolvedValue(undefined);
     mocks.authSetDefaultAccount.mockReset();
     mocks.toastError.mockReset();
     mocks.toastSuccess.mockReset();
@@ -119,7 +128,10 @@ describe("AgyOAuthSection", () => {
     ];
     auth.defaultAccountId = "a";
     mocks.useManagedAuth.mockReturnValue(auth);
-    renderSection();
+    const client = createTestQueryClient();
+    const providersKey = ["providers", "agy"];
+    client.setQueryData(providersKey, { currentProviderId: "provider-a" });
+    renderSection(client);
 
     expect(mocks.useManagedAuth).toHaveBeenCalledWith("agy_oauth");
     const current = screen.getByText("a@example.com").parentElement!;
@@ -139,6 +151,7 @@ describe("AgyOAuthSection", () => {
         "agy_oauth",
         "b",
       );
+      expect(client.getQueryState(providersKey)?.isInvalidated).toBe(true);
     });
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
   });
@@ -209,6 +222,36 @@ describe("AgyOAuthSection", () => {
     await userEvent.click(screen.getByRole("button", { name: "重新打开终端" }));
     expect(mocks.openLoginTerminal).toHaveBeenCalled();
     expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("guides desktop sign-in when no agy CLI exists", async () => {
+    const auth = baseAuth();
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "flow",
+        user_code: "",
+        verification_uri: "",
+        expires_in: 600,
+        interval: 2,
+        login_surface: "desktop",
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    // 提示切到桌面端登录：不动钥匙串，等桌面端登录的新号
+    expect(screen.getByText(/已改用桌面端登录/)).toBeInTheDocument();
+    expect(screen.queryByText(/已在终端打开 agy/)).not.toBeInTheDocument();
+    // 「打开 Antigravity」走 agy_account_open_desktop，不再开终端
+    await userEvent.click(
+      screen.getByRole("button", { name: "打开 Antigravity" }),
+    );
+    expect(mocks.openDesktop).toHaveBeenCalled();
+    expect(mocks.openLoginTerminal).not.toHaveBeenCalled();
   });
 
   it("shows quota for every account that can still sign in", () => {
@@ -379,5 +422,141 @@ describe("AgyOAuthSection", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
       "已添加 Antigravity 账号。",
     );
+  });
+
+  it("disables switching while a sign-in is in progress", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("a", "a@example.com"),
+      account("b", "b@example.com"),
+    ];
+    auth.defaultAccountId = "a";
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "flow",
+        user_code: "",
+        verification_uri: "",
+        expires_in: 600,
+        interval: 2,
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    // 等待登录时切号会改写钥匙串，被当成这次登录的结果：菜单项禁用
+    await userEvent.click(
+      screen.getByRole("button", { name: "b@example.com 的更多操作" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "切换 Antigravity 到这个账号",
+      }),
+    ).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("renders the ACP browser flow with expanded paste box and no terminal or desktop reopen", async () => {
+    const user = userEvent.setup();
+    const auth = baseAuth();
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "acp-flow-1",
+        user_code: "",
+        verification_uri:
+          "https://accounts.google.com/o/oauth2/auth?response_type=code&state=s1",
+        expires_in: 600,
+        interval: 1,
+        login_surface: "acp",
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    expect(
+      screen.getByText(/已在浏览器打开 Google 登录页/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "复制登录链接" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "重新打开登录页" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重新打开终端" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "打开 Antigravity" }),
+    ).not.toBeInTheDocument();
+
+    // 粘贴框直接展开，支持提交失败提示与 Enter / 按钮提交成功
+    const input = screen.getByRole("textbox", { name: "授权代码或回调地址" });
+    mocks.submitPaste.mockRejectedValueOnce(new Error("无效回调地址"));
+    await user.type(input, "bad-paste{enter}");
+    expect(mocks.submitPaste).toHaveBeenCalledWith("acp-flow-1", "bad-paste");
+    expect(await screen.findByText("无效回调地址")).toBeInTheDocument();
+    expect(mocks.toastError).toHaveBeenCalledWith("无效回调地址");
+
+    mocks.submitPaste.mockResolvedValueOnce(undefined);
+    await user.clear(input);
+    await user.type(input, "good-code");
+    await user.click(screen.getByRole("button", { name: "提交" }));
+    expect(mocks.submitPaste).toHaveBeenLastCalledWith(
+      "acp-flow-1",
+      "good-code",
+    );
+    expect(
+      await screen.findByText("已提交，正在完成登录…"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "重新打开登录页" }));
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      "https://accounts.google.com/o/oauth2/auth?response_type=code&state=s1",
+    );
+  });
+
+  it("respects disabled auto-open browser in ACP flow", () => {
+    window.localStorage.setItem("cc-switch.authCenter.openBrowser", "0");
+    const auth = baseAuth();
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "acp-flow-2",
+        user_code: "",
+        verification_uri:
+          "https://accounts.google.com/o/oauth2/auth?response_type=code&state=s2",
+        expires_in: 600,
+        interval: 1,
+        login_surface: "acp",
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    expect(screen.getByText(/登录链接已复制/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "复制登录链接" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重新打开登录页" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重新打开终端" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "打开 Antigravity" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "授权代码或回调地址" }),
+    ).toBeInTheDocument();
   });
 });

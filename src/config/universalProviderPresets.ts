@@ -47,7 +47,7 @@ const NEWAPI_DEFAULT_MODELS: UniversalProviderModels = {
     opusModel: "claude-opus-5",
   },
   codex: {
-    model: "gpt-5.6-sol",
+    model: "gpt-6.2-sol",
     reasoningEffort: "high",
   },
   gemini: {

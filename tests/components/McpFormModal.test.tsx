@@ -185,6 +185,54 @@ describe("McpFormModal (drawer)", () => {
     expect(mocks.upsert.mock.calls[0][0]).toMatchObject({ id: "linear" });
   });
 
+  it("retries only failed MCP imports after changing the target apps", async () => {
+    const saved = new Map<string, McpServer>();
+    mocks.upsert.mockImplementation(async (entry: McpServer) => {
+      if (entry.apps.pi && entry.server.type === "sse") {
+        throw new Error("Pi does not support SSE");
+      }
+      saved.set(entry.id, entry);
+    });
+    const { onSave } = renderForm({ visibleAppIds: ["claude", "pi"] });
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.paste"), {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            docs: { command: "docs-server" },
+            events: { type: "sse", url: "https://example.invalid/events" },
+            later: { command: "later-server" },
+          },
+        }),
+      },
+    });
+
+    const submit = () =>
+      screen.getByRole("button", { name: "mcpPage.drawer.addMany" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "later" }));
+    await userEvent.click(submit());
+    expect(onSave).not.toHaveBeenCalled();
+    expect(saved.get("docs")?.apps.pi).toBe(true);
+    expect(
+      screen.queryByRole("checkbox", { name: "docs" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "events" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "later" })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Pi" }));
+    await userEvent.click(submit());
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect({
+      submitted: mocks.upsert.mock.calls.map(([entry]) => entry.id),
+      docsEnabledForPi: saved.get("docs")?.apps.pi,
+    }).toEqual({
+      submitted: ["docs", "events", "events"],
+      docsEnabledForPi: true,
+    });
+    expect(saved.get("events")?.apps).toMatchObject({
+      claude: true,
+      pi: false,
+    });
+  });
+
   it("keeps hidden apps' flags when overwriting an existing server from a batch", async () => {
     // Hermes 从侧栏隐藏了：覆盖 figma 时它在 Hermes 的开关要原样带回，不能被当成关掉
     renderForm({

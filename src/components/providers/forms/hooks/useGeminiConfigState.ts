@@ -188,7 +188,7 @@ export function useGeminiConfigState({
   // 处理 Gemini Base URL 变化
   const handleGeminiBaseUrlChange = useCallback(
     (url: string) => {
-      const sanitized = url.trim().replace(/\/+$/, "");
+      const sanitized = url.trim();
       setGeminiBaseUrl(sanitized);
 
       const envObj = envStringToObj(geminiEnv);

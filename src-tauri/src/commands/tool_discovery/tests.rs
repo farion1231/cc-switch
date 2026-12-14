@@ -143,6 +143,29 @@ mod unmanaged_native_update {
     }
 }
 
+// Runs on Windows too: there a multi-segment join keeps the `/`.
+#[test]
+fn home_search_paths_use_native_separators() {
+    // `PathBuf` equality ignores the separator, so compare the raw strings:
+    // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
+    let home = crate::config::get_home_dir();
+    let paths = build_tool_search_paths("claude");
+    for expected in [
+        home.join(".local").join("bin"),
+        home.join(".npm-global").join("bin"),
+        home.join("n").join("bin"),
+        home.join(".volta").join("bin"),
+    ] {
+        assert!(
+            paths
+                .iter()
+                .any(|path| path.as_os_str() == expected.as_os_str()),
+            "missing {}",
+            expected.display()
+        );
+    }
+}
+
 #[test]
 fn infer_install_source_classifies_channels() {
     for (path, expected) in [
@@ -744,6 +767,14 @@ mod anchored_upgrade {
         assert!(paths.contains(&home.join(".pi").join("agent").join("bin")));
     }
 
+    #[test]
+    fn agy_search_paths_include_desktop_app_bin() {
+        // 只装了 Antigravity 桌面版时 agy 在 ~/.gemini/bin（#10105 / #10162）。
+        let home = crate::config::get_home_dir();
+        let paths = build_tool_search_paths("agy");
+        assert!(paths.contains(&home.join(".gemini").join("bin")));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_search_paths_include_pnpm_global_bin_dirs() {
@@ -1119,6 +1150,56 @@ fn foreign_shims_are_rejected() {
     ));
 }
 
+/// Linux VS Code links `/usr/bin/copilot` to its `copilot-shim` placeholder, which exits
+/// 127 with "GitHub Copilot CLI was not found"; it must read as not installed (#10228).
+#[cfg(unix)]
+#[test]
+fn symlinked_vscode_copilot_shim_is_not_an_install() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let shim = dir.path().join("share/code/bin/copilot-shim/copilot");
+    std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\necho 'GitHub Copilot CLI was not found.'\nexit 127\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(&shim, bin.join("copilot")).unwrap();
+
+    assert!(tool_executable_candidates("copilot", &bin).is_empty());
+    assert!(tool_executable_candidates("copilot", shim.parent().unwrap()).is_empty());
+    assert!(matches!(
+        scan_cli_version_in("copilot", std::slice::from_ref(&bin)),
+        ShellProbe::NotFound(_)
+    ));
+
+    // A real CLI elsewhere is still found, and other tools are not affected.
+    let real_bin = dir.path().join("npm/bin");
+    std::fs::create_dir_all(&real_bin).unwrap();
+    std::fs::write(real_bin.join("copilot"), "#!/bin/sh\necho 1.0.0\n").unwrap();
+    std::fs::set_permissions(
+        real_bin.join("copilot"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    assert_eq!(
+        tool_executable_candidates("copilot", &real_bin),
+        vec![real_bin.join("copilot")]
+    );
+    assert!(matches!(
+        scan_cli_version_in("copilot", &[bin.clone(), real_bin]),
+        ShellProbe::Found(version) if version == "1.0.0"
+    ));
+    assert_eq!(
+        tool_executable_candidates("codex", &bin),
+        vec![bin.join("codex")]
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn cli_path_env_skips_windows_apps_alias_dir() {
@@ -1250,6 +1331,74 @@ fn windows_opencode_desktop_sidecar_resolution() {
         windows_preferred_path_default("opencode", &raw, None),
         Some(standalone)
     );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn tern_managed_omp_is_excluded_but_standalone_omp_remains_default() {
+    let root = tempfile::tempdir().unwrap();
+    let managed_bin = root.path().join("managed").join("bin");
+    let standalone_bin = root.path().join("standalone");
+    std::fs::create_dir_all(&managed_bin).unwrap();
+    std::fs::create_dir_all(&standalone_bin).unwrap();
+
+    let managed = managed_bin.join("omp.exe");
+    let standalone = standalone_bin.join("omp.exe");
+    std::fs::write(&managed, "").unwrap();
+    std::fs::write(&standalone, "").unwrap();
+    std::fs::write(
+        root.path().join("managed").join("manager.json"),
+        r#"{"manager":"tern"}"#,
+    )
+    .unwrap();
+
+    assert!(tool_executable_candidates("omp", &managed_bin).is_empty());
+    assert_eq!(windows_preferred_tool_executable("omp", &managed), None);
+    assert_eq!(
+        windows_preferred_tool_executable("omp", &standalone),
+        Some(standalone.clone())
+    );
+    let raw = format!("{}\r\n{}\r\n", managed.display(), standalone.display());
+    assert_eq!(
+        windows_preferred_path_default("omp", &raw, None),
+        Some(standalone)
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn tern_bundle_is_distinguished_from_a_shared_bin_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = root.path().join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    let shared_omp = shared.join("omp.exe");
+    for file in [
+        shared_omp.clone(),
+        shared.join("tern.exe"),
+        shared.join("tern.com"),
+    ] {
+        std::fs::write(file, "").unwrap();
+    }
+
+    assert_eq!(
+        windows_preferred_tool_executable("omp", &shared_omp),
+        Some(shared_omp)
+    );
+
+    let bundle = root.path().join("Tern");
+    let resources = bundle.join("resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    let bundled_omp = resources.join("omp.exe");
+    for file in [
+        bundled_omp.clone(),
+        bundle.join("tern.exe"),
+        bundle.join("tern.com"),
+        resources.join("app.asar"),
+    ] {
+        std::fs::write(file, "").unwrap();
+    }
+
+    assert_eq!(windows_preferred_tool_executable("omp", &bundled_omp), None);
 }
 
 #[cfg(target_os = "windows")]
