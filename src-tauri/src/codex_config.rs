@@ -1377,7 +1377,18 @@ fn codex_catalog_input_modalities(
         ImageInputCapability::Unsupported => &["text"][..],
         ImageInputCapability::Supported | ImageInputCapability::Unknown => &["text", "image"][..],
     };
-    modalities.iter().map(|item| (*item).to_string()).collect()
+    let mut modalities: Vec<String> = modalities.iter().map(|item| (*item).to_string()).collect();
+    // 音频只认声明，不推断：没声明时 Codex 把音频附件当路径发成文字，请求照常成功；
+    // 声明了它才发 `input_audio`，接不了音频的上游会直接拒收。
+    let declares_audio = declared_modalities.is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item.trim().eq_ignore_ascii_case("audio"))
+    });
+    if declares_audio {
+        modalities.push("audio".to_string());
+    }
+    modalities
 }
 
 /// Canonical reasoning effort levels Codex understands, with the same
