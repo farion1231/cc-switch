@@ -2208,8 +2208,13 @@ fn zcode_link_takes_endpoint_and_key_from_config() {
 
 fn settings_with_models(app: &str, models: serde_json::Value) -> serde_json::Value {
     let config = BASE64_STANDARD.encode(json!({ "models": models }).to_string());
-    let url = format!("{}&config={}", provider_link(app, None), urlencoding_component(&config));
-    let request = parse_and_merge_config(&parse_deeplink_url(&url).expect("parse link")).expect("merge");
+    let url = format!(
+        "{}&config={}",
+        provider_link(app, None),
+        urlencoding_component(&config)
+    );
+    let request =
+        parse_and_merge_config(&parse_deeplink_url(&url).expect("parse link")).expect("merge");
     let app_type: AppType = app.parse().expect("app type");
     build_provider_from_request(&app_type, &request)
         .expect("build provider")
@@ -2238,7 +2243,10 @@ fn kimi_link_takes_window_and_capabilities_from_config_models() {
     );
     let model = only_model(&settings);
     assert_eq!(model["max_context_size"], json!(1048576));
-    assert_eq!(model["capabilities"], json!(["tool_use", "image_in", "thinking"]));
+    assert_eq!(
+        model["capabilities"],
+        json!(["tool_use", "image_in", "thinking"])
+    );
     assert_eq!(model["model"], json!("example-model"));
 
     // Without config the 128K default and tool_use-only capabilities stay.
@@ -2259,7 +2267,10 @@ fn config_models_reach_each_apps_native_fields() {
         } }),
     ));
     assert_eq!(opencode["name"], json!("example-model"));
-    assert_eq!(opencode["limit"], json!({ "context": 262144, "output": 32768 }));
+    assert_eq!(
+        opencode["limit"],
+        json!({ "context": 262144, "output": 32768 })
+    );
     assert_eq!(
         opencode["modalities"],
         json!({ "input": ["text", "image"], "output": ["text"] })
@@ -2340,6 +2351,10 @@ fn config_models_only_turn_support_on_and_ignore_everything_else() {
         "kimi",
         json!({ "example-model": { "max_context_size": "1048576", "capabilities": ["shell", "image_in"] } }),
     ));
-    assert_eq!(kimi["max_context_size"], json!(131072), "string token counts are ignored");
+    assert_eq!(
+        kimi["max_context_size"],
+        json!(131072),
+        "string token counts are ignored"
+    );
     assert_eq!(kimi["capabilities"], json!(["tool_use", "image_in"]));
 }

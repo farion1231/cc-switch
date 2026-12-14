@@ -33,7 +33,10 @@ pub(super) enum ModelShape {
 const KIMI_CAPABILITIES: &[&str] = &["image_in", "video_in", "thinking", "always_thinking"];
 
 /// The entry for `model` under `config.models`, if the link carries one.
-pub(super) fn linked_model_entry<'a>(config: Option<&'a Value>, model: &str) -> Option<&'a Map<String, Value>> {
+pub(super) fn linked_model_entry<'a>(
+    config: Option<&'a Value>,
+    model: &str,
+) -> Option<&'a Map<String, Value>> {
     let models = config?.get("models")?;
     match models {
         Value::Object(map) => map.get(model)?.as_object(),
@@ -64,7 +67,10 @@ fn lists_image(value: Option<&Value>) -> bool {
 }
 
 /// Fields to merge into the model entry the builder writes. Empty when the link carries none.
-pub(super) fn linked_model_fields(entry: Option<&Map<String, Value>>, shape: ModelShape) -> Map<String, Value> {
+pub(super) fn linked_model_fields(
+    entry: Option<&Map<String, Value>>,
+    shape: ModelShape,
+) -> Map<String, Value> {
     let mut out = Map::new();
     let Some(entry) = entry else {
         return out;
@@ -91,9 +97,16 @@ pub(super) fn linked_model_fields(entry: Option<&Map<String, Value>>, shape: Mod
             }
             let reasoning = entry.get("reasoning");
             let reasons = reasoning.and_then(Value::as_bool) == Some(true)
-                || reasoning.and_then(|r| r.get("enabled")).and_then(Value::as_bool) == Some(true);
+                || reasoning
+                    .and_then(|r| r.get("enabled"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
             if reasons {
-                let value = if shape == ModelShape::ZCode { json!({ "enabled": true }) } else { json!(true) };
+                let value = if shape == ModelShape::ZCode {
+                    json!({ "enabled": true })
+                } else {
+                    json!(true)
+                };
                 out.insert("reasoning".to_string(), value);
             }
             if shape == ModelShape::OpenCode && is_true(entry, "attachment") {

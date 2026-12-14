@@ -1251,7 +1251,12 @@ fn build_additive_app_settings(
     );
 
     if let Some(model) = &request.model {
-        let entry = model_entry(request, model, ModelShape::PiFamily, json!({ "id": model, "name": model }));
+        let entry = model_entry(
+            request,
+            model,
+            ModelShape::PiFamily,
+            json!({ "id": model, "name": model }),
+        );
         config.insert("models".to_string(), json!([entry]));
     }
 
@@ -1296,7 +1301,12 @@ fn build_hermes_settings(
     );
 
     if let Some(model) = &request.model {
-        let entry = model_entry(request, model, ModelShape::Hermes, json!({ "id": model, "name": model }));
+        let entry = model_entry(
+            request,
+            model,
+            ModelShape::Hermes,
+            json!({ "id": model, "name": model }),
+        );
         config.insert("models".to_string(), json!([entry]));
     }
 
@@ -1328,7 +1338,12 @@ fn build_pi_settings(
         "api".to_string(),
         json!(native_protocol(&AppType::Pi, api_format)),
     );
-    let entry = model_entry(request, model, ModelShape::PiFamily, json!({ "id": model, "name": model }));
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::PiFamily,
+        json!({ "id": model, "name": model }),
+    );
     config.insert("models".to_string(), json!([entry]));
     Ok(json!(config))
 }
@@ -1360,7 +1375,12 @@ fn build_custom_provider_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(app_type, request)?;
-    let entry = model_entry(request, model, ModelShape::OpenCode, json!({ "name": model }));
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::OpenCode,
+        json!({ "name": model }),
+    );
     Ok(json!({
         "name": request.name.clone().unwrap_or_default(),
         "kind": "custom",
@@ -1381,7 +1401,12 @@ fn build_workbuddy_settings(
     request: &DeepLinkImportRequest,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::WorkBuddy, request)?;
-    let entry = model_entry(request, model, ModelShape::WorkBuddy, json!({ "id": model, "supportsToolCall": true }));
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::WorkBuddy,
+        json!({ "id": model, "supportsToolCall": true }),
+    );
     Ok(json!({
         "vendor": request.name.clone().unwrap_or_default(),
         "url": get_primary_endpoint(request),
@@ -1409,7 +1434,10 @@ fn build_kimi_settings(
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(KIMI_LINK_CONTEXT_SIZE);
     let mut capabilities = vec![json!("tool_use")];
-    if let Some(extra) = linked.get("capabilities").and_then(serde_json::Value::as_array) {
+    if let Some(extra) = linked
+        .get("capabilities")
+        .and_then(serde_json::Value::as_array)
+    {
         capabilities.extend(extra.iter().cloned());
     }
     // 模型键先用模型名，定下供应商 id 后由 `namespace_kimi_models` 加前缀。
@@ -1467,7 +1495,12 @@ fn build_omp_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::Omp, request)?;
-    let entry = model_entry(request, model, ModelShape::PiFamily, json!({ "id": model, "name": model }));
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::PiFamily,
+        json!({ "id": model, "name": model }),
+    );
     Ok(json!({
         "baseUrl": get_primary_endpoint(request),
         "apiKey": request.api_key.clone().unwrap_or_default(),
