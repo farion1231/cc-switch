@@ -297,6 +297,52 @@ impl PromptService {
         Ok(())
     }
 
+    /// 切换客户端版本前调用：若目标版本目录已有未被库记录的非空提示词文件，且库里当前有
+    /// 启用项将会覆盖它，则先存成一条未启用的备份（不修改已启用项本身），再执行投影。
+    pub fn sync_to_live_preserving_existing(
+        state: &AppState,
+        app: AppType,
+    ) -> Result<(), AppError> {
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi) {
+            return Ok(());
+        }
+
+        let prompts = state.db.get_prompts(&app)?;
+        if prompts.values().any(|prompt| prompt.enabled) {
+            let target_path = prompt_file_path(&app)?;
+            if target_path.exists() {
+                let live_content = std::fs::read_to_string(&target_path)
+                    .map_err(|e| AppError::io(&target_path, e))?;
+                let content_exists = prompts
+                    .values()
+                    .any(|prompt| prompt.content.trim() == live_content.trim());
+                if !live_content.trim().is_empty() && !content_exists {
+                    let timestamp = get_unix_timestamp()?;
+                    let backup_id = unique_pi_backup_id(&prompts, timestamp);
+                    let backup_prompt = Prompt {
+                        id: backup_id.clone(),
+                        name: format!(
+                            "原始提示词 {}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M")
+                        ),
+                        content: live_content,
+                        description: Some("自动备份的原始提示词".to_string()),
+                        enabled: false,
+                        created_at: Some(timestamp),
+                        updated_at: Some(timestamp),
+                    };
+                    log::info!(
+                        "切换 {} 版本前备份目标提示词文件: {backup_id}",
+                        app.as_str()
+                    );
+                    state.db.save_prompt(&app, &backup_prompt)?;
+                }
+            }
+        }
+
+        Self::sync_to_live(state, app)
+    }
+
     /// Best-effort projection for every Prompt-capable application.
     pub fn sync_all_to_live(state: &AppState) -> Result<(), AppError> {
         let mut failures = Vec::new();
@@ -1014,5 +1060,126 @@ mod pi_prompt_tests {
         prompts.insert(second.id.clone(), second);
 
         assert_eq!(unique_pi_backup_id(&prompts, 42), "backup-42-3");
+    }
+
+    #[test]
+    #[serial]
+    fn workbuddy_sync_preserving_existing_backs_up_target_before_overwrite() {
+        let home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+
+        let settings = crate::settings::AppSettings {
+            workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Global),
+            ..Default::default()
+        };
+        crate::settings::update_settings(settings).unwrap();
+
+        let state = AppState::new(Arc::new(
+            Database::memory().expect("create in-memory database"),
+        ));
+        let enabled = Prompt {
+            id: "enabled".to_string(),
+            name: "Enabled".to_string(),
+            content: "cn active prompt".to_string(),
+            description: None,
+            enabled: true,
+            created_at: Some(1),
+            updated_at: Some(1),
+        };
+        state
+            .db
+            .save_prompt(&AppType::WorkBuddy, &enabled)
+            .expect("save enabled prompt");
+
+        let ai_memory = home.path().join(".workbuddy-ai/MEMORY.md");
+        write_text_file(&ai_memory, "handwritten global memory").expect("write target MEMORY.md");
+
+        PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy)
+            .expect("sync with backup");
+
+        // 目标文件被启用的提示词覆盖，原内容进了未启用备份，且启用项内容未被回填改写
+        assert_eq!(
+            std::fs::read_to_string(&ai_memory).expect("read target MEMORY.md"),
+            "cn active prompt"
+        );
+        let saved = state
+            .db
+            .get_prompts(&AppType::WorkBuddy)
+            .expect("load prompts");
+        assert_eq!(saved["enabled"].content, "cn active prompt");
+        assert!(saved["enabled"].enabled);
+        let backups: Vec<_> = saved
+            .values()
+            .filter(|p| p.id.starts_with("backup-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(!backups[0].enabled);
+        assert_eq!(backups[0].content, "handwritten global memory");
+
+        // 再次同步若内容已匹配库内提示词，不重复备份
+        write_text_file(&ai_memory, "handwritten global memory").expect("rewrite same content");
+        PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy)
+            .expect("second sync without duplicate backup");
+        let saved_again = state
+            .db
+            .get_prompts(&AppType::WorkBuddy)
+            .expect("reload prompts");
+        assert_eq!(
+            saved_again
+                .values()
+                .filter(|p| p.id.starts_with("backup-"))
+                .count(),
+            1
+        );
+
+        crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn workbuddy_sync_preserving_existing_leaves_target_untouched_when_none_enabled() {
+        let home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+
+        let settings = crate::settings::AppSettings {
+            workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Global),
+            ..Default::default()
+        };
+        crate::settings::update_settings(settings).unwrap();
+
+        let state = AppState::new(Arc::new(
+            Database::memory().expect("create in-memory database"),
+        ));
+        let disabled = Prompt {
+            id: "disabled".to_string(),
+            name: "Disabled".to_string(),
+            content: "unused".to_string(),
+            description: None,
+            enabled: false,
+            created_at: Some(1),
+            updated_at: Some(1),
+        };
+        state
+            .db
+            .save_prompt(&AppType::WorkBuddy, &disabled)
+            .expect("save disabled prompt");
+
+        let ai_memory = home.path().join(".workbuddy-ai/MEMORY.md");
+        write_text_file(&ai_memory, "keep me untouched").expect("write target MEMORY.md");
+
+        PromptService::sync_to_live_preserving_existing(&state, AppType::WorkBuddy)
+            .expect("sync without enabled prompt");
+
+        assert_eq!(
+            std::fs::read_to_string(&ai_memory).expect("read target MEMORY.md"),
+            "keep me untouched"
+        );
+        let saved = state
+            .db
+            .get_prompts(&AppType::WorkBuddy)
+            .expect("load prompts");
+        assert_eq!(saved.len(), 1);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

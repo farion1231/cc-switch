@@ -17,6 +17,7 @@ export type ToolVersions = Awaited<
 export interface AppsPageMocks {
   getToolVersions: Mock;
   getConfigStatus: Mock;
+  isDesktopAppInstalled: Mock;
   getAgyDesktopStatus: Mock;
   probeToolInstallations: Mock;
   listToolInstallations: Mock;
@@ -212,6 +213,7 @@ export function resetAppsPageMocks(
     exists: true,
     path: "/home/me/.workbuddy",
   });
+  mocks.isDesktopAppInstalled.mockReset().mockResolvedValue(true);
   mocks.getAgyDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.agyDesktopStatus);

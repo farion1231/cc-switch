@@ -233,6 +233,7 @@ describe("App integration with MSW", () => {
     resetProviderState();
     setSettings({
       firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
     });
     toastSuccessMock.mockReset();
@@ -315,27 +316,19 @@ describe("App integration with MSW", () => {
     expect(toastSuccessMock).toHaveBeenCalled();
   }, 10_000);
 
-  it("opens Qoder's provider picker from the standard app header and continues to native configuration", async () => {
-    let modelRequests = 0;
-    server.use(
-      http.post("http://tauri.local/get_qoder_models", () => {
-        modelRequests += 1;
-        return HttpResponse.json({ providers: {}, currentModel: "auto" });
-      }),
-    );
+  it("opens the shared add-provider dialog from Qoder's standard header", async () => {
     const { default: App } = await import("@/App");
     renderApp(App);
     await waitFor(() =>
       expect(screen.getByTestId("provider-list")).toBeInTheDocument(),
     );
     fireEvent.click(sidebarApp("Qoder CLI"));
-    await waitFor(() => expect(modelRequests).toBeGreaterThan(0));
-    expect(
-      await screen.findByRole("heading", {
-        name: /^(还没有供应商|provider.noProviders|No providers yet)$/,
-        hidden: true,
-      }),
-    ).toBeInTheDocument();
+    // Qoder 现在用通用的页头、新增对话框和供应商列表（这里都是替身）
+    await waitFor(() =>
+      expect(
+        document.querySelector("#content-area header")?.textContent,
+      ).toContain("Qoder CLI"),
+    );
     const header = document.querySelector(
       "#content-area header",
     ) as HTMLElement;
@@ -346,25 +339,8 @@ describe("App integration with MSW", () => {
       }),
     );
     expect(
-      await screen.findByRole("textbox", {
-        name: /^(搜索预设供应商|providerPreset.searchAriaLabel|Search provider presets)$/,
-        hidden: true,
-      }),
+      await screen.findByTestId("add-provider-dialog"),
     ).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /^(自定义配置|providerPreset.custom|Custom Configuration)$/,
-        hidden: true,
-      }),
-    );
-    expect(await screen.findByRole("form", { hidden: true })).toHaveAttribute(
-      "id",
-      "qoder-provider-form",
-    );
-    expect(screen.queryByTestId("add-provider-dialog")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/\/model|Add custom model/),
-    ).not.toBeInTheDocument();
   }, 15_000);
 
   it("refreshes the route pointer when the proxy fails over to another provider", async () => {

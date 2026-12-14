@@ -204,8 +204,9 @@ describe("McodeProviderForm", () => {
     expect(saved).not.toHaveProperty("npm");
     expect(saved.models).toHaveProperty("MiniMax-M4");
     expect(saved.models).toHaveProperty("MiniMax-M3.1-Flash");
+    expect(saved.models).toHaveProperty("DeepSeek-Flash");
     expect(saved.models).not.toHaveProperty("MiniMax-M3");
-    expect(submit.mock.calls[0][0].providerKey).toBe("cc-switch-mini-max");
+    expect(submit.mock.calls[0][0].providerKey).toBe("mini-max");
   });
 
   it("requires a well-formed, unused provider key for new providers", async () => {
@@ -227,7 +228,7 @@ describe("McodeProviderForm", () => {
     });
     const key = screen.getByLabelText(/opencode\.providerKey/);
     const save = screen.getByRole("button", { name: "Save" });
-    expect(key).toHaveValue("cc-switch-mini-max");
+    expect(key).toHaveValue("mini-max");
     expect(save).toBeEnabled();
 
     fireEvent.change(key, { target: { value: "" } });
@@ -411,6 +412,7 @@ describe("McodeProviderForm", () => {
     expect(Object.keys(mcode.settingsConfig.models)).toEqual([
       "MiniMax-M4",
       "MiniMax-M3.1-Flash",
+      "DeepSeek-Flash",
     ]);
     expect(mcode.settingsConfig).not.toHaveProperty("compat");
     expect(pi.settingsConfig.models).toBeInstanceOf(Array);

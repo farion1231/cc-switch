@@ -102,34 +102,45 @@ pub(super) fn apply_native_responses_request_compat(
             provider.id
         );
     }
-    if !crate::proxy::providers::provider_needs_responses_namespace_flatten(
+    // Namespace flattening and the xAI sanitizers are gated independently:
+    // a non-xAI route can need flattening alone (OpenCode-routed Muse,
+    // #10431) and must not receive xAI model remapping / schema stripping.
+    let outbound_model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if crate::proxy::providers::provider_needs_responses_namespace_flatten(
         provider,
-        body.get("model").and_then(Value::as_str),
-    ) {
-        return Ok(changed);
-    }
-    if crate::proxy::providers::transform_codex_responses_namespace::flatten_request_namespaces(
-        body,
-    )? {
+        outbound_model.as_deref(),
+    )
+        && crate::proxy::providers::transform_codex_responses_namespace::flatten_request_namespaces(
+            body,
+        )?
+    {
         changed = true;
         log::debug!(
             "[Codex] Flattened namespace tools for native Responses upstream (provider={})",
             provider.id
         );
     }
-    // Copilot already resolved against its live catalog; never replace that
-    // model with the card default. Direct xAI keeps its existing fallback.
-    let upstream_model = if keep_resolved_model || provider.is_github_copilot() {
-        None
-    } else {
-        crate::proxy::providers::codex_provider_upstream_model(provider)
-    };
-    changed |= crate::proxy::providers::transform_codex_responses_xai_sanitize::apply_xai_native_responses_request_compat(
-        body,
-        &provider.id,
-        upstream_model.as_deref(),
-        &provider.settings_config,
-    );
+    if crate::proxy::providers::provider_needs_xai_responses_sanitize(
+        provider,
+        outbound_model.as_deref(),
+    ) {
+        // Copilot already resolved against its live catalog; never replace that
+        // model with the card default. Direct xAI keeps its existing fallback.
+        let upstream_model = if keep_resolved_model || provider.is_github_copilot() {
+            None
+        } else {
+            crate::proxy::providers::codex_provider_upstream_model(provider)
+        };
+        changed |= crate::proxy::providers::transform_codex_responses_xai_sanitize::apply_xai_native_responses_request_compat(
+            body,
+            &provider.id,
+            upstream_model.as_deref(),
+            &provider.settings_config,
+        );
+    }
     Ok(changed)
 }
 

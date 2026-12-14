@@ -74,6 +74,16 @@ const BALANCE_URLS: &[&str] = &[
     "https://api.novita.ai/openai",
     "https://api.xiaomimimo.com/anthropic",
     "https://api.xiaomimimo.com/v1",
+    // 88API answers on 88api.ai and on its mainland China domain 88api.net,
+    // over HTTPS only.
+    "https://api.88api.ai",
+    "https://api.88api.net/v1",
+    "https://88api.net./v1",
+    "HTTPS://API.88API.NET:443/v1",
+    "http://api.88api.net/v1",
+    "https://88api.net.example.com/v1",
+    "https://example.com/88api.net/v1",
+    "api.88api.net/v1",
     // The MiMo Token Plan host takes a tp- key that cannot read the account balance.
     "https://token-plan-cn.xiaomimimo.com/v1",
     "HTTPS://API.DEEPSEEK.COM:443/v1",

@@ -239,9 +239,9 @@ pub async fn delete_backup_location(id: String) -> Result<u64, String> {
 
 /// 在文件管理器中显示一类备份所在的目录
 #[tauri::command]
-pub async fn reveal_backup_location(id: String) -> Result<bool, String> {
+pub async fn reveal_backup_location(handle: tauri::AppHandle, id: String) -> Result<bool, String> {
     let dir = crate::services::backup_storage::location_dir(&id)?;
-    tauri_plugin_opener::reveal_item_in_dir(&dir).map_err(|e| format!("打开文件夹失败: {e}"))?;
+    crate::host_open::reveal_path(&handle, &dir).map_err(|e| format!("打开文件夹失败: {e}"))?;
     Ok(true)
 }
 

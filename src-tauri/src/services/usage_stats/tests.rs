@@ -1141,19 +1141,31 @@ fn test_backfill_new_model_pricing_after_upgrade() -> Result<(), AppError> {
             "OpenAI/GPT-6-SOL@HIGH",
             "codex",
             3_000_000,
-            ["2.000000", "10.000000", "0.200000", "2.500000", "14.700000"],
+            ["4.000000", "15.000000", "0.400000", "5.000000", "24.400000"],
         ),
         (
             "OpenAI/GPT-6.1-SOL@HIGH",
             "codex",
             3_000_000,
-            ["2.000000", "10.000000", "0.100000", "2.500000", "14.600000"],
+            ["4.000000", "15.000000", "0.200000", "5.000000", "24.200000"],
+        ),
+        (
+            "gpt-6.3-astra",
+            "codex",
+            3_000_000,
+            [
+                "16.000000",
+                "60.000000",
+                "0.800000",
+                "20.000000",
+                "96.800000",
+            ],
         ),
         (
             "gpt-6-luna",
             "codex",
             3_000_000,
-            ["0.100000", "0.500000", "0.010000", "0.125000", "0.735000"],
+            ["0.200000", "0.750000", "0.020000", "0.250000", "1.220000"],
         ),
         (
             "gpt-5.6-cyber",
@@ -1200,7 +1212,7 @@ fn test_backfill_new_model_pricing_after_upgrade() -> Result<(), AppError> {
         conn.execute(
             "DELETE FROM model_pricing WHERE model_id IN
                  ('claude-opus-5-5', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-cyber',
-                  'gpt-5.5-pro', 'gpt-4o-mini', 'qwen4-max')",
+                  'gpt-5.5-pro', 'gpt-4o-mini', 'qwen4-max', 'gpt-6.3-astra')",
             [],
         )?;
         for (model, app, input, _) in &cases {
@@ -5326,6 +5338,64 @@ fn app_and_pricing_filters_use_matching_indexes() -> Result<(), AppError> {
     );
     let plan: String = conn.query_row("EXPLAIN QUERY PLAN SELECT input_cost_per_million FROM model_pricing WHERE model_id = ? COLLATE NOCASE", ["GPT-5"], |row| row.get(3))?;
     assert!(plan.contains("idx_model_pricing_nocase"), "{plan}");
+    Ok(())
+}
+
+#[test]
+fn dotted_claude_pricing_rows_answer_to_dashed_models_without_overriding_matches(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    // #10433: models.dev aggregators import Claude rows with a dotted version.
+    conn.execute(
+        "DELETE FROM model_pricing WHERE model_id = 'claude-mythos-5-2'",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
+         VALUES ('claude-mythos-5.2', 'kilo', '1', '2'),
+                ('claude-dual-5.2', 'dotted', '3', '4'),
+                ('claude-dual-5-2', 'dashed', '5', '6'),
+                ('claude-pref-5.2', 'dotted', '7', '8'),
+                ('claude-pref-5-2-fast', 'prefix', '9', '10'),
+                ('claude-pref-5-2-high', 'same as dotted', '7', '8'),
+                ('Claude-Case-5.2', 'dotted', '11', '12'),
+                ('claude-case-5.2', 'later dup', '13', '14'),
+                ('gpt-novel-9.1', 'dotted', '15', '16'),
+                ('claude-gpt-9.1', 'desktop', '17', '18')",
+        [],
+    )?;
+    let catalog = PricingCatalog::load(&conn)?;
+    let input_price = |model: &str| -> Result<Option<String>, AppError> {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+        Ok(sql.map(|row| row.0))
+    };
+
+    for (model, expected) in [
+        ("claude-mythos-5-2", Some("1")),
+        ("CLAUDE-MYTHOS-5-2", Some("1")),
+        ("claude-mythos-5-2-20261201", Some("1")),
+        ("anthropic/claude-mythos-5-2", Some("1")),
+        ("claude-mythos-5.2", Some("1")),
+        // A dashed row still wins over its dotted twin.
+        ("claude-dual-5-2", Some("5")),
+        // So does an existing prefix match.
+        ("claude-pref-5-2", Some("9")),
+        // Case variants keep the first row by rowid.
+        ("claude-case-5-2", Some("11")),
+        // Dots stay significant outside Anthropic's own models.
+        ("gpt-novel-9-1", None),
+        ("claude-gpt-9-1", None),
+    ] {
+        assert_eq!(input_price(model)?.as_deref(), expected, "{model}");
+    }
+    // The base is billed through its prefix row, so its dotted twin's price must not
+    // merge an effort tier into it.
+    assert_eq!(
+        statistics_model(&conn, "claude-pref-5-2-high")?,
+        "claude-pref-5-2-high"
+    );
     Ok(())
 }
 
