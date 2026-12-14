@@ -111,7 +111,7 @@ Die Plattform unterstützt außerdem Parallelität auf Unternehmensniveau, eine 
 
 <tr>
 <td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>Danke an SudoCode für die Unterstützung dieses Projekts! SudoCode bietet Claude Code und Codex einen gemeinsamen API-Endpunkt – ein Schlüssel funktioniert mit beiden Tools. Die Konsole schlüsselt Token-Verbrauch und Kosten jeder Anfrage nach Modell auf, sodass Sie Ihre Ausgaben stets im Blick haben. SudoCode bietet CC-Switch-Nutzern einen besonderen Vorteil: Registrieren Sie sich über <a href="https://links.sudocode.chat/cc-switch-web">diesen Link</a> und treten Sie der QQ-Gruppe 1030742788 bei, um einen Tagespass im Wert von 10 CNY ¥ zu erhalten!</td>
+<td>Danke an SudoCode für die Unterstützung dieses Projekts! SudoCode bietet Claude Code und Codex einen gemeinsamen API-Endpunkt – ein Schlüssel funktioniert mit beiden Tools. Die Konsole schlüsselt Token-Verbrauch und Kosten jeder Anfrage nach Modell auf, sodass Sie Ihre Ausgaben stets im Blick haben. SudoCode bietet CC-Switch-Nutzern einen besonderen Vorteil: Wer sich über <a href="https://links.sudocode.chat/cc-switch-web">diesen Link</a> registriert, erhält 10 CNY ¥, Team-Pläne gibt es ab 10 % Rabatt. Treten Sie der QQ-Gruppe 1030742788 bei, um mehr über Angebote zu erfahren und sich mit anderen Nutzern auszutauschen!</td>
 </tr>
 
 <tr>

@@ -111,7 +111,7 @@ The platform also supports enterprise-grade concurrency, a dedicated admin conso
 
 <tr>
 <td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>Thanks to SudoCode for sponsoring this project! SudoCode gives Claude Code and Codex one shared API endpoint, so a single key works with both tools. Its console breaks down the token usage and cost of every request by model, so you always know where your spend goes. SudoCode offers CC Switch users a special perk: register via <a href="https://links.sudocode.chat/cc-switch-web">this link</a>, then join QQ group 1030742788 to claim a day pass worth ¥10!</td>
+<td>Thanks to SudoCode for sponsoring this project! SudoCode gives Claude Code and Codex one shared API endpoint, so a single key works with both tools. Its console breaks down the token usage and cost of every request by model, so you always know where your spend goes. SudoCode offers CC Switch users a special perk: sign up via <a href="https://links.sudocode.chat/cc-switch-web">this link</a> to get CNY ¥10, and team plans start at 10% off. Join QQ group 1030742788 for more offers and to swap tips with other users!</td>
 </tr>
 
 <tr>
