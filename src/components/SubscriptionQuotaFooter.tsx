@@ -9,14 +9,12 @@ import {
   type SubscriptionQuota,
 } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
-import { quotaLinePace } from "@/components/quota/quotaPace";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   creditsBreakdownItem,
   creditsLine,
   failedLines,
   resetCreditsLine,
-  resetText,
   tierLine,
   type QuotaBreakdown,
   type QuotaDisplay,
@@ -176,20 +174,19 @@ export function tierBreakdown(
 ): QuotaBreakdown | null {
   const known = tiers.filter((tier) => tier.name in TIER_I18N_KEYS);
   if (collapseInlineGroups(known).length === known.length) return null;
-  const now = Date.now();
   return {
     title: t("quota.windows.title"),
     openLabel: t("quota.windows.showAll"),
+    queriedAt,
     items: known.map((tier) => {
       const label = tierLabel(t, tier.name);
       const line = tierLine(t, tier, label, { display, paceDisabled });
       return {
         key: tier.name,
         label,
-        hint: resetText(t, line, now) ?? undefined,
         value: line.value ?? line.text,
         tone: line.tone,
-        pace: quotaLinePace(line, { now, queriedAt }),
+        paceLine: line,
         resetsAt: line.resetsAt,
       };
     }),

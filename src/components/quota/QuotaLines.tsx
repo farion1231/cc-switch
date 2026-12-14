@@ -1,4 +1,10 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Check, Clock, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -9,8 +15,10 @@ import {
   FAILED_LINE_KEY,
   countdownStr,
   formatRelativeTime,
+  hasLiveQuotaLine,
   lineHint,
   resetText,
+  resolveQuotaLine,
   type QuotaBreakdown,
   type QuotaLine,
   type QuotaTone,
@@ -233,11 +241,19 @@ export function QuotaLines({
   onRefresh,
   breakdown,
 }: QuotaLinesProps) {
-  const { t } = useTranslation();
-  const now = useNow(Boolean(queriedAt) || lines.some((line) => line.resetsAt));
+  const { t, i18n } = useTranslation();
+  const locale = i18n?.language;
+  const clockActive =
+    Boolean(queriedAt) || lines.some((line) => hasLiveQuotaLine(line));
+  const now = useNow(clockActive);
+  const liveNow = clockActive ? now : undefined;
+  const resolvedLines = lines.flatMap((line) => {
+    const resolved = resolveQuotaLine(t, line, now, locale);
+    return resolved ? [resolved] : [];
+  });
   const refresh = useClickRefreshFeedback(
     loading,
-    lines.some((line) => line.key === FAILED_LINE_KEY),
+    resolvedLines.some((line) => line.key === FAILED_LINE_KEY),
   );
   const spinning = refresh.phase === "spinning";
   // 点过之后，鼠标移出 / 焦点离开之前不再露 ↻：否则 ✓ 一消失，还停在上面的鼠标又把 ↻ 叫出来
@@ -245,11 +261,31 @@ export function QuotaLines({
   // 拆开布局时刷新区不止一块，悬停改用状态记（见下）
   const [hovered, setHovered] = useState(false);
   const ResultIcon = refresh.phase === "failed" ? X : Check;
-  const rows = cardRows(lines, max);
+  const rows = cardRows(resolvedLines, max);
+  const split = rows.some((row) => row.some((line) => line.breakdown));
+  const layoutKind =
+    rows.length === 0
+      ? "empty"
+      : !onRefresh
+        ? "static"
+        : breakdown
+          ? "dropdown"
+          : split
+            ? "split"
+            : "single";
+  // 实时到期把 SplitQuotaColumn 收回单按钮时，旧节点卸载不会触发 mouseleave，切布局时清掉悬停/静默态
+  const prevLayoutRef = useRef(layoutKind);
+  useEffect(() => {
+    if (prevLayoutRef.current !== layoutKind) {
+      prevLayoutRef.current = layoutKind;
+      setHovered(false);
+      setQuiet(false);
+    }
+  }, [layoutKind]);
   if (rows.length === 0) return null;
 
   const title = [
-    ...lines.map((line) =>
+    ...resolvedLines.map((line) =>
       [
         lineHint(t, line, now),
         formatQuotaPaceHint(t, quotaLinePace(line, { now, queriedAt })),
@@ -343,7 +379,6 @@ export function QuotaLines({
     },
     onBlur: () => setQuiet(false),
   };
-  const split = rows.some((row) => row.some((line) => line.breakdown));
   const icon =
     refresh.phase === "succeeded" || refresh.phase === "failed" ? (
       <ResultIcon
@@ -380,6 +415,7 @@ export function QuotaLines({
       <DropdownQuotaColumn
         rows={rows}
         now={now}
+        liveNow={liveNow}
         queriedAt={queriedAt}
         breakdown={breakdown}
         className={className}
@@ -396,6 +432,7 @@ export function QuotaLines({
       <SplitQuotaColumn
         rows={rows}
         now={now}
+        liveNow={liveNow}
         queriedAt={queriedAt}
         className={className}
         title={title}
@@ -444,6 +481,7 @@ interface RefreshProps {
 function DropdownQuotaColumn({
   rows,
   now,
+  liveNow,
   queriedAt,
   breakdown,
   className,
@@ -454,6 +492,7 @@ function DropdownQuotaColumn({
 }: {
   rows: QuotaLine[][];
   now: number;
+  liveNow?: number;
   queriedAt?: number | null;
   breakdown: QuotaBreakdown;
   className: string;
@@ -485,6 +524,8 @@ function DropdownQuotaColumn({
         </button>
         <QuotaBreakdownRow
           breakdown={breakdown}
+          queriedAt={queriedAt}
+          liveNow={liveNow}
           align="end"
           className="flex min-w-0 flex-col items-end text-fg-2"
         >
@@ -534,6 +575,7 @@ function DropdownQuotaColumn({
 function SplitQuotaColumn({
   rows,
   now,
+  liveNow,
   queriedAt,
   className,
   title,
@@ -544,6 +586,7 @@ function SplitQuotaColumn({
 }: {
   rows: QuotaLine[][];
   now: number;
+  liveNow?: number;
   queriedAt?: number | null;
   className: string;
   title: string;
@@ -605,6 +648,8 @@ function SplitQuotaColumn({
                     <QuotaBreakdownRow
                       line={line}
                       breakdown={line.breakdown!}
+                      queriedAt={queriedAt}
+                      liveNow={liveNow}
                       align="end"
                       className="flex items-center gap-0.5"
                     >
@@ -696,10 +741,16 @@ export function QuotaBars({
   footer,
   className,
 }: QuotaBarsProps) {
-  const { t } = useTranslation();
-  const now = useNow(
-    Boolean(queriedAt) || rows.some(({ line }) => line.resetsAt),
-  );
+  const { t, i18n } = useTranslation();
+  const locale = i18n?.language;
+  const clockActive =
+    Boolean(queriedAt) || rows.some(({ line }) => hasLiveQuotaLine(line));
+  const now = useNow(clockActive);
+  const liveNow = clockActive ? now : undefined;
+  const resolvedRows = rows.flatMap((row) => {
+    const line = resolveQuotaLine(t, row.line, now, locale);
+    return line ? [{ ...row, line }] : [];
+  });
 
   return (
     <div
@@ -736,7 +787,7 @@ export function QuotaBars({
         </div>
       )}
       <div className="flex flex-col gap-1">
-        {rows.map(({ label, line, note }) => {
+        {resolvedRows.map(({ label, line, note }) => {
           const width = barPercent(line);
           const pace = quotaLinePace(line, { now, queriedAt });
           const paceHint = formatQuotaPaceHint(t, pace);
@@ -785,6 +836,8 @@ export function QuotaBars({
               key={line.key}
               line={line}
               breakdown={line.breakdown}
+              queriedAt={queriedAt}
+              liveNow={liveNow}
               className={BAR_ROW_CLASS}
             >
               {cells}
