@@ -1669,7 +1669,9 @@ export function PiProviderForm({
 
             <div className="space-y-3 border-l border-border pl-3">
               <div className="flex items-center justify-between gap-3">
-                <FormLabel>
+                <FormLabel
+                  className={canSkipModels ? undefined : REQUIRED_LABEL}
+                >
                   {t("opencode.models", { defaultValue: "模型配置" })}
                 </FormLabel>
                 <div className="flex gap-1">

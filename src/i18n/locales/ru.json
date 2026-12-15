@@ -2332,7 +2332,7 @@
     "empty": "Endpoint'ы отсутствуют"
   },
   "codexConfig": {
-    "authJson": "auth.json (JSON) *",
+    "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Содержимое конфигурации auth.json для Codex",
     "authJsonStorageHint": "В режиме маршрутизации здесь показана сохранённая авторизация, а не действующий auth.json.",

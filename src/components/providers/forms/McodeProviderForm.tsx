@@ -18,7 +18,7 @@ import {
 } from "@/config/dshProviderPresets";
 import { mcodePresetModelSources } from "@/config/presetModelMetadata";
 import { BasicFormFields } from "./BasicFormFields";
-import { useFormIssues } from "./hooks";
+import { useFormIssues, useModelIdIssues } from "./hooks";
 import {
   NAME_FIELD,
   type FormIssue,
@@ -176,6 +176,7 @@ export function McodeProviderForm({
   });
   const name = form.watch("name");
   const apiKeyRequired = !(appId === "dsh" && config.apiKeyEnv);
+  const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
   const issues: FormIssue[] = !jsonValid
     ? [
         {
@@ -206,6 +207,7 @@ export function McodeProviderForm({
         ...(Object.keys(config.models ?? {}).length
           ? []
           : modelIssues(t, OPENCODE_FIELD_IDS.addModel, [])),
+        ...modelIdIssues,
       ];
   const { errorFor, blockSave } = useFormIssues(issues, presetId);
   const update = (next: McodeConfig, key = providerKey) => {
@@ -365,6 +367,7 @@ export function McodeProviderForm({
             }}
             required={{ apiKey: apiKeyRequired, baseUrl: true, models: true }}
             errorFor={errorFor}
+            onModelIdIssue={onModelIdIssue}
           />
         </fieldset>
         {isNative ? (

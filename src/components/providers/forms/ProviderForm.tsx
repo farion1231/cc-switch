@@ -196,6 +196,7 @@ import {
   useCodexOauth,
   useXaiOauth,
   useFormIssues,
+  useModelIdIssues,
   useSoftSaveConfirm,
 } from "./hooks";
 import { codexTomlError } from "./hooks/useCodexTomlValidation";
@@ -1799,6 +1800,7 @@ function ProviderFormFull({
     }
   };
 
+  const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
   const issues: FormIssue[] = [
     ...(providerKeyField
       ? providerKeyIssues(t, providerKeyField.id, {
@@ -1815,6 +1817,7 @@ function ProviderFormFull({
       : []),
     ...nameIssues(t, isNameEmpty ? "" : "-"),
     ...appIssues(),
+    ...modelIdIssues,
     // 具体的语法错误由编辑器下面的 FormMessage 显示
     ...(settingsBroken ? [{ field: "settingsConfig", message: "" }] : []),
   ];
@@ -3143,6 +3146,7 @@ function ProviderFormFull({
                 models: !canInheritOpencodeDefinition,
               }}
               errorFor={errorFor}
+              onModelIdIssue={onModelIdIssue}
               npm={opencodeForm.opencodeNpm}
               onNpmChange={opencodeForm.handleOpencodeNpmChange}
               apiKey={opencodeForm.opencodeApiKey}
@@ -3261,6 +3265,8 @@ function ProviderFormFull({
               onAutoSelectChange={setEndpointAutoSelect}
               models={zcodeForm.zcodeModels}
               onModelsChange={zcodeForm.handleZcodeModelsChange}
+              errorFor={errorFor}
+              onModelIdIssue={onModelIdIssue}
             />
           )}
 

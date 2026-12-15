@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -173,6 +179,75 @@ describe("shared provider form validation", () => {
       `${appId}-model-1-id`,
       "providerForm.validation.modelIdDuplicate",
     );
+  });
+
+  describe.each([
+    [
+      "opencode",
+      {
+        npm: "@ai-sdk/openai-compatible",
+        options: { baseURL: "https://example.com/v1", apiKey: "k" },
+      },
+    ],
+    [
+      "zcode",
+      {
+        kind: "openai-compatible",
+        options: { baseURL: "https://example.com/v1", apiKey: "k" },
+      },
+    ],
+  ] as const)("renaming a %s model", (appId, settings) => {
+    const mountModels = () =>
+      mount(appId, {
+        name: "Relay",
+        settingsConfig: {
+          ...settings,
+          models: { one: { name: "One" }, two: { name: "Two" } },
+        },
+      });
+    const rename = (value: string) => {
+      const input = document.getElementById(`${appId}-two-id`)!;
+      fireEvent.focus(input);
+      type(`${appId}-two-id`, value);
+      fireEvent.blur(input);
+    };
+    const savedModels = async (submit: ReturnType<typeof vi.fn>) => {
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      return Object.keys(
+        JSON.parse(submit.mock.calls[0][0].settingsConfig).models,
+      );
+    };
+
+    it.each([
+      ["one", "providerForm.validation.modelIdDuplicate"],
+      ["", "providerForm.validation.modelIdRequired"],
+    ])("keeps the unusable ID %j and blocks saving", async (id, message) => {
+      const { submit, save } = await mountModels();
+      rename(id);
+      expect(document.getElementById(`${appId}-two-id`)).toHaveValue(id);
+      await expectSaveBlocked(save, submit, `${appId}-two-id`, message);
+    });
+
+    it("applies the kept ID once the model using it is removed", async () => {
+      const { submit, save } = await mountModels();
+      rename("one");
+      const row = document
+        .getElementById(`${appId}-one-id`)!
+        .closest(".space-y-2")!;
+      fireEvent.click([...row.querySelectorAll("button")].at(-1)!);
+      fireEvent.click(save);
+      expect(await savedModels(submit)).toEqual(["one"]);
+    });
+
+    it("commits on Enter instead of submitting the old ID", async () => {
+      const { submit, save } = await mountModels();
+      const input = document.getElementById(`${appId}-two-id`)!;
+      act(() => input.focus());
+      type(`${appId}-two-id`, "three");
+      expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+      fireEvent.click(save);
+      expect(await savedModels(submit)).toEqual(["one", "three"]);
+    });
   });
 
   it("opens the advanced section on a broken request override", async () => {

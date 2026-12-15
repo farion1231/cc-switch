@@ -1,4 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  type ComponentProps,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
 import { Label } from "@/components/ui/label";
@@ -294,6 +300,7 @@ interface OpenCodeFormFieldsProps {
     models?: boolean;
   };
   errorFor?: (field: string) => string | undefined;
+  onModelIdIssue?: ComponentProps<typeof ModelIdInput>["onIssue"];
 }
 
 /** 表单校验按这些元素 id 定位字段 */
@@ -328,6 +335,7 @@ export function OpenCodeFormFields({
   onExtraOptionsChange,
   required,
   errorFor,
+  onModelIdIssue,
 }: OpenCodeFormFieldsProps) {
   const { t } = useTranslation();
   const npmError = errorFor?.(OPENCODE_FIELD_IDS.npm);
@@ -933,7 +941,7 @@ export function OpenCodeFormFields({
             {Object.entries(models).map(([key, model]) => (
               <div key={key} className="space-y-2">
                 {/* Model row */}
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Button
                     type="button"
                     variant="ghost"
@@ -956,6 +964,8 @@ export function OpenCodeFormFields({
                       id={`opencode-${key}-id`}
                       modelId={key}
                       isTaken={isModelIdTaken}
+                      onIssue={onModelIdIssue}
+                      error={errorFor?.(`opencode-${key}-id`)}
                       onChange={(newId) => handleModelIdChange(key, newId)}
                       placeholder={t("opencode.modelId", {
                         defaultValue: "Model ID",

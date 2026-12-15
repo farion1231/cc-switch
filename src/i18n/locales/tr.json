@@ -2245,7 +2245,7 @@
     "empty": "Uç nokta yok"
   },
   "codexConfig": {
-    "authJson": "auth.json (JSON) *",
+    "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Codex auth.json yapılandırma içeriği",
     "authJsonStorageHint": "Yönlendirme modunda bu, canlı auth.json'u değil, depolanan kimlik doğrulamasını gösterir.",

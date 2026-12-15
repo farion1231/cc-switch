@@ -2332,7 +2332,7 @@
     "empty": "Keine Endpunkte"
   },
   "codexConfig": {
-    "authJson": "auth.json (JSON) *",
+    "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Inhalt der Codex-Konfiguration auth.json",
     "authJsonStorageHint": "Im Routing-Modus wird die gespeicherte Authentifizierung angezeigt, nicht die aktive auth.json.",

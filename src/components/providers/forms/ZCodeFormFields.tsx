@@ -1,4 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  type ComponentProps,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -71,6 +77,9 @@ interface ZCodeFormFieldsProps {
   // Models
   models: Record<string, ZCodeModel>;
   onModelsChange: (models: Record<string, ZCodeModel>) => void;
+
+  errorFor?: (field: string) => string | undefined;
+  onModelIdIssue?: ComponentProps<typeof ModelIdInput>["onIssue"];
 }
 
 export function ZCodeFormFields({
@@ -97,6 +106,8 @@ export function ZCodeFormFields({
   onAutoSelectChange,
   models,
   onModelsChange,
+  errorFor,
+  onModelIdIssue,
 }: ZCodeFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -421,7 +432,7 @@ export function ZCodeFormFields({
           <div className="space-y-2">
             {Object.entries(models).map(([key, model]) => (
               <div key={key} className="space-y-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Button
                     type="button"
                     variant="ghost"
@@ -443,6 +454,8 @@ export function ZCodeFormFields({
                     id={`zcode-${key}-id`}
                     modelId={key}
                     isTaken={isModelIdTaken}
+                    onIssue={onModelIdIssue}
+                    error={errorFor?.(`zcode-${key}-id`)}
                     onChange={(newId) => handleModelIdChange(key, newId)}
                     placeholder={t("zcode.modelId", {
                       defaultValue: "Model ID",
