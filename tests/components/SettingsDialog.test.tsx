@@ -1,9 +1,21 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import "@testing-library/jest-dom";
-import { createContext, useContext, type ComponentProps } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ComponentProps } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "@/components/settings/SettingsPage";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { orderAppIds } from "@/config/appConfig";
+import { APP_IDS } from "@/config/appSpecs";
+import { writeInstalledAppsCache } from "@/hooks/useAppDisplayOrder";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -20,14 +32,8 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: tMock }),
 }));
 
-vi.mock("@/hooks/useProxyStatus", () => ({
-  useProxyStatus: () => ({
-    isRunning: false,
-    takeoverStatus: null,
-    startProxyServer: vi.fn(),
-    stopWithRestore: vi.fn(),
-    isPending: false,
-  }),
+vi.mock("@/components/theme-provider", () => ({
+  useTheme: () => ({ theme: "system", setTheme: vi.fn() }),
 }));
 
 interface SettingsMock {
@@ -36,6 +42,7 @@ interface SettingsMock {
   isSaving: boolean;
   isPortable: boolean;
   appConfigDir?: string;
+  initialAppConfigDir?: string;
   resolvedDirs: Record<string, string>;
   requiresRestart: boolean;
   updateSettings: ReturnType<typeof vi.fn>;
@@ -51,21 +58,25 @@ interface SettingsMock {
   acknowledgeRestart: ReturnType<typeof vi.fn>;
 }
 
+const savedSettings = {
+  showInTray: true,
+  minimizeToTrayOnClose: true,
+  enableClaudePluginIntegration: false,
+  language: "zh",
+  claudeConfigDir: "/claude",
+  codexConfigDir: "/codex",
+};
+
 const createSettingsMock = (overrides: Partial<SettingsMock> = {}) => {
   const base: SettingsMock = {
-    settings: {
-      showInTray: true,
-      minimizeToTrayOnClose: true,
-      enableClaudePluginIntegration: false,
-      language: "zh",
-      claudeConfigDir: "/claude",
-      codexConfigDir: "/codex",
-    },
+    settings: { ...savedSettings },
     isLoading: false,
     isSaving: false,
     isPortable: false,
     appConfigDir: "/app-config",
+    initialAppConfigDir: "/app-config",
     resolvedDirs: {
+      appConfig: "/app-config",
       claude: "/claude",
       codex: "/codex",
     },
@@ -86,62 +97,40 @@ const createSettingsMock = (overrides: Partial<SettingsMock> = {}) => {
   return { ...base, ...overrides };
 };
 
-interface ImportExportMock {
-  selectedFile: string;
-  status: string;
-  errorMessage: string | null;
-  backupId: string | null;
-  isImporting: boolean;
-  selectImportFile: ReturnType<typeof vi.fn>;
-  importConfig: ReturnType<typeof vi.fn>;
-  exportConfig: ReturnType<typeof vi.fn>;
-  clearSelection: ReturnType<typeof vi.fn>;
-  resetStatus: ReturnType<typeof vi.fn>;
-}
-
-const createImportExportMock = (overrides: Partial<ImportExportMock> = {}) => {
-  const base: ImportExportMock = {
-    selectedFile: "",
-    status: "idle",
-    errorMessage: null,
-    backupId: null,
-    isImporting: false,
-    selectImportFile: vi.fn(),
-    importConfig: vi.fn(),
-    exportConfig: vi.fn(),
-    clearSelection: vi.fn(),
-    resetStatus: vi.fn(),
-  };
-
-  return { ...base, ...overrides };
-};
+const createImportExportMock = () => ({
+  selectedFile: "/tmp/config.sql",
+  status: "idle",
+  errorMessage: null,
+  backupId: null,
+  isImporting: false,
+  selectImportFile: vi.fn(),
+  importConfig: vi.fn(),
+  exportConfig: vi.fn(),
+  clearSelection: vi.fn(),
+  resetStatus: vi.fn(),
+});
 
 let settingsMock = createSettingsMock();
 let importExportMock = createImportExportMock();
-const useImportExportSpy = vi.fn();
-let lastUseImportExportOptions: Record<string, unknown> | undefined;
 
 vi.mock("@/hooks/useSettings", () => ({
   useSettings: () => settingsMock,
 }));
 
 vi.mock("@/hooks/useImportExport", () => ({
-  useImportExport: (options?: Record<string, unknown>) =>
-    useImportExportSpy(options),
+  useImportExport: () => importExportMock,
 }));
 
+vi.mock("@/lib/query", () => ({
+  useSettingsQuery: () => ({ data: savedSettings }),
+}));
+
+const restartMock = vi.fn().mockResolvedValue(true);
 vi.mock("@/lib/api", () => ({
   settingsApi: {
-    restart: vi.fn().mockResolvedValue(true),
+    restart: (...args: unknown[]) => restartMock(...args),
   },
 }));
-
-const TabsContext = createContext<{
-  value: string;
-  onValueChange?: (value: string) => void;
-}>({
-  value: "general",
-});
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: any) =>
@@ -153,264 +142,225 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogDescription: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock("@/components/ui/tabs", () => {
-  return {
-    Tabs: ({ value, onValueChange, children }: any) => (
-      <TabsContext.Provider value={{ value, onValueChange }}>
-        <div data-testid="tabs">{children}</div>
-      </TabsContext.Provider>
-    ),
-    TabsList: ({ children }: any) => <div>{children}</div>,
-    TabsTrigger: ({ value, children }: any) => {
-      const ctx = useContext(TabsContext);
-      return (
-        <button type="button" onClick={() => ctx.onValueChange?.(value)}>
-          {children}
-        </button>
-      );
-    },
-    TabsContent: ({ value, children }: any) => {
-      const ctx = useContext(TabsContext);
-      if (ctx.value !== value) return null;
-      return <div data-testid={`tab-${value}`}>{children}</div>;
-    },
-  };
-});
-
-vi.mock("@/components/settings/LanguageSettings", () => ({
-  LanguageSettings: ({ value, onChange }: any) => (
-    <div>
-      <span>language:{value}</span>
-      <button onClick={() => onChange("en")}>change-language</button>
-    </div>
-  ),
-}));
-
-vi.mock("@/components/settings/ThemeSettings", () => ({
-  ThemeSettings: () => <div>theme-settings</div>,
-}));
-
-vi.mock("@/components/settings/WindowSettings", () => ({
-  WindowSettings: ({ onChange }: any) => (
-    <button onClick={() => onChange({ minimizeToTrayOnClose: false })}>
-      window-settings
-    </button>
-  ),
-}));
-
-vi.mock("@/components/settings/DirectorySettings", () => ({
-  DirectorySettings: ({
-    onBrowseDirectory,
-    onResetDirectory,
-    onDirectoryChange,
-    onBrowseAppConfig,
-    onResetAppConfig,
-    onAppConfigChange,
-  }: any) => (
-    <div>
-      <button onClick={() => onBrowseDirectory("claude")}>
-        browse-directory
-      </button>
-      <button onClick={() => onResetDirectory("claude")}>
-        reset-directory
-      </button>
-      <button onClick={() => onDirectoryChange("codex", "/new/path")}>
-        change-directory
-      </button>
-      <button onClick={() => onBrowseAppConfig()}>browse-app-config</button>
-      <button onClick={() => onResetAppConfig()}>reset-app-config</button>
-      <button onClick={() => onAppConfigChange("/app/new")}>
-        change-app-config
-      </button>
-    </div>
-  ),
-}));
-
 vi.mock("@/components/settings/AboutSection", () => ({
   AboutSection: ({ isPortable }: any) => <div>about:{String(isPortable)}</div>,
 }));
-
 vi.mock("@/components/settings/WebdavSyncSection", () => ({
-  WebdavSyncSection: ({ config }: any) => (
-    <div>webdav-sync-section:{config?.baseUrl ?? "none"}</div>
-  ),
+  WebdavSyncSection: () => <div>webdav-sync-section</div>,
 }));
-
-let settingsApi: any;
+vi.mock("@/components/settings/BackupListSection", () => ({
+  BackupListSection: () => <div>backup-list-section</div>,
+}));
+vi.mock("@/components/settings/LogConfigPanel", () => ({
+  LogConfigPanel: () => <div>log-config-panel</div>,
+}));
+vi.mock("@/components/settings/ProxyTabContent", () => ({
+  ProxyTabContent: () => <div>proxy-tab-content</div>,
+}));
+vi.mock("@/components/settings/GlobalProxySettings", () => ({
+  GlobalProxySettings: () => <div>global-proxy-settings</div>,
+}));
+vi.mock("@/components/settings/CodexAuthSettings", () => ({
+  CodexAuthSettings: () => <div>codex-auth-settings</div>,
+}));
 
 const renderSettingsPage = (
   props?: Partial<ComponentProps<typeof SettingsPage>>,
 ) => {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-    },
-  });
-  return render(
+  const client = createTestQueryClient();
+  const allProps = {
+    section: "general" as const,
+    onOpenApps: vi.fn(),
+    onOpenApp: vi.fn(),
+    ...props,
+  };
+  const view = render(
     <QueryClientProvider client={client}>
-      <SettingsPage open={true} onOpenChange={vi.fn()} {...props} />
+      <SettingsPage {...allProps} />
     </QueryClientProvider>,
   );
+  return {
+    ...view,
+    props: allProps,
+    rerenderWith: (next: Partial<ComponentProps<typeof SettingsPage>>) =>
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <SettingsPage {...allProps} {...next} />
+        </QueryClientProvider>,
+      ),
+  };
 };
 
-describe("SettingsPage Component", () => {
-  beforeEach(async () => {
+describe("SettingsPage", () => {
+  beforeEach(() => {
     tMock.mockImplementation((key: string) => key);
     settingsMock = createSettingsMock();
     importExportMock = createImportExportMock();
-    useImportExportSpy.mockReset();
-    useImportExportSpy.mockImplementation(
-      (options?: Record<string, unknown>) => {
-        lastUseImportExportOptions = options;
-        return importExportMock;
-      },
-    );
-    lastUseImportExportOptions = undefined;
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
-    settingsApi = (await import("@/lib/api")).settingsApi;
-    settingsApi.restart.mockClear();
+    restartMock.mockClear();
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("should not render form content when loading", () => {
+  it("shows a spinner instead of the form while loading", () => {
     settingsMock = createSettingsMock({ settings: null, isLoading: true });
 
     renderSettingsPage();
 
-    expect(screen.queryByText("language:zh")).not.toBeInTheDocument();
-    // 加载状态下显示 spinner 而不是表单内容
+    expect(
+      screen.queryByText("settings.general.appearance"),
+    ).not.toBeInTheDocument();
     expect(document.querySelector(".animate-spin")).toBeInTheDocument();
   });
 
-  it("should reset import/export status when dialog transitions to open", () => {
-    const client = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <SettingsPage open={false} onOpenChange={vi.fn()} />
-      </QueryClientProvider>,
-    );
+  it("titles the page with the current section", () => {
+    renderSettingsPage({ section: "network" });
 
-    importExportMock.resetStatus.mockClear();
-
-    rerender(
-      <QueryClientProvider client={client}>
-        <SettingsPage open={true} onOpenChange={vi.fn()} />
-      </QueryClientProvider>,
-    );
-
-    expect(importExportMock.resetStatus).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: "settings.sections.network",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("global-proxy-settings")).toBeInTheDocument();
   });
 
-  it("should render general and advanced tabs and trigger child callbacks", () => {
-    const onOpenChange = vi.fn();
-    // 设置 selectedFile 后，按钮显示 settings.import（可执行导入）
-    importExportMock = createImportExportMock({
-      selectedFile: "/tmp/config.json",
+  it("places IP diagnostics under Network, after the global proxy", () => {
+    renderSettingsPage({ section: "network" });
+    const proxy = screen.getByText("global-proxy-settings");
+    const diagnostics = screen.getByRole("heading", {
+      name: "settings.ipDiagnostics.title",
     });
+    expect(
+      proxy.compareDocumentPosition(diagnostics) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 
-    renderSettingsPage({ onOpenChange });
+  it("saves general switches immediately and links to the Apps page", async () => {
+    const { props } = renderSettingsPage();
 
-    expect(screen.getByText("language:zh")).toBeInTheDocument();
-    expect(screen.getByText("theme-settings")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("change-language"));
-    expect(settingsMock.updateSettings).toHaveBeenCalledWith({
-      language: "en",
-    });
-
-    fireEvent.click(screen.getByText("window-settings"));
+    fireEvent.click(
+      screen.getByRole("switch", { name: "settings.minimizeToTray" }),
+    );
     expect(settingsMock.updateSettings).toHaveBeenCalledWith({
       minimizeToTrayOnClose: false,
     });
+    await waitFor(() =>
+      expect(settingsMock.autoSaveSettings).toHaveBeenCalledWith({
+        minimizeToTrayOnClose: false,
+      }),
+    );
 
-    fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByText("settings.advanced.cloudSync.title"));
-    expect(screen.getByText("webdav-sync-section:none")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("settings.advanced.data.title"));
+    fireEvent.click(
+      screen.getByRole("switch", { name: "settings.general.checkToolUpdates" }),
+    );
+    await waitFor(() =>
+      expect(settingsMock.autoSaveSettings).toHaveBeenCalledWith({
+        checkToolUpdatesOnStartup: true,
+      }),
+    );
 
-    // 有文件时，点击导入按钮执行 importConfig
+    fireEvent.click(
+      screen.getByRole("button", { name: /settings\.general\.goToApps/ }),
+    );
+    expect(props.onOpenApps).toHaveBeenCalledTimes(1);
+  });
+
+  it("rolls a failed autosave back and reports it", async () => {
+    settingsMock = createSettingsMock({
+      autoSaveSettings: vi.fn().mockRejectedValue(new Error("disk full")),
+    });
+
+    renderSettingsPage();
+    fireEvent.click(
+      screen.getByRole("switch", { name: "settings.minimizeToTray" }),
+    );
+
+    await waitFor(() =>
+      expect(settingsMock.updateSettings).toHaveBeenLastCalledWith({
+        minimizeToTrayOnClose: true,
+      }),
+    );
+    expect(toastErrorMock).toHaveBeenCalledWith("settings.saveFailedGeneric");
+  });
+
+  it("wires import, export and sync into the data section", () => {
+    renderSettingsPage({ section: "data" });
+
     fireEvent.click(screen.getByRole("button", { name: /settings\.import/ }));
     expect(importExportMock.importConfig).toHaveBeenCalled();
-
     fireEvent.click(
       screen.getByRole("button", { name: "settings.exportConfig" }),
     );
     expect(importExportMock.exportConfig).toHaveBeenCalled();
-
-    // 清除选择按钮
     fireEvent.click(screen.getByRole("button", { name: "common.clear" }));
     expect(importExportMock.clearSelection).toHaveBeenCalled();
+
+    expect(screen.getByText("webdav-sync-section")).toBeInTheDocument();
+    expect(screen.getByText("backup-list-section")).toBeInTheDocument();
+    expect(screen.getByText("log-config-panel")).toBeInTheDocument();
   });
 
-  it("should reset tab content scroll position when switching settings tabs", () => {
-    const { container } = renderSettingsPage();
-    const scrollContainer = container.querySelector(
-      ".overflow-y-auto",
-    ) as HTMLDivElement | null;
-
-    expect(scrollContainer).not.toBeNull();
-
-    scrollContainer!.scrollTop = 640;
-    fireEvent.click(screen.getByText("settings.tabAdvanced"));
-
-    expect(scrollContainer!.scrollTop).toBe(0);
-  });
-
-  it("should pass onImportSuccess callback to useImportExport hook", async () => {
-    const onImportSuccess = vi.fn();
-
-    renderSettingsPage({ onImportSuccess });
-
-    expect(useImportExportSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ onImportSuccess }),
-    );
-    expect(lastUseImportExportOptions?.onImportSuccess).toBe(onImportSuccess);
-
-    if (typeof lastUseImportExportOptions?.onImportSuccess === "function") {
-      await lastUseImportExportOptions.onImportSuccess();
-    }
-    expect(onImportSuccess).toHaveBeenCalledTimes(1);
-  });
-
-  it("should call saveSettings and close dialog when clicking save", async () => {
-    const onOpenChange = vi.fn();
-    importExportMock = createImportExportMock();
-
-    renderSettingsPage({ onOpenChange });
-
-    // 保存按钮在 advanced tab 中
-    fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByRole("button", { name: /common\.save/ }));
-
-    await waitFor(() => {
-      expect(settingsMock.saveSettings).toHaveBeenCalledTimes(1);
-      expect(importExportMock.clearSelection).toHaveBeenCalledTimes(1);
-      expect(importExportMock.resetStatus).toHaveBeenCalledTimes(2);
-      expect(settingsMock.acknowledgeRestart).toHaveBeenCalledTimes(1);
-      expect(onOpenChange).toHaveBeenCalledWith(false);
+  it("drives per-app directories and saves only after a change", async () => {
+    const { container, rerenderWith } = renderSettingsPage({
+      section: "appConfig",
     });
+
+    const appSections = container.querySelectorAll(
+      'section[id^="app-config-"]',
+    );
+    expect(Array.from(appSections).map((el) => el.id)).toEqual(
+      APP_IDS.map((id) => `app-config-${id}`),
+    );
+    const copilotSection = container.querySelector("#app-config-copilot");
+    expect(copilotSection).not.toBeNull();
+    expect(
+      copilotSection?.querySelector('[role="switch"]'),
+    ).toBeInTheDocument();
+    expect(copilotSection?.querySelector("input")).toBeInTheDocument();
+
+    expect(screen.getByText("codex-auth-settings")).toBeInTheDocument();
+    // 没改过目录：没有保存按钮
+    expect(
+      screen.queryByRole("button", { name: "common.save" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "settings.browseDirectory" })[0],
+    );
+    expect(settingsMock.browseDirectory).toHaveBeenCalledWith("claude");
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "settings.resetDefault" })[1],
+    );
+    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("claude-desktop");
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "settings.resetDefault" })[2],
+    );
+    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("codex");
+
+    settingsMock = createSettingsMock({
+      settings: { ...savedSettings, codexConfigDir: "/new/codex" },
+    });
+    rerenderWith({ section: "appConfig" });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(settingsMock.saveSettings).toHaveBeenCalledTimes(1),
+    );
+    expect(settingsMock.acknowledgeRestart).toHaveBeenCalledTimes(1);
   });
 
-  it("should show restart prompt and allow immediate restart after save", async () => {
+  it("asks to restart after moving the data directory", async () => {
     settingsMock = createSettingsMock({
-      requiresRestart: true,
+      appConfigDir: "/moved",
       saveSettings: vi.fn().mockResolvedValue({ requiresRestart: true }),
     });
 
-    renderSettingsPage();
+    renderSettingsPage({ section: "data" });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
 
     expect(
       await screen.findByText("settings.restartRequired"),
     ).toBeInTheDocument();
-
     fireEvent.click(screen.getByText("settings.restartNow"));
 
     await waitFor(() => {
@@ -421,53 +371,466 @@ describe("SettingsPage Component", () => {
     });
   });
 
-  it("should allow postponing restart and close dialog without restarting", async () => {
-    const onOpenChange = vi.fn();
+  it("lets the restart wait", async () => {
     settingsMock = createSettingsMock({ requiresRestart: true });
 
-    renderSettingsPage({ onOpenChange });
+    renderSettingsPage();
 
     expect(
       await screen.findByText("settings.restartRequired"),
     ).toBeInTheDocument();
-
     fireEvent.click(screen.getByText("settings.restartLater"));
 
-    await waitFor(() => {
-      expect(onOpenChange).toHaveBeenCalledWith(false);
-      expect(settingsMock.acknowledgeRestart).toHaveBeenCalledTimes(1);
-    });
-
-    expect(settingsApi.restart).not.toHaveBeenCalled();
-    expect(toastSuccessMock).not.toHaveBeenCalled();
-    expect(toastErrorMock).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(settingsMock.acknowledgeRestart).toHaveBeenCalledTimes(1),
+    );
+    expect(restartMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("settings.restartRequired")).toBeNull();
   });
 
-  it("should trigger directory management callbacks inside advanced tab", () => {
-    renderSettingsPage();
+  it("scrolls back to the top when the section changes", () => {
+    const { container, rerenderWith } = renderSettingsPage();
+    const scrollContainer = container.querySelector(
+      "#main-content",
+    ) as HTMLDivElement;
 
-    fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByText("settings.advanced.configDir.title"));
+    scrollContainer.scrollTop = 640;
+    rerenderWith({ section: "about" });
 
-    fireEvent.click(screen.getByText("browse-directory"));
-    expect(settingsMock.browseDirectory).toHaveBeenCalledWith("claude");
+    expect(scrollContainer.scrollTop).toBe(0);
+    expect(screen.getByText("about:false")).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByText("reset-directory"));
-    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("claude");
+  describe("app configuration navigation", () => {
+    let frames: Map<number, FrameRequestCallback>;
+    let now: number;
 
-    fireEvent.click(screen.getByText("change-directory"));
-    expect(settingsMock.updateDirectory).toHaveBeenCalledWith(
-      "codex",
-      "/new/path",
+    beforeEach(() => {
+      frames = new Map();
+      now = 0;
+      let frameId = 0;
+      vi.stubGlobal(
+        "requestAnimationFrame",
+        (callback: FrameRequestCallback) => {
+          frames.set(++frameId, callback);
+          return frameId;
+        },
+      );
+      vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+      vi.stubGlobal("matchMedia", () => ({ matches: false }));
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    const advanceFrames = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        now += 50;
+        const callbacks = [...frames.values()];
+        frames.clear();
+        callbacks.forEach((callback) => callback(now));
+      }
+    };
+
+    const startNavigation = () => {
+      const view = renderSettingsPage({
+        section: "appConfig",
+        appConfigScrollTarget: "pi",
+      });
+      const container =
+        view.container.querySelector<HTMLDivElement>("#main-content")!;
+      const target =
+        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      Object.defineProperties(container, {
+        clientHeight: { value: 500 },
+        scrollHeight: { value: 1500 },
+      });
+      vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 700, 500),
+      );
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 1000, 700, 100),
+      );
+      const highlight = { cancel: vi.fn(), onfinish: null };
+      const animate = vi.fn().mockReturnValue(highlight);
+      target.animate = animate;
+      advanceFrames(2);
+      expect(container.scrollTop).toBeGreaterThan(0);
+      expect(container.scrollTop).toBeLessThan(608);
+      expect(animate).not.toHaveBeenCalled();
+      return { ...view, scrollContainer: container, animate, highlight };
+    };
+
+    it.each(["wheel", "touchstart", "pointerdown", "keyboard", "scrollbar"])(
+      "preserves user scrolling and skips highlighting after %s takes over",
+      (input) => {
+        const { scrollContainer, animate } = startNavigation();
+        if (input === "keyboard") {
+          expect(fireEvent.keyDown(window, { key: "PageUp" })).toBe(true);
+        } else if (input !== "scrollbar") {
+          expect(
+            fireEvent(
+              scrollContainer,
+              new Event(input, { bubbles: true, cancelable: true }),
+            ),
+          ).toBe(true);
+        }
+        // 浏览器处理用户输入后的位置，后续动画帧不得把它拉回定位轨迹。
+        scrollContainer.scrollTop = 27;
+        advanceFrames(12);
+        expect(scrollContainer.scrollTop).toBe(27);
+        expect(animate).not.toHaveBeenCalled();
+      },
     );
 
-    fireEvent.click(screen.getByText("browse-app-config"));
-    expect(settingsMock.browseAppConfigDir).toHaveBeenCalledTimes(1);
+    it("finishes normal navigation and flashes twice after reaching the target", () => {
+      const { scrollContainer, animate } = startNavigation();
+      advanceFrames(12);
+      expect(scrollContainer.scrollTop).toBe(608);
+      expect(animate).toHaveBeenCalledTimes(1);
+      expect(animate).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ iterations: 2 }),
+      );
+    });
 
-    fireEvent.click(screen.getByText("reset-app-config"));
-    expect(settingsMock.resetAppConfigDir).toHaveBeenCalledTimes(1);
+    it("does not treat cursor movement in a directory input as page scrolling", () => {
+      const { scrollContainer, animate } = startNavigation();
+      fireEvent.keyDown(scrollContainer.querySelector("input")!, {
+        key: "ArrowUp",
+      });
+      advanceFrames(12);
+      expect(scrollContainer.scrollTop).toBe(608);
+      expect(animate).toHaveBeenCalledTimes(1);
+    });
 
-    fireEvent.click(screen.getByText("change-app-config"));
-    expect(settingsMock.updateAppConfigDir).toHaveBeenCalledWith("/app/new");
+    it("cancels an active highlight when the user starts scrolling", () => {
+      const { scrollContainer, highlight } = startNavigation();
+      advanceFrames(12);
+      fireEvent.wheel(scrollContainer);
+      expect(highlight.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("renders the side selector only on appConfig and defaults active to claude", () => {
+      const { rerenderWith } = renderSettingsPage({ section: "general" });
+      expect(
+        screen.queryByRole("navigation", {
+          name: "settings.appConfig.quickJump",
+        }),
+      ).not.toBeInTheDocument();
+
+      rerenderWith({ section: "appConfig" });
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const buttons = within(nav).getAllByRole("button");
+      expect(
+        buttons.map((button) => button.getAttribute("data-app-nav")),
+      ).toEqual(APP_IDS);
+      expect(
+        buttons.map((button) => button.getAttribute("aria-label")),
+      ).toEqual(APP_IDS.map((id) => APP_DISPLAY_NAME[id]));
+      expect(buttons[0]).toHaveAttribute("aria-current", "location");
+      expect(buttons[1]).not.toHaveAttribute("aria-current");
+    });
+
+    it("marks apps with unsaved directory changes in the side selector", () => {
+      settingsMock = createSettingsMock({
+        settings: { ...savedSettings, codexConfigDir: "/new/codex" },
+      });
+      renderSettingsPage({ section: "appConfig" });
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const codexBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="codex"]',
+      )!;
+      const claudeBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="claude"]',
+      )!;
+      expect(
+        within(codexBtn).getByRole("img", {
+          name: "settings.appConfig.unsavedChanges",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(claudeBtn).queryByRole("img", {
+          name: "settings.appConfig.unsavedChanges",
+        }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("jumps to the top of the clicked app and flashes twice", () => {
+      const view = renderSettingsPage({ section: "appConfig" });
+      const container =
+        view.container.querySelector<HTMLDivElement>("#main-content")!;
+      const target =
+        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      Object.defineProperties(container, {
+        clientHeight: { value: 500 },
+        scrollHeight: { value: 1500 },
+      });
+      vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 700, 500),
+      );
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 824, 700, 100),
+      );
+      const highlight = { cancel: vi.fn(), onfinish: null };
+      const animate = vi.fn().mockReturnValue(highlight);
+      target.animate = animate;
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const piBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="pi"]',
+      )!;
+      fireEvent.click(piBtn);
+
+      expect(piBtn).toHaveAttribute("aria-current", "location");
+      advanceFrames(12);
+      expect(container.scrollTop).toBe(800);
+      expect(animate).toHaveBeenCalledTimes(1);
+      expect(animate).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ iterations: 2 }),
+      );
+    });
+
+    it("highlights the appConfigScrollTarget in the side selector", () => {
+      const view = renderSettingsPage({
+        section: "appConfig",
+        appConfigScrollTarget: "pi",
+      });
+      const nav = view.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const piBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="pi"]',
+      )!;
+      expect(piBtn).toHaveAttribute("aria-current", "location");
+    });
+
+    it("updates the active side selector item when scrolling manually", () => {
+      const view = renderSettingsPage({ section: "appConfig" });
+      const container =
+        view.container.querySelector<HTMLDivElement>("#main-content")!;
+      Object.defineProperties(container, {
+        clientHeight: { value: 500, configurable: true },
+        scrollHeight: { value: 2000, configurable: true },
+      });
+      vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 700, 500),
+      );
+
+      // Simulate sections positioned so codex crosses the 64px top threshold
+      APP_IDS.forEach((id, idx) => {
+        const el = view.container.querySelector<HTMLElement>(
+          `#app-config-${id}`,
+        )!;
+        vi.spyOn(el, "getBoundingClientRect").mockImplementation(() => {
+          const top = idx * 120 - container.scrollTop;
+          return new DOMRect(0, top, 700, 100);
+        });
+      });
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+
+      // Scroll to codex (idx = 2, offset = 240; at scrollTop = 200, top = 40 <= 64)
+      container.scrollTop = 200;
+      fireEvent.scroll(container);
+      act(() => {
+        advanceFrames(1);
+      });
+
+      expect(nav.querySelector('button[data-app-nav="codex"]')).toHaveAttribute(
+        "aria-current",
+        "location",
+      );
+
+      // Scroll to bottom -> selects the last app
+      const lastApp = APP_IDS[APP_IDS.length - 1];
+      container.scrollTop = 1500;
+      fireEvent.scroll(container);
+      act(() => {
+        advanceFrames(1);
+      });
+
+      expect(
+        nav.querySelector(`button[data-app-nav="${lastApp}"]`),
+      ).toHaveAttribute("aria-current", "location");
+    });
+
+    it("supports Arrow, Home, and End keyboard navigation in the side selector", () => {
+      renderSettingsPage({ section: "appConfig" });
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const buttons = within(nav).getAllByRole("button");
+
+      buttons[0].focus();
+      expect(document.activeElement).toBe(buttons[0]);
+
+      fireEvent.keyDown(buttons[0], { key: "ArrowDown" });
+      expect(document.activeElement).toBe(buttons[1]);
+
+      fireEvent.keyDown(buttons[1], { key: "ArrowUp" });
+      expect(document.activeElement).toBe(buttons[0]);
+
+      fireEvent.keyDown(buttons[0], { key: "End" });
+      expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+
+      fireEvent.keyDown(buttons[buttons.length - 1], { key: "Home" });
+      expect(document.activeElement).toBe(buttons[0]);
+    });
+
+    it("orders app config cards and side nav identically to AppsPage (installed first in appOrder)", () => {
+      const installedMap = Object.fromEntries(
+        APP_IDS.map((id) => [id, id === "codex" || id === "pi"]),
+      ) as Record<(typeof APP_IDS)[number], boolean>;
+      writeInstalledAppsCache(installedMap);
+
+      settingsMock = createSettingsMock({
+        settings: {
+          ...savedSettings,
+          appOrder: ["pi", "codex", "claude"],
+        },
+      });
+      const { container } = renderSettingsPage({ section: "appConfig" });
+
+      const expectedBaseOrder = orderAppIds(["pi", "codex", "claude"]);
+      const expectedOrder = [
+        ...expectedBaseOrder.filter((id) => installedMap[id]),
+        ...expectedBaseOrder.filter((id) => !installedMap[id]),
+      ];
+
+      // Both AppConfigSection cards and AppConfigSideNav icons follow the exact same order
+      const sectionIds = Array.from(
+        container.querySelectorAll('section[id^="app-config-"]'),
+      ).map((el) => el.id.replace("app-config-", ""));
+      expect(sectionIds).toEqual(expectedOrder);
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const buttons = within(nav).getAllByRole("button");
+      expect(
+        buttons.map((button) => button.getAttribute("data-app-nav")),
+      ).toEqual(expectedOrder);
+      expect(buttons[0]).toHaveAttribute("aria-current", "location");
+
+      const separator = within(nav).getByRole("separator");
+      expect(separator).toBeInTheDocument();
+
+      // Installed apps (pi, codex) precede the separator; uninstalled apps follow it
+      const lastInstalledBtn = buttons[1];
+      const firstUninstalledBtn = buttons[2];
+      expect(
+        lastInstalledBtn.compareDocumentPosition(separator) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        separator.compareDocumentPosition(firstUninstalledBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      lastInstalledBtn.focus();
+      fireEvent.keyDown(lastInstalledBtn, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(firstUninstalledBtn);
+
+      // Scrollspy tracks the reordered list (bottom reaches last item in expectedOrder)
+      const scrollContainer =
+        container.querySelector<HTMLDivElement>("#main-content")!;
+      Object.defineProperties(scrollContainer, {
+        clientHeight: { value: 500, configurable: true },
+        scrollHeight: { value: 2000, configurable: true },
+      });
+      scrollContainer.scrollTop = 1500;
+      fireEvent.scroll(scrollContainer);
+      act(() => {
+        advanceFrames(1);
+      });
+      expect(buttons[buttons.length - 1]).toHaveAttribute(
+        "aria-current",
+        "location",
+      );
+    });
+
+    it("shows top/bottom overflow cues and step-scrolls when the dock overflows", () => {
+      renderSettingsPage({ section: "appConfig" });
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      Object.defineProperties(nav, {
+        clientHeight: { value: 200, configurable: true },
+        scrollHeight: { value: 540, configurable: true },
+      });
+
+      fireEvent.scroll(nav);
+      expect(
+        screen.queryByRole("button", { name: "settings.appConfig.scrollUp" }),
+      ).not.toBeInTheDocument();
+      const downBtn = screen.getByRole("button", {
+        name: "settings.appConfig.scrollDown",
+      });
+      expect(downBtn).toBeInTheDocument();
+
+      // Ensure stepScroll updates scrollTop cleanly even if jsdom defines a no-op scrollBy
+      nav.scrollBy = undefined as unknown as typeof nav.scrollBy;
+      fireEvent.click(downBtn);
+      expect(nav.scrollTop).toBe(112);
+      expect(
+        screen.getByRole("button", { name: "settings.appConfig.scrollUp" }),
+      ).toBeInTheDocument();
+
+      nav.scrollTop = 340;
+      fireEvent.scroll(nav);
+      expect(
+        screen.queryByRole("button", { name: "settings.appConfig.scrollDown" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("cancels pending jump frames and listeners when SettingsPage unmounts mid-scroll", () => {
+      const view = renderSettingsPage({ section: "appConfig" });
+      const container =
+        view.container.querySelector<HTMLDivElement>("#main-content")!;
+      const target =
+        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      Object.defineProperties(container, {
+        clientHeight: { value: 500 },
+        scrollHeight: { value: 1500 },
+      });
+      vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 700, 500),
+      );
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 824, 700, 100),
+      );
+      const animate = vi.fn();
+      target.animate = animate;
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const piBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="pi"]',
+      )!;
+      fireEvent.click(piBtn);
+      advanceFrames(2);
+      expect(container.scrollTop).toBeGreaterThan(0);
+      const scrollTopAtUnmount = container.scrollTop;
+
+      view.unmount();
+      advanceFrames(12);
+      expect(container.scrollTop).toBe(scrollTopAtUnmount);
+      expect(animate).not.toHaveBeenCalled();
+    });
   });
 });

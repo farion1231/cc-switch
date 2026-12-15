@@ -4,6 +4,7 @@ import { FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -12,10 +13,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { Download, Plus, Trash2, ChevronRight, Loader2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ApiKeySection, ModelDropdown } from "./shared";
+import {
+  ApiKeySection,
+  FieldError,
+  GptContextWindowHint,
+  ModelDropdown,
+  TokenLimitInput,
+  fieldErrorProps,
+} from "./shared";
+import { REQUIRED_LABEL } from "./BasicFormFields";
+import { positiveInteger } from "@/lib/modelMetadata";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -23,6 +33,10 @@ import {
 } from "@/lib/api/model-fetch";
 import { openclawApiProtocols } from "@/config/openclawProviderPresets";
 import type { ProviderCategory, OpenClawModel } from "@/types";
+import { useCommittableRef } from "@/hooks/useLatestRef";
+import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { openclawPresetModelSources } from "@/config/presetModelMetadata";
+import { fillOpenClawModel, metadataFilledAnything } from "./modelMetadataFill";
 
 interface OpenClawFormFieldsProps {
   // Base URL
@@ -49,7 +63,14 @@ interface OpenClawFormFieldsProps {
   // User-Agent
   userAgent: boolean;
   onUserAgentChange: (checked: boolean) => void;
+
+  /** 按元素 id 取要显示的红字 */
+  errorFor?: (field: string) => string | undefined;
 }
+
+/** 一行模型 ID 输入框的元素 id，表单校验按它定位 */
+export const openclawModelIdField = (index: number) =>
+  `openclaw-model-${index}-id`;
 
 export function OpenClawFormFields({
   baseUrl,
@@ -67,6 +88,7 @@ export function OpenClawFormFields({
   onModelsChange,
   userAgent,
   onUserAgentChange,
+  errorFor,
 }: OpenClawFormFieldsProps) {
   const { t } = useTranslation();
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -172,6 +194,35 @@ export function OpenClawFormFields({
     onModelsChange(newModels);
   };
 
+  // 选中拉取到的模型：改 ID，再补上它已知的窗口、输出上限、推理、模态和价格。
+  // 补全可能晚到，要用最新的列表和回调提交。
+  const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
+  const fillModelMetadata = useModelMetadataFill({
+    baseUrl,
+    presets: openclawPresetModelSources,
+    prefetch: fetchedModels.length > 0,
+  });
+  const handleSelectFetchedModel = (index: number, id: string) => {
+    commitModels(
+      modelsRef.current.map((model, i) =>
+        i === index ? { ...model, id } : model,
+      ),
+    );
+    // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
+    const rowKey = modelKeysRef.current[index];
+    fillModelMetadata(id, (metadata) => {
+      const at = modelKeysRef.current.indexOf(rowKey);
+      const current = modelsRef.current[at];
+      if (at < 0 || current?.id !== id) return false;
+      const filled = fillOpenClawModel(current, metadata);
+      if (!metadataFilledAnything(current, filled)) return false;
+      commitModels(
+        modelsRef.current.map((model, i) => (i === at ? filled : model)),
+      );
+      return true;
+    });
+  };
+
   // Update model cost
   const handleCostChange = (
     index: number,
@@ -216,7 +267,7 @@ export function OpenClawFormFields({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-fg-2">
           {t("openclaw.apiProtocolHint", {
             defaultValue:
               "选择与供应商 API 兼容的协议类型。大多数供应商使用 OpenAI Completions 格式。",
@@ -226,7 +277,7 @@ export function OpenClawFormFields({
 
       {/* Base URL */}
       <div className="space-y-2">
-        <FormLabel htmlFor="openclaw-baseurl">
+        <FormLabel htmlFor="openclaw-baseurl" className={REQUIRED_LABEL}>
           {t("openclaw.baseUrl", { defaultValue: "API 端点" })}
         </FormLabel>
         <ImeSafeInput
@@ -234,12 +285,8 @@ export function OpenClawFormFields({
           value={baseUrl}
           onValueChange={onBaseUrlChange}
           placeholder="https://api.example.com/v1"
+          aria-required
         />
-        <p className="text-xs text-muted-foreground">
-          {t("openclaw.baseUrlHint", {
-            defaultValue: "供应商的 API 端点地址。",
-          })}
-        </p>
       </div>
 
       {/* API Key */}
@@ -256,12 +303,12 @@ export function OpenClawFormFields({
       />
 
       {/* User-Agent */}
-      <div className="flex items-center justify-between border-l border-border-default pl-3">
+      <div className="flex items-center justify-between border-l border-border pl-3">
         <div className="space-y-0.5">
           <FormLabel>
             {t("openclaw.userAgent", { defaultValue: "发送 User-Agent" })}
           </FormLabel>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-fg-2">
             {t("openclaw.userAgentHint", {
               defaultValue: "部分供应商需要浏览器 User-Agent 才能正常访问。",
             })}
@@ -271,7 +318,7 @@ export function OpenClawFormFields({
       </div>
 
       {/* Models Editor */}
-      <div className="space-y-3 border-l border-border-default pl-3">
+      <div className="space-y-3 border-l border-border pl-3">
         <div className="flex items-center justify-between gap-3">
           <FormLabel>
             {t("openclaw.models", { defaultValue: "模型配置" })}
@@ -306,14 +353,12 @@ export function OpenClawFormFields({
         </div>
 
         {models.length === 0 ? (
-          <p role="status" className="py-2 text-sm text-muted-foreground">
-            {t("openclaw.noModels", {
-              defaultValue: "暂无模型配置",
-            })}
+          <p role="status" className="py-2 text-sm text-fg-2">
+            {t("opencode.noModels")}
           </p>
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 px-1 text-xs text-fg-2">
               <span className="w-9" />
               <span className="flex-1">
                 {t("openclaw.modelId", { defaultValue: "模型 ID" })}
@@ -326,6 +371,8 @@ export function OpenClawFormFields({
             {models.map((model, index) => {
               const modelKey = modelKeys[index];
               const isExpanded = expandedModels.has(modelKey);
+              const idField = openclawModelIdField(index);
+              const idError = errorFor?.(idField);
               return (
                 <div key={modelKey} className="space-y-2">
                   <div className="flex items-center gap-2">
@@ -348,6 +395,7 @@ export function OpenClawFormFields({
                     </Button>
                     <div className="flex min-w-0 flex-1 gap-1">
                       <ImeSafeInput
+                        id={idField}
                         value={model.id}
                         onValueChange={(value) =>
                           handleModelChange(index, "id", value)
@@ -359,11 +407,12 @@ export function OpenClawFormFields({
                           defaultValue: "模型 ID",
                         })}
                         className="min-w-0 flex-1"
+                        {...fieldErrorProps(idField, idError)}
                       />
                       {fetchedModels.length > 0 && (
                         <ModelDropdown
                           models={fetchedModels}
-                          onSelect={(id) => handleModelChange(index, "id", id)}
+                          onSelect={(id) => handleSelectFetchedModel(index, id)}
                         />
                       )}
                     </div>
@@ -380,19 +429,30 @@ export function OpenClawFormFields({
                       })}
                       className="min-w-0 flex-1"
                     />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleRemoveModel(index)}
-                      aria-label={t("openclaw.removeModel", {
+                    <HoverTip
+                      content={t("openclaw.removeModel", {
                         defaultValue: "移除模型",
                       })}
-                      className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive"
                     >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRemoveModel(index)}
+                        aria-label={t("openclaw.removeModel", {
+                          defaultValue: "移除模型",
+                        })}
+                        className="h-9 w-9 shrink-0 text-fg-2 hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </HoverTip>
                   </div>
+                  <FieldError
+                    field={idField}
+                    message={idError}
+                    className="ml-11"
+                  />
 
                   {isExpanded && (
                     <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2 animate-in fade-in-0 slide-in-from-top-1 duration-200 motion-reduce:animate-none">
@@ -437,7 +497,11 @@ export function OpenClawFormFields({
                                   handleModelChange(index, "input", next);
                                 }}
                               />
-                              <span className="text-xs">{type}</span>
+                              <span className="text-xs">
+                                {type === "text"
+                                  ? t("openclaw.inputTypeText")
+                                  : t("openclaw.inputTypeImage")}
+                              </span>
                             </label>
                           ))}
                         </div>
@@ -446,60 +510,54 @@ export function OpenClawFormFields({
                       <div className="space-y-1">
                         <FormLabel
                           htmlFor={`openclaw-model-context-${modelKey}`}
-                          className="text-xs text-muted-foreground"
+                          className="text-xs text-fg-2"
                         >
-                          {t("openclaw.contextWindow", {
-                            defaultValue: "上下文长度",
+                          {t("providerForm.tokenLimits.contextWindow", {
+                            defaultValue: "上下文窗口",
                           })}
                         </FormLabel>
-                        <Input
+                        <TokenLimitInput
+                          kind="context"
                           id={`openclaw-model-context-${modelKey}`}
-                          type="number"
-                          min={1}
-                          step={1}
-                          value={model.contextWindow ?? ""}
-                          onChange={(event) =>
+                          value={model.contextWindow}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "contextWindow",
-                              event.target.value
-                                ? parseInt(event.target.value)
-                                : undefined,
+                              positiveInteger(value),
                             )
                           }
-                          placeholder="200000"
+                        />
+                        <GptContextWindowHint
+                          modelId={model.id}
+                          contextWindow={model.contextWindow}
                         />
                       </div>
                       <div className="space-y-1">
                         <FormLabel
                           htmlFor={`openclaw-model-max-tokens-${modelKey}`}
-                          className="text-xs text-muted-foreground"
+                          className="text-xs text-fg-2"
                         >
-                          {t("openclaw.maxTokens", {
-                            defaultValue: "最大输出 Token 数",
+                          {t("providerForm.tokenLimits.maxOutputTokens", {
+                            defaultValue: "最大输出 Token",
                           })}
                         </FormLabel>
-                        <Input
+                        <TokenLimitInput
+                          kind="output"
                           id={`openclaw-model-max-tokens-${modelKey}`}
-                          type="number"
-                          min={1}
-                          step={1}
-                          value={model.maxTokens ?? ""}
-                          onChange={(event) =>
+                          value={model.maxTokens}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "maxTokens",
-                              event.target.value
-                                ? parseInt(event.target.value)
-                                : undefined,
+                              positiveInteger(value),
                             )
                           }
-                          placeholder="32000"
                         />
                       </div>
 
                       <div className="space-y-2 sm:col-span-2">
-                        <span className="text-xs font-medium text-muted-foreground">
+                        <span className="text-xs font-medium text-fg-2">
                           {t("openclaw.modelCost", {
                             defaultValue: "成本（$/百万 Token）",
                           })}
@@ -508,7 +566,7 @@ export function OpenClawFormFields({
                           <div className="space-y-1">
                             <FormLabel
                               htmlFor={`openclaw-model-input-cost-${modelKey}`}
-                              className="text-xs text-muted-foreground"
+                              className="text-xs text-fg-2"
                             >
                               {t("openclaw.inputCost", {
                                 defaultValue: "输入",
@@ -533,7 +591,7 @@ export function OpenClawFormFields({
                           <div className="space-y-1">
                             <FormLabel
                               htmlFor={`openclaw-model-output-cost-${modelKey}`}
-                              className="text-xs text-muted-foreground"
+                              className="text-xs text-fg-2"
                             >
                               {t("openclaw.outputCost", {
                                 defaultValue: "输出",
@@ -558,7 +616,7 @@ export function OpenClawFormFields({
                           <div className="space-y-1">
                             <FormLabel
                               htmlFor={`openclaw-model-cache-read-${modelKey}`}
-                              className="text-xs text-muted-foreground"
+                              className="text-xs text-fg-2"
                             >
                               {t("openclaw.cacheReadCost", {
                                 defaultValue: "缓存读取",
@@ -583,7 +641,7 @@ export function OpenClawFormFields({
                           <div className="space-y-1">
                             <FormLabel
                               htmlFor={`openclaw-model-cache-write-${modelKey}`}
-                              className="text-xs text-muted-foreground"
+                              className="text-xs text-fg-2"
                             >
                               {t("openclaw.cacheWriteCost", {
                                 defaultValue: "缓存写入",

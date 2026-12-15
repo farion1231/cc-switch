@@ -1,11 +1,12 @@
 import { useState, useCallback } from "react";
 import type { OpenCodeModel, OpenCodeProviderConfig } from "@/types";
+import { isPlainObject } from "@/lib/requestOverrides";
 import {
   OPENCODE_DEFAULT_NPM,
   OPENCODE_DEFAULT_CONFIG,
   OPENCODE_EXTRA_OPTION_DRAFT_PREFIX,
   OPENCODE_HEADER_DRAFT_PREFIX,
-  isKnownOpencodeOptionKey,
+  mergeOpencodeExtraOptionRows,
   parseOpencodeConfig,
   toOpencodeExtraOptions,
 } from "../helpers/opencodeFormUtils";
@@ -36,6 +37,7 @@ export interface OpencodeFormState {
   handleOpencodeModelsChange: (models: Record<string, OpenCodeModel>) => void;
   handleOpencodeExtraOptionsChange: (options: Record<string, string>) => void;
   resetOpencodeState: (config?: OpenCodeProviderConfig) => void;
+  syncOpencodeStateFromConfig: (json: string) => void;
 }
 
 export function useOpencodeFormState({
@@ -87,7 +89,7 @@ export function useOpencodeFormState({
     Record<string, OpenCodeModel>
   >(() => {
     if (appId !== "opencode") return {};
-    return initialOpencodeConfig?.models || {};
+    return renderableModels(initialOpencodeConfig?.models);
   });
 
   const [opencodeExtraOptions, setOpencodeExtraOptions] = useState<
@@ -181,23 +183,7 @@ export function useOpencodeFormState({
       setOpencodeExtraOptions(options);
       updateOpencodeSettings((config) => {
         if (!config.options) config.options = {};
-
-        for (const k of Object.keys(config.options)) {
-          if (!isKnownOpencodeOptionKey(k)) {
-            delete config.options[k];
-          }
-        }
-
-        for (const [k, v] of Object.entries(options)) {
-          const trimmedKey = k.trim();
-          if (trimmedKey && !k.startsWith(OPENCODE_EXTRA_OPTION_DRAFT_PREFIX)) {
-            try {
-              config.options[trimmedKey] = JSON.parse(v);
-            } catch {
-              config.options[trimmedKey] = v;
-            }
-          }
-        }
+        mergeOpencodeExtraOptionRows(config.options, options);
       });
     },
     [updateOpencodeSettings],
@@ -211,6 +197,45 @@ export function useOpencodeFormState({
     setOpencodeHeaders(config?.options?.headers || {});
     setOpencodeModels(config?.models || {});
     setOpencodeExtraOptions(toOpencodeExtraOptions(config?.options || {}));
+  }, []);
+
+  // The JSON editor writes settingsConfig directly. Mirror a hand-edited or
+  // pasted declaration back into the structured fields, otherwise they keep
+  // showing stale values and the next structured edit (e.g. adding a model)
+  // would overwrite what was pasted. A full config (`provider.<id>`) is not
+  // something the structured fields can show, so it is left alone.
+  const syncOpencodeStateFromConfig = useCallback((json: string) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      return;
+    }
+    if (
+      !isPlainObject(parsed) ||
+      ["provider", "providers"].some((key) => key in parsed)
+    ) {
+      return;
+    }
+    const config = parseOpencodeConfig(parsed);
+    const options = config.options || {};
+    setOpencodeNpm(typeof config.npm === "string" ? config.npm : "");
+    setOpencodeBaseUrl(
+      typeof options.baseURL === "string" ? options.baseURL : "",
+    );
+    setOpencodeApiKey(typeof options.apiKey === "string" ? options.apiKey : "");
+    // Rows still missing a key live only in the structured state.
+    setOpencodeHeaders((prev) => ({
+      ...(isPlainObject(options.headers)
+        ? (options.headers as Record<string, string>)
+        : {}),
+      ...keepDraftRows(prev, OPENCODE_HEADER_DRAFT_PREFIX),
+    }));
+    setOpencodeModels(renderableModels(config.models));
+    setOpencodeExtraOptions((prev) => ({
+      ...toOpencodeExtraOptions(options),
+      ...keepDraftRows(prev, OPENCODE_EXTRA_OPTION_DRAFT_PREFIX),
+    }));
   }, []);
 
   return {
@@ -229,5 +254,23 @@ export function useOpencodeFormState({
     handleOpencodeModelsChange,
     handleOpencodeExtraOptionsChange,
     resetOpencodeState,
+    syncOpencodeStateFromConfig,
   };
+}
+
+function keepDraftRows(
+  rows: Record<string, string>,
+  prefix: string,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(rows).filter(([key]) => key.startsWith(prefix)),
+  );
+}
+
+// The structured editor renders each model as an object.
+function renderableModels(models: unknown): Record<string, OpenCodeModel> {
+  if (!isPlainObject(models)) return {};
+  return Object.fromEntries(
+    Object.entries(models).filter(([, model]) => isPlainObject(model)),
+  ) as Record<string, OpenCodeModel>;
 }

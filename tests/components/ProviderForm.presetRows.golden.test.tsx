@@ -15,8 +15,13 @@
  *
  * 替身（均不改变行内容）：
  * - JsonEditor → textarea：CodeMirror 在 jsdom 下不可靠，它只回显 value；
- * - CodexOAuthSection → 空桩：新建官方卡不动登录方式 = 跟随 Codex 当前登录；
+ * - CodexOAuthSection → 空桩；
  * - OAuth hooks → 未登录；通用配置 hooks → 未勾选、片段为空，快照与片段无关。
+ *
+ * 官方预设：
+ * - Claude Official 已统一交由授权中心登录管理并自动生成独立账号卡片，不再通过表单提交写行，
+ *   下方单独验证其授权中心入口衔接；
+ * - OpenAI Official 在授权中心有除设备码外的登录方式前保留表单保存「跟随本机登录」的官方卡入口。
  *
  * 预设取舍：
  * - Claude「需要格式转换的 openai_chat」：OpenRouter 现在走 Anthropic 原生，
@@ -36,6 +41,10 @@ import {
 } from "@/components/providers/forms/ProviderForm";
 import { providerPresets } from "@/config/claudeProviderPresets";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
+import {
+  PRESET_FAMILIES,
+  type PresetFamilyInfo,
+} from "@/config/presetFamilies";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const TEST_API_KEY = "sk-golden-test";
@@ -121,7 +130,6 @@ interface GoldenCase {
 }
 
 const CLAUDE_CASES: GoldenCase[] = [
-  { preset: "Claude Official", fillApiKey: false },
   { preset: "RelaxyCode", fillApiKey: true },
   {
     preset: "AWS Bedrock (API Key)",
@@ -146,15 +154,20 @@ const API_KEY_INPUT_ID: Record<GoldenAppId, string> = {
 };
 
 function presetNameAt(appId: GoldenAppId, index: number): string | undefined {
-  // 与 ProviderForm 的 presetEntries 生成方式一致：Claude 先滤掉 hidden 再编号
+  // 与 ProviderForm 的 presetEntries 生成方式一致：先按原数组下标编号再滤掉
+  // hidden，所以序号直接回查原数组（AddProviderDialog 也这样回查）
   return appId === "claude"
-    ? providerPresets.filter((preset) => !preset.hidden)[index]?.name
+    ? providerPresets[index]?.name
     : codexProviderPresets[index]?.name;
 }
 
 function renderForm(
   appId: GoldenAppId,
   onSubmit: (values: ProviderFormValues) => void,
+  extra?: {
+    onAccountLoginChange?: (accountLogin: boolean) => void;
+    onManageAuthAccounts?: (target: string) => void;
+  },
 ) {
   const queryClient = createTestQueryClient();
   return render(
@@ -164,20 +177,66 @@ function renderForm(
         submitLabel={SUBMIT_LABEL}
         onSubmit={onSubmit}
         onCancel={vi.fn()}
+        onAccountLoginChange={extra?.onAccountLoginChange}
+        onManageAuthAccounts={extra?.onManageAuthAccounts as never}
       />
     </QueryClientProvider>,
   );
 }
 
-function clickPreset(presetName: string) {
+function clickRow(rowName: string) {
   const matches = screen
     .getAllByRole("button")
     .filter(
       (button) =>
-        button.querySelector("span.truncate")?.textContent === presetName,
+        button.querySelector("span.truncate")?.textContent === rowName,
     );
-  expect(matches, `预设按钮「${presetName}」应唯一`).toHaveLength(1);
+  expect(matches, `预设按钮「${rowName}」应唯一`).toHaveLength(1);
   fireEvent.click(matches[0]);
+}
+
+function clickButtonIn(group: HTMLElement, label: string) {
+  const button = Array.from(group.querySelectorAll("button")).find(
+    (item) => item.textContent === label,
+  );
+  expect(button, `版本按钮「${label}」应存在`).toBeDefined();
+  fireEvent.click(button!);
+}
+
+/**
+ * 同一家的多个版本合成一行：先点那一行，再选版本。套餐、地区都在变（完整网格）时
+ * 分别点套餐和地区；只有一维在变时「版本」里的按钮只写那一维。
+ */
+function clickPreset(appId: GoldenAppId, presetName: string) {
+  const preset = (
+    appId === "claude" ? providerPresets : codexProviderPresets
+  ).find((item) => item.name === presetName);
+  if (!preset?.family) {
+    clickRow(presetName);
+    return;
+  }
+  const family: PresetFamilyInfo = PRESET_FAMILIES[preset.family];
+  clickRow(family.nameKey ?? family.name);
+  const planLabel = `providerPreset.plan.${preset.planKey}`;
+  const regionLabel = `providerPreset.region.${preset.regionKey}`;
+  const plans = screen.queryByRole("group", {
+    name: "providerPreset.planLabel",
+  });
+  if (plans) {
+    clickButtonIn(plans, planLabel);
+    clickButtonIn(
+      screen.getByRole("group", { name: "providerPreset.regionLabel" }),
+      regionLabel,
+    );
+    return;
+  }
+  const versions = screen.getByRole("group", {
+    name: "providerPreset.versionLabel",
+  });
+  const label = Array.from(versions.querySelectorAll("button"))
+    .map((item) => item.textContent)
+    .find((text) => text === planLabel || text === regionLabel);
+  clickButtonIn(versions, label ?? planLabel);
 }
 
 function fillInputById(container: HTMLElement, id: string, value: string) {
@@ -230,7 +289,7 @@ async function submitPresetRow(appId: GoldenAppId, testCase: GoldenCase) {
   const onSubmit = vi.fn();
   const { container } = renderForm(appId, onSubmit);
 
-  clickPreset(testCase.preset);
+  clickPreset(appId, testCase.preset);
 
   for (const [key, value] of Object.entries(testCase.templateValues ?? {})) {
     fillInputById(container, `template-${key}`, value);
@@ -244,7 +303,9 @@ async function submitPresetRow(appId: GoldenAppId, testCase: GoldenCase) {
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   expect(toastMocks.error).not.toHaveBeenCalled();
   // 软校验确认框没弹出：说明预设 + Key 已满足提交条件
-  expect(screen.queryByText("仍要保存")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("providerForm.softValidation.saveAnyway"),
+  ).not.toBeInTheDocument();
 
   const values = onSubmit.mock.calls[0][0] as ProviderFormValues;
 
@@ -272,4 +333,33 @@ describe("ProviderForm 预设新增行金标", () => {
       },
     );
   });
+
+  it.each<[GoldenAppId, string, string]>([
+    ["claude", "Claude Official", "claude_official"],
+  ])(
+    "%s official preset (%s) hands off to Auth Center (%s)",
+    async (appId, presetName, expectedAuthProvider) => {
+      const onSubmit = vi.fn();
+      const onAccountLoginChange = vi.fn();
+      const onManageAuthAccounts = vi.fn();
+      renderForm(appId, onSubmit, {
+        onAccountLoginChange,
+        onManageAuthAccounts,
+      });
+
+      clickPreset(appId, presetName);
+
+      await waitFor(() =>
+        expect(onAccountLoginChange).toHaveBeenCalledWith(true),
+      );
+      expect(
+        screen.queryByRole("button", { name: SUBMIT_LABEL }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: "前往授权中心管理账号" }),
+      );
+      expect(onManageAuthAccounts).toHaveBeenCalledWith(expectedAuthProvider);
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
 });

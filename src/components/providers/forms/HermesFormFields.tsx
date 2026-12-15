@@ -5,6 +5,8 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { HoverTip } from "@/components/ui/hover-tip";
 import {
   Select,
   SelectContent,
@@ -12,9 +14,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { Download, Plus, Trash2, ChevronRight, Loader2 } from "lucide-react";
-import { ApiKeySection, ModelDropdown } from "./shared";
+import {
+  ApiKeySection,
+  FieldError,
+  GptContextWindowHint,
+  ModelDropdown,
+  TokenLimitInput,
+  fieldErrorProps,
+} from "./shared";
+import { REQUIRED_LABEL } from "./BasicFormFields";
+import { positiveInteger } from "@/lib/modelMetadata";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -26,6 +37,10 @@ import {
   type HermesModel,
 } from "@/config/hermesProviderPresets";
 import type { ProviderCategory } from "@/types";
+import { useCommittableRef } from "@/hooks/useLatestRef";
+import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { hermesPresetModelSources } from "@/config/presetModelMetadata";
+import { fillHermesModel, metadataFilledAnything } from "./modelMetadataFill";
 
 interface HermesFormFieldsProps {
   baseUrl: string;
@@ -43,12 +58,16 @@ interface HermesFormFieldsProps {
   onModelsChange: (models: HermesModel[]) => void;
   rateLimitDelay: number | undefined;
   onRateLimitDelayChange: (delay: number | undefined) => void;
+  /** 按元素 id 取要显示的红字 */
+  errorFor?: (field: string) => string | undefined;
 }
 
-type BaseUrlErrorCode = "empty" | "invalid" | "scheme";
+/** 一行模型 ID 输入框的元素 id，表单校验按它定位 */
+export const hermesModelIdField = (index: number) => `hermes-model-${index}-id`;
+
+type BaseUrlErrorCode = "invalid" | "scheme";
 
 const BASE_URL_ERROR_I18N_KEY: Record<BaseUrlErrorCode, string> = {
-  empty: "hermes.form.baseUrlRequired",
   scheme: "hermes.form.baseUrlScheme",
   invalid: "hermes.form.baseUrlInvalid",
 };
@@ -62,7 +81,7 @@ const TEMPLATE_TOKEN_RE = /\$\{[^}]+\}/g;
  */
 function validateBaseUrl(raw: string): BaseUrlErrorCode | null {
   const trimmed = raw.trim();
-  if (!trimmed) return "empty";
+  if (!trimmed) return null;
   // Presets like KAT-Coder embed `${VAR}` tokens — swap them before URL parse.
   const candidate = trimmed.replace(TEMPLATE_TOKEN_RE, "placeholder");
   let u: URL;
@@ -92,6 +111,7 @@ export function HermesFormFields({
   onModelsChange,
   rateLimitDelay,
   onRateLimitDelayChange,
+  errorFor,
 }: HermesFormFieldsProps) {
   const { t } = useTranslation();
   const [expandedModelKeys, setExpandedModelKeys] = useState<Set<string>>(
@@ -102,10 +122,10 @@ export function HermesFormFields({
   const [baseUrlTouched, setBaseUrlTouched] = useState(false);
 
   const baseUrlErrorCode = useMemo(() => validateBaseUrl(baseUrl), [baseUrl]);
-  const showBaseUrlError = baseUrlTouched && baseUrlErrorCode !== null;
-  const baseUrlErrorMessage = baseUrlErrorCode
-    ? t(BASE_URL_ERROR_I18N_KEY[baseUrlErrorCode])
-    : "";
+  const baseUrlError =
+    baseUrlTouched && baseUrlErrorCode
+      ? t(BASE_URL_ERROR_I18N_KEY[baseUrlErrorCode])
+      : undefined;
 
   // Stable list keys: a manual ref rather than UUID-in-state so adding/removing
   // rows doesn't re-mount unrelated inputs (would drop focus mid-typing).
@@ -185,6 +205,35 @@ export function HermesFormFields({
     onModelsChange(next);
   };
 
+  // 选中拉取到的模型：改 ID，再补上它已知的上下文长度。
+  // 补全可能晚到，要用最新的列表和回调提交。
+  const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
+  const fillModelMetadata = useModelMetadataFill({
+    baseUrl,
+    presets: hermesPresetModelSources,
+    prefetch: fetchedModels.length > 0,
+  });
+  const handleSelectFetchedModel = (index: number, id: string) => {
+    commitModels(
+      modelsRef.current.map((model, i) =>
+        i === index ? { ...model, id } : model,
+      ),
+    );
+    // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
+    const rowKey = modelKeysRef.current[index];
+    fillModelMetadata(id, (metadata) => {
+      const at = modelKeysRef.current.indexOf(rowKey);
+      const current = modelsRef.current[at];
+      if (at < 0 || current?.id !== id) return false;
+      const filled = fillHermesModel(current, metadata);
+      if (!metadataFilledAnything(current, filled)) return false;
+      commitModels(
+        modelsRef.current.map((model, i) => (i === at ? filled : model)),
+      );
+      return true;
+    });
+  };
+
   return (
     <>
       <div className="space-y-2">
@@ -206,15 +255,10 @@ export function HermesFormFields({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">
-          {t("hermes.form.apiModeHint", {
-            defaultValue: "供应商 API 协议。请根据端点选择正确的协议。",
-          })}
-        </p>
       </div>
 
       <div className="space-y-2">
-        <FormLabel htmlFor="hermes-baseurl">
+        <FormLabel htmlFor="hermes-baseurl" className={REQUIRED_LABEL}>
           {t("hermes.form.baseUrl", { defaultValue: "API 端点" })}
         </FormLabel>
         <ImeSafeInput
@@ -223,22 +267,10 @@ export function HermesFormFields({
           onValueChange={onBaseUrlChange}
           onBlur={() => setBaseUrlTouched(true)}
           placeholder="https://api.example.com/v1"
-          aria-invalid={showBaseUrlError}
-          className={
-            showBaseUrlError
-              ? "border-destructive focus-visible:ring-destructive"
-              : undefined
-          }
+          aria-required
+          {...fieldErrorProps("hermes-baseurl", baseUrlError)}
         />
-        {showBaseUrlError ? (
-          <p className="text-xs text-destructive">{baseUrlErrorMessage}</p>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            {t("hermes.form.baseUrlHint", {
-              defaultValue: "供应商的 API 端点地址。",
-            })}
-          </p>
-        )}
+        <FieldError field="hermes-baseurl" message={baseUrlError} />
       </div>
 
       <ApiKeySection
@@ -253,7 +285,7 @@ export function HermesFormFields({
         partnerPromotionKey={partnerPromotionKey}
       />
 
-      <div className="space-y-3 border-l border-border-default pl-3">
+      <div className="space-y-3 border-l border-border pl-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-normal leading-5">
             {t("hermes.form.models", { defaultValue: "模型列表" })}
@@ -288,14 +320,14 @@ export function HermesFormFields({
         </div>
 
         {models.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">
+          <p className="text-sm text-fg-2 py-2">
             {t("hermes.form.noModels", {
               defaultValue: "暂无模型配置。切换到此供应商时将无默认模型。",
             })}
           </p>
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 px-1 text-xs text-fg-2">
               <span className="w-9" />
               <span className="flex-1">
                 {t("hermes.form.modelId", { defaultValue: "模型 ID" })}
@@ -309,6 +341,8 @@ export function HermesFormFields({
               const modelKey = modelKeys[index];
               const isExpanded = expandedModelKeys.has(modelKey);
               const detailsId = `hermes-model-details-${modelKey}`;
+              const idField = hermesModelIdField(index);
+              const idError = errorFor?.(idField);
               return (
                 <div key={modelKey} className="space-y-2">
                   <div className="flex items-center gap-2">
@@ -332,7 +366,7 @@ export function HermesFormFields({
                     </Button>
                     <div className="flex min-w-0 flex-1 items-center gap-1">
                       <ImeSafeInput
-                        id={`hermes-model-id-${modelKey}`}
+                        id={idField}
                         value={model.id}
                         onValueChange={(value) =>
                           handleModelChange(index, "id", value)
@@ -344,11 +378,12 @@ export function HermesFormFields({
                           defaultValue: "模型 ID",
                         })}
                         className="min-w-0 flex-1"
+                        {...fieldErrorProps(idField, idError)}
                       />
                       {fetchedModels.length > 0 && (
                         <ModelDropdown
                           models={fetchedModels}
-                          onSelect={(id) => handleModelChange(index, "id", id)}
+                          onSelect={(id) => handleSelectFetchedModel(index, id)}
                         />
                       )}
                     </div>
@@ -366,49 +401,83 @@ export function HermesFormFields({
                       })}
                       className="min-w-0 flex-1"
                     />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleRemoveModel(index)}
-                      aria-label={t("hermes.form.removeModel", {
+                    <HoverTip
+                      content={t("hermes.form.removeModel", {
                         defaultValue: "移除模型",
                       })}
-                      className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive"
                     >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRemoveModel(index)}
+                        aria-label={t("hermes.form.removeModel", {
+                          defaultValue: "移除模型",
+                        })}
+                        className="h-9 w-9 shrink-0 text-fg-2 hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </HoverTip>
                   </div>
+
+                  <FieldError
+                    field={idField}
+                    message={idError}
+                    className="ml-11"
+                  />
 
                   {isExpanded && (
                     <div
                       id={detailsId}
-                      className="ml-9 grid gap-3 border-l border-border-default pl-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.25rem]"
+                      className="ml-9 grid gap-3 border-l border-border pl-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.25rem]"
                     >
                       <div className="space-y-1">
                         <Label
                           htmlFor={`hermes-model-context-${modelKey}`}
-                          className="text-xs font-normal text-muted-foreground"
+                          className="text-xs font-normal text-fg-2"
                         >
-                          {t("hermes.form.contextLength", {
-                            defaultValue: "上下文长度",
+                          {t("providerForm.tokenLimits.contextWindow", {
+                            defaultValue: "上下文窗口",
                           })}
                         </Label>
-                        <Input
+                        <TokenLimitInput
+                          kind="context"
                           id={`hermes-model-context-${modelKey}`}
-                          type="text"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          value={model.context_length ?? ""}
-                          onChange={(e) => {
-                            const value = e.target.value.replace(/[^\d]/g, "");
+                          value={model.context_length}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "context_length",
-                              value ? parseInt(value, 10) : undefined,
-                            );
-                          }}
-                          placeholder="200000"
+                              positiveInteger(value),
+                            )
+                          }
+                        />
+                        <GptContextWindowHint
+                          modelId={model.id}
+                          contextWindow={model.context_length}
+                        />
+                      </div>
+                      <div className="flex h-9 items-center gap-2.5 self-end">
+                        <Label
+                          htmlFor={`hermes-model-vision-${modelKey}`}
+                          className="cursor-pointer text-xs font-normal text-fg-2"
+                        >
+                          {t("hermes.form.supportsVision", {
+                            defaultValue: "支持图片输入",
+                          })}
+                        </Label>
+                        <Switch
+                          id={`hermes-model-vision-${modelKey}`}
+                          checked={model.supports_vision === true}
+                          onCheckedChange={(checked) =>
+                            // 关掉时删键而不是写 false，交回 Hermes 按目录判断。
+                            handleModelChange(
+                              index,
+                              "supports_vision",
+                              checked ? true : undefined,
+                            )
+                          }
                         />
                       </div>
                     </div>
@@ -419,7 +488,7 @@ export function HermesFormFields({
           </div>
         )}
 
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-fg-2">
           {t("hermes.form.modelsHint", {
             defaultValue:
               "启用为当前供应商时，第一个模型会设为 Hermes 默认模型。",
@@ -427,7 +496,7 @@ export function HermesFormFields({
         </p>
       </div>
 
-      <div className="space-y-2 border-l border-border-default pl-3">
+      <div className="space-y-2 border-l border-border pl-3">
         <Label htmlFor="hermes-rate-limit-delay">
           {t("hermes.form.rateLimitDelay", {
             defaultValue: "请求间隔（秒）",
@@ -452,7 +521,7 @@ export function HermesFormFields({
           }}
           placeholder="0.5"
         />
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-fg-2">
           {t("hermes.form.rateLimitDelayHint", {
             defaultValue: "连续请求间的最小间隔秒数（可选）。留空表示无限制。",
           })}

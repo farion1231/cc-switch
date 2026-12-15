@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ApiKeyInput from "../ApiKeyInput";
+import { settingsApi } from "@/lib/api";
 import type { ProviderCategory } from "@/types";
 
 interface ApiKeySectionProps {
@@ -15,8 +17,14 @@ interface ApiKeySectionProps {
     thirdParty: string;
   };
   disabled?: boolean;
+  /** 输入框下方的红字 */
+  error?: string;
+  /** 保存时会校验 Key 非空的表单才传；官方 / 云厂商 / 禁用时不标星 */
+  required?: boolean;
   isPartner?: boolean;
   partnerPromotionKey?: string;
+  /** 输入框下方的说明；有推广语时让位给推广语 */
+  hint?: ReactNode;
 }
 
 export function ApiKeySection({
@@ -29,7 +37,10 @@ export function ApiKeySection({
   websiteUrl,
   placeholder,
   disabled,
+  required = false,
   partnerPromotionKey,
+  hint,
+  error,
 }: ApiKeySectionProps) {
   const { t } = useTranslation();
 
@@ -43,48 +54,53 @@ export function ApiKeySection({
   };
 
   const finalPlaceholder = placeholder || defaultPlaceholder;
+  const isDisabled = disabled ?? category === "official";
+  const isRequired =
+    required &&
+    !isDisabled &&
+    category !== "official" &&
+    category !== "cloud_provider";
+
+  const showLink = shouldShowLink && Boolean(websiteUrl);
+  // 推广语跟着「获取 API Key」走，按输入框说明文字的样式写在框下面（v7 不画推广框）
+  const promotion =
+    showLink && partnerPromotionKey
+      ? t(`providerForm.partnerPromotion.${partnerPromotionKey}`, {
+          defaultValue: "",
+        })
+      : "";
 
   return (
-    <div className="space-y-1">
-      <ApiKeyInput
-        id={id}
-        label={label}
-        value={value}
-        onChange={onChange}
-        placeholder={
-          category === "official"
-            ? finalPlaceholder.official
-            : finalPlaceholder.thirdParty
-        }
-        disabled={disabled ?? category === "official"}
-      />
-      {/* API Key 获取链接 */}
-      {shouldShowLink && websiteUrl && (
-        <div className="space-y-2 -mt-1 pl-1">
+    <ApiKeyInput
+      id={id}
+      label={label}
+      value={value}
+      onChange={onChange}
+      placeholder={
+        category === "official"
+          ? finalPlaceholder.official
+          : finalPlaceholder.thirdParty
+      }
+      disabled={isDisabled}
+      required={isRequired}
+      labelAside={
+        showLink ? (
           <a
             href={websiteUrl}
-            target="_blank"
             rel="noopener noreferrer"
-            className="text-xs text-blue-400 dark:text-blue-500 hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
+            onClick={(event) => {
+              event.preventDefault();
+              void settingsApi.openExternal(websiteUrl).catch(() => undefined);
+            }}
+            onAuxClick={(event) => event.preventDefault()}
+            className="text-caption text-blue-400 dark:text-blue-500 hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
           >
-            {t("providerForm.getApiKey", {
-              defaultValue: "获取 API Key",
-            })}
+            {t("providerForm.getApiKey", { defaultValue: "获取 API Key" })} ↗
           </a>
-
-          {/* 促销信息（与 isPartner 解耦：仅凭 partnerPromotionKey 即可展示，星标仍由 isPartner 控制） */}
-          {partnerPromotionKey && (
-            <div className="rounded-md bg-blue-50 dark:bg-blue-950/30 p-2.5 border border-blue-200 dark:border-blue-800">
-              <p className="text-xs leading-relaxed text-blue-700 dark:text-blue-300">
-                💡{" "}
-                {t(`providerForm.partnerPromotion.${partnerPromotionKey}`, {
-                  defaultValue: "",
-                })}
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+        ) : null
+      }
+      hint={promotion || hint || undefined}
+      error={error}
+    />
   );
 }

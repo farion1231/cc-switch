@@ -7,6 +7,7 @@
 use crate::live::engine::sha256_hex;
 use serde_json::{json, Map, Value};
 
+use crate::live::project::agy::AgyProjection;
 use crate::live::project::claude::ClaudeProjection;
 use crate::live::project::gemini::GeminiProjection;
 use crate::live::project::grok::GrokProjection;
@@ -19,16 +20,21 @@ fn key_of(parts: &Value) -> String {
     sha256_hex(&serde_json::to_vec(parts).expect("contract parts serialize"))
 }
 
-/// Claude Code：契约就是代理投影里的关键字段和独有字段。
+/// Claude Code：契约就是代理投影里的关键字段和独有字段。顶层关键字段只有聚合模式才有
+/// （`modelPicker`），没有时不进摘要，路由模式的契约和原来逐字节一致。
 pub fn claude(projection: &ClaudeProjection) -> Contract {
+    let mut parts = json!({
+        "app": "claude",
+        "version": CONTRACT_VERSION,
+        "env": sorted(&projection.env),
+        "exclusive": sorted(&projection.exclusive),
+    });
+    if !projection.top.is_empty() {
+        parts["top"] = sorted(&projection.top);
+    }
     Contract {
         version: CONTRACT_VERSION,
-        key: key_of(&json!({
-            "app": "claude",
-            "version": CONTRACT_VERSION,
-            "env": sorted(&projection.env),
-            "exclusive": sorted(&projection.exclusive),
-        })),
+        key: key_of(&parts),
         exclusive: projection.exclusive.clone(),
     }
 }
@@ -60,6 +66,34 @@ pub fn grok(projection: &GrokProjection) -> Contract {
     }
 }
 
+/// Antigravity：网关块（代理地址、占位 Key、协议）和 openai 协议下的模型表。genai 的模型表由
+/// 代理现场返回，不在契约里，所以同协议换路由契约不变、不碰文件。
+pub fn agy(projection: &AgyProjection) -> Contract {
+    Contract {
+        version: CONTRACT_VERSION,
+        key: key_of(&json!({
+            "app": "agy",
+            "version": CONTRACT_VERSION,
+            "top": sorted(&projection.top),
+        })),
+        exclusive: Map::new(),
+    }
+}
+
+/// Claude Desktop：路由模式写进 profile 的网关设置（本地路由地址、gateway token、路由那家的
+/// 模型列表）。模型列表跟着路由那家变，换路由时多半要重写文件、重启 Desktop。
+pub fn claude_desktop(profile: &Value) -> Contract {
+    Contract {
+        version: CONTRACT_VERSION,
+        key: key_of(&json!({
+            "app": "claude-desktop",
+            "version": CONTRACT_VERSION,
+            "profile": profile,
+        })),
+        exclusive: Map::new(),
+    }
+}
+
 fn sorted(map: &Map<String, Value>) -> Value {
     let mut entries: Vec<_> = map.iter().collect();
     entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -79,8 +113,10 @@ mod tests {
     fn contract_for(row: Value, url: &str) -> Contract {
         claude(&proxy_projection(
             &ClaudeProjection::of(&row),
+            "Route",
             url,
-            ProxyAuth::FollowRow,
+            ProxyAuth::AuthToken,
+            None,
         ))
     }
 

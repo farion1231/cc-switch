@@ -6,6 +6,7 @@ import type { Settings } from "@/types";
 const mutateAsyncMock = vi.fn();
 const useSettingsQueryMock = vi.fn();
 const setAppConfigDirOverrideMock = vi.fn();
+const setAutoLaunchMock = vi.fn();
 const applyClaudePluginConfigMock = vi.fn();
 const applyClaudeOnboardingSkipMock = vi.fn();
 const clearClaudeOnboardingSkipMock = vi.fn();
@@ -14,6 +15,7 @@ const updateTrayMenuMock = vi.fn();
 const getCurrentMock = vi.fn();
 const getAllMock = vi.fn();
 const getQueryDataMock = vi.fn();
+const invalidateQueriesMock = vi.fn(async (_arg?: unknown) => {});
 const invalidatePiDirectoryCachesMock = vi.fn();
 const toastErrorMock = vi.fn();
 const toastSuccessMock = vi.fn();
@@ -30,7 +32,8 @@ vi.mock("sonner", () => ({
   },
 }));
 
-vi.mock("@/hooks/useSettingsForm", () => ({
+vi.mock("@/hooks/useSettingsForm", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useSettingsForm")>()),
   useSettingsForm: () => settingsFormMock,
 }));
 
@@ -60,6 +63,7 @@ vi.mock("@tanstack/react-query", async () => {
     ...actual,
     useQueryClient: () => ({
       getQueryData: (...args: unknown[]) => getQueryDataMock(...args),
+      invalidateQueries: (arg: unknown) => invalidateQueriesMock(arg),
     }),
   };
 });
@@ -68,6 +72,7 @@ vi.mock("@/lib/api", () => ({
   settingsApi: {
     setAppConfigDirOverride: (...args: unknown[]) =>
       setAppConfigDirOverrideMock(...args),
+    setAutoLaunch: (...args: unknown[]) => setAutoLaunchMock(...args),
     applyClaudePluginConfig: (...args: unknown[]) =>
       applyClaudePluginConfigMock(...args),
     applyClaudeOnboardingSkip: (...args: unknown[]) =>
@@ -101,6 +106,7 @@ const createSettingsFormMock = (overrides: Record<string, unknown> = {}) => ({
   },
   isLoading: false,
   initialLanguage: "zh",
+  readPersistedLanguage: vi.fn(() => "zh"),
   updateSettings: vi.fn(),
   resetSettings: vi.fn(),
   syncLanguage: vi.fn(),
@@ -123,6 +129,7 @@ const createDirectorySettingsMock = (
   },
   isLoading: false,
   initialAppConfigDir: undefined,
+  commitAppConfigDir: vi.fn(),
   updateDirectory: vi.fn(),
   updateAppConfigDir: vi.fn(),
   browseDirectory: vi.fn(),
@@ -147,6 +154,7 @@ describe("useSettings hook", () => {
     mutateAsyncMock.mockReset();
     useSettingsQueryMock.mockReset();
     setAppConfigDirOverrideMock.mockReset();
+    setAutoLaunchMock.mockReset();
     applyClaudePluginConfigMock.mockReset();
     applyClaudeOnboardingSkipMock.mockReset();
     clearClaudeOnboardingSkipMock.mockReset();
@@ -190,6 +198,7 @@ describe("useSettings hook", () => {
 
     mutateAsyncMock.mockResolvedValue(true);
     setAppConfigDirOverrideMock.mockResolvedValue(true);
+    setAutoLaunchMock.mockResolvedValue(true);
     applyClaudePluginConfigMock.mockResolvedValue(true);
     applyClaudeOnboardingSkipMock.mockResolvedValue(true);
     clearClaudeOnboardingSkipMock.mockResolvedValue(true);
@@ -297,6 +306,10 @@ describe("useSettings hook", () => {
     });
 
     expect(saveResult).toEqual({ requiresRestart: true });
+    // 存完把基准值换成刚存的，保存按钮和下一次「需要重启」只跟新改动走
+    expect(directorySettingsMock.commitAppConfigDir).toHaveBeenCalledWith(
+      "/override/app",
+    );
     expect(mutateAsyncMock).toHaveBeenCalledTimes(1);
     const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
     expect(payload.claudeConfigDir).toBe("/custom/claude");
@@ -358,6 +371,161 @@ describe("useSettings hook", () => {
     expect(syncCurrentProvidersLiveMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["claudeConfigDir", 1],
+    ["claudeDesktopConfigDir", 1],
+    ["codexConfigDir", 1],
+    ["geminiConfigDir", 1],
+    ["grokConfigDir", 1],
+    ["opencodeConfigDir", 1],
+    ["openclawConfigDir", 1],
+    ["hermesConfigDir", 1],
+    ["piConfigDir", 0],
+    ["mcodeConfigDir", 0],
+    ["kimiConfigDir", 0],
+    ["dshConfigDir", 0],
+    ["agyConfigDir", 1],
+    ["ompConfigDir", 0],
+    ["copilotConfigDir", 0],
+    ["workbuddyConfigDir", 0],
+    ["workbuddyAiConfigDir", 0],
+    ["codebuddyConfigDir", 0],
+    ["zcodeConfigDir", 1],
+    ["qoderConfigDir", 0],
+    ["qoderCnConfigDir", 0],
+  ] as const)(
+    "saves a changed %s and projects providers %i time(s)",
+    async (field, syncCalls) => {
+      settingsFormMock = createSettingsFormMock({
+        settings: { ...serverSettings, [field]: "  /custom/dir  " },
+      });
+
+      const { result } = renderHook(() => useSettings());
+
+      await act(async () => {
+        await result.current.saveSettings(undefined, { silent: true });
+      });
+
+      const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+      expect(payload[field]).toBe("/custom/dir");
+      expect(syncCurrentProvidersLiveMock).toHaveBeenCalledTimes(syncCalls);
+    },
+  );
+
+  it("invalidates app-specific query caches when newly added directories change", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        claudeDesktopConfigDir: "/custom/desktop",
+        mcodeConfigDir: "/custom/mcode",
+        kimiConfigDir: "/custom/kimi",
+        agyConfigDir: "/custom/agy",
+        copilotConfigDir: "/custom/copilot",
+        workbuddyConfigDir: "/custom/workbuddy",
+        codebuddyConfigDir: "/custom/codebuddy",
+        qoderConfigDir: "/custom/qoder",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
+        ["providers", "claude-desktop"],
+        ["claudeDesktopStatus"],
+        ["providers", "mcode"],
+        ["plugins", "mcode", "installed"],
+        ["providers", "kimi"],
+        ["providers", "agy"],
+        ["plugins", "agy", "installed"],
+        ["agy-desktop-status"],
+        ["providers", "copilot"],
+        ["copilot", "cli-signed-in-account"],
+        ["providers", "workbuddy"],
+        ["workbuddy", "modelOwners"],
+        ["config-status", "workbuddy"],
+        ["managed-auth-status", "workbuddy_account"],
+        ["workbuddy-account-live"],
+        ["workbuddy-account-quota"],
+        ["prompts"],
+        ["providers", "codebuddy"],
+        ["providers", "qoder"],
+        ["qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
+  it("invalidates Qoder caches when qoderCnConfigDir changes", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        qoderCnConfigDir: "/custom/qoder-cn",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
+        ["providers", "qoder"],
+        ["qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
+  it("invalidates WorkBuddy caches when workbuddyAiConfigDir changes", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        workbuddyAiConfigDir: "/custom/workbuddy-ai",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
+        ["providers", "workbuddy"],
+        ["workbuddy", "modelOwners"],
+        ["config-status", "workbuddy"],
+        ["managed-auth-status", "workbuddy_account"],
+        ["workbuddy-account-live"],
+        ["workbuddy-account-quota"],
+        ["prompts"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
   it("sanitizes the Pi directory without projecting providers", async () => {
     settingsFormMock = createSettingsFormMock({
       settings: {
@@ -376,6 +544,37 @@ describe("useSettings hook", () => {
     expect(payload.piConfigDir).toBe("/custom/pi");
     expect(syncCurrentProvidersLiveMock).not.toHaveBeenCalled();
     expect(invalidatePiDirectoryCachesMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-saves the persisted directory, not an unsaved draft", async () => {
+    // Directory rows only commit on the explicit Save button. An unrelated
+    // auto-save (a General tab toggle) must not smuggle the half-typed path in.
+    serverSettings = {
+      ...serverSettings,
+      ompConfigDir: "/server/omp",
+      hermesConfigDir: "/server/hermes",
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        ompConfigDir: "/draft/omp",
+        hermesConfigDir: "/draft/hermes",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.autoSaveSettings({ launchOnStartup: true });
+    });
+
+    const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    expect(payload.ompConfigDir).toBe("/server/omp");
+    expect(payload.hermesConfigDir).toBe("/server/hermes");
   });
 
   it("shows toast when Claude plugin sync fails but continues flow", async () => {
@@ -536,5 +735,236 @@ describe("useSettings hook", () => {
 
     expect(setAppConfigDirOverrideMock).not.toHaveBeenCalled();
     expect(metadataMock.setRequiresRestart).not.toHaveBeenCalledWith(true);
+  });
+
+  it("accumulates same-frame autoSaveSettings calls without reverting earlier toggles", async () => {
+    serverSettings = {
+      ...serverSettings,
+      launchOnStartup: false,
+      showInTray: true,
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        language: "zh",
+      },
+    });
+
+    let resolveFirstSave!: () => void;
+    mutateAsyncMock.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveFirstSave = () => resolve(true);
+        }),
+    );
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      const first = result.current.autoSaveSettings({ launchOnStartup: true });
+      const second = result.current.autoSaveSettings({ showInTray: false });
+
+      // 第一次保存还在途，第二次应排队等待，不会并发乱序写盘
+      await Promise.resolve();
+      expect(mutateAsyncMock).toHaveBeenCalledTimes(1);
+
+      resolveFirstSave();
+      await Promise.all([first, second]);
+    });
+
+    expect(mutateAsyncMock).toHaveBeenCalledTimes(2);
+    const firstPayload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    const secondPayload = mutateAsyncMock.mock.calls[1][0] as Settings;
+    expect(firstPayload.launchOnStartup).toBe(true);
+    expect(firstPayload.showInTray).toBe(true);
+    expect(secondPayload.launchOnStartup).toBe(true);
+    expect(secondPayload.showInTray).toBe(false);
+    // 开机自启只在第一次真正变化时调用，第二次不应按旧快照重复调用
+    expect(setAutoLaunchMock).toHaveBeenCalledTimes(1);
+    expect(setAutoLaunchMock).toHaveBeenCalledWith(true);
+  });
+
+  it("compares auto-launch and onboarding side effects against the latest auto-saved state", async () => {
+    serverSettings = {
+      ...serverSettings,
+      launchOnStartup: false,
+      skipClaudeOnboarding: false,
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        language: "zh",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await Promise.all([
+        result.current.autoSaveSettings({ launchOnStartup: true }),
+        result.current.autoSaveSettings({ launchOnStartup: false }),
+        result.current.autoSaveSettings({ skipClaudeOnboarding: true }),
+        result.current.autoSaveSettings({ skipClaudeOnboarding: false }),
+      ]);
+    });
+
+    expect(setAutoLaunchMock).toHaveBeenNthCalledWith(1, true);
+    expect(setAutoLaunchMock).toHaveBeenNthCalledWith(2, false);
+    expect(applyClaudeOnboardingSkipMock).toHaveBeenCalledTimes(1);
+    expect(clearClaudeOnboardingSkipMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not leak a failed queued auto-save into subsequent saves", async () => {
+    serverSettings = {
+      ...serverSettings,
+      launchOnStartup: false,
+      showInTray: true,
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        language: "zh",
+      },
+    });
+
+    mutateAsyncMock
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValueOnce(true);
+
+    const { result } = renderHook(() => useSettings());
+
+    let firstError: unknown;
+    await act(async () => {
+      const first = result.current
+        .autoSaveSettings({ launchOnStartup: true })
+        .catch((error) => {
+          firstError = error;
+        });
+      const second = result.current.autoSaveSettings({ showInTray: false });
+      await Promise.all([first, second]);
+    });
+
+    expect(firstError).toBeInstanceOf(Error);
+    expect(mutateAsyncMock).toHaveBeenCalledTimes(2);
+    const secondPayload = mutateAsyncMock.mock.calls[1][0] as Settings;
+    expect(secondPayload.launchOnStartup).toBe(false);
+    expect(secondPayload.showInTray).toBe(false);
+    expect(setAutoLaunchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not save an optimistic value after a failed save crosses a render", async () => {
+    serverSettings = {
+      ...serverSettings,
+      launchOnStartup: false,
+      showInTray: true,
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+
+    let formSettings = { ...serverSettings, language: "zh" };
+    settingsFormMock = createSettingsFormMock({
+      settings: formSettings,
+      updateSettings: (updates: Partial<typeof formSettings>) => {
+        formSettings = { ...formSettings, ...updates };
+        settingsFormMock.settings = formSettings;
+      },
+    });
+
+    let rejectFirstSave!: (error: Error) => void;
+    mutateAsyncMock.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((_resolve, reject) => {
+          rejectFirstSave = reject;
+        }),
+    );
+
+    const { result, rerender } = renderHook(() => useSettings());
+    let firstSave!: Promise<unknown>;
+    act(() => {
+      result.current.updateSettings({ launchOnStartup: true });
+      firstSave = result.current
+        .autoSaveSettings({ launchOnStartup: true })
+        .catch(() => {
+          // Match SettingsPage's optimistic rollback without forcing a render
+          // before the next queued save starts.
+          result.current.updateSettings({ launchOnStartup: false });
+        });
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    rerender();
+
+    let secondSave!: Promise<unknown>;
+    act(() => {
+      result.current.updateSettings({ showInTray: false });
+      secondSave = result.current.autoSaveSettings({ showInTray: false });
+    });
+    rerender();
+
+    await act(async () => {
+      rejectFirstSave(new Error("disk full"));
+      await Promise.all([firstSave, secondSave]);
+    });
+
+    const secondPayload = mutateAsyncMock.mock.calls[1][0] as Settings;
+    expect(secondPayload.launchOnStartup).toBe(false);
+    expect(secondPayload.showInTray).toBe(false);
+    expect(setAutoLaunchMock).not.toHaveBeenCalled();
+  });
+
+  it("uses refreshed settings as the autosave baseline before the form rerenders", async () => {
+    serverSettings = {
+      ...serverSettings,
+      skillStorageLocation: "cc_switch",
+      skillSyncMethod: "auto",
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    getQueryDataMock.mockReturnValue(serverSettings);
+    const staleFormSettings = { ...serverSettings, language: "zh" };
+    settingsFormMock = createSettingsFormMock({
+      settings: staleFormSettings,
+    });
+
+    const { result, rerender } = renderHook(() => useSettings());
+
+    // Simulate a successful Skills migration updating the settings cache while
+    // the form still holds the pre-migration snapshot.
+    serverSettings = {
+      ...serverSettings,
+      skillStorageLocation: "unified",
+    };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    getQueryDataMock.mockReturnValue(serverSettings);
+    rerender();
+
+    await act(async () => {
+      await result.current.autoSaveSettings({ skillSyncMethod: "copy" });
+    });
+
+    const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    expect(payload.skillStorageLocation).toBe("unified");
+    expect(payload.skillSyncMethod).toBe("copy");
   });
 });

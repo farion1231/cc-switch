@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
+import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { FormProvider, useForm } from "react-hook-form";
@@ -77,8 +78,8 @@ describe("OpenClawFormFields model editor", () => {
 
     expect(screen.getByText("支持扩展思考")).toBeInTheDocument();
     expect(screen.getByText("输入类型")).toBeInTheDocument();
-    expect(screen.getByText("上下文长度")).toBeInTheDocument();
-    expect(screen.getByText("最大输出 Token 数")).toBeInTheDocument();
+    expect(screen.getByText("上下文窗口")).toBeInTheDocument();
+    expect(screen.getByText("最大输出 Token")).toBeInTheDocument();
     expect(screen.getByText("成本（$/百万 Token）")).toBeInTheDocument();
   });
 
