@@ -1,6 +1,8 @@
+import { useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { proxyApi } from "@/lib/api/proxy";
 import { toast } from "@/lib/toast";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { useTranslation } from "react-i18next";
 import type {
   AppModeView,
@@ -71,11 +73,21 @@ export function useAppMode(appType: string, enabled = true) {
  * Stack 模型名单。放在 ["providers", appId] 前缀下：编辑、删除供应商时随列表一起失效。
  */
 export function useProxyStack(appType: string, enabled: boolean) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ["providers", appType, "stack"] as const,
     queryFn: () => proxyApi.getProxyStack(appType),
     enabled,
   });
+  const { refetch } = query;
+  // Codex 的「仍在用旧配置」随这份结果返回，用户在别的窗口重启 Codex 后要重查才会消失。
+  // refetchOnWindowFocus 只在窗口由隐藏变可见时触发（见 windowActivity），切回一直可见的窗口得自己监听。
+  useEffect(() => {
+    if (!enabled || appType !== "codex") return;
+    return subscribeWindowFocus(() => {
+      void refetch({ cancelRefetch: false });
+    });
+  }, [appType, enabled, refetch]);
+  return query;
 }
 
 function isStackWriteError(error: unknown): error is ProxyStackWriteError {
