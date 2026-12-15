@@ -383,6 +383,30 @@ describe("OpenCodeFormFields", () => {
     );
   });
 
+  it.each([
+    ["@ai-sdk/anthropic", "anthropic-messages"],
+    ["anthropic-messages", "anthropic-messages"],
+    ["@ai-sdk/google", "google-generative-ai"],
+    ["@ai-sdk/openai-compatible", undefined],
+  ])(
+    "fetches models with the auth header %s's client would send",
+    async (npm, apiFormat) => {
+      vi.mocked(fetchModelsForConfig).mockResolvedValue([]);
+      renderOpenCodeForm({ npm });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "providerForm.fetchModels" }),
+      );
+
+      await waitFor(() =>
+        expect(fetchModelsForConfig).toHaveBeenCalledTimes(1),
+      );
+      expect(vi.mocked(fetchModelsForConfig).mock.calls[0][5]?.apiFormat).toBe(
+        apiFormat,
+      );
+    },
+  );
+
   it("passes a User-Agent provider header as the model fetch user agent", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([]);
     renderOpenCodeForm({

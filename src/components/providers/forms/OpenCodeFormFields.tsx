@@ -60,6 +60,14 @@ import { fillOpenCodeModel, metadataFilledAnything } from "./modelMetadataFill";
  * and unmounts/remounts the input, losing focus. Using local state + onBlur
  * keeps the key stable during editing.
  */
+// 拉模型列表时按接口格式选认证头，和客户端自己发请求时一致：Anthropic 用 x-api-key，
+// Gemini 用 x-goog-api-key。npm 包名（OpenCode）和 api 名（MiniMax Code、DSH）都认。
+const MODEL_FETCH_API_FORMATS: Record<string, string> = {
+  "@ai-sdk/anthropic": "anthropic-messages",
+  "anthropic-messages": "anthropic-messages",
+  "@ai-sdk/google": "google-generative-ai",
+};
+
 function ModelIdInput({
   modelId,
   onChange,
@@ -374,7 +382,7 @@ export function OpenCodeFormFields({
       undefined,
       undefined,
       customUserAgent,
-      { requestHeaders },
+      { apiFormat: MODEL_FETCH_API_FORMATS[npm], requestHeaders },
     )
       .then((result) => {
         if (generation !== modelFetchGeneration.current) return;
@@ -397,7 +405,7 @@ export function OpenCodeFormFields({
           setIsFetchingModels(false);
         }
       });
-  }, [baseUrl, apiKey, headers, t]);
+  }, [baseUrl, apiKey, headers, npm, t]);
 
   // Track which models have expanded options panel
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());

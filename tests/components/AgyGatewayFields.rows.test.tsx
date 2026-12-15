@@ -12,19 +12,24 @@ import {
 } from "@/components/providers/forms/AgyGatewayFields";
 
 let latest: AgyGatewayDraft | null = null;
+let latestMultiplier: string | null = null;
 
 function Harness({
   models,
   caCertPath,
+  billingMultiplier,
 }: {
   models: string[];
   caCertPath?: string;
+  billingMultiplier?: string;
 }) {
   const form = useForm();
   const [value, setValue] = useState(() =>
     agyGatewayFromSettings({ gateway: { models, caCertPath } }),
   );
   latest = value;
+  const [multiplier, setMultiplier] = useState(billingMultiplier ?? "");
+  latestMultiplier = multiplier;
   const [queryClient] = useState(() => new QueryClient());
   return (
     <QueryClientProvider client={queryClient}>
@@ -34,6 +39,10 @@ function Harness({
           onChange={setValue}
           apiKey="k"
           baseUrl="https://relay.example"
+          billingMultiplier={multiplier}
+          onBillingMultiplierChange={
+            billingMultiplier === undefined ? undefined : setMultiplier
+          }
         />
       </Form>
     </QueryClientProvider>
@@ -128,6 +137,35 @@ describe("Antigravity gateway model rows", () => {
     expect(
       screen.getByText("provider.form.agy.caCertDirectOnly"),
     ).toBeInTheDocument();
+  });
+
+  it("edits the fee multiplier in the advanced section like the other routed apps", () => {
+    render(<Harness models={["a"]} billingMultiplier="" />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /advancedOptionsToggle/ }),
+    );
+    fireEvent.change(
+      screen.getByLabelText("供应商费用倍率", { selector: "input" }),
+      { target: { value: "0.5" } },
+    );
+    expect(latestMultiplier).toBe("0.5");
+  });
+
+  it("opens the advanced section when a multiplier is already saved", () => {
+    render(<Harness models={["a"]} billingMultiplier="2" />);
+    expect(
+      screen.getByLabelText("供应商费用倍率", { selector: "input" }),
+    ).toHaveValue("2");
+  });
+
+  it("hides the multiplier when the form does not support it", () => {
+    render(<Harness models={["a"]} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /advancedOptionsToggle/ }),
+    );
+    expect(
+      screen.queryByLabelText("供应商费用倍率", { selector: "input" }),
+    ).not.toBeInTheDocument();
   });
 
   it("opens the advanced section when a CA path is already saved", () => {

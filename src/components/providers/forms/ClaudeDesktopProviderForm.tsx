@@ -40,6 +40,10 @@ import { BasicFormFields } from "./BasicFormFields";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import { CustomUserAgentField } from "./CustomUserAgentField";
+import {
+  BillingMultiplierField,
+  isValidBillingMultiplier,
+} from "./BillingMultiplierField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import {
   UpstreamStreamModeField,
@@ -318,6 +322,10 @@ export function ClaudeDesktopProviderForm({
   const [customUserAgent, setCustomUserAgent] = useState(
     initialData?.meta?.customUserAgent ?? "",
   );
+  // 路由模式下的请求按它计费（后端 billing_multiplier），和 Claude Code 表单同一字段
+  const [billingMultiplier, setBillingMultiplier] = useState(
+    initialData?.meta?.billingMultiplier ?? "",
+  );
   const [headersOverride, setHeadersOverride] = useState(() =>
     formatRequestOverrideObject(
       initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -336,6 +344,7 @@ export function ClaudeDesktopProviderForm({
   const [advancedExpanded, setAdvancedExpanded] = useState(
     Boolean(
       customUserAgent ||
+        billingMultiplier ||
         headersOverride ||
         bodyOverride ||
         upstreamStreamMode !== "auto",
@@ -680,6 +689,20 @@ export function ClaudeDesktopProviderForm({
     selectedXaiAccountId,
   ]);
 
+  // 拉到 0 个不算成功，和 Claude Code 表单一样给 info
+  const notifyFetchedModelCount = (count: number) => {
+    if (count === 0) {
+      toast.info(t("providerForm.fetchModelsEmpty"));
+      return;
+    }
+    toast.success(
+      t("providerForm.fetchModelsSuccess", {
+        count,
+        defaultValue: `已获取 ${count} 个模型`,
+      }),
+    );
+  };
+
   const handleFetchManagedModels = async () => {
     let request: Promise<FetchedModel[]>;
     if (activeProviderType === "github_copilot") {
@@ -737,12 +760,7 @@ export function ClaudeDesktopProviderForm({
         toast.info(t("copilot.noPickerModelsClaude"));
         return;
       }
-      toast.success(
-        t("providerForm.fetchModelsSuccess", {
-          count: models.length,
-          defaultValue: `已获取 ${models.length} 个模型`,
-        }),
-      );
+      notifyFetchedModelCount(models.length);
     } catch (error) {
       if (managedModelsRequestRef.current !== requestId) return;
       console.warn("[ClaudeDesktop] Failed to fetch managed models:", error);
@@ -780,7 +798,8 @@ export function ClaudeDesktopProviderForm({
       const models = await fetchModelsForConfig(
         baseUrl.trim(),
         apiKey.trim(),
-        undefined,
+        // 完整 URL 开关只在路由模式下出现，和保存时写进 meta 的值一致
+        needsModelMapping && isFullUrl,
         undefined,
         supportsRequestOverrides ? customUserAgent : undefined,
         {
@@ -791,12 +810,7 @@ export function ClaudeDesktopProviderForm({
         },
       );
       setFetchedModels(models);
-      toast.success(
-        t("providerForm.fetchModelsSuccess", {
-          count: models.length,
-          defaultValue: `已获取 ${models.length} 个模型`,
-        }),
-      );
+      notifyFetchedModelCount(models.length);
     } catch (error) {
       showFetchModelsError(error, t, {
         hasBaseUrl: Boolean(baseUrl.trim()),
@@ -935,6 +949,19 @@ export function ClaudeDesktopProviderForm({
       return;
     }
 
+    if (
+      supportsRequestOverrides &&
+      !isValidBillingMultiplier(billingMultiplier)
+    ) {
+      toast.error(
+        t("providerForm.billingMultiplierInvalid", {
+          defaultValue:
+            "Enter a decimal from 0 to 1000, or leave blank for 1×.",
+        }),
+      );
+      return;
+    }
+
     const overridesResult = supportsRequestOverrides
       ? buildLocalProxyRequestOverrides(headersOverride, bodyOverride)
       : {};
@@ -1050,6 +1077,7 @@ export function ClaudeDesktopProviderForm({
     meta.claudeDesktopModelRoutes = routeMap;
     if (supportsRequestOverrides) {
       meta.customUserAgent = customUserAgent.trim() || undefined;
+      meta.billingMultiplier = billingMultiplier.trim() || undefined;
       meta.localProxyRequestOverrides = overridesResult.overrides;
       meta.upstreamStreamMode = upstreamStreamModeMeta(upstreamStreamMode);
     }
@@ -1633,6 +1661,11 @@ export function ClaudeDesktopProviderForm({
                       defaultValue: "以下设置只在路由、聚合模式下生效。",
                     })}
                   </p>
+                  <BillingMultiplierField
+                    id="claude-desktop-billing-multiplier"
+                    value={billingMultiplier}
+                    onChange={setBillingMultiplier}
+                  />
                   <CustomUserAgentField
                     id="claude-desktop-custom-user-agent"
                     value={customUserAgent}

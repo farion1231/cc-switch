@@ -34,6 +34,7 @@ import {
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
 import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
+import { BillingMultiplierField } from "./BillingMultiplierField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import { ModelDropdown } from "./shared";
@@ -299,6 +300,9 @@ interface AgyGatewayFieldsProps {
   onChange: (value: AgyGatewayDraft) => void;
   apiKey: string;
   baseUrl: string;
+  /** 费用倍率：只作用于经本地路由的请求；不传就不显示 */
+  billingMultiplier?: string;
+  onBillingMultiplierChange?: (value: string) => void;
 }
 
 /**
@@ -310,14 +314,18 @@ export function AgyGatewayFields({
   onChange,
   apiKey,
   baseUrl,
+  billingMultiplier = "",
+  onBillingMultiplierChange,
 }: AgyGatewayFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  // 请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  // 倍率、请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
   const hasAdvancedValue =
-    Object.keys(value.headers).length > 0 || value.caCertPath.trim() !== "";
+    Object.keys(value.headers).length > 0 ||
+    value.caCertPath.trim() !== "" ||
+    billingMultiplier.trim() !== "";
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
   useEffect(() => {
     if (hasAdvancedValue) setAdvancedExpanded(true);
@@ -344,12 +352,9 @@ export function AgyGatewayFields({
     )
       .then((models) => {
         setFetchedModels(models);
+        // 拉到了就在选择弹窗里列出来，和其他用弹窗的表单一样不再弹成功提示
         if (models.length === 0) {
           toast.info(t("providerForm.fetchModelsEmpty"));
-        } else {
-          toast.success(
-            t("providerForm.fetchModelsSuccess", { count: models.length }),
-          );
         }
       })
       .catch((err) => {
@@ -738,6 +743,13 @@ export function AgyGatewayFields({
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 pt-2">
+          {onBillingMultiplierChange && (
+            <BillingMultiplierField
+              id="agy-billing-multiplier"
+              value={billingMultiplier}
+              onChange={onBillingMultiplierChange}
+            />
+          )}
           <RequestHeadersEditor
             headers={value.headers}
             onHeadersChange={(headers) => commit({ ...value, headers })}

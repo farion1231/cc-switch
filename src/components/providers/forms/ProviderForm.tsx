@@ -1543,6 +1543,11 @@ function ProviderFormFull({
     (appId === "claude" || appId === "codex") && category !== "official";
 
   const handleSubmit = async (values: ProviderFormData) => {
+    // settings.json 编辑器里的 JSON 写坏了：保存时会悄悄退回旧配置、丢掉改动，先拦下
+    if (usesGeminiStyleForm(appId) && geminiConfigError) {
+      toast.error(t("providerForm.configJsonError"));
+      return;
+    }
     if (
       supportsBillingMultiplier &&
       !isValidBillingMultiplier(billingMultiplier)
@@ -3344,6 +3349,10 @@ function ProviderFormFull({
               onChange={setAgyGateway}
               apiKey={geminiApiKey}
               baseUrl={geminiBaseUrl}
+              billingMultiplier={billingMultiplier}
+              onBillingMultiplierChange={
+                supportsBillingMultiplier ? setBillingMultiplier : undefined
+              }
             />
           )}
 

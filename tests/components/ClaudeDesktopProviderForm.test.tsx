@@ -19,6 +19,8 @@ const authState = vi.hoisted(() => ({
 }));
 const toastMocks = vi.hoisted(() => ({
   error: vi.fn(),
+  info: vi.fn(),
+  success: vi.fn(),
 }));
 const modelFetchMocks = vi.hoisted(() => ({
   fetchCodexOauthModels: vi.fn(),
@@ -37,7 +39,8 @@ vi.mock("@/lib/api/model-fetch", async (importOriginal) => {
 vi.mock("sonner", () => ({
   toast: {
     error: toastMocks.error,
-    success: vi.fn(),
+    info: toastMocks.info,
+    success: toastMocks.success,
   },
 }));
 
@@ -118,6 +121,8 @@ describe("ClaudeDesktopProviderForm", () => {
     authState.codexReauthRequired = false;
     authState.copilotAuthenticated = false;
     toastMocks.error.mockReset();
+    toastMocks.info.mockReset();
+    toastMocks.success.mockReset();
     modelFetchMocks.fetchCodexOauthModels.mockReset();
     modelFetchMocks.fetchModelsForConfig.mockReset();
   });
@@ -1222,12 +1227,49 @@ describe("ClaudeDesktopProviderForm", () => {
         expect(modelFetchMocks.fetchModelsForConfig).toHaveBeenCalledWith(
           "https://api.example.com",
           "sk-test",
-          undefined,
+          false,
           undefined,
           "agent/1.0",
           expect.objectContaining({ requestHeaders: { "x-test": "1" } }),
         ),
       );
+    });
+
+    it("获取模型带上完整 URL 开关；一个都没拿到时不报成功", async () => {
+      modelFetchMocks.fetchModelsForConfig.mockResolvedValue([]);
+      renderForm(card({ claudeDesktopMode: "proxy", isFullUrl: true }));
+
+      fireEvent.click(screen.getByRole("button", { name: /获取模型/ }));
+
+      await waitFor(() =>
+        expect(modelFetchMocks.fetchModelsForConfig).toHaveBeenCalledWith(
+          "https://api.example.com",
+          "sk-test",
+          true,
+          undefined,
+          "",
+          expect.anything(),
+        ),
+      );
+      await waitFor(() => expect(toastMocks.info).toHaveBeenCalledOnce());
+      expect(toastMocks.success).not.toHaveBeenCalled();
+    });
+
+    it("费用倍率和 Claude Code 一样能填、校验并保存", async () => {
+      const { onSubmit } = renderForm(card({ claudeDesktopMode: "proxy" }));
+
+      fireEvent.click(screen.getByRole("button", advancedToggle));
+      const multiplier = () =>
+        screen.getByLabelText("供应商费用倍率", { selector: "input" });
+      type(multiplier(), "abc");
+      save();
+      await waitFor(() => expect(toastMocks.error).toHaveBeenCalledOnce());
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      type(multiplier(), "0.5");
+      save();
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      expect(onSubmit.mock.calls[0][0].meta.billingMultiplier).toBe("0.5");
     });
 
     it("Copilot 卡不显示入口，保存时原有的值不变", async () => {
