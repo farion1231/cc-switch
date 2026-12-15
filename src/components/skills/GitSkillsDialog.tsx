@@ -36,46 +36,10 @@ import {
   isInsecureRepoUrl,
   parseRepoUrl,
   repoWebUrl,
+  sourceDocumentPath,
 } from "./repoUrl";
 import { useAmbiguousSkillKeys } from "./useAmbiguousSkillKeys";
 import type { useSkillInstallTargets } from "./useSkillInstallTargets";
-
-// Imports may use a basename ID. Compare source documents independently of the
-// branch revision, retaining the full path to distinguish same-name Skills.
-function sourceDocumentPath(skill: {
-  repoHost?: string;
-  repoOwner?: string;
-  repoName?: string;
-  repoBranch?: string;
-  readmeUrl?: string;
-}): string | null {
-  if (!skill.repoOwner || !skill.repoName || !skill.readmeUrl) return null;
-  try {
-    const url = new URL(skill.readmeUrl);
-    const host = (skill.repoHost || GITHUB_HOST).toLowerCase();
-    if (url.protocol !== "https:" || url.host.toLowerCase() !== host)
-      return null;
-    const prefix = `/${skill.repoOwner}/${skill.repoName}/`;
-    const pathname = decodeURIComponent(url.pathname);
-    if (!pathname.toLowerCase().startsWith(prefix.toLowerCase())) return null;
-    const relative = pathname.slice(prefix.length);
-    const markers =
-      host === GITHUB_HOST
-        ? ["blob/", "tree/"]
-        : ["-/blob/", "-/tree/", "src/branch/", "src/tag/", "src/commit/"];
-    const marker = markers.find((value) => relative.startsWith(value));
-    if (!marker) return null;
-    const source = relative.slice(marker.length);
-    const branch = `${skill.repoBranch || "HEAD"}/`;
-    if (!source.startsWith(branch)) return null;
-    const path = source.slice(branch.length).split("/");
-    return path.length > 0 && path.at(-1) === "SKILL.md"
-      ? path.join("/")
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 interface EnableFailure {
   id: string;
@@ -147,6 +111,21 @@ export function GitSkillsDialog({
         source === sourceDocumentPath(existing))
     );
   };
+  const installedBadge = (skill: DiscoverableSkill) => {
+    if (!isInstalled(skill)) return null;
+    const branch = existingFor(skill)?.repoBranch;
+    return (
+      <NeutralBadge className="max-w-full">
+        {t("skillsPage.discover.installed")}
+        {branch && branch !== skill.repoBranch && (
+          <bdi dir="ltr" className="truncate" title={branch}>
+            {" · "}
+            {branch}
+          </bdi>
+        )}
+      </NeutralBadge>
+    );
+  };
   const unavailable = (skill: DiscoverableSkill) =>
     completed.has(skill.key) || !!existingFor(skill);
   const selectedRepo = repos.find((repo) => url === repoWebUrl(repo));
@@ -156,6 +135,31 @@ export function GitSkillsDialog({
       value.toLowerCase().includes(query.trim().toLowerCase()),
     ),
   );
+  // Selection persists across searches. Only Select All is scoped to visible rows.
+  const selectable = (skills ?? []).filter((skill) => !unavailable(skill));
+  const chosen = selectable.filter((skill) => selected.has(skill.key));
+  const remaining = visible.filter(
+    (skill) => !unavailable(skill) && !selected.has(skill.key),
+  );
+  const installedCount = (skills ?? []).filter(isInstalled).length;
+  const occupiedCount =
+    (skills?.length ?? 0) - selectable.length - installedCount;
+  const summary =
+    installedCount > 0 && installedCount === skills?.length
+      ? t("skills.github.allInstalled", { count: installedCount })
+      : [
+          selectable.length &&
+            t("skills.github.count", {
+              selected: chosen.length,
+              total: selectable.length,
+            }),
+          installedCount &&
+            t("skills.github.installedCount", { count: installedCount }),
+          occupiedCount &&
+            t("skills.github.occupiedCount", { count: occupiedCount }),
+        ]
+          .filter(Boolean)
+          .join(" · ");
   const explain = (e: unknown) =>
     skillErrorReason(e instanceof Error ? e.message : String(e), t);
 
@@ -240,7 +244,7 @@ export function GitSkillsDialog({
   };
 
   const installSelected = async () => {
-    if (lock.current || !targets.length) return;
+    if (lock.current || !targets.length || !chosen.length) return;
     lock.current = true;
     setBusy(true);
     setError("");
@@ -249,8 +253,7 @@ export function GitSkillsDialog({
     try {
       const pending: DiscoverableSkill[] = [];
       const errors: Record<string, string> = {};
-      for (const skill of skills ?? []) {
-        if (!selected.has(skill.key) || unavailable(skill)) continue;
+      for (const skill of chosen) {
         const destination = destinationFor(skill);
         if (destinations.has(destination)) {
           errors[skill.key] = t("skills.github.occupied");
@@ -542,15 +545,13 @@ export function GitSkillsDialog({
               <Button
                 variant="neutral"
                 size="compact"
+                disabled={!remaining.length}
                 onClick={() =>
                   setSelected(
-                    (previous) =>
-                      new Set([
-                        ...previous,
-                        ...visible
-                          .filter((skill) => !unavailable(skill))
-                          .map((skill) => skill.key),
-                      ]),
+                    new Set([
+                      ...selected,
+                      ...remaining.map((skill) => skill.key),
+                    ]),
                   )
                 }
               >
@@ -559,17 +560,13 @@ export function GitSkillsDialog({
               <Button
                 variant="neutral"
                 size="compact"
+                disabled={!chosen.length}
                 onClick={() => setSelected(new Set())}
               >
                 {t("skills.github.selectNone")}
               </Button>
-              <p className="text-caption text-fg-2">
-                {t("skills.github.count", {
-                  total: skills.length,
-                  selected: skills.filter(
-                    (skill) => selected.has(skill.key) && !unavailable(skill),
-                  ).length,
-                })}
+              <p role="status" className="text-caption text-fg-2">
+                {summary}
               </p>
             </div>
             <ul className="shrink-0 rounded-panel border border-border divide-y divide-border">
@@ -604,11 +601,7 @@ export function GitSkillsDialog({
                             {skill.directory}
                           </span>
                         )}
-                        {isInstalled(skill) && (
-                          <NeutralBadge>
-                            {t("skillsPage.discover.installed")}
-                          </NeutralBadge>
-                        )}
+                        {installedBadge(skill)}
                       </span>
                       <span
                         className="line-clamp-2 break-words text-caption text-fg-2"
@@ -711,13 +704,7 @@ export function GitSkillsDialog({
         </Button>
         <Button
           variant="solid"
-          disabled={
-            busy ||
-            !targets.length ||
-            !(skills ?? []).some(
-              (skill) => selected.has(skill.key) && !unavailable(skill),
-            )
-          }
+          disabled={busy || !targets.length || !chosen.length}
           onClick={() => void installSelected()}
         >
           {busy && skills !== null && (

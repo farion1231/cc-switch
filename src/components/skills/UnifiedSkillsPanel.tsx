@@ -93,7 +93,8 @@ import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
 import { describeRepoFailures } from "./repoFailures";
-import { repoWebUrl } from "./repoUrl";
+import { useAmbiguousSkillKeys } from "./useAmbiguousSkillKeys";
+import { repoWebUrl, sourceDocumentPath } from "./repoUrl";
 import type { ZipSkippedSkill } from "@/lib/api/skills";
 import { APP_IDS_WITH } from "@/config/appSpecs";
 
@@ -309,6 +310,21 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     apps.map((app) => APP_DISPLAY_NAME[app]).join(listSeparator);
   const noun = t("skillsPage.noun");
   const installedSkills = skills ?? [];
+  const ambiguousIds = useAmbiguousSkillKeys(skills);
+  const sourcePaths = useMemo(() => {
+    const paths = new Map<string, string>();
+    for (const skill of installedSkills) {
+      if (!ambiguousIds.has(skill.id)) continue;
+      const doc = sourceDocumentPath(skill);
+      paths.set(
+        skill.id,
+        doc === "SKILL.md"
+          ? "."
+          : doc?.slice(0, -"/SKILL.md".length) || skill.directory,
+      );
+    }
+    return paths;
+  }, [installedSkills, ambiguousIds]);
 
   // ─── 更新 ───────────────────────────────────────────────────────────
   const applicableSkillUpdates = useMemo(() => {
@@ -381,6 +397,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         skill.id,
         skill.description,
         skill.directory,
+        sourcePaths.get(skill.id),
         skill.repoOwner,
         skill.repoName,
         skill.repoOwner && skill.repoName
@@ -390,6 +407,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     });
   }, [
     installedSkills,
+    sourcePaths,
     statusFilter,
     sourceFilter,
     normalizedQuery,
@@ -1393,6 +1411,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     onHighlightDone={() => setHighlightId(null)}
                     fails={fails}
                     disabled={controlsDisabled}
+                    sourcePath={sourcePaths.get(skill.id)}
                     sourceText={
                       skill.repoOwner && skill.repoName
                         ? `${skill.repoOwner}/${skill.repoName}`
@@ -1773,6 +1792,23 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               })
         }
         body={t("skillsPage.confirm.uninstallBody", { path: BACKUP_DIR })}
+        details={
+          uninstallTargets.some((skill) => sourcePaths.has(skill.id)) && (
+            <ul className="max-h-60 divide-y divide-border overflow-y-auto rounded-control border border-border">
+              {uninstallTargets.map((skill) => (
+                <li key={skill.id} className="break-all px-3 py-2 text-body">
+                  {skill.name}
+                  <bdi
+                    dir="ltr"
+                    className="block font-mono text-caption text-fg-2"
+                  >
+                    {sourcePaths.get(skill.id) ?? skill.directory}
+                  </bdi>
+                </li>
+              ))}
+            </ul>
+          )
+        }
         confirmLabel={
           uninstallTargets.length === 1
             ? t("skills.uninstall")
@@ -1918,6 +1954,7 @@ interface InstalledRowProps {
   onHighlightDone: () => void;
   fails: Record<string, WriteFailure>;
   disabled: boolean;
+  sourcePath?: string;
   sourceText: string;
   onPick: (checked: boolean) => void;
   onCell: (app: AppId) => void;
@@ -1942,6 +1979,7 @@ function InstalledRow({
   fails,
   disabled,
   sourceText,
+  sourcePath,
   onPick,
   onCell,
   onOpenSource,
@@ -1957,6 +1995,9 @@ function InstalledRow({
   const failedApp = appIds.find((app) => fails[failKey(skill.id, app)]);
   const failure = failedApp ? fails[failKey(skill.id, failedApp)] : undefined;
   const failId = `sk-fail-${skill.id}`;
+  const accessibleName = sourcePath
+    ? `${skill.name} (${sourcePath})`
+    : skill.name;
   const hasRepo = Boolean(skill.repoOwner && skill.repoName);
 
   return (
@@ -1964,7 +2005,8 @@ function InstalledRow({
       id={`sk-row-${skill.id}`}
       tabIndex={-1}
       className={cn(
-        "group relative flex h-14 items-center pe-2 outline-none transition-colors duration-150 hover:bg-subtle",
+        sourcePath ? "min-h-14" : "h-14",
+        "group relative flex items-center pe-2 outline-none transition-colors duration-150 hover:bg-subtle",
         !first && "border-t border-border",
         // 黄色垫在内容下面的一层，靠它的透明度闪
         highlighted &&
@@ -1990,12 +2032,17 @@ function InstalledRow({
             type="checkbox"
             // 勾选框一直显示，不等悬停（批量操作入口要看得见）
             className="ui-checkbox"
-            aria-label={t("skillsPage.selectAria", { name: skill.name })}
+            aria-label={t("skillsPage.selectAria", { name: accessibleName })}
             checked={checked}
             onChange={(event) => onPick(event.target.checked)}
           />
         </span>
-        <div className="ms-2 flex min-w-0 flex-1 flex-col pe-3">
+        <div
+          className={cn(
+            "ms-2 flex min-w-0 flex-1 flex-col pe-3",
+            sourcePath && "py-2",
+          )}
+        >
           <div className="flex min-w-0 items-center gap-1.5">
             <button
               type="button"
@@ -2024,7 +2071,7 @@ function InstalledRow({
                 <button
                   type="button"
                   aria-label={t("skillsPage.rowUpdateAria", {
-                    name: skill.name,
+                    name: accessibleName,
                   })}
                   disabled={disabled || isUpdating}
                   onClick={onUpdate}
@@ -2041,6 +2088,14 @@ function InstalledRow({
             )}
             {!enabled && <NeutralBadge>{t("mcpPage.notEnabled")}</NeutralBadge>}
           </div>
+          {sourcePath && (
+            <bdi
+              dir="ltr"
+              className="break-all font-mono text-caption text-fg-2"
+            >
+              {sourcePath}
+            </bdi>
+          )}
           {/* 写入失败时整行第二行换成失败原因：接在描述后面会先被截掉 */}
           {failure && failedApp ? (
             <div className="flex min-w-0 whitespace-nowrap text-caption text-warning-text">
@@ -2089,7 +2144,7 @@ function InstalledRow({
               state={state}
               disabled={disabled}
               label={t(`appMatrix.cell.${state}`, {
-                name: skill.name,
+                name: accessibleName,
                 app: APP_DISPLAY_NAME[app],
               })}
               onClick={() => onCell(app)}
@@ -2106,7 +2161,9 @@ function InstalledRow({
                 type="button"
                 variant="quiet"
                 size="icon-compact"
-                aria-label={t("skillsPage.rowMoreAria", { name: skill.name })}
+                aria-label={t("skillsPage.rowMoreAria", {
+                  name: accessibleName,
+                })}
                 disabled={disabled}
               >
                 <MoreHorizontal

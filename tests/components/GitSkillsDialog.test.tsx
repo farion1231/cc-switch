@@ -7,7 +7,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "i18next";
+import zh from "@/i18n/locales/zh.json";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitSkillsDialog } from "@/components/skills/GitSkillsDialog";
 import type { InstalledSkill, SkillRepo } from "@/lib/api/skills";
 
@@ -65,6 +67,64 @@ describe("Git repository picker", () => {
     mocks.installed = [];
     mocks.repos = [];
   });
+  describe("selection summary", () => {
+    const skills = ["alpha", "beta", "gamma", "delta"].map((directory) => ({
+      directory,
+      key: "team/skills:" + directory,
+      name: directory,
+      repoOwner: "team",
+      repoName: "skills",
+      repoBranch: "main",
+      description: "",
+    }));
+    beforeEach(() => {
+      const { count, allInstalled, installedCount, occupiedCount } =
+        zh.skills.github;
+      i18n.addResourceBundle("zh", "translation", {
+        skills: {
+          github: { count, allInstalled, installedCount, occupiedCount },
+        },
+      });
+      mocks.add.mockResolvedValue(["main", { skills, failures: [] }]);
+    });
+    afterEach(() => i18n.removeResourceBundle("zh", "translation"));
+    it("disables selection when all are installed and keeps docs available", async () => {
+      mocks.installed = skills.map((skill) => ({ ...skill, id: skill.key }));
+      fetchRepo("https://github.com/team/skills");
+      expect(await screen.findByText("全部已安装（4）")).toBeVisible();
+      for (const action of ["selectAll", "selectNone", "install"])
+        expect(screen.getByText("skills.github." + action)).toBeDisabled();
+      expect(
+        screen.getAllByRole("button", { name: "skills.github.open" })[0],
+      ).toBeEnabled();
+    });
+    it("counts eligible items across filters and preserves hidden selections", async () => {
+      mocks.installed = [
+        { ...skills[0], id: skills[0].key },
+        { id: "another", directory: "beta" },
+      ];
+      fetchRepo("https://github.com/team/skills");
+      const all = await screen.findByText("skills.github.selectAll");
+      const none = screen.getByText("skills.github.selectNone");
+      const search = screen.getByLabelText("skills.github.search");
+      expect(none).toBeDisabled();
+      expect(
+        screen.getByText("已选 0 / 2 · 已安装 1 · 目录占用 1"),
+      ).toBeVisible();
+      fireEvent.change(search, { target: { value: "gamma" } });
+      fireEvent.click(all);
+      expect(all).toBeDisabled();
+      fireEvent.change(search, { target: { value: "no-match" } });
+      expect(screen.getByText("skills.github.empty")).toBeVisible();
+      expect(all).toBeDisabled();
+      expect(
+        screen.getByText("已选 1 / 2 · 已安装 1 · 目录占用 1"),
+      ).toBeVisible();
+      fireEvent.click(none);
+      expect(screen.getByText("skills.github.install")).toBeDisabled();
+      expect(none).toBeDisabled();
+    });
+  });
   it.each(["", "/"])(
     "keeps uncached saved nested repository coordinates with suffix %s",
     async (suffix) => {
@@ -90,6 +150,8 @@ describe("Git repository picker", () => {
     },
   );
   it.each([
+    "demo%25copy",
+    "中文目录",
     "demo%20copy",
     "demo copy",
     "demo%2Fcopy",
@@ -129,6 +191,29 @@ describe("Git repository picker", () => {
         "/SKILL.md",
     );
   });
+  it.each(["main", "release/v1", undefined])(
+    "shows only a differing installed branch (%s)",
+    async (branch) => {
+      const skill = {
+        key: "team/skills:demo",
+        directory: "demo",
+        name: "demo",
+        repoOwner: "team",
+        repoName: "skills",
+        repoBranch: "main",
+        description: "",
+      };
+      mocks.installed = [{ ...skill, id: skill.key, repoBranch: branch }];
+      mocks.add.mockResolvedValue(["main", { skills: [skill], failures: [] }]);
+      fetchRepo("https://github.com/team/skills");
+      const row = await screen.findByRole("listitem");
+      expect(within(row).getByRole("checkbox")).toBeDisabled();
+      expect(row).toHaveTextContent("skillsPage.discover.installed");
+      if (branch === "release/v1") expect(row).toHaveTextContent("release/v1");
+      else expect(row).not.toHaveTextContent(/main|undefined/);
+    },
+  );
+
   it("keeps same-named Skills distinguishable through filtering, preview and install", async () => {
     const url = "https://github.com/cloudflare/security-audit-skill";
     const commit = "a".repeat(40);
@@ -362,12 +447,15 @@ describe("Git repository picker", () => {
     ]);
   });
   it.each([
-    ["github.com", "blob"],
-    ["gitlab.com", "-/blob"],
-    ["codeberg.org", "src/branch"],
+    ["github.com", "blob", "one", "two"],
+    ["github.com", "blob", "literal%2Fdir", "literal/dir"],
+    ["github.com", "blob", "中文 目录", "中文%20目录"],
+    ["gitlab.com", "-/blob", "literal%20dir", "literal dir"],
+    ["codeberg.org", "src/branch", "literal%25dir", "literal%dir"],
+    ["gitea.example.org", "src/branch", "literal%dir", "literal%25dir"],
   ])(
-    "shows the resolved branch and distinguishes identical destination names on %s",
-    async (host, marker) => {
+    "shows the resolved branch and distinguishes identical destination names on %s (%s, %s vs %s)",
+    async (host, marker, installed, other) => {
       const url = "https://" + host + "/team/skills";
       const doc = (branch: string, folder: string) =>
         url + "/" + marker + "/" + branch + "/" + folder + "/demo/SKILL.md";
@@ -379,10 +467,10 @@ describe("Git repository picker", () => {
           repoOwner: "team",
           repoName: "skills",
           repoBranch: "old",
-          readmeUrl: doc("old", "one"),
+          readmeUrl: doc("old", installed),
         },
       ];
-      const skills = ["one", "two"].map((folder) => ({
+      const skills = [installed, other].map((folder) => ({
         key: "team/skills:" + folder + "/demo",
         name: folder,
         directory: folder + "/demo",
