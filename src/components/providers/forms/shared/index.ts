@@ -4,6 +4,7 @@ export { FieldError, fieldErrorProps } from "./FieldError";
 export { NoModels } from "./NoModels";
 export { ProviderKeyField } from "./ProviderKeyField";
 export { ModelDropdown } from "./ModelDropdown";
+export { ModelIdInput } from "./ModelIdInput";
 export { ModelInputWithFetch } from "./ModelInputWithFetch";
 export { DirectModeFormatWarning } from "./DirectModeFormatWarning";
 export { FullUrlToggle } from "./FullUrlToggle";

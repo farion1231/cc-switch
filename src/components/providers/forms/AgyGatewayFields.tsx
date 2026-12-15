@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -235,16 +241,17 @@ export function agyModelRowIssue(row: AgyModelRow): AgyModelIssue | null {
     : null;
 }
 
-/** 草稿里第一行有问题的模型，提交前拦下。 */
-export function agyGatewayIssue(
-  draft: AgyGatewayDraft,
-): { model: string; issue: AgyModelIssue } | null {
-  for (const row of draft.models) {
-    if (!row.id.trim()) continue;
-    const issue = agyModelRowIssue(row);
-    if (issue) return { model: row.id.trim(), issue };
-  }
-  return null;
+/** 上下文 / 输出上限有问题的模型行（空行保存时会去掉，不算），提交前拦下。 */
+export const agyRowsWithIssue = (draft: AgyGatewayDraft): AgyModelRow[] =>
+  draft.models.filter((row) => row.id.trim() && agyModelRowIssue(row));
+
+/** 一行的上下文输入框 id */
+export const agyContextField = (row: AgyModelRow) => `${row.rowId}-context`;
+
+export interface AgyGatewayFieldsActions {
+  /** 展开一行模型的选项：上下文 / 输出上限有问题时先让用户看到 */
+  expandModel: (rowId: string) => void;
+  expandAdvanced: () => void;
 }
 
 function rowOptions(row: AgyModelRow): Record<string, unknown> | undefined {
@@ -303,6 +310,7 @@ interface AgyGatewayFieldsProps {
   /** 费用倍率：只作用于经本地路由的请求；不传就不显示 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  actionsRef?: Ref<AgyGatewayFieldsActions>;
 }
 
 /**
@@ -316,6 +324,7 @@ export function AgyGatewayFields({
   baseUrl,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  actionsRef,
 }: AgyGatewayFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
@@ -330,6 +339,14 @@ export function AgyGatewayFields({
   useEffect(() => {
     if (hasAdvancedValue) setAdvancedExpanded(true);
   }, [hasAdvancedValue]);
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandModel: (rowId) => setExpanded((prev) => new Set(prev).add(rowId)),
+      expandAdvanced: () => setAdvancedExpanded(true),
+    }),
+    [],
+  );
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
   const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
@@ -636,6 +653,10 @@ export function AgyGatewayFields({
                           autoComplete="off"
                         />
                         <TokenLimitInput
+                          id={agyContextField(row)}
+                          ariaLabel={t(
+                            "providerForm.tokenLimits.contextWindow",
+                          )}
                           kind="context"
                           value={row.maxTokens}
                           onChange={(maxTokens) =>

@@ -8,27 +8,32 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
  */
 export function useSoftSaveConfirm() {
   const { t } = useTranslation();
-  const [pending, setPending] = useState<{
+  // 关闭后留着上一次的内容，淡出时列表才不会先空掉
+  const [asked, setAsked] = useState<{
     issues: string[];
     resolve: (save: boolean) => void;
-  } | null>(null);
+  }>();
+  const [isOpen, setIsOpen] = useState(false);
 
   const confirmSave = (issues: string[]) =>
     issues.length === 0
       ? Promise.resolve(true)
-      : new Promise<boolean>((resolve) => setPending({ issues, resolve }));
+      : new Promise<boolean>((resolve) => {
+          setAsked({ issues, resolve });
+          setIsOpen(true);
+        });
   const answer = (save: boolean) => {
-    pending?.resolve(save);
-    setPending(null);
+    asked?.resolve(save);
+    setIsOpen(false);
   };
 
   const dialog = (
     <ConfirmDialog
-      isOpen={pending !== null}
+      isOpen={isOpen}
       variant="info"
       title={t("providerForm.softValidation.title")}
       message={[
-        ...(pending?.issues ?? []).map((issue) => `• ${issue}`),
+        ...(asked?.issues ?? []).map((issue) => `• ${issue}`),
         "",
         t("providerForm.softValidation.hint"),
       ].join("\n")}

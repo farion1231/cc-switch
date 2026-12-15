@@ -25,6 +25,7 @@ import {
   ApiKeySection,
   EndpointField,
   GptContextWindowHint,
+  ModelIdInput,
   TokenLimitInput,
 } from "./shared";
 import EndpointSpeedTest from "./EndpointSpeedTest";
@@ -33,40 +34,6 @@ import { cn } from "@/lib/utils";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { fillZCodeModel, metadataFilledAnything } from "./modelMetadataFill";
 import type { EndpointCandidate, ProviderCategory, ZCodeModel } from "@/types";
-
-/**
- * Model ID input with local state to prevent focus loss on key change.
- * Mirrors the OpenCode ModelIdInput pattern.
- */
-function ModelIdInput({
-  modelId,
-  onChange,
-  placeholder,
-}: {
-  modelId: string;
-  onChange: (newId: string) => void;
-  placeholder?: string;
-}) {
-  const [localValue, setLocalValue] = useState(modelId);
-
-  useEffect(() => {
-    setLocalValue(modelId);
-  }, [modelId]);
-
-  return (
-    <Input
-      value={localValue}
-      onChange={(e) => setLocalValue(e.target.value)}
-      onBlur={() => {
-        if (localValue !== modelId && localValue.trim()) {
-          onChange(localValue);
-        }
-      }}
-      placeholder={placeholder}
-      className="flex-1"
-    />
-  );
-}
 
 interface ZCodeFormFieldsProps {
   // Provider Kind
@@ -79,6 +46,8 @@ interface ZCodeFormFieldsProps {
 
   // API Key
   apiKey: string;
+  /** 留空时保存会问一句，标星 */
+  apiKeyRequired?: boolean;
   onApiKeyChange: (value: string) => void;
   category?: ProviderCategory;
   shouldShowApiKeyLink: boolean;
@@ -110,6 +79,7 @@ export function ZCodeFormFields({
   name,
   onNameChange,
   apiKey,
+  apiKeyRequired,
   onApiKeyChange,
   category,
   shouldShowApiKeyLink,
@@ -257,8 +227,9 @@ export function ZCodeFormFields({
     });
   };
 
+  const isModelIdTaken = (id: string) =>
+    Object.prototype.hasOwnProperty.call(models, id);
   const handleModelIdChange = (oldKey: string, newKey: string) => {
-    if (oldKey === newKey || !newKey.trim()) return;
     const newModels: Record<string, ZCodeModel> = {};
     for (const [k, v] of Object.entries(models)) {
       if (k === oldKey) {
@@ -384,6 +355,7 @@ export function ZCodeFormFields({
         websiteUrl={websiteUrl}
         isPartner={isPartner}
         partnerPromotionKey={partnerPromotionKey}
+        required={apiKeyRequired}
       />
 
       {/* Base URL */}
@@ -444,9 +416,7 @@ export function ZCodeFormFields({
         </div>
 
         {Object.keys(models).length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">
-            {t("zcode.noModels", { defaultValue: "No models configured" })}
-          </p>
+          <p className="py-2 text-sm text-fg-2">{t("opencode.noModels")}</p>
         ) : (
           <div className="space-y-2">
             {Object.entries(models).map(([key, model]) => (
@@ -469,15 +439,15 @@ export function ZCodeFormFields({
                       )}
                     />
                   </Button>
-                  <div className="flex-1">
-                    <ModelIdInput
-                      modelId={key}
-                      onChange={(newId) => handleModelIdChange(key, newId)}
-                      placeholder={t("zcode.modelId", {
-                        defaultValue: "Model ID",
-                      })}
-                    />
-                  </div>
+                  <ModelIdInput
+                    id={`zcode-${key}-id`}
+                    modelId={key}
+                    isTaken={isModelIdTaken}
+                    onChange={(newId) => handleModelIdChange(key, newId)}
+                    placeholder={t("zcode.modelId", {
+                      defaultValue: "Model ID",
+                    })}
+                  />
                   <Button
                     type="button"
                     variant="ghost"

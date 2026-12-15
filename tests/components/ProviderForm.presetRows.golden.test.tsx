@@ -303,7 +303,9 @@ async function submitPresetRow(appId: GoldenAppId, testCase: GoldenCase) {
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   expect(toastMocks.error).not.toHaveBeenCalled();
   // 软校验确认框没弹出：说明预设 + Key 已满足提交条件
-  expect(screen.queryByText("仍要保存")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("providerForm.softValidation.saveAnyway"),
+  ).not.toBeInTheDocument();
 
   const values = onSubmit.mock.calls[0][0] as ProviderFormValues;
 

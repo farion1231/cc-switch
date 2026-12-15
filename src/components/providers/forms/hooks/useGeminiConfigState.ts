@@ -254,6 +254,7 @@ export function useGeminiConfigState({
 
       setGeminiEnv(envString);
       setGeminiConfig(configString);
+      setConfigError("");
 
       // 提取 API Key、Base URL 和 Model
       if (typeof env.GEMINI_API_KEY === "string") {

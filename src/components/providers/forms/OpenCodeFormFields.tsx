@@ -20,6 +20,7 @@ import {
   FieldError,
   GptContextWindowHint,
   ModelDropdown,
+  ModelIdInput,
   NoModels,
   TokenLimitInput,
   fieldErrorProps,
@@ -62,12 +63,6 @@ import type { PresetModelSource } from "@/lib/modelMetadata";
 import { opencodePresetModelSources } from "@/config/presetModelMetadata";
 import { fillOpenCodeModel, metadataFilledAnything } from "./modelMetadataFill";
 
-/**
- * Model ID input with local state to prevent focus loss.
- * The key prop issue: when Model ID changes, React sees it as a new element
- * and unmounts/remounts the input, losing focus. Using local state + onBlur
- * keeps the key stable during editing.
- */
 // 拉模型列表时按接口格式选认证头，和客户端自己发请求时一致：Anthropic 用 x-api-key，
 // Gemini 用 x-goog-api-key。npm 包名（OpenCode）和 api 名（MiniMax Code、DSH）都认。
 const MODEL_FETCH_API_FORMATS: Record<string, string> = {
@@ -75,38 +70,6 @@ const MODEL_FETCH_API_FORMATS: Record<string, string> = {
   "anthropic-messages": "anthropic-messages",
   "@ai-sdk/google": "google-generative-ai",
 };
-
-function ModelIdInput({
-  modelId,
-  onChange,
-  placeholder,
-}: {
-  modelId: string;
-  onChange: (newId: string) => void;
-  placeholder?: string;
-}) {
-  const [localValue, setLocalValue] = useState(modelId);
-
-  // Sync when external modelId changes (e.g., undo operation)
-  useEffect(() => {
-    setLocalValue(modelId);
-  }, [modelId]);
-
-  return (
-    <ImeSafeInput
-      value={localValue}
-      onValueChange={setLocalValue}
-      onBlur={(event) => {
-        const nextValue = event.currentTarget.value;
-        if (nextValue !== modelId && nextValue.trim()) {
-          onChange(nextValue);
-        }
-      }}
-      placeholder={placeholder}
-      className="flex-1"
-    />
-  );
-}
 
 /**
  * Extra option key input with local state to prevent focus loss.
@@ -323,13 +286,19 @@ interface OpenCodeFormFieldsProps {
   extraOptions: Record<string, string>;
   onExtraOptionsChange: (options: Record<string, string>) => void;
 
-  /** 保存时会校验的字段（MiniMax Code、DSH）：标星；红字按元素 id 取 */
-  required?: { apiKey: boolean; baseUrl: boolean; models: boolean };
+  /** 保存时会校验的字段：标星；红字按元素 id 取 */
+  required?: {
+    npm?: boolean;
+    apiKey?: boolean;
+    baseUrl?: boolean;
+    models?: boolean;
+  };
   errorFor?: (field: string) => string | undefined;
 }
 
 /** 表单校验按这些元素 id 定位字段 */
 export const OPENCODE_FIELD_IDS = {
+  npm: "opencode-npm",
   apiKey: "apiKey",
   baseUrl: "opencode-baseurl",
   addModel: "opencode-add-model",
@@ -361,6 +330,7 @@ export function OpenCodeFormFields({
   errorFor,
 }: OpenCodeFormFieldsProps) {
   const { t } = useTranslation();
+  const npmError = errorFor?.(OPENCODE_FIELD_IDS.npm);
   const baseUrlError = errorFor?.(OPENCODE_FIELD_IDS.baseUrl);
 
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
@@ -507,8 +477,10 @@ export function OpenCodeFormFields({
   };
 
   // Update model ID (key)
+  const isModelIdTaken = (id: string) =>
+    Object.prototype.hasOwnProperty.call(models, id);
   const handleModelIdChange = (oldKey: string, newKey: string) => {
-    if (oldKey === newKey || !newKey.trim()) return;
+    if (!newKey.trim() || isModelIdTaken(newKey)) return;
     const newModels: Record<string, OpenCodeModel> = {};
     for (const [k, v] of Object.entries(models)) {
       if (k === oldKey) {
@@ -745,7 +717,10 @@ export function OpenCodeFormFields({
     <>
       {/* NPM Package Selector */}
       <div className="space-y-2">
-        <FormLabel htmlFor="opencode-npm">
+        <FormLabel
+          htmlFor={OPENCODE_FIELD_IDS.npm}
+          className={required?.npm ? REQUIRED_LABEL : undefined}
+        >
           {t("opencode.npmPackage", {
             defaultValue: "接口格式",
           })}
@@ -759,7 +734,11 @@ export function OpenCodeFormFields({
             if (value) onNpmChange(value);
           }}
         >
-          <SelectTrigger id="opencode-npm">
+          <SelectTrigger
+            id={OPENCODE_FIELD_IDS.npm}
+            aria-required={required?.npm}
+            {...fieldErrorProps(OPENCODE_FIELD_IDS.npm, npmError)}
+          >
             <SelectValue
               placeholder={
                 allowBuiltinDefaults
@@ -778,6 +757,7 @@ export function OpenCodeFormFields({
             ))}
           </SelectContent>
         </Select>
+        <FieldError field={OPENCODE_FIELD_IDS.npm} message={npmError} />
       </div>
 
       {/* API Key */}
@@ -973,7 +953,9 @@ export function OpenCodeFormFields({
                   </Button>
                   <div className="flex gap-1 flex-1">
                     <ModelIdInput
+                      id={`opencode-${key}-id`}
                       modelId={key}
+                      isTaken={isModelIdTaken}
                       onChange={(newId) => handleModelIdChange(key, newId)}
                       placeholder={t("opencode.modelId", {
                         defaultValue: "Model ID",
@@ -983,6 +965,7 @@ export function OpenCodeFormFields({
                       <ModelDropdown
                         models={fetchedModels}
                         onSelect={(id) => {
+                          if (isModelIdTaken(id)) return;
                           handleModelIdChange(key, id);
                           fillModelMetadataFor(id);
                         }}

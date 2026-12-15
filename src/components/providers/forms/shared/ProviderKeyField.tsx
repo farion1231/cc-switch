@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +12,7 @@ interface ProviderKeyFieldProps {
   normalize: (value: string) => string;
   /** 供应商建好以后标识不能再改 */
   locked: boolean;
-  hint: string;
+  hint: ReactNode;
   error?: string;
   placeholder?: string;
 }

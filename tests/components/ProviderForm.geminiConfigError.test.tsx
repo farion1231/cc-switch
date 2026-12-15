@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderForm } from "@/components/providers/forms/ProviderForm";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const toastMocks = vi.hoisted(() => ({ error: vi.fn() }));
@@ -12,13 +13,16 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
+    id,
     value,
     onChange,
   }: {
+    id?: string;
     value: string;
     onChange: (value: string) => void;
   }) => (
     <textarea
+      id={id}
       data-testid="json-editor"
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -55,13 +59,11 @@ describe("Gemini settings.json editor", () => {
     fireEvent.change(editors[editors.length - 1], {
       target: { value: '{"general": ' },
     });
-    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-
-    await waitFor(() =>
-      expect(toastMocks.error).toHaveBeenCalledWith(
-        "providerForm.configJsonError",
-      ),
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "save-provider" }),
+      submit,
+      "geminiConfig",
     );
-    expect(submit).not.toHaveBeenCalled();
+    expect(toastMocks.error).not.toHaveBeenCalled();
   });
 });
