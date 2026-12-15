@@ -28,6 +28,7 @@ mod stash;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -80,8 +81,6 @@ struct AccountData {
     email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    picture: Option<String>,
     /// agy 钥匙串里那份 JSON 原样保存（以后 agy 新增的字段也跟着走）
     credential: Value,
     authenticated_at: i64,
@@ -118,7 +117,6 @@ pub struct AgyAccount {
     pub id: String,
     pub email: Option<String>,
     pub name: Option<String>,
-    pub picture: Option<String>,
     pub authenticated_at: i64,
     pub requires_reauth: bool,
 }
@@ -142,7 +140,6 @@ impl From<&AccountData> for AgyAccount {
             id: data.sub.clone(),
             email: data.email.clone(),
             name: data.name.clone(),
-            picture: data.picture.clone(),
             authenticated_at: data.authenticated_at,
             requires_reauth: data.requires_reauth,
         }
@@ -249,6 +246,75 @@ impl LiveLogin {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum LiveIdentity {
+    /// 钥匙串可读：`None` 为未登录，否则为 `LiveLogin::fingerprint()`。
+    Readable(Option<String>),
+    /// 读钥匙串失败（如锁定或无 Secret Service），与「确认未登录」区分开，
+    /// 避免查询前后一端失败时误判为未变化，同时不破坏 SSH / 文件凭据模式的 `None` 查询。
+    Unreadable,
+}
+
+/// 钥匙串登录的瞬时快照，用于额度查询在拿锁后与返回后核对登录未发生变化。
+/// `identity` 区分未收录账号间的外部切换、同号重登与读取失败；`generation` 拦截切走又切回（ABA）。
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct LoginSnapshot {
+    pub(crate) account_id: Option<String>,
+    identity: LiveIdentity,
+    generation: u64,
+}
+
+impl LoginSnapshot {
+    /// 两次快照指向的是否是同一份登录凭据（忽略中间是否切走又切回，用于成功结果的短时缓存命中）。
+    pub(crate) fn same_login(&self, other: &Self) -> bool {
+        self.account_id == other.account_id && self.identity == other.identity
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(account_id: Option<&str>, generation: u64) -> Self {
+        Self {
+            account_id: account_id.map(str::to_string),
+            identity: LiveIdentity::Readable(account_id.map(str::to_string)),
+            generation,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn uncollected_for_test(fingerprint: Option<&str>, generation: u64) -> Self {
+        Self {
+            account_id: None,
+            identity: LiveIdentity::Readable(fingerprint.map(str::to_string)),
+            generation,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unreadable_for_test(generation: u64) -> Self {
+        Self {
+            account_id: None,
+            identity: LiveIdentity::Unreadable,
+            generation,
+        }
+    }
+}
+
+impl std::fmt::Debug for LoginSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginSnapshot")
+            .field("account_id", &self.account_id)
+            .field(
+                "identity",
+                &match &self.identity {
+                    LiveIdentity::Readable(Some(_)) => "Readable(Some)",
+                    LiveIdentity::Readable(None) => "Readable(None)",
+                    LiveIdentity::Unreadable => "Unreadable",
+                },
+            )
+            .field("generation", &self.generation)
+            .finish()
+    }
+}
+
 pub struct AgyAccountManager {
     data_dir: PathBuf,
     login: Arc<dyn AgyLoginStore>,
@@ -258,6 +324,9 @@ pub struct AgyAccountManager {
     pending: Mutex<HashMap<String, PendingLogin>>,
     /// 串行化登录启动、收尾与切号，覆盖 ACP 等待链接但尚未登记 pending 的阶段。
     login_transition: Mutex<()>,
+    /// 单调递增的钥匙串登录变更版本号：每次切号、清/恢复钥匙串或确认新登录时自增，
+    /// 供额度查询拦截「查询期间切走又切回」的 ABA 竞态。
+    login_generation: AtomicU64,
 }
 
 impl AgyAccountManager {
@@ -300,7 +369,12 @@ impl AgyAccountManager {
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
             login_transition: Mutex::new(()),
+            login_generation: AtomicU64::new(0),
         }
+    }
+
+    fn bump_login_generation(&self) {
+        self.login_generation.fetch_add(1, Ordering::AcqRel);
     }
 
     #[cfg(test)]
@@ -379,6 +453,7 @@ impl AgyAccountManager {
                     self.persist(&store)?;
                 }
                 if clear_keychain {
+                    self.bump_login_generation();
                     let login = Arc::clone(&self.login);
                     run_blocking(move || login.delete()).await?;
                     remember(&store, Some(None));
@@ -448,10 +523,21 @@ impl AgyAccountManager {
         Ok(())
     }
 
-    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接，
-    /// 不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
-    /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
+    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接（只给测试用）。
+    #[cfg(test)]
     pub async fn start_login_acp(&self, bin: &Path) -> Result<LoginStart, AppError> {
+        self.start_login_in_app(bin, acp_login::InAppLoginMode::AcpLogin)
+            .await
+    }
+
+    /// 开始「添加账号」（应用内模式）：按 `mode` 启动 `agy login --no-browser` 或 `agy acp --login`
+    /// 返回 Google 授权链接，不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
+    /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
+    pub async fn start_login_in_app(
+        &self,
+        bin: &Path,
+        mode: acp_login::InAppLoginMode,
+    ) -> Result<LoginStart, AppError> {
         let _transition = self.login_transition.lock().await;
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
@@ -462,7 +548,13 @@ impl AgyAccountManager {
             let (raw, live) = self.read_live_with_raw(&store, true).await?;
             self.stash_live_before_acp_login(&mut store, raw, live)?;
         }
-        let acp = match acp_login::RunningAcpLogin::start(bin, &self.data_dir, LOGIN_TIMEOUT).await
+        let acp = match acp_login::RunningAcpLogin::start_with_mode(
+            bin,
+            &self.data_dir,
+            LOGIN_TIMEOUT,
+            mode,
+        )
+        .await
         {
             Ok(acp) => acp,
             Err(error) => {
@@ -548,6 +640,7 @@ impl AgyAccountManager {
         let Some(id) = id else {
             return Ok(None);
         };
+        self.bump_login_generation();
         self.forget_stashed(&id);
         let data = store
             .accounts
@@ -760,6 +853,7 @@ impl AgyAccountManager {
         let login = Arc::clone(&self.login);
         match run_blocking(move || login.read()).await {
             Ok(None) => {
+                self.bump_login_generation();
                 let login = Arc::clone(&self.login);
                 let raw = restore.raw;
                 if let Err(error) = run_blocking(move || login.write(&raw)).await {
@@ -901,6 +995,7 @@ impl AgyAccountManager {
         self.persist(&store)?;
         let credential = target.credential;
         let expected = refresh_token_of(&credential).map(str::to_string);
+        self.bump_login_generation();
         let login = Arc::clone(&self.login);
         let credential_for_write = credential.clone();
         run_blocking(move || login.write_credential(&credential_for_write)).await?;
@@ -965,17 +1060,33 @@ impl AgyAccountManager {
     /// 号不会自己冒出来）。没登录、读不到、格式不认识、没收录、或用户在 CC Switch 里
     /// 删过这个号时为 `None`。
     pub async fn current_account_id(&self) -> Option<String> {
+        self.current_login_snapshot().await.account_id
+    }
+
+    /// 读取当前钥匙串登录快照（含凭据指纹与 `login_generation`）。
+    /// 与 `switch_to` 等写操作共用 `store` 互斥锁，保证快照与版本号的一致性。
+    pub(crate) async fn current_login_snapshot(&self) -> LoginSnapshot {
         if !keychain::supported() {
-            return None;
+            return LoginSnapshot {
+                account_id: None,
+                identity: LiveIdentity::Unreadable,
+                generation: self.login_generation.load(Ordering::Acquire),
+            };
         }
         let mut store = self.store.lock().await;
+        let generation = self.login_generation.load(Ordering::Acquire);
         let live = match self.read_live(&store, false).await {
             Ok(live) => live,
             Err(error) => {
                 log::warn!("[AgyAccount] 读取 agy 当前登录失败: {error}");
-                return None;
+                return LoginSnapshot {
+                    account_id: None,
+                    identity: LiveIdentity::Unreadable,
+                    generation,
+                };
             }
         };
+        let fingerprint = live.fingerprint();
         let (id, changed) = absorb(&mut store, live, false, false);
         if changed {
             if let Err(error) = self.persist(&store) {
@@ -983,7 +1094,11 @@ impl AgyAccountManager {
             }
         }
         remember(&store, Some(id.clone()));
-        id
+        LoginSnapshot {
+            account_id: id,
+            identity: LiveIdentity::Readable(fingerprint),
+            generation,
+        }
     }
 
     /// 记下 agy 登着这个号时查到的额度。
@@ -1150,10 +1265,9 @@ fn absorb(
             existing.requires_reauth = false;
             changed = true;
         }
-        // 续期后的 id_token 不带名字和头像，有新值才更新
+        // 续期后的 id_token 不带名字，有新值才更新
         changed |= fill(&mut existing.email, claims.email);
         changed |= fill(&mut existing.name, claims.name);
-        changed |= fill(&mut existing.picture, claims.picture);
         return (Some(sub), changed);
     }
     let dismissed = store.dismissed.contains(&sub);
@@ -1233,7 +1347,6 @@ fn upsert(
             sub: sub.clone(),
             email: None,
             name: None,
-            picture: None,
             credential: Value::Null,
             authenticated_at: now,
             requires_reauth: false,
@@ -1244,7 +1357,6 @@ fn upsert(
     entry.authenticated_at = now;
     fill(&mut entry.email, claims.email.clone());
     fill(&mut entry.name, claims.name.clone());
-    fill(&mut entry.picture, claims.picture.clone());
     AgyAccount::from(&*entry)
 }
 
@@ -1342,7 +1454,6 @@ fn match_stored(store: &StoreFile, credential: &Value) -> Option<identity::Ident
             sub: Some(account.sub.clone()),
             email: email.or_else(|| account.email.clone()),
             name: None,
-            picture: None,
         });
     }
     let email = email?;
@@ -1354,7 +1465,6 @@ fn match_stored(store: &StoreFile, credential: &Value) -> Option<identity::Ident
         sub: Some(sub.clone()),
         email: Some(stored_email.clone()),
         name: None,
-        picture: None,
     })
 }
 
@@ -1382,7 +1492,6 @@ fn identify(store: &StoreFile, credential: &Value) -> Option<identity::IdentityC
             sub: Some(identity::email_account_id(&email)),
             email: Some(email),
             name: None,
-            picture: None,
         }),
     }
 }

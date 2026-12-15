@@ -8,6 +8,7 @@ import { settingsApi } from "@/lib/api";
 import { qoderApi, qoderKeys, type QoderAccount } from "@/lib/api/qoder";
 import type { QoderEdition } from "@/config/qoder";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { deliverLoginLink } from "@/lib/authLoginLink";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
@@ -36,6 +37,9 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
   const [removing, setRemoving] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const generation = useRef(0);
+  // 每个收录的账号在供应商页有一张官方卡，登录、切号、删号后卡片跟着变
+  const invalidateCards = () =>
+    queryClient.invalidateQueries({ queryKey: ["providers", app] });
   const activeFlow = useRef<string | null>(null);
   const openedFlow = useRef<string | null>(null);
   const completedFlow = useRef<string | null>(null);
@@ -77,7 +81,8 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
       openedFlow.current !== flowId
     ) {
       openedFlow.current = flowId;
-      void openBrowser(result.authUrl);
+      // 和其他服务一样按授权中心「登录时自动打开浏览器」：关掉时只复制登录链接
+      void deliverLoginLink(result.authUrl, t);
     }
     if (result?.error || progress.error) {
       setError(result?.error || extractErrorMessage(progress.error));
@@ -98,9 +103,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
           const status = await qoderApi.getAuthStatus();
           if (current !== generation.current) return;
           queryClient.setQueryData(qoderKeys.auth(edition), status);
-          await queryClient.invalidateQueries({
-            queryKey: qoderKeys.models(edition),
-          });
+          await invalidateCards();
           if (
             !status.accounts?.some((account) => account.id === result.accountId)
           )
@@ -139,20 +142,14 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     }
   };
 
-  const select = async (accountId?: string) => {
+  const select = async (accountId: string) => {
     if (working || removing) return;
     setWorking(true);
     setError("");
     try {
-      if (accountId) {
-        const status = await qoderApi.useAccount(accountId);
-        queryClient.setQueryData(qoderKeys.auth(edition), status);
-      } else {
-        await qoderApi.setModel("auto");
-      }
-      await queryClient.invalidateQueries({
-        queryKey: qoderKeys.models(edition),
-      });
+      const status = await qoderApi.useAccount(accountId);
+      queryClient.setQueryData(qoderKeys.auth(edition), status);
+      await invalidateCards();
     } catch (cause) {
       setError(extractErrorMessage(cause));
     } finally {
@@ -167,9 +164,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     try {
       const status = await qoderApi.deleteAccount(deleting.id);
       queryClient.setQueryData(qoderKeys.auth(edition), status);
-      await queryClient.invalidateQueries({
-        queryKey: qoderKeys.models(edition),
-      });
+      await invalidateCards();
       setDeleting(null);
     } catch (cause) {
       setDeleteError(extractErrorMessage(cause));
@@ -184,9 +179,7 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     try {
       const status = await qoderApi.importCurrentAccount();
       queryClient.setQueryData(qoderKeys.auth(edition), status);
-      await queryClient.invalidateQueries({
-        queryKey: qoderKeys.models(edition),
-      });
+      await invalidateCards();
     } catch (cause) {
       setError(extractErrorMessage(cause));
     } finally {
@@ -420,32 +413,16 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
           )}
         </Notice>
       )}
-      {((accounts.length === 0 && auth.data?.loggedIn && !uncollected) ||
-        starting ||
-        flowId) && (
+      {(starting || flowId) && (
         <div className="flex gap-2">
-          {accounts.length === 0 && auth.data?.loggedIn && !uncollected && (
-            <Button
-              type="button"
-              variant="solid"
-              size="regular"
-              disabled={working || removing || !auth.data?.installed}
-              onClick={() => void select()}
-            >
-              {working && <Loader2 className="h-4 w-4 animate-spin" />}
-              {t("qoder.useAccount")}
-            </Button>
-          )}
-          {(starting || flowId) && (
-            <Button
-              type="button"
-              variant="neutral"
-              size="regular"
-              onClick={() => void cancel()}
-            >
-              {t("common.cancel")}
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="neutral"
+            size="regular"
+            onClick={() => void cancel()}
+          >
+            {t("common.cancel")}
+          </Button>
         </div>
       )}
       <ConfirmDialog

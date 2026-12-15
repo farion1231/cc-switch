@@ -288,7 +288,7 @@ pub fn get_status(db: &Database, proxy_running: bool) -> Result<ClaudeDesktopSta
 
     Ok(ClaudeDesktopStatus {
         supported: true,
-        installed: configured || detect_installed(&paths, macos_app_bundle_candidates().as_deref()),
+        installed: configured || installed_on_this_device(&paths),
         configured,
         applied_id,
         profile_path: Some(paths.profile_path.display().to_string()),
@@ -1526,26 +1526,53 @@ fn meta_has_profile_entry(path: &Path) -> bool {
         })
 }
 
+/// 本机装没装 Claude Desktop（推断）。Windows 先查系统「已安装的应用」列表（exe / MSI 安装
+/// 都会登记），再看 [`app_install_markers`]。
+fn installed_on_this_device(paths: &ClaudeDesktopPaths) -> bool {
+    #[cfg(windows)]
+    {
+        if crate::desktop_app::is_installed("Claude") {
+            return true;
+        }
+    }
+    detect_installed(paths, app_install_markers().as_deref())
+}
+
 /// Claude Desktop 没有可调的命令，只能推断装没装。
 ///
-/// - macOS（`app_bundles` 为 `Some`）只认应用包：卸载就是把 Claude.app 拖进废纸篓，
-///   `~/Library/Application Support/Claude` 会留下，数据目录说明不了还装着（#9383）。
-/// - Windows / Linux 没有固定的安装位置可查，认它第一次启动就建的数据目录
+/// - macOS / Windows（`app_markers` 为 `Some`）只认安装本体：卸载后数据目录
+///   （`~/Library/Application Support/Claude`、`%LOCALAPPDATA%\Claude`）会留下，
+///   说明不了还装着（#9383、#10546）。
+/// - Linux 没有固定的安装位置可查，认它第一次启动就建的数据目录
 ///   （`claude_desktop_config.json` 所在的 `Claude`，不看 CC Switch 也会写的 `Claude-3p`）。
-fn detect_installed(paths: &ClaudeDesktopPaths, app_bundles: Option<&[PathBuf]>) -> bool {
-    match app_bundles {
-        Some(bundles) => bundles.iter().any(|bundle| bundle.is_dir()),
+fn detect_installed(paths: &ClaudeDesktopPaths, app_markers: Option<&[PathBuf]>) -> bool {
+    match app_markers {
+        Some(markers) => markers.iter().any(|marker| marker.is_dir()),
         None => paths.normal_config_path.parent().is_some_and(Path::is_dir),
     }
 }
 
-fn macos_app_bundle_candidates() -> Option<Vec<PathBuf>> {
-    cfg!(target_os = "macos").then(|| {
-        vec![
+/// 装着时才有的目录：macOS 是应用包；Windows 是 MSIX 包的数据目录（卸载时系统一并删掉），
+/// exe / MSI 安装由 [`installed_on_this_device`] 查卸载列表。
+#[allow(clippy::needless_return)]
+fn app_install_markers() -> Option<Vec<PathBuf>> {
+    #[cfg(target_os = "macos")]
+    {
+        return Some(vec![
             PathBuf::from("/Applications/Claude.app"),
             get_home_dir().join("Applications").join("Claude.app"),
-        ]
-    })
+        ]);
+    }
+    #[cfg(windows)]
+    {
+        return Some(vec![windows_local_app_data_dir()
+            .join("Packages")
+            .join(WINDOWS_MSIX_PACKAGE)]);
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        None
+    }
 }
 
 fn is_supported_platform() -> bool {
@@ -1554,6 +1581,10 @@ fn is_supported_platform() -> bool {
 
 #[allow(clippy::needless_return)]
 fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
+    if let Some(override_dir) = crate::settings::get_override_dir(&AppType::ClaudeDesktop) {
+        return Ok(paths_from_override(&override_dir));
+    }
+
     #[cfg(target_os = "macos")]
     {
         return Ok(macos_paths_from_home(&get_home_dir()));
@@ -1580,11 +1611,11 @@ fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
 /// installed natively uses the host's ~/.config by default, which must be
 /// exposed through the Flatpak filesystem permissions.
 ///
-/// This is intentionally the host *default* configuration directory. We do
-/// not expose a directory override or attempt to recover a host-custom
+/// For the default path, we do not attempt to recover a host-custom
 /// XDG_CONFIG_HOME: Flatpak replaces that variable with its private path, so
 /// its original host value is not available reliably from the sandbox. Users
-/// with a custom host XDG_CONFIG_HOME should run the native CC Switch package.
+/// with a custom host XDG_CONFIG_HOME can set `claudeDesktopConfigDir` in
+/// Settings → App Config or run the native CC Switch package.
 #[cfg(target_os = "linux")]
 fn linux_config_dir() -> PathBuf {
     let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
@@ -1622,6 +1653,10 @@ fn macos_paths_from_home(home: &Path) -> ClaudeDesktopPaths {
     let app_support = home.join("Library").join("Application Support");
     paths_from_dirs(app_support.join("Claude"), app_support.join("Claude-3p"))
 }
+
+/// Microsoft Store / MSIX 安装包的包目录名（`%LOCALAPPDATA%\Packages` 下）。
+#[cfg(windows)]
+const WINDOWS_MSIX_PACKAGE: &str = "Claude_pzs8sxrjxfjjc";
 
 #[cfg(windows)]
 fn windows_local_app_data_dir() -> PathBuf {
@@ -1665,6 +1700,82 @@ fn pick_windows_claude_dir(local_app_data: &Path, threep: bool) -> Option<PathBu
     candidates.into_iter().next()
 }
 
+/// 桌面版「Code」用的 Claude Code，由桌面版自己下载、更新、删旧版，没有时为 `None`。
+/// 每次现找、不缓存：桌面版更新后旧的版本目录会被删掉。
+#[cfg(windows)]
+pub(crate) fn bundled_claude_code_cli() -> Option<PathBuf> {
+    let local_app_data = windows_local_app_data_dir();
+    let mut data_dirs = Vec::new();
+    // 设置里覆盖的是配置目录，CLI 仍可能在默认位置，两处都找
+    for paths in [
+        current_platform_paths().ok(),
+        Some(windows_paths_from_local_app_data(&local_app_data)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for config in [&paths.threep_config_path, &paths.normal_config_path] {
+            data_dirs.extend(config.parent().map(Path::to_path_buf));
+        }
+    }
+    // 标准模式的数据目录在 Roaming；MSIX 安装包可能把它们重定向到包目录里
+    if let Some(app_data) = std::env::var_os("APPDATA") {
+        data_dirs.push(PathBuf::from(app_data).join("Claude"));
+    }
+    let package_cache = local_app_data
+        .join("Packages")
+        .join(WINDOWS_MSIX_PACKAGE)
+        .join("LocalCache");
+    for dir in [r"Local\Claude-3p", r"Roaming\Claude-3p", r"Roaming\Claude"] {
+        data_dirs.push(package_cache.join(dir));
+    }
+    newest_claude_code_in(&data_dirs)
+}
+
+/// 各数据目录的 `claude-code\<版本>\<哈希>\claude.exe`（较早的桌面版没有哈希这层）里版本号
+/// 最大的一个，同版本取最近修改的。名字不是纯版本号的目录（如 `2.1.260.bak`）不算。
+#[cfg(any(windows, test))]
+fn newest_claude_code_in(data_dirs: &[PathBuf]) -> Option<PathBuf> {
+    fn subdirs(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    let mut found = Vec::new();
+    for version_dir in data_dirs
+        .iter()
+        .flat_map(|dir| subdirs(&dir.join("claude-code")))
+    {
+        let Some(version) = version_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| {
+                name.split('.')
+                    .map(|part| part.parse::<u64>().ok())
+                    .collect::<Option<Vec<_>>>()
+            })
+        else {
+            continue;
+        };
+        let nested = subdirs(&version_dir);
+        for dir in std::iter::once(version_dir).chain(nested) {
+            let exe = dir.join("claude.exe");
+            if let Some(modified) = std::fs::metadata(&exe)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .and_then(|metadata| metadata.modified().ok())
+            {
+                found.push((version.clone(), modified, exe));
+            }
+        }
+    }
+    found.into_iter().max().map(|(_, _, exe)| exe)
+}
+
 #[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
 fn paths_from_dirs(normal_dir: PathBuf, threep_dir: PathBuf) -> ClaudeDesktopPaths {
     let config_library_path = threep_dir.join(CONFIG_LIBRARY_DIR);
@@ -1679,6 +1790,57 @@ fn paths_from_dirs(normal_dir: PathBuf, threep_dir: PathBuf) -> ClaudeDesktopPat
         meta_path,
         device: DeviceStore::for_device(),
     }
+}
+
+/// 根据用户在设置里指定的目录推导 Claude Desktop 的 normal / 3p 目录：
+/// - 指向 `.../Claude-3p/configLibrary`（或任意 `.../configLibrary`）：`threep_dir` 为其父目录
+/// - 指向 `.../Claude-3p`（末尾含 `-3p`）：`threep_dir` 为该目录本身
+/// - 指向 `.../Claude...`（末级目录名以 `Claude` 开头）：`normal_dir` 为该目录，`threep_dir` 为同级 `<name>-3p`
+/// - 其他路径（如 `~/.config` 或自定义根目录）：视为上级目录，拼接 `Claude` 与 `Claude-3p`
+fn paths_from_override(override_dir: &Path) -> ClaudeDesktopPaths {
+    let file_name = override_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+
+    let normal_from_threep = |threep_dir: &Path| -> PathBuf {
+        let threep_name = threep_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let normal_name = threep_name
+            .strip_suffix("-3p")
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Claude");
+        match threep_dir.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(normal_name),
+            _ => PathBuf::from(normal_name),
+        }
+    };
+
+    let (normal_dir, threep_dir) = if file_name == CONFIG_LIBRARY_DIR {
+        if let Some(threep_dir) = override_dir
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            (normal_from_threep(threep_dir), threep_dir.to_path_buf())
+        } else {
+            (override_dir.join("Claude"), override_dir.join("Claude-3p"))
+        }
+    } else if file_name.ends_with("-3p") {
+        (normal_from_threep(override_dir), override_dir.to_path_buf())
+    } else if file_name.starts_with("Claude") {
+        let threep_name = format!("{file_name}-3p");
+        let threep_dir = match override_dir.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(&threep_name),
+            _ => PathBuf::from(&threep_name),
+        };
+        (override_dir.to_path_buf(), threep_dir)
+    } else {
+        (override_dir.join("Claude"), override_dir.join("Claude-3p"))
+    };
+
+    paths_from_dirs(normal_dir, threep_dir)
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -1971,6 +2133,34 @@ mod tests {
 
         fs::create_dir_all(&bundles[1]).unwrap();
         assert!(detect_installed(&paths, Some(&bundles)));
+    }
+
+    #[test]
+    fn newest_claude_code_picks_the_highest_version_across_layouts() {
+        let temp = TempDir::new().expect("tempdir");
+        let threep = temp.path().join("Claude-3p");
+        let normal = temp.path().join("Claude");
+        let data_dirs = [threep.clone(), normal.clone()];
+        assert_eq!(newest_claude_code_in(&data_dirs), None);
+
+        let add = |data_dir: &Path, dir: &str| {
+            let dir = data_dir.join("claude-code").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("claude.exe");
+            fs::write(&exe, "").unwrap();
+            exe
+        };
+        let newest = add(&threep, "2.1.330/9424831ad51c");
+        // 后写入但更旧的版本（按字符串比 2.1.99 更大）、没有哈希层的旧布局、改名留下的备份
+        add(&threep, "2.1.99/0a1b2c3d4e5f");
+        add(&normal, "2.1.284");
+        add(&normal, "2.1.400.bak");
+        // 下载失败留下的空版本目录
+        fs::create_dir_all(threep.join("claude-code").join("2.1.331")).unwrap();
+        assert_eq!(newest_claude_code_in(&data_dirs), Some(newest));
+
+        let newer = add(&normal, "2.1.332");
+        assert_eq!(newest_claude_code_in(&data_dirs), Some(newer));
     }
 
     #[test]
@@ -3229,5 +3419,89 @@ mod tests {
             None,
         );
         assert!(!is_compatible_direct_provider(&missing_bearer));
+    }
+
+    #[test]
+    fn paths_from_override_handles_config_library_threep_claude_and_parent_dirs() {
+        let base = PathBuf::from("/custom/base");
+
+        let from_library = paths_from_override(&base.join("Claude-3p").join("configLibrary"));
+        assert_eq!(
+            from_library.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library.config_library_path,
+            base.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+
+        let from_library_non_3p =
+            paths_from_override(&base.join("CustomApp").join("configLibrary"));
+        assert_eq!(
+            from_library_non_3p.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library_non_3p.threep_config_path,
+            base.join("CustomApp").join(CONFIG_FILE)
+        );
+
+        let from_threep = paths_from_override(&base.join("Claude-3p"));
+        assert_eq!(
+            from_threep.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_threep.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+
+        let from_claude = paths_from_override(&base.join("Claude-dev"));
+        assert_eq!(
+            from_claude.normal_config_path,
+            base.join("Claude-dev").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_claude.threep_config_path,
+            base.join("Claude-dev-3p").join(CONFIG_FILE)
+        );
+
+        let from_parent = paths_from_override(&base);
+        assert_eq!(
+            from_parent.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_parent.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_parent.config_library_path,
+            base.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn get_config_library_path_honors_override_dir() {
+        let dir = TempDir::new().expect("tempdir");
+        let _home = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let custom_root = dir.path().join("custom-desktop");
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.claude_desktop_config_dir = Some(custom_root.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).expect("save override");
+
+        let resolved = get_config_library_path().expect("resolved path");
+        assert_eq!(
+            resolved,
+            custom_root.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+
+        crate::settings::update_settings(prev).expect("restore settings");
     }
 }

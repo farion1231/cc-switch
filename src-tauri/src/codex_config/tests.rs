@@ -6,6 +6,152 @@ use serial_test::serial;
 mod reasoning_overrides;
 
 #[test]
+fn preserving_codex_owned_mcp_keeps_the_live_entry_and_drops_stale_proposed_copy() {
+    let live = r#"
+[mcp_servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+    let proposed = r#"
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "C:/stale-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+command = "./stale/SkyComputerUseClient"
+enabled = true
+
+[mcp_servers.keep]
+command = "keep"
+
+[mcp_servers.added]
+command = "added"
+"#;
+
+    let preserved = preserve_codex_unmanaged_mcp_servers(live, proposed).expect("preserve");
+    let doc: toml::Table = toml::from_str(&preserved).expect("parse preserved");
+
+    assert_eq!(
+        doc["mcp_servers"]["node_repl"]["command"].as_str(),
+        Some("C:/current-runtime/node_repl.exe")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["command"].as_str(),
+        Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["enabled"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["cwd"].as_str(),
+        Some(".")
+    );
+    assert_eq!(doc["mcp_servers"]["keep"]["command"].as_str(), Some("keep"));
+    assert_eq!(
+        doc["mcp_servers"]["added"]["command"].as_str(),
+        Some("added")
+    );
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+}
+
+#[test]
+fn preserving_codex_owned_mcp_does_not_resurrect_a_removed_live_entry() {
+    let proposed = r#"
+[mcp_servers.node_repl]
+command = "C:/stale-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+
+    let preserved =
+        preserve_codex_unmanaged_mcp_servers("model = \"gpt-5\"\n", proposed).expect("preserve");
+    let doc: toml::Table = toml::from_str(&preserved).expect("parse preserved");
+
+    assert!(doc["mcp_servers"].get("node_repl").is_none());
+    assert!(doc["mcp_servers"].get("computer-use").is_none());
+    assert_eq!(doc["mcp_servers"]["keep"]["command"].as_str(), Some("keep"));
+}
+
+#[test]
+#[serial]
+fn atomic_codex_write_preserves_live_codex_owned_mcp_servers() {
+    let home = TestHome::new();
+    let codex_dir = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+    let config_path = codex_dir.join("config.toml");
+    std::fs::write(
+        &config_path,
+        concat!(
+            "[mcp_servers.node_repl]\n",
+            "command = \"C:/current-runtime/node_repl.exe\"\n\n",
+            "[mcp_servers.computer-use]\n",
+            "command = \"./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient\"\n",
+            "args = [\"mcp\"]\n",
+            "cwd = \".\"\n",
+            "enabled = false\n",
+        ),
+    )
+    .expect("write live config");
+
+    write_codex_live_atomic(
+        &json!({}),
+        Some(concat!(
+            "model = \"gpt-5\"\n",
+            "[mcp_servers.node_repl]\n",
+            "command = \"C:/stale-runtime/node_repl.exe\"\n",
+            "[mcp_servers.computer-use]\n",
+            "command = \"./stale/SkyComputerUseClient\"\n",
+        )),
+    )
+    .expect("atomic write");
+
+    let written = std::fs::read_to_string(&config_path).expect("read written config");
+    let doc: toml::Table = toml::from_str(&written).expect("parse written config");
+    assert_eq!(
+        doc["mcp_servers"]["node_repl"]["command"].as_str(),
+        Some("C:/current-runtime/node_repl.exe")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["command"].as_str(),
+        Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+    );
+    assert_eq!(
+        doc["mcp_servers"]["computer-use"]["enabled"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+}
+
+#[test]
+#[serial]
+fn atomic_codex_write_refuses_invalid_live_config_instead_of_overwriting_it() {
+    let home = TestHome::new();
+    let codex_dir = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+    let config_path = codex_dir.join("config.toml");
+    let invalid = "[mcp_servers.node_repl\ncommand = \"broken\"\n";
+    std::fs::write(&config_path, invalid).expect("write invalid live config");
+
+    assert!(write_codex_live_atomic(&json!({}), Some("model = \"gpt-5\"\n")).is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), invalid);
+}
+
+#[test]
 fn official_proxy_route_is_recognized_by_its_address() {
     let proxy = |url: &str| url == "http://127.0.0.1:15721/v1";
     for (config, expected) in [
@@ -667,6 +813,7 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         default_reasoning_level: None,
         fast: None,
         lite: None,
+        tool_mode: None,
     }];
     let catalog = codex_model_catalog_from_specs(
         &specs,
@@ -1277,6 +1424,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "qwen/qwen3-coder-plus".to_string(),
@@ -1289,6 +1437,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek/deepseek-v4-flash-0731".to_string(),
@@ -1301,6 +1450,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "glm-5.2v".to_string(),
@@ -1313,6 +1463,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek-v4-flash".to_string(),
@@ -1325,6 +1476,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "custom-text-alias".to_string(),
@@ -1337,6 +1489,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
     ];
 
@@ -1371,6 +1524,63 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             "explicit provider metadata must override the text-only registry"
         );
         assert_eq!(modalities("custom-text-alias"), json!(["text"]));
+    }
+}
+
+#[test]
+fn catalog_keeps_declared_audio_input_but_never_infers_it() {
+    // Codex only sends a WAV attachment as `input_audio` when the catalog row
+    // lists `audio`; otherwise it degrades to a file path in plain text.
+    let spec = |model: &str, modalities: Option<&[&str]>| CodexCatalogModelSpec {
+        model: model.to_string(),
+        display_name: None,
+        context_window: Some(128_000),
+        supports_parallel_tool_calls: None,
+        input_modalities: modalities.map(|items| items.iter().map(|s| s.to_string()).collect()),
+        base_instructions: None,
+        reasoning_levels: None,
+        default_reasoning_level: None,
+        fast: None,
+        lite: None,
+        tool_mode: None,
+    };
+    let specs = vec![
+        spec("gpt-6.3-astra", Some(&["text", "image", "audio"])),
+        spec("voice-text-model", Some(&["text", "audio"])),
+        spec("gpt-6.3-astra-plain", None),
+    ];
+    let template = json!({ "input_modalities": ["text"] });
+
+    for profile in [
+        CodexCatalogToolProfile::ProxyChat,
+        CodexCatalogToolProfile::Copilot,
+        CodexCatalogToolProfile::NativeResponses,
+        CodexCatalogToolProfile::Anthropic,
+    ] {
+        let catalog = codex_model_catalog_from_specs(&specs, &template, profile, 128_000);
+        let modalities = |slug: &str| {
+            catalog["models"]
+                .as_array()
+                .and_then(|models| models.iter().find(|entry| entry["slug"] == slug))
+                .and_then(|entry| entry.get("input_modalities"))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        assert_eq!(
+            modalities("gpt-6.3-astra"),
+            json!(["text", "image", "audio"]),
+            "{profile:?}"
+        );
+        assert_eq!(
+            modalities("voice-text-model"),
+            json!(["text", "audio"]),
+            "{profile:?}"
+        );
+        assert_eq!(
+            modalities("gpt-6.3-astra-plain"),
+            json!(["text", "image"]),
+            "{profile:?}: audio is declaration-only"
+        );
     }
 }
 
@@ -1689,6 +1899,7 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         default_reasoning_level: None,
         fast: None,
         lite: None,
+        tool_mode: None,
     }];
     let mut proxy_template = template.clone();
     proxy_template["apply_patch_tool_type"] = json!("freeform");
@@ -1711,11 +1922,11 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
 
 #[test]
 fn catalog_web_search_policy_with_and_without_explicit_models() {
-    let config = "model = \"MiniMax-M3\"\n";
+    let config = "model = \"mimo-v2.5-pro\"\n";
     for (settings, has_explicit_catalog) in [
         (json!({}), false),
         (
-            json!({"modelCatalog": {"models": [{"model": "MiniMax-M3"}]}}),
+            json!({"modelCatalog": {"models": [{"model": "mimo-v2.5-pro"}]}}),
             true,
         ),
     ] {
@@ -1740,7 +1951,7 @@ fn catalog_web_search_policy_with_and_without_explicit_models() {
                 let catalog = catalog.expect("catalog for the configured model");
                 let models = catalog["models"].as_array().unwrap();
                 assert_eq!(models.len(), 1, "{profile:?}");
-                assert_eq!(models[0]["slug"], "MiniMax-M3", "{profile:?}");
+                assert_eq!(models[0]["slug"], "mimo-v2.5-pro", "{profile:?}");
             } else {
                 assert!(catalog.is_none(), "{profile:?}");
             }
@@ -1818,11 +2029,9 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
         ("mimo-v2.5-pro", "https://api.xiaomimimo.com/v1"),
         ("mimo-v2.5", "https://token-plan-cn.xiaomimimo.com/v1"),
         ("LongCat-2.0", "https://api.longcat.chat/openai/v1"),
-        ("MiniMax-M3", "https://api.minimax.io/v1"),
-        ("MiniMax-M3", "https://api.minimaxi.com/v1"),
         // Use an alias to exercise host detection independently of the
-        // MiniMax model-prefix fallback.
-        ("custom-model", "https://api.minimax.cn/v1"),
+        // MiMo model-prefix fallback.
+        ("custom-model", "https://api.xiaomimimo.com/v1"),
         ("step-4-flash", "https://api.stepfun.com/v1"),
         ("step-4-flash", "https://api.stepfun.ai/v1"),
         ("deepseek-v4-pro", "https://qianfan.baidubce.com/v2"),
@@ -1830,8 +2039,9 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
             "astron-code-latest",
             "https://maas-coding-api.cn-huabei-1.xf-yun.com/v1",
         ),
-        ("glm-5.3", "https://open.bigmodel.cn/api/v1"),
-        ("glm-5.3", "https://api.z.ai/api/v1"),
+        ("Xing4.1-Preview", "https://api-maas.teleai.com.cn/v1"),
+        ("TeleChat3-438B-A24B", "https://api-maas.teleai.com.cn/v1"),
+        ("glm-5.3", "https://ollama.com/v1"),
     ] {
         assert!(
             codex_native_gateway_rejects_web_search(&cfg(model, host)),
@@ -1842,12 +2052,17 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
     // Blacklisted by MODEL brand even on an aggregator host (SiliconFlow
     // fronting a reject vendor's model) → disable.
     for (model, host) in [
-        ("MiniMax-M3", "https://api.siliconflow.cn/v1"),
-        ("MiniMaxAI/MiniMax-M3", "https://api.siliconflow.cn/v1"),
+        ("XiaomiMiMo/MiMo-V2.5", "https://api.siliconflow.cn/v1"),
         ("mimo-v2.5-pro", "https://some-aggregator.example/v1"),
-        ("zai-org/glm-5.3", "https://some-aggregator.example/v1"),
+        ("meituan/LongCat-2.5", "https://some-aggregator.example/v1"),
         (
             "qwen/qwen3-coder-plus",
+            "https://some-aggregator.example/v1",
+        ),
+        // Gemini behind a native Responses relay (#10230, #10173).
+        ("gemini-4-neon", "https://some-relay.example/v1"),
+        (
+            "google/Gemini-4-Carbon",
             "https://some-aggregator.example/v1",
         ),
     ] {
@@ -1879,13 +2094,23 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
             "https://ark.cn-beijing.volces.com/api/v3",
         ),
         ("Pro/moonshotai/Kimi-K2.6", "https://api.siliconflow.cn/v1"),
-        // Host-label matching: `z.ai` / `bigmodel.cn` must not swallow
-        // unrelated domains that merely contain them as a substring.
-        ("gpt-5.5", "https://api.xyz.ai/v1"),
-        ("gpt-5.5", "https://viz.ai/v1"),
-        ("gpt-5.5", "https://notbigmodel.cn/v1"),
-        ("gpt-5.5", "https://z.ai.example.com/v1"),
+        // Removed by the 2026-12-14 re-audit: MiniMax and Zhipu document
+        // hosted web_search on native Responses (#10519), and GLM / MiniMax
+        // models elsewhere follow their gateway, not the brand.
+        ("MiniMax-M4", "https://api.minimax.io/v1"),
+        ("MiniMax-M4", "https://api.minimax.cn/v1"),
+        ("MiniMax-M4", "https://api.minimaxi.com/v1"),
+        ("MiniMaxAI/MiniMax-M3", "https://api.siliconflow.cn/v1"),
+        ("glm-5.4", "https://open.bigmodel.cn/api/v1"),
+        ("glm-5.4", "https://api.z.ai/api/v1"),
+        ("zai-org/GLM-5.3", "https://api.deepinfra.com/v1"),
+        // Host-label matching must not swallow unrelated domains that merely
+        // contain a listed host as a substring, nor local Ollama.
+        ("gpt-5.5", "https://notollama.com/v1"),
+        ("gpt-5.5", "https://ollama.com.example.com/v1"),
+        ("gpt-oss:20b", "http://localhost:11434/v1"),
         ("gpt-5.5", "https://api.stepfun.com.example.com/v1"),
+        ("gpt-5.5", "https://teleai.com.cn.example.com/v1"),
     ] {
         assert!(
             !codex_native_gateway_rejects_web_search(&cfg(model, host)),
@@ -2809,6 +3034,90 @@ fn recovered_catalog_preserves_enabled_per_model_tiers() {
     assert_eq!(restored["models"][0]["lite"], true);
 }
 
+/// 逐行的工具模式：不选时和原来一样（镜像的 GPT 行跟官方条目，其余行不写），选了就覆盖两边，
+/// 从 live 目录读回来还是用户选的那个。
+#[test]
+fn per_model_tool_mode_overrides_native_rows_and_round_trips() {
+    with_official_models(official_gpt_rows(), || {
+        let models = catalog_for(
+            json!([
+                { "model": "gemini-3-pro", "toolMode": "code_mode_only" },
+                { "model": "gpt-6-sol", "toolMode": "direct" },
+                { "model": "gemini-3-flash" },
+                { "model": "gpt-6-sol-high" },
+                { "model": "unknown-mode", "toolMode": "code_mode" }
+            ]),
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+        );
+        assert_eq!(models[0]["tool_mode"], "code_mode_only");
+        assert_eq!(models[1]["tool_mode"], "direct");
+        assert_eq!(models[3]["tool_mode"], "code_mode_only");
+        for index in [2, 4] {
+            assert!(models[index].get("tool_mode").is_none());
+        }
+        for index in [2, 3, 4] {
+            assert!(models[index].get("cc_switch_tool_mode").is_none());
+        }
+
+        let restored =
+            build_simplified_catalog_from_texts("", &json!({ "models": models }).to_string())
+                .unwrap();
+        assert_eq!(restored["models"][0]["toolMode"], "code_mode_only");
+        assert_eq!(restored["models"][1]["toolMode"], "direct");
+        for index in [2, 3, 4] {
+            assert!(restored["models"][index].get("toolMode").is_none());
+        }
+    });
+}
+
+#[test]
+fn converted_profiles_keep_the_tool_mode_choice_without_applying_it() {
+    for profile in [
+        CodexCatalogToolProfile::ProxyChat,
+        CodexCatalogToolProfile::Anthropic,
+        CodexCatalogToolProfile::Copilot,
+    ] {
+        let models = catalog_for(
+            json!([{ "model": "gemini-3-pro", "toolMode": "code_mode_only" }]),
+            "",
+            profile,
+        );
+        assert!(models[0].get("tool_mode").is_none());
+        let restored =
+            build_simplified_catalog_from_texts("", &json!({ "models": models }).to_string())
+                .unwrap();
+        assert_eq!(restored["models"][0]["toolMode"], "code_mode_only");
+    }
+}
+
+/// 聚合里按实际生效的工具模式分组（#8676）：选了直接调用的 GPT 行归 direct 组，选了
+/// Code Mode 的其他模型归 code mode 组。
+#[test]
+fn stacked_rows_group_history_by_the_chosen_tool_mode() {
+    with_official_models(official_gpt_rows(), || {
+        let settings = json!({ "modelCatalog": { "models": [
+            { "model": "gpt-6-sol", "toolMode": "direct" },
+            { "model": "gemini-3-pro", "toolMode": "code_mode_only" }
+        ] } });
+        let catalog = plan_codex_stack_catalog(
+            CodexStackRoute::ThirdParty(CodexCatalogRow {
+                settings: &settings,
+                config_text: "",
+                profile: CodexCatalogToolProfile::NativeResponses,
+            }),
+            &[],
+            false,
+        )
+        .unwrap();
+        assert_eq!(catalog["models"][0]["comp_hash"], "cc-switch");
+        assert_eq!(
+            catalog["models"][1]["comp_hash"],
+            "cc-switch-code_mode_only"
+        );
+    });
+}
+
 #[test]
 fn aliases_keep_their_own_name() {
     let models = with_official_models(official_gpt_rows(), || {
@@ -3717,6 +4026,34 @@ fn create_cli_candidate(path: &Path) {
     std::fs::write(path, "").expect("create candidate");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn codex_desktop_version_is_separate_from_its_bundled_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("ChatGPT.app");
+    let cli = desktop_cli(dir.path(), "ChatGPT.app", CODEX_DESKTOP_CLI_IN_BUNDLE[0]);
+    create_cli_candidate(&cli);
+    let info = bundle.join("Contents/Info.plist");
+    let mut metadata = plist::Dictionary::new();
+    metadata.insert("CFBundleIdentifier".into(), "com.openai.codex".into());
+    metadata.insert("CFBundleShortVersionString".into(), "26.1117.31558".into());
+    plist::to_file_binary(info, &metadata).unwrap();
+    fs::write(
+        bundle.join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE),
+        r#"{"version":"0.171.0-alpha.13"}"#,
+    )
+    .unwrap();
+
+    let installed = codex_macos_desktop_for_cli(&cli).unwrap();
+    assert_eq!(installed.path, bundle);
+    assert_eq!(installed.version.as_deref(), Some("26.1117.31558"));
+    assert_eq!(
+        installed.bundled_cli_version.as_deref(),
+        Some("0.171.0-alpha.13")
+    );
+    assert!(codex_macos_desktop_for_cli(&dir.path().join("bin/codex")).is_none());
+}
+
 fn desktop_cli(applications: &Path, bundle: &str, layout: &str) -> PathBuf {
     applications.join(bundle).join(layout)
 }
@@ -3824,6 +4161,48 @@ fn desktop_cli_is_the_first_existing_bundled_candidate() {
         codex_desktop_cli_in(temp_home.path()),
         candidates.first().cloned()
     );
+}
+
+#[test]
+fn linux_desktop_cli_comes_from_the_chatgpt_deb_layout() {
+    let root = tempfile::tempdir().expect("create temp root");
+    let mut candidates = Vec::new();
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root.path());
+    assert!(candidates.is_empty(), "没装桌面版时不加候选");
+
+    let bundled = root.path().join("usr/lib/chatgpt/resources/codex");
+    create_cli_candidate(&bundled);
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root.path());
+    assert_eq!(candidates, vec![bundled]);
+}
+
+#[cfg(unix)]
+#[test]
+fn linux_desktop_cli_version_comes_from_running_the_bundled_cli() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("create temp root");
+    assert!(
+        linux_desktop_codex_cli_versions(root.path()).is_empty(),
+        "没装桌面版时没有版本"
+    );
+
+    // Linux 桌面版的版本只能问随附 CLI 自己（#10554）。
+    let bundled = root.path().join("usr/lib/chatgpt/resources/codex");
+    std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+    std::fs::write(
+        &bundled,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo 'codex-cli 0.177.4'\n  exit 0\nfi\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        linux_desktop_codex_cli_versions(root.path()),
+        vec!["0.177.4".to_string()]
+    );
+
+    // 跑不通的不算，也不报错。
+    std::fs::write(&bundled, "#!/bin/sh\necho broken >&2\nexit 1\n").unwrap();
+    assert!(linux_desktop_codex_cli_versions(root.path()).is_empty());
 }
 
 #[test]

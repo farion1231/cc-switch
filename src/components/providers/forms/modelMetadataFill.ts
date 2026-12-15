@@ -15,6 +15,7 @@ import {
 } from "@/config/workbuddyProviderPresets";
 import type { CodebuddyModelConfig } from "@/config/codebuddyProviderPresets";
 import type { KimiProviderConfig } from "@/config/kimiProviderPresets";
+import type { QoderModel } from "@/lib/api/qoder";
 import {
   PI_THINKING_LEVELS,
   type PiThinkingLevelMap,
@@ -53,8 +54,11 @@ export function fillCodexCatalogModel<T extends CodexCatalogModel>(
   }
   // 只补「支持图片」：没写时后端按注册表判断、认不出就当支持；查到只收文字就写
   // ["text"] 会关掉 Codex 的图片入口，而编辑界面又没有改回来的地方（#8682）。
+  // 查到收音频的一并写上 audio，Codex 才会把音频附件当音频发，而不是发成文件路径。
   if (!row.inputModalities && metadata.inputModalities?.includes("image")) {
-    next.inputModalities = textImageModalities(metadata.inputModalities);
+    next.inputModalities = metadata.inputModalities.includes("audio")
+      ? ["text", "image", "audio"]
+      : ["text", "image"];
   }
   return next;
 }
@@ -227,6 +231,30 @@ export function fillKimiModel(
   if (metadata.reasoning === true) capabilities.add("thinking");
   if (capabilities.size > (model.capabilities?.length ?? 0)) {
     next.capabilities = [...capabilities];
+  }
+  return next;
+}
+
+/**
+ * Qoder settings.json 里的一条模型：空着的上下文窗口和最大输出才补；图片输入只往
+ * 「支持」方向补。思考模式要按协议选（预算 / 自适应），不自动开。
+ */
+export function fillQoderModel(
+  model: QoderModel,
+  metadata: KnownModelMetadata,
+): QoderModel {
+  const next = { ...model };
+  if (isBlank(model.contextWindow) && metadata.contextWindow) {
+    next.contextWindow = metadata.contextWindow;
+  }
+  if (isBlank(model.maxOutputTokens) && metadata.maxOutputTokens) {
+    next.maxOutputTokens = metadata.maxOutputTokens;
+  }
+  if (
+    metadata.inputModalities?.includes("image") &&
+    !model.capabilities?.vision
+  ) {
+    next.capabilities = { ...model.capabilities, vision: true };
   }
   return next;
 }

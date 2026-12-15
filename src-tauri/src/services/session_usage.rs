@@ -200,7 +200,7 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_workbuddy::sync_workbuddy_usage,
             ),
             (
-                "CodeBuddy",
+                "CodeBuddy CLI",
                 crate::services::session_usage_codebuddy::sync_codebuddy_usage,
             ),
             (

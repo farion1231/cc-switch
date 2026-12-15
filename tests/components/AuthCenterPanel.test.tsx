@@ -409,4 +409,55 @@ describe("AuthCenterPanel card order and visibility", () => {
     rerender(<AuthCenterPanel />);
     expect(cardHelpSides()).toEqual([["workbuddy", "bottom"]]);
   });
+
+  it("hides sections listed in hiddenAuthSections even when linked apps are visible", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+      hiddenAuthSections: ["github_copilot"],
+    };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual(["claude", "codex", "xai", "agy"]);
+  });
+
+  it("orders cards by authSectionOrder and appends unlisted sections in default order", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude", "codex", "agy"),
+      authSectionOrder: [
+        "agy_oauth",
+        "codex_oauth",
+        "unknown_section",
+        "agy_oauth",
+      ],
+    };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual(["agy", "codex", "claude", "copilot", "xai"]);
+  });
+
+  it("still renders a hidden section when navigated to via authScrollTarget", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude", "codex"),
+      hiddenAuthSections: ["github_copilot"],
+    };
+    render(<AuthCenterPanel authScrollTarget="github_copilot" />);
+    expect(cardOrder()).toContain("copilot");
+  });
+
+  it("shows an empty-state hint when all eligible sections are manually hidden", () => {
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude"),
+      hiddenAuthSections: [
+        "claude_official",
+        "github_copilot",
+        "codex_oauth",
+        "xai_oauth",
+      ],
+    };
+    render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual([]);
+    expect(
+      screen.getByText(
+        "All services are hidden. Use Customize to show them again.",
+      ),
+    ).toBeInTheDocument();
+  });
 });

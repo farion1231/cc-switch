@@ -42,7 +42,13 @@ import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 import { IpDiagnostics } from "@/components/settings/IpDiagnostics";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
 import { GeneralSection } from "@/components/settings/sections/GeneralSection";
-import { AppConfigSection } from "@/components/settings/sections/AppConfigSection";
+import {
+  AppConfigSection,
+  getDirtyDirectoryApps,
+} from "@/components/settings/sections/AppConfigSection";
+import { AppConfigSideNav } from "@/components/settings/sections/AppConfigSideNav";
+import { DIRECTORY_APPS, type DirectoryAppId } from "@/config/directoryApps";
+import { cn } from "@/lib/utils";
 import {
   SettingsBlock,
   SettingsBody,
@@ -51,8 +57,11 @@ import {
 } from "@/components/settings/SettingsLayout";
 import { useSettings } from "@/hooks/useSettings";
 import { useImportExport } from "@/hooks/useImportExport";
+import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import { isTextEditableTarget } from "@/utils/domUtils";
+
+const DEFAULT_APP_CONFIG: DirectoryAppId = DIRECTORY_APPS[0].app;
 
 const SECTION_ICON: Record<
   SettingsSection,
@@ -88,7 +97,7 @@ export function SettingsPage({
   onOpenApps,
   onOpenApp,
 }: SettingsPageProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const {
     settings,
     isLoading,
@@ -128,7 +137,20 @@ export function SettingsPage({
   } = useImportExport({ onImportSuccess });
 
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
+  const {
+    orderedApps: orderedAppConfigs,
+    installedApps: installedAppConfigs,
+    notInstalledApps: notInstalledAppConfigs,
+    hasInstalledGrouping,
+  } = useAppDisplayOrder(settings, i18n?.language);
+  const firstAppConfig = orderedAppConfigs[0] ?? DEFAULT_APP_CONFIG;
+  const [activeAppConfig, setActiveAppConfig] = useState<DirectoryAppId>(
+    () => appConfigScrollTarget ?? firstAppConfig,
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
+  const cancelAppScrollRef = useRef<(() => void) | null>(null);
+  const isProgrammaticScrollRef = useRef(false);
+  const lockedScrollTopRef = useRef<number | null>(null);
 
   useEffect(() => {
     resetStatus();
@@ -141,136 +163,252 @@ export function SettingsPage({
   }, [requiresRestart]);
 
   useLayoutEffect(() => {
+    cancelAppScrollRef.current?.();
+    lockedScrollTopRef.current = null;
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
+    if (section === "appConfig") {
+      setActiveAppConfig(appConfigScrollTarget ?? firstAppConfig);
+    }
   }, [section]);
 
+  useEffect(() => () => cancelAppScrollRef.current?.(), []);
+
   const hasSettings = !!settings;
+
   useEffect(() => {
-    if (section !== "appConfig" || !appConfigScrollTarget || !hasSettings)
+    if (section !== "appConfig" || appConfigScrollTarget || !hasSettings)
       return;
-
     const container = scrollRef.current;
-    if (!container) return;
-
-    let highlight: Animation | undefined;
-    let frame = 0;
-    const inputListeners = new AbortController();
-    const cancelNavigation = () => {
-      cancelAnimationFrame(frame);
-      highlight?.cancel();
-      inputListeners.abort();
-    };
-    const handleScrollKey = (event: KeyboardEvent) => {
-      if (
-        !isTextEditableTarget(event.target) &&
-        [
-          "ArrowUp",
-          "ArrowDown",
-          "PageUp",
-          "PageDown",
-          "Home",
-          "End",
-          " ",
-        ].includes(event.key)
-      ) {
-        cancelNavigation();
-      }
-    };
-    // 用户接管时停止定位，让原生滚动、点击和键盘行为照常执行。
-    const inputOptions = {
-      capture: true,
-      passive: true,
-      signal: inputListeners.signal,
-    };
-    for (const event of ["wheel", "touchstart", "pointerdown"]) {
-      container.addEventListener(event, cancelNavigation, inputOptions);
+    if (
+      container &&
+      container.scrollTop <= 2 &&
+      lockedScrollTopRef.current === null &&
+      !isProgrammaticScrollRef.current
+    ) {
+      setActiveAppConfig(firstAppConfig);
     }
-    window.addEventListener("keydown", handleScrollKey, inputOptions);
+  }, [section, appConfigScrollTarget, hasSettings, firstAppConfig]);
 
-    // 等条目挂载后，仅滚动设置正文，避免 scrollIntoView 带动外层布局。
-    frame = requestAnimationFrame(() => {
-      const target = container.querySelector<HTMLElement>(
-        `#app-config-${appConfigScrollTarget}`,
-      );
-      if (!target) {
+  const scrollToAppConfig = useCallback(
+    (targetApp: AppId, align: "nearest" | "top") => {
+      const container = scrollRef.current;
+      if (!container) return () => {};
+
+      cancelAppScrollRef.current?.();
+      setActiveAppConfig(targetApp as DirectoryAppId);
+      isProgrammaticScrollRef.current = true;
+      lockedScrollTopRef.current = null;
+
+      let highlight: Animation | undefined;
+      let frame = 0;
+      const inputListeners = new AbortController();
+      const cancelNavigation = () => {
+        cancelAnimationFrame(frame);
+        highlight?.cancel();
         inputListeners.abort();
-        return;
-      }
-
-      const viewportTop =
-        container.getBoundingClientRect().top + container.clientTop;
-      const viewportBottom = viewportTop + container.clientHeight;
-      const targetRect = target.getBoundingClientRect();
-      // 为闪烁描边留出 8px，避免底部条目的提示被裁切。
-      const topDelta = targetRect.top - viewportTop - 8;
-      const bottomDelta = targetRect.bottom - viewportBottom + 8;
-      // 只移动到最近的可见位置；已可见（或高度覆盖整个视口）时不滚动。
-      const delta =
-        topDelta < 0 && bottomDelta < 0
-          ? Math.max(topDelta, bottomDelta)
-          : topDelta > 0 && bottomDelta > 0
-            ? Math.min(topDelta, bottomDelta)
-            : 0;
-      const startTop = container.scrollTop;
-      const endTop = Math.max(
-        0,
-        Math.min(
-          startTop + delta,
-          container.scrollHeight - container.clientHeight,
-        ),
-      );
-
-      // 定位后用两次描边闪烁提示目标，不改变条目尺寸或位置。
-      const flashTarget = () => {
-        highlight = target.animate?.(
-          [
-            { boxShadow: "0 0 0 2px transparent" },
-            { boxShadow: "0 0 0 2px hsl(var(--ring))" },
-            { boxShadow: "0 0 0 2px transparent" },
-          ],
-          { duration: 650, iterations: 2, easing: "ease-in-out" },
-        );
-        if (highlight) {
-          highlight.onfinish = () => inputListeners.abort();
-        } else {
-          inputListeners.abort();
+        isProgrammaticScrollRef.current = false;
+        lockedScrollTopRef.current = null;
+        if (cancelAppScrollRef.current === cancelNavigation) {
+          cancelAppScrollRef.current = null;
         }
       };
-      const prefersReducedMotion = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
-      if (startTop === endTop || prefersReducedMotion) {
-        container.scrollTop = endTop;
-        flashTarget();
-        return;
-      }
+      cancelAppScrollRef.current = cancelNavigation;
 
-      // 使用同一帧循环完成缓出滚动，结束后再闪烁；切页时可一并取消。
-      const startedAt = performance.now();
-      let expectedTop = startTop;
-      const scrollToTarget = (now: number) => {
-        // 原生滚动条可能不派发 pointerdown；位置已被外部改变时同样让出控制。
-        if (container.scrollTop !== expectedTop) {
+      const handleScrollKey = (event: KeyboardEvent) => {
+        if (
+          !isTextEditableTarget(event.target) &&
+          [
+            "ArrowUp",
+            "ArrowDown",
+            "PageUp",
+            "PageDown",
+            "Home",
+            "End",
+            " ",
+          ].includes(event.key)
+        ) {
+          cancelNavigation();
+        }
+      };
+      // 用户接管时停止定位，让原生滚动、点击和键盘行为照常执行。
+      const inputOptions = {
+        capture: true,
+        passive: true,
+        signal: inputListeners.signal,
+      };
+      for (const event of ["wheel", "touchstart", "pointerdown"]) {
+        container.addEventListener(event, cancelNavigation, inputOptions);
+      }
+      window.addEventListener("keydown", handleScrollKey, inputOptions);
+
+      // 等条目挂载后，仅滚动设置正文，避免 scrollIntoView 带动外层布局。
+      frame = requestAnimationFrame(() => {
+        const target = container.querySelector<HTMLElement>(
+          `#app-config-${targetApp}`,
+        );
+        if (!target) {
           cancelNavigation();
           return;
         }
-        const progress = Math.min((now - startedAt) / 350, 1);
-        const eased = 1 - (1 - progress) ** 3;
-        container.scrollTop = startTop + (endTop - startTop) * eased;
-        expectedTop = container.scrollTop;
-        if (progress < 1) {
-          frame = requestAnimationFrame(scrollToTarget);
-        } else {
-          flashTarget();
-        }
-      };
-      frame = requestAnimationFrame(scrollToTarget);
-    });
 
-    return cancelNavigation;
-  }, [section, appConfigScrollTarget, hasSettings]);
+        const viewportTop =
+          container.getBoundingClientRect().top + container.clientTop;
+        const targetRect = target.getBoundingClientRect();
+        let delta: number;
+        if (align === "top") {
+          // 24px 与 SettingsBody 的 pt-6 顶部内边距一致
+          delta = targetRect.top - viewportTop - 24;
+        } else {
+          const viewportBottom = viewportTop + container.clientHeight;
+          // 为闪烁描边留出 8px，避免底部条目的提示被裁切。
+          const topDelta = targetRect.top - viewportTop - 8;
+          const bottomDelta = targetRect.bottom - viewportBottom + 8;
+          // 只移动到最近的可见位置；已可见（或高度覆盖整个视口）时不滚动。
+          delta =
+            topDelta < 0 && bottomDelta < 0
+              ? Math.max(topDelta, bottomDelta)
+              : topDelta > 0 && bottomDelta > 0
+                ? Math.min(topDelta, bottomDelta)
+                : 0;
+        }
+
+        const startTop = container.scrollTop;
+        const maxScrollTop = Math.max(
+          0,
+          container.scrollHeight - container.clientHeight,
+        );
+        const endTop = Math.max(0, Math.min(startTop + delta, maxScrollTop));
+
+        // 定位后用两次描边闪烁提示目标，不改变条目尺寸或位置。
+        const flashTarget = () => {
+          highlight = target.animate?.(
+            [
+              { boxShadow: "0 0 0 2px transparent" },
+              { boxShadow: "0 0 0 2px hsl(var(--ring))" },
+              { boxShadow: "0 0 0 2px transparent" },
+            ],
+            { duration: 650, iterations: 2, easing: "ease-in-out" },
+          );
+          if (highlight) {
+            highlight.onfinish = () => inputListeners.abort();
+          } else {
+            inputListeners.abort();
+          }
+        };
+
+        const finishScroll = () => {
+          isProgrammaticScrollRef.current = false;
+          lockedScrollTopRef.current = container.scrollTop;
+          flashTarget();
+        };
+
+        const prefersReducedMotion =
+          window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ??
+          false;
+        if (startTop === endTop || prefersReducedMotion) {
+          container.scrollTop = endTop;
+          finishScroll();
+          return;
+        }
+
+        // 使用同一帧循环完成缓出滚动，结束后再闪烁；切页或再次跳转时可一并取消。
+        const startedAt = performance.now();
+        let expectedTop = startTop;
+        const scrollToTarget = (now: number) => {
+          // 原生滚动条可能不派发 pointerdown；位置已被外部改变时同样让出控制。
+          if (container.scrollTop !== expectedTop) {
+            cancelNavigation();
+            return;
+          }
+          const progress = Math.min((now - startedAt) / 350, 1);
+          const eased = 1 - (1 - progress) ** 3;
+          container.scrollTop = startTop + (endTop - startTop) * eased;
+          expectedTop = container.scrollTop;
+          if (progress < 1) {
+            frame = requestAnimationFrame(scrollToTarget);
+          } else {
+            finishScroll();
+          }
+        };
+        frame = requestAnimationFrame(scrollToTarget);
+      });
+
+      return cancelNavigation;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (section !== "appConfig" || !appConfigScrollTarget || !hasSettings)
+      return;
+    return scrollToAppConfig(appConfigScrollTarget, "nearest");
+  }, [section, appConfigScrollTarget, hasSettings, scrollToAppConfig]);
+
+  useEffect(() => {
+    if (section !== "appConfig" || !hasSettings) return;
+    const container = scrollRef.current;
+    if (!container) return;
+
+    let rafId = 0;
+    const updateActive = () => {
+      rafId = 0;
+      const viewportTop =
+        container.getBoundingClientRect().top + container.clientTop;
+      const fallbackApp = orderedAppConfigs[0] ?? DEFAULT_APP_CONFIG;
+      let next: DirectoryAppId = fallbackApp;
+
+      if (container.scrollTop <= 2) {
+        next = fallbackApp;
+      } else if (
+        container.scrollHeight > container.clientHeight &&
+        container.scrollTop + container.clientHeight >=
+          container.scrollHeight - 2
+      ) {
+        next =
+          orderedAppConfigs[orderedAppConfigs.length - 1] ?? DEFAULT_APP_CONFIG;
+      } else {
+        for (const app of orderedAppConfigs) {
+          const el = container.querySelector<HTMLElement>(`#app-config-${app}`);
+          if (!el) continue;
+          if (el.getBoundingClientRect().top - viewportTop <= 64) {
+            next = app;
+          }
+        }
+      }
+
+      setActiveAppConfig((prev) => (prev === next ? prev : next));
+    };
+
+    const handleScroll = () => {
+      if (isProgrammaticScrollRef.current) return;
+      if (lockedScrollTopRef.current !== null) {
+        if (Math.abs(container.scrollTop - lockedScrollTopRef.current) <= 2) {
+          return;
+        }
+        lockedScrollTopRef.current = null;
+      }
+      if (!rafId) {
+        rafId = requestAnimationFrame(updateActive);
+      }
+    };
+
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", handleScroll);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [section, hasSettings, orderedAppConfigs]);
+
+  const handleJumpToAppConfig = useCallback(
+    (app: DirectoryAppId) => {
+      scrollToAppConfig(app, "top");
+    },
+    [scrollToAppConfig],
+  );
 
   const afterSave = useCallback(() => {
     acknowledgeRestart();
@@ -369,6 +507,14 @@ export function SettingsPage({
     (appConfigDir?.trim() || undefined) !==
     (initialAppConfigDir?.trim() || undefined);
 
+  const dirtyDirectoryApps = useMemo(
+    () =>
+      section === "appConfig" && settings
+        ? getDirtyDirectoryApps(settings, savedSettings, i18n?.language)
+        : new Set<DirectoryAppId>(),
+    [i18n?.language, savedSettings, section, settings],
+  );
+
   const renderSection = () => {
     if (!settings) return null;
     switch (section) {
@@ -386,6 +532,8 @@ export function SettingsPage({
             settings={settings}
             savedSettings={savedSettings}
             resolvedDirs={resolvedDirs}
+            dirtyApps={dirtyDirectoryApps}
+            orderedApps={orderedAppConfigs}
             isSaving={isSaving}
             onAutoSave={handleAutoSave}
             onDirectoryChange={updateDirectory}
@@ -550,6 +698,8 @@ export function SettingsPage({
     }
   };
 
+  const showAppConfigNav = section === "appConfig" && !isBusy && hasSettings;
+
   return (
     <>
       <AppPageHeader
@@ -557,16 +707,38 @@ export function SettingsPage({
         title={t(`settings.sections.${section}`)}
       />
       <div
-        ref={scrollRef}
-        id="main-content"
-        className="min-h-0 flex-1 overflow-y-auto scroll-stable"
+        className={cn(
+          "relative flex min-h-0 flex-1 overflow-clip",
+          showAppConfigNav && "app-config-shell",
+        )}
       >
-        {isBusy ? (
-          <div className="flex h-full items-center justify-center">
-            <Loader2 className="h-8 w-8 animate-spin text-fg-3" />
-          </div>
-        ) : (
-          <SettingsBody>{renderSection()}</SettingsBody>
+        <div
+          ref={scrollRef}
+          id="main-content"
+          className="min-h-0 flex-1 overflow-y-auto scroll-stable"
+        >
+          {isBusy ? (
+            <div className="flex h-full items-center justify-center">
+              <Loader2 className="h-8 w-8 animate-spin text-fg-3" />
+            </div>
+          ) : (
+            <SettingsBody
+              className={showAppConfigNav ? "app-config-body" : undefined}
+            >
+              {renderSection()}
+            </SettingsBody>
+          )}
+        </div>
+        {showAppConfigNav && (
+          <AppConfigSideNav
+            activeApp={activeAppConfig}
+            dirtyApps={dirtyDirectoryApps}
+            orderedApps={orderedAppConfigs}
+            installedApps={installedAppConfigs}
+            notInstalledApps={notInstalledAppConfigs}
+            hasInstalledGrouping={hasInstalledGrouping}
+            onSelect={handleJumpToAppConfig}
+          />
         )}
       </div>
 

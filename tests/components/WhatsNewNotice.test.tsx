@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   version: "4.0.4",
   settings: undefined as
     | {
-        firstRunNoticeConfirmed?: boolean;
+        onboardingTourSeen?: boolean;
         newLayoutNoticeConfirmed?: boolean;
         whatsNewSeenVersion?: string;
       }
@@ -76,7 +76,7 @@ describe("WhatsNewNotice", () => {
   beforeEach(() => {
     mocks.version = "4.0.4";
     mocks.settings = {
-      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
       whatsNewSeenVersion: "4.0.1",
     };
@@ -112,7 +112,7 @@ describe("WhatsNewNotice", () => {
 
   it("shows only the current version when nothing was recorded before", async () => {
     mocks.settings = {
-      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     renderNotice();
@@ -151,7 +151,7 @@ describe("WhatsNewNotice", () => {
   });
 
   it("waits for the welcome dialog on a fresh install", async () => {
-    mocks.settings = { firstRunNoticeConfirmed: undefined };
+    mocks.settings = { onboardingTourSeen: undefined };
     renderNotice();
     await settle();
     expect(title()).not.toBeInTheDocument();
@@ -159,13 +159,13 @@ describe("WhatsNewNotice", () => {
   });
 
   it("stays hidden for the rest of a first-run session, even if the tutorial did not record a version", async () => {
-    mocks.settings = { firstRunNoticeConfirmed: undefined };
+    mocks.settings = { onboardingTourSeen: undefined };
     const view = renderNotice();
     await settle();
 
     // 教程确认了，但当时没读到版本，whatsNewSeenVersion 还是空的
     mocks.settings = {
-      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     view.rerender(
@@ -181,9 +181,29 @@ describe("WhatsNewNotice", () => {
     expect(title()).not.toBeInTheDocument();
   });
 
+  it("shows after the tour for users already on 4.x", async () => {
+    mocks.settings = {
+      newLayoutNoticeConfirmed: true,
+      whatsNewSeenVersion: "4.0.1",
+    };
+    const view = renderNotice();
+    await settle();
+    expect(title()).not.toBeInTheDocument();
+
+    // 教程结束：只写了 onboardingTourSeen，更新摘要的版本留着
+    mocks.settings = { ...mocks.settings, onboardingTourSeen: true };
+    view.rerender(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <WhatsNewNotice />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("whatsNew.updatedTo")).toBeInTheDocument();
+    expect(screen.getByText("v4.0.4")).toBeInTheDocument();
+  });
+
   it("waits while the new layout dialog is showing", async () => {
     mocks.settings = {
-      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       whatsNewSeenVersion: "4.0.1",
     };
     renderNotice();
@@ -195,7 +215,7 @@ describe("WhatsNewNotice", () => {
 
   it("shows when the new layout dialog does not apply", async () => {
     mocks.settings = {
-      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       whatsNewSeenVersion: "4.0.1",
     };
     mocks.getAll.mockResolvedValue({});

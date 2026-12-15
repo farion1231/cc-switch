@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -26,6 +33,7 @@ import {
   Loader2,
   Wand2,
 } from "lucide-react";
+import { REQUIRED_LABEL } from "./BasicFormFields";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import {
   ApiKeySection,
@@ -63,6 +71,10 @@ import {
   type ClaudeStackModelRow,
 } from "./ClaudeStackModelsField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import {
+  UpstreamStreamModeField,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import {
   ClaudeReasoningEffortField,
@@ -186,6 +198,9 @@ interface ClaudeFormFieldsProps {
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
   onLocalProxyBodyOverrideChange: (value: string) => void;
+  /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
+  upstreamStreamMode?: UpstreamStreamModeChoice;
+  onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
 
   /**
    * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
@@ -197,6 +212,12 @@ interface ClaudeFormFieldsProps {
   /** Stack 布局的模型列表（第一行是这家的默认模型）。 */
   stackModelRows?: ClaudeStackModelRow[];
   onStackModelRowsChange?: (rows: ClaudeStackModelRow[]) => void;
+  actionsRef?: Ref<ClaudeFormFieldsActions>;
+}
+
+export interface ClaudeFormFieldsActions {
+  /** 展开「高级选项」：保存时里面有格式错误，先让用户看到 */
+  expandAdvanced: () => void;
 }
 
 /** 清空列表的 state 更新：已经是空的就原样返回，React 不会因此重渲染 */
@@ -272,14 +293,19 @@ export function ClaudeFormFields({
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
   onLocalProxyBodyOverrideChange,
+  upstreamStreamMode = "auto",
+  onUpstreamStreamModeChange,
   variant = "classic",
   directModeFormatNotice,
   stackModelRows = [],
   onStackModelRowsChange,
+  actionsRef,
 }: ClaudeFormFieldsProps) {
   const { t } = useTranslation();
   const hasRequestOverrides = Boolean(
-    localProxyHeadersOverride.trim() || localProxyBodyOverride.trim(),
+    localProxyHeadersOverride.trim() ||
+      localProxyBodyOverride.trim() ||
+      upstreamStreamMode !== "auto",
   );
   const hasAnyAdvancedValue = !!(
     claudeModel ||
@@ -315,6 +341,17 @@ export function ClaudeFormFields({
       !!customUserAgent ||
       !!billingMultiplier ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // Copilot 可用模型列表
@@ -375,7 +412,7 @@ export function ClaudeFormFields({
       modelsUrl,
       customUserAgent,
       {
-        apiFormat: claudeModelFetchApiFormat(apiFormat),
+        apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
         requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
       },
     )
@@ -394,6 +431,7 @@ export function ClaudeFormFields({
     isFullUrl,
     customUserAgent,
     apiFormat,
+    apiKeyField,
     localProxyHeadersOverride,
     showModelFetchResult,
     t,
@@ -834,13 +872,16 @@ export function ClaudeFormFields({
           <div className="space-y-4">
             {templateValueEntries.map(([key, config]) => (
               <div key={key} className="space-y-2">
-                <FormLabel htmlFor={`template-${key}`}>
+                <FormLabel
+                  htmlFor={`template-${key}`}
+                  className={REQUIRED_LABEL}
+                >
                   {config.label}
                 </FormLabel>
                 <ImeSafeInput
                   id={`template-${key}`}
                   type="text"
-                  required
+                  aria-required
                   value={
                     templateValues[key]?.editorValue ??
                     config.editorValue ??
@@ -1007,7 +1048,7 @@ export function ClaudeFormFields({
         value={apiKeyField}
         onValueChange={(v) => onApiKeyFieldChange(v as ClaudeApiKeyField)}
       >
-        <SelectTrigger>
+        <SelectTrigger aria-label={authFieldLabel}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -1071,7 +1112,14 @@ export function ClaudeFormFields({
           defaultValue: "替换转发到供应商的请求里的 User-Agent。",
         })}
       />
-      <div className="border-t border-border pt-3">
+      <div className="space-y-3 border-t border-border pt-3">
+        {onUpstreamStreamModeChange && (
+          <UpstreamStreamModeField
+            id="claude-upstream-stream-mode"
+            value={upstreamStreamMode}
+            onChange={onUpstreamStreamModeChange}
+          />
+        )}
         <LocalProxyRequestOverridesField
           headersJson={localProxyHeadersOverride}
           bodyJson={localProxyBodyOverride}

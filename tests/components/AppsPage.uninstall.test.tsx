@@ -1,3 +1,4 @@
+import { vi, expect, it, describe } from "vitest";
 import {
   act,
   fireEvent,
@@ -5,113 +6,27 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolUninstallCandidate } from "@/lib/api/settings";
-import type { DndContextProps, DragEndEvent } from "@dnd-kit/core";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
-  candidate,
-  card,
-  createToolState,
+  mocks,
   deferred,
-  registerScrollIntoViewStub,
-  renderApps,
   report,
-  resetAppsPageMocks,
   uninstallPlan,
+  candidate,
+  upgraded,
+  missing,
+  card,
+  rowMenu,
+  openUninstall,
   updateButton,
+  rowApps,
+  renderApps,
 } from "./appsPageTestHelpers";
-
-const mocks = vi.hoisted(() => ({
-  getToolVersions: vi.fn(),
-  getConfigStatus: vi.fn(async () => ({
-    exists: true,
-    path: "/home/me/.workbuddy",
-  })),
-  getAgyDesktopStatus: vi.fn(async () => ({
-    supported: true,
-    installed: false,
-    version: null as string | null,
-    installPath: null as string | null,
-    dataDirExists: false,
-  })),
-  probeToolInstallations: vi.fn(),
-  listToolInstallations: vi.fn(),
-  runToolLifecycleAction: vi.fn(),
-  prepareToolUninstall: vi.fn(),
-  copyText: vi.fn(),
-  info: vi.fn(),
-  success: vi.fn(),
-  warning: vi.fn(),
-  error: vi.fn(),
-  settings: {} as {
-    visibleApps?: Record<string, boolean>;
-    appOrder?: string[];
-  },
-  updateSettings: vi.fn(),
-  autoSaveSettings: vi.fn(async () => null),
-  dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
-  desktopStatus: { supported: true, installed: true, configured: true },
-  agyDesktopStatus: {
-    supported: true,
-    installed: false,
-    version: null as string | null,
-    installPath: null as string | null,
-    dataDirExists: false,
-  },
-}));
-
-vi.mock("@/lib/api", () => ({ settingsApi: mocks }));
-vi.mock("@/lib/api/providers", () => ({
-  providersApi: {
-    getClaudeDesktopStatus: async () => mocks.desktopStatus,
-  },
-}));
-vi.mock("@/hooks/useSettings", () => ({
-  useSettings: () => ({
-    settings: mocks.settings,
-    updateSettings: mocks.updateSettings,
-    autoSaveSettings: mocks.autoSaveSettings,
-  }),
-}));
-vi.mock("@dnd-kit/core", async () => {
-  const actual =
-    await vi.importActual<typeof import("@dnd-kit/core")>("@dnd-kit/core");
-  return {
-    ...actual,
-    DndContext: (props: DndContextProps) => {
-      if (props.onDragEnd) mocks.dragEndHandlers.push(props.onDragEnd);
-      return <actual.DndContext {...props} />;
-    },
-  };
-});
-vi.mock("sonner", () => ({ toast: mocks }));
-vi.mock("@/lib/clipboard", () => ({ copyText: mocks.copyText }));
-
-const state = createToolState();
-const { missing } = state;
-
-/** 行尾「⋯」菜单（卸载在里面）。 */
-function rowMenu(name: string) {
-  return card(name).getByRole("button", { name: "appPage.moreActions" });
-}
-
-async function openUninstall(name: string) {
-  const user = userEvent.setup();
-  await user.click(rowMenu(name));
-  await user.click(
-    await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
-  );
-}
-
-registerScrollIntoViewStub();
+import type { ToolVersions } from "./appsPageTestHelpers";
+import userEvent from "@testing-library/user-event";
 
 describe("AppsPage uninstall flows", () => {
-  beforeEach(() => {
-    resetAppsPageMocks(mocks, state);
-  });
-
   it("shows the selected path and command while retaining the resolved target for uninstall validation", async () => {
     const pending = deferred<ToolUninstallCandidate[]>();
     mocks.prepareToolUninstall.mockReturnValueOnce(pending.promise);
@@ -170,8 +85,17 @@ describe("AppsPage uninstall flows", () => {
     fireEvent.click(
       dialog.getByRole("button", { name: "settings.manualUninstallCommands" }),
     );
+    const manualDialog = within(screen.getByRole("dialog"));
     expect(
-      screen.getByRole("heading", { name: "settings.manualUninstallCommands" }),
+      manualDialog.getByRole("heading", {
+        name: "settings.manualUninstallCommands",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      manualDialog.getByRole("heading", { level: 3, name: "Codex" }),
+    ).toBeInTheDocument();
+    expect(
+      manualDialog.getByText("npm uninstall -g @openai/codex"),
     ).toBeInTheDocument();
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
@@ -252,6 +176,59 @@ describe("AppsPage uninstall flows", () => {
     );
   });
 
+  it("uninstalls only the selected international copy while the China edition remains active", async () => {
+    const globalPlan = uninstallPlan("qoder");
+    const chinaPlan = uninstallPlan("qodercn");
+    mocks.getToolInstallationReports.mockImplementation(
+      async (names: string[]) =>
+        names.map((tool) =>
+          report(tool, {
+            installs:
+              tool === "qoder" || tool === "qodercn"
+                ? [candidate(tool === "qoder" ? globalPlan : chinaPlan)]
+                : [],
+          }),
+        ),
+    );
+    const user = userEvent.setup();
+    await renderApps();
+    await user.click(rowMenu("Qoder CLI CN"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "appsPage.manageInstallations",
+      }),
+    );
+    const details = within(
+      await card("Qoder CLI CN").findByRole("region", {
+        name: "appsPage.inspectInstallations",
+      }),
+    );
+    expect(details.getByText(chinaPlan.path)).toBeVisible();
+    const globalCopy = within(
+      details.getByText(globalPlan.path).closest("li")!,
+    );
+    await user.click(
+      globalCopy.getByRole("button", { name: "settings.toolUninstall" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(globalPlan.path)).toBeVisible();
+    expect(dialog.queryByText(chinaPlan.path)).toBeNull();
+    await user.click(
+      dialog.getByRole("button", { name: "settings.toolUninstall" }),
+    );
+    await waitFor(() =>
+      expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+        ["qoder"],
+        "uninstall",
+        {},
+        globalPlan,
+      ),
+    );
+    expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    expect(details.getByText(chinaPlan.path)).toBeVisible();
+  });
+
   it("discards a cancelled preview instead of showing it for another tool", async () => {
     const first = deferred<ToolUninstallCandidate[]>();
     mocks.prepareToolUninstall.mockReturnValueOnce(first.promise);
@@ -270,6 +247,50 @@ describe("AppsPage uninstall flows", () => {
     await act(async () => first.resolve([candidate(uninstallPlan("claude"))]));
     expect(dialog.queryByText(uninstallPlan("claude").path)).toBeNull();
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+  });
+
+  it("only offers valid Homebrew formula uninstall commands", async () => {
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) => ({
+        ...tool,
+        env_type: "linux",
+      })),
+    );
+    const user = userEvent.setup();
+    await renderApps();
+    await user.click(
+      screen.getByRole("button", { name: "appsPage.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "settings.manualUninstallCommands",
+      }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      within(
+        dialog.getByRole("heading", { level: 3 }).parentElement!,
+      ).getByText("Linux"),
+    ).toBeInTheDocument();
+
+    await user.click(dialog.getByRole("button", { name: "Gemini CLI" }));
+    expect(
+      dialog.getByText("brew uninstall --formula gemini-cli"),
+    ).toBeInTheDocument();
+
+    await user.click(dialog.getByRole("button", { name: "OpenCode" }));
+    expect(
+      dialog.getByText("brew uninstall --formula opencode"),
+    ).toBeInTheDocument();
+    expect(
+      dialog.getByText("brew uninstall --formula anomalyco/tap/opencode"),
+    ).toBeInTheDocument();
+
+    for (const tool of ["Codex", "Claude Code", "Grok Build"]) {
+      await user.click(dialog.getByRole("button", { name: tool }));
+      expect(dialog.queryByText(/brew uninstall --formula/)).toBeNull();
+    }
   });
 
   it("confirms uninstall, preserves the running task across navigation and refreshes to install", async () => {
@@ -535,6 +556,71 @@ describe("AppsPage uninstall flows", () => {
     },
   );
 
+  it("reports the Official desktop copy after removing the last standalone CLI", async () => {
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    const desktop = {
+      path: "/Applications/ChatGPT.app",
+      version: "26.1117.41037",
+      bundled_cli_version: "0.171.0-alpha.13",
+    };
+    const plan = uninstallPlan("codex");
+    const npm = candidate(plan, { source: "npm", version: "0.171.0" });
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await original(tools)) as ToolVersions).map((version) =>
+        version.name === "codex"
+          ? {
+              ...version,
+              desktop_installation: desktop,
+              desktop_managed: true,
+              version: null,
+              latest_version: null,
+            }
+          : version,
+      ),
+    );
+    const reports = async (tools: string[]) =>
+      tools.map((tool) =>
+        report(tool, {
+          installs: tool === "codex" && !upgraded.has(tool) ? [npm] : [],
+        }),
+      );
+    mocks.getToolInstallationReports.mockImplementation(reports);
+    mocks.probeToolInstallations.mockImplementation(reports);
+    mocks.prepareToolUninstall.mockResolvedValueOnce([npm]);
+    await renderApps();
+    const app = card("Codex");
+    const user = userEvent.setup();
+    await user.click(
+      await app.findByRole("button", { name: "appPage.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "appsPage.manageInstallations",
+      }),
+    );
+    await user.click(
+      await within(
+        app.getByRole("region", { name: "appsPage.inspectInstallations" }),
+      ).findByRole("button", { name: "settings.toolUninstall" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(npm.path)).toBeVisible();
+    await user.click(
+      dialog.getByRole("button", { name: "settings.toolUninstall" }),
+    );
+    await waitFor(() =>
+      expect(mocks.info).toHaveBeenCalledWith(
+        "settings.toolUninstallRemaining",
+        { description: "Codex\nOfficial 26.1117.41037", closeButton: true },
+      ),
+    );
+    expect(app.queryByText(npm.path)).toBeNull();
+    expect(
+      app.queryByRole("button", { name: "settings.toolUninstall" }),
+    ).toBeNull();
+    expect(app.getAllByText(desktop.version).length).toBeGreaterThan(0);
+  });
+
   it("refreshes the remaining installation after uninstall instead of reporting a broken install", async () => {
     await renderApps();
     mocks.probeToolInstallations.mockResolvedValueOnce([
@@ -561,7 +647,7 @@ describe("AppsPage uninstall flows", () => {
       expect(mocks.info).toHaveBeenCalledWith(
         "settings.toolUninstallRemaining",
         {
-          description: "Claude Code",
+          description: "Claude Code\nappsPage.installSourceUnknown 2.0.0",
           closeButton: true,
         },
       ),
@@ -570,10 +656,120 @@ describe("AppsPage uninstall flows", () => {
       card("Claude Code").getByText("C:/remaining/claude.exe"),
     ).toBeInTheDocument();
     expect(
-      card("Claude Code").getByRole("button", {
-        name: "appPage.moreActions",
+      card("Claude Code").queryByText("appsPage.installSourceUnknown"),
+    ).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitForOverlayTransition();
+    await waitFor(() => expect(rowMenu("Claude Code")).toBeEnabled());
+    const user = userEvent.setup();
+    await user.click(rowMenu("Claude Code"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "appsPage.manageInstallations",
       }),
+    );
+    const details = within(
+      await card("Claude Code").findByRole("region", {
+        name: "appsPage.inspectInstallations",
+      }),
+    );
+    expect(
+      await details.findByRole("button", { name: "settings.toolUninstall" }),
     ).toBeEnabled();
+    expect(details.getByText("C:/remaining/claude.exe")).toBeInTheDocument();
     expect(mocks.warning).not.toHaveBeenCalled();
+  });
+
+  it("refreshes overviews after uninstalling the last copy so the row leaves the installed group", async () => {
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) => ({
+        tool,
+        installs:
+          tool === "claude" && !missing.has("claude")
+            ? [
+                {
+                  path: "C:/tools/claude.cmd",
+                  source: "npm",
+                  is_path_default: true,
+                },
+              ]
+            : [],
+        is_wsl: false,
+      })),
+    );
+    mocks.runToolLifecycleAction.mockImplementation(
+      async ([tool]: string[]) => {
+        missing.add(tool);
+      },
+    );
+
+    await renderApps();
+    expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
+    mocks.listToolInstallations.mockClear();
+
+    await openUninstall("Claude Code");
+    fireEvent.click(
+      await within(screen.getByRole("dialog")).findByRole("button", {
+        name: "settings.toolUninstall",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.listToolInstallations).toHaveBeenCalledWith(["claude"]),
+    );
+    await waitFor(() =>
+      expect(rowApps("appsPage.sectionInstalled")).not.toContain("claude"),
+    );
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("claude");
+    expect(
+      card("Claude Code").getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+  });
+
+  it("localizes backend unavailable_reason strings in the uninstall confirm dialog", async () => {
+    mocks.prepareToolUninstall.mockResolvedValueOnce([
+      candidate(null, {
+        path: "C:\\Tools\\claude.exe",
+        unavailable_reason:
+          "Cannot automatically uninstall Claude Code at C:\\Tools\\claude.exe. Use the original installer or package manager to uninstall it.",
+      }),
+    ]);
+    await renderApps();
+    await openUninstall("Claude Code");
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      await dialog.findByText(
+        "settings.toolUninstallError.cannotAutoUninstall",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("localizes backend uninstall execution error strings in failure toasts", async () => {
+    mocks.runToolLifecycleAction.mockRejectedValueOnce(
+      new Error(
+        "Claude Code is still installed at C:\\Users\\me\\.local\\bin\\claude.exe. Use the original installer or package manager to uninstall it.",
+      ),
+    );
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await renderApps();
+      await openUninstall("Claude Code");
+      fireEvent.click(
+        await within(screen.getByRole("dialog")).findByRole("button", {
+          name: "settings.toolUninstall",
+        }),
+      );
+      await waitFor(() =>
+        expect(mocks.error).toHaveBeenCalledWith(
+          "settings.toolUninstallFailed",
+          {
+            description: "settings.toolUninstallError.stillInstalledAt",
+            closeButton: true,
+          },
+        ),
+      );
+    } finally {
+      errorLog.mockRestore();
+    }
   });
 });

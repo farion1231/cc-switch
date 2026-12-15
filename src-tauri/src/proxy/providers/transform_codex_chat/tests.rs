@@ -725,6 +725,39 @@ fn responses_request_maps_input_file_content_parts() {
 }
 
 #[test]
+fn responses_request_maps_codex_audio_url_to_chat_input_audio() {
+    // Codex sends audio attachments in the Responses shape: a flat
+    // `audio_url` data URL. Chat wants bare base64 plus a format.
+    let input = json!({
+        "model": "mimo-v2.6-pro",
+        "input": [{
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Transcribe this."},
+                {"type": "input_audio", "audio_url": "data:audio/wav;base64,UklGRg=="},
+                {"type": "input_audio", "audio_url": "data:audio/mpeg;base64,SUQz"},
+                {"type": "input_audio", "audio_url": "https://example.com/a.wav"},
+                {"type": "input_audio", "file_id": "file_audio"}
+            ]
+        }]
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let content = result["messages"][0]["content"].as_array().unwrap();
+
+    assert_eq!(content.len(), 3, "remote URL and file_id have no Chat form");
+    assert_eq!(content[1]["type"], "input_audio");
+    assert_eq!(
+        content[1]["input_audio"],
+        json!({"data": "UklGRg==", "format": "wav"})
+    );
+    assert_eq!(
+        content[2]["input_audio"],
+        json!({"data": "SUQz", "format": "mp3"})
+    );
+}
+
+#[test]
 fn responses_request_does_not_emit_chat_file_for_url_only_input_file() {
     let input = json!({
         "model": "gpt-5.4",
@@ -1881,6 +1914,34 @@ fn chat_response_to_responses_extracts_reasoning_details() {
 }
 
 #[test]
+fn chat_response_to_responses_extracts_copilot_reasoning_text() {
+    // #10242：GitHub Copilot `/chat/completions` 把思考放在 message.reasoning_text。
+    let input = json!({
+        "id": "chatcmpl_copilot",
+        "model": "gemini-4-neon",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "reasoning_text": "Check the config first.",
+                "reasoning_opaque": "opaque-signature",
+                "content": "Done"
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let result =
+        chat_completion_to_response_with_context(input, &CodexToolContext::default()).unwrap();
+
+    assert_eq!(result["output"][0]["type"], "reasoning");
+    assert_eq!(
+        result["output"][0]["summary"][0]["text"],
+        "Check the config first."
+    );
+    assert_eq!(result["output"][1]["content"][0]["text"], "Done");
+}
+
+#[test]
 fn chat_completion_reasoning_item_id_avoids_official_lookup_shape() {
     // #9054：`rs_resp_<32 位十六进制>` 会被官方 store:false 下按 id 回查 404，带序号就不会。
     let input = json!({
@@ -2289,6 +2350,113 @@ fn collapse_system_messages_hoists_mid_system_not_followed_by_user() {
     let roles: Vec<&str> = out.iter().filter_map(|m| m["role"].as_str()).collect();
     assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
     assert_eq!(out[0]["content"], "S1\n\nNotice");
+}
+
+const COMMAND_RUNNING: &str =
+    "<command_sessions>\nCurrent command sessions for this thread.\n12345: running\n</command_sessions>";
+const COMMAND_NONE: &str =
+    "<command_sessions>\nCurrent command sessions for this thread.\nNone.\n</command_sessions>";
+
+#[test]
+fn command_sessions_snapshots_never_rewrite_the_sent_prefix() {
+    // #10394: each entry is what one request adds to the history.
+    let message = |role: &str, text: &str| json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]});
+    let call = |id: &str| json!({"type": "function_call", "call_id": id, "name": "exec_command", "arguments": "{}"});
+    let output = |id: &str| json!({"type": "function_call_output", "call_id": id, "output": "ok"});
+    let steps = [
+        vec![
+            message("developer", "Permissions: read-only"),
+            message("user", "build"),
+        ],
+        vec![
+            call("c1"),
+            output("c1"),
+            message("developer", COMMAND_RUNNING),
+        ],
+        vec![call("c2"), output("c2")],
+        // The user steers mid-turn and the command ends before the next request.
+        vec![
+            call("c3"),
+            output("c3"),
+            message("user", "hurry"),
+            message("developer", COMMAND_NONE),
+        ],
+        vec![
+            call("c4"),
+            output("c4"),
+            message("developer", COMMAND_RUNNING),
+        ],
+        // Interrupted: a user message lands right after the snapshot.
+        vec![message("user", "stop")],
+        // The command ends between turns.
+        vec![
+            json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Stopped."}]}),
+            message("developer", COMMAND_NONE),
+            message("user", "continue"),
+        ],
+    ];
+
+    for model in ["gemini-4-neon", "kimi-k3", "deepseek-v4", "MiniMax-M2.7"] {
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model": model, "instructions": "You are Codex.", "input": input});
+            let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
+            let messages = result["messages"].as_array().unwrap().clone();
+            assert_eq!(&messages[..previous.len()], &previous[..], "{model}");
+            previous = messages;
+        }
+
+        assert_eq!(
+            previous[0]["content"],
+            "You are Codex.\n\nPermissions: read-only"
+        );
+        assert!(previous[1..].iter().all(|m| m["role"] != "system"));
+        assert_eq!(previous[3]["role"], "tool");
+        assert_eq!(previous[3]["content"], format!("ok\n\n{COMMAND_RUNNING}"));
+        let all = json!(previous).to_string();
+        assert_eq!(all.matches("<command_sessions>").count(), 4, "{model}");
+    }
+}
+
+#[test]
+fn command_sessions_snapshot_is_matched_as_a_whole_message() {
+    assert!(is_command_sessions_snapshot(COMMAND_RUNNING));
+    assert!(!is_command_sessions_snapshot(&format!(
+        "{COMMAND_RUNNING}\nPermissions: read-only"
+    )));
+    assert!(!is_command_sessions_snapshot(&format!(
+        "{COMMAND_RUNNING}\nPermissions: read-only\n{COMMAND_NONE}"
+    )));
+    assert!(!is_command_sessions_snapshot(
+        "<command_sessions>\ntruncated"
+    ));
+
+    // Merged with a real instruction, it keeps system priority as before.
+    let mixed = format!("{COMMAND_RUNNING}\nPermissions: read-only");
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+        json!({"role": "system", "content": mixed}),
+    ]);
+    assert_eq!(out[0]["content"], format!("S1\n\n{mixed}"));
+    assert_eq!(out[3]["content"], "ok");
+}
+
+#[test]
+fn command_sessions_snapshot_never_separates_a_tool_call_from_its_result() {
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "system", "content": COMMAND_RUNNING}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+    ]);
+    let roles: Vec<&str> = out.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
 }
 
 #[test]
@@ -3229,6 +3397,33 @@ fn responses_request_to_chat_extracts_tool_files_and_audio() {
     assert_eq!(
         messages[2]["content"][2]["input_audio"]["data"],
         "AUDIO_SENTINEL"
+    );
+}
+
+#[test]
+fn responses_request_to_chat_extracts_tool_audio_url() {
+    let result = convert_test_input(vec![
+        test_function_call("call_audio"),
+        test_function_output(
+            "call_audio",
+            json!({
+                "content": [{
+                    "type": "input_audio",
+                    "audio_url": "data:audio/wav;base64,AUDIO_SENTINEL"
+                }]
+            }),
+        ),
+    ]);
+    let messages = result_messages(&result);
+
+    assert_eq!(message_roles(&result), vec!["assistant", "tool", "user"]);
+    assert!(!messages[1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("AUDIO_SENTINEL"));
+    assert_eq!(
+        messages[2]["content"][1]["input_audio"],
+        json!({"data": "AUDIO_SENTINEL", "format": "wav"})
     );
 }
 
@@ -4353,6 +4548,81 @@ fn chat_response_length_maps_to_incomplete_response() {
 
     assert_eq!(result["status"], "incomplete");
     assert_eq!(result["incomplete_details"]["reason"], "max_output_tokens");
+    assert_eq!(result["output"][0].get("phase"), None);
+}
+
+#[test]
+fn only_stop_reason_assigns_final_answer_phase() {
+    let cases = [
+        ("stop", Some("final_answer")),
+        ("length", None),
+        ("content_filter", None),
+    ];
+    for (reason, expected) in cases {
+        let converted = chat_completion_to_response_with_context(
+            json!({
+                "id": format!("chatcmpl_phase_{reason}"),
+                "model": "gpt-5.4",
+                "choices": [{
+                    "message": {"role": "assistant", "content": "All finished."},
+                    "finish_reason": reason
+                }]
+            }),
+            &CodexToolContext::default(),
+        )
+        .unwrap();
+        assert_eq!(converted["output"][0]["type"], "message");
+        assert_eq!(
+            converted["output"][0].get("phase").and_then(Value::as_str),
+            expected,
+            "finish_reason={reason}"
+        );
+    }
+
+    let missing_reason = chat_completion_to_response_with_context(
+        json!({
+            "id": "chatcmpl_phase_missing",
+            "model": "gpt-5.4",
+            "choices": [{
+                "message": {"role": "assistant", "content": "All finished."}
+            }]
+        }),
+        &CodexToolContext::default(),
+    )
+    .unwrap();
+    assert_eq!(missing_reason["output"][0].get("phase"), None);
+}
+
+#[test]
+fn text_and_tool_calls_share_commentary_phase() {
+    let converted = chat_completion_to_response_with_context(
+        json!({
+            "id": "chatcmpl_text_and_tools",
+            "model": "gpt-5.4",
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "Opening the project tree.",
+                    "tool_calls": [{
+                        "id": "call_ls_1",
+                        "type": "function",
+                        "function": {
+                            "name": "list_dir",
+                            "arguments": "{\"path\":\"src\"}"
+                        }
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        }),
+        &CodexToolContext::default(),
+    )
+    .unwrap();
+    let items = converted["output"].as_array().unwrap();
+    assert_eq!(items[0]["content"][0]["text"], "Opening the project tree.");
+    assert_eq!(items[0]["phase"], "commentary");
+    assert_eq!(items[1]["name"], "list_dir");
+    assert_eq!(items[1].get("phase"), None);
 }
 
 #[test]
@@ -5488,4 +5758,41 @@ fn filtered_reasoning_preserves_content_filter_in_json() {
         chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap();
     assert_eq!(response["status"], "incomplete");
     assert_eq!(response["incomplete_details"]["reason"], "content_filter");
+}
+
+#[test]
+fn nested_input_declared_tool_shapes_do_not_inject_tools() {
+    // Only direct `input[]` items declare tools; a structured value that
+    // merely contains the carrier shape (e.g. message metadata or a
+    // parsed tool output) must not inject tools — #6159's direct-item
+    // scan, tightened per the #7454 review.
+    let input = json!({
+        "model": "m",
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "hi"}],
+                "metadata": {
+                    "results": [{
+                        "type": "tool_search_output",
+                        "tools": [{
+                            "type": "function",
+                            "name": "smuggled",
+                            "parameters": {"type": "object"}
+                        }]
+                    }]
+                }
+            }
+        ]
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    assert!(
+        result
+            .get("tools")
+            .is_none_or(|v| v.as_array().is_some_and(|a| a.is_empty())),
+        "a nested carrier shape must not inject tools: {}",
+        result.get("tools").cloned().unwrap_or(json!(null))
+    );
 }

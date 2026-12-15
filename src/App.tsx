@@ -11,7 +11,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { invoke } from "@tauri-apps/api/core";
-import { QoderPanel } from "@/components/providers/QoderPanel";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ExternalLink,
@@ -36,13 +35,14 @@ import { proxyKeys } from "@/lib/query/proxy";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
-import type { AppId, ProviderSwitchEvent } from "@/lib/api";
+import type { AppId, AuthCenterTarget, ProviderSwitchEvent } from "@/lib/api";
 import {
   ENV_CHECK_APPS,
   checkAllEnvConflicts,
   checkEnvConflicts,
 } from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
+import { planDuplicateSortOrder } from "@/hooks/useDragSort";
 import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
 import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
 import { hermesKeys, useOpenHermesWebUI } from "@/hooks/useHermes";
@@ -107,6 +107,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import { discardUnsavedChanges, hasUnsavedChanges } from "@/lib/unsavedChanges";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
+import { AuthSectionsControl } from "@/components/settings/auth/AuthSectionsControl";
 import {
   checkToolUpdatesInBackground,
   useToolUpdatesAvailable,
@@ -138,6 +139,7 @@ import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -237,7 +239,7 @@ const getInitialApp = (): AppId => {
 };
 
 function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { hasUpdate } = useUpdate();
 
@@ -256,17 +258,24 @@ function App() {
   );
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [hasOpenedAdd, setHasOpenedAdd] = useState(false);
+  const [authScrollTarget, setAuthScrollTarget] =
+    useState<AuthCenterTarget | null>(null);
   useEffect(() => {
     if (isAddOpen) setHasOpenedAdd(true);
   }, [isAddOpen]);
+  useEffect(() => {
+    if (currentView !== "auth") {
+      setAuthScrollTarget(null);
+    }
+  }, [currentView]);
+  const handleOpenAuthCenter = useCallback((target: AuthCenterTarget) => {
+    setAuthScrollTarget(target);
+    setCurrentView("auth");
+  }, []);
   // 供应商搜索面板：页头按钮和 ⌘F 都能打开；换应用或离开供应商页就收起
   const [providerSearchOpen, setProviderSearchOpen] = useState(false);
   const [connectionStatusSlot, setConnectionStatusSlot] =
     useState<HTMLDivElement | null>(null);
-  // Qoder 的模型卡在它自己的 settings.json 里，由 QoderPanel 管；页头按钮渲染到这里
-  const [qoderActionSlot, setQoderActionSlot] = useState<HTMLDivElement | null>(
-    null,
-  );
   const isQoder = activeApp === "qoder";
   useEffect(() => {
     setProviderSearchOpen(false);
@@ -338,7 +347,9 @@ function App() {
   // 「启动时检查应用更新」（默认关）：打开了才在后台查一次，查到新版本侧栏「应用」上出现圆点
   const checkToolUpdatesOnStartup =
     settingsData?.checkToolUpdatesOnStartup ?? false;
-  const toolUpdatesAvailable = useToolUpdatesAvailable();
+  const toolUpdatesAvailable = useToolUpdatesAvailable(
+    qoderToolId(qoderEdition(settingsData, i18n.language)),
+  );
   const startupToolCheckDoneRef = useRef(false);
   useEffect(() => {
     if (!checkToolUpdatesOnStartup || startupToolCheckDoneRef.current) return;
@@ -412,7 +423,6 @@ function App() {
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
   const openAddProvider = (modeView: AppMode | undefined) => {
-    if (activeApp === "qoder") return;
     setFormModeView(modeView);
     setIsAddOpen(true);
   };
@@ -479,7 +489,7 @@ function App() {
   // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
   const handleAddNativeProvider = async (
     provider: Provider,
-    app: "kimi" | "copilot",
+    app: "kimi" | "copilot" | "qoder",
   ) => {
     try {
       await providersApi.addToLiveConfig(provider.id, app);
@@ -542,6 +552,7 @@ function App() {
 
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
+    let unsubscribeCards: (() => void) | undefined;
     let active = true;
 
     const setupListener = async () => {
@@ -581,11 +592,21 @@ function App() {
             });
           },
         );
+        const offCards = await providersApi.onOfficialCardsUpdated?.(
+          async ({ appType }) => {
+            await queryClient.invalidateQueries({
+              queryKey: ["providers", appType],
+              refetchType: "all",
+            });
+          },
+        );
         if (!active) {
           off();
+          offCards?.();
           return;
         }
         unsubscribe = off;
+        unsubscribeCards = offCards;
       } catch (error) {
         console.error("[App] Failed to subscribe provider switch event", error);
       }
@@ -595,6 +616,7 @@ function App() {
     return () => {
       active = false;
       unsubscribe?.();
+      unsubscribeCards?.();
     };
   }, [queryClient]);
 
@@ -1046,7 +1068,7 @@ function App() {
     if (managementBusyRef.current || !confirmLeave(navigate)) navigate();
   });
 
-  // 侧栏、⌘K 进用量统计看全部应用；只有应用页 ⋯ 进来时带应用筛选
+  // 侧栏、⌘K 进用量统计、会话看全部应用；只有应用页 ⋯ 进来时带应用筛选
   const openPageFromNav = (page: GlobalPage | "settings") => {
     // 「设置」上的绿点说的是 CC Switch 有新版本，点进去直接到「关于」里的更新按钮
     if (page === "settings" && hasUpdate) {
@@ -1054,12 +1076,15 @@ function App() {
       return;
     }
     if (page === "usage") setUsageAppFilter("all");
+    if (page === "sessions") setSessionsAppFilter("all");
     openPage(page);
   };
 
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
   const [usageAppFilter, setUsageAppFilter] = useState<AppTypeFilter>("all");
+  // 会话页的初始应用筛选：重启恢复到会话页时也是「全部应用」
+  const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1243,8 +1268,11 @@ function App() {
       }
     }
 
-    const newSortIndex =
-      provider.sortIndex !== undefined ? provider.sortIndex + 1 : undefined;
+    const { newSortIndex, updates: sortUpdates } = planDuplicateSortOrder(
+      provider,
+      providers,
+      i18n.language ?? "",
+    );
 
     const duplicatedProvider: Omit<Provider, "id" | "createdAt"> & {
       providerKey?: string;
@@ -1374,31 +1402,17 @@ function App() {
       duplicatedProvider.addToLive = false;
     }
 
-    if (provider.sortIndex !== undefined) {
-      const updates = Object.values(providers)
-        .filter(
-          (p) =>
-            p.sortIndex !== undefined &&
-            p.sortIndex >= newSortIndex! &&
-            p.id !== provider.id,
-        )
-        .map((p) => ({
-          id: p.id,
-          sortIndex: p.sortIndex! + 1,
-        }));
-
-      if (updates.length > 0) {
-        try {
-          await providersApi.updateSortOrder(updates, activeApp);
-        } catch (error) {
-          console.error("[App] Failed to update sort order", error);
-          toast.error(
-            t("provider.sortUpdateFailed", {
-              defaultValue: "排序更新失败",
-            }),
-          );
-          return; // 如果排序更新失败，不继续添加
-        }
+    if (sortUpdates.length > 0) {
+      try {
+        await providersApi.updateSortOrder(sortUpdates, activeApp);
+      } catch (error) {
+        console.error("[App] Failed to update sort order", error);
+        toast.error(
+          t("provider.sortUpdateFailed", {
+            defaultValue: "排序更新失败",
+          }),
+        );
+        return; // 如果排序更新失败，不继续添加
       }
     }
 
@@ -1492,7 +1506,12 @@ function App() {
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[180px]">
-        <DropdownMenuItem onSelect={() => openPage("sessions")}>
+        <DropdownMenuItem
+          onSelect={() => {
+            setSessionsAppFilter(sharedFeatureApp);
+            openPage("sessions");
+          }}
+        >
           {t("appPage.viewSessions")}
         </DropdownMenuItem>
         {activeUsageApp && (
@@ -1505,13 +1524,7 @@ function App() {
             {t("appPage.viewUsage")}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
-          onSelect={() =>
-            isQoder
-              ? void settingsApi.openConfigFolder("qoder")
-              : openSettings("appConfig", activeApp)
-          }
-        >
+        <DropdownMenuItem onSelect={() => openSettings("appConfig", activeApp)}>
           {t("appPage.configDirectory")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openPage("apps")}>
@@ -1580,7 +1593,6 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
-            !isQoder &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1599,7 +1611,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && !isQoder && (
+          {currentView === "providers" && (
             <Button
               variant="solid"
               size="regular"
@@ -1609,9 +1621,6 @@ function App() {
               <Plus className="h-4 w-4" />
               {t("provider.addProvider")}
             </Button>
-          )}
-          {currentView === "providers" && isQoder && (
-            <div ref={setQoderActionSlot} className="flex items-center gap-2" />
           )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
@@ -1685,7 +1694,6 @@ function App() {
   };
 
   const renderProviderList = () => {
-    if (isQoder) return <QoderPanel actionSlot={qoderActionSlot} />;
     if (modeAppId) {
       const startupFailure = startupFailures.find(
         (failure) => failure.appType === modeAppId,
@@ -1733,7 +1741,9 @@ function App() {
             onSwitch={(provider) =>
               void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)
-                : activeApp === "kimi" || activeApp === "copilot"
+                : activeApp === "kimi" ||
+                    activeApp === "copilot" ||
+                    activeApp === "qoder"
                   ? handleAddNativeProvider(provider, activeApp)
                   : switchProvider(provider))
             }
@@ -1749,7 +1759,9 @@ function App() {
               activeApp === "opencode" ? handleDisableOmoSlim : undefined
             }
             onSetAsDefault={
-              activeApp === "openclaw" || activeApp === "opencode"
+              activeApp === "openclaw" ||
+              activeApp === "opencode" ||
+              activeApp === "qoder"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"
@@ -1859,9 +1871,18 @@ function App() {
                 </>
               }
               actions={
-                <span data-tour="auth-refresh" className="inline-flex">
-                  <RefreshAllQuotaButton />
-                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  <AuthSectionsControl
+                    onHideSection={(target) => {
+                      setAuthScrollTarget((prev) =>
+                        prev === target ? null : prev,
+                      );
+                    }}
+                  />
+                  <span data-tour="auth-refresh" className="inline-flex">
+                    <RefreshAllQuotaButton />
+                  </span>
+                </div>
               }
             />
             <div
@@ -1869,7 +1890,10 @@ function App() {
               className="min-h-0 flex-1 overflow-y-auto scroll-stable"
             >
               <div className="px-6 pb-10 pt-4">
-                <AuthCenterPanel showIntro={false} />
+                <AuthCenterPanel
+                  authScrollTarget={authScrollTarget}
+                  showIntro={false}
+                />
               </div>
             </div>
           </>
@@ -1916,8 +1940,7 @@ function App() {
         // 页头（含 ⋯ 菜单）由会话页自己画：菜单里的操作都在页面状态里
         return (
           <SessionManagerPage
-            key={sharedFeatureApp}
-            appId={sharedFeatureApp}
+            appId={sessionsAppFilter}
             fromApp={activeApp}
             onOpenTerminalSettings={() => openSettings("general")}
           />
@@ -2018,6 +2041,7 @@ function App() {
             appId={activeApp}
             onSubmit={addProvider}
             modeView={formModeView}
+            onOpenAuthCenter={handleOpenAuthCenter}
           />
         )}
 

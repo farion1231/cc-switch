@@ -291,6 +291,15 @@ export const piModelCatalog = {
       maxTokens: 131_072,
     },
   },
+  "minimax/deepseek-flash": {
+    capabilities: {
+      name: "DeepSeek Flash",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_000_000,
+      maxTokens: 393_216,
+    },
+  },
   // 2026-11-08 按 Pi 1.5.0 内置 mistral 目录（@earendil-works/pi-ai
   // providers/data/mistral.json）核对窗口与最大输出
   "mistral/mistral-large-4": {

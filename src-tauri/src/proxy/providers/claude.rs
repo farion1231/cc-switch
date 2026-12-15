@@ -433,11 +433,10 @@ pub fn transform_claude_request_for_api_format(
     };
     match api_format {
         "openai_responses" => {
-            log::debug!(
-                "[Cache] OpenAI Responses prompt_cache_key source={cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
-                provider.id,
-                cache_key.is_some()
-            );
+            let targets_xai = claude_responses_targets_xai(provider);
+            let targets_copilot = is_copilot || ClaudeAdapter::new().is_github_copilot(provider);
+            let body_has_previous_response_id =
+                super::transform_responses::has_non_empty_previous_response_id(&body);
             // Codex OAuth (ChatGPT Plus/Pro 反代) 需要在请求体里强制 store: false
             // + include: ["reasoning.encrypted_content"]，由 transform 层统一处理。
             let codex_fast_mode = provider.codex_fast_mode_enabled();
@@ -447,9 +446,31 @@ pub fn transform_claude_request_for_api_format(
                 is_codex_oauth,
                 codex_fast_mode,
             )?;
+            // 标准 openai_responses 路由上的 GPT-6.2：未显式配置 prompt_cache_key
+            // 时，按 model + tools + developer 前缀哈希生成稳定 key，避免每次新会话 /
+            // Subagent 传入随机 session_id 导致首轮命中冷分片。
+            let mut effective_cache_key_source = cache_key_source;
+            if explicit_cache_key.is_none()
+                && !is_codex_oauth
+                && !targets_copilot
+                && !targets_xai
+                && !body_has_previous_response_id
+            {
+                if let Some(stable_key) =
+                    super::transform_responses::derive_stable_responses_prompt_cache_key(&result)
+                {
+                    result["prompt_cache_key"] = json!(stable_key);
+                    effective_cache_key_source = "prefix_hash";
+                }
+            }
+            log::debug!(
+                "[Cache] OpenAI Responses prompt_cache_key source={effective_cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
+                provider.id,
+                result.get("prompt_cache_key").is_some()
+            );
             // xAI 不认 Responses 的托管搜索选择器。只改发往 xAI 的请求，
             // OpenAI 自己的 `{"type":"web_search"}` 保持不动。
-            if claude_responses_targets_xai(provider) {
+            if targets_xai {
                 super::transform_responses::rewrite_xai_hosted_web_search_tool_choice(&mut result);
             }
             if provider.is_xai_oauth() {
@@ -744,6 +765,34 @@ impl Default for ClaudeAdapter {
     }
 }
 
+/// 完整 API 端点路径后缀。`base_url` 以其中之一结尾时，说明用户粘贴的是完整
+/// 端点地址（即使 `isFullUrl` 开关未开启也可能发生）。`build_url` 必须先剥离
+/// 再拼接，否则会产出 `.../chat/completions/v1/messages` 一类的双重路径（404）。
+/// 必须小写；匹配时忽略大小写、尾部斜杠与 query/fragment。
+const FULL_ENDPOINT_SUFFIXES: [&str; 4] = [
+    "/v1/chat/completions",
+    "/chat/completions",
+    "/v1/messages",
+    "/claude/v1/messages",
+];
+
+/// 剥离 `base_url` 尾部的完整端点路径，返回可用于拼接的根地址。
+/// 未命中任何已知后缀时原样返回。
+fn strip_full_endpoint_suffix(base_url: &str) -> &str {
+    let path = base_url
+        .split_once(['?', '#'])
+        .map(|(head, _)| head)
+        .unwrap_or(base_url);
+    let trimmed = path.trim_end_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    for suffix in FULL_ENDPOINT_SUFFIXES {
+        if lower.ends_with(suffix) {
+            return &trimmed[..trimmed.len() - suffix.len()];
+        }
+    }
+    base_url
+}
+
 impl ProviderAdapter for ClaudeAdapter {
     fn name(&self) -> &'static str {
         "Claude"
@@ -908,9 +957,11 @@ impl ProviderAdapter for ClaudeAdapter {
         // 现在 OpenRouter 已推出 Claude Code 兼容接口，因此默认直接透传 endpoint。
         // 如需回退旧逻辑，可在 forwarder 中根据 needs_transform 改写 endpoint。
         //
+        // base_url 若已以完整端点路径结尾（如粘贴了 `.../v1/chat/completions`），
+        // 先剥离再拼接，避免双重路径（`.../chat/completions/v1/messages` → 404）。
         let mut base = format!(
             "{}/{}",
-            base_url.trim_end_matches('/'),
+            strip_full_endpoint_suffix(base_url).trim_end_matches('/'),
             endpoint.trim_start_matches('/')
         );
 
@@ -937,7 +988,7 @@ impl ProviderAdapter for ClaudeAdapter {
             AuthStrategy::ClaudeAuth | AuthStrategy::Bearer => {
                 vec![(HeaderName::from_static("authorization"), hv(&bearer)?)]
             }
-            AuthStrategy::Google => vec![(
+            AuthStrategy::Google | AuthStrategy::GoogleWithBearer => vec![(
                 HeaderName::from_static("x-goog-api-key"),
                 hv(&auth.api_key)?,
             )],

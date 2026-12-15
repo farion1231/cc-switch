@@ -432,6 +432,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                                     "type": "message",
                                                     "role": "assistant",
                                                     "model": current_model.clone().unwrap_or_default(),
+                                                    "content": [],
                                                     "usage": start_usage
                                                 }
                                             });
@@ -678,7 +679,13 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                         // 注意：OpenRouter 某些 provider 会发送多个带 finish_reason 的 chunk
                                         // （第一个 usage 为 null，后续才补全）。此处只做缓存，不立即发送，
                                         // 等到 [DONE] 或流末尾再统一发出，确保 usage 完整且只发一次。
-                                        if let Some(finish_reason) = &choice.finish_reason {
+                                        // 有的上游每个 chunk 都带 `"finish_reason": ""`（#5087），
+                                        // 空串不是结束信号，当成没有。
+                                        if let Some(finish_reason) = choice
+                                            .finish_reason
+                                            .as_deref()
+                                            .filter(|reason| !reason.is_empty())
+                                        {
                                             let stop_reason = map_stop_reason(Some(finish_reason));
                                             let usage_json =
                                                 chunk_usage_json.clone().or_else(|| latest_usage.clone());
@@ -1041,6 +1048,29 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn empty_finish_reason_does_not_end_the_message() {
+        // 上游在每个 chunk 都带空串 finish_reason，第一个 chunk 不能被当成结束（#5087）
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_empty\",\"model\":\"test-model\",\"choices\":[{\"delta\":{\"content\":\"checking\"},\"finish_reason\":\"\"}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"\"}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let events = collect_events(vec![input.to_string()]).await;
+        assert!(events.iter().any(|event| {
+            event_type(event) == Some("content_block_start")
+                && event["content_block"]["type"] == "tool_use"
+                && event["content_block"]["name"] == "read_file"
+        }));
+        let stop_reasons: Vec<_> = events
+            .iter()
+            .filter(|event| event_type(event) == Some("message_delta"))
+            .map(|event| event["delta"]["stop_reason"].clone())
+            .collect();
+        assert_eq!(stop_reasons, vec![json!("tool_use")]);
+    }
+
     #[test]
     fn test_map_stop_reason_legacy_and_filtered_values() {
         assert_eq!(
@@ -1084,6 +1114,16 @@ mod tests {
                 serde_json::from_str::<Value>(data).ok()
             })
             .collect();
+
+        let message_start = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_start"))
+            .expect("message_start event");
+        let content = message_start
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .expect("message_start content");
+        assert!(content.is_empty());
 
         let mut tool_index_by_call: HashMap<String, u64> = HashMap::new();
         for event in &events {
