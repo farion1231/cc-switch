@@ -4574,6 +4574,17 @@
     "installCommandApp": "Apps suchen",
     "installAppNotFound": "Keine passenden Apps",
     "installOfficialSite": "Offizielle Website",
+    "installChannelLabels": {
+      "cliBinaries": "CLI-Binärdateien",
+      "desktopDownloads": "Desktop-Version herunterladen",
+      "installFromSource": "Aus dem Quellcode installieren",
+      "runFromSource": "Aus dem Quellcode ausführen",
+      "desktopMsix": "Desktop-Version (MSIX)",
+      "npxWebUi": "npx (Weboberfläche starten)",
+      "commandPrompt": "Eingabeaufforderung (CMD)"
+    },
+    "installDownloadPage": "Downloadseite",
+    "installReleasePage": "Release-Seite",
     "installDownload": "Offizielle Dokumentation",
     "installManagerMissing": "{{manager}} oder die Laufzeitumgebung fehlt im PATH",
     "installAlreadyInstalled": "Bereits installiert",

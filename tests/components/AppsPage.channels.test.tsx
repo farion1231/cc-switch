@@ -1349,6 +1349,8 @@ describe("AppsPage installation channels", () => {
       linux: ["X11; Linux x86_64", "Linux x86_64"],
       windows: ["Windows NT 10.0", "Win32"],
     } as const;
+    const qoderWindowsCount =
+      import.meta.env.TAURI_ENV_ARCH === "aarch64" ? 1 : 3;
     const expected = {
       claude: [3, 4, 4],
       codex: [4, 4, 3],
@@ -1365,8 +1367,8 @@ describe("AppsPage installation channels", () => {
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
       copilot: [4, 4, 3],
-      qoder: [3, 3, 3],
-      qodercn: [2, 2, 3],
+      qoder: [3, 3, qoderWindowsCount],
+      qodercn: [2, 2, qoderWindowsCount],
       workbuddy: [0, 0, 0],
       "claude-desktop": [1, 0, 0],
       zcode: [1, 1, 1],
@@ -1463,8 +1465,16 @@ describe("AppsPage installation channels", () => {
             );
             for (const channel of channels) {
               if (!channel.guide) continue;
+              const action =
+                channel.name === "GitHub Releases"
+                  ? "installReleasePage"
+                  : ["ChatGPT Desktop", "Antigravity Desktop"].includes(
+                        channel.name,
+                      )
+                    ? "installDownloadPage"
+                    : "installDownload";
               const openGuide = dialog.getByRole("button", {
-                name: `appsPage.installDownload ${channel.name}`,
+                name: `appsPage.${action} ${channel.name}`,
               });
               fireEvent.click(openGuide);
               expect(mocks.openExternal).toHaveBeenLastCalledWith(

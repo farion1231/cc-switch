@@ -4487,6 +4487,17 @@
     "installCommandApp": "Uygulama ara",
     "installAppNotFound": "Eşleşen uygulama yok",
     "installOfficialSite": "Resmî site",
+    "installChannelLabels": {
+      "cliBinaries": "CLI ikili dosyaları",
+      "desktopDownloads": "Masaüstü sürümünü indir",
+      "installFromSource": "Kaynak koddan yükle",
+      "runFromSource": "Kaynak koddan çalıştır",
+      "desktopMsix": "Masaüstü sürümü (MSIX)",
+      "npxWebUi": "npx (Web arayüzünü başlat)",
+      "commandPrompt": "Komut İstemi (CMD)"
+    },
+    "installDownloadPage": "İndirme sayfası",
+    "installReleasePage": "Sürüm sayfası",
     "installDownload": "Resmî belgeler",
     "installManagerMissing": "{{manager}} veya çalışma ortamı PATH içinde bulunamadı",
     "installAlreadyInstalled": "Zaten yüklü",

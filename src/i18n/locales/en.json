@@ -4574,6 +4574,17 @@
     "installCommandApp": "Search applications",
     "installAppNotFound": "No matching applications",
     "installOfficialSite": "Official Site",
+    "installChannelLabels": {
+      "cliBinaries": "CLI binaries",
+      "desktopDownloads": "Desktop downloads",
+      "installFromSource": "Install from source",
+      "runFromSource": "Run from source",
+      "desktopMsix": "Desktop (MSIX)",
+      "npxWebUi": "npx (Launch Web UI)",
+      "commandPrompt": "Command Prompt (CMD)"
+    },
+    "installDownloadPage": "Download page",
+    "installReleasePage": "Release page",
     "installDownload": "Official documentation",
     "installManagerMissing": "{{manager}} or its runtime is unavailable in PATH",
     "installAlreadyInstalled": "Already installed",
