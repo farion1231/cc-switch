@@ -5580,6 +5580,15 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
+    },
+    "sections": {
+      "button": "Özelleştir",
+      "title": "Görüntülenen hizmetler",
+      "hint": "Sıralamak için sürükleyin, göstermek veya gizlemek için anahtarı kullanın.",
+      "reset": "Sıfırla",
+      "dragHandle": "{{service}} sırasını değiştir",
+      "toggleLabel": "{{service}} göster",
+      "allHidden": "Tüm hizmetler gizlendi. Tekrar göstermek için Özelleştir seçeneğini kullanın."
     }
   },
   "kimi": {
