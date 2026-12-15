@@ -2114,6 +2114,11 @@
     "modelMetadataSourcePreset": "Preset",
     "modelMetadataSourceBoth": "Preset und models.dev",
     "modelPicker": {
+      "syncCodex": "Codex-Katalog abgleichen",
+      "syncCodexHint": "Beim Anwenden werden u. a. Denkstufen, Kontextfenster und Geschwindigkeitsstufen der markierten Modelle aktualisiert. Anzeigenamen und Werkzeugmodi bleiben erhalten. Optionen wie Fast hängen auch vom Client und der Anmeldemethode ab.",
+      "externalCatalog": "Dieser Anbieter nutzt einen eigenen Modellkatalog. Nach dem Wechsel und Speichern verwendet Codex den synchronisierten Katalog. Die ursprüngliche Datei bleibt erhalten.",
+      "applyAndSwitch": "Anwenden und Katalog wechseln",
+      "invalidConfig": "Katalogprüfung fehlgeschlagen. Bitte config.toml prüfen.",
       "title": "Modelle auswählen",
       "lead": "Markierte Modelle werden zur Liste hinzugefügt; wird die Markierung entfernt, verschwindet das Modell aus der Liste.",
       "refresh": "Erneut abrufen",

@@ -7,7 +7,10 @@ import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { SearchField } from "@/components/ui/search-field";
 import { CHECKBOX_CLASS, V7Dialog } from "@/components/mcp/formBits";
-import type { FetchedModel } from "@/lib/api/model-fetch";
+import {
+  previewCodexCatalogSwitch,
+  type FetchedModel,
+} from "@/lib/api/model-fetch";
 import {
   resolveModelMetadata,
   type PresetModelSource,
@@ -27,12 +30,19 @@ interface ModelMetadataSourceProps {
   presets?: () => readonly PresetModelSource[];
 }
 
+export interface CodexCatalogSource {
+  config: string;
+  onChange: (draft: string) => void;
+}
+
 interface FetchedModelPickerProps {
+  catalogSource?: CodexCatalogSource;
   models: FetchedModel[];
   /** 列表里已有的模型 ID（调用方按自己的规则归一，如去掉 [1m]） */
   configuredModelIds: string[];
   onApply: (selection: FetchedModelSelection) => void;
   onFetch: () => void;
+  onFetchCatalog?: () => void;
   isFetching: boolean;
   /**
    * 按这个地址和预设查每个模型的窗口、推理、图片输入，显示在行里（只读）。
@@ -63,6 +73,8 @@ export function FetchedModelPicker({
   configuredModelIds,
   onApply,
   onFetch,
+  onFetchCatalog,
+  catalogSource,
   isFetching,
   metadataSource,
 }: FetchedModelPickerProps) {
@@ -77,12 +89,14 @@ export function FetchedModelPicker({
     if (models !== awaiting && models.length > 0) setOpen(true);
   }, [awaiting, isFetching, models]);
 
-  const startFetch = () => {
+  const startFetch = (fetch: () => void) => {
     setAwaiting(models);
-    onFetch();
+    fetch();
   };
 
   const hasModels = models.length > 0;
+  const catalog = models.some((model) => !!model.codex);
+  const refresh = (catalog && onFetchCatalog) || onFetch;
 
   return (
     <>
@@ -90,7 +104,7 @@ export function FetchedModelPicker({
         type="button"
         variant="outline"
         size="sm"
-        onClick={hasModels ? () => setOpen(true) : startFetch}
+        onClick={hasModels ? () => setOpen(true) : () => startFetch(onFetch)}
         disabled={isFetching}
         className="h-7 gap-1"
       >
@@ -106,19 +120,38 @@ export function FetchedModelPicker({
           : t("providerForm.fetchModels")}
       </Button>
 
+      {onFetchCatalog && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isFetching}
+          className="h-7 gap-1"
+          onClick={() => startFetch(onFetchCatalog)}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          {t("providerForm.modelPicker.syncCodex")}
+        </Button>
+      )}
+
       {/* 弹窗内容只在打开时挂载：每次打开按当时的列表重新起草勾选 */}
       <V7Dialog open={open} width={560} onOpenChange={setOpen}>
         <FetchedModelPickerBody
           models={models}
           configuredModelIds={configuredModelIds}
           onApply={(selection) => {
-            if (selection.add.length > 0 || selection.remove.length > 0) {
+            if (
+              catalog ||
+              selection.add.length > 0 ||
+              selection.remove.length > 0
+            ) {
               onApply(selection);
             }
             setOpen(false);
           }}
           onCancel={() => setOpen(false)}
-          onFetch={onFetch}
+          catalogSource={catalog ? catalogSource : undefined}
+          onFetch={refresh}
           isFetching={isFetching}
           metadataSource={metadataSource}
         />
@@ -132,6 +165,7 @@ function FetchedModelPickerBody({
   configuredModelIds,
   onApply,
   onCancel,
+  catalogSource,
   onFetch,
   isFetching,
   metadataSource,
@@ -146,6 +180,34 @@ function FetchedModelPickerBody({
   const [query, setQuery] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
   const [draft, setDraft] = useState<Set<string>>(() => new Set(configured));
+
+  // Read only the current draft, and only while the native picker is open.
+  // A late preview must never overwrite a newer edit.
+  const config = catalogSource?.config;
+  const [preview, setPreview] = useState<{
+    source: string;
+    next?: string | null;
+  }>();
+  useEffect(() => {
+    if (!config) return;
+    let active = true;
+    previewCodexCatalogSwitch(config).then(
+      (next) => {
+        if (active) setPreview({ source: config, next });
+      },
+      () => {
+        if (active) setPreview({ source: config });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [config]);
+  const checked = config && preview?.source === config ? preview : undefined;
+  const checkFailed = checked && checked.next === undefined;
+  const switchDraft = models.some((model) => model.codex && draft.has(model.id))
+    ? checked?.next
+    : null;
 
   const fetchedIds = new Set(models.map((model) => model.id));
   const extraIds = configured.filter((id) => !fetchedIds.has(id));
@@ -174,8 +236,27 @@ function FetchedModelPickerBody({
   const summaries = useMemo(() => {
     const result = new Map<string, string>();
     if (baseUrl === undefined) return result;
+    const native = new Map(models.map((item) => [item.id, item.codex]));
     const presetSources = presets?.();
     for (const id of allIdsKey.split("\n")) {
+      const caps = native.get(id);
+      if (caps) {
+        const levels = caps.reasoningLevels ?? [];
+        result.set(
+          id,
+          [
+            caps.contextWindow &&
+              formatContextWindow(Number(caps.contextWindow)),
+            levels.includes("ultra") && "Ultra",
+            levels.includes("persistent") && "∞ Persistent",
+            caps.fast && "Fast",
+            caps.lite && "Lite",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+        continue;
+      }
       const metadata = resolveModelMetadata(id, {
         baseUrl,
         presets: presetSources,
@@ -195,7 +276,7 @@ function FetchedModelPickerBody({
       if (parts.length > 0) result.set(id, parts.join(" · "));
     }
     return result;
-  }, [allIdsKey, baseUrl, modelsDev, presets, t]);
+  }, [allIdsKey, baseUrl, models, modelsDev, presets, t]);
 
   const setChecked = (ids: string[], checked: boolean) =>
     setDraft((prev) => {
@@ -208,6 +289,8 @@ function FetchedModelPickerBody({
     });
 
   const apply = () => {
+    // Update the draft first so a simultaneous default-model edit applies on top.
+    if (switchDraft != null) catalogSource?.onChange(switchDraft);
     const configuredSet = new Set(configured);
     onApply({
       add: models
@@ -263,7 +346,11 @@ function FetchedModelPickerBody({
             {t("providerForm.modelPicker.title")}
           </DialogTitle>
           <DialogDescription className="text-caption text-fg-2">
-            {t("providerForm.modelPicker.lead")}
+            {t(
+              models.some((model) => !!model.codex)
+                ? "providerForm.modelPicker.syncCodexHint"
+                : "providerForm.modelPicker.lead",
+            )}
           </DialogDescription>
         </div>
         <HoverTip content={t("providerForm.modelPicker.refresh")}>
@@ -360,6 +447,18 @@ function FetchedModelPickerBody({
         )}
       </div>
 
+      {(checkFailed || switchDraft != null) && (
+        <p
+          role="alert"
+          className="shrink-0 rounded-md bg-warning-soft px-3 py-2 text-caption text-warning-text"
+        >
+          {t(
+            checkFailed
+              ? "providerForm.modelPicker.invalidConfig"
+              : "providerForm.modelPicker.externalCatalog",
+          )}
+        </p>
+      )}
       <div className="flex shrink-0 justify-end gap-2 pt-1">
         <Button
           type="button"
@@ -373,10 +472,14 @@ function FetchedModelPickerBody({
           type="button"
           variant="solid"
           size="regular"
-          disabled={isFetching}
+          disabled={isFetching || (!!config && checked?.next === undefined)}
           onClick={apply}
         >
-          {t("providerForm.modelPicker.apply")}
+          {t(
+            switchDraft != null
+              ? "providerForm.modelPicker.applyAndSwitch"
+              : "providerForm.modelPicker.apply",
+          )}
         </Button>
       </div>
     </>

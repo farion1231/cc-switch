@@ -2114,6 +2114,11 @@
     "modelMetadataSourcePreset": "프리셋",
     "modelMetadataSourceBoth": "프리셋 및 models.dev",
     "modelPicker": {
+      "syncCodex": "Codex 카탈로그 동기화",
+      "syncCodexHint": "적용하면 선택한 모델의 추론 수준, 컨텍스트 창, 속도 등이 업데이트됩니다. 표시 이름과 도구 모드는 유지됩니다. Fast 등의 옵션은 클라이언트와 로그인 방식에 따라서도 달라집니다.",
+      "externalCatalog": "현재 사용자 지정 카탈로그를 사용하고 있습니다. 전환 후 저장하면 Codex가 동기화된 카탈로그를 사용합니다. 원본 파일은 유지됩니다.",
+      "applyAndSwitch": "적용 및 카탈로그 전환",
+      "invalidConfig": "카탈로그를 확인할 수 없습니다. config.toml을 확인하세요.",
       "title": "모델 선택",
       "lead": "선택한 모델이 목록에 추가됩니다. 모델을 선택 취소하면 목록에서 해당 모델이 제거됩니다.",
       "refresh": "다시 가져오기",

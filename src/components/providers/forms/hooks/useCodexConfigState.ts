@@ -90,6 +90,7 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
             typeof item?.context_window === "number"
           ? item.context_window
           : "",
+    ...(item?.nativeCatalog ? { nativeCatalog: item.nativeCatalog } : {}),
     ...(typeof item?.fast === "boolean" ? { fast: item.fast } : {}),
     ...(typeof item?.lite === "boolean" ? { lite: item.lite } : {}),
     ...(toolMode === "direct" || toolMode === "code_mode_only"

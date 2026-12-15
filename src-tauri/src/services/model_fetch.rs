@@ -4,6 +4,8 @@
 //! 主要面向第三方聚合站（硅基流动、OpenRouter 等），以及把 Anthropic
 //! 协议挂在兼容子路径上的官方供应商（DeepSeek、Kimi、智谱 GLM 等）。
 
+mod codex_catalog;
+
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, USER_AGENT};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,8 @@ use std::time::Duration;
 pub struct FetchedModel {
     pub id: String,
     pub owned_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex: Option<serde_json::Value>,
 }
 
 /// 模型列表响应的兼容格式。
@@ -71,6 +75,7 @@ fn data_models(data: Vec<ModelEntry>, include_non_chat_models: bool) -> Vec<Fetc
         .map(|m| FetchedModel {
             id: m.id,
             owned_by: m.owned_by,
+            codex: None,
         })
         .collect()
 }
@@ -113,7 +118,11 @@ fn models_from_response(
     } else {
         catalog_model_ids(resp.models, api_format == Some("google-generative-ai"))
             .into_iter()
-            .map(|id| FetchedModel { id, owned_by: None })
+            .map(|id| FetchedModel {
+                id,
+                owned_by: None,
+                codex: None,
+            })
             .collect()
     };
     models.sort_by(|a, b| a.id.cmp(&b.id));
@@ -173,6 +182,14 @@ pub async fn fetch_models(
     } else {
         build_models_url_candidates(base_url, is_full_url, models_url_override)?
     };
+    let catalog = api_format == Some("codex-catalog");
+    let candidates = if catalog {
+        vec![codex_catalog::endpoint(
+            candidates.first().ok_or("Missing Codex models URL")?,
+        )?]
+    } else {
+        candidates
+    };
     let headers =
         build_model_fetch_headers(api_key, api_format, user_agent.as_ref(), request_headers)?;
     let mut last_err: Option<String> = None;
@@ -205,6 +222,9 @@ pub async fn fetch_models(
                 .await
                 .map_err(|e| format!("Failed to parse response: {e}"))?;
 
+            if catalog {
+                return codex_catalog::parse(resp);
+            }
             return Ok(models_from_response(
                 resp,
                 api_format,

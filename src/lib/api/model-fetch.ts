@@ -1,3 +1,4 @@
+import type { CodexCatalogModel } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import type { TFunction } from "i18next";
 import { toast } from "@/lib/toast";
@@ -8,7 +9,22 @@ import { parseHeaderOverrideJson } from "@/lib/requestOverrides";
 const GENESIS_ORIGIN = "https://token.moi.matrixorigin.cn";
 const GENESIS_CHAT_MODELS_URL = `${GENESIS_ORIGIN}/v1/models?type=chat`;
 
+// Local TOML edit only. Do not include the draft in model-fetch requests or query caches.
+export const previewCodexCatalogSwitch = (config: string) =>
+  invoke<string | null>("preview_codex_catalog_switch", { config });
+
 export interface FetchedModel {
+  codex?: Pick<
+    CodexCatalogModel,
+    | "contextWindow"
+    | "inputModalities"
+    | "fast"
+    | "lite"
+    | "defaultReasoningLevel"
+    | "reasoningLevels"
+    | "supportsParallelToolCalls"
+    | "nativeCatalog"
+  >;
   id: string;
   ownedBy: string | null;
   billing?: { auto_discount?: number };

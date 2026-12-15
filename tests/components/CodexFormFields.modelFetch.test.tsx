@@ -19,6 +19,7 @@ import {
 } from "@/lib/api/copilot";
 import {
   fetchModelsForConfig,
+  previewCodexCatalogSwitch,
   fetchXaiOauthModels,
   showFetchModelsError,
   type FetchedModel,
@@ -30,6 +31,7 @@ vi.mock("@/lib/api/copilot", () => ({
 }));
 vi.mock("@/lib/api/model-fetch", () => ({
   fetchModelsForConfig: vi.fn(),
+  previewCodexCatalogSwitch: vi.fn(),
   fetchXaiOauthModels: vi.fn(),
   modelFetchRequestHeaders: vi.fn(),
   showFetchModelsError: vi.fn(),
@@ -693,6 +695,188 @@ describe("Codex model-fetch lifecycle", () => {
       expect(toast.error).toHaveBeenCalledTimes(1);
     }
   });
+  it("syncs capabilities on Apply even when model selection did not change", async () => {
+    const codex = {
+      contextWindow: 272_000,
+      inputModalities: ["text", "image", "audio"],
+      reasoningLevels: ["medium", "ultra", "persistent"],
+      defaultReasoningLevel: "medium",
+      fast: true,
+      lite: true,
+      nativeCatalog: {
+        max_context_window: 872000,
+        service_tiers: [],
+        additional_speed_tiers: ["fast"],
+      },
+    };
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      { id: "model-1", ownedBy: null, codex },
+    ]);
+    const props: Props = {
+      ...makeProps("config"),
+      apiFormat: "openai_responses",
+      catalogModels: [
+        {
+          model: "model-1",
+          displayName: "My alias",
+          toolMode: "direct",
+          contextWindow: 128000,
+        },
+      ],
+    };
+    render(<Harness {...props} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "providerForm.modelPicker.syncCodex",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchModelsForConfig).toHaveBeenCalledWith(
+      props.codexBaseUrl,
+      props.codexApiKey,
+      false,
+      undefined,
+      props.customUserAgent,
+      expect.objectContaining({ apiFormat: "codex-catalog" }),
+    );
+    expect(
+      within(dialog).getByText(/Ultra.*Persistent.*Fast.*Lite/),
+    ).toBeInTheDocument();
+    expect(props.onCatalogModelsChange).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "providerForm.modelPicker.apply",
+      }),
+    );
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          ...codex,
+          model: "model-1",
+          displayName: "My alias",
+          toolMode: "direct",
+        }),
+      ]),
+    );
+  });
+
+  function renderCatalogWithOverride() {
+    const catalogSource = {
+      config: "model_catalog_json = 'old.json'",
+      onChange: vi.fn(),
+    };
+    const props: Props = {
+      ...makeProps("config"),
+      apiFormat: "openai_responses",
+      catalogModels: [{ model: "model-1" }],
+      catalogSource,
+    };
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      { id: "model-1", ownedBy: null, codex: { fast: true } },
+      { id: "model-2", ownedBy: null, codex: { fast: true } },
+    ]);
+    render(<Harness {...props} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "providerForm.modelPicker.syncCodex",
+      }),
+    );
+    return { props, catalogSource };
+  }
+
+  it("previews a custom catalog locally and switches only on explicit Apply", async () => {
+    vi.mocked(previewCodexCatalogSwitch).mockResolvedValue("");
+    const { props, catalogSource } = renderCatalogWithOverride();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "providerForm.modelPicker.externalCatalog",
+    );
+    expect(previewCodexCatalogSwitch).toHaveBeenCalledWith(
+      catalogSource.config,
+    );
+    expect(
+      JSON.stringify(vi.mocked(fetchModelsForConfig).mock.calls),
+    ).not.toContain("old.json");
+    fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(catalogSource.onChange).not.toHaveBeenCalled();
+    expect(props.onCatalogModelsChange).not.toHaveBeenCalled();
+    fireEvent.click(fetchButton());
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("checkbox", { name: "model-1" }));
+    expect(dialog.queryByRole("alert")).toBeNull();
+    fireEvent.click(dialog.getByRole("checkbox", { name: "model-2" }));
+    fireEvent.click(
+      await dialog.findByRole("button", {
+        name: "providerForm.modelPicker.applyAndSwitch",
+      }),
+    );
+    expect(catalogSource.onChange).toHaveBeenCalledWith("");
+    expect(catalogSource.onChange.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(props.onModelChange!).mock.invocationCallOrder[0],
+    );
+    expect(props.onModelChange).toHaveBeenCalledWith("model-2");
+  });
+
+  it("blocks Apply when the local catalog check fails", async () => {
+    vi.mocked(previewCodexCatalogSwitch).mockRejectedValue(
+      new Error("private text"),
+    );
+    const { catalogSource } = renderCatalogWithOverride();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "providerForm.modelPicker.invalidConfig",
+    );
+    expect(
+      screen.getByRole("button", { name: "providerForm.modelPicker.apply" }),
+    ).toBeDisabled();
+    expect(screen.queryByText(/private text/)).toBeNull();
+    expect(catalogSource.onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the normal Apply button for a managed catalog", async () => {
+    vi.mocked(previewCodexCatalogSwitch).mockResolvedValue(null);
+    const { catalogSource } = renderCatalogWithOverride();
+    const button = await screen.findByRole("button", {
+      name: "providerForm.modelPicker.apply",
+    });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(catalogSource.onChange).not.toHaveBeenCalled();
+  });
+
+  it("does not inspect or switch a custom file on an ordinary model fetch", async () => {
+    const catalogSource = {
+      config: "model_catalog_json = 'old.json'",
+      onChange: vi.fn(),
+    };
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      { id: "model-2", ownedBy: null },
+    ]);
+    render(
+      <Harness
+        {...makeProps("config")}
+        apiFormat="openai_responses"
+        catalogSource={catalogSource}
+      />,
+    );
+    fireEvent.click(fetchButton());
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("checkbox", { name: "model-2" }));
+    fireEvent.click(
+      dialog.getByRole("button", { name: "providerForm.modelPicker.apply" }),
+    );
+    expect(previewCodexCatalogSwitch).not.toHaveBeenCalled();
+    expect(catalogSource.onChange).not.toHaveBeenCalled();
+  });
+
+  it("does not offer native sync on a Chat Completions provider", () => {
+    render(<Harness {...makeProps("config")} />);
+    expect(
+      screen.queryByRole("button", {
+        name: "providerForm.modelPicker.syncCodex",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("removes unchecked catalog rows and moves the default to the new first row", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([
       { id: "model-1", ownedBy: null },

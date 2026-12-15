@@ -105,7 +105,11 @@ fn parse_agy_models(output: &str) -> Vec<FetchedModel> {
     // falls back to the runtime's default model in account-login mode.
     names
         .into_values()
-        .map(|id| FetchedModel { id, owned_by: None })
+        .map(|id| FetchedModel {
+            id,
+            owned_by: None,
+            codex: None,
+        })
         .collect()
 }
 
@@ -183,6 +187,13 @@ fn parse_opencode_models(output: &str) -> Vec<OpenCodeModelRef> {
         .collect()
 }
 
+/// Prepare a local draft only. Never open the referenced path or mutate live settings.
+#[tauri::command]
+pub fn preview_codex_catalog_switch(config: String) -> Result<Option<String>, String> {
+    crate::live::project::codex::try_without_row_catalog(&config)
+        .map_err(|_| "Invalid Codex TOML".to_string())
+}
+
 /// 获取供应商的可用模型列表
 ///
 /// 使用 OpenAI 兼容的 GET /v1/models 端点。优先使用 `models_url` 精确覆写；
@@ -219,6 +230,28 @@ pub async fn fetch_models_for_config(
 #[cfg(test)]
 mod tests {
     use super::{parse_agy_models, parse_opencode_models, OpenCodeModelRef};
+
+    #[test]
+    fn catalog_switch_only_removes_the_provider_override() {
+        let other = "# keep\nmodel = 'demo'\n[profiles.dev]\nmodel_catalog_json = 'private.json'\n[desktop]\nenabled-reasoning-efforts = ['high']\n";
+        let draft = format!("\"model_catalog_json\" = 'C:\\Users\\me\\external.json'\n{other}");
+        assert_eq!(
+            super::preview_codex_catalog_switch(draft),
+            Ok(Some(other.to_owned()))
+        );
+        for text in [
+            other,
+            "",
+            "model_catalog_json = 'cc-switch-model-catalog.json'",
+            "model_catalog_json = '/tmp/.codex/cc-switch-model-catalog.json'",
+        ] {
+            assert_eq!(super::preview_codex_catalog_switch(text.into()), Ok(None));
+        }
+        assert_eq!(
+            super::preview_codex_catalog_switch("bad = 'private value".into()),
+            Err("Invalid Codex TOML".into())
+        );
+    }
 
     #[test]
     fn parse_opencode_models_sorts_deduplicates_and_skips_malformed() {
