@@ -300,8 +300,6 @@
         "setDefaultModel": "デフォルトにする",
         "modelOptions": "その他のオプション",
         "displayName": "表示名",
-        "contextWindow": "コンテキストウィンドウ",
-        "maxOutputTokens": "最大出力",
         "limitsHelp": "agy がコンテキストを把握しているのは Gemini・GPT・Claude 系のモデルだけです。それ以外のモデル（DeepSeek、Kimi、Qwen など）はコンテキストウィンドウを設定しないと、会話のたびにエラーになります。コンテキストだけを設定した場合、出力は 4096 トークンです。出力上限はコンテキストウィンドウと一緒に設定し、コンテキストは出力の 2 倍以上にしてください。一覧からモデルを選ぶと models.dev から自動入力されます。",
         "effortVariants": "思考レベル",
         "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングと集約モードで有効です。直接接続では Gemini 4（Argon、Carbon、Hydrogen、Neon）のみ有効で、xhigh は Gemini ネイティブプロトコルの Hydrogen と Neon だけ、max は使えません。一覧からモデルを選ぶと自動で入力されます。",
@@ -1492,8 +1490,6 @@
         "xhigh": "超高",
         "max": "最大"
       },
-      "contextWindow": "コンテキストウィンドウ",
-      "maxTokens": "最大出力トークン数",
       "compatibility": "互換性",
       "compatibilityHint": "OpenAI 互換をうたうエンドポイントが一部のリクエストを拒否する場合にだけ設定します。各項目はそのエンドポイントの癖を一つ表します。たとえば supportsDeveloperRole を false にすると developer ロールを受け付けないこと、maxTokensField を max_tokens にすると古いフィールド名しか受け付けないことを示します。プリセットを選ぶと必要な項目は自動で入ります。空のままならデフォルトで動作します。",
       "addCompatibilityOption": "追加",
@@ -1593,8 +1589,6 @@
   },
   "grokBuild": {
     "apiBackend": "API Backend",
-    "contextWindow": "コンテキストウィンドウ",
-    "contextWindowInvalid": "コンテキストウィンドウは正の整数で指定してください",
     "profile": "クライアントモデルプロファイル",
     "rawConfig": "config.toml",
     "invalidToml": "config.toml の形式が不正です: {{error}}",
@@ -2163,7 +2157,13 @@
     "reasoningEffortOff": "送信しない",
     "reasoningEffortPassthrough": "そのまま送信",
     "directModeFormatInUse": "このカードは直結で使用中です。この形式で保存するとリクエストが失敗します。先にルーティングか集約に切り替えてください。",
-    "directModeFormatSwitch": "この形式は直結モードでは使えません。ルーティングか集約に切り替えるとこのカードを使えます。"
+    "directModeFormatSwitch": "この形式は直結モードでは使えません。ルーティングか集約に切り替えるとこのカードを使えます。",
+    "tokenLimits": {
+      "contextWindow": "コンテキストウィンドウ",
+      "maxOutputTokens": "最大出力トークン",
+      "contextPlaceholder": "例: 128000",
+      "outputPlaceholder": "例: 32000"
+    }
   },
   "copilot": {
     "automaticFormat": "モデルに応じてルーティングが自動選択",
@@ -2221,14 +2221,13 @@
       "reasoningEffortDefault": "Copilot の既定値",
       "reasoningEffortHint": "ターミナルを開くときに --reasoning-effort として渡します。none を選ぶと、Copilot は Responses リクエストに reasoning.summary を付けません（このフィールドを受け付けない中継があります）。",
       "maxPromptTokens": "最大入力トークン",
-      "maxOutputTokens": "最大出力トークン",
       "byokModelsHint": "各モデルは Copilot の /model に「{{id}}/モデル ID」として表示されます。少なくとも 1 つ必要です。モデル ID はそのままエンドポイントに送る名前になります。異なる場合は行を展開して「上流のモデル名」を入力してください。このカードからターミナルを開くと先頭のモデルを使います。",
       "providerIdHint": "Copilot でのプロバイダー名でもあり、/model には「{{id}}/モデル」と表示されます。保存後は変更できません。英字、数字、ドット、アンダースコア、ハイフンのみ使用できます。",
       "duplicateModelId": "モデル ID が重複しています：{{model}}",
       "wireModel": "上流のモデル名",
       "wireModelHint": "エンドポイントに送るモデル名（wireModel）。空欄ならモデル ID を使います。",
-      "maxContextWindowTokens": "コンテキストウィンドウ",
-      "azureApiVersion": "Azure API バージョン"
+      "azureApiVersion": "Azure API バージョン",
+      "tokenLimitTooLarge": "{{max}} を超えることはできません"
     },
     "quota": {
       "accountNotInAuthCenter": "Copilot CLI でログイン中のアカウント {{login}} が認証センターにありません。認証センターに追加するか、このカードでアカウントを紐付けてください。",
@@ -2367,7 +2366,6 @@
     "anthropicAuthFieldHint": "ゲートウェイが API キーを読むヘッダーを選びます。送るのはどちらか一方だけです。",
     "impersonateClaudeCodeLabel": "Claude Code クライアントを模倣",
     "impersonateClaudeCodeHint": "ゲートウェイが Claude Code しか受け付けないときにオンにします。Claude Code のリクエストヘッダーを送り、システムプロンプトの先頭行にその身元を挿入します。",
-    "maxOutputTokensLabel": "最大出力トークン",
     "maxOutputTokensPlaceholder": "空欄の場合はデフォルトの 32000 を使用",
     "maxOutputTokensHint": "Codex は出力上限を送らないため、既定で 32000 を送ります。思考もこれに含まれます。ゲートウェイの出力上限がこれより低いと 400 が返るので、対応する値をここに入力してください。この値が Anthropic の max_tokens として送られます。",
     "promptCacheRoutingLabel": "プロンプトキャッシュルーティング",
@@ -2376,7 +2374,6 @@
     "promptCacheRoutingDisabled": "無効",
     "promptCacheRoutingHint": "自動：互換性が確認済みの上流にだけ prompt_cache_key を送ります。オン：その他の互換ゲートウェイ向け。オフ：未知のフィールドで 400 を返す厳格なゲートウェイを避けます。",
     "contextWindow1M": "1M コンテキストウィンドウ",
-    "contextWindowPlaceholder": "例: 128000",
     "autoCompactLimit": "自動圧縮しきい値",
     "autoCompactLimitPlaceholder": "例: 90000",
     "defaultModelLabel": "デフォルトモデル",
@@ -2421,7 +2418,6 @@
     "catalogModelPlaceholder": "例: deepseek-v4-flash",
     "catalogColumnDisplay": "メニュー表示名",
     "catalogColumnModel": "実際のリクエストモデル",
-    "catalogColumnContext": "コンテキストウィンドウ",
     "catalogColumnReasoning": "思考レベル",
     "reasoningLevelsNotSet": "未設定",
     "reasoningLevelsSearch": "思考レベルを検索...",
@@ -3485,8 +3481,6 @@
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "モデル詳細を展開または折りたたむ",
     "removeModel": "モデルを削除",
-    "contextWindow": "コンテキスト長",
-    "maxTokens": "最大出力トークン数",
     "reasoning": "拡張思考に対応",
     "inputTypes": "入力タイプ",
     "modelCost": "コスト（$/100万トークン）",
@@ -3588,7 +3582,6 @@
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "表示名",
       "modelNamePlaceholder": "Claude Opus 5",
-      "contextLength": "コンテキスト長",
       "supportsVision": "画像入力に対応",
       "toggleModelDetails": "モデル詳細を展開または折りたたむ",
       "removeModel": "モデルを削除",
@@ -5706,7 +5699,6 @@
       "help": "Kimi コーディングプランのアカウントを複数追加でき、それぞれ Kimi Code 内に専用のプロバイダーとモデルを持ちます。「このアカウントを使用」で Kimi Code の既定モデルをそのアカウントに切り替え、以降の新しいセッションで使われます。Kimi Code 自身がログインしているアカウントは自動的にここに表示され、Web 検索と取得には常にこれが使われます。ここで削除してもリストから外すだけで、Kimi Code はログアウトしません。"
     },
     "modelSelectionHint": "プロバイダーカードの切り替えボタンで既定のプロバイダーを選択します。別のモデルを選ぶには、Kimi Code で /model を使用してください。",
-    "contextSize": "コンテキスト長",
     "configTomlScope": "ここには [providers.{{key}}] とそれに属する [models.*] テーブルだけを書けます。プロバイダーキーは上の欄で変更してください。",
     "configTomlSchema": "設定が不完全です：プロバイダーの type と、各モデルの model・max_context_size（正の整数）を確認してください。",
     "empty": {
@@ -5876,8 +5868,6 @@
     "kind": "プロバイダーの種類",
     "kindHint": "このプロバイダーが使用する API プロトコル形式",
     "kindPlaceholder": "プロバイダーの種類を選択",
-    "limitContext": "コンテキスト",
-    "limitOutput": "出力",
     "modelId": "モデル ID",
     "modelLimits": "トークン制限",
     "modelLimitsHint": "空欄のままにすると ZCode の推奨値を使用します。",
@@ -5912,7 +5902,6 @@
     "authType": "認証方式",
     "chinaEdition": "中国版",
     "collectAccount": "CC Switch に追加",
-    "contextWindow": "コンテキスト長",
     "currentAccount": "ログイン中",
     "deleteAccount": "アカウント {{name}} を削除",
     "deleteAccountConfirm": "「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder からはログアウトしません。他のアカウントとプロバイダー設定は残ります。",
@@ -5932,7 +5921,6 @@
     "loginWaiting": "ブラウザーの認証を待っています…",
     "loginWithBrowser": "Qoder にログイン",
     "manageAccounts": "アカウントを管理",
-    "maxOutputTokens": "最大出力トークン",
     "officialAccount": "Qoder アカウント",
     "officialAccountCn": "Qoder CN アカウント",
     "providerDefaultModel": "Provider default model",

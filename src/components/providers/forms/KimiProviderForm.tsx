@@ -58,6 +58,7 @@ import {
   ModelDropdown,
   NativeConfigEditor,
   OfficialAccountAddForm,
+  TokenLimitInput,
   useOfficialAccountAddStep,
 } from "./shared";
 import {
@@ -65,6 +66,7 @@ import {
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
 import { fillKimiModel, metadataFilledAnything } from "./modelMetadataFill";
+import { positiveInteger } from "@/lib/modelMetadata";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import type { ProviderFormProps } from "./ProviderForm";
@@ -791,21 +793,25 @@ export function KimiProviderForm({
                             htmlFor={`kimi-context-${key}`}
                             className={REQUIRED_LABEL}
                           >
-                            {t("kimi.contextSize")}
+                            {t("providerForm.tokenLimits.contextWindow")}
                           </Label>
-                          <Input
+                          {/* Kimi 的 max_context_size 必填：清空时框下提示，保存按钮同时变灰 */}
+                          <TokenLimitInput
+                            kind="context"
                             id={`kimi-context-${key}`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.max_context_size}
-                            onChange={(e) => {
+                            required
+                            value={model.max_context_size || ""}
+                            onChange={(value) => {
                               placeholderContextKeys.current.delete(key);
                               updateModel(key, {
-                                max_context_size: Number(e.target.value),
+                                max_context_size: positiveInteger(value) ?? 0,
                               });
                             }}
-                            placeholder="262144"
+                            error={
+                              model.max_context_size > 0
+                                ? undefined
+                                : t("common.required")
+                            }
                           />
                           <GptContextWindowHint
                             modelId={model.model}

@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
@@ -16,7 +15,12 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { Plus, Trash2, ChevronDown, ChevronRight } from "lucide-react";
-import { ApiKeySection, GptContextWindowHint, ModelDropdown } from "./shared";
+import {
+  ApiKeySection,
+  GptContextWindowHint,
+  ModelDropdown,
+  TokenLimitInput,
+} from "./shared";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -1023,18 +1027,15 @@ export function OpenCodeFormFields({
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor={`opencode-${key}-limit-context`}>
-                        {t("pi.form.contextWindow")}
+                        {t("providerForm.tokenLimits.contextWindow")}
                       </Label>
-                      <Input
+                      <TokenLimitInput
+                        kind="context"
                         id={`opencode-${key}-limit-context`}
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={model.limit?.context ?? ""}
-                        onChange={(e) =>
-                          handleModelLimitChange(key, "context", e.target.value)
+                        value={model.limit?.context}
+                        onChange={(value) =>
+                          handleModelLimitChange(key, "context", value)
                         }
-                        placeholder="1048576"
                       />
                       <GptContextWindowHint
                         modelId={key}
@@ -1043,18 +1044,15 @@ export function OpenCodeFormFields({
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor={`opencode-${key}-limit-output`}>
-                        {t("pi.form.maxTokens")}
+                        {t("providerForm.tokenLimits.maxOutputTokens")}
                       </Label>
-                      <Input
+                      <TokenLimitInput
+                        kind="output"
                         id={`opencode-${key}-limit-output`}
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={model.limit?.output ?? ""}
-                        onChange={(e) =>
-                          handleModelLimitChange(key, "output", e.target.value)
+                        value={model.limit?.output}
+                        onChange={(value) =>
+                          handleModelLimitChange(key, "output", value)
                         }
-                        placeholder="131072"
                       />
                     </div>
 

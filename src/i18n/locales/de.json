@@ -300,8 +300,6 @@
         "setDefaultModel": "Als Standard festlegen",
         "modelOptions": "Weitere Optionen",
         "displayName": "Anzeigename",
-        "contextWindow": "Kontextfenster",
-        "maxOutputTokens": "Max. Ausgabe",
         "limitsHelp": "agy kennt das Kontextfenster nur bei Gemini-, GPT- und Claude-Modellen. Andere Modelle (etwa DeepSeek, Kimi oder Qwen) brauchen ein Kontextfenster, sonst schlägt jede agy-Runde fehl; mit nur einem Kontextfenster bekommen sie 4096 Ausgabe-Tokens. Gib das Kontextfenster zusammen mit dem Ausgabelimit an, mindestens doppelt so groß. Bei Auswahl aus der Liste werden die Werte aus models.dev ergänzt.",
         "effortVariants": "Reasoning-Stufen",
         "effortVariantsHelp": "Die gewählten Stufen erscheinen im Modellmenü von agy als umschaltbare Denkstufen. Sie wirken in den Modi Routing und Aggregation. Bei Direktverbindung gelten sie nur für Gemini 4 (Argon, Carbon, Hydrogen, Neon): xhigh nur für Hydrogen und Neon mit dem nativen Gemini-Protokoll, max gar nicht. Bei Auswahl eines Modells aus der Liste werden sie automatisch ausgefüllt.",
@@ -1492,8 +1490,6 @@
         "xhigh": "Sehr hoch",
         "max": "Maximal"
       },
-      "contextWindow": "Kontextfenster",
-      "maxTokens": "Max. Ausgabe-Token",
       "compatibility": "Kompatibilität",
       "compatibilityHint": "Nur nötig, wenn ein Endpunkt vorgibt, OpenAI-kompatibel zu sein, aber manche Anfragen ablehnt. Jede Option beschreibt eine Eigenheit des Endpunkts: Zum Beispiel bedeutet supportsDeveloperRole = false, dass er die Rolle developer nicht akzeptiert, und maxTokensField = max_tokens, dass er nur den älteren Feldnamen akzeptiert. Presets füllen aus, was sie brauchen; leer lassen, um die Standardwerte zu verwenden.",
       "addCompatibilityOption": "Hinzufügen",
@@ -1593,8 +1589,6 @@
   },
   "grokBuild": {
     "apiBackend": "API-Backend",
-    "contextWindow": "Kontextfenster",
-    "contextWindowInvalid": "Das Kontextfenster muss eine positive ganze Zahl sein",
     "profile": "Client-Modellprofil",
     "rawConfig": "config.toml",
     "invalidToml": "Ungültige config.toml: {{error}}",
@@ -2163,7 +2157,13 @@
     "reasoningEffortOff": "Nicht senden",
     "reasoningEffortPassthrough": "Unverändert senden",
     "directModeFormatInUse": "Diese Karte wird im Direktmodus verwendet: Wenn Sie sie mit diesem Format speichern, schlagen Anfragen fehl. Wechseln Sie zuerst zu Routing oder Aggregation.",
-    "directModeFormatSwitch": "Dieses Format funktioniert im Direktmodus nicht; wechseln Sie zu Routing oder Aggregation, um diese Karte zu verwenden."
+    "directModeFormatSwitch": "Dieses Format funktioniert im Direktmodus nicht; wechseln Sie zu Routing oder Aggregation, um diese Karte zu verwenden.",
+    "tokenLimits": {
+      "contextWindow": "Kontextfenster",
+      "maxOutputTokens": "Max. Ausgabe-Token",
+      "contextPlaceholder": "z. B. 128000",
+      "outputPlaceholder": "z. B. 32000"
+    }
   },
   "copilot": {
     "automaticFormat": "Wird automatisch vom Routing gewählt",
@@ -2221,14 +2221,13 @@
       "reasoningEffortDefault": "Copilot-Standard",
       "reasoningEffortHint": "Wird beim Öffnen des Terminals als --reasoning-effort übergeben. Bei „none“ sendet Copilot bei Responses-Anfragen kein reasoning.summary, was manche Relays ablehnen.",
       "maxPromptTokens": "Max. Prompt-Token",
-      "maxOutputTokens": "Max. Ausgabe-Token",
       "byokModelsHint": "Jedes Modell erscheint in /model von Copilot als „{{id}}/Modell-ID“; fügen Sie mindestens eines hinzu. Die Modell-ID ist auch der an den Endpunkt gesendete Name, sofern Sie die Zeile nicht aufklappen und einen Upstream-Modellnamen festlegen. Beim Öffnen eines Terminals über diese Karte wird das erste Modell verwendet.",
       "providerIdHint": "Zugleich der Anbietername in Copilot; /model zeigt „{{id}}/Modell“. Nach dem Speichern nicht mehr änderbar. Nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche.",
       "duplicateModelId": "Doppelte Modell-ID: {{model}}",
       "wireModel": "Upstream-Modellname",
       "wireModelHint": "Der an den Endpunkt gesendete Modellname (wireModel). Leer lassen, um die Modell-ID zu verwenden.",
-      "maxContextWindowTokens": "Kontextfenster",
-      "azureApiVersion": "Azure-API-Version"
+      "azureApiVersion": "Azure-API-Version",
+      "tokenLimitTooLarge": "Darf {{max}} nicht überschreiten"
     },
     "quota": {
       "accountNotInAuthCenter": "Die Kontoverwaltung hat kein Konto für {{login}}, mit dem die Copilot CLI angemeldet ist. Fügen Sie es in der Kontoverwaltung hinzu oder verknüpfen Sie ein Konto auf dieser Karte.",
@@ -2367,7 +2366,6 @@
     "anthropicAuthFieldHint": "Wählen Sie den Header, aus dem das Gateway den API-Schlüssel liest. Es wird nur einer gesendet.",
     "impersonateClaudeCodeLabel": "Claude-Code-Client nachahmen",
     "impersonateClaudeCodeHint": "Aktivieren, wenn das Gateway nur Claude Code akzeptiert: Sendet die Request-Header von Claude Code und setzt dessen Kennung in die erste Zeile des System-Prompts.",
-    "maxOutputTokensLabel": "Max. Ausgabe-Token",
     "maxOutputTokensPlaceholder": "Leer lassen für den Standardwert 32000",
     "maxOutputTokensHint": "Codex sendet kein Ausgabelimit, daher wird standardmäßig 32000 gesendet; das Denken zählt dazu. Liegt das Ausgabelimit des Gateways niedriger, gibt es 400 zurück; tragen Sie hier einen Wert ein, den es unterstützt. Dieser Wert wird als max_tokens von Anthropic gesendet.",
     "promptCacheRoutingLabel": "Prompt-Cache-Routing",
@@ -2376,7 +2374,6 @@
     "promptCacheRoutingDisabled": "Deaktiviert",
     "promptCacheRoutingHint": "Auto: prompt_cache_key nur an bekannt kompatible Upstreams senden. Ein: für andere kompatible Gateways. Aus: vermeidet 400-Fehler bei strengen Gateways, die unbekannte Felder ablehnen.",
     "contextWindow1M": "1M-Kontextfenster",
-    "contextWindowPlaceholder": "z. B. 128000",
     "autoCompactLimit": "Limit für automatische Komprimierung",
     "autoCompactLimitPlaceholder": "z. B. 90000",
     "defaultModelLabel": "Standardmodell",
@@ -2421,7 +2418,6 @@
     "catalogModelPlaceholder": "z. B. deepseek-v4-flash",
     "catalogColumnDisplay": "Anzeigename im Menü",
     "catalogColumnModel": "Tatsächlich angefragtes Modell",
-    "catalogColumnContext": "Kontextfenster",
     "catalogColumnReasoning": "Reasoning-Stufen",
     "reasoningLevelsNotSet": "Nicht festgelegt",
     "reasoningLevelsSearch": "Reasoning-Stufen suchen …",
@@ -3485,8 +3481,6 @@
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "Modelldetails ein- oder ausklappen",
     "removeModel": "Modell entfernen",
-    "contextWindow": "Kontextlänge",
-    "maxTokens": "Max. Ausgabe-Token",
     "reasoning": "Unterstützt erweitertes Denken",
     "inputTypes": "Eingabetypen",
     "modelCost": "Kosten ($/Million Token)",
@@ -3588,7 +3582,6 @@
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "Anzeigename",
       "modelNamePlaceholder": "Claude Opus 5",
-      "contextLength": "Kontextlänge",
       "supportsVision": "Unterstützt Bildeingabe",
       "toggleModelDetails": "Modelldetails ein- oder ausklappen",
       "removeModel": "Modell entfernen",
@@ -5706,7 +5699,6 @@
       "help": "Fügen Sie mehrere Kimi-Coding-Plan-Konten hinzu; jedes erhält in Kimi Code einen eigenen Anbieter samt Modellen. „Dieses Konto verwenden“ stellt das Standardmodell von Kimi Code auf dieses Konto um, und neue Sitzungen nutzen es ab dann. Das Konto, mit dem Kimi Code selbst angemeldet ist, erscheint hier automatisch und wird immer für Websuche und Abruf verwendet; es hier zu entfernen blendet es nur aus der Liste aus und meldet Kimi Code nie ab."
     },
     "modelSelectionHint": "Verwenden Sie die Wechsel-Schaltfläche auf einer Anbieterkarte, um sie auszuwählen. Ein anderes Modell wählen Sie mit /model in Kimi Code.",
-    "contextSize": "Kontextgröße",
     "configTomlScope": "Hierher gehören nur [providers.{{key}}] und dessen eigene [models.*]-Tabellen. Ändern Sie den Anbieterschlüssel im Feld oben.",
     "configTomlSchema": "Unvollständige Konfiguration: Prüfen Sie den Typ des Anbieters sowie model und max_context_size jedes Modells (eine positive ganze Zahl).",
     "capabilities": {
@@ -5876,8 +5868,6 @@
     "kind": "Anbietertyp",
     "kindHint": "API-Protokoll, das dieser Anbieter verwendet",
     "kindPlaceholder": "Anbietertyp auswählen",
-    "limitContext": "Kontext",
-    "limitOutput": "Ausgabe",
     "modelId": "Modell-ID",
     "modelLimits": "Token-Grenzen",
     "modelLimitsHint": "Leer lassen, um die von ZCode empfohlenen Werte zu verwenden.",
@@ -5912,7 +5902,6 @@
     "authType": "Authentifizierung",
     "chinaEdition": "China",
     "collectAccount": "Zu CC Switch hinzufügen",
-    "contextWindow": "Kontextfenster",
     "currentAccount": "Angemeldet",
     "deleteAccount": "Konto {{name}} entfernen",
     "deleteAccountConfirm": "„{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder wird nicht abgemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
@@ -5932,7 +5921,6 @@
     "loginWaiting": "Warte auf Autorisierung im Browser…",
     "loginWithBrowser": "Bei Qoder anmelden",
     "manageAccounts": "Konten verwalten",
-    "maxOutputTokens": "Maximale Ausgabe-Tokens",
     "officialAccount": "Qoder-Konto",
     "officialAccountCn": "Qoder-CN-Konto",
     "providerDefaultModel": "Standardmodell des Anbieters",

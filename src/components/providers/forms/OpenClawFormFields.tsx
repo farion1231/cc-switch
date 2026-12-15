@@ -16,7 +16,13 @@ import {
 import { toast } from "@/lib/toast";
 import { Download, Plus, Trash2, ChevronRight, Loader2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ApiKeySection, GptContextWindowHint, ModelDropdown } from "./shared";
+import {
+  ApiKeySection,
+  GptContextWindowHint,
+  ModelDropdown,
+  TokenLimitInput,
+} from "./shared";
+import { positiveInteger } from "@/lib/modelMetadata";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -483,26 +489,21 @@ export function OpenClawFormFields({
                           htmlFor={`openclaw-model-context-${modelKey}`}
                           className="text-xs text-fg-2"
                         >
-                          {t("openclaw.contextWindow", {
-                            defaultValue: "上下文长度",
+                          {t("providerForm.tokenLimits.contextWindow", {
+                            defaultValue: "上下文窗口",
                           })}
                         </FormLabel>
-                        <Input
+                        <TokenLimitInput
+                          kind="context"
                           id={`openclaw-model-context-${modelKey}`}
-                          type="number"
-                          min={1}
-                          step={1}
-                          value={model.contextWindow ?? ""}
-                          onChange={(event) =>
+                          value={model.contextWindow}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "contextWindow",
-                              event.target.value
-                                ? parseInt(event.target.value)
-                                : undefined,
+                              positiveInteger(value),
                             )
                           }
-                          placeholder="200000"
                         />
                         <GptContextWindowHint
                           modelId={model.id}
@@ -514,26 +515,21 @@ export function OpenClawFormFields({
                           htmlFor={`openclaw-model-max-tokens-${modelKey}`}
                           className="text-xs text-fg-2"
                         >
-                          {t("openclaw.maxTokens", {
-                            defaultValue: "最大输出 Token 数",
+                          {t("providerForm.tokenLimits.maxOutputTokens", {
+                            defaultValue: "最大输出 Token",
                           })}
                         </FormLabel>
-                        <Input
+                        <TokenLimitInput
+                          kind="output"
                           id={`openclaw-model-max-tokens-${modelKey}`}
-                          type="number"
-                          min={1}
-                          step={1}
-                          value={model.maxTokens ?? ""}
-                          onChange={(event) =>
+                          value={model.maxTokens}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "maxTokens",
-                              event.target.value
-                                ? parseInt(event.target.value)
-                                : undefined,
+                              positiveInteger(value),
                             )
                           }
-                          placeholder="32000"
                         />
                       </div>
 

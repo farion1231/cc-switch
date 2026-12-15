@@ -411,12 +411,18 @@ describe("PiProviderForm", () => {
     await user.click(
       screen.getByRole("button", { name: "展开或收起模型详情" }),
     );
-    fireEvent.change(screen.getByLabelText("pi.form.contextWindow"), {
-      target: { value: "128000" },
-    });
-    fireEvent.change(screen.getByLabelText("pi.form.maxTokens"), {
-      target: { value: "16384" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "128000" },
+      },
+    );
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+      {
+        target: { value: "16384" },
+      },
+    );
 
     openAdvancedOptions();
     await user.click(screen.getByRole("button", { name: "Add header" }));

@@ -37,7 +37,7 @@ import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
-import { ModelDropdown } from "./shared";
+import { ModelDropdown, TokenLimitInput } from "./shared";
 import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 /** 没填地址的 Key 卡走 Google 自己的 Gemini API（同后端 `GOOGLE_GEMINI_API_URL`） */
@@ -604,12 +604,16 @@ export function AgyGatewayFields({
                       <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">
                         <span>{t("provider.form.agy.displayName")}</span>
                         <span className="flex items-center gap-0.5">
-                          {t("provider.form.agy.contextWindow")}
-                          <HelpTip title={t("provider.form.agy.contextWindow")}>
+                          {t("providerForm.tokenLimits.contextWindow")}
+                          <HelpTip
+                            title={t("providerForm.tokenLimits.contextWindow")}
+                          >
                             {t("provider.form.agy.limitsHelp")}
                           </HelpTip>
                         </span>
-                        <span>{t("provider.form.agy.maxOutputTokens")}</span>
+                        <span>
+                          {t("providerForm.tokenLimits.maxOutputTokens")}
+                        </span>
                         <span className="flex items-center gap-0.5">
                           {t("provider.form.agy.effortVariants")}
                           <HelpTip
@@ -631,29 +635,19 @@ export function AgyGatewayFields({
                           aria-label={t("provider.form.agy.displayName")}
                           autoComplete="off"
                         />
-                        <Input
-                          value={row.maxTokens ?? ""}
-                          onChange={(event) =>
-                            updateRow(row.rowId, {
-                              maxTokens: event.target.value,
-                            })
+                        <TokenLimitInput
+                          kind="context"
+                          value={row.maxTokens}
+                          onChange={(maxTokens) =>
+                            updateRow(row.rowId, { maxTokens })
                           }
-                          inputMode="numeric"
-                          placeholder="1048576"
-                          aria-label={t("provider.form.agy.contextWindow")}
-                          autoComplete="off"
                         />
-                        <Input
-                          value={row.maxOutputTokens ?? ""}
-                          onChange={(event) =>
-                            updateRow(row.rowId, {
-                              maxOutputTokens: event.target.value,
-                            })
+                        <TokenLimitInput
+                          kind="output"
+                          value={row.maxOutputTokens}
+                          onChange={(maxOutputTokens) =>
+                            updateRow(row.rowId, { maxOutputTokens })
                           }
-                          inputMode="numeric"
-                          placeholder="65536"
-                          aria-label={t("provider.form.agy.maxOutputTokens")}
-                          autoComplete="off"
                         />
                         <ReasoningLevelsPicker
                           options={effortLevels}

@@ -201,22 +201,32 @@ describe("CopilotProviderForm", () => {
     ]);
   });
 
-  it("accepts a token limit of 0 and rejects limits above u32", async () => {
+  it("keeps a token limit of 0 from the file and rejects limits above u32", async () => {
     const submit = setup({
       ...byok,
-      models: [{ id: "m", maxOutputTokens: 4294967296 }],
+      models: [
+        { id: "m", maxOutputTokens: 4294967296 },
+        { id: "z", maxOutputTokens: 0 },
+      ],
     });
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(
-      screen.getByRole("button", { name: "opencode.toggleModelDetails" }),
+      screen.getAllByRole("button", { name: "opencode.toggleModelDetails" })[0],
     );
-    fireEvent.change(
-      screen.getByRole("spinbutton", { name: "copilot.form.maxOutputTokens" }),
-      { target: { value: "0" } },
+    const output = screen.getByLabelText(
+      "providerForm.tokenLimits.maxOutputTokens",
     );
+    expect(output).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("copilot.form.tokenLimitTooLarge"),
+    ).toBeInTheDocument();
+    fireEvent.change(output, { target: { value: "65536" } });
+    expect(output).not.toHaveAttribute("aria-invalid");
     const values = await save(submit);
+    // 文件里原有的 0 合乎 Copilot 的规则，没动过就原样保存
     expect(JSON.parse(values.settingsConfig).models).toEqual([
-      { id: "m", maxOutputTokens: 0 },
+      { id: "m", maxOutputTokens: 65536 },
+      { id: "z", maxOutputTokens: 0 },
     ]);
   });
 

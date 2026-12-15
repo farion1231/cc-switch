@@ -716,8 +716,12 @@ describe("OpenCodeFormFields", () => {
 
     expandFirstModel();
 
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(1048576);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(131072);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("1048576");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("131072");
   });
 
   it("keeps model name composition local until the IME commits", () => {
@@ -836,9 +840,12 @@ describe("OpenCodeFormFields", () => {
     renderOpenCodeForm({ onModelsChange });
 
     expandFirstModel();
-    fireEvent.change(screen.getByLabelText("pi.form.contextWindow"), {
-      target: { value: "2000000" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "2000000" },
+      },
+    );
 
     expect(onModelsChange).toHaveBeenCalledWith({
       "kimi-k2": {
@@ -853,9 +860,12 @@ describe("OpenCodeFormFields", () => {
     const { rerender, props } = renderOpenCodeForm({ onModelsChange });
 
     expandFirstModel();
-    fireEvent.change(screen.getByLabelText("pi.form.contextWindow"), {
-      target: { value: "" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "" },
+      },
+    );
 
     const withoutContext = {
       "kimi-k2": {
@@ -870,9 +880,12 @@ describe("OpenCodeFormFields", () => {
         <OpenCodeFormFields {...props} models={withoutContext} />
       </FormShell>,
     );
-    fireEvent.change(screen.getByLabelText("pi.form.maxTokens"), {
-      target: { value: "" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+      {
+        target: { value: "" },
+      },
+    );
 
     expect(onModelsChange).toHaveBeenLastCalledWith({
       "kimi-k2": {

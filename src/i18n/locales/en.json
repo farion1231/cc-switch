@@ -300,8 +300,6 @@
         "setDefaultModel": "Make default",
         "modelOptions": "More options",
         "displayName": "Display name",
-        "contextWindow": "Context window",
-        "maxOutputTokens": "Max output",
         "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
         "effortVariants": "Reasoning Levels",
         "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They take effect in Routing and Aggregation mode. When connecting directly, only Gemini 4 (Argon, Carbon, Hydrogen, Neon) supports them: xhigh only for Hydrogen and Neon on the Gemini native protocol, and max not at all. Picking a model from the list fills them in.",
@@ -1492,8 +1490,6 @@
         "xhigh": "Extra high",
         "max": "Maximum"
       },
-      "contextWindow": "Context window",
-      "maxTokens": "Max output tokens",
       "compatibility": "Compatibility",
       "compatibilityHint": "Only needed when an endpoint claims to be OpenAI-compatible but rejects some requests. Each option describes one quirk of the endpoint: for example, supportsDeveloperRole = false means it doesn't accept the developer role, and maxTokensField = max_tokens means it only accepts the older field name. Presets fill in what they need; leave it empty to use the defaults.",
       "addCompatibilityOption": "Add",
@@ -1593,8 +1589,6 @@
   },
   "grokBuild": {
     "apiBackend": "API backend",
-    "contextWindow": "Context window",
-    "contextWindowInvalid": "Context window must be a positive integer",
     "profile": "Client model profile",
     "rawConfig": "config.toml",
     "invalidToml": "Invalid config.toml: {{error}}",
@@ -2163,7 +2157,13 @@
     "reasoningEffortOff": "Don't send",
     "reasoningEffortPassthrough": "Send as is",
     "directModeFormatInUse": "This card is in use in direct mode: saving it with this format makes requests fail. Switch to routing or Aggregation first.",
-    "directModeFormatSwitch": "This format doesn't work in direct mode; switch to routing or Aggregation to use this card."
+    "directModeFormatSwitch": "This format doesn't work in direct mode; switch to routing or Aggregation to use this card.",
+    "tokenLimits": {
+      "contextWindow": "Context window",
+      "maxOutputTokens": "Max output tokens",
+      "contextPlaceholder": "e.g. 128000",
+      "outputPlaceholder": "e.g. 32000"
+    }
   },
   "copilot": {
     "automaticFormat": "Selected automatically by routing",
@@ -2221,14 +2221,13 @@
       "reasoningEffortDefault": "Copilot default",
       "reasoningEffortHint": "Passed as --reasoning-effort when the terminal opens. With none, Copilot doesn't send reasoning.summary on Responses requests, which some relays reject.",
       "maxPromptTokens": "Max prompt tokens",
-      "maxOutputTokens": "Max output tokens",
       "byokModelsHint": "Each model shows up in Copilot's /model as \"{{id}}/model ID\"; add at least one. The model ID is also the name sent to the endpoint unless you expand the row and set an upstream model name. Opening a terminal from this card uses the first model.",
       "providerIdHint": "Also the provider name in Copilot; /model shows \"{{id}}/model\". Can't be changed after saving. Letters, numbers, dots, underscores and hyphens only.",
       "duplicateModelId": "Duplicate model ID: {{model}}",
       "wireModel": "Upstream model name",
       "wireModelHint": "The model name sent to the endpoint (wireModel). Leave empty to use the model ID.",
-      "maxContextWindowTokens": "Context window",
-      "azureApiVersion": "Azure API version"
+      "azureApiVersion": "Azure API version",
+      "tokenLimitTooLarge": "Must not exceed {{max}}"
     },
     "quota": {
       "accountNotInAuthCenter": "The Auth Center has no account for {{login}}, which Copilot CLI is signed in with. Add it in the Auth Center, or bind an account on this card.",
@@ -2367,7 +2366,6 @@
     "anthropicAuthFieldHint": "Pick the header the gateway reads the API key from. Only one is sent.",
     "impersonateClaudeCodeLabel": "Emulate Claude Code client",
     "impersonateClaudeCodeHint": "Turn on when the gateway only accepts Claude Code: sends Claude Code's request headers and puts its identity on the first line of the system prompt.",
-    "maxOutputTokensLabel": "Max output tokens",
     "maxOutputTokensPlaceholder": "Leave empty to use the default 32000",
     "maxOutputTokensHint": "Codex sends no output limit, so 32000 is sent by default, and thinking counts toward it. If the gateway's output limit is lower it returns 400; enter a value it supports here. This value is sent as Anthropic's max_tokens.",
     "promptCacheRoutingLabel": "Prompt cache routing",
@@ -2376,7 +2374,6 @@
     "promptCacheRoutingDisabled": "Disabled",
     "promptCacheRoutingHint": "Auto: send prompt_cache_key only to known-compatible upstreams. On: for other compatible gateways. Off: avoid 400s from strict gateways that reject unknown fields.",
     "contextWindow1M": "1M Context Window",
-    "contextWindowPlaceholder": "e.g., 128000",
     "autoCompactLimit": "Auto Compact Limit",
     "autoCompactLimitPlaceholder": "e.g., 90000",
     "defaultModelLabel": "Default Model",
@@ -2421,7 +2418,6 @@
     "catalogModelPlaceholder": "e.g., deepseek-v4-flash",
     "catalogColumnDisplay": "Menu Display Name",
     "catalogColumnModel": "Actual Request Model",
-    "catalogColumnContext": "Context Window",
     "catalogColumnReasoning": "Reasoning Levels",
     "reasoningLevelsNotSet": "Not set",
     "reasoningLevelsSearch": "Search reasoning levels...",
@@ -3485,8 +3481,6 @@
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "Expand or collapse model details",
     "removeModel": "Remove model",
-    "contextWindow": "Context Length",
-    "maxTokens": "Max Output Tokens",
     "reasoning": "Supports Extended Thinking",
     "inputTypes": "Input Types",
     "modelCost": "Cost ($/million tokens)",
@@ -3588,7 +3582,6 @@
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "Display name",
       "modelNamePlaceholder": "Claude Opus 5",
-      "contextLength": "Context length",
       "supportsVision": "Supports image input",
       "toggleModelDetails": "Expand or collapse model details",
       "removeModel": "Remove model",
@@ -5706,7 +5699,6 @@
       "help": "Add several Kimi coding plan accounts; each gets its own provider and models in Kimi Code. \"Use this account\" switches Kimi Code's default model to that account, and new sessions use it from then on. The account Kimi Code itself is signed in with shows up here automatically and is always used for web search and fetch; removing it here only hides it from the list and never signs Kimi Code out."
     },
     "modelSelectionHint": "Use the switch button on a provider card to select it. To choose another model, use /model in Kimi Code.",
-    "contextSize": "Context size",
     "configTomlScope": "Only [providers.{{key}}] and its own [models.*] tables belong here. Change the Provider Key in the field above.",
     "configTomlSchema": "Incomplete config: check the provider's type, and each model's model and max_context_size (a positive integer).",
     "capabilities": {
@@ -5876,8 +5868,6 @@
     "kind": "Provider Kind",
     "kindHint": "API protocol format used by this provider",
     "kindPlaceholder": "Select provider kind",
-    "limitContext": "Context",
-    "limitOutput": "Output",
     "modelId": "Model ID",
     "modelLimits": "Token Limits",
     "modelLimitsHint": "Leave blank to use ZCode's recommended values.",
@@ -5912,7 +5902,6 @@
     "authType": "Authentication",
     "chinaEdition": "China",
     "collectAccount": "Add to CC Switch",
-    "contextWindow": "Context window",
     "currentAccount": "Signed in",
     "deleteAccount": "Remove account {{name}}",
     "deleteAccountConfirm": "Remove “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder is not signed out. Other accounts and provider configurations are kept.",
@@ -5932,7 +5921,6 @@
     "loginWaiting": "Waiting for browser authorization…",
     "loginWithBrowser": "Sign in to Qoder",
     "manageAccounts": "Manage accounts",
-    "maxOutputTokens": "Maximum output tokens",
     "officialAccount": "Qoder Account",
     "officialAccountCn": "Qoder CN Account",
     "providerDefaultModel": "Provider default model",

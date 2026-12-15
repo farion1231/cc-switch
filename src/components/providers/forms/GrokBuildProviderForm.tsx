@@ -53,18 +53,21 @@ import {
 import {
   buildGrokBuildConfig,
   GROK_BUILD_DEFAULT_API_BACKEND,
+  GROK_BUILD_DEFAULT_CONTEXT_WINDOW,
   parseGrokBuildConfig,
   updateGrokBuildConfig,
   validateGrokBuildConfig,
   validateGrokBuildConfigSyntax,
 } from "@/utils/grokBuildConfig";
 import { resolveProviderIcon } from "@/utils/providerIcon";
+import { positiveInteger } from "@/lib/modelMetadata";
 import { useDraftEditorProjection } from "./hooks/useDraftEditorProjection";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import {
   OfficialAccountAddForm,
   OfficialAccountManagedInfo,
+  TokenLimitInput,
   useOfficialAccountAddStep,
 } from "./shared";
 
@@ -400,7 +403,9 @@ export function GrokBuildProviderForm({
       return;
     }
 
-    const parsedContextWindow = Number.parseInt(contextWindow, 10);
+    // 留空沿用 Grok Build 的默认窗口，和输入框里的提示一致
+    const parsedContextWindow =
+      positiveInteger(contextWindow) ?? GROK_BUILD_DEFAULT_CONTEXT_WINDOW;
     const envKey = parseGrokBuildConfig(rawConfig).envKey?.trim();
     if (
       !name ||
@@ -411,14 +416,6 @@ export function GrokBuildProviderForm({
       toast.error(
         t("providerForm.requiredFields", {
           defaultValue: "请填写供应商名称、API 地址、API Key 和模型",
-        }),
-      );
-      return;
-    }
-    if (!Number.isInteger(parsedContextWindow) || parsedContextWindow <= 0) {
-      toast.error(
-        t("grokBuild.contextWindowInvalid", {
-          defaultValue: "上下文窗口必须是正整数",
         }),
       );
       return;
@@ -624,17 +621,16 @@ export function GrokBuildProviderForm({
 
             <FormItem>
               <FormLabel htmlFor="grokbuild-context-window">
-                {t("grokBuild.contextWindow", { defaultValue: "上下文窗口" })}
+                {t("providerForm.tokenLimits.contextWindow", {
+                  defaultValue: "上下文窗口",
+                })}
               </FormLabel>
-              <Input
+              <TokenLimitInput
+                kind="context"
                 id="grokbuild-context-window"
-                type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
                 value={contextWindow}
-                onChange={(event) => {
-                  const value = event.target.value;
+                placeholder={String(GROK_BUILD_DEFAULT_CONTEXT_WINDOW)}
+                onChange={(value) => {
                   setContextWindow(value);
                   syncStructuredConfig({
                     contextWindow: Number.parseInt(value, 10),

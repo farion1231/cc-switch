@@ -98,17 +98,16 @@ describe("Antigravity gateway model rows", () => {
     );
     fireEvent.change(
       screen.getByRole("textbox", {
-        name: "provider.form.agy.maxOutputTokens",
+        name: "最大输出 Token",
       }),
       { target: { value: "32000" } },
     );
     expect(
       screen.getByText("provider.form.agy.outputNeedsContext"),
     ).toBeInTheDocument();
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "provider.form.agy.contextWindow" }),
-      { target: { value: "64000" } },
-    );
+    fireEvent.change(screen.getByRole("textbox", { name: "上下文窗口" }), {
+      target: { value: "64000" },
+    });
     expect(
       screen.queryByText("provider.form.agy.outputNeedsContext"),
     ).not.toBeInTheDocument();

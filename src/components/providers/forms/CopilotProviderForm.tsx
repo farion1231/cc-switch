@@ -60,13 +60,16 @@ import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import {
   ApiKeySection,
   EndpointField,
+  GptContextWindowHint,
   ModelDropdown,
   ModelInputWithFetch,
   NativeConfigEditor,
   OfficialAccountAddForm,
   OfficialAccountManagedInfo,
+  TokenLimitInput,
   useOfficialAccountAddStep,
 } from "./shared";
+import { positiveInteger } from "@/lib/modelMetadata";
 import {
   FetchedModelPicker,
   type FetchedModelSelection,
@@ -98,9 +101,9 @@ const NUMBER_FIELDS = [
 ] as const;
 type NumberField = (typeof NUMBER_FIELDS)[number];
 const NUMBER_FIELD_LABELS: Record<NumberField, string> = {
-  maxContextWindowTokens: "copilot.form.maxContextWindowTokens",
+  maxContextWindowTokens: "providerForm.tokenLimits.contextWindow",
   maxPromptTokens: "copilot.form.maxPromptTokens",
-  maxOutputTokens: "copilot.form.maxOutputTokens",
+  maxOutputTokens: "providerForm.tokenLimits.maxOutputTokens",
 };
 /** Copilot 接受的 token 上限：0 到 u32 上限的整数（和后端校验一致）。 */
 const MAX_TOKEN_LIMIT = 4294967295;
@@ -866,24 +869,31 @@ export function CopilotProviderForm({
                         <Label htmlFor={`copilot-${field}-${key}`}>
                           {t(NUMBER_FIELD_LABELS[field])}
                         </Label>
-                        <Input
+                        <TokenLimitInput
+                          kind={
+                            field === "maxOutputTokens" ? "output" : "context"
+                          }
                           id={`copilot-${field}-${key}`}
-                          type="number"
-                          min={0}
-                          max={MAX_TOKEN_LIMIT}
-                          step={1}
-                          inputMode="numeric"
-                          value={model[field] ?? ""}
-                          aria-invalid={!validNumber(model[field])}
-                          onChange={(e) =>
+                          value={model[field]}
+                          onChange={(value) =>
                             updateModel(index, {
-                              [field]:
-                                e.target.value === ""
-                                  ? undefined
-                                  : Number(e.target.value),
+                              [field]: positiveInteger(value),
                             })
                           }
+                          error={
+                            validNumber(model[field])
+                              ? undefined
+                              : t("copilot.form.tokenLimitTooLarge", {
+                                  max: MAX_TOKEN_LIMIT,
+                                })
+                          }
                         />
+                        {field === "maxContextWindowTokens" && (
+                          <GptContextWindowHint
+                            modelId={model.id}
+                            contextWindow={model.maxContextWindowTokens}
+                          />
+                        )}
                       </div>
                     ))}
                   </div>

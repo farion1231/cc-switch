@@ -16,7 +16,13 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { Download, Plus, Trash2, ChevronRight, Loader2 } from "lucide-react";
-import { ApiKeySection, GptContextWindowHint, ModelDropdown } from "./shared";
+import {
+  ApiKeySection,
+  GptContextWindowHint,
+  ModelDropdown,
+  TokenLimitInput,
+} from "./shared";
+import { positiveInteger } from "@/lib/modelMetadata";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -420,25 +426,21 @@ export function HermesFormFields({
                           htmlFor={`hermes-model-context-${modelKey}`}
                           className="text-xs font-normal text-fg-2"
                         >
-                          {t("hermes.form.contextLength", {
-                            defaultValue: "上下文长度",
+                          {t("providerForm.tokenLimits.contextWindow", {
+                            defaultValue: "上下文窗口",
                           })}
                         </Label>
-                        <Input
+                        <TokenLimitInput
+                          kind="context"
                           id={`hermes-model-context-${modelKey}`}
-                          type="text"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          value={model.context_length ?? ""}
-                          onChange={(e) => {
-                            const value = e.target.value.replace(/[^\d]/g, "");
+                          value={model.context_length}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "context_length",
-                              value ? parseInt(value, 10) : undefined,
-                            );
-                          }}
-                          placeholder="200000"
+                              positiveInteger(value),
+                            )
+                          }
                         />
                         <GptContextWindowHint
                           modelId={model.id}

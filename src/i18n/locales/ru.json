@@ -300,8 +300,6 @@
         "setDefaultModel": "Сделать по умолчанию",
         "modelOptions": "Дополнительно",
         "displayName": "Отображаемое имя",
-        "contextWindow": "Окно контекста",
-        "maxOutputTokens": "Макс. вывод",
         "limitsHelp": "agy знает окно контекста только у моделей Gemini, GPT и Claude. Остальным моделям (например, DeepSeek, Kimi или Qwen) нужно окно контекста, иначе каждый ход agy завершается ошибкой; с одним окном контекста они получают 4096 токенов вывода. Задавайте лимит вывода вместе с окном контекста, минимум вдвое больше. При выборе модели из списка значения подставляются из models.dev.",
         "effortVariants": "Уровни рассуждения",
         "effortVariantsHelp": "Выбранные уровни становятся вариантами рассуждения, между которыми можно переключаться в меню моделей agy. Они действуют в режимах «Маршрутизация» и «Агрегация». При прямом подключении они работают только для Gemini 4 (Argon, Carbon, Hydrogen, Neon): xhigh — только для Hydrogen и Neon по нативному протоколу Gemini, max недоступен. При выборе модели из списка заполняются автоматически.",
@@ -1492,8 +1490,6 @@
         "xhigh": "Очень высокий",
         "max": "Максимум"
       },
-      "contextWindow": "Окно контекста",
-      "maxTokens": "Макс. токенов на выходе",
       "compatibility": "Совместимость",
       "compatibilityHint": "Нужно только тогда, когда конечная точка заявляет совместимость с OpenAI, но отклоняет некоторые запросы. Каждый параметр описывает одну особенность конечной точки: например, supportsDeveloperRole = false означает, что он не принимает роль developer, а maxTokensField = max_tokens — что он принимает только старое имя поля. Пресеты заполняют то, что им нужно; оставьте пустым, чтобы использовать значения по умолчанию.",
       "addCompatibilityOption": "Добавить",
@@ -1593,8 +1589,6 @@
   },
   "grokBuild": {
     "apiBackend": "API-бэкенд",
-    "contextWindow": "Контекстное окно",
-    "contextWindowInvalid": "Контекстное окно должно быть положительным целым числом",
     "profile": "Профиль клиентской модели",
     "rawConfig": "config.toml",
     "invalidToml": "Некорректный config.toml: {{error}}",
@@ -2163,7 +2157,13 @@
     "reasoningEffortOff": "Не отправлять",
     "reasoningEffortPassthrough": "Отправлять как есть",
     "directModeFormatInUse": "Эта карточка используется в режиме прямого подключения: если сохранить её с этим форматом, запросы будут завершаться ошибкой. Сначала переключитесь на маршрутизацию или агрегацию.",
-    "directModeFormatSwitch": "Этот формат не работает в режиме прямого подключения; чтобы использовать эту карточку, переключитесь на маршрутизацию или агрегацию."
+    "directModeFormatSwitch": "Этот формат не работает в режиме прямого подключения; чтобы использовать эту карточку, переключитесь на маршрутизацию или агрегацию.",
+    "tokenLimits": {
+      "contextWindow": "Окно контекста",
+      "maxOutputTokens": "Макс. токенов на выходе",
+      "contextPlaceholder": "например, 128000",
+      "outputPlaceholder": "например, 32000"
+    }
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
@@ -2221,14 +2221,13 @@
       "reasoningEffortDefault": "По умолчанию в Copilot",
       "reasoningEffortHint": "Передаётся как --reasoning-effort при открытии терминала. При none Copilot не отправляет reasoning.summary в запросах Responses — некоторые прокси-сервисы отклоняют это поле.",
       "maxPromptTokens": "Макс. токенов на входе",
-      "maxOutputTokens": "Макс. токенов на выходе",
       "byokModelsHint": "Каждая модель отображается в /model Copilot как «{{id}}/ID модели»; нужна хотя бы одна. ID модели отправляется в эндпоинт как есть, если не раскрыть строку и не указать имя модели у провайдера. Терминал, открытый из этой карточки, использует первую модель.",
       "providerIdHint": "Это также имя провайдера в Copilot; в /model отображается как «{{id}}/модель». После сохранения изменить нельзя. Допустимы только буквы, цифры, точки, подчёркивания и дефисы.",
       "duplicateModelId": "Повторяющийся ID модели: {{model}}",
       "wireModel": "Имя модели у провайдера",
       "wireModelHint": "Имя модели, отправляемое в эндпоинт (wireModel). Если пусто, используется ID модели.",
-      "maxContextWindowTokens": "Окно контекста",
-      "azureApiVersion": "Версия Azure API"
+      "azureApiVersion": "Версия Azure API",
+      "tokenLimitTooLarge": "Не больше {{max}}"
     },
     "quota": {
       "accountNotInAuthCenter": "В разделе «Аккаунты» нет аккаунта {{login}}, под которым вошёл Copilot CLI. Добавьте его там или привяжите аккаунт к этой карточке.",
@@ -2367,7 +2366,6 @@
     "anthropicAuthFieldHint": "Выберите заголовок, из которого шлюз читает API-ключ. Отправляется только один.",
     "impersonateClaudeCodeLabel": "Имитировать клиент Claude Code",
     "impersonateClaudeCodeHint": "Включите, если шлюз принимает только Claude Code: отправляются заголовки запросов Claude Code, а его идентичность указывается в первой строке системного промпта.",
-    "maxOutputTokensLabel": "Максимум токенов вывода",
     "maxOutputTokensPlaceholder": "Оставьте пустым, чтобы использовать значение по умолчанию 32000",
     "maxOutputTokensHint": "Codex не отправляет лимит вывода, поэтому по умолчанию отправляется 32000, и размышления тоже входят в этот лимит. Если лимит вывода шлюза ниже, он вернёт 400 — укажите здесь поддерживаемое значение. Это значение отправляется как max_tokens Anthropic.",
     "promptCacheRoutingLabel": "Маршрутизация кэша промпта",
@@ -2376,7 +2374,6 @@
     "promptCacheRoutingDisabled": "Отключено",
     "promptCacheRoutingHint": "Авто: отправлять prompt_cache_key только заведомо совместимым upstream. Вкл.: для других совместимых шлюзов. Выкл.: избежать ошибок 400 от строгих шлюзов, отклоняющих неизвестные поля.",
     "contextWindow1M": "Окно контекста 1M",
-    "contextWindowPlaceholder": "например, 128000",
     "autoCompactLimit": "Предел авто-сжатия",
     "autoCompactLimitPlaceholder": "например, 90000",
     "defaultModelLabel": "Модель по умолчанию",
@@ -2421,7 +2418,6 @@
     "catalogModelPlaceholder": "например, deepseek-v4-flash",
     "catalogColumnDisplay": "Имя в меню",
     "catalogColumnModel": "Реальная модель запроса",
-    "catalogColumnContext": "Окно контекста",
     "catalogColumnReasoning": "Уровни рассуждения",
     "reasoningLevelsNotSet": "Не задано",
     "reasoningLevelsSearch": "Поиск уровней рассуждения...",
@@ -3483,8 +3479,6 @@
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "Развернуть или свернуть детали модели",
     "removeModel": "Удалить модель",
-    "contextWindow": "Окно контекста",
-    "maxTokens": "Максимум токенов вывода",
     "reasoning": "Режим рассуждения",
     "inputTypes": "Типы входа",
     "modelCost": "Стоимость ($/млн токенов)",
@@ -3586,7 +3580,6 @@
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "Отображаемое имя",
       "modelNamePlaceholder": "Claude Opus 5",
-      "contextLength": "Длина контекста",
       "supportsVision": "Поддерживает ввод изображений",
       "toggleModelDetails": "Развернуть или свернуть детали модели",
       "removeModel": "Удалить модель",
@@ -5704,7 +5697,6 @@
       "help": "Добавляйте несколько аккаунтов тарифа Kimi для программирования; у каждого в Kimi Code свои провайдер и модели. «Использовать этот аккаунт» переключает модель Kimi Code по умолчанию на этот аккаунт, и с этого момента новые сессии используют его. Аккаунт, в который вошёл сам Kimi Code, появляется здесь автоматически и всегда используется для веб-поиска и загрузки страниц; удаление его здесь лишь скрывает его из списка и никогда не выполняет выход из Kimi Code."
     },
     "modelSelectionHint": "Чтобы выбрать провайдера, нажмите кнопку переключения на его карточке. Чтобы выбрать другую модель, используйте /model в Kimi Code.",
-    "contextSize": "Размер контекста",
     "configTomlScope": "Здесь допускаются только [providers.{{key}}] и его собственные таблицы [models.*]. Идентификатор провайдера меняйте в поле выше.",
     "configTomlSchema": "Неполная конфигурация: проверьте type провайдера, а также model и max_context_size (положительное целое число) у каждой модели.",
     "capabilities": {
@@ -5874,8 +5866,6 @@
     "kind": "Тип провайдера",
     "kindHint": "Протокол API, который использует этот провайдер",
     "kindPlaceholder": "Выберите тип провайдера",
-    "limitContext": "Контекст",
-    "limitOutput": "Вывод",
     "modelId": "ID модели",
     "modelLimits": "Лимиты токенов",
     "modelLimitsHint": "Оставьте пустым, чтобы использовать рекомендуемые значения ZCode.",
@@ -5910,7 +5900,6 @@
     "authType": "Аутентификация",
     "chinaEdition": "Китай",
     "collectAccount": "Добавить в CC Switch",
-    "contextWindow": "Контекстное окно",
     "currentAccount": "Вход выполнен",
     "deleteAccount": "Удалить аккаунт {{name}}",
     "deleteAccountConfirm": "Удалить «{{name}}» из CC Switch? Удаляются только данные входа, сохранённые CC Switch; выход из Qoder не выполняется. Другие аккаунты и конфигурации провайдеров сохраняются.",
@@ -5930,7 +5919,6 @@
     "loginWaiting": "Ожидание авторизации в браузере…",
     "loginWithBrowser": "Войти в Qoder",
     "manageAccounts": "Управление аккаунтами",
-    "maxOutputTokens": "Максимум выходных токенов",
     "officialAccount": "Аккаунт Qoder",
     "officialAccountCn": "Аккаунт Qoder CN",
     "providerDefaultModel": "Модель провайдера по умолчанию",

@@ -263,13 +263,23 @@ describe("QoderProviderForm", () => {
     await user.click(
       screen.getByRole("button", { name: "opencode.toggleModelDetails" }),
     );
-    fireEvent.change(screen.getByLabelText("qoder.contextWindow"), {
-      target: { value: "0" },
-    });
-    expect(saveButton()).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("qoder.contextWindow"), {
-      target: { value: "128000" },
-    });
+    // 0 进不了输入框：框里留空（＝不填），保存不受影响
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "0" },
+      },
+    );
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
+    expect(saveButton()).toBeEnabled();
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "128000" },
+      },
+    );
     expect(saveButton()).toBeEnabled();
   });
 

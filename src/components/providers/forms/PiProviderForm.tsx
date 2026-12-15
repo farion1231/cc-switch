@@ -13,7 +13,6 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import {
@@ -53,6 +52,7 @@ import {
   GptContextWindowHint,
   ModelDropdown,
   NativeConfigEditor,
+  TokenLimitInput,
 } from "./shared";
 import {
   findRequestHeaderValue,
@@ -1448,7 +1448,7 @@ export function PiProviderForm({
           ? positiveNumber(
               model.contextWindow,
               t("pi.form.positiveNumberRequired", {
-                label: t("pi.form.contextWindow"),
+                label: t("providerForm.tokenLimits.contextWindow"),
               }),
               `#pi-model-context-window-${model.key}`,
             )
@@ -1457,7 +1457,7 @@ export function PiProviderForm({
           ? positiveNumber(
               model.maxTokens,
               t("pi.form.positiveNumberRequired", {
-                label: t("pi.form.maxTokens"),
+                label: t("providerForm.tokenLimits.maxOutputTokens"),
               }),
               `#pi-model-max-tokens-${model.key}`,
             )
@@ -1921,26 +1921,23 @@ export function PiProviderForm({
                               </div>
                             </div>
                             <Field
-                              label={t("pi.form.contextWindow")}
+                              label={t(
+                                "providerForm.tokenLimits.contextWindow",
+                              )}
                               required
                               htmlFor={`pi-model-context-window-${model.key}`}
                             >
-                              <Input
+                              <TokenLimitInput
+                                kind="context"
                                 id={`pi-model-context-window-${model.key}`}
-                                aria-label={t("pi.form.contextWindow")}
-                                type="number"
-                                step="any"
-                                min="1"
-                                inputMode="decimal"
                                 required={!isEdit || model.hasContextWindow}
                                 value={model.contextWindow}
-                                onChange={(event) =>
+                                onChange={(contextWindow) =>
                                   updateModelOverride(model.key, {
-                                    contextWindow: event.target.value,
+                                    contextWindow,
                                     hasContextWindow: true,
                                   })
                                 }
-                                placeholder="128000"
                               />
                               <GptContextWindowHint
                                 modelId={model.id}
@@ -1948,26 +1945,23 @@ export function PiProviderForm({
                               />
                             </Field>
                             <Field
-                              label={t("pi.form.maxTokens")}
+                              label={t(
+                                "providerForm.tokenLimits.maxOutputTokens",
+                              )}
                               required
                               htmlFor={`pi-model-max-tokens-${model.key}`}
                             >
-                              <Input
+                              <TokenLimitInput
+                                kind="output"
                                 id={`pi-model-max-tokens-${model.key}`}
-                                aria-label={t("pi.form.maxTokens")}
-                                type="number"
-                                step="any"
-                                min="1"
-                                inputMode="decimal"
                                 required={!isEdit || model.hasMaxTokens}
                                 value={model.maxTokens}
-                                onChange={(event) =>
+                                onChange={(maxTokens) =>
                                   updateModelOverride(model.key, {
-                                    maxTokens: event.target.value,
+                                    maxTokens,
                                     hasMaxTokens: true,
                                   })
                                 }
-                                placeholder="16384"
                               />
                             </Field>
                             {!isOmp && model.reasoning === true && (

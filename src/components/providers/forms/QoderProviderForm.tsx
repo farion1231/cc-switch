@@ -37,6 +37,7 @@ import {
   QODER_ACCOUNT_PRESET_ID,
 } from "@/config/qoderProviderPresets";
 import { piPresetModelSources } from "@/config/presetModelMetadata";
+import { positiveInteger } from "@/lib/modelMetadata";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import {
   ApiKeySection,
@@ -44,6 +45,7 @@ import {
   GptContextWindowHint,
   ModelDropdown,
   NativeConfigEditor,
+  TokenLimitInput,
 } from "./shared";
 import {
   FetchedModelPicker,
@@ -770,20 +772,25 @@ export function QoderProviderForm({
                             ).map((field) => (
                               <div key={field} className="space-y-2">
                                 <Label htmlFor={`qoder-${field}-${index}`}>
-                                  {t(`qoder.${field}`)}
+                                  {field === "contextWindow"
+                                    ? t(
+                                        "providerForm.tokenLimits.contextWindow",
+                                      )
+                                    : t(
+                                        "providerForm.tokenLimits.maxOutputTokens",
+                                      )}
                                 </Label>
-                                <Input
+                                <TokenLimitInput
+                                  kind={
+                                    field === "contextWindow"
+                                      ? "context"
+                                      : "output"
+                                  }
                                   id={`qoder-${field}-${index}`}
-                                  type="number"
-                                  min={1}
-                                  step={1}
-                                  value={model[field] ?? ""}
-                                  onChange={(event) =>
+                                  value={model[field]}
+                                  onChange={(value) =>
                                     updateModel(index, {
-                                      [field]:
-                                        event.target.value === ""
-                                          ? undefined
-                                          : Number(event.target.value),
+                                      [field]: positiveInteger(value),
                                     })
                                   }
                                 />

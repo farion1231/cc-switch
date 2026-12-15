@@ -300,8 +300,6 @@
         "setDefaultModel": "Varsayılan yap",
         "modelOptions": "Diğer seçenekler",
         "displayName": "Görünen ad",
-        "contextWindow": "Bağlam penceresi",
-        "maxOutputTokens": "Azami çıktı",
         "limitsHelp": "agy yalnızca Gemini, GPT ve Claude modellerinin bağlam penceresini bilir. Diğer modeller (DeepSeek, Kimi veya Qwen gibi) bir bağlam penceresi ister, yoksa her agy turu hata verir; yalnızca bağlam penceresiyle 4096 çıktı token'ı alırlar. Çıktı sınırını bağlam penceresiyle birlikte, en az iki katı büyüklükte ayarlayın. Listeden model seçince değerler models.dev'den doldurulur.",
         "effortVariants": "Muhakeme Seviyeleri",
         "effortVariantsHelp": "Seçtiğiniz seviyeler, agy'nin model menüsünde geçiş yapabileceğiniz muhakeme seçenekleri olur. Yönlendirme ve Birleştirme modlarında etkilidir. Doğrudan bağlantıda yalnızca Gemini 4 (Argon, Carbon, Hydrogen, Neon) için geçerlidir: xhigh yalnızca yerel Gemini protokolünde Hydrogen ve Neon için kullanılabilir, max kullanılamaz. Listeden model seçince otomatik doldurulur.",
@@ -1405,8 +1403,6 @@
         "xhigh": "Ekstra yüksek",
         "max": "Maksimum"
       },
-      "contextWindow": "Bağlam penceresi",
-      "maxTokens": "Maksimum çıkış tokenları",
       "compatibility": "Uyumluluk",
       "compatibilityHint": "Yalnızca OpenAI uyumlu olduğunu söyleyen bir uç nokta bazı istekleri reddettiğinde gerekir. Her seçenek uç noktanın bir farkını belirtir: örneğin supportsDeveloperRole = false, developer rolünü kabul etmediği; maxTokensField = max_tokens, yalnızca eski alan adını kabul ettiği anlamına gelir. Hazır ayarlar gerekenleri kendisi doldurur; boş bırakılırsa varsayılanlar kullanılır.",
       "addCompatibilityOption": "Ekle",
@@ -1506,8 +1502,6 @@
   },
   "grokBuild": {
     "apiBackend": "API arka uç",
-    "contextWindow": "Bağlam penceresi",
-    "contextWindowInvalid": "Bağlam penceresi pozitif bir tam sayı olmalıdır",
     "profile": "Müşteri modeli profili",
     "rawConfig": "config.toml",
     "invalidToml": "Geçersiz config.toml: {{error}}",
@@ -2076,7 +2070,13 @@
     "reasoningEffortOff": "Gönderme",
     "reasoningEffortPassthrough": "Olduğu gibi gönder",
     "directModeFormatInUse": "Bu kart doğrudan modda kullanılıyor: bu formatta kaydedilmesi isteklerin başarısız olmasına neden olur. Önce yönlendirmeye veya Birleştirme'ya geçin.",
-    "directModeFormatSwitch": "Bu biçim doğrudan modda çalışmaz; Bu kartı kullanmak için yönlendirmeye veya Birleştirme'ya geçin."
+    "directModeFormatSwitch": "Bu biçim doğrudan modda çalışmaz; Bu kartı kullanmak için yönlendirmeye veya Birleştirme'ya geçin.",
+    "tokenLimits": {
+      "contextWindow": "Bağlam penceresi",
+      "maxOutputTokens": "Maksimum çıktı tokenı",
+      "contextPlaceholder": "örneğin 128000",
+      "outputPlaceholder": "örneğin 32000"
+    }
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
@@ -2134,14 +2134,13 @@
       "reasoningEffortDefault": "Copilot varsayılanı",
       "reasoningEffortHint": "Terminal açılırken --reasoning-effort olarak iletilir. none seçildiğinde Copilot, Responses isteklerinde reasoning.summary göndermez; bazı aktarıcılar bu alanı kabul etmez.",
       "maxPromptTokens": "En fazla istem token'ı",
-      "maxOutputTokens": "En fazla çıktı token'ı",
       "byokModelsHint": "Her model Copilot'un /model listesinde \"{{id}}/model kimliği\" olarak görünür; en az bir tane ekleyin. Satırı açıp bir üst akış model adı girmediğiniz sürece model kimliği uç noktaya gönderilen addır. Bu karttan terminal açıldığında ilk model kullanılır.",
       "providerIdHint": "Copilot'taki sağlayıcı adıdır da; /model içinde \"{{id}}/model\" olarak görünür. Kaydettikten sonra değiştirilemez. Yalnızca harf, rakam, nokta, alt çizgi ve kısa çizgi kullanılabilir.",
       "duplicateModelId": "Yinelenen model kimliği: {{model}}",
       "wireModel": "Üst akış model adı",
       "wireModelHint": "Uç noktaya gönderilen model adı (wireModel). Boş bırakılırsa model kimliği kullanılır.",
-      "maxContextWindowTokens": "Bağlam penceresi",
-      "azureApiVersion": "Azure API sürümü"
+      "azureApiVersion": "Azure API sürümü",
+      "tokenLimitTooLarge": "{{max}} değerini aşamaz"
     },
     "quota": {
       "accountNotInAuthCenter": "Copilot CLI'nin oturum açtığı {{login}} hesabı Yetki Merkezi'nde yok. Yetki Merkezi'ne ekleyin veya bu kartta bir hesap bağlayın.",
@@ -2280,7 +2279,6 @@
     "anthropicAuthFieldHint": "Ağ geçidinin API anahtarını okuduğu başlığı seçin. Sadece bir tane gönderilir.",
     "impersonateClaudeCodeLabel": "Claude Code istemcisini taklit edin",
     "impersonateClaudeCodeHint": "Ağ geçidi yalnızca Claude Code'yi kabul ettiğinde açılır: Claude Code'nin istek başlıklarını gönderir ve kimliğini sistem isteminin ilk satırına koyar.",
-    "maxOutputTokensLabel": "Maksimum çıkış tokenları",
     "maxOutputTokensPlaceholder": "Varsayılan 32000'i kullanmak için boş bırakın",
     "maxOutputTokensHint": "Codex hiçbir çıkış sınırı göndermez, bu yüzden varsayılan olarak 32000 gönderilir ve düşünme de buna dahildir. Ağ geçidinin çıkış sınırı daha düşükse 400 döner; burada desteklediği değeri girin. Bu değer Anthropic'nin max_tokens'ı olarak gönderilir.",
     "promptCacheRoutingLabel": "İstemi önbellek yönlendirmesi",
@@ -2289,7 +2287,6 @@
     "promptCacheRoutingDisabled": "Devre dışı",
     "promptCacheRoutingHint": "Otomatik: prompt_cache_key'i yalnızca bilinen uyumlu yukarı akışlara gönder. Açık: diğer uyumlu ağ geçitleri için. Kapalı: Bilinmeyen alanları reddeden katı ağ geçitlerinden 400'lerden kaçının.",
     "contextWindow1M": "1 Milyon Bağlam Penceresi",
-    "contextWindowPlaceholder": "örneğin 128000",
     "autoCompactLimit": "Otomatik Sıkıştırma Limiti",
     "autoCompactLimitPlaceholder": "örneğin 90000",
     "defaultModelLabel": "Varsayılan Model",
@@ -2334,7 +2331,6 @@
     "catalogModelPlaceholder": "ör. deepseek-v4-flash",
     "catalogColumnDisplay": "Menü Görünen Adı",
     "catalogColumnModel": "Fiili Talep Modeli",
-    "catalogColumnContext": "Bağlam Penceresi",
     "catalogColumnReasoning": "Muhakeme Seviyeleri",
     "reasoningLevelsNotSet": "Ayarlanmadı",
     "reasoningLevelsSearch": "Akıl yürütme düzeylerini arayın...",
@@ -3398,8 +3394,6 @@
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "Model ayrıntılarını genişletin veya daraltın",
     "removeModel": "Modeli kaldır",
-    "contextWindow": "Bağlam Uzunluğu",
-    "maxTokens": "Maksimum Çıkış Tokenları",
     "reasoning": "Genişletilmiş Düşünmeyi Destekler",
     "inputTypes": "Giriş Türleri",
     "modelCost": "Maliyet ($/milyon token)",
@@ -3501,7 +3495,6 @@
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "Görünen ad",
       "modelNamePlaceholder": "Claude Opus 5",
-      "contextLength": "Bağlam uzunluğu",
       "supportsVision": "Görüntü girişini destekler",
       "toggleModelDetails": "Model ayrıntılarını genişletin veya daraltın",
       "removeModel": "Modeli kaldır",
@@ -5619,7 +5612,6 @@
       "help": "Birden fazla Kimi kodlama planı hesabı ekleyin; her hesap için Kimi Code'da ayrı bir sağlayıcı ve model kümesi oluşturulur. “Bu hesabı kullan” seçeneği Kimi Code'un varsayılan modelini o hesaba geçirir ve bundan sonra açılan oturumlar bu hesabı kullanır. Kimi Code'un kendi oturum açtığı hesap burada otomatik olarak görünür ve web aramasıyla veri getirme işlemlerinde her zaman kullanılır. Bu hesabı buradan kaldırmak yalnızca listeden gizler; Kimi Code oturumunu kapatmaz."
     },
     "modelSelectionHint": "Bir sağlayıcıyı seçmek için kartındaki geçiş düğmesini kullanın. Başka bir model seçmek için Kimi Code'da /model komutunu kullanın.",
-    "contextSize": "Bağlam uzunluğu",
     "configTomlScope": "Buraya yalnızca [providers.{{key}}] ve ona ait [models.*] tabloları yazılabilir. Sağlayıcı Anahtarı'nı yukarıdaki alandan değiştirin.",
     "configTomlSchema": "Yapılandırma eksik: sağlayıcının type değerini ve her modelin model ile max_context_size (pozitif tam sayı) değerlerini kontrol edin.",
     "capabilities": {
@@ -5876,8 +5868,6 @@
     "kind": "Sağlayıcı türü",
     "kindHint": "Bu sağlayıcının kullandığı API protokolü",
     "kindPlaceholder": "Sağlayıcı türünü seçin",
-    "limitContext": "Bağlam",
-    "limitOutput": "Çıktı",
     "modelId": "Model kimliği",
     "modelLimits": "Token sınırları",
     "modelLimitsHint": "ZCode'un önerdiği değerleri kullanmak için boş bırakın.",
@@ -5912,7 +5902,6 @@
     "authType": "Kimlik doğrulama",
     "chinaEdition": "Çin",
     "collectAccount": "CC Switch'e ekle",
-    "contextWindow": "Bağlam penceresi",
     "currentAccount": "Oturum açık",
     "deleteAccount": "{{name}} hesabını kaldır",
     "deleteAccountConfirm": "“{{name}}” CC Switch'ten kaldırılsın mı? Yalnızca CC Switch'in kaydettiği oturum bilgisi silinir; Qoder'dan çıkış yapılmaz. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
@@ -5932,7 +5921,6 @@
     "loginWaiting": "Tarayıcı yetkilendirmesi bekleniyor…",
     "loginWithBrowser": "Qoder hesabına giriş yap",
     "manageAccounts": "Hesapları yönet",
-    "maxOutputTokens": "En fazla çıktı tokenı",
     "officialAccount": "Qoder Hesabı",
     "officialAccountCn": "Qoder CN Hesabı",
     "providerDefaultModel": "Sağlayıcının varsayılan modeli",

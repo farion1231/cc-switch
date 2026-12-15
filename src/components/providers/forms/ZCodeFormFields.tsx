@@ -21,7 +21,12 @@ import {
   FetchedModelPicker,
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
-import { ApiKeySection, EndpointField } from "./shared";
+import {
+  ApiKeySection,
+  EndpointField,
+  GptContextWindowHint,
+  TokenLimitInput,
+} from "./shared";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import { zcodeProviderKinds } from "@/config/zcodeProviderPresets";
 import { cn } from "@/lib/utils";
@@ -498,23 +503,21 @@ export function ZCodeFormFields({
                             htmlFor={`zcode-${key}-limit-context`}
                             className="text-xs text-muted-foreground"
                           >
-                            {t("zcode.limitContext", {
-                              defaultValue: "Context",
+                            {t("providerForm.tokenLimits.contextWindow", {
+                              defaultValue: "上下文窗口",
                             })}
                           </FormLabel>
-                          <Input
+                          <TokenLimitInput
+                            kind="context"
                             id={`zcode-${key}-limit-context`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.limit?.context ?? ""}
-                            onChange={(e) =>
-                              handleModelLimitChange(
-                                key,
-                                "context",
-                                e.target.value,
-                              )
+                            value={model.limit?.context}
+                            onChange={(value) =>
+                              handleModelLimitChange(key, "context", value)
                             }
+                          />
+                          <GptContextWindowHint
+                            modelId={key}
+                            contextWindow={model.limit?.context}
                           />
                         </div>
                         <div className="space-y-1">
@@ -522,22 +525,16 @@ export function ZCodeFormFields({
                             htmlFor={`zcode-${key}-limit-output`}
                             className="text-xs text-muted-foreground"
                           >
-                            {t("zcode.limitOutput", {
-                              defaultValue: "Output",
+                            {t("providerForm.tokenLimits.maxOutputTokens", {
+                              defaultValue: "最大输出 Token",
                             })}
                           </FormLabel>
-                          <Input
+                          <TokenLimitInput
+                            kind="output"
                             id={`zcode-${key}-limit-output`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.limit?.output ?? ""}
-                            onChange={(e) =>
-                              handleModelLimitChange(
-                                key,
-                                "output",
-                                e.target.value,
-                              )
+                            value={model.limit?.output}
+                            onChange={(value) =>
+                              handleModelLimitChange(key, "output", value)
                             }
                           />
                         </div>

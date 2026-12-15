@@ -462,13 +462,19 @@ describe("KimiProviderForm", () => {
   it("requires at least one model with a positive context length", () => {
     setup();
     expandModels();
-    fireEvent.change(screen.getByLabelText("kimi.contextSize"), {
-      target: { value: "0" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "0" },
+      },
+    );
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("kimi.contextSize"), {
-      target: { value: "262144" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "262144" },
+      },
+    );
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "common.delete" }));
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();

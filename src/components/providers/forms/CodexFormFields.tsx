@@ -62,6 +62,7 @@ import {
   FullUrlToggle,
   GptContextWindowHint,
   ModelDropdown,
+  TokenLimitInput,
   type DirectModeFormatNotice,
 } from "./shared";
 import {
@@ -1399,8 +1400,8 @@ export function CodexFormFields({
   const maxOutputTokensField = (
     <div className="space-y-1.5 border-t border-border pt-3">
       {labelWithHelp(
-        t("codexConfig.maxOutputTokensLabel", {
-          defaultValue: "最大输出 tokens",
+        t("providerForm.tokenLimits.maxOutputTokens", {
+          defaultValue: "最大输出 Token",
         }),
         isGrokBuild
           ? t("grokBuild.maxOutputTokensHint", {
@@ -1413,15 +1414,11 @@ export function CodexFormFields({
             }),
         "codex-anthropic-max-output-tokens",
       )}
-      <Input
+      <TokenLimitInput
+        kind="output"
         id="codex-anthropic-max-output-tokens"
-        type="number"
-        min={1}
-        inputMode="numeric"
         value={maxOutputTokens}
-        onChange={(event) =>
-          onMaxOutputTokensChange(event.target.value.replace(/[^\d]/g, ""))
-        }
+        onChange={onMaxOutputTokensChange}
         placeholder={t("codexConfig.maxOutputTokensPlaceholder", {
           defaultValue: "留空则使用默认 32000",
         })}
@@ -1636,7 +1633,7 @@ export function CodexFormFields({
           })}
         </span>
         <span>
-          {t("codexConfig.catalogColumnContext", {
+          {t("providerForm.tokenLimits.contextWindow", {
             defaultValue: "上下文窗口",
           })}
         </span>
@@ -1708,22 +1705,12 @@ export function CodexFormFields({
                       />
                     )}
                   </div>
-                  <Input
-                    type="number"
-                    min={1}
-                    inputMode="numeric"
-                    value={row.contextWindow ?? ""}
-                    onChange={(event) =>
-                      handleUpdateCatalogRow(index, {
-                        contextWindow: event.target.value.replace(/[^\d]/g, ""),
-                      })
+                  <TokenLimitInput
+                    kind="context"
+                    value={row.contextWindow}
+                    onChange={(contextWindow) =>
+                      handleUpdateCatalogRow(index, { contextWindow })
                     }
-                    placeholder={t("codexConfig.contextWindowPlaceholder", {
-                      defaultValue: "例如: 128000",
-                    })}
-                    aria-label={t("codexConfig.catalogColumnContext", {
-                      defaultValue: "上下文窗口",
-                    })}
                   />
                   <ReasoningLevelsPicker
                     levels={row.reasoningLevels}

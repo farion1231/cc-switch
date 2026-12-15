@@ -298,8 +298,6 @@
         "setDefaultModel": "기본으로 설정",
         "modelOptions": "추가 옵션",
         "displayName": "표시 이름",
-        "contextWindow": "컨텍스트 창",
-        "maxOutputTokens": "최대 출력",
         "limitsHelp": "agy는 Gemini, GPT, Claude 계열 모델의 컨텍스트 창 크기를 자동으로 인식합니다. 다른 모델(예: DeepSeek, Kimi, Qwen)은 이 값을 입력해야 대화할 수 있습니다. 컨텍스트 창 크기만 입력하면 출력 한도는 4096토큰입니다. 출력 한도를 입력할 때는 컨텍스트 창 크기도 지정해야 하며, 그 값은 출력 한도의 2배 이상이어야 합니다. 목록에서 모델을 선택하면 models.dev의 값이 자동으로 입력됩니다.",
         "effortVariants": "추론 수준",
         "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅과 통합 모드에서 적용됩니다. 직접 연결에서는 Gemini 4(Argon, Carbon, Hydrogen, Neon)에만 적용되며, xhigh는 Gemini 네이티브 프로토콜의 Hydrogen과 Neon에서만 쓸 수 있고 max는 쓸 수 없습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
@@ -1492,8 +1490,6 @@
         "xhigh": "매우 높음",
         "max": "최대"
       },
-      "contextWindow": "컨텍스트 창",
-      "maxTokens": "최대 출력 토큰",
       "compatibility": "호환성",
       "compatibilityHint": "OpenAI 호환 API라고 명시되어 있지만 일부 요청을 거부하는 경우에만 설정하세요. 각 옵션은 해당 API의 특성을 나타냅니다. 예를 들어 supportsDeveloperRole을 false로 설정하면 developer 역할을 지원하지 않는다는 뜻이고, maxTokensField를 max_tokens로 설정하면 이전 필드 이름만 허용한다는 뜻입니다. 프리셋을 선택하면 필요한 옵션이 자동으로 채워집니다. 비워 두면 기본값이 적용됩니다.",
       "addCompatibilityOption": "추가",
@@ -1593,8 +1589,6 @@
   },
   "grokBuild": {
     "apiBackend": "API 백엔드",
-    "contextWindow": "컨텍스트 창",
-    "contextWindowInvalid": "컨텍스트 창은 양의 정수여야 합니다.",
     "profile": "클라이언트 모델 프로필",
     "rawConfig": "config.toml",
     "invalidToml": "잘못된 config.toml: {{error}}",
@@ -2163,7 +2157,13 @@
     "reasoningEffortOff": "전송하지 않음",
     "reasoningEffortPassthrough": "그대로 전송",
     "directModeFormatInUse": "이 카드는 현재 직접 연결로 사용 중입니다. 이 형식으로 저장하면 요청이 실패합니다. 먼저 라우팅 또는 통합 모드로 전환하세요.",
-    "directModeFormatSwitch": "이 형식은 직접 연결 모드에서 사용할 수 없습니다. 이 카드를 사용하려면 라우팅 또는 통합 모드로 전환하세요."
+    "directModeFormatSwitch": "이 형식은 직접 연결 모드에서 사용할 수 없습니다. 이 카드를 사용하려면 라우팅 또는 통합 모드로 전환하세요.",
+    "tokenLimits": {
+      "contextWindow": "컨텍스트 창",
+      "maxOutputTokens": "최대 출력 토큰",
+      "contextPlaceholder": "예: 128000",
+      "outputPlaceholder": "예: 32000"
+    }
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
@@ -2221,14 +2221,13 @@
       "reasoningEffortDefault": "Copilot 기본값",
       "reasoningEffortHint": "터미널을 열 때 --reasoning-effort로 전달됩니다. none을 선택하면 Copilot이 Responses 요청에 reasoning.summary 필드를 더 이상 포함하지 않습니다. 일부 중계 서버는 이 필드를 인식하지 못합니다.",
       "maxPromptTokens": "최대 입력 토큰",
-      "maxOutputTokens": "최대 출력 토큰",
       "byokModelsHint": "각 모델은 Copilot의 /model에 「{{id}}/모델 ID」로 표시되며 하나 이상 필요합니다. 기본적으로 모델 ID가 그대로 엔드포인트에 보내는 이름이 되며, 다르게 보내려면 행을 펼쳐 「업스트림 모델 이름」을 입력하세요. 이 카드로 터미널을 열면 첫 번째 모델을 사용합니다.",
       "providerIdHint": "Copilot에서의 공급자 이름이기도 하며 /model에는 「{{id}}/모델」로 표시됩니다. 저장 후에는 바꿀 수 없습니다. 영문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.",
       "duplicateModelId": "모델 ID가 중복됩니다: {{model}}",
       "wireModel": "업스트림 모델 이름",
       "wireModelHint": "엔드포인트에 보내는 모델 이름(wireModel)입니다. 비워 두면 모델 ID를 사용합니다.",
-      "maxContextWindowTokens": "컨텍스트 창",
-      "azureApiVersion": "Azure API 버전"
+      "azureApiVersion": "Azure API 버전",
+      "tokenLimitTooLarge": "{{max}}을(를) 초과할 수 없습니다"
     },
     "quota": {
       "accountNotInAuthCenter": "Copilot CLI에 로그인된 계정 {{login}}이(가) 인증 센터에 없습니다. 인증 센터에 추가하거나 이 카드에 계정을 연결하세요.",
@@ -2367,7 +2366,6 @@
     "anthropicAuthFieldHint": "게이트웨이가 API 키를 읽는 헤더에 맞춰 선택하세요. 둘 중 하나만 전송됩니다.",
     "impersonateClaudeCodeLabel": "Claude Code 클라이언트 에뮬레이션",
     "impersonateClaudeCodeHint": "게이트웨이가 Claude Code만 수락할 때 켜기: Claude Code의 요청 헤더를 보내고 해당 ID를 시스템 프롬프트의 첫 번째 줄에 넣습니다.",
-    "maxOutputTokensLabel": "최대 출력 토큰",
     "maxOutputTokensPlaceholder": "기본값 32000을 사용하려면 비워 두세요.",
     "maxOutputTokensHint": "Codex는 요청에 출력 한도를 포함하지 않으므로 기본값인 32000을 사용합니다. 추론에 사용되는 토큰도 이 한도에 포함됩니다. 게이트웨이의 출력 한도가 이보다 낮으면 400 오류가 발생하므로, 여기에 게이트웨이가 지원하는 값을 입력하세요. 입력한 값은 Anthropic API의 max_tokens 매개변수로 전송됩니다.",
     "promptCacheRoutingLabel": "프롬프트 캐시 라우팅",
@@ -2376,7 +2374,6 @@
     "promptCacheRoutingDisabled": "비활성화됨",
     "promptCacheRoutingHint": "자동: 호환성이 확인된 업스트림에만 prompt_cache_key를 보냅니다. 활성화: 다른 호환 게이트웨이에 사용할 수 있습니다. 비활성화: 알 수 없는 필드를 거부하는 엄격한 게이트웨이의 400 오류를 방지합니다.",
     "contextWindow1M": "1M 컨텍스트 창",
-    "contextWindowPlaceholder": "예: 128000",
     "autoCompactLimit": "자동 압축 임계값",
     "autoCompactLimitPlaceholder": "예: 90000",
     "defaultModelLabel": "기본 모델",
@@ -2421,7 +2418,6 @@
     "catalogModelPlaceholder": "예: deepseek-v4-flash",
     "catalogColumnDisplay": "메뉴 표시 이름",
     "catalogColumnModel": "실제 요청 모델",
-    "catalogColumnContext": "컨텍스트 창",
     "catalogColumnReasoning": "추론 수준",
     "reasoningLevelsNotSet": "설정되지 않음",
     "reasoningLevelsSearch": "추론 수준 검색...",
@@ -3485,8 +3481,6 @@
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "모델 세부 정보 펼치기/접기",
     "removeModel": "모델 제거",
-    "contextWindow": "컨텍스트 창",
-    "maxTokens": "최대 출력 토큰",
     "reasoning": "확장 추론 지원",
     "inputTypes": "입력 유형",
     "modelCost": "비용($/백만 토큰)",
@@ -3588,7 +3582,6 @@
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "표시 이름",
       "modelNamePlaceholder": "Claude Opus 5",
-      "contextLength": "컨텍스트 창",
       "supportsVision": "이미지 입력 지원",
       "toggleModelDetails": "모델 세부 정보 펼치기/접기",
       "removeModel": "모델 제거",
@@ -5706,7 +5699,6 @@
       "help": "Kimi 코딩 요금제 계정을 여러 개 추가할 수 있습니다. 각 계정에는 Kimi Code의 개별 공급자와 모델이 생깁니다. “이 계정 사용”을 누르면 Kimi Code의 기본 모델이 해당 계정의 모델로 변경되며 이후 새 세션에서 사용됩니다. Kimi Code 자체 로그인 계정은 자동으로 표시되며 웹 검색과 웹 페이지 가져오기에 항상 사용됩니다. 여기에서 제거해도 목록에서만 숨겨지며 Kimi Code에서 로그아웃되지 않습니다."
     },
     "modelSelectionHint": "공급자 카드의 전환 버튼을 눌러 기본 공급자를 선택하세요. 다른 모델을 지정하려면 Kimi Code에서 /model을 사용하세요.",
-    "contextSize": "컨텍스트 창",
     "configTomlScope": "여기에는 [providers.{{key}}] 및 이 공급자에 속한 [models.*] 테이블만 포함할 수 있습니다. 공급자 키는 위의 입력란에서 변경하세요.",
     "configTomlSchema": "설정이 불완전합니다. 공급자의 type과 각 모델의 model 및 max_context_size를 확인하세요. max_context_size는 양의 정수여야 합니다.",
     "capabilities": {
@@ -5876,8 +5868,6 @@
     "kind": "공급자 유형",
     "kindHint": "이 공급자가 사용하는 API 프로토콜",
     "kindPlaceholder": "공급자 유형 선택",
-    "limitContext": "컨텍스트",
-    "limitOutput": "출력",
     "modelId": "모델 ID",
     "modelLimits": "토큰 한도",
     "modelLimitsHint": "비워 두면 ZCode 권장값을 사용합니다.",
@@ -5912,7 +5902,6 @@
     "authType": "인증 방식",
     "chinaEdition": "중국판",
     "collectAccount": "CC Switch에 추가",
-    "contextWindow": "컨텍스트 길이",
     "currentAccount": "현재 사용 중",
     "deleteAccount": "{{name}} 계정 제거",
     "deleteAccountConfirm": "CC Switch에서 {{name}} 계정을 제거할까요? CC Switch가 저장한 로그인 정보만 삭제되며 Qoder에서 로그아웃되지 않습니다. 다른 계정과 공급자 구성은 유지됩니다.",
@@ -5932,7 +5921,6 @@
     "loginWaiting": "브라우저 인증을 기다리는 중…",
     "loginWithBrowser": "Qoder 로그인",
     "manageAccounts": "계정 관리",
-    "maxOutputTokens": "최대 출력 토큰",
     "officialAccount": "Qoder 계정",
     "officialAccountCn": "Qoder CN 계정",
     "providerDefaultModel": "공급자 기본 모델",

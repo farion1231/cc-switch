@@ -125,7 +125,7 @@ describe("GrokBuildProviderForm", () => {
     expect(container.querySelector("#grokbuild-api-backend")).toBeNull();
     expect(screen.getByText("高级选项")).toBeInTheDocument();
     expect(container.querySelector("#grokbuild-context-window")).toHaveValue(
-      500000,
+      "500000",
     );
     // 默认的 Responses 格式不再把高级区自动展开。
     expect(screen.queryByText("上游格式")).toBeNull();

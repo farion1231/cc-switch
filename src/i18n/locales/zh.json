@@ -300,8 +300,6 @@
         "setDefaultModel": "设为默认",
         "modelOptions": "更多选项",
         "displayName": "显示名",
-        "contextWindow": "上下文窗口",
-        "maxOutputTokens": "输出上限",
         "limitsHelp": "agy 只认得 Gemini、GPT、Claude 系列的上下文，其他模型（如 DeepSeek、Kimi、Qwen）必须填上下文窗口，否则一对话就报错；只填上下文时输出只给 4096 tokens。填输出上限要同时填上下文窗口，上下文至少是输出的 2 倍。从列表选模型时会按 models.dev 自动补。",
         "effortVariants": "思考等级",
         "effortVariantsHelp": "选了哪些档位，agy 的模型菜单里就能切换哪些思考强度。路由和聚合模式下都生效；直连时只有 Gemini 4（Argon、Carbon、Hydrogen、Neon）生效，其中 xhigh 仅限 Gemini 原生协议下的 Hydrogen 和 Neon，max 不可用。从列表选模型时会自动填好。",
@@ -1492,8 +1490,6 @@
         "xhigh": "XHigh",
         "max": "Max"
       },
-      "contextWindow": "上下文长度",
-      "maxTokens": "最大输出 Token 数",
       "compatibility": "接口兼容性",
       "compatibilityHint": "只在接口自称兼容 OpenAI、却拒收某些请求时才需要填。每一项说明这家接口的一个特殊之处，比如 supportsDeveloperRole 填 false 表示它不认 developer 角色，maxTokensField 填 max_tokens 表示它只认旧的字段名。选预设时需要的项会自动填好；留空就按默认处理。",
       "addCompatibilityOption": "添加",
@@ -1593,8 +1589,6 @@
   },
   "grokBuild": {
     "apiBackend": "API Backend",
-    "contextWindow": "上下文窗口",
-    "contextWindowInvalid": "上下文窗口必须是正整数",
     "profile": "客户端模型档位",
     "rawConfig": "config.toml",
     "invalidToml": "config.toml 格式错误：{{error}}",
@@ -2163,7 +2157,13 @@
     "reasoningEffortOff": "不发送",
     "reasoningEffortPassthrough": "原样发送",
     "directModeFormatInUse": "这张卡正在直连使用：改成这种格式后保存，请求会失败。请先切到路由或聚合。",
-    "directModeFormatSwitch": "直连模式下用不了这种格式，切到路由或聚合后才能用这张卡。"
+    "directModeFormatSwitch": "直连模式下用不了这种格式，切到路由或聚合后才能用这张卡。",
+    "tokenLimits": {
+      "contextWindow": "上下文窗口",
+      "maxOutputTokens": "最大输出 Token",
+      "contextPlaceholder": "例如 128000",
+      "outputPlaceholder": "例如 32000"
+    }
   },
   "copilot": {
     "automaticFormat": "由路由按模型自动选择",
@@ -2221,14 +2221,13 @@
       "reasoningEffortDefault": "Copilot 默认",
       "reasoningEffortHint": "打开终端时作为 --reasoning-effort 传入。选 none 时 Copilot 不再在 Responses 请求里带 reasoning.summary，部分中转不认这个字段。",
       "maxPromptTokens": "最大输入 Token",
-      "maxOutputTokens": "最大输出 Token",
       "byokModelsHint": "每个模型在 Copilot 的 /model 里显示为「{{id}}/模型 ID」，至少填一个。模型 ID 默认就是发给接口的名字，需要不同时展开填「接口模型名」。从这张卡打开终端时用第一个模型。",
       "providerIdHint": "也是 Copilot 里的供应商名，/model 里显示为「{{id}}/模型」；保存后不能修改。只能用字母、数字、点、下划线和连字符。",
       "duplicateModelId": "模型 ID 重复：{{model}}",
       "wireModel": "接口模型名",
       "wireModelHint": "发给接口的模型名（wireModel）。留空则用模型 ID。",
-      "maxContextWindowTokens": "上下文窗口",
-      "azureApiVersion": "Azure API 版本"
+      "azureApiVersion": "Azure API 版本",
+      "tokenLimitTooLarge": "不能超过 {{max}}"
     },
     "quota": {
       "accountNotInAuthCenter": "授权中心里没有 Copilot CLI 当前登录的账号 {{login}}。请在授权中心添加它，或在卡片里绑定账号。",
@@ -2367,7 +2366,6 @@
     "anthropicAuthFieldHint": "按网关读取 API Key 的请求头选择，两者只发其一。",
     "impersonateClaudeCodeLabel": "模拟 Claude Code 客户端",
     "impersonateClaudeCodeHint": "网关只允许 Claude Code 使用时打开：伪装 Claude Code 的请求头，并在系统提示首行注入它的身份。",
-    "maxOutputTokensLabel": "最大输出 tokens",
     "maxOutputTokensPlaceholder": "留空则使用默认 32000",
     "maxOutputTokensHint": "Codex 不带输出上限，默认按 32000 发出，思考也算在内。网关的输出上限更低时会报 400，在这里填它支持的值。这里的值会作为 Anthropic 的 max_tokens 发出。",
     "promptCacheRoutingLabel": "提示词缓存路由",
@@ -2376,7 +2374,6 @@
     "promptCacheRoutingDisabled": "关闭",
     "promptCacheRoutingHint": "自动：只对确认兼容的上游发送 prompt_cache_key。开启：用于其他兼容网关。关闭：避免严格网关因未知字段返回 400。",
     "contextWindow1M": "1M 上下文窗口",
-    "contextWindowPlaceholder": "例如: 128000",
     "autoCompactLimit": "压缩阈值",
     "autoCompactLimitPlaceholder": "例如: 90000",
     "defaultModelLabel": "默认模型",
@@ -2421,7 +2418,6 @@
     "catalogModelPlaceholder": "例如: deepseek-v4-flash",
     "catalogColumnDisplay": "菜单显示名",
     "catalogColumnModel": "实际请求模型",
-    "catalogColumnContext": "上下文窗口",
     "catalogColumnReasoning": "思考等级",
     "reasoningLevelsNotSet": "未设置",
     "reasoningLevelsSearch": "搜索思考等级...",
@@ -3485,8 +3481,6 @@
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "展开或收起模型详情",
     "removeModel": "移除模型",
-    "contextWindow": "上下文长度",
-    "maxTokens": "最大输出 Token 数",
     "reasoning": "支持扩展思考",
     "inputTypes": "输入类型",
     "modelCost": "成本（$/百万 Token）",
@@ -3588,7 +3582,6 @@
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "显示名称",
       "modelNamePlaceholder": "Claude Opus 5",
-      "contextLength": "上下文长度",
       "supportsVision": "支持图片输入",
       "toggleModelDetails": "展开或收起模型详情",
       "removeModel": "移除模型",
@@ -5706,7 +5699,6 @@
       "help": "可添加多个 Kimi 编程套餐账号，每个号在 Kimi Code 里有自己的供应商和模型。「使用此账号」会把 Kimi Code 的默认模型换成这个号的，之后新开的会话都用它。Kimi Code 自己登着的号会自动出现在这里，联网搜索和网页抓取始终用它；在这里删掉它只会移出列表，不会让 Kimi Code 退出登录。"
     },
     "modelSelectionHint": "点击供应商卡片的切换按钮选择默认供应商；需要指定其他模型时，在 Kimi Code 中使用 /model。",
-    "contextSize": "上下文长度",
     "configTomlScope": "这里只能写 [providers.{{key}}] 和属于它的 [models.*] 表；供应商标识请在上方修改。",
     "configTomlSchema": "配置不完整：请检查供应商的 type，以及每个模型的 model 和 max_context_size（正整数）。",
     "capabilities": {
@@ -5876,8 +5868,6 @@
     "kind": "供应商类型",
     "kindHint": "该供应商使用的 API 协议格式",
     "kindPlaceholder": "选择供应商类型",
-    "limitContext": "上下文",
-    "limitOutput": "输出",
     "modelId": "模型 ID",
     "modelLimits": "Token 限制",
     "modelLimitsHint": "留空则沿用 ZCode 的推荐值。",
@@ -5912,7 +5902,6 @@
     "authType": "认证方式",
     "chinaEdition": "国内版",
     "collectAccount": "收录到 CC Switch",
-    "contextWindow": "上下文长度",
     "currentAccount": "当前登录",
     "deleteAccount": "移除账号 {{name}}",
     "deleteAccountConfirm": "确定从 CC Switch 移除账号「{{name}}」？只删除 CC Switch 保存的登录信息，不会退出 Qoder，其他账号和供应商配置保留。",
@@ -5932,7 +5921,6 @@
     "loginWaiting": "等待浏览器授权…",
     "loginWithBrowser": "登录 Qoder",
     "manageAccounts": "管理账号",
-    "maxOutputTokens": "最大输出 Token",
     "officialAccount": "Qoder 官方账号",
     "officialAccountCn": "Qoder 国内版官方账号",
     "providerDefaultModel": "供应商默认模型",
