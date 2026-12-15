@@ -1,4 +1,4 @@
-import { vi, expect, it, describe } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, within, waitFor } from "@testing-library/react";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
@@ -219,6 +219,7 @@ describe("AppsPage install commands", () => {
         "https://opencode.ai/docs/migrate-v1/",
       );
       await user.click(dialog.getByRole("button", { name: "common.close" }));
+      await waitForOverlayTransition();
 
       mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
         (await getVersions(tools)).map((result: ToolVersions[number]) =>
@@ -1402,18 +1403,28 @@ describe("AppsPage install commands", () => {
     }
   });
 
-  it("shows Windows direct install button only on the preferred terminal entry", async () => {
-    const agent = vi
-      .spyOn(navigator, "userAgent", "get")
-      .mockReturnValue("Windows NT 10.0");
-    const platform = vi
-      .spyOn(navigator, "platform", "get")
-      .mockReturnValue("Win32");
-    try {
+  describe("Windows direct install button", () => {
+    let spies: { mockRestore: () => void }[] = [];
+    beforeEach(() => {
+      spies = [
+        vi
+          .spyOn(navigator, "userAgent", "get")
+          .mockReturnValue("Windows NT 10.0"),
+        vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32"),
+      ];
+    });
+    afterEach(() => spies.forEach((spy) => spy.mockRestore()));
+
+    const openDialog = async (preferredTerminal?: string) => {
+      if (preferredTerminal) mocks.settings = { preferredTerminal };
       const user = userEvent.setup();
-      let view = await renderApps();
+      await renderApps();
       await openInstallCommands(user);
-      let dialog = within(screen.getByRole("dialog"));
+      return { user, dialog: within(screen.getByRole("dialog")) };
+    };
+
+    it("is only on the CMD entry by default", async () => {
+      const { user, dialog } = await openDialog();
       expect(
         dialog.getByRole("button", {
           name: "settings.toolInstall Command Prompt (CMD)",
@@ -1443,14 +1454,10 @@ describe("AppsPage install commands", () => {
         undefined,
         "cmd",
       );
-      await user.click(dialog.getByRole("button", { name: "common.close" }));
-      await waitForOverlayTransition();
-      view.unmount();
+    });
 
-      mocks.settings = { preferredTerminal: "powershell" };
-      view = await renderApps();
-      await openInstallCommands(user);
-      dialog = within(screen.getByRole("dialog"));
+    it("is only on the PowerShell entry when PowerShell is preferred", async () => {
+      const { user, dialog } = await openDialog("powershell");
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
       ).toBeEnabled();
@@ -1484,14 +1491,10 @@ describe("AppsPage install commands", () => {
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
       ).toBeEnabled();
-      await user.click(dialog.getByRole("button", { name: "common.close" }));
-      await waitForOverlayTransition();
-      view.unmount();
+    });
 
-      mocks.settings = { preferredTerminal: "wt" };
-      view = await renderApps();
-      await openInstallCommands(user);
-      dialog = within(screen.getByRole("dialog"));
+    it("is on both shell entries when Windows Terminal is preferred", async () => {
+      const { user, dialog } = await openDialog("wt");
       expect(
         dialog.getByRole("button", {
           name: "settings.toolInstall PowerShell",
@@ -1524,11 +1527,7 @@ describe("AppsPage install commands", () => {
           name: "common.copy Command Prompt (CMD)",
         }),
       ).toBeEnabled();
-      view.unmount();
-    } finally {
-      agent.mockRestore();
-      platform.mockRestore();
-    }
+    });
   });
 
   it("keeps Windows terminal install button available to retry when native install exists", async () => {
