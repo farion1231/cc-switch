@@ -1412,22 +1412,23 @@ impl CodexOAuthManager {
         let mut refresh = string("refresh")
             .ok_or_else(|| CodexOAuthError::ParseError("Missing DSH refresh token".into()))?;
         let native_refresh = refresh.clone();
-        if self
-            .dsh_pending_sync
-            .read()
-            .await
-            .get(account_id)
-            .is_some_and(|pending| {
-                pending.retry_native
-                    && !pending.expected_native_refresh.as_ref().is_some_and(
-                        |(path, predecessor)| {
-                            path == guard.path() && predecessor == &native_refresh
-                        },
-                    )
-            })
-        {
-            return Err(CodexOAuthError::DshDestinationChanged);
-        }
+        let retry_owned_predecessor =
+            {
+                let pending = self.dsh_pending_sync.read().await;
+                match pending.get(account_id).filter(|sync| sync.retry_native) {
+                    Some(sync) => {
+                        if !sync.expected_native_refresh.as_ref().is_some_and(
+                            |(path, predecessor)| {
+                                path == guard.path() && predecessor == &native_refresh
+                            },
+                        ) {
+                            return Err(CodexOAuthError::DshDestinationChanged);
+                        }
+                        true
+                    }
+                    None => false,
+                }
+            };
         let workspace = string("accountId")
             .ok_or_else(|| CodexOAuthError::ParseError("Missing DSH account identity".into()))?;
         let expires = payload["expires"]
@@ -1549,24 +1550,16 @@ impl CodexOAuthManager {
         // can establish which changed refresh token is safe to use.
         let generation_order = managed_issued_at.map(|managed| issued.cmp(&managed));
         if refresh != old_refresh && generation_order != Some(std::cmp::Ordering::Greater) {
-            if generation_order != Some(std::cmp::Ordering::Less) {
+            // A verified rotation and its predecessor can share the same JWT
+            // second. Only the exact failed write above disambiguates that tie.
+            let known_tie =
+                generation_order == Some(std::cmp::Ordering::Equal) && retry_owned_predecessor;
+            if generation_order != Some(std::cmp::Ordering::Less) && !known_tie {
                 return Err(CodexOAuthError::DshGenerationAmbiguous);
             }
             if !refresh_if_expiring {
                 return Ok(None);
             }
-            guard.prepare_legacy_provenance(&old_refresh);
-            let retry_owned_predecessor = self
-                .dsh_pending_sync
-                .read()
-                .await
-                .get(account_id)
-                .is_some_and(|pending| {
-                    pending.retry_native
-                        && pending.expected_native_refresh.as_ref().is_some_and(
-                            |(path, refresh)| path == guard.path() && refresh == &native_refresh,
-                        )
-                });
             let reconciled = self
                 .dsh_reconciled_generations
                 .read()
@@ -3878,6 +3871,106 @@ mod tests {
             }
             assert!(manager.test_refresh_reply.lock().await.is_none());
         }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn dsh_tied_issue_time_retries_only_the_recorded_native_predecessor() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("dsh");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        std::fs::create_dir_all(&dsh).unwrap();
+        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        let now = chrono::Utc::now().timestamp();
+        let account = "fixture-account";
+        let workspace = "fixture-workspace";
+        let access = synthetic_dsh_access("fixture-user", workspace, now);
+        manager
+            .add_test_account_with_workspace_and_access_token(
+                account,
+                workspace,
+                &access,
+                Some(&crate::codex_config::test_codex_id_token("fixture-user")),
+            )
+            .await
+            .unwrap();
+        *manager.test_refresh_reply.lock().await =
+            Some(("unused".into(), Err(CodexOAuthError::RefreshTokenInvalid)));
+        std::fs::write(dsh.join(".cc-switch-codex-account"), account).unwrap();
+        let path = dsh.join(".credentials.yaml");
+        let document = |refresh: &str| {
+            serde_json::json!({"version":1,"records":{
+            "cc-switch/dsh-codex":{"kind":"grant","payload":{"accountId":account}},
+            "llm-pi-ai/openai-codex":{"kind":"grant","payload":{"type":"oauth",
+                "access":access,"refresh":refresh,"accountId":workspace,"expires":(now+3600)*1000}}
+        }}).to_string()
+        };
+        let previous = document("native-before");
+        let unrelated = document("other-login");
+        let cached = manager.access_tokens.read().await[account].clone();
+        for rebind in [false, true] {
+            std::fs::write(&path, &previous).unwrap();
+            assert!(matches!(
+                manager.get_valid_dsh_token_for_account(account).await,
+                Err(CodexOAuthError::DshGenerationAmbiguous)
+            ));
+            let failed = manager
+                .persist_dsh_refresh(
+                    account,
+                    workspace,
+                    &cached,
+                    "native-before".into(),
+                    (path.canonicalize().unwrap(), "native-before".into()),
+                    || Err(CodexOAuthError::IoError("simulated write failure".into())),
+                )
+                .await;
+            assert!(matches!(failed, Err(CodexOAuthError::IoError(_))));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), previous);
+
+            std::fs::write(&path, &unrelated).unwrap();
+            assert!(matches!(
+                manager.get_valid_dsh_token_for_account(account).await,
+                Err(CodexOAuthError::DshDestinationChanged)
+            ));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), unrelated);
+            std::fs::write(&path, &previous).unwrap();
+            if rebind {
+                manager
+                    .bind_dsh_account(account, None, || Ok(()))
+                    .await
+                    .unwrap();
+            } else {
+                manager
+                    .get_valid_dsh_token_for_account(account)
+                    .await
+                    .unwrap();
+            }
+            let saved: serde_json::Value =
+                serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(
+                saved["records"]["llm-pi-ai/openai-codex"]["payload"]["refresh"],
+                "test-refresh-token"
+            );
+            assert!(!manager.dsh_pending_sync.read().await.contains_key(account));
+            assert!(manager.test_refresh_reply.lock().await.is_some());
+        }
+
+        // A legacy binding has no fingerprint. Checking the older independent
+        // grant must leave the snapshot unchanged until an explicit rebind.
+        let mut legacy: serde_json::Value = serde_json::from_str(&unrelated).unwrap();
+        legacy["records"]["llm-pi-ai/openai-codex"]["payload"]["access"] =
+            serde_json::json!(synthetic_dsh_access("fixture-user", workspace, now - 2));
+        std::fs::write(&path, legacy.to_string()).unwrap();
+        assert!(matches!(
+            manager.get_valid_dsh_token_for_account(account).await,
+            Err(CodexOAuthError::DshGenerationAmbiguous)
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy.to_string());
+        manager
+            .bind_dsh_account(account, None, || Ok(()))
+            .await
+            .unwrap();
+        assert!(manager.test_refresh_reply.lock().await.is_some());
     }
 
     #[tokio::test]
