@@ -167,7 +167,6 @@
     "importFromClaude": "将 Claude Code 中已有的供应商导入",
     "importCurrentDescription": "将当前正在使用的配置导入为默认供应商",
     "currentlyUsing": "当前使用",
-    "enable": "启用",
     "inUse": "使用中",
     "needsRouting": "需要路由",
     "directProvider": "直连",

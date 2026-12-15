@@ -167,7 +167,6 @@
     "importFromClaude": "Импортировать существующих провайдеров из Claude Code",
     "importCurrentDescription": "Импортировать текущую живую конфигурацию как провайдера по умолчанию",
     "currentlyUsing": "Используется сейчас",
-    "enable": "Включить",
     "inUse": "Активен",
     "needsRouting": "Нужна маршрутизация",
     "directProvider": "Напрямую",

@@ -167,7 +167,6 @@
     "importFromClaude": "Claude Code에서 기존 공급자 가져오기",
     "importCurrentDescription": "현재 적용 중인 설정을 기본 공급자로 가져왔습니다",
     "currentlyUsing": "현재 사용 중",
-    "enable": "활성화",
     "inUse": "사용 중",
     "needsRouting": "라우팅 필요",
     "directProvider": "직접 연결",

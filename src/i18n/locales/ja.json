@@ -167,7 +167,6 @@
     "importFromClaude": "Claude Code の既存プロバイダーをインポート",
     "importCurrentDescription": "現在使用中の設定をデフォルトプロバイダーとしてインポート",
     "currentlyUsing": "現在使用中",
-    "enable": "有効化",
     "inUse": "使用中",
     "needsRouting": "ルーティングが必要",
     "directProvider": "直接接続",

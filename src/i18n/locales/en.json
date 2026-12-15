@@ -167,7 +167,6 @@
     "importFromClaude": "Import existing providers from Claude Code",
     "importCurrentDescription": "Import current live config as default provider",
     "currentlyUsing": "Currently Using",
-    "enable": "Enable",
     "inUse": "In Use",
     "needsRouting": "Needs Routing",
     "directProvider": "Direct",
