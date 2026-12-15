@@ -157,21 +157,21 @@ export function ManualUninstallDialog({
     }[activeEnvironment];
   })();
 
-  // Installation reports describe the host, even when the CLI runs in WSL.
   const { installReports, overviews } = useToolInstallState();
   const nativeSelected =
     !!hostEnvironment && activeEnvironment === hostEnvironment;
-  const report = nativeSelected ? installReports?.[tool] : undefined;
+  const overview = nativeSelected ? overviews?.[tool] : undefined;
+  const details = nativeSelected ? installReports?.[tool] : undefined;
+  // Diagnose refreshes only the detailed report, which omits native paths for WSL tools.
+  const usesWsl = overview?.is_wsl ?? detectedInfo?.env_type === "wsl";
+  const report = usesWsl ? (overview ?? details) : (details ?? overview);
   const selectedInfo =
     activeEnvironment && activeEnvironment === detectedEnvironment
       ? detectedInfo
       : undefined;
   const officialClient =
     nativeSelected &&
-    Boolean(
-      selectedInfo?.desktop_installation ||
-        overviews?.[tool]?.desktop_installed,
-    );
+    Boolean(selectedInfo?.desktop_installation || overview?.desktop_installed);
   const commands = uninstallCommandsForTool(tool, activeEnvironment);
 
   const copyCommand = async (command: string) => {

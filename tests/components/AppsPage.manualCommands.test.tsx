@@ -1353,6 +1353,56 @@ describe("AppsPage install commands", () => {
   });
 
   it.each([
+    { before: ["npm"], after: ["npm", "pnpm"] },
+    { before: ["npm", "pnpm"], after: ["npm"] },
+    { before: ["npm", "pnpm"], after: [] },
+  ])(
+    "refreshes native uninstall channels from $before to $after after diagnosis",
+    async ({ before, after }) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      onTestFinished(() => platform.mockRestore());
+      const copies = (sources: string[]) =>
+        sources.map((source, index) =>
+          candidate(null, {
+            source,
+            path: `C:/${source}/claude.exe`,
+            is_path_default: index === 0,
+          }),
+        );
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "claude", installs: copies(before) },
+      ]);
+      mockToolInstallations("claude", copies(before));
+      mocks.probeToolInstallations.mockResolvedValue([
+        report("claude", { installs: copies(after) }),
+      ]);
+      const user = userEvent.setup();
+      await renderApps();
+      const openAction = async (name: string) => {
+        await user.click(
+          screen.getByRole("button", { name: "appsPage.moreActions" }),
+        );
+        await user.click(await screen.findByRole("menuitem", { name }));
+      };
+      await openAction("settings.toolDiagnose");
+      await waitForOverlayTransition();
+      await openAction("settings.manualUninstallCommands");
+      const dialog = within(screen.getByRole("dialog"));
+      // The version probe still reports Claude Code, even when no channel remains.
+      const badges = within(
+        dialog.getByText("appsPage.installAlreadyInstalled").parentElement!,
+      );
+      for (const source of ["npm", "pnpm"]) {
+        expect(Boolean(badges.queryByText(source))).toBe(
+          after.includes(source),
+        );
+      }
+    },
+  );
+
+  it.each([
     ["updates the detected environments and per-client WSL commands", false],
     ["preserves a manual environment selection during detection", true],
   ] as const)("%s", async (_name, manualOverride) => {
@@ -1360,12 +1410,19 @@ describe("AppsPage install commands", () => {
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue("Windows NT 10.0");
     try {
-      mockToolInstallations(
-        "opencode",
-        ["npm", "npm", "pnpm"].map((source, index) =>
-          candidate(null, { source, path: `C:/tools/${index}/opencode.exe` }),
-        ),
-      );
+      // WSL tools retain native paths only in the host overview.
+      mocks.listToolInstallations.mockResolvedValue([
+        {
+          tool: "opencode",
+          is_wsl: true,
+          installs: ["npm", "npm", "pnpm"].map((source, index) => ({
+            source,
+            path: `C:/tools/${index}/opencode.exe`,
+            is_path_default: index === 0,
+          })),
+        },
+      ]);
+      mockToolInstallations("opencode", []);
       const pending = deferred<ToolVersions>();
       const getVersions = mocks.getToolVersions.getMockImplementation()!;
       const opencode = (await getVersions(["opencode"])) as ToolVersions;
@@ -1432,7 +1489,6 @@ describe("AppsPage install commands", () => {
         ),
       );
       if (manualOverride) {
-        expect(installed().getByText("npm")).toBeInTheDocument();
         expect(header().getByText("Windows")).toBeInTheDocument();
         expect(
           dialog.queryByText("bun remove -g opencode-ai"),
@@ -1463,7 +1519,10 @@ describe("AppsPage install commands", () => {
 
         await user.click(dialog.getByRole("button", { name: "OpenCode" }));
         expect(header().getByText("WSL · Ubuntu")).toBeInTheDocument();
+        await chooseEnvironment("Windows");
       }
+      expect(installed().getByText("npm")).toBeInTheDocument();
+      expect(installed().getByText("pnpm")).toBeInTheDocument();
 
       await chooseEnvironment("macOS");
       expect(
