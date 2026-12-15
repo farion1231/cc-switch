@@ -1245,7 +1245,7 @@
     "toolUpgradeUnanchoredHint": "无法确定命令行实际使用哪处，将执行默认升级命令（可能装到 PATH 上第一个 npm）。",
     "toolUpgradeUnmanagedTitle": "以下工具已跳过升级",
     "toolUpgradeUnmanagedDetail": "{{tool}}（{{path}}）不是通过 npm 或可识别的安装器安装的，CC Switch 无法判断如何升级它。请用你原来的安装方式升级（例如 winget、Scoop 或重新运行官方安装脚本）。",
-    "toolUpgradeDesktopManagedDetail": "这个 OpenCode CLI 由 OpenCode Desktop 捆绑提供，并随 Desktop 应用更新。",
+    "toolUpgradeDesktopManagedDetail": "这个 {{tool}} CLI 由 {{tool}} Desktop 捆绑提供，并随 Desktop 应用更新。",
     "envBadge": {
       "wsl": "WSL",
       "windows": "Win",
@@ -4632,6 +4632,7 @@
     "desktopHelp": "点击“安装”查看 Claude Desktop 的可用安装方式。CC Switch 通过它的配置文件接入。",
     "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过所选版本的配置文件（~/.workbuddy/models.json 或国际版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity CLI 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
+    "dshDesktopHelp": "DeepSeek Harness 桌面应用会自行更新（连同其自带的 dsh 命令行），不能在这里安装或卸载；它与 DeepSeek Harness CLI 共用 ~/.dsh 下的配置、MCP、Skills 和提示词，并在侧栏共用同一个 DeepSeek Harness 入口，是否显示由上方 DeepSeek Harness 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
     "zcodeHelp": "ZCode 是桌面应用，不能在这里安装或升级，由它自己更新。CC Switch 通过配置文件（~/.zcode/v2/provider_config.json）与它对接。",
     "desktopUnsupported": "当前系统不支持",
     "desktopConnected": "已接入",

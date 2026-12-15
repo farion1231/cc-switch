@@ -5,6 +5,7 @@
 use crate::config::{atomic_write_private, get_home_dir};
 use crate::error::AppError;
 use indexmap::IndexMap;
+use serde::Serialize;
 use serde_json::{json, Value};
 use serde_yaml::Value as Yaml;
 use std::{
@@ -1715,6 +1716,390 @@ fn mcp_edit(text: &str, id: &str, spec: Option<&Value>) -> Result<String, AppErr
     }
 }
 
+/// DeepSeek Harness 桌面应用的本机安装状态（仅本机检测，不联网）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DshDesktopStatus {
+    pub supported: bool,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub install_path: Option<String>,
+    pub data_dir_exists: bool,
+}
+
+pub fn desktop_status() -> DshDesktopStatus {
+    let data_dir_exists = profile_dir("desktop").is_dir();
+    if !cfg!(any(target_os = "macos", windows, target_os = "linux")) {
+        return DshDesktopStatus {
+            supported: false,
+            installed: false,
+            version: None,
+            install_path: None,
+            data_dir_exists,
+        };
+    }
+    let detected = detect_current_platform_desktop();
+    let (installed, install_path, version) = match detected {
+        Some((path, version)) => (true, Some(path.to_string_lossy().into_owned()), version),
+        None => (false, None, None),
+    };
+    DshDesktopStatus {
+        supported: true,
+        installed,
+        version,
+        install_path,
+        data_dir_exists,
+    }
+}
+
+fn sanitize_desktop_version(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let version = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    if version.is_empty()
+        || version.len() > 64
+        || version.chars().any(char::is_control)
+        || !version.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(version.to_string())
+}
+
+/// Windows 卸载注册表里的 DisplayName 是否属于 DeepSeek Harness 桌面应用。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn is_dsh_desktop_display_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("deepseek harness") {
+        return true;
+    }
+    let prefix_len = "deepseek harness ".len();
+    let Some(rest) = trimmed
+        .get(..prefix_len)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("deepseek harness "))
+        .and_then(|_| trimmed.get(prefix_len..))
+        .map(str::trim)
+    else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    if rest.eq_ignore_ascii_case("desktop") {
+        return true;
+    }
+    let version_part = rest
+        .strip_prefix('v')
+        .or_else(|| rest.strip_prefix('V'))
+        .unwrap_or(rest);
+    version_part.starts_with(|c: char| c.is_ascii_digit())
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn strip_wrapping_quotes(raw: &str) -> &str {
+    raw.trim().trim_matches('"').trim()
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_display_icon_exe(raw: &str) -> Option<PathBuf> {
+    let trimmed = strip_wrapping_quotes(raw);
+    let path_str = match trimmed.rsplit_once(',') {
+        Some((head, idx))
+            if !idx.is_empty()
+                && idx
+                    .trim()
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            strip_wrapping_quotes(head)
+        }
+        _ => trimmed,
+    };
+    if path_str.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path_str);
+    let is_dsh_exe = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("deepseek harness.exe"));
+    is_dsh_exe.then_some(path)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_uninstall_dir(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    Path::new(exe_str).parent().map(Path::to_path_buf)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn windows_exe_candidates_from_registry(
+    display_icon: Option<&str>,
+    install_location: Option<&str>,
+    uninstall_string: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(path) = display_icon.and_then(parse_display_icon_exe) {
+        candidates.push(path);
+    }
+    if let Some(dir) = install_location
+        .map(strip_wrapping_quotes)
+        .filter(|s| !s.is_empty())
+    {
+        candidates.push(PathBuf::from(dir).join("DeepSeek Harness.exe"));
+    }
+    if let Some(dir) = uninstall_string.and_then(parse_uninstall_dir) {
+        candidates.push(dir.join("DeepSeek Harness.exe"));
+    }
+    candidates
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[derive(Debug, Clone)]
+struct WindowsUninstallEntry {
+    display_name: String,
+    display_version: Option<String>,
+    display_icon: Option<String>,
+    install_location: Option<String>,
+    uninstall_string: Option<String>,
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn version_from_display_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    let prefix_len = "deepseek harness ".len();
+    let rest = trimmed
+        .get(..prefix_len)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("deepseek harness "))
+        .and_then(|_| trimmed.get(prefix_len..))
+        .map(str::trim)?;
+    sanitize_desktop_version(rest)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn detect_windows_desktop(
+    registry_entries: &[WindowsUninstallEntry],
+    standard_exes: &[PathBuf],
+) -> Option<(PathBuf, Option<String>)> {
+    let mut fallback_version: Option<String> = None;
+    for entry in registry_entries {
+        if !is_dsh_desktop_display_name(&entry.display_name) {
+            continue;
+        }
+        let version = entry
+            .display_version
+            .as_deref()
+            .and_then(sanitize_desktop_version)
+            .or_else(|| version_from_display_name(&entry.display_name));
+        let candidates = windows_exe_candidates_from_registry(
+            entry.display_icon.as_deref(),
+            entry.install_location.as_deref(),
+            entry.uninstall_string.as_deref(),
+        );
+        for candidate in &candidates {
+            if candidate.is_file() {
+                return Some((candidate.clone(), version));
+            }
+        }
+        // 只在注册表项未记录明确路径时，才把版本号留给默认路径兜底；
+        // 明确指向旧路径但文件已不存在的残留项不能污染新安装的版本号。
+        if candidates.is_empty() && fallback_version.is_none() {
+            fallback_version = version;
+        }
+    }
+    for exe in standard_exes {
+        if exe.is_file() {
+            return Some((exe.clone(), fallback_version));
+        }
+    }
+    None
+}
+
+/// 从 macOS `Info.plist` XML 提取 `CFBundleShortVersionString`。二进制 plist 返回 `None`。
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn parse_info_plist_version(content: &str) -> Option<String> {
+    if content.starts_with("bplist") {
+        return None;
+    }
+    let key_tag = "<key>CFBundleShortVersionString</key>";
+    let after_key = content.split_once(key_tag)?.1;
+    let after_open = after_key.split_once("<string>")?.1;
+    let value = after_open.split_once("</string>")?.0;
+    sanitize_desktop_version(value)
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn detect_macos_desktop(bundles: &[PathBuf]) -> Option<(PathBuf, Option<String>)> {
+    for bundle in bundles {
+        let plist_path = bundle.join("Contents").join("Info.plist");
+        if bundle.is_dir() && plist_path.is_file() {
+            let version = fs::read_to_string(&plist_path)
+                .ok()
+                .and_then(|xml| parse_info_plist_version(&xml));
+            return Some((bundle.clone(), version));
+        }
+    }
+    None
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn is_electron_desktop_dir(dir: &Path) -> bool {
+    let resources = dir.join("resources");
+    resources.join("app.asar").is_file()
+        || resources.join("app-update.yml").is_file()
+        || resources.join("app").join("package.json").is_file()
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn read_package_json_version(exe: &Path) -> Option<String> {
+    let pkg = exe
+        .parent()?
+        .join("resources")
+        .join("app")
+        .join("package.json");
+    let raw = fs::read_to_string(&pkg).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    json.get("version")
+        .and_then(Value::as_str)
+        .and_then(sanitize_desktop_version)
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn detect_linux_desktop(bin_candidates: &[PathBuf]) -> Option<(PathBuf, Option<String>)> {
+    for bin in bin_candidates {
+        if !bin.is_file() {
+            continue;
+        }
+        let resolved = fs::canonicalize(bin).unwrap_or_else(|_| bin.clone());
+        let Some(install_dir) = resolved.parent() else {
+            continue;
+        };
+        if !is_electron_desktop_dir(install_dir) {
+            continue;
+        }
+        let version = read_package_json_version(&resolved);
+        return Some((bin.clone(), version));
+    }
+    None
+}
+
+#[cfg(windows)]
+fn read_windows_uninstall_entries() -> Vec<WindowsUninstallEntry> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let roots = [
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+    ];
+    let mut entries = Vec::new();
+    for (hive, subkey) in roots {
+        let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
+            continue;
+        };
+        for name in parent.enum_keys().flatten() {
+            let Ok(item) = parent.open_subkey(&name) else {
+                continue;
+            };
+            let Ok(display_name) = item.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            if !is_dsh_desktop_display_name(&display_name) {
+                continue;
+            }
+            entries.push(WindowsUninstallEntry {
+                display_name,
+                display_version: item.get_value::<String, _>("DisplayVersion").ok(),
+                display_icon: item.get_value::<String, _>("DisplayIcon").ok(),
+                install_location: item.get_value::<String, _>("InstallLocation").ok(),
+                uninstall_string: item.get_value::<String, _>("UninstallString").ok(),
+            });
+        }
+    }
+    entries
+}
+
+fn detect_current_platform_desktop() -> Option<(PathBuf, Option<String>)> {
+    #[cfg(windows)]
+    {
+        let entries = read_windows_uninstall_entries();
+        let mut standard_exes = Vec::new();
+        if let Some(local_app_data) = dirs::data_local_dir() {
+            standard_exes.push(
+                local_app_data
+                    .join("Programs")
+                    .join("DeepSeek Harness")
+                    .join("DeepSeek Harness.exe"),
+            );
+            standard_exes.push(
+                local_app_data
+                    .join("Programs")
+                    .join("deepseek-harness")
+                    .join("DeepSeek Harness.exe"),
+            );
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
+            standard_exes.push(
+                PathBuf::from(program_files)
+                    .join("DeepSeek Harness")
+                    .join("DeepSeek Harness.exe"),
+            );
+        }
+        detect_windows_desktop(&entries, &standard_exes)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let bundles = [
+            PathBuf::from("/Applications/DeepSeek Harness.app"),
+            get_home_dir()
+                .join("Applications")
+                .join("DeepSeek Harness.app"),
+        ];
+        detect_macos_desktop(&bundles)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let home = get_home_dir();
+        let bins = [
+            PathBuf::from("/opt/DeepSeek Harness/deepseek-harness"),
+            PathBuf::from("/opt/deepseek-harness/deepseek-harness"),
+            PathBuf::from("/usr/bin/deepseek-harness"),
+            PathBuf::from("/usr/local/bin/deepseek-harness"),
+            home.join(".local/bin/deepseek-harness"),
+            home.join(".local/share/deepseek-harness/deepseek-harness"),
+        ];
+        detect_linux_desktop(&bins)
+    }
+
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3170,5 +3555,131 @@ mod tests {
         assert_eq!(document["refs"]["DEEPSEEK_API_KEY"], Yaml::from("sk-test"));
         assert!(!document["records"]["deepseek-account-platform/device"].is_null());
         assert_eq!(remove_account_grant().unwrap(), None);
+    }
+
+    #[test]
+    fn windows_desktop_detection_matches_registry_and_ignores_stale_entries() {
+        assert!(is_dsh_desktop_display_name("DeepSeek Harness"));
+        assert!(is_dsh_desktop_display_name("DeepSeek Harness 0.3.0-rc.2"));
+        assert!(is_dsh_desktop_display_name("DeepSeek Harness v0.3.0"));
+        assert!(is_dsh_desktop_display_name("DeepSeek Harness Desktop"));
+        assert!(!is_dsh_desktop_display_name("DeepSeek Harness CLI"));
+        assert!(!is_dsh_desktop_display_name("Other App"));
+        assert!(!is_dsh_desktop_display_name("深度求索 Harness"));
+        assert!(!is_dsh_desktop_display_name("DeepSeek Harness 测试"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let custom_dir = tmp.path().join("custom");
+        fs::create_dir_all(&custom_dir).unwrap();
+        let custom_exe = custom_dir.join("DeepSeek Harness.exe");
+        fs::write(&custom_exe, b"mz").unwrap();
+        let stale_exe = tmp.path().join("gone").join("DeepSeek Harness.exe");
+
+        let entries = vec![
+            WindowsUninstallEntry {
+                display_name: "DeepSeek Harness CLI 0.2.2".into(),
+                display_version: Some("0.2.2".into()),
+                display_icon: Some(format!("{},0", custom_exe.display())),
+                install_location: None,
+                uninstall_string: None,
+            },
+            WindowsUninstallEntry {
+                display_name: "DeepSeek Harness 0.2.9".into(),
+                display_version: Some("0.2.9".into()),
+                display_icon: Some(format!("{},0", stale_exe.display())),
+                install_location: None,
+                uninstall_string: None,
+            },
+            WindowsUninstallEntry {
+                display_name: "DeepSeek Harness".into(),
+                display_version: Some("0.3.0-rc.2".into()),
+                display_icon: Some(format!("\"{}\",0", custom_exe.display())),
+                install_location: None,
+                uninstall_string: None,
+            },
+        ];
+
+        assert_eq!(
+            detect_windows_desktop(&entries, &[]),
+            Some((custom_exe.clone(), Some("0.3.0-rc.2".into())))
+        );
+
+        // Stale registry entry alone (no standard exe) must not report installed,
+        // and must not pollute standard_exe fallback with a stale version.
+        assert_eq!(detect_windows_desktop(&entries[1..2], &[]), None);
+        assert_eq!(
+            detect_windows_desktop(&entries[1..2], std::slice::from_ref(&custom_exe)),
+            Some((custom_exe.clone(), None))
+        );
+
+        // Standard exe fallback works without registry entry, and inherits version only from
+        // pathless registry entries.
+        let pathless_entry = WindowsUninstallEntry {
+            display_name: "DeepSeek Harness 0.3.0-rc.2".into(),
+            display_version: Some("0.3.0-rc.2".into()),
+            display_icon: None,
+            install_location: None,
+            uninstall_string: None,
+        };
+        assert_eq!(
+            detect_windows_desktop(&[], std::slice::from_ref(&custom_exe)),
+            Some((custom_exe.clone(), None))
+        );
+        assert_eq!(
+            detect_windows_desktop(&[pathless_entry], std::slice::from_ref(&custom_exe)),
+            Some((custom_exe, Some("0.3.0-rc.2".into())))
+        );
+    }
+
+    #[test]
+    fn macos_desktop_detection_reads_info_plist_and_ignores_missing_bundles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("Missing.app");
+        let empty_bundle = tmp.path().join("Empty.app");
+        fs::create_dir_all(&empty_bundle).unwrap();
+        let bundle = tmp.path().join("DeepSeek Harness.app");
+        fs::create_dir_all(bundle.join("Contents")).unwrap();
+        fs::write(
+            bundle.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>DeepSeek Harness</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.3.0-rc.2</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            detect_macos_desktop(&[missing, empty_bundle, bundle.clone()]),
+            Some((bundle, Some("0.3.0-rc.2".into())))
+        );
+        assert_eq!(parse_info_plist_version("bplist00..."), None);
+    }
+
+    #[test]
+    fn linux_desktop_detection_prefers_electron_binary_and_ignores_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cli_dir = tmp.path().join("usr-bin");
+        let cli_bin = cli_dir.join("deepseek-harness");
+        fs::create_dir_all(&cli_dir).unwrap();
+        fs::write(&cli_bin, "#!/bin/sh\n").unwrap();
+
+        let app_dir = tmp.path().join("opt-deepseek-harness");
+        let bin = app_dir.join("deepseek-harness");
+        fs::create_dir_all(app_dir.join("resources/app")).unwrap();
+        fs::write(&bin, "#!/bin/sh\n").unwrap();
+        fs::write(app_dir.join("resources/app.asar"), b"asar").unwrap();
+        fs::write(
+            app_dir.join("resources/app/package.json"),
+            r#"{"name":"@deepseek-ai/dsh-desktop","version":"0.3.0-rc.2"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(detect_linux_desktop(std::slice::from_ref(&cli_bin)), None);
+        assert_eq!(
+            detect_linux_desktop(&[cli_bin, bin.clone()]),
+            Some((bin, Some("0.3.0-rc.2".into())))
+        );
     }
 }

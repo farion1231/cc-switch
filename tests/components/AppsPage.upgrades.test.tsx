@@ -1581,3 +1581,102 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
     expect(result.current).toBe(false);
   });
 });
+
+describe("AppsPage DeepSeek Harness Desktop bundled CLI", () => {
+  beforeEach(() => {
+    outdated.add("dsh");
+  });
+
+  function listWithDesktopDsh(standaloneIsDefault = false) {
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) => ({
+        tool,
+        installs:
+          tool === "dsh"
+            ? [
+                {
+                  path: "/usr/local/bin/dsh",
+                  source: "desktop",
+                  is_path_default: !standaloneIsDefault,
+                },
+                ...(standaloneIsDefault
+                  ? [
+                      {
+                        path: "/opt/homebrew/bin/dsh",
+                        source: "homebrew",
+                        is_path_default: true,
+                      },
+                    ]
+                  : []),
+              ]
+            : [
+                {
+                  path: `/usr/local/bin/${tool}`,
+                  source: "system",
+                  is_path_default: true,
+                },
+              ],
+        is_wsl: false,
+      })),
+    );
+  }
+
+  it("does not offer a separate upgrade for the CLI bundled with DeepSeek Harness Desktop", async () => {
+    listWithDesktopDsh();
+    await renderApps();
+    await waitFor(() =>
+      expect(
+        card("DeepSeek Harness").getByText(
+          "settings.toolUpgradeDesktopManagedDetail",
+        ),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      card("DeepSeek Harness").queryByRole("button", {
+        name: /settings\.toolUpdate/,
+      }),
+    ).toBeNull();
+    expect(
+      card("DeepSeek Harness").getByText("DeepSeek Harness Desktop"),
+    ).toBeInTheDocument();
+
+    // 「全部更新」只预检其余过期的工具
+    fireEvent.click(updateAllButton());
+    await waitFor(() =>
+      expect(mocks.probeToolInstallations).toHaveBeenCalledWith(
+        ["claude", "codex", "gemini"],
+        false,
+        undefined,
+        true,
+      ),
+    );
+  });
+
+  it("still upgrades a standalone DeepSeek Harness that the command line uses", async () => {
+    listWithDesktopDsh(true);
+    await renderApps();
+    await waitFor(() => expect(updateButton("DeepSeek Harness")).toBeEnabled());
+    expect(
+      card("DeepSeek Harness").queryByText(
+        "settings.toolUpgradeDesktopManagedDetail",
+      ),
+    ).toBeNull();
+  });
+
+  it("keeps the sidebar dot off for a Desktop-managed DeepSeek Harness after the background check", async () => {
+    listWithDesktopDsh();
+    outdated.clear();
+    outdated.add("dsh");
+    const { checkToolUpdatesInBackground, useToolUpdatesAvailable } =
+      await import("@/components/apps/useToolManagement");
+    const { result } = renderHook(() => useToolUpdatesAvailable());
+
+    await act(async () => {
+      await checkToolUpdatesInBackground();
+    });
+
+    expect(mocks.listToolInstallations).toHaveBeenCalledTimes(1);
+    expect(mocks.listToolInstallations).toHaveBeenCalledWith(["dsh"]);
+    expect(result.current).toBe(false);
+  });
+});

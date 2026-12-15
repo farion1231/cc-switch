@@ -1245,7 +1245,7 @@
     "toolUpgradeUnanchoredHint": "명령줄에서 어떤 설치를 사용하는지 확인할 수 없어 기본 업그레이드 명령을 실행합니다. PATH에서 가장 먼저 찾은 npm을 통해 설치될 수 있습니다.",
     "toolUpgradeUnmanagedTitle": "이 도구 업그레이드를 건너뛰었습니다.",
     "toolUpgradeUnmanagedDetail": "{{tool}} ({{path}}) 항목은 npm이나 인식 가능한 설치 프로그램으로 설치되지 않아 CC Switch에서 업그레이드 방법을 판단할 수 없습니다. 처음 설치할 때 사용한 방식으로 업그레이드하세요(예: winget, Scoop 또는 공식 설치 스크립트 다시 실행).",
-    "toolUpgradeDesktopManagedDetail": "이 OpenCode CLI는 OpenCode Desktop에 포함되어 있으며 Desktop 앱과 함께 업데이트됩니다.",
+    "toolUpgradeDesktopManagedDetail": "이 {{tool}} CLI는 {{tool}} Desktop에 포함되어 있으며 Desktop 앱과 함께 업데이트됩니다.",
     "envBadge": {
       "wsl": "WSL",
       "windows": "Win",
@@ -4632,6 +4632,7 @@
     "desktopHelp": "설치를 눌러 Claude Desktop에서 사용할 수 있는 설치 방법을 확인하세요. CC Switch는 설정 파일을 통해 연결합니다.",
     "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며 자체적으로 업데이트됩니다. CC Switch는 선택한 에디션의 설정 파일(~/.workbuddy/models.json 또는 ~/.workbuddy-ai/models.json)을 통해 연결됩니다.",
     "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, 스킬, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 Antigravity CLI 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
+    "dshDesktopHelp": "DeepSeek Harness 데스크톱 앱은 포함된 dsh CLI와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.dsh 아래의 구성, MCP, 스킬, 프롬프트 설정을 DeepSeek Harness CLI와 공유하며 사이드바의 DeepSeek Harness 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 DeepSeek Harness 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "zcodeHelp": "ZCode는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.zcode/v2/provider_config.json)을 통해 ZCode와 연동됩니다.",
     "desktopUnsupported": "이 시스템에서는 지원되지 않습니다",
     "desktopConnected": "연결됨",

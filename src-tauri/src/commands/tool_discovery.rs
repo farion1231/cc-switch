@@ -1456,6 +1456,49 @@ pub(super) fn desktop_managed_agy_cli(tool: &str, launcher: &Path, real: &Path) 
     launcher == expected || real == expected_real || real == expected
 }
 
+/// DeepSeek Harness Desktop 自带的命令行（macOS 在
+/// `<App>.app/Contents/Resources/runtime/cli/bin/dsh`，通常经 `/usr/local/bin/dsh` 软链暴露；
+/// Windows 在 `<install>/resources/runtime/cli/bin/dsh.cmd`）由桌面应用自己更新。
+/// 需要同级 `cli/command-manager.js` 与 Electron `resources/app.asar`（或解包后的 `resources/app/`）
+/// 存在，避免把同名目录下的普通安装误判为桌面端自带。
+fn is_dsh_desktop_bundle_entry(path: &Path) -> bool {
+    fn has_dir_name(dir: &Path, expected: &str) -> bool {
+        dir.file_name()
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(expected))
+    }
+    let Some(file_name) = path.file_name() else {
+        return false;
+    };
+    let file_name = file_name.to_string_lossy();
+    if !file_name.eq_ignore_ascii_case("dsh")
+        && !file_name.eq_ignore_ascii_case("dsh.cmd")
+        && !file_name.eq_ignore_ascii_case("dsh.exe")
+    {
+        return false;
+    }
+    let Some(bin) = path.parent().filter(|&dir| has_dir_name(dir, "bin")) else {
+        return false;
+    };
+    let Some(cli) = bin.parent().filter(|&dir| has_dir_name(dir, "cli")) else {
+        return false;
+    };
+    let Some(runtime) = cli.parent().filter(|&dir| has_dir_name(dir, "runtime")) else {
+        return false;
+    };
+    let Some(resources) = runtime
+        .parent()
+        .filter(|&dir| has_dir_name(dir, "resources"))
+    else {
+        return false;
+    };
+    cli.join("command-manager.js").is_file()
+        && (resources.join("app.asar").is_file() || resources.join("app").is_dir())
+}
+
+pub(super) fn desktop_managed_dsh_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
+    tool == "dsh" && (is_dsh_desktop_bundle_entry(real) || is_dsh_desktop_bundle_entry(launcher))
+}
+
 /// Read installer metadata without letting a damaged receipt allocate arbitrary memory.
 fn install_json(path: &Path) -> Option<serde_json::Value> {
     use std::io::Read;
@@ -2103,6 +2146,9 @@ pub(super) fn infer_install_source_for_install(
     if desktop_managed_agy_cli(tool, launcher, real) {
         return "desktop";
     }
+    if desktop_managed_dsh_cli(tool, launcher, real) {
+        return "desktop";
+    }
     // A Homebrew-installed Volta template owns the shim, not its npm app.
     if verified_volta_manager(launcher).is_some() {
         return "volta";
@@ -2615,7 +2661,9 @@ fn locate_tool_installations(
     // The GUI PATH can omit the desktop CLI selected by a login shell.
     if let Some(dir) = path_default
         .as_deref()
-        .filter(|path| desktop_managed_codex_cli(tool, path))
+        .filter(|path| {
+            desktop_managed_codex_cli(tool, path) || desktop_managed_dsh_cli(tool, path, path)
+        })
         .and_then(Path::parent)
     {
         if !search_paths.iter().any(|path| path == dir) {

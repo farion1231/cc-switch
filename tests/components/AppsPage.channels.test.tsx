@@ -1363,7 +1363,7 @@ describe("AppsPage installation channels", () => {
       pi: [5, 5, 5],
       mcode: [2, 2, 2],
       kimi: [5, 5, 5],
-      dsh: [5, 5, 5],
+      dsh: [6, 6, 6],
       agy: [3, 2, 2],
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],

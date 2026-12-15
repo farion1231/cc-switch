@@ -566,6 +566,9 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
             queryClient.invalidateQueries({
               queryKey: ["dsh-account-status"],
             }),
+            queryClient.invalidateQueries({
+              queryKey: ["dsh-desktop-status"],
+            }),
           ]);
         }
         const invalidations: Promise<void>[] = [];

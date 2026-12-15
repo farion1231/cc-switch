@@ -1176,6 +1176,116 @@ describe("AppsPage visibility column", () => {
       ),
     );
   });
+
+  it.each([false, true])(
+    "shows Desktop under an installed DeepSeek Harness CLI only when Desktop is installed (%s)",
+    async (desktopInstalled) => {
+      missing.clear();
+      mocks.dshDesktopStatus.installed = desktopInstalled;
+
+      await renderApps();
+
+      expect(rowApps("appsPage.sectionInstalled")).toContain("dsh");
+      const row = card("DeepSeek Harness");
+      expect(row.getAllByRole("switch")).toHaveLength(1);
+      expect(row.queryByText("DeepSeek Harness Desktop") !== null).toBe(
+        desktopInstalled,
+      );
+    },
+  );
+
+  it("attaches DeepSeek Harness Desktop detection under DeepSeek Harness and shares the single sidebar switch", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("dsh");
+    mocks.dshDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "0.3.0-rc.2",
+      installPath: "/Applications/DeepSeek Harness.app",
+      dataDirExists: true,
+    };
+    mocks.settings = { visibleApps: { claude: true, dsh: true } };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("dsh");
+    expect(
+      screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
+    ).toBeNull();
+
+    const dshRow = card("DeepSeek Harness");
+    const switches = dshRow.getAllByRole("switch");
+    expect(switches).toHaveLength(1);
+    expect(
+      dshRow.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeInTheDocument();
+    const subRow = document.querySelector(
+      '[data-tool-row="dsh"] [data-dsh-desktop-subrow]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    const glyphs = Array.from(
+      document.querySelectorAll('[data-tool-row="dsh"] [data-app-glyph="dsh"]'),
+    );
+    expect(glyphs).toHaveLength(2);
+    expect(glyphs[0]).toHaveAttribute("data-app-glyph-badge", "terminal");
+    const desktopGlyph = subRow.querySelector('[data-app-glyph="dsh"]');
+    expect(desktopGlyph).toBe(glyphs[1]);
+    expect(desktopGlyph).toHaveAttribute("data-app-glyph-badge", "desktop");
+    expect(subRow.firstElementChild?.className).not.toContain("ps-9");
+    expect(
+      within(subRow).getByText("DeepSeek Harness Desktop"),
+    ).toBeInTheDocument();
+    expect(within(subRow).getByText("0.3.0-rc.2")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("/Applications/DeepSeek Harness.app"),
+    ).toBeInTheDocument();
+    expect(
+      within(subRow).getByRole("button", { name: "DeepSeek Harness Desktop" }),
+    ).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(switches[0]);
+    expect(mocks.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        visibleApps: expect.objectContaining({ dsh: false }),
+      }),
+    );
+  });
+
+  it("groups DeepSeek Harness under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("dsh");
+    mocks.dshDesktopStatus = {
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
+    };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["dsh"]);
+    const subRow = document.querySelector(
+      '[data-tool-row="dsh"] [data-dsh-desktop-subrow]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
+
+    const callsBefore = mocks.getDshDesktopStatus.mock.calls.length;
+    await userEvent.click(
+      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.getDshDesktopStatus.mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
 });
 
 describe("AppsPage Qoder edition", () => {
