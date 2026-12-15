@@ -4746,9 +4746,12 @@ requires_openai_auth = true`,
         reasoningLevels: ["low", "high", "max"],
       },
       {
+        // 2026-12-13 真 Key 实测：Chat 的 input_audio（纯 base64 + format）
+        // 经网关原样转给 MiMo，模型能听出 WAV 内容。
         model: "mimo-v2.6-pro",
         displayName: "MiMo V2.6 Pro",
         contextWindow: 1048576,
+        inputModalities: ["text", "image", "audio"],
       },
     ]),
     category: "third_party",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agyGatewayFromSettings,
-  agyGatewayIssue,
+  agyRowsWithIssue,
   agyGatewayToSettings,
   agyModelIds,
   agyModelRowIssue,
@@ -191,17 +191,17 @@ describe("Antigravity model limits", () => {
     expect(agyModelRowIssue(row({ maxTokens: "0" }))).toBe("limitInvalid");
   });
 
-  it("reports the first listed model with a problem", () => {
+  it("lists the saved models with a problem", () => {
     expect(
-      agyGatewayIssue({
+      agyRowsWithIssue({
         ...agyGatewayFromSettings(undefined),
         models: [
           row({ rowId: "1", id: " ", maxOutputTokens: "1" }),
           row({ rowId: "2", id: "gpt-ok" }),
           row({ rowId: "3", id: "bad", maxOutputTokens: "8000" }),
         ],
-      }),
-    ).toEqual({ model: "bad", issue: "outputNeedsContext" });
+      }).map(({ id }) => id),
+    ).toEqual(["bad"]);
   });
 
   it("fills limits from metadata and caps output at half the context", () => {

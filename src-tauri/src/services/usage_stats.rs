@@ -2968,6 +2968,15 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         model_id: cleaned,
         allow_prefix_match: true,
     }]);
+    // Some gateways shorten a vendor-named model behind the vendor namespace
+    // (TokenPlus `minimax/m3.1-flash` for `minimax-m3.1-flash`). Cleaning drops the
+    // namespace, so rejoin it as an exact-only fallback.
+    if let Some(joined) = rejoin_vendor_shorthand(model_id) {
+        queue.push_back(PricingCandidate {
+            model_id: joined,
+            allow_prefix_match: false,
+        });
+    }
 
     while let Some(candidate) = queue.pop_front() {
         let allow_prefix_match = candidate.allow_prefix_match;
@@ -3002,6 +3011,15 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         }
         if let Some(stripped) = strip_reasoning_effort_suffix(&candidate) {
             push_derived(&mut queue, stripped);
+        }
+        // Fireworks spells version dots as `p` (`accounts/fireworks/models/glm-5p3`,
+        // `deepseek-v4p1-flash`); try the dotted name the pricing table uses. Exact-only,
+        // so a missing dotted row never borrows a longer sibling's price by prefix.
+        if let Some(dotted) = fireworks_version_dots(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id: dotted,
+                allow_prefix_match: false,
+            });
         }
         // AGY's built-in subagents (such as browser) and native generations report
         // Gemini Flash thinking-level endpoints as `gemini-<ver>-flash-tiered`.
@@ -3265,6 +3283,45 @@ fn strip_gemini_flash_tiered_suffix(model_id: &str) -> Option<String> {
             .split('.')
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
     .then(|| format!("gemini-{version}-flash"))
+}
+
+/// Vendor namespaces whose gateways drop the vendor name from the model
+/// (`minimax/m3.1-flash`), while the pricing rows keep it (`minimax-m3.1-flash`).
+const VENDOR_SHORTHAND_NAMESPACES: &[&str] = &["minimax"];
+
+fn rejoin_vendor_shorthand(model_id: &str) -> Option<String> {
+    let (namespace, rest) = model_id.trim().rsplit_once('/')?;
+    let vendor = namespace.rsplit('/').next()?.trim().to_ascii_lowercase();
+    if !VENDOR_SHORTHAND_NAMESPACES.contains(&vendor.as_str()) {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() || rest.to_ascii_lowercase().starts_with(&vendor) {
+        return None;
+    }
+    Some(clean_model_id_for_pricing(&format!("{vendor}-{rest}")))
+}
+
+/// `glm-5p3` -> `glm-5.3`: replaces each `p` sitting between two digits.
+fn fireworks_version_dots(model_id: &str) -> Option<String> {
+    let bytes = model_id.as_bytes();
+    let mut changed = false;
+    let dotted: String = model_id
+        .char_indices()
+        .map(|(i, ch)| {
+            let is_version_dot = ch == 'p'
+                && i > 0
+                && bytes[i - 1].is_ascii_digit()
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+            if is_version_dot {
+                changed = true;
+                '.'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    changed.then_some(dotted)
 }
 
 fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {

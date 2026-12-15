@@ -3783,14 +3783,14 @@ mod codex_stack {
             body
         };
 
-        // GLM 的原生 Responses 网关不认托管 web_search：去掉工具和指向它的 tool_choice。
+        // MiMo 的原生 Responses 网关不认托管 web_search：去掉工具和指向它的 tool_choice。
         for endpoint in ["/responses", "/responses/compact"] {
             let seen = send(
                 &forwarder(true),
                 &upstream,
                 provider(&upstream, "openai_responses"),
                 endpoint,
-                with_choice("glm-5.2"),
+                with_choice("mimo-v2.6-pro"),
             )
             .await;
             assert_eq!(seen.body["tools"], json!([function.clone()]), "{endpoint}");
@@ -3803,13 +3803,13 @@ mod codex_stack {
             &upstream,
             provider(&upstream, "openai_responses"),
             "/responses",
-            body("glm-5.2", json!([{ "type": "web_search" }])),
+            body("mimo-v2.6-pro", json!([{ "type": "web_search" }])),
         )
         .await;
         assert!(seen.body.get("tools").is_none(), "{}", seen.body);
 
         // 对照：支持的上游、路由请求都原样转发。
-        for (stack, model) in [(true, "deepseek-v4-pro"), (false, "glm-5.2")] {
+        for (stack, model) in [(true, "deepseek-v4-pro"), (false, "mimo-v2.6-pro")] {
             let seen = send(
                 &forwarder(stack),
                 &upstream,

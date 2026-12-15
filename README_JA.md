@@ -111,7 +111,7 @@ Claude Code / Codex / Gemini 公式チャンネルが最安で元価格の 38% /
 
 <tr>
 <td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>本プロジェクトは SudoCode のスポンサー提供でお届けしています。SudoCode は Claude Code と Codex で共通の API エンドポイントを提供し、1 つのキーで両方のツールを利用できます。コンソールではリクエストごとのトークン使用量と料金をモデル別に確認でき、支出がひと目でわかります。CC Switch ユーザー向けの特典として、<a href="https://links.sudocode.chat/cc-switch-web">このリンク</a>から登録して QQ グループ 1030742788 に参加すると、CNY ¥10 相当の1日パスを受け取れます！</td>
+<td>本プロジェクトは SudoCode のスポンサー提供でお届けしています。SudoCode は Claude Code と Codex で共通の API エンドポイントを提供し、1 つのキーで両方のツールを利用できます。コンソールではリクエストごとのトークン使用量と料金をモデル別に確認でき、支出がひと目でわかります。CC Switch ユーザー向けの特典として、<a href="https://links.sudocode.chat/cc-switch-web">このリンク</a>から登録すると CNY ¥10 をプレゼント、チームプランは 10% オフから。QQ グループ 1030742788 に参加すると、さらにお得な情報や使い方の交流が得られます！</td>
 </tr>
 
 <tr>

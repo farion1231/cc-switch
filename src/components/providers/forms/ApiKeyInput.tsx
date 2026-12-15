@@ -7,6 +7,7 @@ import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { REQUIRED_LABEL } from "./BasicFormFields";
+import { FieldError, fieldErrorProps } from "./shared/FieldError";
 
 interface ApiKeyInputProps {
   value: string;
@@ -20,6 +21,8 @@ interface ApiKeyInputProps {
   labelAside?: React.ReactNode;
   /** 输入框下方的说明文字 */
   hint?: React.ReactNode;
+  /** 输入框下方的红字 */
+  error?: string;
 }
 
 const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
@@ -32,6 +35,7 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
   id = "apiKey",
   labelAside,
   hint,
+  error,
 }) => {
   const { t } = useTranslation();
   const [showKey, setShowKey] = useState(false);
@@ -89,6 +93,7 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
           // 只标给读屏，不用原生 required：空 Key 由表单校验弹「仍要保存」确认，
           // 原生校验会抢先拦下提交
           aria-required={required || undefined}
+          {...fieldErrorProps(id, error)}
           autoComplete="off"
           // 切成明文后手打 Key，macOS 会把首字母改成大写
           autoCorrect="off"
@@ -111,6 +116,7 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
           </button>
         )}
       </div>
+      <FieldError field={id} message={error} />
       {hint && <p className="text-caption text-fg-2">{hint}</p>}
     </div>
   );

@@ -725,6 +725,39 @@ fn responses_request_maps_input_file_content_parts() {
 }
 
 #[test]
+fn responses_request_maps_codex_audio_url_to_chat_input_audio() {
+    // Codex sends audio attachments in the Responses shape: a flat
+    // `audio_url` data URL. Chat wants bare base64 plus a format.
+    let input = json!({
+        "model": "mimo-v2.6-pro",
+        "input": [{
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Transcribe this."},
+                {"type": "input_audio", "audio_url": "data:audio/wav;base64,UklGRg=="},
+                {"type": "input_audio", "audio_url": "data:audio/mpeg;base64,SUQz"},
+                {"type": "input_audio", "audio_url": "https://example.com/a.wav"},
+                {"type": "input_audio", "file_id": "file_audio"}
+            ]
+        }]
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let content = result["messages"][0]["content"].as_array().unwrap();
+
+    assert_eq!(content.len(), 3, "remote URL and file_id have no Chat form");
+    assert_eq!(content[1]["type"], "input_audio");
+    assert_eq!(
+        content[1]["input_audio"],
+        json!({"data": "UklGRg==", "format": "wav"})
+    );
+    assert_eq!(
+        content[2]["input_audio"],
+        json!({"data": "SUQz", "format": "mp3"})
+    );
+}
+
+#[test]
 fn responses_request_does_not_emit_chat_file_for_url_only_input_file() {
     let input = json!({
         "model": "gpt-5.4",
@@ -3364,6 +3397,33 @@ fn responses_request_to_chat_extracts_tool_files_and_audio() {
     assert_eq!(
         messages[2]["content"][2]["input_audio"]["data"],
         "AUDIO_SENTINEL"
+    );
+}
+
+#[test]
+fn responses_request_to_chat_extracts_tool_audio_url() {
+    let result = convert_test_input(vec![
+        test_function_call("call_audio"),
+        test_function_output(
+            "call_audio",
+            json!({
+                "content": [{
+                    "type": "input_audio",
+                    "audio_url": "data:audio/wav;base64,AUDIO_SENTINEL"
+                }]
+            }),
+        ),
+    ]);
+    let messages = result_messages(&result);
+
+    assert_eq!(message_roles(&result), vec!["assistant", "tool", "user"]);
+    assert!(!messages[1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("AUDIO_SENTINEL"));
+    assert_eq!(
+        messages[2]["content"][1]["input_audio"],
+        json!({"data": "AUDIO_SENTINEL", "format": "wav"})
     );
 }
 

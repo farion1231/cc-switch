@@ -61,7 +61,7 @@ wire_api = "responses"
     assert!(!codex_stack_upstream_rejects_web_search(&ordinary, None));
     assert!(codex_stack_upstream_rejects_web_search(
         &ordinary,
-        Some("MiniMaxAI/MiniMax-M3")
+        Some("XiaomiMiMo/MiMo-V2.5")
     ));
 }
 

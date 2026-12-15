@@ -111,7 +111,7 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 
 <tr>
 <td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için SudoCode'a teşekkürler! SudoCode, Claude Code ve Codex'e ortak tek bir API uç noktası sunar; tek bir anahtar iki araçta da çalışır. Konsol, her isteğin token kullanımını ve maliyetini modele göre ayrıntılı gösterir; böylece harcamalarınızı her zaman takip edebilirsiniz. SudoCode, CC Switch kullanıcılarına özel bir avantaj sunuyor: <a href="https://links.sudocode.chat/cc-switch-web">Bu bağlantıdan</a> kaydolun ve 1030742788 numaralı QQ grubuna katılarak 10 CNY değerinde bir günlük kart alın!</td>
+<td>Bu projeye sponsor olduğu için SudoCode'a teşekkürler! SudoCode, Claude Code ve Codex'e ortak tek bir API uç noktası sunar; tek bir anahtar iki araçta da çalışır. Konsol, her isteğin token kullanımını ve maliyetini modele göre ayrıntılı gösterir; böylece harcamalarınızı her zaman takip edebilirsiniz. SudoCode, CC Switch kullanıcılarına özel bir avantaj sunuyor: <a href="https://links.sudocode.chat/cc-switch-web">Bu bağlantıyla</a> kaydolana 10 CNY hediye, ekip planlarında %10'dan başlayan indirim. Daha fazla fırsat ve kullanıcı sohbeti için 1030742788 numaralı QQ grubuna katılın!</td>
 </tr>
 
 <tr>

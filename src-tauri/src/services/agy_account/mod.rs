@@ -523,8 +523,8 @@ impl AgyAccountManager {
         Ok(())
     }
 
-    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接。
-    #[allow(dead_code)]
+    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接（只给测试用）。
+    #[cfg(test)]
     pub async fn start_login_acp(&self, bin: &Path) -> Result<LoginStart, AppError> {
         self.start_login_in_app(bin, acp_login::InAppLoginMode::AcpLogin)
             .await

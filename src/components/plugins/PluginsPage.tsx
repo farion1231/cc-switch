@@ -75,6 +75,7 @@ import {
   PLUGIN_LOGIN_COMMAND,
   PLUGIN_NEEDS_TERMINAL_CONFIRM,
   PLUGIN_UPDATE_NEEDS_REINSTALL,
+  PLUGIN_UPDATE_UNSUPPORTED_SOURCE,
   pluginsApi,
   type PluginActionOutcome,
   type PluginApp,
@@ -402,7 +403,9 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
         describeError: (error) =>
           error === PLUGIN_UPDATE_NEEDS_REINSTALL
             ? t("pluginsPage.toast.updateNeedsReinstall")
-            : undefined,
+            : error === PLUGIN_UPDATE_UNSUPPORTED_SOURCE
+              ? t("pluginsPage.toast.updateUnsupportedSource")
+              : undefined,
       },
     );
 

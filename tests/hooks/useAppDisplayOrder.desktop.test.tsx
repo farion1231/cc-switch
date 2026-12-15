@@ -66,6 +66,8 @@ describe("desktop application display order", () => {
       ).toEqual({
         connected: false,
         installed: true,
+        appFound: true,
+        official: null,
       });
     },
   );
