@@ -5314,7 +5314,9 @@ wire_api = "responses"
                 "https://api.example".into(),
                 "key".into(),
             );
-            universal.apps.claude = true;
+            universal
+                .apps
+                .set_enabled(&crate::app_config::AppType::Claude, true);
             // 只有文件头、没有像素数据的「PNG」
             universal.icon =
                 Some("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAAA=".into());
@@ -5343,9 +5345,15 @@ wire_api = "responses"
                 "https://old.example".into(),
                 "old-key".into(),
             );
-            universal.apps.claude = true;
-            universal.apps.codex = true;
-            universal.apps.gemini = true;
+            universal
+                .apps
+                .set_enabled(&crate::app_config::AppType::Claude, true);
+            universal
+                .apps
+                .set_enabled(&crate::app_config::AppType::Codex, true);
+            universal
+                .apps
+                .set_enabled(&crate::app_config::AppType::Gemini, true);
             universal.meta = Some(
                 serde_json::from_value(json!({
                     "usage_script": {"enabled": false, "language": "javascript", "code": "parent"}
@@ -5454,11 +5462,16 @@ wire_api = "responses"
                 "https://api.new.example".to_string(),
                 "new-key".to_string(),
             );
-            universal.apps.claude = true;
-            universal.models.claude = Some(ClaudeModelConfig {
-                model: Some("claude-sonnet-4".to_string()),
-                ..Default::default()
-            });
+            universal
+                .apps
+                .set_enabled(&crate::app_config::AppType::Claude, true);
+            let _ = universal.models.set_typed(
+                &crate::app_config::AppType::Claude,
+                &ClaudeModelConfig {
+                    model: Some("claude-sonnet-4".to_string()),
+                    ..Default::default()
+                },
+            );
             state
                 .db
                 .save_universal_provider(&universal)
@@ -9441,17 +9454,11 @@ impl ProviderService {
 
         // 删除生成的子供应商
         if let Some(p) = provider {
-            if p.apps.claude {
-                let claude_id = format!("universal-claude-{id}");
-                let _ = state.db.delete_provider(&AppType::Claude, &claude_id);
-            }
-            if p.apps.codex {
-                let codex_id = format!("universal-codex-{id}");
-                let _ = state.db.delete_provider(&AppType::Codex, &codex_id);
-            }
-            if p.apps.gemini {
-                let gemini_id = format!("universal-gemini-{id}");
-                let _ = state.db.delete_provider(&AppType::Gemini, &gemini_id);
+            for target in crate::provider::universal_targets() {
+                let app = target.app();
+                if p.apps.is_enabled(&app) {
+                    let _ = state.db.delete_provider(&app, &target.child_id(id));
+                }
             }
         }
 
@@ -9468,90 +9475,37 @@ impl ProviderService {
         icon::validate_icon(provider.icon.as_deref())?;
 
         // Keep DB and live projections in sync independently per application:
-        // one broken config file must not prevent the other two apps from being
+        // one broken config file must not prevent the other apps from being
         // updated, but it must still be reported instead of returning success.
         let mut live_failures = Vec::new();
 
-        // 同步到 Claude
-        if let Some(mut claude_provider) = provider.to_claude_provider() {
-            // 合并已有配置
-            if let Some(existing) = state
-                .db
-                .get_provider_by_id(&claude_provider.id, &AppType::Claude)?
-            {
-                let mut merged = existing.settings_config.clone();
-                Self::merge_json(&mut merged, &claude_provider.settings_config);
-                claude_provider.settings_config = merged;
-                // 已有子供应商的应用专属配置与排序不属于统一供应商管理的字段。
-                claude_provider.meta = existing.meta;
-                claude_provider.created_at = existing.created_at;
-                claude_provider.sort_index = existing.sort_index;
+        for target in crate::provider::universal_targets() {
+            let app = target.app();
+            match target.build(&provider) {
+                Some(mut child) => {
+                    // 合并已有配置
+                    if let Some(existing) = state.db.get_provider_by_id(&child.id, &app)? {
+                        let mut merged = existing.settings_config.clone();
+                        Self::merge_json(&mut merged, &child.settings_config);
+                        child.settings_config = merged;
+                        // 已有子供应商的应用专属配置与排序不属于统一供应商管理的字段。
+                        child.meta = existing.meta;
+                        child.created_at = existing.created_at;
+                        child.sort_index = existing.sort_index;
+                    }
+                    state.db.save_provider(&app, &child)?;
+                    Self::project_universal_child_to_live(
+                        state,
+                        app.clone(),
+                        &child.id,
+                        &mut live_failures,
+                    );
+                }
+                None => {
+                    // 该应用未启用，删除之前生成的子供应商
+                    let _ = state.db.delete_provider(&app, &target.child_id(id));
+                }
             }
-            state.db.save_provider(&AppType::Claude, &claude_provider)?;
-            Self::project_universal_child_to_live(
-                state,
-                AppType::Claude,
-                &claude_provider.id,
-                &mut live_failures,
-            );
-        } else {
-            // 如果禁用了 Claude，删除对应的子供应商
-            let claude_id = format!("universal-claude-{id}");
-            let _ = state.db.delete_provider(&AppType::Claude, &claude_id);
-        }
-
-        // 同步到 Codex
-        if let Some(mut codex_provider) = provider.to_codex_provider() {
-            // 合并已有配置
-            if let Some(existing) = state
-                .db
-                .get_provider_by_id(&codex_provider.id, &AppType::Codex)?
-            {
-                let mut merged = existing.settings_config.clone();
-                Self::merge_json(&mut merged, &codex_provider.settings_config);
-                codex_provider.settings_config = merged;
-                // 已有子供应商的应用专属配置与排序不属于统一供应商管理的字段。
-                codex_provider.meta = existing.meta;
-                codex_provider.created_at = existing.created_at;
-                codex_provider.sort_index = existing.sort_index;
-            }
-            state.db.save_provider(&AppType::Codex, &codex_provider)?;
-            Self::project_universal_child_to_live(
-                state,
-                AppType::Codex,
-                &codex_provider.id,
-                &mut live_failures,
-            );
-        } else {
-            let codex_id = format!("universal-codex-{id}");
-            let _ = state.db.delete_provider(&AppType::Codex, &codex_id);
-        }
-
-        // 同步到 Gemini
-        if let Some(mut gemini_provider) = provider.to_gemini_provider() {
-            // 合并已有配置
-            if let Some(existing) = state
-                .db
-                .get_provider_by_id(&gemini_provider.id, &AppType::Gemini)?
-            {
-                let mut merged = existing.settings_config.clone();
-                Self::merge_json(&mut merged, &gemini_provider.settings_config);
-                gemini_provider.settings_config = merged;
-                // 已有子供应商的应用专属配置与排序不属于统一供应商管理的字段。
-                gemini_provider.meta = existing.meta;
-                gemini_provider.created_at = existing.created_at;
-                gemini_provider.sort_index = existing.sort_index;
-            }
-            state.db.save_provider(&AppType::Gemini, &gemini_provider)?;
-            Self::project_universal_child_to_live(
-                state,
-                AppType::Gemini,
-                &gemini_provider.id,
-                &mut live_failures,
-            );
-        } else {
-            let gemini_id = format!("universal-gemini-{id}");
-            let _ = state.db.delete_provider(&AppType::Gemini, &gemini_id);
         }
 
         if live_failures.is_empty() {

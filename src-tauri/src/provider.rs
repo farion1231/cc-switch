@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
+use crate::app_config::AppType;
 use crate::provider_kind::ProviderKind;
 
 pub(crate) fn parse_billing_multiplier(raw: &str) -> Result<rust_decimal::Decimal, String> {
@@ -833,15 +834,51 @@ impl ProviderManager {
 // 统一供应商（Universal Provider）- 跨应用共享配置
 // ============================================================================
 
-/// 统一供应商的应用启用状态
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UniversalProviderApps {
-    #[serde(default)]
-    pub claude: bool,
-    #[serde(default)]
-    pub codex: bool,
-    #[serde(default)]
-    pub gemini: bool,
+/// 早期版本固定存在的三个应用。反序列化时缺失的会补成 `false`，保证前端拿到的
+/// JSON 始终包含这三个键（与旧格式一致）。
+const LEGACY_UNIVERSAL_APPS: [&str; 3] = ["claude", "codex", "gemini"];
+
+/// 统一供应商的应用启用状态：应用 id（如 `"claude"`）-> 是否启用。
+///
+/// 序列化为 `{"claude": true, ...}`，与旧的固定三字段结构格式相同，
+/// 所以已有数据和前端类型不需要改动。
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct UniversalProviderApps(pub std::collections::BTreeMap<String, bool>);
+
+impl Default for UniversalProviderApps {
+    fn default() -> Self {
+        let mut map = std::collections::BTreeMap::new();
+        for app in LEGACY_UNIVERSAL_APPS {
+            map.insert(app.to_string(), false);
+        }
+        Self(map)
+    }
+}
+
+impl<'de> Deserialize<'de> for UniversalProviderApps {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut map = std::collections::BTreeMap::<String, bool>::deserialize(deserializer)?;
+        for app in LEGACY_UNIVERSAL_APPS {
+            map.entry(app.to_string()).or_insert(false);
+        }
+        Ok(Self(map))
+    }
+}
+
+impl UniversalProviderApps {
+    /// 该应用是否启用统一供应商。
+    pub fn is_enabled(&self, app: &crate::app_config::AppType) -> bool {
+        self.0.get(app.as_str()).copied().unwrap_or(false)
+    }
+
+    /// 设置该应用的启用状态。
+    pub fn set_enabled(&mut self, app: &crate::app_config::AppType, enabled: bool) {
+        self.0.insert(app.as_str().to_string(), enabled);
+    }
 }
 
 /// Claude 模型配置
@@ -884,15 +921,46 @@ pub struct GeminiModelConfig {
     pub model: Option<String>,
 }
 
-/// 各应用的模型配置
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UniversalProviderModels {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub claude: Option<ClaudeModelConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub codex: Option<CodexModelConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gemini: Option<GeminiModelConfig>,
+/// 各应用的模型配置：应用 id -> 该应用自己的配置对象。
+///
+/// 用原始 JSON 保存，让新应用不需要改这个结构；读取时再按应用解析成对应的类型。
+/// 序列化结果与旧的 `{claude?, codex?, gemini?}` 结构相同。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(transparent)]
+pub struct UniversalProviderModels(pub std::collections::BTreeMap<String, Value>);
+
+impl UniversalProviderModels {
+    /// 读取某个应用的模型配置。缺失或格式不对时返回 `None`。
+    pub fn get_typed<T: serde::de::DeserializeOwned>(
+        &self,
+        app: &crate::app_config::AppType,
+    ) -> Option<T> {
+        let raw = self.0.get(app.as_str())?;
+        if raw.is_null() {
+            return None;
+        }
+        match serde_json::from_value::<T>(raw.clone()) {
+            Ok(config) => Some(config),
+            Err(err) => {
+                log::warn!(
+                    "统一供应商的 {} 模型配置格式不正确，已忽略: {err}",
+                    app.as_str()
+                );
+                None
+            }
+        }
+    }
+
+    /// 写入某个应用的模型配置。
+    pub fn set_typed<T: Serialize>(
+        &mut self,
+        app: &crate::app_config::AppType,
+        config: &T,
+    ) -> Result<(), serde_json::Error> {
+        self.0
+            .insert(app.as_str().to_string(), serde_json::to_value(config)?);
+        Ok(())
+    }
 }
 
 /// 统一供应商（跨应用共享配置）
@@ -972,11 +1040,12 @@ impl UniversalProvider {
 
     /// 生成 Claude 供应商配置
     pub fn to_claude_provider(&self) -> Option<Provider> {
-        if !self.apps.claude {
+        if !self.apps.is_enabled(&AppType::Claude) {
             return None;
         }
 
-        let models = self.models.claude.as_ref();
+        let models = self.models.get_typed::<ClaudeModelConfig>(&AppType::Claude);
+        let models = models.as_ref();
         let model = models
             .and_then(|m| m.model.clone())
             .unwrap_or_else(|| "claude-sonnet-4-20250514".to_string());
@@ -1019,11 +1088,12 @@ impl UniversalProvider {
 
     /// 生成 Codex 供应商配置
     pub fn to_codex_provider(&self) -> Option<Provider> {
-        if !self.apps.codex {
+        if !self.apps.is_enabled(&AppType::Codex) {
             return None;
         }
 
-        let models = self.models.codex.as_ref();
+        let models = self.models.get_typed::<CodexModelConfig>(&AppType::Codex);
+        let models = models.as_ref();
         let model = models
             .and_then(|m| m.model.clone())
             .unwrap_or_else(|| "gpt-4o".to_string());
@@ -1083,11 +1153,12 @@ requires_openai_auth = true"#
 
     /// 生成 Gemini 供应商配置
     pub fn to_gemini_provider(&self) -> Option<Provider> {
-        if !self.apps.gemini {
+        if !self.apps.is_enabled(&AppType::Gemini) {
             return None;
         }
 
-        let models = self.models.gemini.as_ref();
+        let models = self.models.get_typed::<GeminiModelConfig>(&AppType::Gemini);
+        let models = models.as_ref();
         let model = models
             .and_then(|m| m.model.clone())
             .unwrap_or_else(|| "gemini-2.5-pro".to_string());
@@ -1325,8 +1396,117 @@ pub struct ZCodeModelModalities {
     pub output: Vec<String>,
 }
 
+// ============================================================================
+// 统一供应商的应用注册表
+// ============================================================================
+
+/// 一个会接收统一供应商的应用。新增应用时实现这个 trait 并加入 [`universal_targets`]。
+pub trait UniversalTarget: Sync {
+    /// 对应的应用。
+    fn app(&self) -> AppType;
+
+    /// 由统一供应商生成该应用的子供应商；该应用未启用时返回 `None`。
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider>;
+
+    /// 子供应商的 ID（`universal-{app}-{统一供应商 id}`）。
+    fn child_id(&self, universal_id: &str) -> String {
+        format!("universal-{}-{universal_id}", self.app().as_str())
+    }
+}
+
+struct ClaudeUniversalTarget;
+struct CodexUniversalTarget;
+struct GeminiUniversalTarget;
+
+impl UniversalTarget for ClaudeUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Claude
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_claude_provider()
+    }
+}
+
+impl UniversalTarget for CodexUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Codex
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_codex_provider()
+    }
+}
+
+impl UniversalTarget for GeminiUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Gemini
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_gemini_provider()
+    }
+}
+
+static CLAUDE_TARGET: ClaudeUniversalTarget = ClaudeUniversalTarget;
+static CODEX_TARGET: CodexUniversalTarget = CodexUniversalTarget;
+static GEMINI_TARGET: GeminiUniversalTarget = GeminiUniversalTarget;
+
+/// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 3] =
+    [&CLAUDE_TARGET, &CODEX_TARGET, &GEMINI_TARGET];
+
+pub fn universal_targets() -> &'static [&'static dyn UniversalTarget] {
+    &UNIVERSAL_TARGETS
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn universal_provider_keeps_legacy_json_shape() {
+        use super::UniversalProvider;
+        // 旧格式：固定三字段 apps 和 models；新结构读入后再写出，形状必须一致。
+        let legacy = json!({
+            "id": "legacy",
+            "name": "Legacy",
+            "providerType": "newapi",
+            "apps": {"claude": true, "codex": false, "gemini": true},
+            "baseUrl": "https://gw.example",
+            "apiKey": "k",
+            "models": {"claude": {"model": "claude-x"}, "codex": {"model": "gpt-x", "reasoningEffort": "low"}}
+        });
+        let provider: UniversalProvider = serde_json::from_value(legacy).unwrap();
+        assert!(provider
+            .apps
+            .is_enabled(&crate::app_config::AppType::Claude));
+        assert!(!provider.apps.is_enabled(&crate::app_config::AppType::Codex));
+        assert!(provider
+            .apps
+            .is_enabled(&crate::app_config::AppType::Gemini));
+        assert!(provider.to_claude_provider().is_some());
+        assert!(provider.to_codex_provider().is_none());
+
+        let out = serde_json::to_value(&provider).unwrap();
+        assert_eq!(
+            out["apps"],
+            json!({"claude": true, "codex": false, "gemini": true})
+        );
+        assert_eq!(out["models"]["claude"]["model"], json!("claude-x"));
+        assert!(out["models"].get("gemini").is_none());
+
+        // 缺失的应用键补成 false，前端仍能拿到三个布尔值。
+        let sparse: UniversalProvider = serde_json::from_value(json!({
+            "id": "s", "name": "S", "providerType": "custom", "apps": {"claude": true},
+            "baseUrl": "", "apiKey": ""
+        }))
+        .unwrap();
+        let sparse_out = serde_json::to_value(&sparse).unwrap();
+        assert_eq!(
+            sparse_out["apps"],
+            json!({"claude": true, "codex": false, "gemini": false})
+        );
+    }
+
     use super::{
         ClaudeModelConfig, CodexCopilotApiFormat, CodexModelConfig, GeminiModelConfig,
         LocalProxyRequestOverrides, OpenCodeProviderConfig, Provider, ProviderManager,
@@ -1592,13 +1772,18 @@ mod tests {
             "https://api.example.com".to_string(),
             "api-key".to_string(),
         );
-        universal.apps.claude = true;
-        universal.models.claude = Some(ClaudeModelConfig {
-            model: Some("claude-main".to_string()),
-            haiku_model: Some("claude-haiku".to_string()),
-            sonnet_model: Some("claude-sonnet".to_string()),
-            opus_model: Some("claude-opus".to_string()),
-        });
+        universal
+            .apps
+            .set_enabled(&crate::app_config::AppType::Claude, true);
+        let _ = universal.models.set_typed(
+            &crate::app_config::AppType::Claude,
+            &ClaudeModelConfig {
+                model: Some("claude-main".to_string()),
+                haiku_model: Some("claude-haiku".to_string()),
+                sonnet_model: Some("claude-sonnet".to_string()),
+                opus_model: Some("claude-opus".to_string()),
+            },
+        );
 
         let provider = universal.to_claude_provider().expect("claude provider");
 
@@ -1657,11 +1842,16 @@ mod tests {
             "https://api.example.com".to_string(),
             "api-key".to_string(),
         );
-        universal.apps.codex = true;
-        universal.models.codex = Some(CodexModelConfig {
-            model: Some("gpt-4o-mini".to_string()),
-            reasoning_effort: Some("low".to_string()),
-        });
+        universal
+            .apps
+            .set_enabled(&crate::app_config::AppType::Codex, true);
+        let _ = universal.models.set_typed(
+            &crate::app_config::AppType::Codex,
+            &CodexModelConfig {
+                model: Some("gpt-4o-mini".to_string()),
+                reasoning_effort: Some("low".to_string()),
+            },
+        );
 
         let provider = universal.to_codex_provider().expect("codex provider");
         let config = provider
@@ -1689,7 +1879,9 @@ mod tests {
             "https://api.example.com/v1".to_string(),
             "api-key".to_string(),
         );
-        universal.apps.codex = true;
+        universal
+            .apps
+            .set_enabled(&crate::app_config::AppType::Codex, true);
 
         let provider = universal.to_codex_provider().expect("codex provider");
         let config = provider
@@ -1723,7 +1915,9 @@ mod tests {
             "https://api.example.com".to_string(),
             "api-key".to_string(),
         );
-        universal.apps.gemini = true;
+        universal
+            .apps
+            .set_enabled(&crate::app_config::AppType::Gemini, true);
 
         let provider = universal.to_gemini_provider().expect("gemini provider");
 
@@ -1745,10 +1939,15 @@ mod tests {
             "https://api.example.com".to_string(),
             "api-key".to_string(),
         );
-        universal.apps.gemini = true;
-        universal.models.gemini = Some(GeminiModelConfig {
-            model: Some("gemini-custom".to_string()),
-        });
+        universal
+            .apps
+            .set_enabled(&crate::app_config::AppType::Gemini, true);
+        let _ = universal.models.set_typed(
+            &crate::app_config::AppType::Gemini,
+            &GeminiModelConfig {
+                model: Some("gemini-custom".to_string()),
+            },
+        );
 
         let provider = universal.to_gemini_provider().expect("gemini provider");
 
@@ -1782,7 +1981,7 @@ mod tests {
             "https://api.openai.com".to_string(),
             "sk-test".to_string(),
         );
-        p.apps.codex = true;
+        p.apps.set_enabled(&crate::app_config::AppType::Codex, true);
 
         let provider = p.to_codex_provider().expect("should build codex provider");
         let toml = provider
@@ -1803,7 +2002,7 @@ mod tests {
             "https://example.com/openai".to_string(),
             "sk-test".to_string(),
         );
-        p.apps.codex = true;
+        p.apps.set_enabled(&crate::app_config::AppType::Codex, true);
 
         let provider = p.to_codex_provider().expect("should build codex provider");
         let toml = provider
