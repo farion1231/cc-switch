@@ -892,10 +892,9 @@ pub(crate) fn bind_codex(
             }
             for text in &texts[2..] {
                 if let Some(route) = existing_provider_node(text, "openai-codex")? {
-                    if ["api", "baseURL", "apiKeyEnv", "headers"]
-                        .iter()
-                        .any(|key| !route[*key].is_null())
-                    {
+                    let route = serde_json::to_value(route)
+                        .map_err(|_| AppError::Config("Invalid DSH openai-codex route".into()))?;
+                    if !route.is_object() || provider_is_custom_codex(&route) {
                         return Err(AppError::Conflict(
                             "The existing openai-codex provider uses custom connection settings; rename it in DSH before binding an account".into(),
                         ));
@@ -1894,8 +1893,7 @@ pub(crate) fn provider_is_custom_codex(config: &Value) -> bool {
     ]
     .into_iter()
     .flatten()
-    .filter_map(Value::as_str)
-    .any(|credential| !credential.trim().is_empty())
+    .any(|value| !value.is_null() && value.as_str().is_none_or(|s| !s.trim().is_empty()))
         || [config.get("headers"), config.pointer("/options/headers")]
             .into_iter()
             .flatten()
@@ -4053,6 +4051,31 @@ mod tests {
         ));
         assert_eq!(read_text(&web).unwrap(), original_web);
         assert_eq!(read_text(&desktop).unwrap(), override_text);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn codex_binding_accepts_empty_native_route_fields() {
+        let home = DshHome::new();
+        init_profiles(home.dir.path(), &["web"]);
+        fs::write(profile_path("web"), "- id: llm-pi-ai\n  config:\n    providers:\n      openai-codex: {headers: {}, api: '', apiKeyEnv: '', baseURL: ''}\n").unwrap();
+        let snapshot = CodexGrantGuard::acquire_for_binding(None)
+            .unwrap()
+            .snapshot();
+        bind_codex(
+            "owner",
+            json!({"type":"oauth","refresh":"new"}),
+            None,
+            &snapshot,
+            Some(&json!({"name":"Codex"})),
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(codex_binding().unwrap().as_deref(), Some("owner"));
+        assert!(provider_is_custom_codex(
+            &json!({"headers":{"X-Client":"custom"}})
+        ));
+        assert!(provider_is_custom_codex(&json!({"api":{}})));
     }
 
     #[test]

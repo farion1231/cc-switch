@@ -112,12 +112,15 @@ export function isDshCodexOAuthRoute(
     options?.baseURL,
   ];
   const hasConnection = connectionValues.some(
-    (value) => typeof value === "string" && value.trim() !== "",
+    (value) =>
+      value != null && (typeof value !== "string" || value.trim() !== ""),
   );
   const hasHeaders = [settings?.headers, options?.headers].some(
     (value) =>
       value != null &&
-      (typeof value !== "object" || Object.keys(value).length > 0),
+      (typeof value !== "object" ||
+        Array.isArray(value) ||
+        Object.keys(value).length > 0),
   );
   return !hasConnection && !hasHeaders;
 }

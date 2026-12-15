@@ -76,9 +76,7 @@ pub async fn dsh_codex_bind(
             .get_provider_by_id("openai-codex", &AppType::Dsh)
             .map_err(|e| e.to_string())?
         {
-            provider.meta = saved.meta;
-            provider.created_at = saved.created_at;
-            provider.sort_index = saved.sort_index;
+            preserve_saved_codex_metadata(provider, saved)?;
         }
     }
     if let Some(provider) = provider.as_mut() {
@@ -142,4 +140,37 @@ pub async fn dsh_codex_usage_update(
         .db
         .save_provider(&AppType::Dsh, &provider)
         .map_err(|e| e.to_string())
+}
+
+fn preserve_saved_codex_metadata(
+    provider: &mut crate::provider::Provider,
+    saved: crate::provider::Provider,
+) -> Result<(), String> {
+    if crate::dsh_config::provider_is_custom_codex(&saved.settings_config) {
+        return Err("A saved custom openai-codex provider already exists. Rename it before binding an account.".into());
+    }
+    provider.meta = saved.meta;
+    provider.created_at = saved.created_at;
+    provider.sort_index = saved.sort_index;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::Provider;
+    use serde_json::json;
+
+    #[test]
+    fn dsh_codex_metadata_merge_rejects_saved_custom_provider() {
+        let mut draft = Provider::with_id("openai-codex".into(), "Codex".into(), json!({}), None);
+        let mut saved = draft.clone();
+        saved.sort_index = Some(3);
+        saved.settings_config = json!({"options":{"baseURL":"https://example.com"}});
+        assert!(preserve_saved_codex_metadata(&mut draft, saved.clone()).is_err());
+        assert_ne!(draft.sort_index, Some(3));
+        saved.settings_config = json!({"options":{"headers":{}, "apiKey":""}});
+        preserve_saved_codex_metadata(&mut draft, saved).unwrap();
+        assert_eq!(draft.sort_index, Some(3));
+    }
 }

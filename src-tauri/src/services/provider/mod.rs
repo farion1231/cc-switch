@@ -6067,6 +6067,49 @@ impl ProviderService {
         base_url.trim().trim_end_matches('/').to_string()
     }
 
+    /// Return false when the projected row must not be persisted.
+    fn project_dsh_codex_provider(provider: &mut Provider, native: Option<&Value>) -> bool {
+        use crate::dsh_config::provider_is_custom_codex;
+        // Listing runs before binding. Do not replace an inactive custom card
+        // with an unrelated native OAuth route that happens to use the same ID.
+        let collision = native.is_some_and(|config| !provider_is_custom_codex(config))
+            && provider_is_custom_codex(&provider.settings_config);
+        if let Some(config) = native.filter(|_| !collision) {
+            if let Some(name) = config.get("name").and_then(Value::as_str) {
+                provider.name = name.into();
+            }
+            provider.settings_config = config.clone();
+        }
+        Self::set_provider_live_config_managed(provider, native.is_some() && !collision);
+        let meta = provider.meta.get_or_insert_with(Default::default);
+        let managed = meta.has_managed_account_binding("codex_oauth");
+        if provider_is_custom_codex(&provider.settings_config) {
+            if managed {
+                meta.auth_binding = None;
+            }
+            return !collision;
+        }
+        match crate::dsh_config::codex_binding() {
+            Ok(account_id) => {
+                if account_id.is_some() || managed {
+                    meta.auth_binding = Some(crate::provider::AuthBinding {
+                        source: crate::provider::AuthBindingSource::ManagedAccount,
+                        auth_provider: Some("codex_oauth".into()),
+                        account_id,
+                    });
+                }
+                true
+            }
+            Err(error) => {
+                log::warn!("Cannot read the DSH Codex account binding: {error}");
+                if managed {
+                    meta.auth_binding = None;
+                }
+                false
+            }
+        }
+    }
+
     /// List all providers for an app type
     pub fn list(
         state: &AppState,
@@ -6107,7 +6150,13 @@ impl ProviderService {
                 // 有读不出来的行时不合并：按「库里没有」补存原生条目会盖掉那一行。
                 Err(error) => {
                     log::warn!("Not merging native {app_type:?} providers: {error}");
-                    return Ok(state.db.get_provider_rows(&app_type)?.readable);
+                    let mut readable = state.db.get_provider_rows(&app_type)?.readable;
+                    if app_type == AppType::Dsh {
+                        if let Some(provider) = readable.get_mut("openai-codex") {
+                            Self::project_dsh_codex_provider(provider, native.get("openai-codex"));
+                        }
+                    }
+                    return Ok(readable);
                 }
             };
             let nicknames = if app_type == AppType::Kimi {
@@ -6125,40 +6174,19 @@ impl ProviderService {
                 }
             }
             for (id, provider) in &mut saved {
-                if let Some(config) = native.get(id) {
-                    if let Some(name) = config.get("name").and_then(Value::as_str) {
-                        provider.name = name.into();
-                    }
-                    provider.settings_config = config.clone();
-                }
                 if app_type == AppType::Dsh && id == "openai-codex" {
-                    if crate::dsh_config::provider_is_custom_codex(&provider.settings_config) {
-                        if let Some(meta) = &mut provider.meta {
-                            if meta.has_managed_account_binding("codex_oauth") {
-                                meta.auth_binding = None;
-                            }
-                        }
-                    } else {
-                        match crate::dsh_config::codex_binding() {
-                            Ok(account_id) => {
-                                let meta = provider.meta.get_or_insert_with(Default::default);
-                                if account_id.is_some()
-                                    || meta.has_managed_account_binding("codex_oauth")
-                                {
-                                    meta.auth_binding = Some(crate::provider::AuthBinding {
-                                        source: crate::provider::AuthBindingSource::ManagedAccount,
-                                        auth_provider: Some("codex_oauth".into()),
-                                        account_id,
-                                    });
-                                }
-                            }
-                            Err(error) => {
-                                log::warn!("Cannot read the DSH Codex account binding: {error}")
-                            }
-                        }
+                    if !Self::project_dsh_codex_provider(provider, native.get(id)) {
+                        continue;
                     }
+                } else {
+                    if let Some(config) = native.get(id) {
+                        if let Some(name) = config.get("name").and_then(Value::as_str) {
+                            provider.name = name.into();
+                        }
+                        provider.settings_config = config.clone();
+                    }
+                    Self::set_provider_live_config_managed(provider, native.contains_key(id));
                 }
-                Self::set_provider_live_config_managed(provider, native.contains_key(id));
                 if app_type == AppType::Kimi {
                     crate::kimi_config::normalize_provider_identity(
                         provider,
