@@ -1945,6 +1945,7 @@
       "saveAnyway": "Yine de kaydet"
     },
     "configJsonError": "Yapılandırma JSON biçim hatası, lütfen sözdizimini kontrol edin",
+    "configTomlError": "config.toml biçim hatası, lütfen sözdizimini kontrol edin",
     "authJsonRequired": "auth.json bir JSON nesnesi olmalıdır",
     "authJsonError": "auth.json biçim hatası, lütfen JSON sözdizimini kontrol edin",
     "fillAuthJson": "Lütfen auth.json yapılandırmasını doldurun",
@@ -3396,6 +3397,8 @@
     "removeModel": "Modeli kaldır",
     "reasoning": "Genişletilmiş Düşünmeyi Destekler",
     "inputTypes": "Giriş Türleri",
+    "inputTypeText": "Metin",
+    "inputTypeImage": "Görsel",
     "modelCost": "Maliyet ($/milyon token)",
     "inputCost": "Girdi",
     "outputCost": "Çıktı",

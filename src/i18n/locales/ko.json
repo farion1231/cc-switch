@@ -2032,6 +2032,7 @@
       "saveAnyway": "무시하고 저장"
     },
     "configJsonError": "설정 JSON 형식 오류입니다. 구문을 확인하세요.",
+    "configTomlError": "config.toml 형식 오류입니다. 구문을 확인하세요.",
     "authJsonRequired": "auth.json은 JSON 객체여야 합니다.",
     "authJsonError": "auth.json 형식 오류입니다. JSON 구문을 확인하세요.",
     "fillAuthJson": "auth.json 설정을 입력하세요.",
@@ -3483,6 +3484,8 @@
     "removeModel": "모델 제거",
     "reasoning": "확장 추론 지원",
     "inputTypes": "입력 유형",
+    "inputTypeText": "텍스트",
+    "inputTypeImage": "이미지",
     "modelCost": "비용($/백만 토큰)",
     "inputCost": "입력",
     "outputCost": "출력",

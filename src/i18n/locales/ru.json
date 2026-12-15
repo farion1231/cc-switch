@@ -2032,6 +2032,7 @@
       "saveAnyway": "Сохранить всё равно"
     },
     "configJsonError": "Ошибка формата JSON конфигурации, проверьте синтаксис",
+    "configTomlError": "Ошибка формата config.toml, проверьте синтаксис",
     "authJsonRequired": "auth.json должен быть JSON-объектом",
     "authJsonError": "Ошибка формата auth.json, проверьте синтаксис JSON",
     "fillAuthJson": "Заполните конфигурацию auth.json",
@@ -3481,6 +3482,8 @@
     "removeModel": "Удалить модель",
     "reasoning": "Режим рассуждения",
     "inputTypes": "Типы входа",
+    "inputTypeText": "Текст",
+    "inputTypeImage": "Изображение",
     "modelCost": "Стоимость ($/млн токенов)",
     "inputCost": "Стоимость входа ($/М токенов)",
     "outputCost": "Стоимость выхода ($/М токенов)",

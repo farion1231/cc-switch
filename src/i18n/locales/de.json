@@ -2032,6 +2032,7 @@
       "saveAnyway": "Trotzdem speichern"
     },
     "configJsonError": "Konfigurations-JSON ist fehlerhaft, bitte Syntax prüfen",
+    "configTomlError": "config.toml ist fehlerhaft, bitte Syntax prüfen",
     "authJsonRequired": "auth.json muss ein JSON-Objekt sein",
     "authJsonError": "Format von auth.json ist fehlerhaft, bitte JSON-Syntax prüfen",
     "fillAuthJson": "Bitte auth.json-Konfiguration eingeben",
@@ -3483,6 +3484,8 @@
     "removeModel": "Modell entfernen",
     "reasoning": "Unterstützt erweitertes Denken",
     "inputTypes": "Eingabetypen",
+    "inputTypeText": "Text",
+    "inputTypeImage": "Bild",
     "modelCost": "Kosten ($/Million Token)",
     "inputCost": "Eingabe",
     "outputCost": "Ausgabe",

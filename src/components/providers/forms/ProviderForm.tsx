@@ -965,8 +965,11 @@ function ProviderFormFull({
         : "",
     );
 
-  const { configError: codexConfigError, debouncedValidate } =
-    useCodexTomlValidation();
+  const {
+    configError: codexConfigError,
+    debouncedValidate,
+    validateToml: validateCodexToml,
+  } = useCodexTomlValidation();
 
   const handleCodexConfigChange = useCallback(
     (value: string) => {
@@ -1546,6 +1549,11 @@ function ProviderFormFull({
     // settings.json 编辑器里的 JSON 写坏了：保存时会悄悄退回旧配置、丢掉改动，先拦下
     if (usesGeminiStyleForm(appId) && geminiConfigError) {
       toast.error(t("providerForm.configJsonError"));
+      return;
+    }
+    // config.toml 同理：编辑器的校验有 500ms 防抖，保存时当场再校验一次
+    if (appId === "codex" && !validateCodexToml(codexConfig ?? "")) {
+      toast.error(t("providerForm.configTomlError"));
       return;
     }
     if (

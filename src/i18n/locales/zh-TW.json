@@ -2032,6 +2032,7 @@
       "saveAnyway": "仍要儲存"
     },
     "configJsonError": "設定 JSON 格式錯誤，請檢查語法",
+    "configTomlError": "config.toml 格式錯誤，請檢查語法",
     "authJsonRequired": "auth.json 必須是 JSON 物件",
     "authJsonError": "auth.json 格式錯誤，請檢查 JSON 語法",
     "fillAuthJson": "請填寫 auth.json 設定",
@@ -3483,6 +3484,8 @@
     "removeModel": "移除模型",
     "reasoning": "支援擴展思考",
     "inputTypes": "輸入類型",
+    "inputTypeText": "文字",
+    "inputTypeImage": "圖片",
     "modelCost": "成本（$/百萬 Token）",
     "inputCost": "輸入",
     "outputCost": "輸出",

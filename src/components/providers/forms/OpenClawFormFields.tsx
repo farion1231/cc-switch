@@ -478,7 +478,11 @@ export function OpenClawFormFields({
                                   handleModelChange(index, "input", next);
                                 }}
                               />
-                              <span className="text-xs">{type}</span>
+                              <span className="text-xs">
+                                {type === "text"
+                                  ? t("openclaw.inputTypeText")
+                                  : t("openclaw.inputTypeImage")}
+                              </span>
                             </label>
                           ))}
                         </div>

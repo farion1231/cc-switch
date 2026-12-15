@@ -2032,6 +2032,7 @@
       "saveAnyway": "それでも保存"
     },
     "configJsonError": "Config JSON の形式が正しくありません。構文を確認してください",
+    "configTomlError": "config.toml の形式が正しくありません。構文を確認してください",
     "authJsonRequired": "auth.json は JSON オブジェクトで入力してください",
     "authJsonError": "auth.json の形式が正しくありません。JSON を確認してください",
     "fillAuthJson": "auth.json の設定を入力してください",
@@ -3483,6 +3484,8 @@
     "removeModel": "モデルを削除",
     "reasoning": "拡張思考に対応",
     "inputTypes": "入力タイプ",
+    "inputTypeText": "テキスト",
+    "inputTypeImage": "画像",
     "modelCost": "コスト（$/100万トークン）",
     "inputCost": "入力",
     "outputCost": "出力",

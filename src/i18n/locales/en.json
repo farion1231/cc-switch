@@ -2032,6 +2032,7 @@
       "saveAnyway": "Save anyway"
     },
     "configJsonError": "Config JSON format error, please check syntax",
+    "configTomlError": "config.toml format error, please check syntax",
     "authJsonRequired": "auth.json must be a JSON object",
     "authJsonError": "auth.json format error, please check JSON syntax",
     "fillAuthJson": "Please fill in auth.json configuration",
@@ -3483,6 +3484,8 @@
     "removeModel": "Remove model",
     "reasoning": "Supports Extended Thinking",
     "inputTypes": "Input Types",
+    "inputTypeText": "Text",
+    "inputTypeImage": "Image",
     "modelCost": "Cost ($/million tokens)",
     "inputCost": "Input",
     "outputCost": "Output",
