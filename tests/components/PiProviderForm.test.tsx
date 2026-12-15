@@ -255,6 +255,21 @@ describe("PiProviderForm", () => {
     },
   );
 
+  it("keeps saved Step Code keys locked even when Pi has no live providers", () => {
+    render(
+      <PiProviderForm
+        appId="stepcode"
+        providerId="saved-provider"
+        submitLabel="Save provider"
+        onSubmit={() => {}}
+        onCancel={() => {}}
+        initialData={{ name: "Saved provider", settingsConfig: {} }}
+      />,
+    );
+
+    expect(screen.getByLabelText(/opencode\.providerKey/)).toBeDisabled();
+  });
+
   it.each(["pi", "omp"] as const)(
     "blocks renaming a %s provider to an existing key",
     async (appId) => {
@@ -1093,5 +1108,70 @@ describe("PiProviderForm", () => {
 
     // Normalization still applies once, to the committed value.
     expect(providerKeyInput).toHaveValue("-key");
+  });
+
+  it("supports Step Code presets, JSON editor, and rejects reserved 'step' provider key", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <PiProviderForm
+        appId="stepcode"
+        submitLabel="Save Step Code provider"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByText("OpenAI API", { selector: "span" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
+    const jsonEditor = screen.getByLabelText(
+      "provider.configJson",
+    ) as HTMLTextAreaElement;
+    expect(jsonEditor).toBeInTheDocument();
+    expect(() => JSON.parse(jsonEditor.value)).not.toThrow();
+
+    fireEvent.change(screen.getByPlaceholderText("my-provider"), {
+      target: { value: "step" },
+    });
+    expect(
+      screen.getByText("stepcode.errors.reservedStepKey"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("provider.namePlaceholder"), {
+      target: { value: "Custom Step" },
+    });
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save Step Code provider" }),
+      onSubmit,
+      "pi-provider-key",
+      "stepcode.errors.reservedStepKey",
+    );
+  });
+
+  it("directs Step Plan sign-in to the Authorization Center without creating a duplicate provider", () => {
+    const onManageAuthAccounts = vi.fn();
+    const onSubmit = vi.fn();
+    render(
+      <PiProviderForm
+        appId="stepcode"
+        submitLabel="Save Step Code provider"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />,
+    );
+    fireEvent.click(screen.getByText("stepcode.official.presetName"));
+    expect(
+      screen.queryByPlaceholderText("my-provider"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "前往授权中心管理账号" }),
+    );
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("stepcode_oauth");
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

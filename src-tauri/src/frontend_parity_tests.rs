@@ -46,6 +46,15 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://token-plan-cn.xiaomimimo.com/v1",
     // MiMo pay-as-you-go uses a different key and is a balance provider, not a plan.
     "https://api.xiaomimimo.com/anthropic",
+    // StepFun Step Plan (CN & Oversea); pay-as-you-go /v1 stays on balance detection.
+    "https://api.stepfun.com/step_plan",
+    "https://api.stepfun.com/step_plan/v1",
+    "https://api.stepfun.ai/step_plan",
+    "https://api.stepfun.ai/step_plan/v1",
+    "HTTPS://API.STEPFUN.AI/STEP_PLAN/v1",
+    "https://api.stepfun.com/v1",
+    "https://api.stepfun.ai/v1",
+    "https://api.stepfun.com.evil.example/step_plan/v1",
     "https://api.openai.com/v1",
     // Hosts are matched on label boundaries (port and trailing dot allowed);
     // a plan host inside a relay's path or query, or a look-alike suffix, is not.

@@ -60,7 +60,6 @@ pub(crate) struct Dialect {
     /// 报错和日志里的应用名
     pub label: &'static str,
     pub resolve_root: fn() -> SessionRootResolution,
-    pub resume_command: fn(&str) -> Result<String, String>,
     /// Oh My Pi：首行可能是定宽的 `{"type":"title"}` 标题槽，会话头里也可能带 `title`
     pub title_slot: bool,
     /// Oh My Pi 的 `model_change` 只写 `provider/id` 一个串，Pi 拆成 `provider` + `modelId`
@@ -71,7 +70,6 @@ const PI: Dialect = Dialect {
     provider_id: PROVIDER_ID,
     label: "Pi",
     resolve_root: resolve_session_root,
-    resume_command: |source| Ok(format!("pi --session {}", shell_escape(source))),
     title_slot: false,
     model_selector: false,
 };
@@ -168,6 +166,7 @@ fn resolve_session_root() -> SessionRootResolution {
     if let Some(raw) = std::env::var_os("PI_CODING_AGENT_SESSION_DIR") {
         if !raw.is_empty() {
             return classify_configured_session_dir(
+                PI.label,
                 raw.to_string_lossy().as_ref(),
                 &home,
                 "environment",
@@ -178,7 +177,7 @@ fn resolve_session_root() -> SessionRootResolution {
     match crate::pi_config::read_pi_native_defaults() {
         Ok(defaults) => {
             if let Some(value) = defaults.session_dir.filter(|value| !value.is_empty()) {
-                return classify_configured_session_dir(&value, &home, "settings");
+                return classify_configured_session_dir(PI.label, &value, &home, "settings");
             }
         }
         Err(error) => {
@@ -199,7 +198,8 @@ fn resolve_session_root() -> SessionRootResolution {
     }
 }
 
-fn classify_configured_session_dir(
+pub(crate) fn classify_configured_session_dir(
+    label: &str,
     value: &str,
     home: &Path,
     source: &'static str,
@@ -208,7 +208,7 @@ fn classify_configured_session_dir(
         Some(root) => match fs::metadata(&root) {
             Ok(metadata) if !metadata.is_dir() => SessionRootResolution::Unavailable {
                 reason: format!(
-                    "Configured Pi session directory from {source} is not a directory: {}",
+                    "Configured {label} session directory from {source} is not a directory: {}",
                     root.display()
                 ),
             },
@@ -219,14 +219,14 @@ fn classify_configured_session_dir(
                 },
                 Err(error) => SessionRootResolution::Unavailable {
                     reason: format!(
-                        "Configured Pi session directory from {source} is not readable ({}): {error}",
+                        "Configured {label} session directory from {source} is not readable ({}): {error}",
                         root.display()
                     ),
                 },
             },
             Err(error) => SessionRootResolution::Unavailable {
                 reason: format!(
-                    "Configured Pi session directory from {source} is unavailable ({}): {error}",
+                    "Configured {label} session directory from {source} is unavailable ({}): {error}",
                     root.display()
                 ),
             },
@@ -256,20 +256,21 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 }
 
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
-    scan_sessions_for_with_status(&PI, status)
+    scan_sessions_for_with_status(&PI, status, &resume_command)
 }
 
-pub(crate) fn scan_sessions_for(d: &Dialect) -> Vec<SessionMeta> {
-    scan_sessions_for_with_status(d, &mut ScanStatus::default())
+fn resume_command(source: &str) -> Result<String, String> {
+    Ok(format!("pi --session {}", shell_escape(source)))
 }
 
 pub(crate) fn scan_sessions_for_with_status(
     d: &Dialect,
     status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<String, String>,
 ) -> Vec<SessionMeta> {
     match (d.resolve_root)() {
         SessionRootResolution::Available { root, layout, .. } => {
-            scan_sessions_in_root_with_status(d, &root, layout, status)
+            scan_sessions_in_root_with_status(d, &root, layout, status, resume)
         }
         SessionRootResolution::RequiresProjectContext {
             configured_path, ..
@@ -291,7 +292,7 @@ pub(crate) fn scan_sessions_for_with_status(
 
 #[cfg(test)]
 fn scan_sessions_in_root(d: &Dialect, root: &Path, layout: SessionLayout) -> Vec<SessionMeta> {
-    scan_sessions_in_root_with_status(d, root, layout, &mut ScanStatus::default())
+    scan_sessions_in_root_with_status(d, root, layout, &mut ScanStatus::default(), &resume_command)
 }
 
 fn scan_sessions_in_root_with_status(
@@ -299,22 +300,25 @@ fn scan_sessions_in_root_with_status(
     root: &Path,
     layout: SessionLayout,
     status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<String, String>,
 ) -> Vec<SessionMeta> {
     let mut files = Vec::new();
     collect_jsonl_files_with_status(root, layout, &mut files, true, status);
     files
         .into_iter()
-        .filter_map(|path| match parse_session_with_status(d, &path, status) {
-            Ok(session) => Some(session),
-            Err(error) => {
-                log::debug!(
-                    "Skipping invalid {} session {}: {error}",
-                    d.label,
-                    path.display()
-                );
-                None
-            }
-        })
+        .filter_map(
+            |path| match parse_session_with_status(d, &path, status, resume) {
+                Ok(session) => Some(session),
+                Err(error) => {
+                    log::debug!(
+                        "Skipping invalid {} session {}: {error}",
+                        d.label,
+                        path.display()
+                    );
+                    None
+                }
+            },
+        )
         .collect()
 }
 
@@ -410,13 +414,14 @@ fn layout_for_current_root(d: &Dialect, root: &Path) -> Result<SessionLayout, St
 
 #[cfg(test)]
 fn parse_session(d: &Dialect, path: &Path) -> Result<SessionMeta, String> {
-    parse_session_with_status(d, path, &mut ScanStatus::default())
+    parse_session_with_status(d, path, &mut ScanStatus::default(), &resume_command)
 }
 
 fn parse_session_with_status(
     d: &Dialect,
     path: &Path,
     status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<String, String>,
 ) -> Result<SessionMeta, String> {
     let source = path
         .canonicalize()
@@ -456,7 +461,7 @@ fn parse_session_with_status(
         project_dir: (!header.cwd.trim().is_empty()).then(|| header.cwd.clone()),
         created_at: header.timestamp,
         last_active_at: summary.last_active_at.or(header.timestamp),
-        resume_command: Some((d.resume_command)(&source_path)?),
+        resume_command: Some(resume(&source_path)?),
         source_path: Some(source_path),
     })
 }
@@ -1080,7 +1085,12 @@ mod tests {
             None
         );
         assert_eq!(
-            classify_configured_session_dir(".pi/sessions", Path::new("/home/pi"), "settings"),
+            classify_configured_session_dir(
+                PI.label,
+                ".pi/sessions",
+                Path::new("/home/pi"),
+                "settings"
+            ),
             SessionRootResolution::RequiresProjectContext {
                 configured_path: ".pi/sessions".to_string(),
             }
@@ -1093,6 +1103,7 @@ mod tests {
         let missing = temp.path().join("missing");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 missing.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"
@@ -1104,6 +1115,7 @@ mod tests {
         fs::write(&file, b"").expect("session file");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 file.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"
@@ -1115,6 +1127,7 @@ mod tests {
         fs::create_dir(&directory).expect("session directory");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 directory.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"

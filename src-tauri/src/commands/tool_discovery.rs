@@ -215,6 +215,19 @@ fn mcode_extra_search_paths(
     paths.into_iter().collect()
 }
 
+/// Step Code 官方 installer 默认目录 `~/.stepcode/bin`（`STEP_INSTALL_DIR` 可覆盖）。
+fn step_extra_search_paths(
+    home: &Path,
+    step_install_dir: Option<std::ffi::OsString>,
+) -> Vec<std::path::PathBuf> {
+    let mut paths = IndexSet::new();
+    push_env_single_dir(&mut paths, step_install_dir);
+    if !home.as_os_str().is_empty() {
+        push_unique_path(&mut paths, home.join(".stepcode").join("bin"));
+    }
+    paths.into_iter().collect()
+}
+
 /// PATHEXT 里 `.CMD` 是否排在 `.EXE` 之前。未设置或两者都不在时按 Windows 默认
 /// （`.EXE` 在前）处理。
 #[cfg(any(target_os = "windows", test))]
@@ -285,7 +298,9 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
     #[cfg(not(target_os = "windows"))]
     {
         let candidate = dir.join(tool);
-        if is_vscode_copilot_shim_launcher(tool, &candidate) {
+        if is_vscode_copilot_shim_launcher(tool, &candidate)
+            || is_foreign_smallstep_formula(tool, &candidate)
+        {
             return Vec::new();
         }
         vec![candidate]
@@ -468,6 +483,9 @@ fn expand_env_chars_with_lookup(
 /// （mise/asdf/scoop 的 shim 可能已失效，例如 `mise ERROR codebuddy is not a valid shim`），
 /// 找不到真实安装时再退回 shim。都没有就返回 `None`，由调用方用裸命令名兜底。
 pub(crate) fn locate_cli_for_terminal(tool: &str) -> Option<std::path::PathBuf> {
+    if tool == "step" {
+        return locate_verified_step_binary();
+    }
     let mut shim = None;
     for dir in build_tool_search_paths(tool) {
         let in_shims = dir.file_name().is_some_and(|name| name == "shims");
@@ -482,6 +500,89 @@ pub(crate) fn locate_cli_for_terminal(tool: &str) -> Option<std::path::PathBuf> 
         }
     }
     shim
+}
+
+/// 区分 `step` 候选二进制：真正的 Step Code、同名的 Smallstep CLI、还是无法运行/未验证的文件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StepBinaryCheck {
+    Verified,
+    Foreign,
+    Unverified,
+}
+
+/// 对候选 `step` 二进制做 Smallstep 校验：先做 Homebrew Cellar 路径过滤，再跑 `--version` 区分。
+pub(super) fn classify_step_binary(path: &Path) -> StepBinaryCheck {
+    #[cfg(not(target_os = "windows"))]
+    if is_foreign_smallstep_formula("step", path) {
+        return StepBinaryCheck::Foreign;
+    }
+    if !is_launchable_file(path) {
+        return StepBinaryCheck::Unverified;
+    }
+    let dir = path.parent().unwrap_or(Path::new(""));
+    #[cfg(target_os = "windows")]
+    let new_path = format!("{};{}", dir.display(), effective_path_string());
+    #[cfg(not(target_os = "windows"))]
+    let new_path = prepend_search_dir_to_path(
+        dir,
+        &install_probe_base_path(
+            cached_login_shell_env().and_then(|env| env.path.as_deref()),
+            &effective_path_os().unwrap_or_default(),
+        ),
+    );
+    let Ok(out) = run_probe_version_command(
+        path,
+        &new_path,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    ) else {
+        return StepBinaryCheck::Unverified;
+    };
+    let (stdout, stderr) = (
+        decode_command_output(&out.stdout),
+        decode_command_output(&out.stderr),
+    );
+    let raw = if stdout.trim().is_empty() {
+        stderr.trim()
+    } else {
+        stdout.trim()
+    };
+    if is_foreign_tool_version_output("step", raw) {
+        StepBinaryCheck::Foreign
+    } else if out.status.success() && !raw.is_empty() {
+        StepBinaryCheck::Verified
+    } else {
+        StepBinaryCheck::Unverified
+    }
+}
+
+pub(super) fn is_foreign_step_installation(inst: &ToolInstallation) -> bool {
+    [inst.version.as_deref(), inst.error.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|s| is_foreign_tool_version_output("step", s))
+        || classify_step_binary(&inst.real) == StepBinaryCheck::Foreign
+}
+
+fn resolve_verified_step_binary_in(
+    search_paths: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    for dir in search_paths {
+        for candidate in tool_executable_candidates("step", dir) {
+            if !is_launchable_file(&candidate) {
+                continue;
+            }
+            let real = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+            if seen.insert(real) && classify_step_binary(&candidate) == StepBinaryCheck::Verified {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn locate_verified_step_binary() -> Option<std::path::PathBuf> {
+    resolve_verified_step_binary_in(&build_tool_search_paths("step"))
 }
 
 #[cfg(unix)]
@@ -522,6 +623,11 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     if tool == "mcode" {
         let extra_paths = mcode_extra_search_paths(&home, std::env::var_os("MCODE_INSTALL_DIR"));
         for path in extra_paths {
+            push_unique_path(&mut search_paths, path);
+        }
+    }
+    if tool == "step" {
+        for path in step_extra_search_paths(&home, std::env::var_os("STEP_INSTALL_DIR")) {
             push_unique_path(&mut search_paths, path);
         }
     }
@@ -862,6 +968,18 @@ fn is_tern_owned_omp(path: &Path) -> bool {
         })
 }
 
+/// Homebrew's `step` formula is Smallstep CLI (`smallstep/cli`), not Step Code.
+#[cfg(not(target_os = "windows"))]
+fn is_foreign_smallstep_formula(tool: &str, path: &Path) -> bool {
+    let is_cellar = |p: &Path| {
+        p.to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/cellar/step/")
+    };
+    tool == "step" && (is_cellar(path) || std::fs::canonicalize(path).is_ok_and(|r| is_cellar(&r)))
+}
+
 /// OpenCode Desktop has shipped both root-level and Electron `resources/` CLI sidecars.
 /// Some Electron releases omitted the sidecar; `resources/app.asar` still identifies the
 /// Desktop bundle, so skip its GUI instead of probing `opencode.exe` with `--version`.
@@ -1030,6 +1148,8 @@ pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
                 if raw.is_empty() {
                     ShellProbe::FoundButFailed(silent_version_probe_detail(out.status))
+                } else if is_foreign_tool_version_output(tool, raw) {
+                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
                 } else {
                     parse_tool_version_output(tool, &stdout, &stderr)
                         .map(ShellProbe::Found)
@@ -1043,6 +1163,8 @@ pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
                 let err = if stderr.is_empty() { stdout } else { stderr };
                 if err.is_empty() {
                     ShellProbe::FoundButFailed(silent_version_probe_detail(out.status))
+                } else if is_foreign_tool_version_output(tool, &err) {
+                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
                 } else {
                     ShellProbe::FoundButFailed(version_probe_error(&err))
                 }
@@ -1113,6 +1235,9 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
             if out.status.success() {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
                 if !raw.is_empty() {
+                    if is_foreign_tool_version_output(tool, raw) {
+                        continue;
+                    }
                     return parse_tool_version_output(tool, &stdout, &stderr)
                         .map(ShellProbe::Found)
                         .unwrap_or_else(|| {
@@ -1125,6 +1250,9 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
             } else {
                 let detail = if stderr.is_empty() { stdout } else { stderr };
                 let detail = detail.trim();
+                if is_foreign_tool_version_output(tool, detail) {
+                    continue;
+                }
                 if detail.is_empty() {
                     silent_diagnostic
                         .get_or_insert_with(|| silent_version_probe_detail(out.status));
@@ -2405,7 +2533,10 @@ pub(super) fn resolve_path_default_entry(
     let Some(real) = std::fs::canonicalize(&launcher).ok() else {
         return Ok(None);
     };
-    if is_vscode_copilot_shim(tool, &launcher) || is_vscode_copilot_shim(tool, &real) {
+    if is_vscode_copilot_shim(tool, &launcher)
+        || is_vscode_copilot_shim(tool, &real)
+        || (tool == "step" && classify_step_binary(&launcher) == StepBinaryCheck::Foreign)
+    {
         return Ok(None);
     }
     Ok(Some(ResolvedPathDefault { launcher, real }))
@@ -2479,6 +2610,9 @@ pub(super) fn resolve_path_default_entry(
     let Some(real) = std::fs::canonicalize(&preferred).ok() else {
         return Ok(None);
     };
+    if tool == "step" && classify_step_binary(&preferred) == StepBinaryCheck::Foreign {
+        return Ok(None);
+    }
     Ok(Some(ResolvedPathDefault {
         launcher: preferred,
         real,
@@ -2596,9 +2730,9 @@ fn locate_tool_installations(
     // 标记，非致命。
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
     #[cfg(target_os = "windows")]
-    let mut path_default = resolve_path_default(tool, deadline).ok().flatten();
+    let path_default = resolve_path_default(tool, deadline).ok().flatten();
     #[cfg(not(target_os = "windows"))]
-    let mut path_default = resolve_path_default_entry(tool, deadline)
+    let path_default = resolve_path_default_entry(tool, deadline)
         .ok()
         .flatten()
         .map(|entry| {
@@ -2622,13 +2756,25 @@ fn locate_tool_installations(
             search_paths.push(dir.to_path_buf());
         }
     }
+    locate_tool_installations_in(tool, &search_paths, path_default, only_path)
+}
+
+fn locate_tool_installations_in(
+    tool: &str,
+    search_paths: &[PathBuf],
+    mut path_default: Option<PathBuf>,
+    only_path: Option<&Path>,
+) -> (Vec<LocatedInstall>, Option<PathBuf>) {
+    if tool == "step" {
+        path_default = path_default.filter(|p| classify_step_binary(p) != StepBinaryCheck::Foreign);
+    }
 
     let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
     let mut installs: Vec<LocatedInstall> = Vec::new();
     #[cfg(target_os = "windows")]
     let pathext = std::env::var("PATHEXT").ok();
 
-    for dir in &search_paths {
+    for dir in search_paths {
         for tool_path in tool_executable_candidates(tool, dir) {
             // 与 scan_cli_version 一致，只认文件，同名目录不算一处安装
             if !tool_path.is_file() {
@@ -2674,8 +2820,7 @@ fn locate_tool_installations(
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次
-/// `--version`，从而能发现"升级写入 A 处、PATH 实际用 B 处"。定位见
-/// [`locate_tool_installations`]。
+/// `--version`，从而能发现"升级写入 A 处、PATH 实际用 B 处"。
 pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
     enumerate_tool_installations_at(tool, None)
 }
@@ -2685,6 +2830,10 @@ pub(super) fn enumerate_tool_installations_at(
     only_path: Option<&Path>,
 ) -> Vec<ToolInstallation> {
     let (located, _) = locate_tool_installations(tool, only_path);
+    probe_tool_installations(tool, located)
+}
+
+fn probe_tool_installations(tool: &str, located: Vec<LocatedInstall>) -> Vec<ToolInstallation> {
     if located.is_empty() {
         return Vec::new();
     }
@@ -2698,7 +2847,7 @@ pub(super) fn enumerate_tool_installations_at(
 
     located
         .into_iter()
-        .map(|install| {
+        .filter_map(|install| {
             // 探测时把入口所在目录前置到 PATH（mise shim 换成真身后就是真身的 bin 目录：
             // `#!/usr/bin/env node` 入口若仍走 shims 目录里的 node，会在 GUI 的工作目录下
             // 重新选版本，可能找不到或选错 Node）。
@@ -2718,6 +2867,11 @@ pub(super) fn enumerate_tool_installations_at(
                 Ok(out) if out.status.success() => {
                     let stdout = decode_command_output(&out.stdout).trim().to_string();
                     let stderr = decode_command_output(&out.stderr).trim().to_string();
+                    if is_foreign_tool_version_output(tool, &stdout)
+                        || is_foreign_tool_version_output(tool, &stderr)
+                    {
+                        return None;
+                    }
                     match parse_tool_version_output(tool, &stdout, &stderr) {
                         Some(version) => (Some(version), true, None, false),
                         None => (
@@ -2733,6 +2887,9 @@ pub(super) fn enumerate_tool_installations_at(
                     let stdout = decode_command_output(&out.stdout).trim().to_string();
                     let detail = if stderr.is_empty() { stdout } else { stderr };
                     let detail = detail.trim();
+                    if is_foreign_tool_version_output(tool, detail) {
+                        return None;
+                    }
                     let error = if detail.is_empty() {
                         None
                     } else {
@@ -2743,7 +2900,7 @@ pub(super) fn enumerate_tool_installations_at(
                 Err(e) => (None, false, Some(e), false),
             };
 
-            ToolInstallation {
+            Some(ToolInstallation {
                 path: install.path.display().to_string(),
                 version,
                 runnable,
@@ -2754,7 +2911,7 @@ pub(super) fn enumerate_tool_installations_at(
                 // 复用定位时已 canonicalize 的真身，避免下游 installs_anchored_command
                 // 再 canonicalize 一遍同一文件。
                 real: install.real,
-            }
+            })
         })
         .collect()
 }
@@ -2768,10 +2925,22 @@ pub(super) struct ToolInstallLocation {
 }
 
 /// 「应用」页打开时的安装概览：和诊断 / 升级预检同一份定位（同样的去重与默认判定），
-/// 但不对每处安装跑 `--version`。命令行默认入口不在搜索目录里时（只在登录 shell PATH
-/// 里的 asdf、pnpm 全局、自定义 npm prefix 等）也列出来，免得装了的工具先被归进「未安装」。
+/// 但不对每处安装跑 `--version`（`step` 除外，需排除同名 Smallstep CLI）。命令行默认入口
+/// 不在搜索目录里时（只在登录 shell PATH 里的 asdf、pnpm 全局、自定义 npm prefix 等）
+/// 也列出来，免得装了的工具先被归进「未安装」。
 pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation> {
     let (located, path_default) = locate_tool_installations(tool, None);
+    tool_install_locations(tool, located, path_default)
+}
+
+fn tool_install_locations(
+    tool: &str,
+    mut located: Vec<LocatedInstall>,
+    path_default: Option<PathBuf>,
+) -> Vec<ToolInstallLocation> {
+    if tool == "step" {
+        located.retain(|install| classify_step_binary(&install.path) != StepBinaryCheck::Foreign);
+    }
     let mut locations: Vec<ToolInstallLocation> = Vec::with_capacity(located.len() + 1);
     if let Some(default) = path_default
         .filter(|path| path.is_file() && !located.iter().any(|install| &install.real == path))
@@ -2947,6 +3116,9 @@ fn locate_enabled_tool_in(
     mut is_runnable: impl FnMut(&Path) -> bool,
 ) -> Result<PathBuf, CliLookupError> {
     let mut saw_disabled = false;
+    let default_entry = default_entry.filter(|entry| {
+        tool != "step" || classify_step_binary(&entry.launcher) != StepBinaryCheck::Foreign
+    });
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
     let mut mise_target = None;
@@ -2954,6 +3126,9 @@ fn locate_enabled_tool_in(
     for dir in search_paths {
         for launcher in tool_executable_candidates(tool, dir) {
             if !launcher.is_file() {
+                continue;
+            }
+            if tool == "step" && classify_step_binary(&launcher) == StepBinaryCheck::Foreign {
                 continue;
             }
             let real = std::fs::canonicalize(&launcher).unwrap_or_else(|_| launcher.clone());

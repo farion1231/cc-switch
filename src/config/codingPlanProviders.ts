@@ -27,7 +27,8 @@ export interface CodingPlanProviderEntry {
     | "opencode_go"
     | "command_code"
     | "ollama_cloud"
-    | "mimo";
+    | "mimo"
+    | "stepfun";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则；null 表示不参与自动检测，只能由用户手动选择 */
@@ -112,6 +113,12 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     label: "Xiaomi MiMo Token Plan",
     pattern: urlHostPattern(String.raw`token-plan-cn\.xiaomimimo\.com`),
   },
+  {
+    // 阶跃星辰 Step Plan（国内 api.stepfun.com/step_plan，海外 api.stepfun.ai/step_plan）。
+    id: "stepfun",
+    label: "StepFun Step Plan",
+    pattern: urlHostPattern(String.raw`api\.stepfun\.(?:com|ai)`, "/step_plan"),
+  },
 ] as const;
 
 /** 根据 Base URL 自动检测 Coding Plan 供应商；未命中返回 null */
@@ -177,6 +184,7 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "pi":
     case "omp":
+    case "stepcode":
     case "openclaw":
       raw = settingsConfig.baseUrl;
       break;

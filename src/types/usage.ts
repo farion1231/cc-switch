@@ -223,7 +223,8 @@ export type AppType =
   | "workbuddy"
   | "codebuddy"
   | "zcode"
-  | "qoder";
+  | "qoder"
+  | "stepcode";
 
 export type AppTypeFilter = "all" | AppType;
 
@@ -244,6 +245,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "codebuddy",
   "zcode",
   "qoder",
+  "stepcode",
 ];
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
@@ -256,11 +258,12 @@ export function omitsCacheWrites(appType: string): boolean {
   return NO_CACHE_WRITE_APP_TYPES.has(appType);
 }
 
-// Pi and Oh My Pi sessions can mix Anthropic and OpenAI APIs, but the dashboard
-// aggregates only by app type. Treat cache-write coverage as partial.
+// Pi, Oh My Pi, and Step Code sessions can mix Anthropic and OpenAI APIs, but
+// the dashboard aggregates only by app type. Treat cache-write coverage as partial.
 const PARTIAL_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "pi",
   "omp",
+  "stepcode",
   "mcode",
   "kimi",
   "workbuddy",

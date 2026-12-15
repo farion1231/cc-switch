@@ -82,16 +82,16 @@ pub(super) fn add(
     Ok(true)
 }
 
-// Pi、Omp 的用量脚本只更新数据库，避免用旧快照覆盖外部修改过的原生配置。
+// Pi、Omp、StepCode 的用量脚本只更新数据库，避免用旧快照覆盖外部修改过的原生配置。
 pub(super) fn update_usage_script(
     state: &AppState,
     app_type: AppType,
     id: &str,
     script: UsageScript,
 ) -> Result<bool, AppError> {
-    if !matches!(app_type, AppType::Pi | AppType::Omp) {
+    if !matches!(app_type, AppType::Pi | AppType::Omp | AppType::StepCode) {
         return Err(AppError::InvalidInput(
-            "Usage metadata updates only support Pi and Omp".into(),
+            "Usage metadata updates only support Pi, Omp, and Step Code".into(),
         ));
     }
     let _guard =

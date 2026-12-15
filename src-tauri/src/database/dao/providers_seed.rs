@@ -23,6 +23,7 @@ pub(crate) const OFFICIAL_ACCOUNT_CARD_APPS: &[AppType] = &[
     AppType::Copilot,
     AppType::WorkBuddy,
     AppType::Codebuddy,
+    AppType::StepCode,
 ];
 
 /// 单条官方供应商种子定义。
