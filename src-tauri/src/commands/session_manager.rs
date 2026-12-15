@@ -244,7 +244,12 @@ pub async fn launch_session_terminal(
     let target = match preferred.as_deref() {
         Some("iterm2") => "iterm".to_string(),
         Some(t) => t.to_string(),
-        None => "terminal".to_string(), // Default to Terminal.app on macOS
+        None => if cfg!(target_os = "windows") {
+            "cmd"
+        } else {
+            "terminal"
+        }
+        .to_string(),
     };
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -261,7 +266,7 @@ pub async fn launch_session_terminal(
     Ok(true)
 }
 
-/// 把设置里的全局代理加在恢复命令前面（`NAME=值 命令`，用户 shell 的 alias / 函数照常生效）。
+/// 把设置里的全局代理加在恢复命令前面，使用对应平台的 shell 语法。
 ///
 /// 这条命令会原样显示在终端里，所以带用户名、密码的代理不加，免得凭据露在屏幕和历史里；
 /// 规则同「打开终端」：agy（Go）也传 SOCKS5，其余只传 http(s) 并让本机地址直连。
@@ -283,7 +288,14 @@ fn with_resume_proxy(command: &str, proxy_url: Option<&str>) -> String {
     }
     let assignments: Vec<String> = vars
         .iter()
-        .map(|(name, value)| format!("{name}={}", session_manager::terminal::shell_escape(value)))
+        .map(|(name, value)| {
+            let value = session_manager::terminal::shell_escape(value);
+            if cfg!(target_os = "windows") {
+                format!("$env:{name} = {value};")
+            } else {
+                format!("{name}={value}")
+            }
+        })
         .collect();
     format!("{} {command}", assignments.join(" "))
 }
