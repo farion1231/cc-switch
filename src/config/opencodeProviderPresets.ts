@@ -49,6 +49,16 @@ const MINIMAX_M31_VARIANTS = {
   max: { reasoningEffort: "max" },
 };
 
+// DeepSeek-Flash accepts reasoning_effort none (unlike M4 / M3.1-Flash).
+const MINIMAX_DEEPSEEK_FLASH_VARIANTS = {
+  none: { reasoningEffort: "none" },
+  low: { reasoningEffort: "low" },
+  medium: { reasoningEffort: "medium" },
+  high: { reasoningEffort: "high" },
+  xhigh: { reasoningEffort: "xhigh" },
+  max: { reasoningEffort: "max" },
+};
+
 export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
   string,
   PresetModelVariant[]
@@ -69,6 +79,14 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
       outputLimit: 131072,
       modalities: { input: ["text", "image"], output: ["text"] },
       variants: MINIMAX_M31_VARIANTS,
+    },
+    {
+      id: "DeepSeek-Flash",
+      name: "DeepSeek Flash",
+      contextLimit: 1000000,
+      outputLimit: 393216,
+      modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_DEEPSEEK_FLASH_VARIANTS,
     },
     {
       id: "glm-5.1",
@@ -629,7 +647,7 @@ const streamLakeModels = (): OpenCodeProviderConfig["models"] => ({
   },
 });
 
-const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
+const miniMaxPaygModels = (): OpenCodeProviderConfig["models"] => ({
   "MiniMax-M4": {
     name: "MiniMax M4",
     reasoning: true,
@@ -643,6 +661,17 @@ const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
     limit: { context: 1000000, output: 131072 },
     modalities: { input: ["text", "image"], output: ["text"] },
     variants: MINIMAX_M31_VARIANTS,
+  },
+});
+
+const miniMaxPlanModels = (): OpenCodeProviderConfig["models"] => ({
+  ...miniMaxPaygModels(),
+  "DeepSeek-Flash": {
+    name: "DeepSeek Flash",
+    reasoning: true,
+    limit: { context: 1000000, output: 393216 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_DEEPSEEK_FLASH_VARIANTS,
   },
 });
 
@@ -3354,6 +3383,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
@@ -3365,7 +3395,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -3385,6 +3415,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -3396,7 +3427,73 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "MiniMax Pay-as-you-go",
+      options: {
+        baseURL: "https://api.minimax.cn/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "MiniMax Pay-as-you-go en",
+      options: {
+        baseURL: "https://api.minimax.io/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: miniMaxPaygModels(),
     },
     category: "cn_official",
     theme: {

@@ -1095,6 +1095,7 @@ fn model_pricing_seed_covers_deepseek_v41_flash_aliases() {
     for model_id in [
         "deepseek-flash",
         "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-1017",
         "deepseek-v4-flash",
         "deepseek-v4-flash-0731",
         "deepseek-v4-flash-vision-exp",
@@ -1968,4 +1969,65 @@ fn migration_from_dev_v27_fills_skill_repo_host_and_keeps_codebuddy_flag() {
         .query_row("SELECT host FROM skill_repos", [], |row| row.get(0))
         .expect("skill_repos.host exists");
     assert_eq!(host, "github.com");
+}
+
+#[test]
+fn proxy_config_rebuild_fills_nulls_left_in_legacy_rows() {
+    // #10558：旧库 proxy_config 的列里有空值，v29 -> v30 重建表时原样拷进 NOT NULL 的新表，
+    // 整次迁移回滚、应用起不来。拷贝时要用列默认值兜底。
+    let conn = Connection::open_in_memory().expect("open memory db");
+    conn.execute_batch(
+        r#"
+        CREATE TABLE proxy_config (
+            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild')),
+            proxy_enabled INTEGER,
+            listen_address TEXT,
+            listen_port INTEGER,
+            enable_logging INTEGER,
+            enabled INTEGER,
+            auto_failover_enabled INTEGER,
+            max_retries INTEGER,
+            streaming_first_byte_timeout INTEGER,
+            streaming_idle_timeout INTEGER,
+            non_streaming_timeout INTEGER,
+            circuit_failure_threshold INTEGER,
+            circuit_success_threshold INTEGER,
+            circuit_timeout_seconds INTEGER,
+            circuit_error_rate_threshold REAL,
+            circuit_min_requests INTEGER,
+            default_cost_multiplier TEXT,
+            pricing_model_source TEXT,
+            live_takeover_active INTEGER,
+            created_at TEXT,
+            updated_at TEXT
+        );
+        INSERT INTO proxy_config (app_type, max_retries) VALUES ('claude', 5);
+        "#,
+    )
+    .expect("seed v29 proxy_config with nulls");
+    Database::set_user_version(&conn, 29).expect("set user_version=29");
+
+    Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v29 database");
+    assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+
+    let (multiplier, source, port, retries): (String, String, i64, i64) = conn
+        .query_row(
+            "SELECT default_cost_multiplier, pricing_model_source, listen_port, max_retries
+             FROM proxy_config WHERE app_type = 'claude'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("read migrated claude row");
+    assert_eq!(multiplier, "1");
+    assert_eq!(source, "response");
+    assert_eq!(port, 15721);
+    assert_eq!(retries, 5, "non-null values are kept");
+    let agy_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM proxy_config WHERE app_type = 'agy'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count agy rows");
+    assert_eq!(agy_rows, 1);
 }

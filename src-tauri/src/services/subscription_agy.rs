@@ -11,10 +11,7 @@ use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-use super::agy_account::{
-    keychain::{self, AgyLoginStore, SystemKeychain},
-    refresh_token_of,
-};
+use super::agy_account::{keychain, refresh_token_of};
 use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota};
 use crate::error::AppError;
 
@@ -334,9 +331,11 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
         && !uses_file_token_storage(|name| std::env::var_os(name).is_some())
     {
         let failure =
-            tokio::task::spawn_blocking(|| keychain_quota_failure(SystemKeychain::agy().read()))
-                .await
-                .map_err(|e| e.to_string())?;
+            tokio::task::spawn_blocking(
+                || keychain_quota_failure(keychain::read_active_keychain()),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
         if let Some(quota) = failure {
             return Ok(quota);
         }

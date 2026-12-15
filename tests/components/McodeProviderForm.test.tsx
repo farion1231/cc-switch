@@ -204,6 +204,7 @@ describe("McodeProviderForm", () => {
     expect(saved).not.toHaveProperty("npm");
     expect(saved.models).toHaveProperty("MiniMax-M4");
     expect(saved.models).toHaveProperty("MiniMax-M3.1-Flash");
+    expect(saved.models).toHaveProperty("DeepSeek-Flash");
     expect(saved.models).not.toHaveProperty("MiniMax-M3");
     expect(submit.mock.calls[0][0].providerKey).toBe("mini-max");
   });
@@ -411,6 +412,7 @@ describe("McodeProviderForm", () => {
     expect(Object.keys(mcode.settingsConfig.models)).toEqual([
       "MiniMax-M4",
       "MiniMax-M3.1-Flash",
+      "DeepSeek-Flash",
     ]);
     expect(mcode.settingsConfig).not.toHaveProperty("compat");
     expect(pi.settingsConfig.models).toBeInstanceOf(Array);

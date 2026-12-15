@@ -16,8 +16,18 @@ const toastError = vi.hoisted(() => vi.fn());
 vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 vi.mock("@/components/JsonEditor", () => ({
-  default: ({ value }: { value: string }) => (
-    <textarea readOnly value={value} />
+  default: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+  }) => (
+    <textarea
+      data-testid="json-editor"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
   ),
 }));
 
@@ -172,6 +182,101 @@ describe("OpenCode built-in provider editing", () => {
     fireEvent.change(screen.getByLabelText(/opencode.providerKey/), {
       target: { value: "new-provider" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "opencode.customProviderRequired",
+      ),
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  const renderNewProvider = () => {
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <ProviderForm
+          appId="opencode"
+          submitLabel="save-provider"
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(screen.getByLabelText(/opencode.providerKey/), {
+      target: { value: "demo-provider" },
+    });
+    fireEvent.change(screen.getByLabelText("provider.name"), {
+      target: { value: "Demo" },
+    });
+    return onSubmit;
+  };
+
+  const pasteJson = (config: Record<string, unknown>) => {
+    fireEvent.change(screen.getByTestId("json-editor"), {
+      target: { value: JSON.stringify(config, null, 2) },
+    });
+  };
+
+  it("saves a pasted V1 declaration while the model list was empty", async () => {
+    const onSubmit = renderNewProvider();
+    const pasted = {
+      npm: "@ai-sdk/openai",
+      name: "Demo",
+      options: { baseURL: "https://example.invalid/v1", apiKey: "dummy" },
+      models: { "demo-model": { name: "Demo Model" } },
+    };
+    pasteJson(pasted);
+    // The structured fields follow the pasted JSON.
+    expect(
+      screen.getByDisplayValue("https://example.invalid/v1"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(toastError).not.toHaveBeenCalled();
+    expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig)).toEqual(
+      pasted,
+    );
+  });
+
+  it("keeps a pasted custom npm package that the selector does not list", async () => {
+    const onSubmit = renderNewProvider();
+    const pasted = {
+      npm: "@ai-sdk/mistral",
+      options: { baseURL: "https://example.invalid/v1", apiKey: "dummy" },
+      models: { "demo-model": { name: "Demo Model" }, broken: null },
+    };
+    pasteJson(pasted);
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig)).toEqual(
+      pasted,
+    );
+  });
+
+  it("accepts a pasted full config holding the declaration under provider.<id>", async () => {
+    const onSubmit = renderNewProvider();
+    pasteJson({
+      $schema: "https://opencode.ai/config.json",
+      provider: {
+        "demo-provider": {
+          npm: "@ai-sdk/openai",
+          models: { "demo-model": { name: "Demo Model" } },
+        },
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("rejects a pasted V1 declaration whose models were emptied", async () => {
+    const onSubmit = renderNewProvider();
+    pasteJson({
+      npm: "@ai-sdk/openai",
+      models: { "demo-model": { name: "Demo Model" } },
+    });
+    pasteJson({ npm: "@ai-sdk/openai", models: {} });
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(

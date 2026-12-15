@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code 與 Oh My Pi 的全方位管理工具
+### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode 與 Qoder CLI 的全方位管理工具
 
 **一鍵切換 API 供應商，集中管理 MCP、Skills 與提示詞，不必再手動編輯 JSON / TOML / YAML 設定檔。**
 
@@ -111,7 +111,7 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 
 <tr>
 <td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>感謝 SudoCode 贊助本專案！SudoCode 讓 Claude Code 與 Codex 共用一個 API 入口，一個 Key 即可同時接入兩款工具。主控台依模型列出每次請求的 Token 用量與費用，每一筆花費都一目瞭然。SudoCode 為 CC Switch 使用者提供專屬福利：透過<a href="https://links.sudocode.chat/cc-switch-web">此連結</a>註冊後加入 QQ 群 1030742788，即可領取價值人民幣 ¥10 的日卡！</td>
+<td>感謝 SudoCode 贊助本專案！SudoCode 讓 Claude Code 與 Codex 共用一個 API 入口，一個 Key 即可同時接入兩款工具。主控台依模型列出每次請求的 Token 用量與費用，每一筆花費都一目瞭然。SudoCode 為 CC Switch 使用者提供專屬福利：透過<a href="https://links.sudocode.chat/cc-switch-web">此連結</a>註冊即送人民幣 ¥10，團隊版 9 折起，加入 QQ 群 1030742788，了解更多優惠與使用交流！</td>
 </tr>
 
 <tr>
@@ -246,9 +246,9 @@ Claude Code、Codex、Gemini CLI 等 AI 程式開發工具各有自己的設定�
 
 **CC Switch** 把這一切整合進單一桌面應用程式：選擇預設、輸入金鑰，一鍵切換。切換時只會替換連線資訊——端點、金鑰與模型——因此你自己加入的外掛、Hook、MCP 與註解都會原封不動。
 
-- **一個應用程式，十二種工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code 與 Oh My Pi
+- **一個應用程式，十九種工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode 與 Qoder CLI
 - **告別手動編輯** — 90+ 個供應商預設，包含 AWS Bedrock、NVIDIA NIM 與社群中轉服務
-- **直連、路由或聚合，隨你選擇** — 直連讓工具直接連到供應商；路由則讓請求經由你的電腦轉發，轉換 API 格式並自動故障轉移，讓你能在 Claude Code 中使用 GPT、在 Codex 中使用 Claude；聚合會把多個供應商的模型放進 Claude Code 或 Codex 的同一份模型清單，每個請求都會送往你所選模型所屬的供應商
+- **直連、路由或聚合，隨你選擇** — 直連讓工具直接連到供應商；路由則讓請求經由你的電腦轉發，轉換 API 格式並自動故障轉移，讓你能在 Claude Code 中使用 GPT、在 Codex 中使用 Claude；聚合會把多個供應商的模型放進 Claude Code、Claude Desktop、Codex 或 Antigravity 的同一份模型清單，每個請求都會送往你所選模型所屬的供應商
 - **集中管理 MCP、Skills 與提示詞** — MCP 伺服器和 Skills 只需新增一次，再選擇要同步到哪些工具；提示詞則依各工具分別維護
 - **看得懂的工作階段** — 把各工具的工作階段日誌整理成閱讀檢視：每一輪做了什麼、改了哪些檔案、哪一步失敗，一目了然
 - **用量與額度一目了然** — 即使沒有啟用本地路由也能追蹤 Token 用量與花費；訂閱剩餘額度與帳戶餘額直接顯示在供應商卡片與系統匣上
@@ -327,11 +327,11 @@ paru -S cc-switch-bin
 
 1. **新增供應商**：在側欄選擇要管理的工具，然後點擊頁面右上角的「+」（新增供應商）→ 選擇預設或建立自訂設定
 2. **切換供應商**：
-   - 主介面：選擇供應商 → 點擊「啟用」（OpenCode、OpenClaw、Hermes、MiniMax Code 與 Kimi Code 的按鈕是「新增」，Pi 與 Oh My Pi 則是「啟用」/「移除」；這七個是共存式工具，可以同時新增多個供應商）
-   - 系統匣：每個工具一列，顯示「名稱 · 模式 · 供應商 · 額度」；在其子選單中點擊供應商名稱即可切換（Claude Code、Claude Desktop、Codex、Gemini CLI 與 Grok Build）
-3. **生效方式**：Claude Code 無需重新啟動；Codex、Gemini CLI 與 Grok Build 請重新啟動終端機或 CLI 工具；Claude Desktop 則需重新啟動應用程式本身（見常見問題）
+   - 主介面：選擇供應商 → 點擊「啟用」（共存式工具的按鈕是「新增」/「移除」，Pi 與 Oh My Pi 則是「啟用」/「移除」，可以同時新增多個供應商；哪些是共存式工具請見下方功能表）
+   - 系統匣：每個工具一列（切換式工具顯示「名稱 · 模式 · 供應商 · 額度」，共存式工具顯示已新增幾家）；在其子選單中點擊供應商名稱：切換式工具會切換到這家，共存式工具會新增這家（移除仍在主介面操作）
+3. **生效方式**：Claude Code 無需重新啟動；Codex、Gemini CLI 與 Grok Build 請重新啟動終端機或 CLI 工具；Antigravity 新開的 `agy` 會立即生效，桌面版則需重新啟動；Claude Desktop 則需重新啟動應用程式本身（見常見問題）
 4. **回到官方登入**：在清單中切換到內建的官方供應商（例如「Claude Official」），重新啟動工具，再依照其登入 / OAuth 流程操作
-5. **路由與聚合（選用）**：Claude Code、Codex、Gemini CLI 與 Grok Build 頁面頂端有「直連」/「路由」分頁，Claude Code 與 Codex 另有「聚合」。點擊分頁只會改變你正在檢視的內容，不會動到你的設定；要真正切換，請在頁面上點擊「開始路由」或「切換到聚合模式」，並點擊「回到直連」返回。想在 Claude Code 中使用 OpenAI 或 Gemini 格式的供應商、或在 Codex 中使用 Claude，請用路由；想在同一份模型清單中混用多個供應商的模型，請用聚合
+5. **路由與聚合（選用）**：Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build 與 Antigravity 頁面頂端有「直連」/「路由」分頁，其中 Claude Code、Claude Desktop、Codex 與 Antigravity 另有「聚合」。點擊分頁只會改變你正在檢視的內容，不會動到你的設定；要真正切換，請在頁面上點擊「開始路由」或「切換到聚合模式」，並點擊「回到直連」返回。想在 Claude Code 中使用 OpenAI 或 Gemini 格式的供應商、或在 Codex 中使用 Claude，請用路由；想在同一份模型清單中混用多個供應商的模型，請用聚合
 6. **管理工具**：側欄的「應用」頁面集中顯示各 AI 程式開發工具的版本、安裝位置與來源；你可以安裝、升級或全部升級，並選擇哪些工具顯示在側欄
 
 ### MCP、提示詞、Skills、專案與工作階段
@@ -353,27 +353,33 @@ paru -S cc-switch-bin
 
 ### 各工具支援的功能
 
-| 工具 | 供應商 | 本地路由 | 聚合 | 系統匣切換 | MCP | Skills | 提示詞 | 工作階段 | 用量統計 |
+| 工具 | 供應商 | 本地路由 | 聚合 | 系統匣 | MCP | Skills | 提示詞 | 工作階段 | 用量統計 |
 | --- | --- | :---: | :---: | :---: | :---: | :---: | --- | :---: | :---: |
-| Claude Code | 切換 | ✓ | ✓ | ✓ | ✓ | ✓ | CLAUDE.md | ✓ | ✓ |
-| Claude Desktop | 切換 | 僅模型映射 | – | ✓ | – | – | – | – | 僅模型映射 |
-| Codex | 切換 | ✓ | ✓ | ✓ | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Gemini CLI | 切換 | ✓ | – | ✓ | ✓ | ✓ | GEMINI.md | ✓ | ✓ |
-| Grok Build | 切換 | ✓ | – | ✓ | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| OpenCode | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| OpenClaw | 共存 | – | – | – | – | – | 工作區編輯器 | ✓ | – |
-| Hermes | 共存 | – | – | – | ✓ | ✓ | 記憶 | ✓ | – |
-| Pi | 共存 | – | – | – | ✓ | ✓ | AGENTS.md、SYSTEM.md、提示詞範本 | ✓ | ✓ |
-| MiniMax Code | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Kimi Code | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Oh My Pi | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
-| CodeBuddy CLI | 共存 | – | – | – | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
-| Qoder CLI | 共存 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Claude Code | 切換 | ✓ | ✓ | 切換 | ✓ | ✓ | CLAUDE.md | ✓ | ✓ |
+| Claude Desktop | 切換 | ✓ | ✓ | 切換 | – | – | – | – | 僅路由時 |
+| Codex | 切換 | ✓ | ✓ | 切換 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Gemini CLI | 切換 | ✓ | – | 切換 | ✓ | ✓ | GEMINI.md | ✓ | ✓ |
+| Grok Build | 切換 | ✓ | – | 切換 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| OpenCode | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| OpenClaw | 共存 | – | – | 新增 | – | – | 工作區編輯器 | ✓ | – |
+| Hermes | 共存 | – | – | 新增 | ✓ | ✓ | SOUL.md、記憶 | ✓ | – |
+| Pi | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md、SYSTEM.md、提示詞範本 | ✓ | ✓ |
+| MiniMax Code | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Kimi Code | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| DeepSeek Harness | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Antigravity | 切換 | ✓ | ✓ | 切換 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Oh My Pi | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| GitHub Copilot CLI | 共存 / 開啟終端機 | – | – | 新增 | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
+| WorkBuddy | 共存 | – | – | 新增 | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
+| CodeBuddy CLI | 共存 | – | – | 新增 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| ZCode | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Qoder CLI | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
-- **切換**：同一時間只有一個供應商生效；**共存**：多個供應商會同時寫入該工具自己的設定，由你在工具內挑選其中一個。
-- **本地路由**：CC Switch 在你的電腦上轉發請求並轉換 API 格式；詳見下方的[本地路由與故障轉移](#本地路由與故障轉移)。Claude Desktop 的供應商可使用「直連」或「模型映射」；使用「模型映射」時，請求會經過本地路由。
+- **切換**：同一時間只有一個供應商生效；**共存**：多個供應商會同時寫入該工具自己的設定，由你在工具內挑選其中一個。GitHub Copilot CLI 的自帶模型卡（BYOK）是共存式，官方登入卡只能開啟終端機：卡片不寫入工具設定，從卡片開啟的終端機會依這張卡啟動工具。
+- **本地路由**：CC Switch 在你的電腦上轉發請求並轉換 API 格式；詳見下方的[本地路由與故障轉移](#本地路由與故障轉移)。Claude Desktop 也有直連 / 路由兩種模式，經由同一個本地路由轉發，但不做故障轉移；「模型映射」的供應商（非 Claude 模型）只能在路由模式下使用。
 - **聚合**：把多個供應商的模型放進同一份模型清單，並將每個請求送往你所選模型所屬的供應商；詳見下方的[聚合模式](#聚合模式)。
-- **工作階段**：瀏覽並搜尋對話歷史、開啟閱讀檢視，並複製還原指令以繼續對話（尚不支援還原 OpenClaw 與 Hermes 的工作階段）。Hermes 只顯示最近的 500 個工作階段。
+- **系統匣**：切換式工具在系統匣中切換供應商；共存式工具在系統匣中新增供應商，移除則在主介面操作。
+- **工作階段**：瀏覽並搜尋對話歷史、開啟閱讀檢視，並複製還原指令以繼續對話（尚不支援還原 OpenClaw、Hermes、DeepSeek Harness、WorkBuddy 與 ZCode 的工作階段）。Hermes 只顯示最近的 500 個工作階段。
 - **用量統計**：沒有本地路由時，用量會從各工具的本機工作階段日誌收集；經過本地路由的請求同樣會被統計。
 - 從 Claude Desktop 頁面開啟的 MCP、Skills、提示詞與工作階段面板，作用對象是 Claude Code。
 
@@ -385,13 +391,13 @@ paru -S cc-switch-bin
 - **帳號（Beta）** — 在側欄的「授權中心」登入多個 GitHub Copilot、ChatGPT 與 xAI（Grok）帳號，並將這些訂閱用作 Claude Code、Claude Desktop 與 Codex 的供應商（除 Codex 的 OpenAI Official 外，都必須在路由模式下使用）。在官方用戶端之外使用訂閱可能違反廠商的服務條款，請自行評估風險
 - **Claude Desktop 的第三方供應商** — 直接連接 Anthropic 相容端點；對於非 Claude 模型，請選擇「模型映射」，透過本地路由把 Sonnet、Opus、Haiku 等檔位對應到供應商的實際模型
 - **通用供應商** — 一份設定即可同步到 Claude Code、Codex 與 Gemini CLI
-- 一鍵切換、系統匣快速切換（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build）、拖曳排序、匯入/匯出
+- 一鍵切換、系統匣快速切換（切換式工具切換供應商，共存式工具新增供應商）、拖曳排序、匯入/匯出
 
 ### 本地路由與故障轉移
 
 - **API 格式轉換** — 本地路由可在 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 與 Gemini Native 之間轉換請求：Claude Code 與 Claude Desktop 可使用 OpenAI 或 Gemini 格式的供應商，Codex 與 Grok Build 則可使用 Chat Completions 或 Anthropic Messages 的供應商
-- **按工具獨立開關** — Claude Code、Codex、Gemini CLI 與 Grok Build 可分別進入路由模式：在頁面頂端的「路由」分頁點擊「開始路由」。在路由模式下，切換供應商會立即對後續請求生效（若切換會更動模型，Codex、Gemini CLI 與 Grok Build 可能仍需重新啟動）。結束 CC Switch 時，它會先把直連設定寫回，並在下次啟動時重新接上
-- **自動故障轉移** — 為每個工具設定故障轉移佇列；請求失敗時，CC Switch 會自動改用佇列中的下一個供應商，並有熔斷器與供應商健康監控作為後盾
+- **按工具獨立開關** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build 與 Antigravity 可分別進入路由模式：在頁面頂端的「路由」分頁點擊「開始路由」。在路由模式下，切換供應商會立即對後續請求生效（若切換會更動模型，Codex、Gemini CLI 與 Grok Build 可能仍需重新啟動；Claude Desktop 與 Antigravity 桌面版要重新啟動才看得到新的模型清單）。結束 CC Switch 時，它會先把直連設定寫回，並在下次啟動時重新接上（Claude Desktop 除外：它只在啟動時讀取設定，所以路由設定會保留，使用期間請讓 CC Switch 保持執行）
+- **自動故障轉移** — 為每個工具設定故障轉移佇列（Claude Desktop 除外）；請求失敗時，CC Switch 會自動改用佇列中的下一個供應商，並有熔斷器與供應商健康監控作為後盾
 - **整流器** — 自動修正部分上游無法處理的請求（例如 Thinking 簽章，或在不支援圖片時降級處理）
 - 官方供應商（例如 Claude Official）無法經過本地路由（Codex 的 OpenAI Official 除外）
 - 路由服務的狀態、監聽位址與故障轉移設定都在「設定 → 本地路由」中
@@ -399,15 +405,15 @@ paru -S cc-switch-bin
 
 ### 聚合模式
 
-- **一份模型清單，多個供應商** — 在 Claude Code 或 Codex 頁面切換到「聚合」並新增幾個供應商，它們的模型都會出現在用戶端的模型選擇器中。每個請求都會送往你所選模型所屬的供應商，無需在 CC Switch 中切換
-- **隨時新增與移除** — 在供應商卡片上點擊「新增」或「移除」，再選一個供應商作為預設；未指定聚合模型的請求會送往它。Codex 的 OpenAI Official 只能作為預設供應商；聚合模式目前不支援 Claude 官方訂閱
-- **注意事項** — 聚合不提供故障轉移；Claude Code 需要 2.1.243 或更新版本；聚合清單變動後，Codex 需要重新啟動，Claude Code 則不用。在同一工作階段中切換模型時，新模型必須重建提示詞快取，因此第一輪的花費會略高
+- **一份模型清單，多個供應商** — 在 Claude Code、Claude Desktop、Codex 或 Antigravity 頁面切換到「聚合」並新增幾個供應商，它們的模型都會出現在用戶端的模型選擇器中。每個請求都會送往你所選模型所屬的供應商，無需在 CC Switch 中切換
+- **隨時新增與移除** — 在供應商卡片上點擊「新增」或「移除」，再選一個供應商作為預設；未指定聚合模型的請求會送往它。Codex 的 OpenAI Official 只能作為預設供應商；聚合模式目前不支援 Claude 官方訂閱；Antigravity 只接受與預設供應商同協定的供應商
+- **注意事項** — 聚合不提供故障轉移；Claude Code 需要 2.1.243 或更新版本；聚合清單變動後，Codex、Claude Desktop 與 Antigravity 需要重新啟動，Claude Code 則不用。在同一工作階段中切換模型時，新模型必須重建提示詞快取，因此第一輪的花費會略高
 - 聚合模式的許多設計參考了 [opencodex](https://github.com/lidge-jun/opencodex)——感謝其作者與貢獻者
 - 文件：[聚合模式手冊](docs/user-manual/en/4-proxy/4.6-aggregation.md) · [圖文指南（中文）](docs/guides/aggregation-mode-guide-zh.md)
 
 ### MCP、提示詞與 Skills
 
-- **統一的 MCP 面板** — 在同一處管理所有 MCP 伺服器，選擇每個伺服器要同步到哪些工具（Claude Code、Codex、Gemini CLI、Grok Build、OpenCode、Hermes、Pi、MiniMax Code、Kimi Code、Oh My Pi、CodeBuddy CLI），從各工具匯入現有設定，並可透過 Deep Link 匯入
+- **統一的 MCP 面板** — 在同一處管理所有 MCP 伺服器，選擇每個伺服器要同步到哪些工具（除 Claude Desktop 與 OpenClaw 外的所有工具），從各工具匯入現有設定，並可透過 Deep Link 匯入
 - **提示詞** — 依工具分別建立的提示詞庫，附 Markdown 編輯器；啟用提示詞時會將其寫入該工具的提示詞檔案（CLAUDE.md / AGENTS.md / GEMINI.md），並先把檔案現有的內容存回提示詞庫，確保不會遺失任何內容。Pi 還可編輯 SYSTEM.md、APPEND_SYSTEM.md 與提示詞範本
 - **Skills** — 搜尋 skills.sh，或從 GitHub 儲存庫或 ZIP 檔案一鍵安裝；可檢查更新並一鍵全部更新；可自動同步到各工具、僅用符號連結，或僅用複本；也可選擇存放在 `~/.agents/skills`
 - 三個面板都支援搜尋，MCP 與 Skills 還可依工具一次全部啟用或停用；供應商、MCP 伺服器與提示詞都在內容區以整頁方式編輯，離開時若有未儲存的變更會先提醒你
@@ -438,7 +444,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch 支援哪些 AI 工具？</strong></summary>
 
-CC Switch 支援十二個工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**Oh My Pi**。每個工具都有專屬的供應商預設與設定管理；各工具支援的功能請見[各工具支援的功能](#各工具支援的功能)。
+CC Switch 支援十九個工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**CodeBuddy CLI**、**ZCode**、**Qoder CLI**。每個工具都有專屬的供應商預設與設定管理；各工具支援的功能請見[各工具支援的功能](#各工具支援的功能)。
 
 </details>
 
@@ -449,9 +455,10 @@ CC Switch 支援十二個工具：**Claude Code**、**Claude Desktop**、**Codex
 
 - **Claude Code**：支援供應商資料熱切換，無需重新啟動。
 - **Codex、Gemini CLI、Grok Build**：請重新啟動終端機或 CLI 工具，變更才會生效（切換後 CC Switch 會提醒你）。在路由模式下，請求會立即送往新的供應商，但若切換會更動模型，這三個工具仍可能需要重新啟動。
-- **聚合模式**：Claude Code 聚合模型的變更會立即生效；Codex 進入或離開聚合、以及變更聚合模型清單，都需要完整重新啟動——見下一則。
-- **Claude Desktop**：完全結束並重新開啟 Claude Desktop；使用「模型映射」時，也請保持 CC Switch 執行中。
-- **OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、Oh My Pi**：這些是共存式工具——點擊「新增」（Pi 與 Oh My Pi 為「啟用」）會把供應商與其他供應商一起寫入工具自己的設定；之後再到工具內選擇你要的模型。Kimi Code 還提供「切換」按鈕來選擇供應商的模型；仍被設為主要或次要模型的模型無法移除。設定與帳號詳情請見 [Kimi Code 整合指南](docs/kimi-code-integration-zh.md)（中文）。
+- **Antigravity**：新開的 `agy` 會立即生效；Antigravity 桌面版只在啟動時讀取設定，需要重新啟動。
+- **聚合模式**：Claude Code 聚合模型的變更會立即生效；Codex 進入或離開聚合、以及變更聚合模型清單，都需要完整重新啟動——見下一則；Claude Desktop 與 Antigravity 也要重新啟動才看得到新的模型清單。
+- **Claude Desktop**：完全結束並重新開啟 Claude Desktop；使用路由模式時，也請保持 CC Switch 執行中。
+- **共存式工具**（OpenCode、OpenClaw、Hermes、Pi 等，即[各工具支援的功能](#各工具支援的功能)中標示「共存」的工具）：點擊「新增」（Pi 與 Oh My Pi 為「啟用」）會把供應商與其他供應商一起寫入工具自己的設定；之後再到工具內選擇你要的模型。Kimi Code 還提供「切換」按鈕來選擇供應商的模型；仍被設為主要或次要模型的模型無法移除。設定與帳號詳情請見 [Kimi Code 整合指南](docs/kimi-code-integration-zh.md)（中文）。
 
 </details>
 
@@ -471,7 +478,7 @@ Claude Code 不受影響：聚合模型的變更會立即生效。
 <details>
 <summary><strong>切換供應商會更動我的外掛、Hook 或其他設定嗎？</strong></summary>
 
-不會。為 Claude Code、Codex、Gemini CLI 或 Grok Build 切換供應商時，CC Switch 只會替換設定檔中的**關鍵欄位**：端點、金鑰、模型名稱與 API 協定（Codex 另含推理強度，Gemini CLI 另含驗證方式），以及少數屬於供應商的相容性選項（例如 Claude Code 的「停用 Artifact 工具」與上下文視窗）。外掛、Hook、權限、MCP、你自己加入的環境變數、註解與格式都保持原樣，並適用於每個供應商。
+不會。為 Claude Code、Codex、Gemini CLI、Grok Build 或 Antigravity 切換供應商時，CC Switch 只會替換設定檔中的**關鍵欄位**：端點、金鑰、模型名稱與 API 協定（Codex 另含推理強度，Gemini CLI 另含驗證方式），以及少數屬於供應商的相容性選項（例如 Claude Code 的「停用 Artifact 工具」與上下文視窗）。外掛、Hook、權限、MCP、你自己加入的環境變數、註解與格式都保持原樣，並適用於每個供應商。
 
 你可以在工具本身或手動編輯設定檔來變更這些共用設定。你也可以在 CC Switch 中編輯任一供應商：編輯器會顯示「切換到此供應商後設定檔的樣子」。儲存時，關鍵欄位會存入該供應商，其餘所有變更則寫入設定檔，並適用於每個供應商。
 
@@ -493,7 +500,7 @@ Claude Code 不受影響：聚合模型的變更會立即生效。
 
 CC Switch 遵循「最小侵入」的設計原則——即使你解除安裝本應用程式，你的工具仍能正常運作。
 
-因此，對於同一時間只使用一個供應商的工具（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build），系統一律會保留一份使用中的設定，因為刪除所有設定會讓對應的工具無法使用；若要刪除，請先切換到其他供應商。同樣地，聚合模式的預設供應商也無法移除；請先將另一個供應商設為預設。共存式工具（OpenCode、OpenClaw、Hermes、Pi 與 MiniMax Code）不受此限制——你可以直接刪除任何供應商。如果你很少使用某個工具，可以在「應用」頁面將它從側欄隱藏。若要切換回官方登入，請見下一個問題。
+因此，對於同一時間只使用一個供應商的工具（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、Antigravity），系統一律會保留一份使用中的設定，因為刪除所有設定會讓對應的工具無法使用；若要刪除，請先切換到其他供應商。同樣地，聚合模式的預設供應商也無法移除；請先將另一個供應商設為預設。共存式工具（OpenCode、OpenClaw、Hermes、Pi 與 MiniMax Code）不受此限制——你可以直接刪除任何供應商。如果你很少使用某個工具，可以在「應用」頁面將它從側欄隱藏。若要切換回官方登入，請見下一個問題。
 
 </details>
 
@@ -515,7 +522,7 @@ CC Switch 遵循「最小侵入」的設計原則——即使你解除安裝本�
 
 在側欄「用量統計」的請求日誌中，你可以看到每個請求的「請求的模型 → 實際的模型」。
 
-在路由模式下，切換改變的是路由所使用的供應商；你在進入路由之前使用的供應商維持不變，並在其卡片上標示為「直連」。當你點擊「回到直連」時，設定檔會被寫回這個直連供應商的設定。結束 CC Switch 時也會先寫回直連供應商，並在下次啟動 CC Switch 時重新接上。
+在路由模式下，切換改變的是路由所使用的供應商；你在進入路由之前使用的供應商維持不變，並在其卡片上標示為「直連」。當你點擊「回到直連」時，設定檔會被寫回這個直連供應商的設定。結束 CC Switch 時也會先寫回直連供應商，並在下次啟動 CC Switch 時重新接上。Claude Desktop 例外：它只在啟動時讀取設定，所以結束 CC Switch 時會保留它的路由設定。
 
 </details>
 
@@ -557,7 +564,7 @@ CC Switch 遵循「最小侵入」的設計原則——即使你解除安裝本�
 <details>
 <summary><strong>如何在 Windows 上管理 WSL 內的工具？</strong></summary>
 
-CC Switch 不會自動偵測 WSL。請在「設定 → 應用設定」中，把對應工具的設定目錄改成 WSL 內的路徑，例如 `\\wsl.localhost\Ubuntu\home\<user>\.claude`；儲存後，CC Switch 就會讀寫 WSL 內的設定（支援 Claude Code、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes 與 Pi）。設定完成後，側欄的「應用」頁面也會偵測並升級對應 WSL 發行版中的該工具。
+CC Switch 不會自動偵測 WSL。請在「設定 → 應用設定」中，把對應工具的設定目錄改成 WSL 內的路徑，例如 `\\wsl.localhost\Ubuntu\home\<user>\.claude`；儲存後，CC Switch 就會讀寫 WSL 內的設定（每個工具的設定目錄都可以在這裡修改）。設定完成後，側欄的「應用」頁面也會偵測並升級對應 WSL 發行版中的該工具。
 
 注意：路由與聚合會把 `127.0.0.1` 作為位址寫入設定。在 WSL2 預設的 NAT 網路模式下，WSL 內的 `127.0.0.1` 無法連到 Windows 上的本地路由；請改將 WSL 切換為鏡像網路模式。
 

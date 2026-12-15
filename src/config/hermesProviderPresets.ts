@@ -241,13 +241,18 @@ const qwenAiPlatformModels = (): HermesModel[] => [
   { id: "qwen3.8-flash", name: "Qwen3.8 Flash", context_length: 983616 },
 ];
 
-const miniMaxModels = (): HermesModel[] => [
+const miniMaxPaygModels = (): HermesModel[] => [
   { id: "MiniMax-M4", name: "MiniMax M4", supports_vision: true },
   {
     id: "MiniMax-M3.1-Flash",
     name: "MiniMax M3.1 Flash",
     supports_vision: true,
   },
+];
+
+const miniMaxPlanModels = (): HermesModel[] => [
+  ...miniMaxPaygModels(),
+  { id: "DeepSeek-Flash", name: "DeepSeek Flash", supports_vision: true },
 ];
 
 export const hermesProviderPresets: HermesProviderPreset[] = [
@@ -2383,19 +2388,20 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
-    // `minimax` / `minimax-cn` are Hermes built-ins that shadow custom_providers
+    // minimax / minimax-cn are Hermes built-ins that shadow custom_providers
     providerKey: "cc-switch-minimax",
     settingsConfig: {
       name: "cc-switch-minimax",
       base_url: "https://api.minimax.cn/v1",
       api_key: "",
       api_mode: "chat_completions",
-      models: miniMaxModels(),
-      // Title generation uses the small model
-      title_generation_model: "MiniMax-M3.1-Flash",
+      models: miniMaxPlanModels(),
+      // Title generation uses the small model; DeepSeek-Flash accepts reasoning_effort none
+      title_generation_model: "DeepSeek-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
@@ -2408,6 +2414,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -2417,9 +2424,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://api.minimax.io/v1",
       api_key: "",
       api_mode: "chat_completions",
-      models: miniMaxModels(),
-      // Title generation uses the small model
-      title_generation_model: "MiniMax-M3.1-Flash",
+      models: miniMaxPlanModels(),
+      // Title generation uses the small model; DeepSeek-Flash accepts reasoning_effort none
+      title_generation_model: "DeepSeek-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
@@ -2429,6 +2436,59 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: {
         default: "MiniMax-M4",
         provider: "cc-switch-minimax-en",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    providerKey: "cc-switch-minimax-payg",
+    settingsConfig: {
+      name: "cc-switch-minimax-payg",
+      base_url: "https://api.minimax.cn/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: miniMaxPaygModels(),
+      title_generation_model: "MiniMax-M3.1-Flash",
+    },
+    category: "cn_official",
+    theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    suggestedDefaults: {
+      model: { default: "MiniMax-M4", provider: "cc-switch-minimax-payg" },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    providerKey: "cc-switch-minimax-en-payg",
+    settingsConfig: {
+      name: "cc-switch-minimax-en-payg",
+      base_url: "https://api.minimax.io/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: miniMaxPaygModels(),
+      title_generation_model: "MiniMax-M3.1-Flash",
+    },
+    category: "cn_official",
+    theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    suggestedDefaults: {
+      model: {
+        default: "MiniMax-M4",
+        provider: "cc-switch-minimax-en-payg",
       },
     },
   },
