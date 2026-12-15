@@ -257,6 +257,9 @@ export interface ProviderMeta {
   githubAccountId?: string;
   // Stack 模式下这家 Claude Code 供应商发布的模型；没有时按模型映射发布，空列表什么都不发布
   stackModels?: ClaudeStackModel[];
+  // Pi：保存/启用该供应商后，把 models 数组的首个模型同步为 Pi 的默认模型
+  // （写入 settings.json 的 defaultProvider / defaultModel）。默认关闭。
+  piDefaultModelSync?: boolean;
 }
 
 // Stack 模式下 Claude Code 供应商发布的一个模型

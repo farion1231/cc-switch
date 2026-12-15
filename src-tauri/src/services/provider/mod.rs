@@ -7514,6 +7514,14 @@ impl ProviderService {
         pi::update_usage_script(state, app_type, id, script)
     }
 
+    /// Re-run the opt-in Pi default-model sync for one saved provider.
+    ///
+    /// A write failure is returned (the form turns it into a warning toast) but
+    /// never undoes the save or switch that preceded it.
+    pub(crate) fn sync_pi_native_default(state: &AppState, id: &str) -> Result<(), AppError> {
+        pi::sync_native_default(state, id)
+    }
+
     /// Delete a provider
     ///
     /// 直连指针或代理路由指着的供应商不能删（见 `mode::current::is_referenced`）。

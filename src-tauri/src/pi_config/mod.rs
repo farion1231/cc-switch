@@ -1,7 +1,9 @@
 //! Thin adapter for Pi's native files.
 //!
 //! Pi owns account login and the active provider/model in `settings.json`.
-//! CC Switch only manages explicit provider entries in `models.json`.
+//! CC Switch only manages explicit provider entries in `models.json`; the one
+//! exception is [`set_pi_native_default`], which writes the two default keys
+//! after the user explicitly opts in per provider.
 
 use crate::config::{atomic_write_private, get_home_dir};
 use crate::error::AppError;
@@ -15,8 +17,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 const MAX_PI_FILE_BYTES: u64 = 1024 * 1024;
-const MISSING_MODELS_REVISION: &str = "missing";
+/// Revision of a file that did not exist when it was read; a file created by
+/// Pi before CC Switch writes must not be overwritten.
+const MISSING_REVISION: &str = "missing";
 static MODELS_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+// Serialized separately from `models.json`: default-model syncs must not queue
+// behind unrelated models.json read/modify/write cycles, and no code path ever
+// holds both locks, so the two cannot deadlock.
+static SETTINGS_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 #[cfg(test)]
 static TEST_AGENT_DIR: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
 
@@ -82,21 +90,58 @@ pub(crate) fn get_pi_settings_path() -> Result<PathBuf, AppError> {
 
 pub(crate) fn read_pi_native_defaults() -> Result<PiNativeDefaults, AppError> {
     let path = get_pi_settings_path()?;
-    if !path.exists() {
-        return Ok(PiNativeDefaults::default());
-    }
-    let value = read_json5_value(&path, "Pi settings")?;
-    let object = value.as_object().ok_or_else(|| {
-        AppError::Config(format!(
-            "Pi settings root must be an object: {}",
-            path.display()
-        ))
-    })?;
+    let (document, _revision) = read_settings_document_with_revision(&path)?;
+    let object = settings_object(&document, &path)?;
     Ok(PiNativeDefaults {
         default_provider: optional_string(object, "defaultProvider", &path)?,
         default_model: optional_string(object, "defaultModel", &path)?,
         session_dir: optional_string(object, "sessionDir", &path)?,
     })
+}
+
+/// Write Pi's explicit `defaultProvider` / `defaultModel` selection.
+///
+/// Only called for providers whose `meta.piDefaultModelSync` switch the user
+/// turned on. Every other `settings.json` key is preserved as-is, and the write
+/// is skipped when both keys already hold the requested values (so repeating a
+/// sync never rewrites an unchanged file). Pi may rewrite the file itself at
+/// any time, so the write is guarded by the revision read above: a change in
+/// between is reported as [`AppError::Conflict`] instead of being lost.
+/// Comments in a JSONC `settings.json` are not preserved, exactly like the
+/// `models.json` writer.
+pub(crate) fn set_pi_native_default(provider_key: &str, model_id: &str) -> Result<(), AppError> {
+    if provider_key.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "Pi default provider key cannot be empty".to_string(),
+        ));
+    }
+    if model_id.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "Pi default model id cannot be empty".to_string(),
+        ));
+    }
+
+    let _guard = lock_settings_file();
+    let path = get_pi_settings_path()?;
+    let (mut document, expected_revision) = read_settings_document_with_revision(&path)?;
+    let object = settings_object_mut(&mut document, &path)?;
+
+    if nonempty_string(object.get("defaultProvider")) == Some(provider_key)
+        && nonempty_string(object.get("defaultModel")) == Some(model_id)
+    {
+        return Ok(());
+    }
+
+    object.insert(
+        "defaultProvider".to_string(),
+        Value::String(provider_key.to_string()),
+    );
+    object.insert(
+        "defaultModel".to_string(),
+        Value::String(model_id.to_string()),
+    );
+
+    write_settings_document(&path, &document, &expected_revision)
 }
 
 pub(crate) fn read_pi_native_providers() -> Result<IndexMap<String, Value>, AppError> {
@@ -347,6 +392,10 @@ fn lock_models_file() -> MutexGuard<'static, ()> {
     crate::sync_utils::lock_file_operation(&MODELS_FILE_LOCK)
 }
 
+fn lock_settings_file() -> MutexGuard<'static, ()> {
+    crate::sync_utils::lock_file_operation(&SETTINGS_FILE_LOCK)
+}
+
 fn read_pi_native_providers_locked(path: &Path) -> Result<IndexMap<String, Value>, AppError> {
     let document = read_models_document(path)?;
     let providers = providers(&document, path)?;
@@ -361,20 +410,27 @@ fn read_models_document(path: &Path) -> Result<Value, AppError> {
 }
 
 fn read_models_document_with_revision(path: &Path) -> Result<(Value, String), AppError> {
-    if !path.exists() {
-        return Ok((
-            Value::Object(Map::new()),
-            MISSING_MODELS_REVISION.to_string(),
-        ));
-    }
-    let bytes = read_file_limited(path, "Pi models")?;
-    let revision = revision(&bytes);
-    let document = parse_json5_value(path, "Pi models", bytes)?;
-    Ok((document, revision))
+    read_document_with_revision(path, "Pi models")
 }
 
-fn read_json5_value(path: &Path, label: &str) -> Result<Value, AppError> {
-    parse_json5_value(path, label, read_file_limited(path, label)?)
+fn read_settings_document_with_revision(path: &Path) -> Result<(Value, String), AppError> {
+    read_document_with_revision(path, "Pi settings")
+}
+
+/// Read a Pi-owned JSON/JSONC file together with the revision its bytes had.
+/// `try_exists` is deliberate: an unreadable path must surface its error
+/// instead of being mistaken for a missing file and then recreated.
+fn read_document_with_revision(path: &Path, label: &str) -> Result<(Value, String), AppError> {
+    if !path
+        .try_exists()
+        .map_err(|error| AppError::io(path, error))?
+    {
+        return Ok((Value::Object(Map::new()), MISSING_REVISION.to_string()));
+    }
+    let bytes = read_file_limited(path, label)?;
+    let revision = revision(&bytes);
+    let document = parse_json5_value(path, label, bytes)?;
+    Ok((document, revision))
 }
 
 fn read_file_limited(path: &Path, label: &str) -> Result<Vec<u8>, AppError> {
@@ -462,27 +518,44 @@ fn write_models_document(
     document: &Value,
     expected_revision: &str,
 ) -> Result<(), AppError> {
+    write_document(path, "Pi models", document, expected_revision)
+}
+
+fn write_settings_document(
+    path: &Path,
+    document: &Value,
+    expected_revision: &str,
+) -> Result<(), AppError> {
+    write_document(path, "Pi settings", document, expected_revision)
+}
+
+fn write_document(
+    path: &Path,
+    label: &str,
+    document: &Value,
+    expected_revision: &str,
+) -> Result<(), AppError> {
     let mut bytes =
         serde_json::to_vec_pretty(document).map_err(|source| AppError::JsonSerialize { source })?;
     bytes.push(b'\n');
-    ensure_private_models_parent(path)?;
-    ensure_models_revision(path, expected_revision)?;
+    ensure_private_agent_parent(path)?;
+    ensure_revision(path, label, expected_revision)?;
     atomic_write_private(path, &bytes)
 }
 
-fn ensure_models_revision(path: &Path, expected_revision: &str) -> Result<(), AppError> {
+/// Reject the write when the file no longer matches the revision that was
+/// read, so an edit Pi made in the meantime is never silently lost.
+fn ensure_revision(path: &Path, label: &str, expected_revision: &str) -> Result<(), AppError> {
     let actual_revision = match fs::File::open(path) {
-        Ok(_) => revision(&read_file_limited(path, "Pi models")?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            MISSING_MODELS_REVISION.to_string()
-        }
+        Ok(_) => revision(&read_file_limited(path, label)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => MISSING_REVISION.to_string(),
         Err(error) => return Err(AppError::io(path, error)),
     };
     if actual_revision == expected_revision {
         Ok(())
     } else {
         Err(AppError::Conflict(format!(
-            "Pi models.json changed outside CC Switch: {}",
+            "{label}.json changed outside CC Switch: {}",
             path.display()
         )))
     }
@@ -492,10 +565,10 @@ fn revision(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn ensure_private_models_parent(path: &Path) -> Result<(), AppError> {
+fn ensure_private_agent_parent(path: &Path) -> Result<(), AppError> {
     let parent = path.parent().ok_or_else(|| {
         AppError::Config(format!(
-            "Pi models path has no parent directory: {}",
+            "Pi agent file path has no parent directory: {}",
             path.display()
         ))
     })?;
@@ -528,6 +601,30 @@ fn optional_string(
             path.display()
         ))),
     }
+}
+
+fn settings_object<'a>(
+    document: &'a Value,
+    path: &Path,
+) -> Result<&'a Map<String, Value>, AppError> {
+    document.as_object().ok_or_else(|| {
+        AppError::Config(format!(
+            "Pi settings root must be an object: {}",
+            path.display()
+        ))
+    })
+}
+
+fn settings_object_mut<'a>(
+    document: &'a mut Value,
+    path: &Path,
+) -> Result<&'a mut Map<String, Value>, AppError> {
+    document.as_object_mut().ok_or_else(|| {
+        AppError::Config(format!(
+            "Pi settings root must be an object: {}",
+            path.display()
+        ))
+    })
 }
 
 fn nonempty_string(value: Option<&Value>) -> Option<&str> {
@@ -709,7 +806,7 @@ mod tests {
     fn stale_models_revision_does_not_overwrite_an_external_edit() {
         let _agent = test_support::TestAgentDir::new();
         let path = get_pi_models_path().expect("models path");
-        ensure_private_models_parent(&path).expect("create agent directory");
+        ensure_private_agent_parent(&path).expect("create agent directory");
         fs::write(&path, r#"{"providers":{"external":{"models":[]}}}"#)
             .expect("write initial models");
         let (_, stale_revision) =
@@ -725,6 +822,183 @@ mod tests {
         assert_eq!(
             fs::read_to_string(path).expect("read external models"),
             external
+        );
+    }
+
+    fn read_settings_document() -> Value {
+        let path = get_pi_settings_path().expect("settings path");
+        serde_json::from_str(&fs::read_to_string(path).expect("read settings"))
+            .expect("settings must be JSON")
+    }
+
+    #[test]
+    #[serial]
+    fn set_pi_native_default_creates_a_private_settings_file_when_missing() {
+        let _agent = test_support::TestAgentDir::new();
+
+        set_pi_native_default("cc-switch-test", "model-a").expect("create settings");
+
+        assert_eq!(
+            read_settings_document(),
+            json!({"defaultProvider": "cc-switch-test", "defaultModel": "model-a"})
+        );
+        let defaults = read_pi_native_defaults().expect("read defaults");
+        assert_eq!(defaults.default_provider.as_deref(), Some("cc-switch-test"));
+        assert_eq!(defaults.default_model.as_deref(), Some("model-a"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = get_pi_settings_path().expect("settings path");
+            assert_eq!(
+                fs::metadata(&path)
+                    .expect("settings metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            assert_eq!(
+                fs::metadata(path.parent().expect("agent directory"))
+                    .expect("agent directory metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn set_pi_native_default_preserves_every_other_key() {
+        let _agent = test_support::TestAgentDir::new();
+        let path = get_pi_settings_path().expect("settings path");
+        ensure_private_agent_parent(&path).expect("create agent directory");
+        // JSONC input, as written by Pi: comments and unquoted keys must parse.
+        fs::write(
+            &path,
+            r#"{
+  // Pi keeps its own settings here
+  theme: "dark",
+  "sessionDir": "/tmp/pi-sessions",
+  defaultProvider: "anthropic",
+  defaultModel: "claude-opus-4-6",
+  nested: { "keep": [1, 2, 3] },
+}"#,
+        )
+        .expect("write settings");
+
+        set_pi_native_default("cc-switch-test", "model-b").expect("override default");
+
+        assert_eq!(
+            read_settings_document(),
+            json!({
+                "theme": "dark",
+                "sessionDir": "/tmp/pi-sessions",
+                "defaultProvider": "cc-switch-test",
+                "defaultModel": "model-b",
+                "nested": { "keep": [1, 2, 3] },
+            })
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn set_pi_native_default_is_a_no_op_when_the_default_already_matches() {
+        let _agent = test_support::TestAgentDir::new();
+        let path = get_pi_settings_path().expect("settings path");
+        ensure_private_agent_parent(&path).expect("create agent directory");
+        // Deliberately not pretty-printed: a rewrite would change the bytes.
+        let original =
+            r#"{"defaultProvider":"cc-switch-test","defaultModel":"model-a","theme":"dark"}"#;
+        fs::write(&path, original).expect("write settings");
+
+        set_pi_native_default("cc-switch-test", "model-a").expect("matching default");
+
+        assert_eq!(fs::read_to_string(&path).expect("read settings"), original);
+
+        set_pi_native_default("cc-switch-test", "model-b").expect("changed default");
+        assert_ne!(fs::read_to_string(&path).expect("read settings"), original);
+    }
+
+    #[test]
+    #[serial]
+    fn stale_settings_revision_does_not_overwrite_an_external_edit() {
+        let _agent = test_support::TestAgentDir::new();
+        let path = get_pi_settings_path().expect("settings path");
+        ensure_private_agent_parent(&path).expect("create agent directory");
+        fs::write(
+            &path,
+            r#"{"defaultProvider":"anthropic","defaultModel":"claude-opus-4-6"}"#,
+        )
+        .expect("write initial settings");
+        let (mut document, stale_revision) =
+            read_settings_document_with_revision(&path).expect("read settings revision");
+        document["defaultProvider"] = json!("cc-switch-test");
+        document["defaultModel"] = json!("model-a");
+
+        // Pi rewrote its own settings after CC Switch read them.
+        let external = r#"{"defaultProvider":"openai","defaultModel":"gpt","theme":"light"}"#;
+        fs::write(&path, external).expect("edit settings externally");
+
+        let error = write_settings_document(&path, &document, &stale_revision)
+            .expect_err("stale write must fail");
+        assert!(matches!(error, AppError::Conflict(_)));
+        assert_eq!(
+            fs::read_to_string(&path).expect("read external settings"),
+            external
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn settings_created_by_pi_after_a_missing_read_are_not_overwritten() {
+        let _agent = test_support::TestAgentDir::new();
+        let path = get_pi_settings_path().expect("settings path");
+        let (mut document, missing_revision) =
+            read_settings_document_with_revision(&path).expect("read missing settings");
+        assert_eq!(missing_revision, MISSING_REVISION);
+        document["defaultProvider"] = json!("cc-switch-test");
+        document["defaultModel"] = json!("model-a");
+
+        ensure_private_agent_parent(&path).expect("create agent directory");
+        let external = r#"{"theme":"dark"}"#;
+        fs::write(&path, external).expect("Pi creates its settings");
+
+        let error = write_settings_document(&path, &document, &missing_revision)
+            .expect_err("a file created in the meantime must not be replaced");
+        assert!(matches!(error, AppError::Conflict(_)));
+        assert_eq!(
+            fs::read_to_string(&path).expect("read external settings"),
+            external
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn set_pi_native_default_rejects_invalid_input_and_a_non_object_root() {
+        let _agent = test_support::TestAgentDir::new();
+        assert!(matches!(
+            set_pi_native_default("  ", "model-a"),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            set_pi_native_default("cc-switch-test", ""),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(!get_pi_settings_path().expect("settings path").exists());
+
+        let path = get_pi_settings_path().expect("settings path");
+        ensure_private_agent_parent(&path).expect("create agent directory");
+        fs::write(&path, r#"[1, 2]"#).expect("write settings");
+        assert!(matches!(
+            set_pi_native_default("cc-switch-test", "model-a"),
+            Err(AppError::Config(_))
+        ));
+        assert_eq!(
+            fs::read_to_string(&path).expect("read settings"),
+            r#"[1, 2]"#
         );
     }
 }

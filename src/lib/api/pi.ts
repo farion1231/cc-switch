@@ -20,6 +20,14 @@ export type PiSessionDiscovery =
       reason: string;
     };
 
+/**
+ * `SwitchResult.warnings` code emitted when enabling a Pi provider succeeded but
+ * its opt-in default-model sync failed. Mirrors
+ * `PI_DEFAULT_MODEL_SYNC_FAILED_WARNING` in `services/provider/pi.rs`.
+ */
+export const PI_DEFAULT_MODEL_SYNC_FAILED_WARNING =
+  "pi_default_model_sync_failed";
+
 export const piApi = {
   async getCurrentState(
     app: AppIdWith<"piFamily"> = "pi",
@@ -37,6 +45,15 @@ export const piApi = {
       id,
       usageScript,
     });
+  },
+
+  /**
+   * Re-run the opt-in default-model sync for a saved provider. Resolves even
+   * when the provider's switch is off; rejects only when Pi's `settings.json`
+   * could not be written.
+   */
+  async syncNativeDefault(id: string): Promise<void> {
+    await invoke("sync_pi_native_default", { id });
   },
 
   async getSessionDiscovery(): Promise<PiSessionDiscovery> {

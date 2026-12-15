@@ -12,6 +12,7 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PiProviderForm } from "@/components/providers/forms/PiProviderForm";
+import type { ProviderFormProps } from "@/components/providers/forms/ProviderForm";
 import { parse as parseYaml } from "yaml";
 import { http, HttpResponse } from "msw";
 import { server } from "../msw/server";
@@ -45,6 +46,17 @@ function render(
     <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
   );
 }
+
+const toastWarning = vi.fn();
+
+vi.mock("@/lib/toast", () => ({
+  toast: {
+    warning: (...args: unknown[]) => toastWarning(...args),
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+  },
+}));
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
@@ -1093,5 +1105,314 @@ describe("PiProviderForm", () => {
 
     // Normalization still applies once, to the committed value.
     expect(providerKeyInput).toHaveValue("-key");
+  });
+
+  describe("model order and default-model sync", () => {
+    const orderedConfig = {
+      name: "Ordered provider",
+      api: "openai-completions",
+      baseUrl: "https://api.example.com/v1",
+      models: [
+        completeModel("model-a", "Model A"),
+        completeModel("model-b", "Model B"),
+      ],
+    };
+
+    function renderOrderedProvider(
+      initialData: Partial<ProviderFormProps["initialData"]> = {},
+    ) {
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <PiProviderForm
+          appId="pi"
+          providerId="ordered-provider"
+          submitLabel="Save ordered provider"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          initialData={{
+            name: "Ordered provider",
+            settingsConfig: orderedConfig,
+            ...initialData,
+          }}
+        />,
+      );
+      return { onSubmit };
+    }
+
+    beforeEach(() => {
+      toastWarning.mockClear();
+    });
+
+    it("gives every model row a grip handle without making the inline controls sortable", () => {
+      renderOrderedProvider();
+
+      const section = document.querySelector(
+        "#pi-models-section",
+      ) as HTMLElement;
+      const handles = within(section).getAllByRole("button", {
+        name: "pi.form.dragHandle",
+      });
+      expect(handles).toHaveLength(2);
+      for (const handle of handles) {
+        expect(handle).toHaveAttribute("type", "button");
+        expect(handle).toHaveAttribute("aria-roledescription", "sortable");
+        expect(handle).toHaveAttribute("tabindex", "0");
+      }
+
+      // The sortable attributes live on the handles only: inputs, switches and
+      // the details toggles inside the rows keep their native behaviour.
+      expect(
+        section.querySelectorAll('[aria-roledescription="sortable"]'),
+      ).toHaveLength(handles.length);
+      for (const control of [
+        ...within(section).getAllByLabelText("pi.form.modelId"),
+        ...within(section).getAllByLabelText("pi.form.modelName"),
+        ...within(section).getAllByRole("button", {
+          name: "pi.form.removeModel",
+        }),
+        ...within(section).getAllByRole("button", {
+          name: "展开或收起模型详情",
+        }),
+        within(section).getByRole("switch", {
+          name: "pi.form.defaultModelSync",
+        }),
+      ]) {
+        expect(control).not.toHaveAttribute("aria-roledescription");
+      }
+
+      // The drag surface is the model section only, never the whole form.
+      const form = document.querySelector("#provider-form") as HTMLElement;
+      expect(
+        form.querySelectorAll('[aria-roledescription="sortable"]'),
+      ).toHaveLength(handles.length);
+      expect(form).toContainElement(section);
+    });
+
+    it("reorders with the keyboard handle and saves the preview order with inline edits", async () => {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <PiProviderForm
+          appId="pi"
+          providerId="managed"
+          submitLabel="Save order"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          initialData={{
+            name: "Managed",
+            settingsConfig: { models: [{ id: "a" }, { id: "b" }] },
+          }}
+        />,
+      );
+      const handles = screen.getAllByRole("button", {
+        name: "pi.form.dragHandle",
+      });
+      expect(handles).toHaveLength(2);
+      // jsdom has no layout. Give the real keyboard sensor two distinct
+      // targets: the sortable node is SortablePiModelRow's wrapper, which is
+      // the grip handle's grandparent (the handle sits in the row toolbar).
+      handles.forEach((handle, index) => {
+        handle.parentElement!.parentElement!.getBoundingClientRect = () =>
+          new DOMRect(0, 48 * index, 360, 40);
+      });
+      fireEvent.change(screen.getAllByLabelText("pi.form.modelId")[0], {
+        target: { value: "edited" },
+      });
+      fireEvent.click(
+        screen.getAllByRole("button", { name: "展开或收起模型详情" })[0],
+      );
+      await user.click(screen.getByLabelText("pi.form.reasoning"));
+      handles[0].focus();
+      await user.keyboard("[Space][ArrowDown][Space]");
+      const expected = [{ id: "b" }, { id: "edited", reasoning: true }];
+      const editor = screen.getByLabelText(
+        "provider.configJson",
+      ) as HTMLTextAreaElement;
+      await waitFor(() =>
+        expect(JSON.parse(editor.value).models).toEqual(expected),
+      );
+      // The reordered row keeps its expanded details and inline edits.
+      expect(screen.getByLabelText("pi.form.reasoning")).toBeChecked();
+      fireEvent.click(screen.getByRole("button", { name: "Save order" }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(
+        JSON.parse(onSubmit.mock.calls[0][0].settingsConfig).models,
+      ).toEqual(expected);
+    });
+
+    it("saves the model order as listed and keeps the default-model switch off unless enabled", async () => {
+      const user = userEvent.setup();
+      const { onSubmit } = renderOrderedProvider();
+      const syncRequests: { id: string }[] = [];
+      server.use(
+        http.post(
+          `${TAURI_ENDPOINT}/sync_pi_native_default`,
+          async ({ request }) => {
+            syncRequests.push((await request.json()) as { id: string });
+            return HttpResponse.json(null);
+          },
+        ),
+      );
+
+      const syncSwitch = screen.getByRole("switch", {
+        name: "pi.form.defaultModelSync",
+      });
+      expect(syncSwitch).not.toBeChecked();
+      expect(screen.getByText("pi.form.defaultModelSyncHint")).toHaveAttribute(
+        "id",
+        "pi-default-model-sync-hint",
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      );
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(
+        JSON.parse(onSubmit.mock.calls[0][0].settingsConfig).models.map(
+          (model: { id: string }) => model.id,
+        ),
+      ).toEqual(["model-a", "model-b"]);
+      expect(onSubmit.mock.calls[0][0].meta).toBeUndefined();
+      expect(syncRequests).toEqual([]);
+
+      await user.click(syncSwitch);
+      expect(syncSwitch).toBeChecked();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      );
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+      expect(onSubmit.mock.calls[1][0]).toMatchObject({
+        providerKey: "ordered-provider",
+        meta: { piDefaultModelSync: true },
+      });
+      await waitFor(() =>
+        expect(syncRequests).toEqual([{ id: "ordered-provider" }]),
+      );
+      expect(toastWarning).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("drops a previously saved flag when the switch is turned off", async () => {
+      const user = userEvent.setup();
+      const { onSubmit } = renderOrderedProvider({
+        meta: { isPartner: true, piDefaultModelSync: true },
+      });
+      const syncRequests: { id: string }[] = [];
+      server.use(
+        http.post(
+          `${TAURI_ENDPOINT}/sync_pi_native_default`,
+          async ({ request }) => {
+            syncRequests.push((await request.json()) as { id: string });
+            return HttpResponse.json(null);
+          },
+        ),
+      );
+
+      const syncSwitch = screen.getByRole("switch", {
+        name: "pi.form.defaultModelSync",
+      });
+      expect(syncSwitch).toBeChecked();
+      await user.click(syncSwitch);
+      expect(syncSwitch).not.toBeChecked();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      );
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0].meta).toEqual({ isPartner: true });
+      expect(syncRequests).toEqual([]);
+    });
+
+    it("warns about a failed default-model sync without reporting the save as failed", async () => {
+      const user = userEvent.setup();
+      const { onSubmit } = renderOrderedProvider();
+      server.use(
+        http.post(`${TAURI_ENDPOINT}/sync_pi_native_default`, () =>
+          HttpResponse.text("Pi settings file is not valid JSON/JSONC", {
+            status: 500,
+          }),
+        ),
+      );
+
+      await user.click(
+        screen.getByRole("switch", { name: "pi.form.defaultModelSync" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      );
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(toastWarning).toHaveBeenCalledWith(
+          "pi.form.defaultModelSyncFailed",
+          {
+            description: "pi.form.defaultModelSyncFailedHint",
+          },
+        ),
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      ).toBeEnabled();
+    });
+
+    it("turns the default-model switch back off when another preset is selected", async () => {
+      const user = userEvent.setup();
+      render(
+        <PiProviderForm
+          appId="pi"
+          submitLabel="Save preset"
+          onSubmit={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+      const syncSwitch = screen.getByRole("switch", {
+        name: "pi.form.defaultModelSync",
+      });
+      await user.click(syncSwitch);
+      expect(syncSwitch).toBeChecked();
+
+      fireEvent.click(screen.getByText("Kimi", { selector: "span" }));
+
+      expect(
+        screen.getByRole("switch", { name: "pi.form.defaultModelSync" }),
+      ).not.toBeChecked();
+    });
+
+    // omp shares this form but was never part of the drag-reorder design, and
+    // the switch writes Pi's own settings.json: its model section must stay
+    // exactly as it was, with no handle and no switch to drag or sync.
+    it("keeps omp's model list free of handles and the default-model switch", () => {
+      render(
+        <PiProviderForm
+          appId="omp"
+          providerId="gateway"
+          submitLabel="Save omp provider"
+          onSubmit={() => {}}
+          onCancel={() => {}}
+          initialData={{
+            name: "gateway",
+            settingsConfig: {
+              baseUrl: "https://gateway.example.com/v1",
+              api: "openai-completions",
+              apiKey: "literal-key",
+              models: [{ id: "model-a" }, { id: "model-b" }],
+            },
+          }}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "pi.form.dragHandle" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("switch", { name: "pi.form.defaultModelSync" }),
+      ).not.toBeInTheDocument();
+      expect(
+        document.querySelectorAll('[aria-roledescription="sortable"]'),
+      ).toHaveLength(0);
+      // The models themselves are still listed and editable.
+      expect(screen.getAllByLabelText("pi.form.modelId")).toHaveLength(2);
+    });
   });
 });

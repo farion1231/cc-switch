@@ -32,7 +32,7 @@ import {
 import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
-import { piApi } from "@/lib/api/pi";
+import { PI_DEFAULT_MODEL_SYNC_FAILED_WARNING, piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
 import type { AppId, AuthCenterTarget, ProviderSwitchEvent } from "@/lib/api";
@@ -456,7 +456,7 @@ function App() {
     app: AppIdWith<"piFamily">,
   ) => {
     try {
-      await providersApi.switch(provider.id, app);
+      const result = await providersApi.switch(provider.id, app);
       await invalidatePiProviderCaches(queryClient, app);
       await providersApi.updateTrayMenu().catch((error) => {
         console.error(
@@ -470,6 +470,16 @@ function App() {
         }),
         { closeButton: true },
       );
+      // The provider is enabled; only the opt-in default-model write failed.
+      if (
+        result?.warnings?.some((warning) =>
+          warning.startsWith(PI_DEFAULT_MODEL_SYNC_FAILED_WARNING),
+        )
+      ) {
+        toast.warning(t("pi.form.defaultModelSyncFailed"), {
+          description: t("pi.form.defaultModelSyncFailedHint"),
+        });
+      }
     } catch (error) {
       const detail = extractErrorMessage(error);
       toast.error(
