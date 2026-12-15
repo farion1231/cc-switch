@@ -5471,6 +5471,13 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
             "deepseek-ai/DeepSeek-V4.1-Flash-1017[1m]",
             "deepseek-v4.1-flash",
         ),
+        ("deepseek/deepseek-v4.1-flash-1214", "deepseek-v4.1-flash"),
+        (
+            "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "deepseek-v4.1-flash",
+        ),
+        ("mistral-large-4[1m]", "mistral-large-4"),
+        ("MiniMax-M4-Highspeed", "minimax-m4-highspeed"),
         ("accounts/fireworks/models/glm-5p3", "glm-5.3"),
         ("accounts/fireworks/models/glm-5p3[1m]", "glm-5.3"),
         ("accounts/fireworks/models/glm-5p3-flash", "glm-5.3-flash"),
