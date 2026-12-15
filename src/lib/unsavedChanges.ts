@@ -35,8 +35,15 @@ const EDIT_CONTROL_SELECTOR = [
  * React 的合成事件沿组件树冒泡，渲染到 body 的下拉选项也能收到。
  * `enabled` 为 false 时不登记（例如新增供应商还在选预设）。
  */
-export function useUnsavedChangesTracker(enabled = true) {
+export function useUnsavedChangesTracker(
+  enabled = true,
+  hasProgrammaticChanges = false,
+) {
   const token = useRef({}).current;
+  // Model/config action buttons may update data without an input/change event.
+  useEffect(() => {
+    if (enabled && hasProgrammaticChanges) dirtyEditors.add(token);
+  }, [enabled, hasProgrammaticChanges, token]);
   useEffect(() => {
     if (!enabled) dirtyEditors.delete(token);
     return () => {

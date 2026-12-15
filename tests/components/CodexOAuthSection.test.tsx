@@ -476,13 +476,56 @@ describe("CodexOAuthSection", () => {
       />,
     );
 
-    const accountPlaceholder = screen.getByText("请选择登录方式");
+    const accountPlaceholder = screen.getByText("选择一个 ChatGPT 账号");
     expect(accountPlaceholder.parentElement).toHaveClass(
       "text-sm",
       "font-normal",
       "text-fg-2",
     );
   });
+
+  it.each([false, true])(
+    "keeps the prompt out of the options and account management available (empty: %s)",
+    async (empty) => {
+      const user = userEvent.setup();
+      const onManageAccounts = vi.fn();
+      const onAccountSelect = vi.fn();
+      if (empty) {
+        mocks.useCodexOauth.mockReturnValue({
+          ...mocks.useCodexOauth(),
+          accounts: [],
+          hasAnyAccount: false,
+        });
+      }
+      render(
+        <CodexOAuthSection
+          mode="select"
+          selectedAccountId={null}
+          onAccountSelect={onAccountSelect}
+          allowUnboundSelection={false}
+          requireExplicitSelection
+          onManageAccounts={onManageAccounts}
+        />,
+      );
+      await user.click(screen.getByRole("combobox"));
+      expect(
+        screen.queryByRole("option", {
+          name: "选择一个 ChatGPT 账号",
+        }),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByRole("option")).toHaveLength(empty ? 1 : 3);
+      if (empty) {
+        expect(screen.getByRole("listbox")).toHaveTextContent(
+          "还没有登录 ChatGPT 账号。",
+        );
+      }
+      await user.click(
+        screen.getByRole("option", { name: /添加或管理 ChatGPT 账号/ }),
+      );
+      expect(onManageAccounts).toHaveBeenCalledTimes(1);
+      expect(onAccountSelect).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not default a new Official card to the current Codex login", async () => {
     const user = userEvent.setup();

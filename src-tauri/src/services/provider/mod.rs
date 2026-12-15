@@ -6067,6 +6067,49 @@ impl ProviderService {
         base_url.trim().trim_end_matches('/').to_string()
     }
 
+    /// Return false when the projected row must not be persisted.
+    fn project_dsh_codex_provider(provider: &mut Provider, native: Option<&Value>) -> bool {
+        use crate::dsh_config::provider_is_custom_codex;
+        // Listing runs before binding. Do not replace an inactive custom card
+        // with an unrelated native OAuth route that happens to use the same ID.
+        let collision = native.is_some_and(|config| !provider_is_custom_codex(config))
+            && provider_is_custom_codex(&provider.settings_config);
+        if let Some(config) = native.filter(|_| !collision) {
+            if let Some(name) = config.get("name").and_then(Value::as_str) {
+                provider.name = name.into();
+            }
+            provider.settings_config = config.clone();
+        }
+        Self::set_provider_live_config_managed(provider, native.is_some() && !collision);
+        let meta = provider.meta.get_or_insert_with(Default::default);
+        let managed = meta.has_managed_account_binding("codex_oauth");
+        if provider_is_custom_codex(&provider.settings_config) {
+            if managed {
+                meta.auth_binding = None;
+            }
+            return !collision;
+        }
+        match crate::dsh_config::codex_binding() {
+            Ok(account_id) => {
+                if account_id.is_some() || managed {
+                    meta.auth_binding = Some(crate::provider::AuthBinding {
+                        source: crate::provider::AuthBindingSource::ManagedAccount,
+                        auth_provider: Some("codex_oauth".into()),
+                        account_id,
+                    });
+                }
+                true
+            }
+            Err(error) => {
+                log::warn!("Cannot read the DSH Codex account binding: {error}");
+                if managed {
+                    meta.auth_binding = None;
+                }
+                false
+            }
+        }
+    }
+
     /// List all providers for an app type
     pub fn list(
         state: &AppState,
@@ -6107,7 +6150,13 @@ impl ProviderService {
                 // 有读不出来的行时不合并：按「库里没有」补存原生条目会盖掉那一行。
                 Err(error) => {
                     log::warn!("Not merging native {app_type:?} providers: {error}");
-                    return Ok(state.db.get_provider_rows(&app_type)?.readable);
+                    let mut readable = state.db.get_provider_rows(&app_type)?.readable;
+                    if app_type == AppType::Dsh {
+                        if let Some(provider) = readable.get_mut("openai-codex") {
+                            Self::project_dsh_codex_provider(provider, native.get("openai-codex"));
+                        }
+                    }
+                    return Ok(readable);
                 }
             };
             let nicknames = if app_type == AppType::Kimi {
@@ -6125,13 +6174,19 @@ impl ProviderService {
                 }
             }
             for (id, provider) in &mut saved {
-                if let Some(config) = native.get(id) {
-                    if let Some(name) = config.get("name").and_then(Value::as_str) {
-                        provider.name = name.into();
+                if app_type == AppType::Dsh && id == "openai-codex" {
+                    if !Self::project_dsh_codex_provider(provider, native.get(id)) {
+                        continue;
                     }
-                    provider.settings_config = config.clone();
+                } else {
+                    if let Some(config) = native.get(id) {
+                        if let Some(name) = config.get("name").and_then(Value::as_str) {
+                            provider.name = name.into();
+                        }
+                        provider.settings_config = config.clone();
+                    }
+                    Self::set_provider_live_config_managed(provider, native.contains_key(id));
                 }
-                Self::set_provider_live_config_managed(provider, native.contains_key(id));
                 if app_type == AppType::Kimi {
                     crate::kimi_config::normalize_provider_identity(
                         provider,
@@ -7475,6 +7530,38 @@ impl ProviderService {
     ///
     /// 直连指针或代理路由指着的供应商不能删（见 `mode::current::is_referenced`）。
     /// 对于累加模式应用（OpenCode, OpenClaw），可以随时删除任意供应商，同时从 live 配置中移除。
+    fn remove_dsh_provider<T>(
+        state: &AppState,
+        id: &str,
+        commit: impl FnOnce() -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        if id != "openai-codex" {
+            return crate::dsh_config::save_and_commit(id, None, false, commit);
+        }
+        let saved_custom = state
+            .db
+            .get_provider_by_id(id, &AppType::Dsh)?
+            .is_some_and(|row| crate::dsh_config::provider_is_custom_codex(&row.settings_config));
+        let account = crate::dsh_config::codex_binding()?;
+        let prepared = account
+            .as_deref()
+            .map(|id| {
+                futures::executor::block_on(state.codex_oauth_manager.prepare_dsh_grant_removal(id))
+            })
+            .transpose()?;
+        let (owner, snapshot) = match prepared.as_ref() {
+            Some((owner, snapshot)) => (owner.as_ref(), Some(snapshot)),
+            None => (None, None),
+        };
+        crate::dsh_config::remove_codex_provider(
+            account.as_deref(),
+            owner,
+            snapshot,
+            saved_custom,
+            commit,
+        )
+    }
+
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         // Guard the account-binding check and deletion with the same lock as card creation/edits.
@@ -7501,7 +7588,7 @@ impl ProviderService {
             return pi::delete(state, id);
         }
         if matches!(app_type, AppType::Dsh) {
-            return crate::dsh_config::save_and_commit(id, None, false, || {
+            return Self::remove_dsh_provider(state, id, || {
                 state.db.delete_provider(&app_type, id)
             });
         }
@@ -7728,9 +7815,18 @@ impl ProviderService {
         {
             return Err(Self::codebuddy_official_not_a_model());
         }
-        if app_type == AppType::Dsh {
-            return crate::dsh_config::save_and_commit(id, None, false, || {
+        if matches!(app_type, AppType::Dsh) {
+            return Self::remove_dsh_provider(state, id, || {
                 if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
+                    if id == "openai-codex" {
+                        if let Some(binding) = provider
+                            .meta
+                            .as_mut()
+                            .and_then(|meta| meta.auth_binding.as_mut())
+                        {
+                            binding.account_id = None;
+                        }
+                    }
                     Self::set_provider_live_config_managed(&mut provider, false);
                     state.db.save_provider(&app_type, &provider)?;
                 }
@@ -7948,6 +8044,16 @@ impl ProviderService {
 
         if app_type == AppType::Dsh {
             let mut provider = _provider.clone();
+            if id == "openai-codex"
+                && provider
+                    .meta
+                    .as_ref()
+                    .is_some_and(|meta| meta.has_managed_account_binding("codex_oauth"))
+            {
+                return Err(AppError::InvalidInput(
+                    "Select a Codex account before adding this DSH provider".into(),
+                ));
+            }
             Self::set_provider_live_config_managed(&mut provider, true);
             crate::dsh_config::save_and_commit(
                 id,

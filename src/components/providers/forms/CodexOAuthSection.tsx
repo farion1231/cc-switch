@@ -181,17 +181,14 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   const selectedAccount = accounts.find(
     (account) => account.id === selectedAccountId,
   );
-  const accountChoicePlaceholder = t(
-    "codexOauth.officialAccountPlaceholder",
-    "请选择登录方式",
-  );
-  const accountSelectValue =
-    requireExplicitSelection && !selectedAccountId
-      ? "__official_account_required__"
-      : (selectedAccountId ??
-        (allowUnboundSelection ? "none" : "__managed_account_required__"));
+  const accountChoicePlaceholder = allowUnboundSelection
+    ? t("codexOauth.officialAccountPlaceholder", "请选择登录方式")
+    : t("codexOauth.selectAccountPlaceholder", "选择一个 ChatGPT 账号");
   const isAccountSelectionPlaceholder =
     !selectedAccountId && (requireExplicitSelection || !allowUnboundSelection);
+  const accountSelectValue = isAccountSelectionPlaceholder
+    ? ""
+    : (selectedAccountId ?? "none");
   const accountSelectLabel = isAccountSelectionPlaceholder
     ? accountChoicePlaceholder
     : selectedAccount?.login ||
@@ -236,19 +233,19 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
               )}
               title={selectedAccount?.login}
             >
-              <SelectValue>{accountSelectLabel}</SelectValue>
+              <SelectValue placeholder={accountChoicePlaceholder}>
+                {accountSelectLabel}
+              </SelectValue>
             </span>
           </SelectTrigger>
           <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[var(--radix-select-content-available-width)]">
-            {requireExplicitSelection && !selectedAccountId && (
-              <SelectItem value="__official_account_required__" disabled>
-                <span className="text-fg-2">{accountChoicePlaceholder}</span>
-              </SelectItem>
-            )}
-            {!allowUnboundSelection && !selectedAccountId && (
-              <SelectItem value="__managed_account_required__" disabled>
-                <span className="text-fg-2">{accountChoicePlaceholder}</span>
-              </SelectItem>
+            {!allowUnboundSelection && accounts.length === 0 && (
+              <p className="px-3 py-2 text-sm font-normal text-fg-2">
+                {t("authCenter.empty", {
+                  defaultValue: "还没有登录 {{service}} 账号。",
+                  service: "ChatGPT",
+                })}
+              </p>
             )}
             {!nativeLoginOnly &&
               accounts.map((account, index) => (

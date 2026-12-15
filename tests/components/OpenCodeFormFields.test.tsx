@@ -80,6 +80,18 @@ const expandFirstModel = () => {
 };
 
 describe("OpenCodeFormFields", () => {
+  it.each(["opencode", "dsh"] as const)(
+    "retains model SDK options for regular %s providers",
+    (modelDialect) => {
+      renderOpenCodeForm({
+        modelDialect,
+        models: { example: { name: "Example" } },
+      });
+      expandFirstModel();
+      expect(screen.getByText("SDK 选项")).toBeInTheDocument();
+    },
+  );
+
   it("opens the picker after fetching and adds the checked models", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([
       { id: "vendor/model-a", ownedBy: "vendor" },
@@ -823,6 +835,40 @@ describe("OpenCodeFormFields", () => {
       },
     });
   });
+
+  it.each(["context", "output"] as const)(
+    "clears the DSH native %s alias with its editor override",
+    (field) => {
+      const onModelsChange = vi.fn();
+      renderOpenCodeForm({
+        modelDialect: "dsh",
+        onModelsChange,
+        models: {
+          "kimi-k2": {
+            name: "Kimi K2",
+            contextWindow: 1048576,
+            maxTokens: 131072,
+            limit: { context: 1048576, output: 131072 },
+          },
+        },
+      });
+      expandFirstModel();
+      fireEvent.change(
+        screen.getByLabelText(
+          field === "context" ? "pi.form.contextWindow" : "pi.form.maxTokens",
+        ),
+        { target: { value: "" } },
+      );
+      const saved = onModelsChange.mock.calls.at(-1)![0]["kimi-k2"];
+      expect(saved.limit).not.toHaveProperty(field);
+      expect(saved).not.toHaveProperty(
+        field === "context" ? "contextWindow" : "maxTokens",
+      );
+      expect(saved).toHaveProperty(
+        field === "context" ? "maxTokens" : "contextWindow",
+      );
+    },
+  );
 
   it("removes model limit when both fields are cleared", () => {
     const onModelsChange = vi.fn();

@@ -169,13 +169,20 @@ export function ProviderPresetSelector({
 
   const pick = (id: string) => {
     const picked = presetEntries.find((item) => item.id === id);
-    const authTarget = picked
-      ? officialAuthTargetForPreset(
-          step?.appId,
-          picked.preset.category,
-          claudeOfficialBlocked,
-        )
-      : null;
+    // DSH's Codex preset edits a native account binding, not a DeepSeek login.
+    const configuresDshCodexAccount =
+      step?.appId === "dsh" &&
+      picked &&
+      "providerKey" in picked.preset &&
+      picked.preset.providerKey === "dsh-codex-account";
+    const authTarget =
+      picked && !configuresDshCodexAccount
+        ? officialAuthTargetForPreset(
+            step?.appId,
+            picked.preset.category,
+            claudeOfficialBlocked,
+          )
+        : null;
     if (authTarget && step?.openAuthCenter) {
       step.openAuthCenter(authTarget);
       return;

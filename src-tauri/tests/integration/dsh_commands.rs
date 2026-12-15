@@ -222,3 +222,129 @@ fn dsh_and_omp_mcp_writes_roll_back_together() {
     let omp: serde_json::Value = serde_json::from_slice(&fs::read(&omp_path).unwrap()).unwrap();
     assert!(omp["mcpServers"].get("shared").is_none());
 }
+
+#[test]
+fn dsh_unreadable_binding_hides_stale_account_without_overwriting_saved_row() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let binding = home.directory.path().join(".cc-switch-codex-account");
+    fs::write(
+        home.config(),
+        "- id: llm-pi-ai\n  config:\n    providers:\n      openai-codex: {displayName: Codex}\n",
+    )
+    .unwrap();
+    let account = |provider: &Provider| {
+        provider
+            .meta
+            .as_ref()
+            .and_then(|m| m.managed_account_id_for("codex_oauth"))
+    };
+    let listed = || account(&ProviderService::list(&state, AppType::Dsh).unwrap()["openai-codex"]);
+    fs::write(&binding, "first").unwrap();
+    assert_eq!(listed().as_deref(), Some("first"));
+    fs::write(&binding, [0xff]).unwrap();
+    assert_eq!(listed(), None);
+    let saved = state
+        .db
+        .get_provider_by_id("openai-codex", &AppType::Dsh)
+        .unwrap()
+        .unwrap();
+    assert_eq!(account(&saved).as_deref(), Some("first"));
+    fs::write(&binding, "second").unwrap();
+    assert_eq!(listed().as_deref(), Some("second"));
+
+    // An unrelated unreadable row prevents merging, but not projecting local ownership.
+    state
+        .db
+        .save_provider(&AppType::Dsh, &provider("broken"))
+        .unwrap();
+    let db = rusqlite::Connection::open(
+        crate::support::ensure_test_home().join(".cc-switch/cc-switch.db"),
+    )
+    .unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE providers SET settings_config = '{' WHERE id = 'broken' AND app_type = 'dsh'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    assert!(state.db.get_all_providers(&AppType::Dsh).is_err());
+    fs::write(&binding, "third").unwrap();
+    assert_eq!(listed().as_deref(), Some("third"));
+    fs::write(&binding, [0xff]).unwrap();
+    assert_eq!(listed(), None);
+    let saved = state
+        .db
+        .get_provider_by_id("openai-codex", &AppType::Dsh)
+        .unwrap()
+        .unwrap();
+    assert_eq!(account(&saved).as_deref(), Some("second"));
+}
+
+#[test]
+fn dsh_listing_preserves_saved_custom_codex_when_native_oauth_appears() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let mut saved = provider("openai-codex");
+    saved.name = "Saved custom".into();
+    state.db.save_provider(&AppType::Dsh, &saved).unwrap();
+    let profile =
+        "- id: llm-pi-ai\n  config:\n    providers:\n      openai-codex: {displayName: Codex}\n";
+    fs::write(home.config(), profile).unwrap();
+    fs::write(
+        home.directory.path().join(".cc-switch-codex-account"),
+        "local",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let entries = ProviderService::list(&state, AppType::Dsh).unwrap();
+        let card = &entries["openai-codex"];
+        assert_eq!(card.name, "Saved custom");
+        assert_eq!(card.settings_config, saved.settings_config);
+        assert_eq!(
+            card.meta.as_ref().and_then(|m| m.live_config_managed),
+            Some(false)
+        );
+        let stored = state
+            .db
+            .get_provider_by_id("openai-codex", &AppType::Dsh)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.settings_config, saved.settings_config);
+        assert_eq!(fs::read_to_string(home.config()).unwrap(), profile);
+    }
+    let desktop = home
+        .directory
+        .path()
+        .join("profiles/desktop/cordis.patch.yml");
+    fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+    let custom = profile.replace("displayName: Codex", "api: openai-completions");
+    fs::write(&desktop, &custom).unwrap();
+    assert!(ProviderService::delete(&state, AppType::Dsh, "openai-codex").is_err());
+    assert!(state
+        .db
+        .get_provider_by_id("openai-codex", &AppType::Dsh)
+        .unwrap()
+        .is_some());
+    assert_eq!(fs::read_to_string(&desktop).unwrap(), custom);
+    assert_eq!(fs::read_to_string(home.config()).unwrap(), profile);
+
+    fs::write(&desktop, profile).unwrap();
+    ProviderService::delete(&state, AppType::Dsh, "openai-codex").unwrap();
+    assert!(state
+        .db
+        .get_provider_by_id("openai-codex", &AppType::Dsh)
+        .unwrap()
+        .is_none());
+    assert_eq!(fs::read_to_string(home.config()).unwrap(), profile);
+    assert_eq!(
+        fs::read_to_string(home.directory.path().join(".cc-switch-codex-account")).unwrap(),
+        "local"
+    );
+}

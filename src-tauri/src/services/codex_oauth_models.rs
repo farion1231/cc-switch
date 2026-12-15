@@ -6,7 +6,16 @@
 use crate::proxy::providers::codex_oauth_auth::{
     CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR,
 };
-use crate::services::model_fetch::FetchedModel;
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexFetchedModel {
+    pub id: String,
+    pub owned_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_efforts: Option<Vec<String>>,
+}
 use serde_json::Value;
 use std::time::Duration;
 
@@ -17,7 +26,7 @@ const ERROR_BODY_MAX_CHARS: usize = 512;
 pub async fn fetch_models_with_token(
     token: &str,
     account_id: &str,
-) -> Result<Vec<FetchedModel>, String> {
+) -> Result<Vec<CodexFetchedModel>, String> {
     let client = crate::proxy::http_client::get();
     let response = build_models_request(&client, token, account_id)
         .send()
@@ -53,7 +62,7 @@ fn build_models_request(
         .timeout(Duration::from_secs(CODEX_OAUTH_FETCH_TIMEOUT_SECS))
 }
 
-fn parse_models(value: Value) -> Vec<FetchedModel> {
+fn parse_models(value: Value) -> Vec<CodexFetchedModel> {
     let entries = value
         .get("data")
         .and_then(Value::as_array)
@@ -75,25 +84,34 @@ fn parse_models(value: Value) -> Vec<FetchedModel> {
         }
     }
 
-    models.sort_by(|a, b| a.id.cmp(&b.id));
+    // ID-only fallbacks must not shadow a later explicit capability declaration.
+    models.sort_by(|a, b| {
+        a.id.cmp(&b.id).then_with(|| {
+            a.reasoning_efforts
+                .is_none()
+                .cmp(&b.reasoning_efforts.is_none())
+        })
+    });
     models.dedup_by(|a, b| a.id == b.id);
     models
 }
 
-fn push_model_entry(models: &mut Vec<FetchedModel>, entry: &Value, fallback_id: Option<&str>) {
+fn push_model_entry(models: &mut Vec<CodexFetchedModel>, entry: &Value, fallback_id: Option<&str>) {
     if let Some(id) = entry.as_str().map(str::trim).filter(|id| !id.is_empty()) {
-        models.push(FetchedModel {
+        models.push(CodexFetchedModel {
             id: id.to_string(),
             owned_by: Some("Codex".to_string()),
+            reasoning_efforts: None,
         });
         return;
     }
 
     let Some(obj) = entry.as_object() else {
         if let Some(id) = fallback_id.map(str::trim).filter(|id| !id.is_empty()) {
-            models.push(FetchedModel {
+            models.push(CodexFetchedModel {
                 id: id.to_string(),
                 owned_by: Some("Codex".to_string()),
+                reasoning_efforts: None,
             });
         }
         return;
@@ -115,7 +133,30 @@ fn push_model_entry(models: &mut Vec<FetchedModel>, entry: &Value, fallback_id: 
     )
     .or_else(|| Some("Codex".to_string()));
 
-    models.push(FetchedModel { id, owned_by });
+    let levels = entry
+        .get("supported_reasoning_levels")
+        .and_then(Value::as_array);
+    let mut reasoning_efforts = Vec::new();
+    for level in levels.into_iter().flatten() {
+        let Some(effort) = level.get("effort").and_then(Value::as_str) else {
+            continue;
+        };
+        let effort = effort.trim();
+        // Preserve new upstream values as data. Dropping them would turn an
+        // unsupported reasoning model into an apparently non-reasoning one.
+        if !effort.is_empty() && !reasoning_efforts.iter().any(|value| value == effort) {
+            reasoning_efforts.push(effort.to_owned());
+        }
+    }
+    models.push(CodexFetchedModel {
+        id,
+        owned_by,
+        reasoning_efforts: levels.and_then(|levels| {
+            // A malformed nonempty declaration is unknown, not an explicit
+            // declaration that the model cannot reason.
+            (levels.is_empty() || !reasoning_efforts.is_empty()).then_some(reasoning_efforts)
+        }),
+    });
 }
 
 fn string_field(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
@@ -170,6 +211,68 @@ mod tests {
         ]}));
         assert_eq!(models[0].id, "gpt-6-sol");
         assert_eq!(models[1].id, "gpt-6.1-sol");
+    }
+
+    #[test]
+    fn preserves_declared_reasoning_wire_values() {
+        let models = parse_models(
+            json!({"models": [{"slug":"example", "supported_reasoning_levels":[
+                {"effort":"low"}, {"effort":"high"}, {"effort":"max"},
+                {"effort":"low"}, {"effort":"unknown"}, {}, {"effort":false}
+            ]}]}),
+        );
+        assert_eq!(
+            models[0].reasoning_efforts,
+            Some(vec![
+                "low".into(),
+                "high".into(),
+                "max".into(),
+                "unknown".into()
+            ])
+        );
+        let unknown = parse_models(json!({"models":["unknown"]}));
+        assert!(unknown[0].reasoning_efforts.is_none());
+        assert!(serde_json::to_value(&unknown[0])
+            .unwrap()
+            .get("reasoningEfforts")
+            .is_none());
+    }
+
+    #[test]
+    fn prefers_declared_capabilities_over_id_only_duplicate_entries() {
+        for value in [
+            json!({"models":["example",{"slug":"example","supported_reasoning_levels":[{"effort":"low"}]}]}),
+            json!({"data":["example"],"models":{"example":{"supported_reasoning_levels":[]}}}),
+        ] {
+            let models = parse_models(value);
+            assert_eq!(models.len(), 1);
+            assert!(models[0].reasoning_efforts.is_some());
+        }
+    }
+
+    #[test]
+    fn distinguishes_missing_capabilities_from_explicit_empty_or_unsupported_levels() {
+        let models = parse_models(json!({"models":[
+            {"slug":"absent"},
+            {"slug":"empty","supported_reasoning_levels":[]},
+            {"slug":"future","supported_reasoning_levels":[{"effort":"unsupported"}]},
+            {"slug":"ultra","supported_reasoning_levels":[{"effort":"ultra"}]}
+        ]}));
+        assert_eq!(models[0].reasoning_efforts, None);
+        assert_eq!(models[1].reasoning_efforts, Some(vec![]));
+        assert_eq!(
+            models[2].reasoning_efforts,
+            Some(vec!["unsupported".into()])
+        );
+        assert_eq!(models[3].reasoning_efforts, Some(vec!["ultra".into()]));
+        assert_eq!(
+            serde_json::to_value(&models[1]).unwrap()["reasoningEfforts"],
+            json!([])
+        );
+        let malformed = parse_models(json!({"models":[
+            {"slug":"malformed","supported_reasoning_levels":[{}, {"effort":false}, {"effort":"  "}]}
+        ]}));
+        assert_eq!(malformed[0].reasoning_efforts, None);
     }
 
     #[test]

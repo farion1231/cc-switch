@@ -46,6 +46,8 @@ export interface DshLoginStart {
 }
 
 export const dshApi = {
+  updateCodexUsage: (enabled: boolean, autoQueryInterval: number) =>
+    invoke<void>("dsh_codex_usage_update", { enabled, autoQueryInterval }),
   /** `remote` 为 false 时不联网，只读本机登录 */
   accountStatus: (remote: boolean) =>
     invoke<DshAccountStatus>("dsh_account_status", { remote }),

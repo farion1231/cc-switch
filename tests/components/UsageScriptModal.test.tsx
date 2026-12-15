@@ -148,7 +148,7 @@ describe("UsageScriptModal Sub2API template", () => {
 
 describe("UsageScriptModal official subscription hint", () => {
   // agy 的额度靠它自己的 /usage 命令查，不读登录凭据
-  it("explains Antigravity's quota check instead of reading OAuth credentials", () => {
+  it("explains Antigravity's quota check and forces a fresh query on test", async () => {
     const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
@@ -180,6 +180,26 @@ describe("UsageScriptModal official subscription hint", () => {
     expect(
       screen.queryByText("usageScript.officialSubscriptionHint"),
     ).not.toBeInTheDocument();
+
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const getQuota = vi.spyOn(subscriptionApi, "getQuota").mockResolvedValue({
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [{ name: "weekly", utilization: 42, resetsAt: null }],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    });
+    try {
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+      expect(getQuota).toHaveBeenCalledWith("agy", { force: true });
+    } finally {
+      getQuota.mockRestore();
+    }
   });
 });
 

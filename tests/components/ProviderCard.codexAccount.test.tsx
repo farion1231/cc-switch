@@ -98,6 +98,7 @@ function renderCard(
     onEdit?: (provider: Provider) => void;
     onConfigureUsage?: (provider: Provider) => void;
     planName?: string;
+    dshPlanName?: string;
   } = {},
 ) {
   const queryClient = createTestQueryClient();
@@ -109,6 +110,12 @@ function renderCard(
         provider.meta?.authBinding?.accountId ?? "default",
       ],
       { success: true, tiers: [], planName: options.planName },
+    );
+  }
+  if (options.dshPlanName) {
+    queryClient.setQueryData(
+      ["dsh_codex_oauth", "quota", provider.meta?.authBinding?.accountId],
+      { success: true, tiers: [], planName: options.dshPlanName },
     );
   }
   if (options.status) {
@@ -216,6 +223,40 @@ describe("ProviderCard Codex Official account identity", () => {
     expect(screen.getByText("me@example.com")).toBeInTheDocument();
     expect(screen.getByText("· Pro 200")).toBeInTheDocument();
   });
+
+  it.each([true, false])(
+    "keeps DSH's bound plan separate from the shared Codex quota cache (enabled=%s)",
+    (enabled) => {
+      const provider = {
+        ...managedProvider("DSH Codex"),
+        id: "openai-codex",
+        category: "custom" as const,
+        settingsConfig: {},
+      };
+      provider.meta!.usage_script = {
+        enabled,
+        language: "javascript",
+        code: "",
+        templateType: "official_subscription",
+      };
+      renderCard(provider, {
+        appId: "dsh",
+        status: authStatus("me@example.com"),
+        planName: "WRONG_SHARED_PLAN",
+        dshPlanName: "BOUND_DSH_PLAN",
+      });
+
+      expect(screen.queryByText("· WRONG_SHARED_PLAN")).not.toBeInTheDocument();
+      if (enabled) {
+        expect(screen.getByText("· BOUND_DSH_PLAN")).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText("· BOUND_DSH_PLAN")).not.toBeInTheDocument();
+      }
+      expect(
+        screen.queryByRole("button", { name: "duplicate-provider" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("leaves the plan out when the card does not query quota", () => {
     const provider = managedProvider("OpenAI Official");
