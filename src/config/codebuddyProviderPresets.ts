@@ -3,8 +3,8 @@ import type { PresetTheme } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
 
 /**
- * One entry of CodeBuddy's `~/.codebuddy/models.json` `models` array.
- * See https://www.codebuddy.ai/docs/cli/models — the model `id` is the CC Switch
+ * One entry of WorkBuddy Code's `~/.codebuddy/models.json` `models` array.
+ * See https://www.workbuddy.ai/docs/cli/models — the model `id` is the CC Switch
  * provider key, so it is not stored here.
  */
 export interface CodebuddyModelConfig {
@@ -52,10 +52,10 @@ export const CODEBUDDY_OFFICIAL_ID_PREFIX = "codebuddy-official-";
 // Values follow each vendor's own CodeBuddy integration guide.
 export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
   {
-    name: "CodeBuddy Official",
+    name: "WorkBuddy Code Official",
     nameKey: "codebuddy.official.presetName",
     providerKey: "",
-    websiteUrl: "https://www.codebuddy.ai",
+    websiteUrl: "https://www.workbuddy.ai",
     category: "official",
     icon: "codebuddy",
     settingsConfig: {},

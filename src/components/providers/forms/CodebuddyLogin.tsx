@@ -18,9 +18,11 @@ export function codebuddyRegion(
 ): "mainland" | "global" | null {
   const value = (domain ?? "").trim().toLowerCase();
   if (!value) return null;
-  if (value.includes("codebuddy.ai")) return "global";
+  if (value.includes("codebuddy.ai") || value.includes("workbuddy.ai"))
+    return "global";
   if (
     value.includes("codebuddy.cn") ||
+    value.includes("workbuddy.cn") ||
     value.includes("tencent.com") ||
     value.endsWith(".cn")
   )
@@ -139,7 +141,7 @@ export function useCodebuddyLogin(options?: ManagedAuthOptions) {
       toast.warning(
         t("codebuddy.login.restoreFailed", {
           defaultValue:
-            "没能恢复原来的登录（CodeBuddy 可能正在写登录文件）。可以在授权中心重新登录，或在终端里登录。",
+            "没能恢复原来的登录（WorkBuddy Code 可能正在写登录文件）。可以在授权中心重新登录，或在终端里登录。",
         }),
       );
     } else if (
@@ -148,7 +150,7 @@ export function useCodebuddyLogin(options?: ManagedAuthOptions) {
     ) {
       toast.success(
         t("codebuddy.login.restored", {
-          defaultValue: "已恢复原来的 CodeBuddy 登录。",
+          defaultValue: "已恢复原来的 WorkBuddy Code 登录。",
         }),
       );
     }
@@ -165,7 +167,7 @@ export function useCodebuddyLogin(options?: ManagedAuthOptions) {
   const pendingNote = replacingNow
     ? t("codebuddy.login.pendingReplacing", {
         defaultValue:
-          "已让 CodeBuddy 暂时退出原来的登录，并在终端打开了 codebuddy。按提示登录新账号，完成后这里会自动收录。",
+          "已让 WorkBuddy Code 暂时退出原来的登录，并在终端打开了 codebuddy。按提示登录新账号，完成后这里会自动收录。",
       })
     : t("authCenter.codebuddy.pendingNote", {
         defaultValue:
@@ -221,11 +223,11 @@ export function CodebuddyLoginConfirmDialog({
       isOpen={open}
       variant="info"
       title={t("codebuddy.login.confirmTitle", {
-        defaultValue: "登录新的 CodeBuddy 账号",
+        defaultValue: "登录新的 WorkBuddy Code 账号",
       })}
       message={t("codebuddy.login.confirmMessage", {
         defaultValue:
-          "CodeBuddy 现在登着 {{login}}，同一时间只能登录一个账号。继续后会先把它收录到授权中心，再让 CodeBuddy 暂时退出登录（不删除登录信息、不通知服务器），然后打开终端登录新账号。\n\n写入后，正在运行的 CodeBuddy 会话会暂时变为未登录，直到你登录完成。中途放弃可以一键恢复原来的登录。",
+          "WorkBuddy Code 现在登着 {{login}}，同一时间只能登录一个账号。继续后会先把它收录到授权中心，再让 WorkBuddy Code 暂时退出登录（不删除登录信息、不通知服务器），然后打开终端登录新账号。\n\n写入后，正在运行的 WorkBuddy Code 会话会暂时变为未登录，直到你登录完成。中途放弃可以一键恢复原来的登录。",
         login: current,
       })}
       confirmText={t("codebuddy.login.confirm", {

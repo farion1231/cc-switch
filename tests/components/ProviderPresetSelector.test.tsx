@@ -607,7 +607,7 @@ describe("ProviderPresetSelector", () => {
     for (const locale of [zh, zhTW, en, ja, tr]) {
       expect(
         (locale.providerPreset.loginWith as Record<string, string>).codebuddy,
-      ).toContain("CodeBuddy");
+      ).toContain("WorkBuddy Code");
     }
   });
 

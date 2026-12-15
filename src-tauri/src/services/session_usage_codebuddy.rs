@@ -192,7 +192,7 @@ fn sync_projects_with_cursors(
             Ok(part) => result.merge(part),
             Err(error) => result
                 .errors
-                .push(format!("CodeBuddy session {}: {error}", path.display())),
+                .push(format!("WorkBuddy Code session {}: {error}", path.display())),
         }
     }
     Ok(result)

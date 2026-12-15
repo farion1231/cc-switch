@@ -868,7 +868,7 @@ function codebuddyOfficialItem(
               onClick: () => {},
               disabledReason: t("codebuddy.official.removeHint", {
                 defaultValue:
-                  "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
+                  "WorkBuddy Code 同时只能登录一个账号，添加另一张官方卡即可切换",
               }),
             },
           ],
@@ -887,7 +887,7 @@ function codebuddyOfficialItem(
     });
   } else if (state.status === "error") {
     disabledReason = t("authCenter.codebuddy.statusLoadFailed", {
-      defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+      defaultValue: "无法读取 WorkBuddy Code 账号，请重试。",
     });
   } else if (!account) {
     disabledReason = t("codebuddy.official.accountRemoved", {

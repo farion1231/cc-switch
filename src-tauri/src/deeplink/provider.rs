@@ -458,7 +458,7 @@ pub(crate) fn build_provider_from_request(
         AppType::WorkBuddy => build_workbuddy_settings(request)?,
         AppType::Codebuddy => {
             return Err(AppError::InvalidInput(
-                "Add CodeBuddy models from the CodeBuddy page".into(),
+                "Add WorkBuddy Code models from the WorkBuddy Code page".into(),
             ))
         }
         AppType::Agy => build_agy_settings(request, api_format)?,

@@ -6,7 +6,7 @@
 //! The file must stay strict JSON: CodeBuddy ignores it entirely when it has comments.
 //! CodeBuddy watches this file and reloads it on its own, so no restart is needed.
 //!
-//! Docs: <https://www.codebuddy.ai/docs/cli/models>, <https://www.codebuddy.ai/docs/cli/env-vars>
+//! Docs: <https://www.workbuddy.ai/docs/cli/models>, <https://www.workbuddy.ai/docs/cli/env-vars>
 use crate::config::{atomic_write_private, get_home_dir};
 use crate::error::AppError;
 use crate::jsonc_document::JsoncDocument;
@@ -67,13 +67,13 @@ fn read_document(path: &Path) -> Result<JsoncDocument, AppError> {
     // otherwise (verified with 2.164: one `//` comment hides every custom model).
     serde_json::from_str::<Value>(source).map_err(|_| {
         AppError::Config(
-            "CodeBuddy models.json is not valid JSON (comments and trailing commas are not supported)"
+            "WorkBuddy Code models.json is not valid JSON (comments and trailing commas are not supported)"
                 .into(),
         )
     })?;
     // Strict JSON is a JSONC subset; editing through JsoncDocument keeps the user's layout.
     JsoncDocument::parse(source)
-        .map_err(|_| AppError::Config("Invalid CodeBuddy models.json".into()))
+        .map_err(|_| AppError::Config("Invalid WorkBuddy Code models.json".into()))
 }
 
 fn models_of(value: &Value) -> Result<Vec<Value>, AppError> {
@@ -81,7 +81,7 @@ fn models_of(value: &Value) -> Result<Vec<Value>, AppError> {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(models)) => Ok(models.clone()),
         Some(_) => Err(AppError::Config(
-            "CodeBuddy models.json \"models\" must be an array".into(),
+            "WorkBuddy Code models.json \"models\" must be an array".into(),
         )),
     }
 }
@@ -143,12 +143,12 @@ pub(crate) fn official_account_id(provider: &crate::provider::Provider) -> Optio
 pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError> {
     if id.trim().is_empty() || id.trim() != id || id.chars().any(char::is_control) {
         return Err(AppError::InvalidInput(
-            "Enter a CodeBuddy model ID without leading or trailing spaces".into(),
+            "Enter a WorkBuddy Code model ID without leading or trailing spaces".into(),
         ));
     }
     if !config.is_object() {
         return Err(AppError::InvalidInput(
-            "CodeBuddy model configuration must be a JSON object".into(),
+            "WorkBuddy Code model configuration must be a JSON object".into(),
         ));
     }
     let url = config
@@ -161,13 +161,13 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
             .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
     if !valid_url {
         return Err(AppError::InvalidInput(
-            "Enter a valid CodeBuddy endpoint URL".into(),
+            "Enter a valid WorkBuddy Code endpoint URL".into(),
         ));
     }
     for field in ["name", "vendor", "apiKey", "api"] {
         if config.get(field).is_some_and(|value| !value.is_string()) {
             return Err(AppError::InvalidInput(format!(
-                "CodeBuddy model field \"{field}\" must be a string"
+                "WorkBuddy Code model field \"{field}\" must be a string"
             )));
         }
     }
@@ -177,14 +177,14 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
             .is_some_and(|value| value.as_u64().is_none_or(|n| n == 0))
         {
             return Err(AppError::InvalidInput(format!(
-                "CodeBuddy model field \"{field}\" must be a positive integer"
+                "WorkBuddy Code model field \"{field}\" must be a positive integer"
             )));
         }
     }
     for field in ["supportsToolCall", "supportsImages", "supportsReasoning"] {
         if config.get(field).is_some_and(|value| !value.is_boolean()) {
             return Err(AppError::InvalidInput(format!(
-                "CodeBuddy model field \"{field}\" must be true or false"
+                "WorkBuddy Code model field \"{field}\" must be true or false"
             )));
         }
     }
@@ -211,7 +211,7 @@ fn write_entry(
 ) -> Result<(), AppError> {
     let _guard = MODELS_LOCK
         .lock()
-        .map_err(|_| AppError::Message("CodeBuddy models.json lock poisoned".into()))?;
+        .map_err(|_| AppError::Message("WorkBuddy Code models.json lock poisoned".into()))?;
     let mut document = read_document(path)?;
     let mut desired = document.value().clone();
     let mut models = models_of(&desired)?;
@@ -221,7 +221,7 @@ fn write_entry(
 
     if create_only && position.is_some() {
         return Err(AppError::InvalidInput(format!(
-            "CodeBuddy model '{id}' already exists"
+            "WorkBuddy Code model '{id}' already exists"
         )));
     }
 
@@ -256,7 +256,8 @@ fn write_entry(
                 .map(|model| model.strip_prefix(CUSTOM_MODEL_PREFIX).unwrap_or(model));
             if selected == Some(id) {
                 return Err(AppError::InvalidInput(
-                    "Select another default model in CodeBuddy before removing this model".into(),
+                    "Select another default model in WorkBuddy Code before removing this model"
+                        .into(),
                 ));
             }
             models.remove(index);

@@ -136,7 +136,9 @@ describe("CodebuddyAccountSection", () => {
       expect.objectContaining({ onLoginComplete: expect.any(Function) }),
     );
     const current = screen.getByText("alice").parentElement!;
-    expect(within(current).getByText("CodeBuddy 在用")).toBeInTheDocument();
+    expect(
+      within(current).getByText("WorkBuddy Code 在用"),
+    ).toBeInTheDocument();
     expect(screen.getAllByText(/国内版/).length).toBeGreaterThan(0);
     // 名字各不相同：和 WorkBuddy 一样不显示 UID
     expect(screen.queryByText(/UID/)).not.toBeInTheDocument();
@@ -146,7 +148,7 @@ describe("CodebuddyAccountSection", () => {
 
     // 分组没有「删除全部账号」：只能逐个删除
     expect(
-      screen.queryByRole("button", { name: "CodeBuddy 的更多操作" }),
+      screen.queryByRole("button", { name: "WorkBuddy Code 的更多操作" }),
     ).not.toBeInTheDocument();
 
     // 和 WorkBuddy 一样，账号菜单里能把 CodeBuddy 切到这个号（走通用切号命令）
@@ -157,7 +159,7 @@ describe("CodebuddyAccountSection", () => {
       await screen.findByRole("menuitem", { name: /删除/ }),
     ).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole("menuitem", { name: "切换 CodeBuddy CLI 到这个账号" }),
+      screen.getByRole("menuitem", { name: "切换 WorkBuddy Code 到这个账号" }),
     );
     await waitFor(() =>
       expect(mocks.setDefault).toHaveBeenCalledWith(
@@ -193,7 +195,7 @@ describe("CodebuddyAccountSection", () => {
     render(<CodebuddyAccountSection />);
 
     expect(
-      await screen.findByText(/CodeBuddy 现在登着 alice · 国际版/),
+      await screen.findByText(/WorkBuddy Code 现在登着 alice · 国际版/),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "收录当前账号" }));
     await waitFor(() => expect(mocks.importCurrent).toHaveBeenCalledOnce());
@@ -204,7 +206,7 @@ describe("CodebuddyAccountSection", () => {
     mocks.live.mockResolvedValue(liveState("unrecognized"));
     render(<CodebuddyAccountSection />);
     expect(
-      await screen.findByText("CodeBuddy 的登录文件格式认不出"),
+      await screen.findByText("WorkBuddy Code 的登录文件格式认不出"),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "收录当前账号" }),
@@ -299,10 +301,12 @@ describe("CodebuddyAccountSection", () => {
     await userEvent.click(screen.getByRole("button", { name: /添加账号/ }));
     const dialog = await screen.findByRole("dialog");
     expect(
-      within(dialog).getByText(/CodeBuddy 现在登着 alice · 国内版/),
+      within(dialog).getByText(/WorkBuddy Code 现在登着 alice · 国内版/),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByText(/正在运行的 CodeBuddy 会话会暂时变为未登录/),
+      within(dialog).getByText(
+        /正在运行的 WorkBuddy Code 会话会暂时变为未登录/,
+      ),
     ).toBeInTheDocument();
     // 还没确认就不动 CodeBuddy
     expect(auth.addAccount).not.toHaveBeenCalled();
@@ -312,7 +316,7 @@ describe("CodebuddyAccountSection", () => {
     expect(auth.addAccount).toHaveBeenCalledOnce();
 
     expect(
-      await screen.findByText(/已让 CodeBuddy 暂时退出原来的登录/),
+      await screen.findByText(/已让 WorkBuddy Code 暂时退出原来的登录/),
     ).toBeInTheDocument();
     const restore = screen.getByRole("button", { name: "恢复原来的登录" });
     const liveCalls = mocks.live.mock.calls.length;
@@ -331,7 +335,7 @@ describe("CodebuddyAccountSection", () => {
     mocks.live.mockResolvedValue(liveState("uncollected", { label: "bob" }));
     render(<CodebuddyAccountSection />);
     await waitFor(() => expect(mocks.live).toHaveBeenCalled());
-    await screen.findByText(/CodeBuddy 现在登着 bob/);
+    await screen.findByText(/WorkBuddy Code 现在登着 bob/);
     await userEvent.click(
       screen.getByRole("button", { name: "alice 的更多操作" }),
     );
@@ -396,7 +400,7 @@ describe("CodebuddyAccountSection", () => {
     expect(
       screen.getByRole("meter", { name: "积分: 150" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/令牌待 CodeBuddy 续期/)).toBeInTheDocument();
+    expect(screen.getByText(/令牌待 WorkBuddy Code 续期/)).toBeInTheDocument();
     expect(mocks.quota).toHaveBeenCalledWith(
       "100@www.codebuddy.cn",
       "zh",
@@ -417,7 +421,9 @@ describe("CodebuddyAccountSection", () => {
 
   it("classifies CodeBuddy domains", () => {
     expect(codebuddyRegion("www.codebuddy.ai")).toBe("global");
+    expect(codebuddyRegion("www.workbuddy.ai")).toBe("global");
     expect(codebuddyRegion("https://www.codebuddy.cn")).toBe("mainland");
+    expect(codebuddyRegion("https://www.workbuddy.cn")).toBe("mainland");
     expect(codebuddyRegion("copilot.tencent.com")).toBe("mainland");
     expect(codebuddyRegion("example.com")).toBeNull();
     expect(codebuddyRegion("")).toBeNull();

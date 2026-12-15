@@ -675,6 +675,6 @@ app.post("/api/ccswitch-link", requireLogin, (req, res) => {
 | `iconUrl` | 下载并作为卡片图标 | 忽略，显示 `icon` 或名称首字母 |
 | 「导入后立即切换 / 启用」 | 确认框里的开关，`enabled` 是初始值 | 直接按链接的 `enabled` 执行；OpenCode / OpenClaw / Hermes 总是写进应用配置 |
 
-后来加入的应用在更早的版本上会被拒绝导入：供应商链接里 Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi 从 v4.0.26 起支持，GitHub Copilot CLI 从 v4.0.29 起，WorkBuddy 从 v4.0.38 起，ZCode 从 v4.0.44 起（带 `config` 从 v4.0.55 起）；MCP 的 `apps` 里 WorkBuddy 从 v4.0.31 起，CodeBuddy 从 v4.0.41 起，Qoder 从 v4.0.48 起。
+后来加入的应用在更早的版本上会被拒绝导入：供应商链接里 Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi 从 v4.0.26 起支持，GitHub Copilot CLI 从 v4.0.29 起，WorkBuddy 从 v4.0.38 起，ZCode 从 v4.0.44 起（带 `config` 从 v4.0.55 起）；MCP 的 `apps` 里 WorkBuddy 从 v4.0.31 起，WorkBuddy Code 从 v4.0.41 起，Qoder 从 v4.0.48 起。
 
 想让各个版本表现一致：用量查询显式写 `usageEnabled=true`；Codex / Grok Build 的关键信息（地址、Key、模型）同时写进 URL 参数，不要只放在 `config` 里。你的接口不是应用的默认格式时，旧版本导入的卡片格式会不对，可以在按钮旁提示用户升级 CC Switch。

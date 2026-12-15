@@ -997,8 +997,8 @@ pub async fn auth_logout(
             .map_err(|e| e.to_string()),
         // WorkBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
-        // CodeBuddy 账号只能逐个删除，没有「删除全部」
-        AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("CodeBuddy 账号请逐个删除".to_string()),
+        // WorkBuddy Code 账号只能逐个删除，没有「删除全部」
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("WorkBuddy Code 账号请逐个删除".to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             claude_state.0.remove_all().await?;
             crate::services::provider::claude_official::refresh_live_after_account_change(

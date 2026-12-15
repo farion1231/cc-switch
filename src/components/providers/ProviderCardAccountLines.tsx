@@ -98,7 +98,7 @@ export function CodebuddyOfficialAccountLine({
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">
             {t("authCenter.codebuddy.statusLoadFailed", {
-              defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+              defaultValue: "无法读取 WorkBuddy Code 账号，请重试。",
             })}
           </span>
         </span>

@@ -675,6 +675,6 @@ GET ではなく POST を使ってください。GET リクエストはブラウ
 | `iconUrl` | ダウンロードしてカードのアイコンにする | 無視し、`icon` または名前の頭文字を表示 |
 | 「インポート後に切り替える / 有効にする」 | 確認ダイアログのスイッチで、`enabled` は初期値 | リンクの `enabled` どおりにそのまま実行。OpenCode / OpenClaw / Hermes は常にアプリの設定へ書き込む |
 
-後から追加されたアプリは、古いバージョンではインポートを拒否されます。プロバイダーリンクでは Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi は v4.0.26、GitHub Copilot CLI は v4.0.29、WorkBuddy は v4.0.38、ZCode は v4.0.44（`config` 付きは v4.0.55）以降が必要です。MCP の `apps` では WorkBuddy は v4.0.31、CodeBuddy は v4.0.41、Qoder は v4.0.48 以降が必要です。
+後から追加されたアプリは、古いバージョンではインポートを拒否されます。プロバイダーリンクでは Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi は v4.0.26、GitHub Copilot CLI は v4.0.29、WorkBuddy は v4.0.38、ZCode は v4.0.44（`config` 付きは v4.0.55）以降が必要です。MCP の `apps` では WorkBuddy は v4.0.31、WorkBuddy Code は v4.0.41、Qoder は v4.0.48 以降が必要です。
 
 どのバージョンでも同じ動作にしたい場合は、使用量クエリに `usageEnabled=true` を明示し、Codex / Grok Build の重要な情報（エンドポイント、Key、モデル）は `config` だけに入れず URL パラメーターにも書いてください。あなたの API がアプリのデフォルト形式でない場合、旧バージョンでインポートしたカードは形式が正しくなくなるので、ボタンの横で CC Switch の更新を促すとよいでしょう。
