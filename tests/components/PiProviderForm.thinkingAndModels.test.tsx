@@ -178,9 +178,9 @@ describe("PiProviderForm thinking maps and model capabilities", () => {
       screen.getByRole("button", { name: "Save invalid limits" }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "pi.form.positiveNumberRequired",
-    );
+    expect(
+      (await screen.findAllByText("pi.form.positiveNumberRequired")).length,
+    ).toBeGreaterThan(0);
     await waitFor(() =>
       expect(
         screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
@@ -237,9 +237,9 @@ describe("PiProviderForm thinking maps and model capabilities", () => {
     ).toHaveValue("");
 
     await user.click(screen.getByRole("button", { name: "Save Pi provider" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "pi.form.positiveNumberRequired",
-    );
+    expect(
+      (await screen.findAllByText("pi.form.positiveNumberRequired")).length,
+    ).toBeGreaterThan(0);
     expect(onSubmit).not.toHaveBeenCalled();
 
     fireEvent.change(
@@ -528,45 +528,51 @@ describe("PiProviderForm thinking maps and model capabilities", () => {
     },
   );
 
-  it("rejects non-native thinking map keys before saving", async () => {
-    const onSubmit = vi.fn();
-    render(
-      <PiProviderForm
-        appId="pi"
-        providerId="custom-provider"
-        submitLabel="Save invalid thinking map"
-        onSubmit={onSubmit}
-        onCancel={() => {}}
-        initialData={{
-          name: "Invalid thinking map",
-          settingsConfig: {
+  // 没开思考的模型不显示档位，错误改显示在配置编辑框下面
+  it.each([
+    [true, "pi-model-thinking-levels-"],
+    [false, "pi-settings-config"],
+  ])(
+    "rejects non-native thinking map keys before saving (reasoning %s)",
+    async (reasoning, field) => {
+      const onSubmit = vi.fn();
+      render(
+        <PiProviderForm
+          appId="pi"
+          providerId="custom-provider"
+          submitLabel="Save invalid thinking map"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          initialData={{
             name: "Invalid thinking map",
-            api: "openai-completions",
-            baseUrl: "https://api.example.com/v1",
-            models: [
-              {
-                id: "model",
-                name: "Model",
-                reasoning: true,
-                input: ["text"],
-                contextWindow: 128_000,
-                maxTokens: 16_384,
-                thinkingLevelMap: { turbo: "turbo" },
-              },
-            ],
-          },
-        }}
-      />,
-    );
+            settingsConfig: {
+              name: "Invalid thinking map",
+              api: "openai-completions",
+              baseUrl: "https://api.example.com/v1",
+              models: [
+                {
+                  id: "model",
+                  name: "Model",
+                  reasoning,
+                  input: ["text"],
+                  contextWindow: 128_000,
+                  maxTokens: 16_384,
+                  thinkingLevelMap: { turbo: "turbo" },
+                },
+              ],
+            },
+          }}
+        />,
+      );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save invalid thinking map" }),
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "pi.form.thinkingLevelMapInvalid",
-    );
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save invalid thinking map" }),
+      );
+      const error = await screen.findByText("pi.form.thinkingLevelMapInvalid");
+      expect(error.id.startsWith(field)).toBe(true);
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps manual fields stable after an unrelated JSON edit", async () => {
     const user = userEvent.setup();
@@ -754,9 +760,9 @@ describe("PiProviderForm thinking maps and model capabilities", () => {
     expect(screen.getByLabelText("pi.form.modelName")).toHaveValue("");
 
     await user.click(screen.getByRole("button", { name: "Save JSON model" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "pi.form.modelNameRequired",
-    );
+    expect(
+      await screen.findByText("pi.form.modelNameRequired"),
+    ).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("pi.form.modelName"), {

@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -257,6 +259,17 @@ interface CodexFormFieldsProps {
   variant?: "classic" | "stack";
   /** 应用实际在直连时传：选了要靠路由转换的格式就在格式下面提示后果。 */
   directModeFormatNotice?: DirectModeFormatNotice;
+
+  /** 保存校验（`useFormIssues`）：字段现在该显示的红字 */
+  errorFor?: (field: string) => string | undefined;
+  /** 凭据写在别处（Grok Build 的 `env_key`）时传 false，不标必填 */
+  apiKeyRequired?: boolean;
+  actionsRef?: Ref<CodexFormFieldsActions>;
+}
+
+export interface CodexFormFieldsActions {
+  /** 展开「高级选项」，好聚焦里面出错的字段 */
+  expandAdvanced: () => void;
 }
 
 type CodexCatalogRow = CodexCatalogModel & { rowId: string };
@@ -501,6 +514,9 @@ export function CodexFormFields({
   onUpstreamStreamModeChange,
   variant = "classic",
   directModeFormatNotice,
+  errorFor,
+  apiKeyRequired = true,
+  actionsRef,
 }: CodexFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -591,6 +607,17 @@ export function CodexFormFields({
       !!customUserAgent ||
       !!billingMultiplier ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // 显示用的顺序。挪动默认那一行不算修改：没动过列表时保存仍是原来的顺序。
@@ -1798,7 +1825,8 @@ export function CodexFormFields({
           value={codexApiKey}
           onChange={onApiKeyChange}
           category={category}
-          required
+          required={apiKeyRequired}
+          error={errorFor?.("codexApiKey")}
           shouldShowLink={shouldShowApiKeyLink}
           websiteUrl={websiteUrl}
           isPartner={isPartner}
@@ -1827,6 +1855,7 @@ export function CodexFormFields({
           onChange={onBaseUrlChange}
           placeholder={t("providerForm.codexApiEndpointPlaceholder")}
           help={t("providerForm.codexApiHint")}
+          error={errorFor?.("codexBaseUrl")}
           onManageClick={() => onEndpointModalToggle(true)}
         />
       )}

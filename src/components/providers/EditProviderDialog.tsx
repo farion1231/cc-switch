@@ -121,22 +121,6 @@ export function EditProviderDialog({
     },
     [formSessionToken],
   );
-  const [formReadyState, setFormReadyState] = useState({
-    token: formSessionToken,
-    ready: !appHas(appId, "piFamily"),
-  });
-  const isFormReady =
-    formReadyState.token === formSessionToken
-      ? formReadyState.ready
-      : !appHas(appId, "piFamily");
-  const handleSubmitReadyChange = useCallback(
-    (ready: boolean) => {
-      if (currentFormSessionToken.current === formSessionToken) {
-        setFormReadyState({ token: formSessionToken, ready });
-      }
-    },
-    [formSessionToken],
-  );
 
   // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值
   // 与 formSessionToken 绑定，避免同窗口切换供应商或应用时残留上一个供应商的 liveSettings / editorView。
@@ -439,7 +423,7 @@ export function EditProviderDialog({
             form="provider-form"
             variant="solid"
             size="regular"
-            disabled={isFormSubmitting || !isFormReady}
+            disabled={isFormSubmitting}
           >
             {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
             {t("common.save")}
@@ -462,7 +446,6 @@ export function EditProviderDialog({
           onCancel={closeDialog}
           onManageAuthAccounts={setAuthSettingsTarget}
           onSubmittingChange={handleSubmittingChange}
-          onSubmitReadyChange={handleSubmitReadyChange}
           initialData={initialData}
           showButtons={false}
           isProxyTakeover={isProxyTakeover}

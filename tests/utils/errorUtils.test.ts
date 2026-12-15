@@ -30,7 +30,7 @@ describe("error utilities", () => {
         "无效输入: Pi provider key 'duplicate' already exists in models.json",
         t,
       ),
-    ).toBe("pi.form.providerKeyDuplicate");
+    ).toBe("opencode.providerKeyDuplicate");
   });
 
   it("maps the MCP servers Pi refuses to localized messages", () => {

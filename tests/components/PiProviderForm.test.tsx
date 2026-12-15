@@ -13,6 +13,7 @@ import {
   ompNode,
   openAdvancedOptions,
 } from "./piProviderFormTestHelpers";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
@@ -77,18 +78,19 @@ describe("PiProviderForm", () => {
       screen.getByRole("button", { name: /^providerPreset\.group\.vendor / }),
     );
     await user.click(screen.getByRole("button", { name: "Kimi" }));
-    expect(screen.getByLabelText("pi.form.providerKey")).toHaveValue(
+    expect(screen.getByLabelText("opencode.providerKey")).toHaveValue(
       preset.providerKey,
     );
     expect(
-      await screen.findByText("pi.form.providerKeyDuplicate"),
+      await screen.findByText("opencode.providerKeyDuplicate"),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Save Pi provider" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "pi.form.providerKeyDuplicate",
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save Pi provider" }),
+      onSubmit,
+      "pi-provider-key",
+      "opencode.providerKeyDuplicate",
     );
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("checks provider keys against the current app only", async () => {
@@ -110,21 +112,21 @@ describe("PiProviderForm", () => {
         onCancel={() => {}}
       />,
     );
-    const keyInput = screen.getByLabelText("pi.form.providerKey");
+    const keyInput = screen.getByLabelText("opencode.providerKey");
 
     // Pi 已有的标识在 omp 里可以用
     await user.clear(keyInput);
     await user.type(keyInput, "pi-only");
     await waitFor(() =>
       expect(
-        screen.queryByText("pi.form.providerKeyDuplicate"),
+        screen.queryByText("opencode.providerKeyDuplicate"),
       ).not.toBeInTheDocument(),
     );
 
     await user.clear(keyInput);
     await user.type(keyInput, "omp-only");
     expect(
-      await screen.findByText("pi.form.providerKeyDuplicate"),
+      await screen.findByText("opencode.providerKeyDuplicate"),
     ).toBeInTheDocument();
   });
 
@@ -171,15 +173,13 @@ describe("PiProviderForm", () => {
     );
   });
 
-  it("starts in the same editable custom state as OpenCode", async () => {
-    const onSubmitReadyChange = vi.fn();
+  it("starts in the same editable custom state as OpenCode", () => {
     const { container } = render(
       <PiProviderForm
         appId="pi"
         submitLabel="Save preset"
         onSubmit={() => {}}
         onCancel={() => {}}
-        onSubmitReadyChange={onSubmitReadyChange}
       />,
     );
 
@@ -189,9 +189,6 @@ describe("PiProviderForm", () => {
     expect(screen.getByLabelText("provider.notes")).toBeInTheDocument();
     expect(screen.getByLabelText("provider.websiteUrl")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save preset" })).toBeEnabled();
-    await waitFor(() =>
-      expect(onSubmitReadyChange).toHaveBeenLastCalledWith(true),
-    );
     expect(screen.queryByText("pi.form.stepPreset")).not.toBeInTheDocument();
     expect(screen.queryByText("pi.form.stepAuth")).not.toBeInTheDocument();
     expect(screen.queryByText("pi.form.stepModel")).not.toBeInTheDocument();
@@ -738,25 +735,179 @@ describe("PiProviderForm", () => {
     expect(submitted).not.toHaveProperty("piActivateModelId");
   });
 
-  it("renders validation errors in the form and focuses the invalid field", async () => {
+  it("requires a preset's API key under the field itself", async () => {
+    const onSubmit = vi.fn();
     render(
       <PiProviderForm
         appId="pi"
-        submitLabel="Save invalid preset"
-        onSubmit={vi.fn()}
+        submitLabel="Save preset"
+        onSubmit={onSubmit}
         onCancel={() => {}}
       />,
     );
 
     fireEvent.click(screen.getByText("Kimi", { selector: "span" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save invalid preset" }),
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save preset" }),
+      onSubmit,
+      "pi-api-key",
+      "providerForm.validation.apiKeyRequired",
+    );
+  });
+
+  const missing = () =>
+    Object.fromEntries(
+      ["pi-api-key", "pi-provider-base-url", "pi-add-model"].map((field) => [
+        field,
+        document.getElementById(`${field}-error`),
+      ]),
     );
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("pi.form.credentialRequired");
-    await waitFor(() =>
-      expect(screen.getByLabelText("pi.form.credential")).toHaveFocus(),
+  // 没填的项等点了保存再一起标红；Pi 的自定义卡可以不带 Key，omp 的后端不收没有 Key 的
+  it.each([
+    ["pi", false],
+    ["omp", true],
+  ] as const)(
+    "lists every unfilled field of a blank %s card at once",
+    async (appId, needsApiKey) => {
+      const onSubmit = vi.fn();
+      render(
+        <PiProviderForm
+          appId={appId}
+          submitLabel="Save blank"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+        />,
+      );
+      expect(
+        screen.queryByText("providerForm.validation.urlRequired"),
+      ).not.toBeInTheDocument();
+
+      await expectSaveBlocked(
+        screen.getByRole("button", { name: "Save blank" }),
+        onSubmit,
+        "pi-provider-key",
+        "opencode.providerKeyRequired",
+      );
+      expect(
+        screen.getByText("providerForm.fillSupplierName"),
+      ).toBeInTheDocument();
+      const errors = missing();
+      expect(errors["pi-provider-base-url"]).toHaveTextContent(
+        "providerForm.validation.urlRequired",
+      );
+      expect(errors["pi-add-model"]).toHaveTextContent(
+        "opencode.modelsRequired",
+      );
+      expect(Boolean(errors["pi-api-key"])).toBe(needsApiKey);
+    },
+  );
+
+  it("marks the other unfilled fields when the website URL is malformed too", async () => {
+    render(
+      <PiProviderForm
+        appId="pi"
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("provider.websiteUrl"), {
+      target: { value: "not a url" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText("opencode.providerKeyRequired"),
+    ).toBeInTheDocument();
+  });
+
+  // omp 的 validate_provider：有模型时节点自己要有地址和 Key，编辑也一样；auth 为 none 时不用 Key
+  it("applies omp's own address and key rules when editing", async () => {
+    const onSubmit = vi.fn();
+    const edit = (settingsConfig: Record<string, unknown>) =>
+      render(
+        <PiProviderForm
+          appId="omp"
+          providerId="gateway"
+          submitLabel="Save omp"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          initialData={{ name: "Gateway", settingsConfig }}
+        />,
+      );
+    const node = {
+      api: "openai-completions",
+      baseUrl: "http://localhost:4000/v1",
+      models: [completeModel("local")],
+    };
+
+    const first = edit({ api: node.api, models: node.models });
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save omp" }),
+      onSubmit,
+      "pi-api-key",
+      "providerForm.validation.apiKeyRequired",
+    );
+    expect(missing()["pi-provider-base-url"]).toHaveTextContent(
+      "providerForm.validation.urlRequired",
+    );
+    first.unmount();
+
+    edit({ ...node, auth: "none" });
+    fireEvent.click(screen.getByRole("button", { name: "Save omp" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  });
+
+  it("sends an unreadable config back to the editor instead of saving", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <PiProviderForm
+        appId="omp"
+        providerId="gateway"
+        submitLabel="Save omp"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Gateway",
+          settingsConfig: {
+            api: "openai-completions",
+            baseUrl: "http://localhost:4000/v1",
+            apiKey: "key",
+            models: [completeModel("local")],
+          },
+        }}
+      />,
+    );
+    fireEvent.change(document.getElementById("pi-settings-config")!, {
+      target: { value: "providers: [" },
+    });
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save omp" }),
+      onSubmit,
+      "pi-settings-config",
+    );
+  });
+
+  it("shows a save failure from the backend at the top of the form", async () => {
+    render(
+      <PiProviderForm
+        appId="pi"
+        providerId="gateway"
+        submitLabel="Save"
+        onSubmit={() =>
+          Promise.reject(
+            new Error(
+              "Pi provider key 'gateway' already exists in models.json",
+            ),
+          )
+        }
+        onCancel={() => {}}
+        initialData={{ name: "Gateway", settingsConfig: { apiKey: "key" } }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "opencode.providerKeyDuplicate",
     );
   });
 

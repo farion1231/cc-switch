@@ -1,9 +1,19 @@
 import type { TFunction } from "i18next";
+import {
+  parseBodyOverrideJson,
+  parseHeaderOverrideJson,
+} from "@/lib/requestOverrides";
+import { isValidBillingMultiplier } from "../BillingMultiplierField";
+import {
+  BODY_OVERRIDE_FIELD,
+  HEADERS_OVERRIDE_FIELD,
+} from "../LocalProxyRequestOverridesField";
 
 /** 保存前必须解决的一处问题。 */
 export interface FormIssue {
   /** 出错输入框的元素 id；供应商名称用 `NAME_FIELD` */
   field: string;
+  /** 空串：字段自己会显示错误，这里只拦保存、跳过去 */
   message: string;
   /** 输入时就显示（重复、格式不合规），不等点保存；没填的等点了保存再提示 */
   live?: boolean;
@@ -85,19 +95,23 @@ export function urlIssues(
 
 /**
  * 模型列表：至少一行（没有时指到「添加模型」按钮），每行都要有 ID。
- * 同一个 ID 写了两次时标后面那行；允许重复的应用（Kimi）传 `allowDuplicates`。
+ * 同一个 ID 写了两次时标后面那行；允许重复的应用（Kimi）传 `allowDuplicates`，
+ * 首尾空格也算 ID 一部分的应用（Pi）传 `exactIds`。
  */
 export function modelIssues(
   t: TFunction,
   addButton: string,
   rows: readonly { field: string; id: string }[],
-  { allowDuplicates = false }: { allowDuplicates?: boolean } = {},
+  {
+    allowDuplicates = false,
+    exactIds = false,
+  }: { allowDuplicates?: boolean; exactIds?: boolean } = {},
 ): FormIssue[] {
   if (rows.length === 0)
     return [{ field: addButton, message: t("opencode.modelsRequired") }];
   const seen = new Set<string>();
   return rows.flatMap(({ field, id }): FormIssue[] => {
-    const model = id.trim();
+    const model = exactIds ? id : id.trim();
     if (!model)
       return [{ field, message: t("providerForm.validation.modelIdRequired") }];
     if (!allowDuplicates && seen.has(model))
@@ -111,4 +125,28 @@ export function modelIssues(
     seen.add(model);
     return [];
   });
+}
+
+/** 「高级选项」里的费用倍率和请求覆盖：格式不对时输入框自己会标红，这里只拦保存并展开。 */
+export function routeOptionIssues({
+  billingMultiplierField,
+  billingMultiplier,
+  headersOverride,
+  bodyOverride,
+  reveal,
+}: {
+  billingMultiplierField: string;
+  billingMultiplier: string;
+  headersOverride: string;
+  bodyOverride: string;
+  reveal: () => void;
+}): FormIssue[] {
+  const invalid = [
+    !isValidBillingMultiplier(billingMultiplier) && billingMultiplierField,
+    parseHeaderOverrideJson(headersOverride).error && HEADERS_OVERRIDE_FIELD,
+    parseBodyOverrideJson(bodyOverride).error && BODY_OVERRIDE_FIELD,
+  ];
+  return invalid.flatMap((field) =>
+    field ? [{ field, message: "", reveal }] : [],
+  );
 }

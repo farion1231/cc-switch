@@ -359,7 +359,6 @@ export interface ProviderFormProps {
   onManageUniversalProviders?: () => void;
   onManageAuthAccounts?: (target: AuthCenterTarget) => void;
   onSubmittingChange?: (isSubmitting: boolean) => void;
-  onSubmitReadyChange?: (isReady: boolean) => void;
   /** Native account login supplies its own actions instead of the provider-save footer. */
   onAccountLoginChange?: (accountLogin: boolean) => void;
   initialData?: {

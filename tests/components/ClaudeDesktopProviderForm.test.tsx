@@ -11,6 +11,7 @@ import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeDesktopProviderForm } from "@/components/providers/forms/ClaudeDesktopProviderForm";
 import type { ProviderMeta } from "@/types";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const authState = vi.hoisted(() => ({
@@ -818,7 +819,11 @@ describe("ClaudeDesktopProviderForm", () => {
       {
         name: "Codex OAuth Provider",
         category: "third_party",
-        settingsConfig: { env: {} },
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://chatgpt.com/backend-api/codex",
+          },
+        },
         meta: {
           providerType: "codex_oauth",
           authBinding: {
@@ -852,7 +857,11 @@ describe("ClaudeDesktopProviderForm", () => {
       {
         name: "Codex OAuth Default Account Provider",
         category: "third_party",
-        settingsConfig: { env: {} },
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://chatgpt.com/backend-api/codex",
+          },
+        },
         meta: {
           providerType: "codex_oauth",
           claudeDesktopMode: "proxy",
@@ -1131,6 +1140,108 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(onSubmit.mock.calls[0][0].meta.isFullUrl).toBeUndefined();
   });
 
+  it("没填的字段点保存后逐个指出来", async () => {
+    const onSubmit = vi.fn();
+    const { container } = renderForm(undefined, onSubmit);
+    const save = screen.getByRole("button", { name: "保存" });
+    const type = (selector: string, value: string) =>
+      fireEvent.change(container.querySelector(selector)!, {
+        target: { value },
+      });
+
+    expect(container.querySelector("#apiKey-error")).toBeNull();
+    await expectSaveBlocked(save, onSubmit, "name");
+    expect(container.querySelector("#apiKey-error")).not.toBeNull();
+    type('input[name="name"]', "Relay");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "apiKey",
+      "providerForm.validation.apiKeyRequired",
+    );
+    type("#apiKey", "sk-test");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "baseUrl",
+      "providerForm.validation.urlRequired",
+    );
+    type("#baseUrl", "api.example.com");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "baseUrl",
+      "providerForm.validation.urlInvalid",
+    );
+    type("#baseUrl", "https://api.example.com");
+    fireEvent.click(save);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(toastMocks.error).not.toHaveBeenCalled();
+  });
+
+  it("直连模型名不认识或重复时标在那一行", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Relay",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "direct",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "claude-sonnet-5" },
+            "claude-opus-5": { model: "claude-opus-5" },
+          },
+        },
+      },
+      onSubmit,
+    );
+    const save = screen.getByRole("button", { name: "保存" });
+    const [, second] = screen.getAllByPlaceholderText("claude-sonnet-4-6");
+
+    fireEvent.change(second, { target: { value: "gpt-6" } });
+    expect(second).toHaveAccessibleDescription(/直连模型必须使用/);
+    await expectSaveBlocked(save, onSubmit, second.id);
+
+    fireEvent.change(second, { target: { value: "claude-sonnet-5" } });
+    expect(second).toHaveAccessibleDescription(
+      "providerForm.validation.modelIdDuplicate",
+    );
+    await expectSaveBlocked(save, onSubmit, second.id);
+  });
+
+  it("模型映射一档都没填时标在第一行", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Relay",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          claudeDesktopModelRoutes: { "claude-sonnet-5": { model: "a" } },
+        },
+      },
+      onSubmit,
+    );
+    const [first] = screen.getAllByPlaceholderText("deepseek-v4-pro");
+    fireEvent.change(first, { target: { value: "" } });
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "保存" }),
+      onSubmit,
+      first.id,
+      "至少填写一个模型映射",
+    );
+  });
+
   describe("User-Agent 与请求覆盖（#10358）", () => {
     const advancedToggle = { name: "providerForm.advancedOptionsToggle" };
     const card = (
@@ -1210,11 +1321,15 @@ describe("ClaudeDesktopProviderForm", () => {
       );
 
       type(body(), '{"stream":false}');
-      save();
-
-      await waitFor(() => expect(toastMocks.error).toHaveBeenCalledOnce());
-      expect(toastMocks.error.mock.calls[0][0]).toContain("stream");
-      expect(onSubmit).not.toHaveBeenCalled();
+      // 红字边输边出；收起高级选项后保存会重新展开并跳过去
+      expect(screen.getByText(/Body 覆盖格式错误/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", advancedToggle));
+      expect(screen.queryByPlaceholderText(/temperature/)).toBeNull();
+      await expectSaveBlocked(
+        screen.getByRole("button", { name: "保存" }),
+        onSubmit,
+        "local-proxy-body-override",
+      );
     });
 
     it("获取模型时带上 User-Agent 和自定义请求头", async () => {
@@ -1262,9 +1377,11 @@ describe("ClaudeDesktopProviderForm", () => {
       const multiplier = () =>
         screen.getByLabelText("供应商费用倍率", { selector: "input" });
       type(multiplier(), "abc");
-      save();
-      await waitFor(() => expect(toastMocks.error).toHaveBeenCalledOnce());
-      expect(onSubmit).not.toHaveBeenCalled();
+      await expectSaveBlocked(
+        screen.getByRole("button", { name: "保存" }),
+        onSubmit,
+        "claude-desktop-billing-multiplier",
+      );
 
       type(multiplier(), "0.5");
       save();
