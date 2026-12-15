@@ -5831,6 +5831,8 @@
       "selectAccount": "モデルを取得する前にアカウントを選択してください。",
       "help": "アカウント管理でログインしたアカウントを DSH Web と Desktop で使用します。DSH ホームごとに一つの Codex アカウントを使用します。",
       "apply": "このアカウントを使用",
+      "unsupportedOptions": "ネイティブ Codex は {{model}} の SDK オプションに対応していません。保存前に削除してください。",
+      "removeOptions": "SDK オプションを削除",
       "loadProvidersFailed": "DeepSeek Harness のプロバイダー一覧を読み込めませんでした。",
       "confirmSwitch": "DSH の現在の Codex ログインを切り替えます。DSH が以前のアカウントの認証情報を最近更新した場合、そのアカウントに再度ログインする必要があることがあります。",
       "confirm": "DSH の現在の Codex ログインを置き換えます。実行中のリクエストは続行します。反映されない場合は DSH を開き直してください。"

@@ -45,6 +45,66 @@ describe("DSH Codex editable account form", () => {
     else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   });
 
+  it.each([undefined, {}, { legacy: true }])(
+    "handles native Codex model SDK options %j without silently dropping settings",
+    async (options) => {
+      const user = userEvent.setup();
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <DshCodexAccount
+            initialData={{
+              name: "Synthetic",
+              settingsConfig: {
+                models: { example: { name: "Example", options } },
+              },
+            }}
+            onManageAccounts={vi.fn()}
+            onApplied={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      if (options && "legacy" in options) {
+        expect(
+          screen.getByRole("button", { name: "common.save" }),
+        ).toBeDisabled();
+        await user.click(
+          screen.getByRole("button", { name: "dsh.codex.removeOptions" }),
+        );
+        expect(hasUnsavedChanges()).toBe(true);
+      }
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "common.save" }),
+        ).toBeEnabled(),
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Toggle model details" }),
+      );
+      expect(
+        screen.getByRole("switch", { name: "pi.form.reasoning" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("SDK 选项")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "common.save" }));
+      await user.click(screen.getByRole("button", { name: "common.confirm" }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "dsh_codex_bind",
+          expect.anything(),
+        ),
+      );
+      const payload = vi
+        .mocked(invoke)
+        .mock.calls.find(([cmd]) => cmd === "dsh_codex_bind")?.[1];
+      expect(payload).toHaveProperty(
+        "provider.settingsConfig.models.example.name",
+        "Example",
+      );
+      expect(payload).not.toHaveProperty(
+        "provider.settingsConfig.models.example.options",
+      );
+    },
+  );
+
   it("saving a DSH account must not invalidate another app cache", async () => {
     const user = userEvent.setup();
     const client = createTestQueryClient();

@@ -1188,93 +1188,95 @@ export function OpenCodeFormFields({
                       )}
                     </div>
 
-                    {/* SDK Options (model.options) */}
-                    <div className="space-y-2 sm:col-span-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-fg-2">
-                          {t("opencode.sdkOptions", {
-                            defaultValue: "SDK 选项",
-                          })}
-                        </span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleAddModelOption(key)}
-                          className="h-6 px-2 gap-1"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </Button>
-                      </div>
-                      {Object.keys(model.options || {}).length === 0 ? (
-                        <p className="text-xs text-fg-2 py-1">
-                          {t("opencode.noModelOptions", {
-                            defaultValue: "模型选项，点击 + 添加",
-                          })}
-                        </p>
-                      ) : (
-                        Object.entries(model.options || {}).map(
-                          ([optKey, optValue]) => (
-                            <div
-                              key={optKey}
-                              className="flex items-center gap-2"
-                            >
-                              <ModelOptionKeyInput
-                                optionKey={optKey}
-                                onChange={(newKey) =>
-                                  handleModelOptionKeyChange(
-                                    key,
-                                    optKey,
-                                    newKey,
-                                  )
-                                }
-                                placeholder={t(
-                                  "opencode.modelOptionKeyPlaceholder",
-                                  {
-                                    defaultValue: "provider",
-                                  },
-                                )}
-                              />
-                              <ImeSafeInput
-                                value={
-                                  typeof optValue === "string"
-                                    ? optValue
-                                    : JSON.stringify(optValue)
-                                }
-                                onValueChange={(value) =>
-                                  handleModelOptionValueChange(
-                                    key,
-                                    optKey,
-                                    value,
-                                  )
-                                }
-                                placeholder={t(
-                                  "opencode.modelOptionValuePlaceholder",
-                                  {
-                                    defaultValue: '{"order": ["baseten"]}',
-                                  },
-                                )}
-                                className="flex-1"
-                              />
-                              <HoverTip content={t("common.delete")}>
-                                <Button
-                                  aria-label={t("common.delete")}
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() =>
-                                    handleRemoveModelOption(key, optKey)
+                    {/* Native Codex bindings reject model.options. */}
+                    {!modelsOnly && (
+                      <div className="space-y-2 sm:col-span-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-fg-2">
+                            {t("opencode.sdkOptions", {
+                              defaultValue: "SDK 选项",
+                            })}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleAddModelOption(key)}
+                            className="h-6 px-2 gap-1"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </Button>
+                        </div>
+                        {Object.keys(model.options || {}).length === 0 ? (
+                          <p className="text-xs text-fg-2 py-1">
+                            {t("opencode.noModelOptions", {
+                              defaultValue: "模型选项，点击 + 添加",
+                            })}
+                          </p>
+                        ) : (
+                          Object.entries(model.options || {}).map(
+                            ([optKey, optValue]) => (
+                              <div
+                                key={optKey}
+                                className="flex items-center gap-2"
+                              >
+                                <ModelOptionKeyInput
+                                  optionKey={optKey}
+                                  onChange={(newKey) =>
+                                    handleModelOptionKeyChange(
+                                      key,
+                                      optKey,
+                                      newKey,
+                                    )
                                   }
-                                  className="h-9 w-9 text-fg-2 hover:text-destructive"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              </HoverTip>
-                            </div>
-                          ),
-                        )
-                      )}
-                    </div>
+                                  placeholder={t(
+                                    "opencode.modelOptionKeyPlaceholder",
+                                    {
+                                      defaultValue: "provider",
+                                    },
+                                  )}
+                                />
+                                <ImeSafeInput
+                                  value={
+                                    typeof optValue === "string"
+                                      ? optValue
+                                      : JSON.stringify(optValue)
+                                  }
+                                  onValueChange={(value) =>
+                                    handleModelOptionValueChange(
+                                      key,
+                                      optKey,
+                                      value,
+                                    )
+                                  }
+                                  placeholder={t(
+                                    "opencode.modelOptionValuePlaceholder",
+                                    {
+                                      defaultValue: '{"order": ["baseten"]}',
+                                    },
+                                  )}
+                                  className="flex-1"
+                                />
+                                <HoverTip content={t("common.delete")}>
+                                  <Button
+                                    aria-label={t("common.delete")}
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() =>
+                                      handleRemoveModelOption(key, optKey)
+                                    }
+                                    className="h-9 w-9 text-fg-2 hover:text-destructive"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </Button>
+                                </HoverTip>
+                              </div>
+                            ),
+                          )
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

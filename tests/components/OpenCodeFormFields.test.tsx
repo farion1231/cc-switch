@@ -80,6 +80,18 @@ const expandFirstModel = () => {
 };
 
 describe("OpenCodeFormFields", () => {
+  it.each(["opencode", "dsh"] as const)(
+    "retains model SDK options for regular %s providers",
+    (modelDialect) => {
+      renderOpenCodeForm({
+        modelDialect,
+        models: { example: { name: "Example" } },
+      });
+      expandFirstModel();
+      expect(screen.getByText("SDK 选项")).toBeInTheDocument();
+    },
+  );
+
   it("opens the picker after fetching and adds the checked models", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([
       { id: "vendor/model-a", ownedBy: "vendor" },

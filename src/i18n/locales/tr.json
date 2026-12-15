@@ -5744,6 +5744,8 @@
       "selectAccount": "Modelleri getirmeden önce bir hesap seçin.",
       "help": "Hesaplar bölümündeki bir hesabı DSH Web ve Desktop içinde kullanın. Her DSH dizininde bir Codex hesabı etkindir.",
       "apply": "Bu hesabı kullan",
+      "unsupportedOptions": "Yerel Codex, {{model}} için SDK seçeneklerini desteklemiyor. Kaydetmeden önce bu seçenekleri kaldırın.",
+      "removeOptions": "SDK seçeneklerini kaldır",
       "loadProvidersFailed": "DeepSeek Harness sağlayıcı listesi yüklenemedi.",
       "confirmSwitch": "Bu işlem DSH’deki mevcut Codex oturumunu değiştirir. DSH önceki hesabın kimlik bilgilerini kısa süre önce yenilediyse o hesapta yeniden oturum açmanız gerekebilir.",
       "confirm": "Geçerli DSH Codex oturumu değiştirilir. Devam eden istekler sürer; değişiklik görünmezse DSH uygulamasını yeniden açın."

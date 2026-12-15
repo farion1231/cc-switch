@@ -1,4 +1,5 @@
 import { useCallback, useId, useState } from "react";
+import { isPlainObject } from "@/lib/requestOverrides";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -132,8 +133,20 @@ function DshCodexAccountForm({
     ...(initialData?.settingsConfig?.reasoning
       ? { reasoning: initialData.settingsConfig.reasoning as PiThinkingLevel }
       : {}),
-    models: (initialData?.settingsConfig?.models ??
-      {}) as ModelConfig["models"],
+    models: Object.fromEntries(
+      Object.entries(
+        (initialData?.settingsConfig?.models ?? {}) as ModelConfig["models"],
+      ).map(([id, model]) => {
+        const { options, ...rest } = model;
+        return [
+          id,
+          options == null ||
+          (isPlainObject(options) && Object.keys(options).length === 0)
+            ? rest
+            : model,
+        ];
+      }),
+    ),
   }));
   const [selected, setSelected] = useState<string | null | undefined>();
   const accountId = selected === undefined ? status.data : selected;
@@ -154,6 +167,9 @@ function DshCodexAccountForm({
     config.models,
     catalog,
   );
+  const incompatibleModels = Object.keys(preparedModels).filter(
+    (id) => preparedModels[id].options !== undefined,
+  );
   const modelsValid = dshCodexReasoningModelsValid(preparedModels);
   const reasoningChoices = dshCodexReasoningChoices(config.models, catalog);
   const reasoningValid =
@@ -170,6 +186,7 @@ function DshCodexAccountForm({
       !savingDisabled &&
       reasoningValid &&
       modelsValid &&
+      incompatibleModels.length === 0 &&
       !capabilities.isFetching,
   );
   const apply = async () => {
@@ -304,6 +321,34 @@ function DshCodexAccountForm({
                 {t("dsh.codex.reasoningMappingPreview")}
               </p>
             )}
+          {incompatibleModels.map((id) => (
+            <div
+              key={id}
+              role="alert"
+              className="flex flex-wrap items-center gap-2"
+            >
+              <span className="break-all text-danger-text">
+                {t("dsh.codex.unsupportedOptions", { model: id })}
+              </span>
+              <Button
+                type="button"
+                variant="neutral"
+                onClick={() => {
+                  setModelsEdited(true);
+                  setConfig((current) => {
+                    const model = { ...current.models[id] };
+                    delete model.options;
+                    return {
+                      ...current,
+                      models: { ...current.models, [id]: model },
+                    };
+                  });
+                }}
+              >
+                {t("dsh.codex.removeOptions")}
+              </Button>
+            </div>
+          ))}
           <OpenCodeFormFields
             modelsOnly
             allowBuiltinDefaults

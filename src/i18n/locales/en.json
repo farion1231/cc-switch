@@ -5832,6 +5832,8 @@
       "help": "Use an account from Accounts natively in DSH Web and Desktop. One Codex account is active per DSH home.",
       "apply": "Use this account",
       "confirmSwitch": "This replaces the current DSH Codex login. If DSH recently refreshed the previous login, you may need to sign into that account again.",
+      "unsupportedOptions": "Native Codex does not support SDK options for {{model}}. Remove them before saving.",
+      "removeOptions": "Remove SDK options",
       "loadProvidersFailed": "Could not load the DeepSeek Harness provider list.",
       "confirm": "This replaces the current DSH Codex login. In-flight requests continue; reopen DSH if the change is not reflected."
     },

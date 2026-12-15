@@ -5831,6 +5831,8 @@
       "selectAccount": "請先選擇帳號，再取得模型列表。",
       "help": "選擇授權中心的帳號，供 DSH Web 和 Desktop 原生使用。同一 DSH 設定目錄使用一個 Codex 帳號。",
       "apply": "使用此帳號",
+      "unsupportedOptions": "模型 {{model}} 含有原生 Codex 不支援的 SDK 選項。請移除這些選項後再儲存。",
+      "removeOptions": "移除 SDK 選項",
       "loadProvidersFailed": "無法載入 DeepSeek Harness 的供應商清單。",
       "confirmSwitch": "這會取代 DSH 目前的 Codex 登入。如果 DSH 最近更新了原帳號的憑證，之後可能需要重新登入該帳號。",
       "confirm": "這會取代 DSH 目前的 Codex 登入。現有請求不會取消；若未生效，請重新開啟 DSH。"

@@ -5832,6 +5832,8 @@
       "help": "选择授权中心的账号，供 DSH Web 和 Desktop 原生使用。一个 DSH 配置目录同时使用一个 Codex 账号。",
       "apply": "使用此账号",
       "confirmSwitch": "这将替换 DSH 当前的 Codex 登录。如果 DSH 最近刷新了原账号的凭据，之后可能需要重新登录原账号。",
+      "unsupportedOptions": "模型 {{model}} 含有原生 Codex 不支持的 SDK 选项。请移除这些选项后再保存。",
+      "removeOptions": "移除 SDK 选项",
       "loadProvidersFailed": "无法加载 DeepSeek Harness 的供应商列表。",
       "confirm": "这会替换 DSH 当前的 Codex 登录。已有请求不会被取消；如未生效，请重新打开 DSH。"
     },

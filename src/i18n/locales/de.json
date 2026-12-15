@@ -5831,6 +5831,8 @@
       "selectAccount": "Wählen Sie ein Konto aus, bevor Sie Modelle abrufen.",
       "help": "Verwenden Sie ein Konto aus der Kontoverwaltung direkt in DSH Web und Desktop. Pro DSH-Home ist ein Codex-Konto aktiv.",
       "apply": "Dieses Konto verwenden",
+      "unsupportedOptions": "Die native Codex-Integration unterstützt keine SDK-Optionen für {{model}}. Entfernen Sie diese vor dem Speichern.",
+      "removeOptions": "SDK-Optionen entfernen",
       "loadProvidersFailed": "Die Anbieterliste für DeepSeek Harness konnte nicht geladen werden.",
       "confirmSwitch": "Dies ersetzt die aktuelle Codex-Anmeldung in DSH. Wenn DSH die Anmeldedaten des bisherigen Kontos kürzlich aktualisiert hat, müssen Sie sich möglicherweise erneut bei diesem Konto anmelden.",
       "confirm": "Dies ersetzt die aktuelle Codex-Anmeldung in DSH. Laufende Anfragen werden fortgesetzt. Öffnen Sie DSH erneut, falls die Änderung nicht angezeigt wird."
