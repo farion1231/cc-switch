@@ -5623,6 +5623,15 @@
     "autoQuota": {
       "title": "自动查询额度",
       "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。"
+    },
+    "sections": {
+      "button": "管理分组",
+      "title": "显示的服务",
+      "hint": "拖拽调整顺序，开关控制显示或隐藏。",
+      "reset": "重置",
+      "dragHandle": "拖动调整 {{service}} 顺序",
+      "toggleLabel": "显示 {{service}}",
+      "allHidden": "所有服务分组已隐藏，可在右上角「管理分组」中重新开启。"
     }
   },
   "kimi": {

@@ -690,6 +690,12 @@ pub struct AppSettings {
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
+    /// Auth Center service section IDs explicitly hidden by the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_auth_sections: Option<Vec<String>>,
+    /// Custom display order for Auth Center service sections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_section_order: Option<Vec<String>>,
 
     // ===== 设备级目录覆盖 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -890,6 +896,8 @@ impl Default for AppSettings {
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
+            hidden_auth_sections: None,
+            auth_section_order: None,
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
@@ -2033,6 +2041,41 @@ mod tests {
         );
         let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
         assert!(default.get("appOrder").is_none());
+    }
+
+    #[test]
+    fn auth_section_preferences_round_trip_as_camel_case() {
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "hiddenAuthSections": ["github_copilot", "xai_oauth"],
+            "authSectionOrder": ["codex_oauth", "claude_official", "future_section"]
+        }))
+        .expect("parse settings");
+        assert_eq!(
+            settings.hidden_auth_sections.as_deref(),
+            Some(&["github_copilot".to_string(), "xai_oauth".to_string()][..])
+        );
+        assert_eq!(
+            settings.auth_section_order.as_deref(),
+            Some(
+                &[
+                    "codex_oauth".to_string(),
+                    "claude_official".to_string(),
+                    "future_section".to_string()
+                ][..]
+            )
+        );
+        let value = serde_json::to_value(&settings).expect("serialize settings");
+        assert_eq!(
+            value["hiddenAuthSections"],
+            serde_json::json!(["github_copilot", "xai_oauth"])
+        );
+        assert_eq!(
+            value["authSectionOrder"],
+            serde_json::json!(["codex_oauth", "claude_official", "future_section"])
+        );
+        let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
+        assert!(default.get("hiddenAuthSections").is_none());
+        assert!(default.get("authSectionOrder").is_none());
     }
 
     #[test]

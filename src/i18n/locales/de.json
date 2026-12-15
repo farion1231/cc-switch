@@ -5623,6 +5623,15 @@
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
       "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
+    },
+    "sections": {
+      "button": "Anpassen",
+      "title": "Angezeigte Dienste",
+      "hint": "Zum Sortieren ziehen, zum Ein- oder Ausblenden umschalten.",
+      "reset": "Zurücksetzen",
+      "dragHandle": "{{service}} neu anordnen",
+      "toggleLabel": "{{service}} anzeigen",
+      "allHidden": "Alle Dienste sind ausgeblendet. Über Anpassen lassen sie sich wieder einblenden."
     }
   },
   "kimi": {
