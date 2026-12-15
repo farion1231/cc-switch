@@ -107,6 +107,16 @@ export const OFFICIAL_INSTALL_PAGES: Record<
     "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
 };
 
+const opencodeV2Channels: InstallChannel[] = [
+  packageChannel("opencode", "npm-legacy", "npm ≤ 11.15"),
+  packageChannel("opencode", "npm-modern", "npm 11.16+"),
+  packageChannel("opencode", "bun", "Bun"),
+  packageChannel("opencode", "pnpm-build", "pnpm"),
+  packageChannel("opencode", "yarn", "Yarn Classic"),
+  command("Vite+", "vp install -g @opencode/cli"),
+  command("mise ≥ 2026.10.9", "mise use -g opencode"),
+];
+
 const channels: Record<InstallApp, PlatformChannels> = {
   qoder: {
     all: [packageChannel("qoder", "npm", "npm")],
@@ -191,16 +201,8 @@ const channels: Record<InstallApp, PlatformChannels> = {
       }),
       guide("Docker", "https://opencode.ai/docs/#docker"),
     ],
-    windows: [packageChannel("opencode", "npm", "npm (OpenCode 1)")],
-    unix: [
-      packageChannel("opencode", "npm-legacy", "npm ≤ 11.15"),
-      packageChannel("opencode", "npm-modern", "npm 11.16+"),
-      packageChannel("opencode", "bun", "Bun"),
-      packageChannel("opencode", "pnpm-build", "pnpm"),
-      packageChannel("opencode", "yarn", "Yarn Classic"),
-      command("Vite+", "vp install -g @opencode/cli"),
-      command("mise ≥ 2026.10.9", "mise use -g opencode"),
-    ],
+    windows: opencodeV2Channels,
+    unix: opencodeV2Channels,
     linux: [
       command("AUR (Arch Linux)", "paru -S opencode-beta"),
       command("AUR (yay)", "yay -S opencode-beta"),

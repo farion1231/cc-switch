@@ -25,7 +25,10 @@ import type {
   ToolUpdatePlan,
 } from "@/lib/api/settings";
 import type { AppId } from "@/lib/api/types";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translateToolUninstallError,
+} from "@/utils/errorUtils";
 import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable, isPrereleaseVersion } from "@/lib/version";
 
@@ -575,6 +578,9 @@ export function isDesktopManagedTool(
   return defaultInstall?.source === "desktop";
 }
 
+const isNodePackageManagerSource = (source?: string | null) =>
+  Boolean(source && ["npm", "pnpm", "bun", "yarn", "vite"].includes(source));
+
 // 进行中的后台检查或全量探测：同时或快速重挂打开「应用」页直接复用，不再重复起全量探测。
 let backgroundToolCheck: Promise<void> | null = null;
 let inflightToolVersionsLoad: Promise<void> | null = null;
@@ -767,13 +773,13 @@ export function useToolManagement(
   });
   const installationUpdates = useQueries({
     queries: installationInputs.map(
-      ({ tool, report, usesWsl, checkIndependentUpdates }) => ({
+      ({ tool, detectedInstalls, usesWsl, checkIndependentUpdates }) => ({
         queryKey: [
           "tool-installation-updates",
           tool,
           lastCheckedAt,
           checkIndependentUpdates,
-          report?.installs.map(({ path, version, runnable }) => [
+          detectedInstalls?.map(({ path, version, runnable }) => [
             path,
             version,
             runnable,
@@ -839,11 +845,12 @@ export function useToolManagement(
       detectedInstalls?.find((copy) => copy.is_path_default) ??
       (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
     const npmDefault =
-      report?.update_plan?.source === "npm" ||
-      primary?.source === "npm" ||
+      isNodePackageManagerSource(report?.update_plan?.source) ||
+      isNodePackageManagerSource(primary?.source) ||
       updates.data?.some(
         ({ installation, plan }) =>
-          installation.is_path_default && plan?.source === "npm",
+          installation.is_path_default &&
+          isNodePackageManagerSource(plan?.source),
       );
     const prereleaseBlockedPrimary =
       (isPrereleaseVersion(info?.latest_version) && (npmDefault || !report)) ||
@@ -1564,8 +1571,8 @@ export function useToolManagement(
                     install.version &&
                     (toolName !== "opencode" ||
                       !installMethod ||
-                      install.version.startsWith(
-                        installMethod === "npm" ? "1." : "2.",
+                      /^v?([2-9]|\d{2,})(?:\.|$)/i.test(
+                        install.version.trim(),
                       )),
                 );
                 const source = installMethod?.startsWith("npm-")
@@ -1592,6 +1599,8 @@ export function useToolManagement(
                         (previous) =>
                           previous.runnable &&
                           previous.version === install.version &&
+                          (!install.is_path_default ||
+                            previous.is_path_default) &&
                           (previous.path === install.path ||
                             Boolean(
                               install.real_path &&
@@ -1779,11 +1788,15 @@ export function useToolManagement(
               error,
             );
             const collisionPath = npmBinCollisionPath(detail);
+            const uninstallError =
+              action === "uninstall"
+                ? translateToolUninstallError(detail, t)
+                : "";
             failures.push({
               toolName,
               detail: collisionPath
                 ? t("settings.toolActionBinCollision", { path: collisionPath })
-                : detail,
+                : uninstallError || detail,
               soft: false,
             });
           } finally {
@@ -2009,7 +2022,7 @@ export function useToolManagement(
         const rejectedDefaults = reports
           .filter(
             (report) =>
-              report.update_plan?.source === "npm" &&
+              isNodePackageManagerSource(report.update_plan?.source) &&
               isPrereleaseVersion(
                 toolVersionByName.get(report.tool)?.latest_version,
               ),

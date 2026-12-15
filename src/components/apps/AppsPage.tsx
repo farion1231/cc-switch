@@ -429,8 +429,10 @@ export function AppsPage() {
     tool: InstallApp;
     manualUpdate?: boolean;
   } | null>(null);
-  const [showUninstallCommands, setShowUninstallCommands] = useState(false);
-  const [manualQoderTool, setManualQoderTool] = useState<"qoder" | "qodercn">();
+  const [uninstallCommandsFor, setUninstallCommandsFor] = useState<{
+    tool: ToolName;
+    qoderTool?: "qoder" | "qodercn";
+  } | null>(null);
   const [pendingUninstall, setPendingUninstall] = useState<{
     tool: ToolName;
     path?: string;
@@ -840,10 +842,7 @@ export function AppsPage() {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="text-red-500 focus:text-red-500 dark:text-red-400 dark:focus:text-red-400"
-                  onSelect={() => {
-                    setManualQoderTool(undefined);
-                    setShowUninstallCommands(true);
-                  }}
+                  onSelect={() => setUninstallCommandsFor({ tool: "claude" })}
                 >
                   {t("settings.manualUninstallCommands")}
                 </DropdownMenuItem>
@@ -980,12 +979,14 @@ export function AppsPage() {
         />
       )}
 
-      <ManualUninstallDialog
-        open={showUninstallCommands}
-        onOpenChange={setShowUninstallCommands}
-        toolVersionByName={tools.toolVersionByName}
-        qoderTool={manualQoderTool ?? qoderTool}
-      />
+      {uninstallCommandsFor && (
+        <ManualUninstallDialog
+          initialTool={uninstallCommandsFor.tool}
+          qoderTool={uninstallCommandsFor.qoderTool ?? qoderTool}
+          onClose={() => setUninstallCommandsFor(null)}
+          toolVersionByName={tools.toolVersionByName}
+        />
+      )}
 
       {pendingUninstall && (
         <ToolUninstallConfirmDialog
@@ -1004,14 +1005,13 @@ export function AppsPage() {
           }}
           onCancel={() => setPendingUninstall(null)}
           onManualUninstall={() => {
-            setManualQoderTool(
-              pendingUninstall.tool === "qoder" ||
-                pendingUninstall.tool === "qodercn"
-                ? pendingUninstall.tool
-                : undefined,
-            );
+            const { tool } = pendingUninstall;
             setPendingUninstall(null);
-            setShowUninstallCommands(true);
+            setUninstallCommandsFor({
+              tool,
+              qoderTool:
+                tool === "qoder" || tool === "qodercn" ? tool : undefined,
+            });
           }}
         />
       )}
@@ -1178,15 +1178,18 @@ function ToolRow({
       }),
   });
   const nativeReport = usesWsl ? undefined : report;
-  const defaultInstall =
-    nativeReport?.installs.find((install) => install.is_path_default) ??
-    nativeReport?.installs[0];
   const desktop = info?.desktop_installation;
   const {
     detectedInstalls,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
+  const reportedInstalls = usesWsl
+    ? undefined
+    : (nativeReport?.installs ?? detectedInstalls);
+  const defaultInstall =
+    reportedInstalls?.find((install) => install.is_path_default) ??
+    reportedInstalls?.[0];
   const inspected =
     !usesWsl && installationUpdates.data?.length
       ? installationUpdates.data.map((row) => row.installation)
@@ -1203,78 +1206,6 @@ function ToolRow({
       ? otherGroup.updates.data.map(({ installation }) => installation)
       : (otherGroup?.detectedInstalls ?? []);
   const canInspect = Boolean(desktop || installs.length || otherCopies.length);
-
-  const isVersionLoading =
-    Boolean(tools.loadingTools[tool]) ||
-    (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
-  const desktopManaged =
-    Boolean(desktop) ||
-    isDesktopManagedTool(tool, tools.overviews) ||
-    info?.desktop_managed ||
-    defaultInstall?.source === "desktop";
-  const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
-  const isOutdated =
-    !desktopManaged && !nativeReport?.unmanaged && hasNewVersion;
-  const copyNodeGap = installationUpdates.data?.find(
-    ({ installation }) => installation.is_path_default,
-  )?.update_blocked_by_node;
-  const nodeGap = isOutdated
-    ? (copyNodeGap ?? info?.update_blocked_by_node)
-    : null;
-  const manualUpdate = Boolean(info?.manual_update_only);
-  const broken = Boolean(info?.installed_but_broken) && !desktopManaged;
-  const isBusy = tools.busyTools.has(tool);
-  const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
-  // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
-  const hasLocalInstall =
-    Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
-    info?.env_type !== "wsl";
-  const showManualUpdate =
-    manualUpdate &&
-    installed &&
-    (hasNewVersion || (tool === "opencode" && !info?.latest_version));
-  const action:
-    | Exclude<ToolLifecycleAction, "uninstall">
-    | "manual-update"
-    | null =
-    (busyAction !== "uninstall" ? busyAction : undefined) ??
-    (isVersionLoading ||
-    broken ||
-    desktopManaged ||
-    (!info?.version && !desktop && hasLocalInstall)
-      ? null
-      : showManualUpdate
-        ? "manual-update"
-        : nativeReport?.unmanaged
-          ? null
-          : !installed
-            ? "install"
-            : isOutdated && !nodeGap && !manualUpdate
-              ? "update"
-              : null);
-  const sourceLabel = desktop
-    ? "Official"
-    : desktopManaged
-      ? tool === "opencode"
-        ? "OpenCode Desktop"
-        : t("appsPage.desktopInstallation")
-      : defaultInstall
-        ? getToolInstallSourceLabel(defaultInstall.source)
-        : undefined;
-  const channels = [
-    ...new Set(
-      [
-        sourceLabel,
-        ...installs.map(({ source }) => getToolInstallSourceLabel(source)),
-      ].filter(Boolean),
-    ),
-  ];
-  const envBadge =
-    info?.env_type === "wsl" && ENV_BADGE_CONFIG.wsl
-      ? `${t(ENV_BADGE_CONFIG.wsl.labelKey)}${info.wsl_distro ? ` · ${info.wsl_distro}` : ""}`
-      : null;
 
   const detailsByPath = new Map(
     installationUpdates.data?.map((entry) => [entry.installation.path, entry]),
@@ -1299,32 +1230,6 @@ function ToolRow({
         ...installs,
       ]
     : installs;
-  const actionButton = action ? (
-    <Button
-      variant="neutral"
-      size="compact"
-      onClick={
-        action === "install" || action === "manual-update"
-          ? () => onInstall(action === "manual-update")
-          : () => void tools.handleRunToolAction([tool], action)
-      }
-      disabled={isVersionLoading || isBusy}
-      aria-busy={isBusy}
-    >
-      {isBusy && busyAction !== "uninstall" ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : action === "install" ? (
-        <Download className="h-3.5 w-3.5" />
-      ) : (
-        <ArrowUpCircle className="h-3.5 w-3.5" />
-      )}
-      {action === "install"
-        ? t("settings.toolInstall")
-        : action === "manual-update"
-          ? t("appsPage.manualUpdateGuide")
-          : t("settings.toolUpdate")}
-    </Button>
-  ) : null;
 
   const policy = preferredEnabled ? preferred.data : undefined;
   const selectedCopy =
@@ -1364,6 +1269,160 @@ function ToolRow({
   const usingBundled =
     policy?.selection === "bundled" ||
     (explicitSelection && policy?.path === "bundled");
+
+  const isVersionLoading =
+    Boolean(tools.loadingTools[tool]) ||
+    (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
+  const desktopManaged =
+    usingBundled ||
+    isDesktopManagedTool(tool, tools.overviews) ||
+    Boolean(info?.desktop_managed) ||
+    defaultInstall?.source === "desktop";
+  const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
+  const isOutdated =
+    !desktopManaged && !nativeReport?.unmanaged && hasNewVersion;
+  const copyNodeGap = installationUpdates.data?.find(
+    ({ installation }) => installation.is_path_default,
+  )?.update_blocked_by_node;
+  const nodeGap = isOutdated
+    ? (copyNodeGap ?? info?.update_blocked_by_node)
+    : null;
+  const manualUpdate = Boolean(info?.manual_update_only);
+  const broken = Boolean(info?.installed_but_broken) && !desktopManaged;
+  const isBusy = tools.busyTools.has(tool);
+  const busyAction = tools.busyTools.get(tool);
+  const installed = isToolPresent(info, report);
+  const canUninstall = !desktopManaged && installed;
+  // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
+  const hasLocalInstall =
+    Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
+    info?.env_type !== "wsl";
+  const primaryInstall = usingBundled
+    ? undefined
+    : (selectedCopy ?? defaultInstall);
+  const primaryDetail = primaryInstall
+    ? detailsByPath.get(primaryInstall.path)
+    : undefined;
+  const primaryCopyVersion =
+    primaryInstall?.version ??
+    primaryDetail?.package_version ??
+    (primaryInstall && (primaryInstall.is_path_default || rows.length === 1)
+      ? report?.package_version
+      : undefined);
+  const displayVersion = usesWsl
+    ? info?.version
+    : usingBundled
+      ? (desktop?.version ?? info?.version)
+      : (primaryCopyVersion ?? info?.version);
+  const selectedIsNonDefault = Boolean(
+    !usesWsl && selectedCopy && !selectedCopy.is_path_default,
+  );
+  const primaryUpdatePlan =
+    !usesWsl && !usingBundled && primaryDetail
+      ? availableInstallationUpdate(primaryDetail)
+      : undefined;
+  const displayLatestVersion =
+    usingBundled || desktopManaged
+      ? null
+      : !usesWsl && primaryDetail
+        ? primaryDetail.latest_version &&
+          isUpdateAvailable(displayVersion, primaryDetail.latest_version)
+          ? primaryDetail.latest_version
+          : null
+        : selectedIsNonDefault
+          ? null
+          : (isOutdated || (manualUpdate && hasNewVersion)) &&
+              info?.latest_version
+            ? info.latest_version
+            : null;
+  const primaryNodeGap =
+    !usesWsl && primaryDetail
+      ? (primaryDetail.update_blocked_by_node ?? null)
+      : selectedIsNonDefault
+        ? null
+        : nodeGap;
+  const primaryOutdated = selectedIsNonDefault
+    ? Boolean(primaryUpdatePlan)
+    : Boolean(primaryUpdatePlan) || isOutdated;
+  const primaryBroken =
+    broken ||
+    (!usesWsl &&
+      Boolean(primaryInstall && !primaryInstall.runnable && !desktopManaged));
+  const showManualUpdate =
+    manualUpdate &&
+    installed &&
+    (hasNewVersion || (tool === "opencode" && !info?.latest_version));
+  const action:
+    | Exclude<ToolLifecycleAction, "uninstall">
+    | "manual-update"
+    | null =
+    (busyAction !== "uninstall" ? busyAction : undefined) ??
+    (isVersionLoading ||
+    primaryBroken ||
+    desktopManaged ||
+    (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
+      ? null
+      : showManualUpdate
+        ? "manual-update"
+        : (selectedIsNonDefault ? false : Boolean(nativeReport?.unmanaged))
+          ? null
+          : !installed
+            ? "install"
+            : primaryOutdated && !primaryNodeGap && !manualUpdate
+              ? "update"
+              : null);
+  const sourceLabel = desktop
+    ? "Official"
+    : desktopManaged
+      ? tool === "opencode"
+        ? "OpenCode Desktop"
+        : t("appsPage.desktopInstallation")
+      : defaultInstall
+        ? getToolInstallSourceLabel(defaultInstall.source)
+        : undefined;
+  const channels = [
+    ...new Set(
+      [
+        sourceLabel,
+        ...installs.map(({ source }) => getToolInstallSourceLabel(source)),
+      ].filter(Boolean),
+    ),
+  ];
+  const envBadge =
+    info?.env_type === "wsl" && ENV_BADGE_CONFIG.wsl
+      ? `${t(ENV_BADGE_CONFIG.wsl.labelKey)}${info.wsl_distro ? ` · ${info.wsl_distro}` : ""}`
+      : null;
+
+  const actionButton = action ? (
+    <Button
+      variant="neutral"
+      size="compact"
+      onClick={
+        action === "install" || action === "manual-update"
+          ? () => onInstall(action === "manual-update")
+          : action === "update" && primaryUpdatePlan
+            ? () =>
+                tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
+            : () => void tools.handleRunToolAction([tool], action)
+      }
+      disabled={isVersionLoading || isBusy}
+      aria-busy={isBusy}
+    >
+      {isBusy && busyAction !== "uninstall" ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+      ) : action === "install" ? (
+        <Download className="h-3.5 w-3.5" />
+      ) : (
+        <ArrowUpCircle className="h-3.5 w-3.5" />
+      )}
+      {action === "install"
+        ? t("settings.toolInstall")
+        : action === "manual-update"
+          ? t("appsPage.manualUpdateGuide")
+          : t("settings.toolUpdate")}
+    </Button>
+  ) : null;
+
   const selectedChannel = usingBundled
     ? "Official"
     : selectedCopy && (automaticSelection || explicitSelection)
@@ -1495,36 +1554,17 @@ function ToolRow({
       </Select>
     ) : null;
 
-  const primaryInstall = usingBundled
-    ? undefined
-    : (selectedCopy ?? defaultInstall);
-  const primaryDetail = primaryInstall
-    ? detailsByPath.get(primaryInstall.path)
-    : undefined;
-  const primaryCopyVersion =
-    primaryInstall?.version ??
-    primaryDetail?.package_version ??
-    (primaryInstall && (primaryInstall.is_path_default || rows.length === 1)
-      ? report?.package_version
-      : undefined);
-  const displayVersion = usesWsl
-    ? info?.version
-    : usingBundled
-      ? (desktop?.version ?? info?.version)
-      : (primaryCopyVersion ?? info?.version);
-  const displayLatestVersion =
-    !usesWsl &&
-    checkIndependentUpdates &&
-    primaryDetail?.latest_version &&
-    isUpdateAvailable(displayVersion, primaryDetail.latest_version)
-      ? primaryDetail.latest_version
-      : (isOutdated || (manualUpdate && hasNewVersion)) && info?.latest_version
-        ? info.latest_version
-        : null;
-  const primaryBroken =
-    broken ||
-    (!usesWsl &&
-      Boolean(primaryInstall && !primaryInstall.runnable && !desktopManaged));
+  const nodeLine =
+    !isVersionLoading && primaryNodeGap && !(expanded && copyNodeGap) ? (
+      <p className="flex items-start gap-1 text-caption text-warning-text">
+        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        {t("appsPage.updateNeedsNode", {
+          version: info?.latest_version ?? primaryDetail?.latest_version,
+          required: primaryNodeGap.required,
+          current: primaryNodeGap.current,
+        })}
+      </p>
+    ) : null;
   const version = isVersionLoading ? (
     <span
       role="status"
@@ -1655,18 +1695,6 @@ function ToolRow({
       <ToolErrorMessage message={info.error} />
     ) : null;
 
-  const nodeLine =
-    !isVersionLoading && nodeGap && !(expanded && copyNodeGap) ? (
-      <p className="flex items-start gap-1 text-caption text-warning-text">
-        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        {t("appsPage.updateNeedsNode", {
-          version: info?.latest_version,
-          required: nodeGap.required,
-          current: nodeGap.current,
-        })}
-      </p>
-    ) : null;
-
   const loadingDetails = expanded && installationUpdates.isFetching;
   const shownPath = usesWsl
     ? undefined
@@ -1674,7 +1702,6 @@ function ToolRow({
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
   const otherInstalls = Math.max(0, rows.length - 1);
-  const installHint = t(`appsPage.installHint.${tool}`, { defaultValue: "" });
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1749,10 +1776,6 @@ function ToolRow({
         </span>
       )}
     </>
-  ) : !installed && !isVersionLoading && installHint ? (
-    <span className="truncate" title={installHint}>
-      {installHint}
-    </span>
   ) : null;
 
   const installationGroups = [
@@ -2003,39 +2026,20 @@ function ToolRow({
       meta={rowMeta}
       version={version}
       action={
-        <>
-          {(broken || hasLocalInstall) &&
-            !info?.version &&
-            !desktopManaged &&
-            !isBusy && (
-              // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
-              <HoverTip content={t("common.retry")}>
-                <Button
-                  variant="neutral"
-                  size="icon-compact"
-                  onClick={() => void tools.retryToolDetection(tool)}
-                  disabled={isVersionLoading}
-                  aria-label={t("common.retry")}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </Button>
-              </HoverTip>
-            )}
-          {repairPlan && !actionButton ? (
-            <Button
-              size="compact"
-              variant="neutral"
-              disabled={isBusy}
-              onClick={() =>
-                tools.handleSelectInstallUpdate(tool, rows, repairPlan)
-              }
-            >
-              {t("appsPage.repairInstallation")}
-            </Button>
-          ) : (
-            actionButton
-          )}
-        </>
+        repairPlan && !actionButton ? (
+          <Button
+            size="compact"
+            variant="neutral"
+            disabled={isBusy}
+            onClick={() =>
+              tools.handleSelectInstallUpdate(tool, rows, repairPlan)
+            }
+          >
+            {t("appsPage.repairInstallation")}
+          </Button>
+        ) : (
+          actionButton
+        )
       }
       visibility={visibility}
       menu={

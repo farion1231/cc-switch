@@ -16,6 +16,13 @@ export const UNINSTALL_METHODS = {
 export type UninstallMethod = keyof typeof UNINSTALL_METHODS;
 export type UninstallEnvironment = "windows" | "macos" | "linux";
 
+export type ToolUninstallCommand = {
+  method: UninstallMethod;
+  tool: ToolName;
+  command: string;
+  variant?: string;
+};
+
 type UninstallCommand = {
   tool: ToolName;
   command: string;
@@ -182,4 +189,27 @@ export function uninstallCommandsFor(
       (environment !== undefined && environments.includes(environment))
     );
   });
+}
+
+export function uninstallCommandsForTool(
+  tool: ToolName,
+  environment: UninstallEnvironment | undefined,
+): ToolUninstallCommand[] {
+  return (Object.keys(UNINSTALL_METHODS) as UninstallMethod[]).flatMap(
+    (method) =>
+      COMMANDS[method]
+        .filter(
+          (entry) =>
+            entry.tool === tool &&
+            (!entry.environments ||
+              (environment !== undefined &&
+                entry.environments.includes(environment))),
+        )
+        .map(({ command, variant }) => ({
+          method,
+          tool,
+          command,
+          variant,
+        })),
+  );
 }

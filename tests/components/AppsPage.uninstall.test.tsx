@@ -85,8 +85,17 @@ describe("AppsPage uninstall flows", () => {
     fireEvent.click(
       dialog.getByRole("button", { name: "settings.manualUninstallCommands" }),
     );
+    const manualDialog = within(screen.getByRole("dialog"));
     expect(
-      screen.getByRole("heading", { name: "settings.manualUninstallCommands" }),
+      manualDialog.getByRole("heading", {
+        name: "settings.manualUninstallCommands",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      manualDialog.getByRole("heading", { level: 3, name: "Codex" }),
+    ).toBeInTheDocument();
+    expect(
+      manualDialog.getByText("npm uninstall -g @openai/codex"),
     ).toBeInTheDocument();
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
@@ -259,25 +268,29 @@ describe("AppsPage uninstall flows", () => {
       }),
     );
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByText("Linux")).toBeInTheDocument();
-    await user.click(
-      dialog.getByRole("combobox", { name: "settings.manualUninstallMethod" }),
-    );
-    await user.click(
-      await screen.findByRole("option", { name: "Homebrew (formula)" }),
-    );
+    expect(
+      within(
+        dialog.getByRole("heading", { level: 3 }).parentElement!,
+      ).getByText("Linux"),
+    ).toBeInTheDocument();
+
+    await user.click(dialog.getByRole("button", { name: "Gemini CLI" }));
     expect(
       dialog.getByText("brew uninstall --formula gemini-cli"),
     ).toBeInTheDocument();
+
+    await user.click(dialog.getByRole("button", { name: "OpenCode" }));
     expect(
       dialog.getByText("brew uninstall --formula opencode"),
     ).toBeInTheDocument();
     expect(
       dialog.getByText("brew uninstall --formula anomalyco/tap/opencode"),
     ).toBeInTheDocument();
-    expect(dialog.queryByText("Codex")).toBeNull();
-    expect(dialog.queryByText("Claude Code")).toBeNull();
-    expect(dialog.queryByText("Grok Build")).toBeNull();
+
+    for (const tool of ["Codex", "Claude Code", "Grok Build"]) {
+      await user.click(dialog.getByRole("button", { name: tool }));
+      expect(dialog.queryByText(/brew uninstall --formula/)).toBeNull();
+    }
   });
 
   it("confirms uninstall, preserves the running task across navigation and refreshes to install", async () => {
@@ -711,5 +724,52 @@ describe("AppsPage uninstall flows", () => {
     expect(
       card("Claude Code").getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
+  });
+
+  it("localizes backend unavailable_reason strings in the uninstall confirm dialog", async () => {
+    mocks.prepareToolUninstall.mockResolvedValueOnce([
+      candidate(null, {
+        path: "C:\\Tools\\claude.exe",
+        unavailable_reason:
+          "Cannot automatically uninstall Claude Code at C:\\Tools\\claude.exe. Use the original installer or package manager to uninstall it.",
+      }),
+    ]);
+    await renderApps();
+    await openUninstall("Claude Code");
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      await dialog.findByText(
+        "settings.toolUninstallError.cannotAutoUninstall",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("localizes backend uninstall execution error strings in failure toasts", async () => {
+    mocks.runToolLifecycleAction.mockRejectedValueOnce(
+      new Error(
+        "Claude Code is still installed at C:\\Users\\me\\.local\\bin\\claude.exe. Use the original installer or package manager to uninstall it.",
+      ),
+    );
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await renderApps();
+      await openUninstall("Claude Code");
+      fireEvent.click(
+        await within(screen.getByRole("dialog")).findByRole("button", {
+          name: "settings.toolUninstall",
+        }),
+      );
+      await waitFor(() =>
+        expect(mocks.error).toHaveBeenCalledWith(
+          "settings.toolUninstallFailed",
+          {
+            description: "settings.toolUninstallError.stillInstalledAt",
+            closeButton: true,
+          },
+        ),
+      );
+    } finally {
+      errorLog.mockRestore();
+    }
   });
 });

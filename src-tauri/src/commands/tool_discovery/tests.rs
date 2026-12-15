@@ -2320,3 +2320,129 @@ fn grok_custom_bin_does_not_require_the_default_launcher() {
         "grok", &launcher, &target, &home
     ));
 }
+
+#[test]
+fn codebuddy_script_install_recognizes_unix_and_windows_layouts() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let local_data = temp.path().join("local_data");
+
+    let unix_ver = home.join(".local/share/codebuddy/versions/2.191.1");
+    let win_ver = local_data.join("codebuddy/Data/versions/2.191.1");
+    let win_vendor = win_ver.join("vendor");
+    let win_bin = local_data.join("codebuddy/bin");
+    let local_bin = home.join(".local/bin");
+    for dir in [&unix_ver, &win_ver, &win_vendor, &win_bin, &local_bin] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    let unix_bin = unix_ver.join("codebuddy");
+    let win_real = win_ver.join("codebuddy.exe");
+    let win_launcher = win_bin.join("codebuddy.exe");
+    let other_bin = local_bin.join("codebuddy");
+    let nested_vendor = win_vendor.join("codebuddy.exe");
+    for file in [
+        &unix_bin,
+        &win_real,
+        &win_launcher,
+        &other_bin,
+        &nested_vendor,
+    ] {
+        std::fs::write(file, b"binary").unwrap();
+    }
+
+    let unix_canon = unix_bin.canonicalize().unwrap();
+    let win_real_canon = win_real.canonicalize().unwrap();
+    let win_launcher_canon = win_launcher.canonicalize().unwrap();
+    let other_canon = other_bin.canonicalize().unwrap();
+    let nested_canon = nested_vendor.canonicalize().unwrap();
+
+    assert!(is_codebuddy_script_install(
+        &unix_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(is_codebuddy_script_install(
+        &win_real_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(is_codebuddy_script_install(
+        &win_launcher_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(!is_codebuddy_script_install(
+        &other_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(!is_codebuddy_script_install(
+        &nested_canon,
+        &home,
+        Some(&local_data)
+    ));
+}
+
+#[test]
+fn pnpm_and_bun_global_package_verify_store_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let pnpm_home = temp.path().join("pnpm");
+    let pnpm_layout = pnpm_home.join("global/5");
+    let pnpm_pkg = pnpm_layout.join("node_modules/@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&pnpm_pkg).unwrap();
+    std::fs::write(
+        pnpm_layout.join("package.json"),
+        r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pnpm_pkg.join("package.json"),
+        r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+    )
+    .unwrap();
+    let pnpm_shim = pnpm_home.join("claude.cmd");
+    std::fs::write(
+        &pnpm_shim,
+        r#"@"%basedir%\global\5\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    let (home, pkg, manifest) = pnpm_global_package("claude", &pnpm_shim, &pnpm_shim).unwrap();
+    assert_eq!(home, pnpm_home);
+    assert_eq!(pkg, "@anthropic-ai/claude-code");
+    assert_eq!(manifest["version"], "2.1.341");
+    assert!(pnpm_global_package("codex", &pnpm_shim, &pnpm_shim).is_none());
+
+    let unrelated = pnpm_home.join("codex.cmd");
+    std::fs::write(&unrelated, "echo unrelated").unwrap();
+    assert!(pnpm_global_package("claude", &unrelated, &unrelated).is_none());
+
+    let bun_root = temp.path().join(".bun");
+    let bun_bin = bun_root.join("bin");
+    let bun_pkg = bun_root.join("install/global/node_modules/openclaw");
+    std::fs::create_dir_all(&bun_bin).unwrap();
+    std::fs::create_dir_all(&bun_pkg).unwrap();
+    std::fs::write(
+        bun_root.join("install/global/package.json"),
+        r#"{"dependencies":{"openclaw":"1.2.3"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        bun_pkg.join("package.json"),
+        r#"{"name":"openclaw","version":"1.2.3","bin":{"openclaw":"openclaw.mjs"}}"#,
+    )
+    .unwrap();
+    let bun_entry = bun_pkg.join("openclaw.mjs");
+    std::fs::write(&bun_entry, "console.log('ok')").unwrap();
+    let bun_launcher = bun_bin.join("openclaw");
+    std::fs::write(&bun_launcher, "launcher").unwrap();
+    let (root, bun_pkg_name, bun_manifest) = bun_global_package(
+        "openclaw",
+        &bun_launcher,
+        &bun_entry.canonicalize().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(root, bun_root);
+    assert_eq!(bun_pkg_name, "openclaw");
+    assert_eq!(bun_manifest["version"], "1.2.3");
+}

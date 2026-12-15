@@ -1356,7 +1356,7 @@ describe("AppsPage installation channels", () => {
       codex: [4, 4, 3],
       gemini: [4, 3, 2],
       grok: [2, 2, 3],
-      opencode: [12, 14, 4],
+      opencode: [12, 14, 10],
       openclaw: [8, 10, 5],
       hermes: [3, 3, 3],
       pi: [2, 2, 2],
@@ -1403,6 +1403,21 @@ describe("AppsPage installation channels", () => {
             if (/^npm\b/.test(channel.name)) {
               expect(channel.method).toMatch(/^npm/);
             }
+          }
+          if (app === "opencode") {
+            expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
+              platform === "windows"
+                ? ["npm-legacy", "npm-modern", "bun", "pnpm-build", "yarn"]
+                : [
+                    "curl",
+                    "homebrew",
+                    "npm-legacy",
+                    "npm-modern",
+                    "bun",
+                    "pnpm-build",
+                    "yarn",
+                  ],
+            );
           }
           if (app === "codebuddy") {
             expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
@@ -1735,5 +1750,203 @@ describe("AppsPage installation channels", () => {
     ).toBeDisabled();
     await act(async () => codexReady.resolve());
     await waitFor(() => expect(updateButton("Codex")).toBeEnabled());
+  });
+
+  it("upgrades the selected non-default pnpm Claude copy from the main-row Update button even when npm is latest", async () => {
+    outdated.clear();
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await original(tools)) as ToolVersions).map((tool) =>
+        tool.name === "claude"
+          ? { ...tool, version: "2.1.350", latest_version: "2.1.350" }
+          : tool,
+      ),
+    );
+    const npm = candidate(null, {
+      path: "C:\\npm\\claude.cmd",
+      real_path: "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js",
+      source: "npm",
+      version: "2.1.350",
+      is_path_default: true,
+    });
+    const pnpm = candidate(null, {
+      path: "C:\\Users\\me\\AppData\\Local\\pnpm\\claude.cmd",
+      real_path:
+        "C:\\Users\\me\\AppData\\Local\\pnpm\\global\\5\\node_modules\\@anthropic-ai\\claude-code\\cli.js",
+      source: "pnpm",
+      version: "2.1.341",
+      is_path_default: false,
+    });
+    const pnpmPlan = {
+      tool: "claude",
+      path: pnpm.path,
+      real_path: pnpm.real_path!,
+      version: "2.1.341",
+      target_version: "2.1.350",
+      source: "pnpm",
+      command:
+        'set "PNPM_HOME=C:\\Users\\me\\AppData\\Local\\pnpm" && call C:\\pnpm\\pnpm.cmd add -g @anthropic-ai/claude-code@2.1.350',
+    };
+    mockToolInstallations("claude", [npm, pnpm]);
+    mocks.getToolInstallationUpdates.mockImplementation(
+      async (tool, _path, includeLatest) =>
+        tool === "claude" && includeLatest
+          ? [
+              { installation: npm, latest_version: "2.1.350" },
+              {
+                installation: pnpm,
+                latest_version: "2.1.350",
+                plan: pnpmPlan,
+              },
+            ]
+          : [],
+    );
+    mocks.getPreferredToolInstallation.mockImplementation(async (tool) =>
+      tool === "claude"
+        ? {
+            supported: true,
+            path: pnpm.path,
+            disabled_paths: [],
+            selected_path: pnpm.path,
+            selected_real_path: pnpm.real_path,
+            selection: "explicit",
+          }
+        : {
+            supported: false,
+            path: null,
+            disabled_paths: [],
+            selected_path: null,
+            selected_real_path: null,
+            selection: "unknown",
+          },
+    );
+
+    await renderApps();
+    const claude = card("Claude Code");
+    expect(await claude.findByText("2.1.341")).toBeInTheDocument();
+    expect(claude.getByText("appsPage.newVersion")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(updateButton("Claude Code"));
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(pnpm.path)).toBeInTheDocument();
+    expect(dialog.getByText(pnpmPlan.command)).toBeInTheDocument();
+    await user.click(
+      dialog.getByRole("button", { name: "settings.toolUpgradeConfirmBtn" }),
+    );
+    await waitFor(() =>
+      expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+        ["claude"],
+        "update",
+        expect.any(Object),
+        undefined,
+        undefined,
+        undefined,
+        pnpmPlan,
+      ),
+    );
+  });
+
+  it("keeps ChatGPT.app Official selectable for Codex even when a standalone npm CLI is installed", async () => {
+    outdated.clear();
+    const desktop = "/Applications/ChatGPT.app";
+    const bundled = `${desktop}/Contents/Resources/codex-cli/bin/codex`;
+    const npm = candidate(null, {
+      path: "/opt/homebrew/bin/codex",
+      real_path: "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+      source: "npm",
+      version: "0.171.0",
+      is_path_default: true,
+    });
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await original(tools)) as ToolVersions).map((tool) =>
+        tool.name === "codex"
+          ? {
+              ...tool,
+              version: "0.171.0",
+              latest_version: "0.172.0",
+              desktop_managed: false,
+              desktop_installation: {
+                path: desktop,
+                version: "26.1117.41037",
+                bundled_cli_version: "0.171.0-alpha.13",
+              },
+            }
+          : tool,
+      ),
+    );
+    mockToolInstallations("codex", [npm]);
+    mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+      tool === "codex"
+        ? [
+            {
+              installation: npm,
+              latest_version: "0.172.0",
+              plan: {
+                tool: "codex",
+                path: npm.path,
+                real_path: npm.real_path!,
+                version: npm.version,
+                target_version: "0.172.0",
+                source: "npm",
+                command: "/opt/homebrew/bin/npm i -g @openai/codex@0.172.0",
+              },
+            },
+          ]
+        : [],
+    );
+    let preference: string | null = null;
+    const policy = () => ({
+      supported: true,
+      bundled_available: true,
+      path: preference,
+      disabled_paths: [],
+      selected_path: preference === "bundled" ? bundled : npm.path,
+      selected_real_path: null,
+      selection: preference ? "explicit" : "automatic",
+    });
+    mocks.getPreferredToolInstallation.mockImplementation(async () => policy());
+    mocks.setPreferredToolInstallation.mockImplementation(
+      async (_tool, path) => {
+        preference = path;
+        return policy();
+      },
+    );
+
+    await renderApps();
+    const codex = card("Codex");
+    expect(await codex.findByText("0.171.0")).toBeInTheDocument();
+    expect(updateButton("Codex")).toBeEnabled();
+
+    const user = userEvent.setup();
+    await user.click(
+      await codex.findByRole("button", { name: "appsPage.otherInstalls" }),
+    );
+    const picker = await codex.findByRole("combobox", {
+      name: "appsPage.cliVersionChoice",
+    });
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "Official" }));
+    expect(mocks.setPreferredToolInstallation).toHaveBeenLastCalledWith(
+      "codex",
+      "bundled",
+      undefined,
+    );
+    await waitFor(() =>
+      expect(codex.getAllByText("26.1117.41037").length).toBeGreaterThan(0),
+    );
+    expect(
+      within(codex.getByText("Codex").parentElement!).getByText("Official"),
+    ).toBeInTheDocument();
+    const details = codex.getByRole("region", {
+      name: "appsPage.inspectInstallations",
+    });
+    expect(
+      within(details).getByRole("button", { name: "settings.toolUpdate" }),
+    ).toBeEnabled();
+    expect(
+      codex.getAllByRole("button", { name: "settings.toolUpdate" }),
+    ).toHaveLength(1);
   });
 });

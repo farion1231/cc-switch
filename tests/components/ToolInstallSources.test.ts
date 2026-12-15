@@ -3,6 +3,7 @@ import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow"
 import {
   UNINSTALL_METHODS,
   uninstallCommandsFor,
+  uninstallCommandsForTool,
 } from "@/components/apps/toolUninstallCommands";
 
 describe("global package sources", () => {
@@ -60,5 +61,64 @@ describe("global package sources", () => {
       }),
     ]);
     expect(uninstallCommandsFor("vite", () => "windows")).toEqual([]);
+  });
+
+  it("queries per-tool uninstall commands across environments", () => {
+    expect(uninstallCommandsForTool("opencode", "windows")).toEqual([
+      expect.objectContaining({
+        method: "npm",
+        command: "npm uninstall -g opencode-ai",
+        variant: "opencode-ai",
+      }),
+      expect.objectContaining({
+        method: "npm",
+        command: "npm uninstall -g @opencode/cli",
+        variant: "@opencode/cli",
+      }),
+      expect.objectContaining({
+        method: "pnpm",
+        command: "pnpm remove -g opencode-ai",
+        variant: "opencode-ai",
+      }),
+      expect.objectContaining({
+        method: "pnpm",
+        command: "pnpm remove -g @opencode/cli",
+        variant: "@opencode/cli",
+      }),
+      expect.objectContaining({
+        method: "yarn",
+        command: "yarn global remove @opencode/cli",
+      }),
+    ]);
+    expect(uninstallCommandsForTool("opencode", "linux")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: "vite",
+          command: "vp remove -g @opencode/cli",
+        }),
+        expect.objectContaining({
+          method: "bun",
+          command: "bun remove -g @opencode/cli",
+        }),
+        expect.objectContaining({
+          method: "brew-formula",
+          command: "brew uninstall --formula anomalyco/tap/opencode-v2",
+        }),
+      ]),
+    );
+    expect(uninstallCommandsForTool("agy", "macos")).toEqual([
+      expect.objectContaining({
+        method: "brew-cask",
+        command: "brew uninstall --cask antigravity-cli",
+      }),
+    ]);
+    expect(uninstallCommandsForTool("agy", "windows")).toEqual([]);
+    expect(uninstallCommandsForTool("qoder", "macos")).toHaveLength(2);
+    expect(uninstallCommandsForTool("qodercn", "macos")).toEqual([
+      expect.objectContaining({
+        method: "npm",
+        command: "npm uninstall -g @qodercn-ai/qoderclicn",
+      }),
+    ]);
   });
 });

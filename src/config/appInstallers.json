@@ -108,28 +108,24 @@
       "platforms": ["macos", "linux"],
       "command": "brew install anomalyco/tap/opencode-v2"
     },
-    "npm": {
-      "platforms": ["windows"],
-      "command": "npm install -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai"
-    },
     "npm-legacy": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g --ignore-scripts=false @opencode/cli"
     },
     "npm-modern": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g --ignore-scripts=false --allow-scripts=@opencode/cli @opencode/cli"
     },
     "bun": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "bun install -g --trust @opencode/cli"
     },
     "yarn": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "yarn global add @opencode/cli"
     },
     "pnpm-build": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "pnpm add -g --allow-build=@opencode/cli @opencode/cli"
     }
   },

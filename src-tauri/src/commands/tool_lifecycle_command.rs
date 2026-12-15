@@ -1886,6 +1886,13 @@ fn package_manager_anchored_command_from_paths(
         }
         // 自带同级 npm 的 node 管理器：落到下面锚定到那处的 npm。
         "nvm" | "fnm" | "mise" | "homebrew" => {}
+        "pnpm" => {
+            let pnpm = sibling_bin(bin_path, "pnpm")?;
+            return Some(format!(
+                "{} add -g {pkg}@latest",
+                quote_path_if_spaced(&pnpm)
+            ));
+        }
         // system / 未知来源通常没有同级 npm，不能拼 `<dir>/npm`。若工具有官方
         // self-update，上层会直接锚到 CLI 自身；否则返回 None 走静态兜底。
         _ => return None,
@@ -1985,7 +1992,11 @@ pub(super) fn anchored_command_from_paths(
     if is_brew_managed_path(real_target) {
         return package_command;
     }
-    if prefers_official_update(tool, LifecycleCommandShell::Posix) {
+    let skip_official_claude_update = tool == "claude"
+        && (matches!(infer_install_source(Path::new(bin_path)), "pnpm" | "bun")
+            || alternate_global_manifest(tool, Path::new(bin_path), Path::new(real_target))
+                .is_some_and(|(source, _)| matches!(source, "pnpm" | "bun")));
+    if !skip_official_claude_update && prefers_official_update(tool, LifecycleCommandShell::Posix) {
         let mut update = anchored_official_update_command(tool, bin_path)?;
         // npm-installed Claude / OpenCode delegate updates to npm. Keep the npm 12
         // postinstall and optional dependency settings scoped to this process
@@ -2129,7 +2140,13 @@ pub(super) fn anchored_command_from_paths(
         }
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path);
-    if prefers_official_update(tool, LifecycleCommandShell::WindowsBatch) {
+    let skip_official_claude_update = tool == "claude"
+        && (matches!(infer_install_source(Path::new(bin_path)), "pnpm" | "bun")
+            || alternate_global_manifest(tool, Path::new(bin_path), Path::new(real_target))
+                .is_some_and(|(source, _)| matches!(source, "pnpm" | "bun")));
+    if !skip_official_claude_update
+        && prefers_official_update(tool, LifecycleCommandShell::WindowsBatch)
+    {
         let update = anchored_official_update_command(tool, bin_path)?;
         return Some(match package_command {
             Some(fallback) => {
@@ -2198,13 +2215,11 @@ pub(super) fn npm_prerelease_requires_manual_update(
     real: &Path,
     version: Option<&str>,
 ) -> bool {
-    npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some_and(
-        |(_, manifest)| {
-            version
-                .or_else(|| manifest.get("version").and_then(serde_json::Value::as_str))
-                .is_some_and(tool_version::version_is_prerelease)
-        },
-    )
+    global_node_package_manifest(tool, launcher, real).is_some_and(|manifest| {
+        version
+            .or_else(|| manifest.get("version").and_then(serde_json::Value::as_str))
+            .is_some_and(tool_version::version_is_prerelease)
+    })
 }
 
 /// Shared eligibility for default and explicitly selected installation updates.
@@ -2344,6 +2359,69 @@ fn selected_tool_update_command(
         ));
     }
 
+    if let Some((pnpm_home, package, _)) = pnpm_global_package(tool, launcher, real) {
+        let pnpm = selected_manager_executable(launcher, "pnpm")?;
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        let allow_build = if matches!(package, "@opencode/cli" | "openclaw")
+            && pnpm_home_has_workspace(&pnpm_home)
+        {
+            format!(" --allow-build={package}")
+        } else {
+            String::new()
+        };
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("add -g{} {}", allow_build, shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("add -g{allow_build} {target}");
+        return Some((
+            "pnpm",
+            render_pnpm_global_command(&pnpm_home, &pnpm, &action_args)?,
+        ));
+    }
+
+    if let Some((bun_root, package, _)) = bun_global_package(tool, launcher, real) {
+        let bun = selected_manager_executable(launcher, "bun")?;
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        let trust = if matches!(tool, "opencode" | "openclaw") {
+            " --trust"
+        } else {
+            ""
+        };
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("add -g{trust} {}", shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("add -g{trust} {target}");
+        return Some((
+            "bun",
+            render_bun_global_command(&bun_root, &bun, &action_args)?,
+        ));
+    }
+
+    if let Some((yarn_global_dir, package, _)) = yarn_global_package(tool, launcher, real) {
+        let yarn = selected_manager_executable(launcher, "yarn")?;
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("global add {}", shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("global add {target}");
+        return Some((
+            "yarn",
+            render_yarn_global_command(&yarn_global_dir, &yarn, &action_args)?,
+        ));
+    }
+
+    if let Some((vp_bin_dir, _, package, _)) = vite_global_package(tool, launcher, real) {
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("install -g {}", shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("install -g {target}");
+        return Some((
+            "vite",
+            render_vite_global_command(&vp_bin_dir, &action_args)?,
+        ));
+    }
+
     let (prefix, manifest) = npm_global_package(tool, launcher, real, cfg!(target_os = "windows"))?;
     let name = manifest.get("name")?.as_str()?;
     let package = npm_package_candidates(tool).find(|candidate| *candidate == name)?;
@@ -2435,24 +2513,167 @@ PATH={}:"$PATH" "$probe/bin/codex" --version &&
     Some(("npm", command))
 }
 
-/// Resolve the npm executable used by the update command for this installation.
-pub(super) fn selected_npm_executable(launcher: &Path) -> Option<PathBuf> {
+pub(super) fn is_node_package_manager_source(source: &str) -> bool {
+    matches!(source, "npm" | "pnpm" | "bun" | "yarn" | "vite")
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_batch_env_value(value: &str) -> String {
+    windows_shell_compatible_path(Path::new(value))
+        .to_string_lossy()
+        .replace('%', "%%")
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_wrap_batch_command(command: &str) -> String {
+    if command.starts_with("set \"") {
+        command.to_string()
+    } else {
+        format!("call {command}")
+    }
+}
+
+fn pnpm_home_has_workspace(pnpm_home: &Path) -> bool {
+    std::fs::read_dir(pnpm_home.join("global"))
+        .into_iter()
+        .flatten()
+        .take(16)
+        .flatten()
+        .any(|entry| entry.path().join("pnpm-workspace.yaml").is_file())
+}
+
+pub(super) fn render_pnpm_global_command(
+    pnpm_home: &Path,
+    pnpm: &Path,
+    action_args: &str,
+) -> Option<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let home_s = pnpm_home.to_str()?;
+        let pnpm_dir = pnpm.parent()?.to_str()?;
+        let pnpm_s = pnpm.to_str()?;
+        Some(format!(
+            "PNPM_HOME={} PATH={}:{}:\"$PATH\" {} {action_args}",
+            shell_single_quote(home_s),
+            shell_single_quote(home_s),
+            shell_single_quote(pnpm_dir),
+            shell_single_quote(pnpm_s),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let home_s = windows_batch_env_value(pnpm_home.to_str()?);
+        let pnpm_q = win_quote_path_for_batch(windows_shell_compatible_path(pnpm).to_str()?);
+        Some(format!(
+            "set \"PNPM_HOME={home_s}\" && set \"PATH={home_s};%PATH%\" && call {pnpm_q} {action_args}"
+        ))
+    }
+}
+
+pub(super) fn render_bun_global_command(
+    bun_root: &Path,
+    bun: &Path,
+    action_args: &str,
+) -> Option<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        Some(format!(
+            "BUN_INSTALL={} {} {action_args}",
+            shell_single_quote(bun_root.to_str()?),
+            shell_single_quote(bun.to_str()?),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let root_s = windows_batch_env_value(bun_root.to_str()?);
+        let bun_q = win_quote_path_for_batch(windows_shell_compatible_path(bun).to_str()?);
+        Some(format!(
+            "set \"BUN_INSTALL={root_s}\" && call {bun_q} {action_args}"
+        ))
+    }
+}
+
+pub(super) fn render_yarn_global_command(
+    yarn_global_dir: &Path,
+    yarn: &Path,
+    action_args: &str,
+) -> Option<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let yarn_bin_dir = yarn.parent()?.to_str()?;
+        Some(format!(
+            "PATH={}:\"$PATH\" {} {action_args} --global-folder {}",
+            shell_single_quote(yarn_bin_dir),
+            shell_single_quote(yarn.to_str()?),
+            shell_single_quote(yarn_global_dir.to_str()?),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let yarn_q = win_quote_path_for_batch(windows_shell_compatible_path(yarn).to_str()?);
+        let dir_q =
+            win_quote_path_for_batch(windows_shell_compatible_path(yarn_global_dir).to_str()?);
+        Some(format!("{yarn_q} {action_args} --global-folder {dir_q}"))
+    }
+}
+
+pub(super) fn render_vite_global_command(vp_bin_dir: &Path, action_args: &str) -> Option<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let vp = vp_bin_dir.join("vp");
+        if !vp.is_file() {
+            return None;
+        }
+        Some(format!(
+            "PATH={}:\"$PATH\" {} {action_args}",
+            shell_single_quote(vp_bin_dir.to_str()?),
+            shell_single_quote(vp.to_str()?),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let vp = ["vp.exe", "vp.cmd"]
+            .into_iter()
+            .map(|name| vp_bin_dir.join(name))
+            .find(|path| path.is_file())?;
+        let vp_q = win_quote_path_for_batch(windows_shell_compatible_path(&vp).to_str()?);
+        Some(format!("{vp_q} {action_args}"))
+    }
+}
+
+/// Resolve the manager executable alongside this installation (or on PATH).
+pub(super) fn selected_manager_executable(launcher: &Path, manager: &str) -> Option<PathBuf> {
     let bin = launcher.parent()?;
     #[cfg(not(target_os = "windows"))]
-    let npm = bin.join("npm");
-    #[cfg(target_os = "windows")]
-    let npm = bin.join("npm.cmd");
-    // Use the Node toolchain alongside this installation where available.
-    // For custom npm prefixes the explicit prefix still pins the destination.
-    if npm.is_file() {
-        Some(npm)
-    } else {
-        locate_default_tool(
-            "npm",
-            CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
-        )
-        .ok()
+    {
+        let candidate = bin.join(manager);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
     }
+    #[cfg(target_os = "windows")]
+    {
+        let exts: &[&str] = match manager {
+            "bun" | "vp" | "volta" => &["exe", "cmd"],
+            _ => &["cmd", "exe"],
+        };
+        for ext in exts {
+            let candidate = bin.join(format!("{manager}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    locate_default_tool(
+        manager,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .ok()
+}
+
+/// Resolve the npm executable used by the update command for this installation.
+pub(super) fn selected_npm_executable(launcher: &Path) -> Option<PathBuf> {
+    selected_manager_executable(launcher, "npm")
 }
 
 /// 静态命令（= 平台可安全静默执行的官方 CLI 自升级 || `npm i -g <pkg>@latest` /
@@ -2586,12 +2807,16 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     }
     // These managers have independent global stores. Never let an app's generic
     // self-updater or an npm fallback guess which installation to replace.
-    if let Some(install) =
-        default.filter(|install| tool == "pi" || matches!(install.source.as_str(), "yarn" | "vite"))
-    {
-        return plan_selected_tool_update(tool, install)
-            .map(|plan| UpdateCommand::Anchored(plan.command))
-            .unwrap_or(UpdateCommand::Unmanaged);
+    // Keep legacy `omp` on bun able to fall back to `omp update` when bun store metadata is absent.
+    if let Some(install) = default.filter(|install| {
+        tool == "pi" || matches!(install.source.as_str(), "pnpm" | "bun" | "yarn" | "vite")
+    }) {
+        if let Some(plan) = plan_selected_tool_update(tool, install) {
+            return UpdateCommand::Anchored(plan.command);
+        }
+        if !(tool == "omp" && install.source == "bun") {
+            return UpdateCommand::Unmanaged;
+        }
     }
     if let Some(command) = installs_anchored_command(tool, installs) {
         return UpdateCommand::Anchored(command);
@@ -4572,6 +4797,67 @@ mod tests {
                 "{explicit}"
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
+        }
+
+        #[test]
+        fn pnpm_only_claude_upgrades_via_pnpm_not_claude_update_or_npm() {
+            let temp = tempfile::tempdir().unwrap();
+            let pnpm_home = temp.path().join("pnpm");
+            let pnpm_layout = pnpm_home.join("global/5");
+            let pnpm_pkg = pnpm_layout.join("node_modules/@anthropic-ai/claude-code");
+            std::fs::create_dir_all(&pnpm_pkg).unwrap();
+            std::fs::write(
+                pnpm_layout.join("package.json"),
+                r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                pnpm_pkg.join("package.json"),
+                r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+            )
+            .unwrap();
+            let real_cli = pnpm_pkg.join("cli.js");
+            std::fs::write(&real_cli, "console.log('claude')").unwrap();
+            let pnpm_mgr_name = if cfg!(windows) { "pnpm.cmd" } else { "pnpm" };
+            std::fs::write(pnpm_home.join(pnpm_mgr_name), "fixture pnpm").unwrap();
+            let launcher = pnpm_home.join(if cfg!(windows) {
+                "claude.cmd"
+            } else {
+                "claude"
+            });
+            std::fs::write(
+                &launcher,
+                r#"@"%basedir%\global\5\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+            )
+            .unwrap();
+            let inst = ToolInstallation {
+                path: launcher.to_string_lossy().into_owned(),
+                real: real_cli.canonicalize().unwrap(),
+                version: Some("2.1.341".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "pnpm".into(),
+                is_path_default: true,
+            };
+            let plan = plan_selected_tool_update_for_version("claude", &inst, Some("2.1.350"))
+                .expect("pnpm update plan");
+            assert_eq!(plan.source, "pnpm");
+            assert!(
+                plan.command
+                    .contains("add -g @anthropic-ai/claude-code@2.1.350")
+                    || plan
+                        .command
+                        .contains("add -g '@anthropic-ai/claude-code@2.1.350'"),
+                "{}",
+                plan.command
+            );
+            assert!(!plan.command.contains("claude update"), "{}", plan.command);
+            assert!(!plan.command.contains("npm "), "{}", plan.command);
+            assert_eq!(
+                resolve_update_command("claude", &[inst]),
+                UpdateCommand::Anchored(plan.command.replace("2.1.350", "latest"))
+            );
         }
     }
 }

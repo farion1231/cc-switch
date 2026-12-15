@@ -274,7 +274,10 @@ export function InstallCommandsDialog({
   const canInstallMethod = (method: InstallMethod | undefined) => {
     if (!method) return false;
     if (!isTerminalInstallMethod(method)) return true;
-    return platform === "windows" && activeTerminal === method;
+    return (
+      platform === "windows" &&
+      (activeTerminal === method || activeTerminal === "wt")
+    );
   };
   useEffect(() => {
     let cancelled = false;
@@ -614,9 +617,7 @@ export function InstallCommandsDialog({
                           copy.source === detectedSource &&
                           (tool !== "opencode" ||
                             !method ||
-                            (method === "npm"
-                              ? copy.version?.startsWith("1.")
-                              : copy.version?.startsWith("2."))),
+                            isOpenCodeV2Version(copy.version)),
                       ),
                   );
                   const missing =
@@ -654,12 +655,7 @@ export function InstallCommandsDialog({
                               {t("appsPage.installAlreadyInstalled")}
                             </span>
                           )}
-                          {(!alreadyInstalled ||
-                            (executableMethod !== "curl" &&
-                              executableMethod !== "homebrew" &&
-                              executableMethod !== "powershell" &&
-                              executableMethod !== "cmd")) &&
-                            executableMethod &&
+                          {executableMethod &&
                             !requiresManualUpdate &&
                             !isWsl && (
                               <Button
