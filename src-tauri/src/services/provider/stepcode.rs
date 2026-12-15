@@ -71,6 +71,28 @@ fn clear_default_if_matches(id: &str) {
     }
 }
 
+fn validate_for_write(provider: &Provider) -> Result<(), AppError> {
+    ProviderService::validate_provider_settings(&APP, provider)?;
+    // Native overrides without models may inherit credentials. A custom model
+    // needs a key (even a placeholder for a local server) to appear in /model.
+    let config = &provider.settings_config;
+    if !cfg::is_official_provider(provider)
+        && config["models"]
+            .as_array()
+            .is_some_and(|models| !models.is_empty())
+        && config["apiKey"]
+            .as_str()
+            .is_none_or(|key| key.trim().is_empty())
+    {
+        return Err(AppError::localized(
+            "stepcode.provider.api_key_required",
+            "Step Code 自定义模型需要 API Key，本地免认证服务也要填写占位值",
+            "Step Code custom models require an API key. Use a placeholder for a local server without authentication.",
+        ));
+    }
+    Ok(())
+}
+
 fn prepare(provider: &mut Provider) -> Result<(), AppError> {
     let official = cfg::is_official_provider(provider);
     provider.in_failover_queue = false;
@@ -88,7 +110,7 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
             "Step Code official sign-in card must be bound to a managed account",
         ));
     }
-    ProviderService::validate_provider_settings(&APP, provider)?;
+    validate_for_write(provider)?;
     ProviderService::normalize_usage_script_credential_overrides(&APP, provider);
     Ok(())
 }
@@ -119,7 +141,7 @@ fn load_custom(state: &AppState, id: &str) -> Result<Provider, AppError> {
     Ok(p)
 }
 fn insert_into_live(p: &Provider) -> Result<(), AppError> {
-    ProviderService::validate_provider_settings(&APP, p)?;
+    validate_for_write(p)?;
     cfg::change_and_commit(&p.id, Some(&p.settings_config), Change::Insert, |_| Ok(()))
 }
 
@@ -302,7 +324,7 @@ pub(super) fn set_default_model(
         return set_default(native);
     }
     let p = saved.ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
-    ProviderService::validate_provider_settings(&APP, &p)?;
+    validate_for_write(&p)?;
     cfg::change_and_commit(pid, Some(&p.settings_config), Change::Insert, |_| {
         set_default(&p.settings_config)
     })
@@ -360,6 +382,15 @@ mod tests {
 
         let err = Svc::add(&s, APP, p_id("STEP"), true).unwrap_err();
         assert!(matches!(err, AppError::InvalidInput(k) if k == "stepcode.errors.reservedStepKey"));
+        assert!(!mpath().exists());
+
+        let mut missing_key = p_id("t");
+        missing_key
+            .settings_config
+            .as_object_mut()
+            .unwrap()
+            .remove("apiKey");
+        assert!(Svc::add(&s, APP, missing_key, true).is_err());
         assert!(!mpath().exists());
 
         Svc::add(&s, APP, p_id("t"), true).unwrap();

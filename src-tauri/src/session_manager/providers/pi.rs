@@ -259,14 +259,14 @@ pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionM
     scan_sessions_for_with_status(&PI, status, &resume_command)
 }
 
-fn resume_command(source: &str) -> Result<String, String> {
-    Ok(format!("pi --session {}", shell_escape(source)))
+fn resume_command(source: &str) -> Result<Option<String>, String> {
+    Ok(Some(format!("pi --session {}", shell_escape(source))))
 }
 
 pub(crate) fn scan_sessions_for_with_status(
     d: &Dialect,
     status: &mut ScanStatus,
-    resume: &impl Fn(&str) -> Result<String, String>,
+    resume: &impl Fn(&str) -> Result<Option<String>, String>,
 ) -> Vec<SessionMeta> {
     match (d.resolve_root)() {
         SessionRootResolution::Available { root, layout, .. } => {
@@ -300,7 +300,7 @@ fn scan_sessions_in_root_with_status(
     root: &Path,
     layout: SessionLayout,
     status: &mut ScanStatus,
-    resume: &impl Fn(&str) -> Result<String, String>,
+    resume: &impl Fn(&str) -> Result<Option<String>, String>,
 ) -> Vec<SessionMeta> {
     let mut files = Vec::new();
     collect_jsonl_files_with_status(root, layout, &mut files, true, status);
@@ -421,7 +421,7 @@ fn parse_session_with_status(
     d: &Dialect,
     path: &Path,
     status: &mut ScanStatus,
-    resume: &impl Fn(&str) -> Result<String, String>,
+    resume: &impl Fn(&str) -> Result<Option<String>, String>,
 ) -> Result<SessionMeta, String> {
     let source = path
         .canonicalize()
@@ -461,7 +461,7 @@ fn parse_session_with_status(
         project_dir: (!header.cwd.trim().is_empty()).then(|| header.cwd.clone()),
         created_at: header.timestamp,
         last_active_at: summary.last_active_at.or(header.timestamp),
-        resume_command: Some(resume(&source_path)?),
+        resume_command: resume(&source_path)?,
         source_path: Some(source_path),
     })
 }

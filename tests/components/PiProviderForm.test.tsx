@@ -255,6 +255,42 @@ describe("PiProviderForm", () => {
     },
   );
 
+  it("requires a key for Step Code models even on a local server", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <PiProviderForm
+        appId="stepcode"
+        providerId="local"
+        submitLabel="Save Step Code"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Local",
+          settingsConfig: {
+            api: "openai-completions",
+            baseUrl: "http://localhost:4000/v1",
+            models: [completeModel("local")],
+          },
+        }}
+      />,
+    );
+    const save = screen.getByRole("button", { name: "Save Step Code" });
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "pi-api-key",
+      "providerForm.validation.apiKeyRequired",
+    );
+    fireEvent.change(screen.getByLabelText("pi.form.credential"), {
+      target: { value: "local-placeholder" },
+    });
+    fireEvent.click(save);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig).apiKey).toBe(
+      "local-placeholder",
+    );
+  });
+
   it("keeps saved Step Code keys locked even when Pi has no live providers", () => {
     render(
       <PiProviderForm
@@ -925,6 +961,7 @@ describe("PiProviderForm", () => {
   it.each([
     ["pi", false],
     ["omp", true],
+    ["stepcode", true],
   ] as const)(
     "lists every unfilled field of a blank %s card at once",
     async (appId, needsApiKey) => {

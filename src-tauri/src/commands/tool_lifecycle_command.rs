@@ -2281,11 +2281,7 @@ fn step_anchored_command_for_installs(
 ) -> Option<String> {
     let eligible: Vec<&ToolInstallation> = installs
         .iter()
-        .filter(|inst| {
-            inst.runnable
-                && inst.version.as_deref().and_then(parse_semver).is_some()
-                && !is_foreign_step_installation(inst)
-        })
+        .filter(|inst| inst.runnable && inst.version.as_deref().and_then(parse_semver).is_some())
         .collect();
     let env_path = env_dir.filter(|v| !v.is_empty()).map(PathBuf::from);
     let inst = env_path

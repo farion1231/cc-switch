@@ -20,7 +20,10 @@ use crate::{
     config::{atomic_write_private, load_json_or_set_aside, resolve_symlink_target},
     error::AppError,
     mcode_config::write_and_commit,
-    services::{subscription::SubscriptionQuota, sync_protocol::sha256_hex},
+    services::{
+        subscription::{CredentialStatus, SubscriptionQuota},
+        sync_protocol::sha256_hex,
+    },
     stepcode_config::{
         acquire_config_lock, ensure_private_parent, get_stepcode_auth_path,
         get_stepcode_login_state_path, set_stepcode_default_model,
@@ -48,6 +51,10 @@ pub struct StepCodeAccount {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_state: Option<Value>,
     pub authenticated_at: i64,
+    #[serde(default)]
+    pub requires_reauth: bool,
+    #[serde(skip)]
+    quota: Option<(Instant, SubscriptionQuota)>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -111,7 +118,6 @@ pub struct StepCodeAccountManager {
     data_dir: PathBuf,
     store: Mutex<StoreFile>,
     pending: Mutex<HashMap<String, PendingFlow>>,
-    quota_cache: Mutex<HashMap<String, (Instant, SubscriptionQuota)>>,
 }
 
 impl StepCodeAccountManager {
@@ -121,7 +127,6 @@ impl StepCodeAccountManager {
             data_dir,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
-            quota_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -256,8 +261,6 @@ impl StepCodeAccountManager {
             self.persist(&mut updated)?;
         }
         *store = updated;
-        drop(store);
-        self.quota_cache.lock().await.remove(&account.id);
         Ok(account)
     }
 
@@ -332,16 +335,17 @@ impl StepCodeAccountManager {
             }
         };
         account.login_state = read_live_login_state(&account.profile);
-        account.authenticated_at = store
-            .accounts
-            .get(&account.id)
-            .map_or_else(now_secs, |a| a.authenticated_at);
+        if let Some(saved) = store.accounts.get(&account.id) {
+            account.authenticated_at = saved.authenticated_at;
+            account.requires_reauth = saved.requires_reauth
+                && saved.auth_entry.get("access") == account.auth_entry.get("access");
+        } else {
+            account.authenticated_at = now_secs();
+        }
         let mut updated = store.clone();
         updated.accounts.insert(account.id.clone(), account.clone());
         self.persist(&mut updated)?;
         *store = updated;
-        drop(store);
-        self.quota_cache.lock().await.remove(&account.id);
         Ok(account)
     }
 
@@ -352,6 +356,13 @@ impl StepCodeAccountManager {
         }
         self.sync_live(&mut store, &read_live_auth())?;
         let target = &store.accounts[account_id];
+        if target.requires_reauth {
+            return Err(AppError::localized(
+                "stepcode.official.expired",
+                "Step Plan 登录已过期，请先在授权中心重新登录",
+                "Sign in to Step Plan again in Authorization Center before switching.",
+            ));
+        }
         activate_native_step_auth(target, &store)?;
         log::info!("[StepCodeAccount] Switched Step Code login to {account_id}");
         Ok(())
@@ -365,8 +376,6 @@ impl StepCodeAccountManager {
         }
         self.persist(&mut updated)?;
         *store = updated;
-        drop(store);
-        self.quota_cache.lock().await.remove(account_id);
         Ok(())
     }
 
@@ -375,15 +384,6 @@ impl StepCodeAccountManager {
         account_id: &str,
         force: bool,
     ) -> Result<SubscriptionQuota, AppError> {
-        if !force {
-            let cache = self.quota_cache.lock().await;
-            let hit = cache
-                .get(account_id)
-                .filter(|(at, _)| at.elapsed() < quota::QUOTA_CACHE_TTL);
-            if let Some((_, q)) = hit {
-                return Ok(q.clone());
-            }
-        }
         let (profile, api_key) = {
             let mut store = self.store.lock().await;
             self.sync_live(&mut store, &read_live_auth())?;
@@ -391,6 +391,13 @@ impl StepCodeAccountManager {
                 .accounts
                 .get(account_id)
                 .ok_or_else(|| account_not_found(account_id))?;
+            if !force {
+                if let Some((at, quota)) = &acct.quota {
+                    if at.elapsed() < quota::QUOTA_CACHE_TTL {
+                        return Ok(quota.clone());
+                    }
+                }
+            }
             let key = trimmed(acct.auth_entry.get("access")).ok_or_else(|| {
                 AppError::localized(
                     "stepcode.account.missing_token",
@@ -401,11 +408,38 @@ impl StepCodeAccountManager {
             (acct.profile.clone(), key)
         };
         let result = quota::fetch_step_plan_quota(&profile, &api_key).await?;
-        if result.success {
-            let mut cache = self.quota_cache.lock().await;
-            cache.insert(account_id.to_string(), (Instant::now(), result.clone()));
-        }
+        self.record_quota(account_id, &api_key, &result).await?;
         Ok(result)
+    }
+
+    async fn record_quota(
+        &self,
+        id: &str,
+        key: &str,
+        result: &SubscriptionQuota,
+    ) -> Result<(), AppError> {
+        let expired = matches!(result.credential_status, CredentialStatus::Expired);
+        if !expired && !result.success {
+            return Ok(());
+        }
+        let mut store = self.store.lock().await;
+        // A response for an old key must not invalidate a newer sign-in.
+        let Some(account) = store.accounts.get_mut(id) else {
+            return Ok(());
+        };
+        if trimmed(account.auth_entry.get("access")).as_deref() != Some(key) {
+            return Ok(());
+        }
+        account.quota = result.success.then(|| (Instant::now(), result.clone()));
+        if account.requires_reauth != expired {
+            let mut changed = account.clone();
+            changed.requires_reauth = expired;
+            let mut updated = store.clone();
+            updated.accounts.insert(id.to_string(), changed);
+            self.persist(&mut updated)?;
+            *store = updated;
+        }
+        Ok(())
     }
 
     fn sync_live(
@@ -424,6 +458,10 @@ impl StepCodeAccountManager {
         if saved.auth_entry != active.auth_entry || login_state.is_some() {
             // Publish the refreshed account only once the on-disk copy has been replaced.
             let mut account = saved.clone();
+            if account.auth_entry.get("access") != active.auth_entry.get("access") {
+                account.requires_reauth = false;
+                account.quota = None;
+            }
             account.auth_entry = active.auth_entry.clone();
             if login_state.is_some() {
                 account.login_state = login_state;
@@ -584,6 +622,8 @@ fn build_ready_account(payload: &Value, profile: &str) -> Result<StepCodeAccount
         auth_entry,
         login_state,
         authenticated_at: now,
+        requires_reauth: false,
+        quota: None,
     })
 }
 
@@ -659,6 +699,8 @@ fn parse_live_entry(entry: &Value) -> Option<StepCodeAccount> {
         auth_entry: entry.clone(),
         login_state: None,
         authenticated_at: 0,
+        requires_reauth: false,
+        quota: None,
     })
 }
 
@@ -811,6 +853,37 @@ mod tests {
             .insert(uid.into(), flow.clone());
         let payload = json!({"uid": uid, "credential": {"api_key": key}});
         manager.finish_login(uid, &flow, &payload).await
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn rejected_key_blocks_switch_until_credentials_change() {
+        let _agent = TestAgentDir::new();
+        let _env = EnvVars::new()
+            .remove("STEPCODE_AUTH_PATH")
+            .remove("STEPCODE_LOGIN_STATE_PATH");
+        let dir = tempfile::tempdir().unwrap();
+        let manager = StepCodeAccountManager::new(dir.path().to_path_buf());
+        let id = finish_test_login(&manager, "user", "old").await.unwrap().id;
+        let rejected =
+            SubscriptionQuota::error("stepcode", CredentialStatus::Expired, "401".into());
+        manager.record_quota(&id, "old", &rejected).await.unwrap();
+
+        let manager = StepCodeAccountManager::new(dir.path().to_path_buf());
+        assert!(manager.status().await.unwrap().accounts[0].requires_reauth);
+        assert!(manager.switch_to(&id).await.is_err());
+        assert!(!get_stepcode_auth_path().unwrap().exists());
+        finish_test_login(&manager, "user", "new").await.unwrap();
+        manager.record_quota(&id, "old", &rejected).await.unwrap();
+        assert!(!manager.status().await.unwrap().accounts[0].requires_reauth);
+        manager.switch_to(&id).await.unwrap();
+        manager.record_quota(&id, "new", &rejected).await.unwrap();
+        assert!(manager.import_current().await.unwrap().requires_reauth);
+        let mut native = manager.list_accounts().await[0].auth_entry.clone();
+        native["access"] = json!("rotated");
+        write_private_json_line(&get_stepcode_auth_path().unwrap(), &json!({"step": native}))
+            .unwrap();
+        assert!(!manager.status().await.unwrap().accounts[0].requires_reauth);
     }
 
     #[tokio::test]

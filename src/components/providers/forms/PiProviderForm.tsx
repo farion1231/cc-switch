@@ -1415,7 +1415,9 @@ export function PiProviderForm({
       (models.length > 0 ||
         !canSkipModels ||
         (!isEdit && selectedPreset !== null))
-    : !isEdit && selectedPreset !== null;
+    : isStepCode
+      ? !isEdit || models.length > 0
+      : !isEdit && selectedPreset !== null;
 
   const detailIssues = (model: PiModelDraft): FormIssue[] => {
     const reveal = () =>
@@ -1524,7 +1526,7 @@ export function PiProviderForm({
           ...apiKeyIssues(
             t,
             "pi-api-key",
-            !apiKeyRequired || apiKey.length > 0,
+            !apiKeyRequired || (isStepCode ? apiKey.trim() : apiKey).length > 0,
           ),
           ...(baseUrlRequired || baseUrl.trim()
             ? urlIssues(t, "pi-provider-base-url", baseUrl)

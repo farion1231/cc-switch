@@ -1378,16 +1378,16 @@ mod anchored_upgrade {
         let _saved = SavedEnv(std::env::var_os("STEP_INSTALL_DIR"));
         std::env::remove_var("STEP_INSTALL_DIR");
 
-        let mk = |path: &Path, out: &str| {
+        let mk = |path: &Path, out: &str, help: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, format!("#!/bin/sh\necho '{out}'\n")).unwrap();
+            std::fs::write(path, format!("#!/bin/sh\nif [ \"$1\" = --help ]; then echo '{help}'; else echo '{out}'; fi\n")).unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         };
 
         let dir = tempfile::tempdir().unwrap();
         // 1. Homebrew Smallstep formula symlink is filtered before probing.
         let cellar = dir.path().join("Cellar/step/0.27.4/bin/step");
-        mk(&cellar, "Smallstep CLI/0.27.4 (darwin/arm64)");
+        mk(&cellar, "Smallstep CLI/0.27.4 (darwin/arm64)", "other tool");
         let brew = dir.path().join("homebrew/bin");
         std::fs::create_dir_all(&brew).unwrap();
         std::os::unix::fs::symlink(&cellar, brew.join("step")).unwrap();
@@ -1397,8 +1397,8 @@ mod anchored_upgrade {
         let f_bin = dir.path().join("usr-local/bin");
         let s_bin = dir.path().join(".stepcode/bin");
         let (f_step, r_step) = (f_bin.join("step"), s_bin.join("step"));
-        mk(&f_step, "Smallstep CLI/0.27.4 (linux/amd64)");
-        mk(&r_step, "0.4.2");
+        mk(&f_step, "Smallstep CLI/0.27.4 (linux/amd64)", "other tool");
+        mk(&r_step, "0.4.2", "step config --session");
 
         let f_only = [f_bin.clone()];
         let mixed = [f_bin.clone(), s_bin];
@@ -1431,6 +1431,16 @@ mod anchored_upgrade {
             UpdateCommand::Unmanaged
         );
 
+        // A bare semver is not proof that an unrelated step is Step Code.
+        mk(&f_step, "1.2.3", "other tool");
+        assert!(matches!(
+            scan_cli_version_in("step", &f_only),
+            ShellProbe::NotFound(_)
+        ));
+        assert!(list(&f_only).is_empty() && enums(&f_only).is_empty());
+        assert!(resolve_verified_step_binary_in(&f_only).is_none());
+        mk(&f_step, "Smallstep CLI/0.27.4 (linux/amd64)", "other tool");
+
         // 4. Mixed PATH (Smallstep + ~/.stepcode/bin) targets real Step Code everywhere.
         let r_str = r_step.display().to_string();
         let ov = list(&mixed);
@@ -1455,7 +1465,7 @@ mod anchored_upgrade {
         // 5. Mixed PATH with real Step Code in a custom dir preserves STEP_INSTALL_DIR on update.
         let c_bin = dir.path().join("custom-step/bin");
         let c_step = c_bin.join("step");
-        mk(&c_step, "0.4.3");
+        mk(&c_step, "0.4.3", "step config --session");
         let c_paths = [f_bin, c_bin.clone()];
         let c_inst = enums(&c_paths);
         assert!(c_inst.len() == 1 && c_inst[0].path == c_step.display().to_string());
