@@ -1504,6 +1504,49 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
+    fn native_agent_models_round_trip_preserves_other_sections() {
+        let temp_home = tempfile::tempdir().unwrap();
+        let temp_dir = temp_home.path().join(".omo");
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let temp_file = temp_dir.join("omo.jsonc");
+        std::fs::write(
+            &temp_file,
+            r#"// OMO configuration
+{
+  "[opencode]": { "agents": { "sisyphus": { "model": "a/b" } } },
+  "[native]": {
+    "agents": { "explore": { "model": "old/model" } },
+    "categories": { "quick": { "model": "old/quick" } }
+  },
+  "telemetry": { "enabled": true }
+}
+"#,
+        )
+        .unwrap();
+        let _env =
+            crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", temp_home.path());
+
+        let before = OmoService::read_native_agent_models().unwrap();
+        let mut agents = before.agents.clone();
+        agents["explore"] = serde_json::json!({ "model": "proof-provider/proof-model" });
+        let written = OmoService::write_native_agent_models(&agents, &before.categories).unwrap();
+        assert_eq!(written.agents, agents);
+
+        let saved = std::fs::read_to_string(&temp_file).unwrap();
+        assert!(saved.contains("proof-provider/proof-model"));
+        assert!(saved.contains("// OMO configuration"));
+        let root = OmoService::read_jsonc_object(&temp_file).unwrap();
+        assert_eq!(root["[opencode]"]["agents"]["sisyphus"]["model"], "a/b");
+        assert_eq!(root["telemetry"]["enabled"], true);
+
+        let read_back = OmoService::read_native_agent_models().unwrap();
+        assert_eq!(read_back.agents, agents);
+        assert_eq!(read_back.categories, before.categories);
+        assert_eq!(read_back.path, temp_file.to_string_lossy());
+    }
+
+    #[test]
     fn native_section_keys_are_removed_when_empty() {
         let mut section = serde_json::json!({
             "agents": { "explore": { "model": "c/d" } },

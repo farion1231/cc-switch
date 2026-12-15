@@ -26,7 +26,7 @@ import type {
 } from "@/lib/api/providers";
 import { useLiveEditConflict } from "@/components/providers/LiveEditConflictDialog";
 import { toastEditorViewFailed } from "@/components/providers/forms/hooks/useDraftEditorProjection";
-import { appHas } from "@/config/appSpecs";
+import { appHas, appUsesPiProviderForm } from "@/config/appSpecs";
 
 interface EditProviderDialogProps {
   open: boolean;
@@ -123,12 +123,12 @@ export function EditProviderDialog({
   );
   const [formReadyState, setFormReadyState] = useState({
     token: formSessionToken,
-    ready: !appHas(appId, "piFamily"),
+    ready: !appUsesPiProviderForm(appId),
   });
   const isFormReady =
     formReadyState.token === formSessionToken
       ? formReadyState.ready
-      : !appHas(appId, "piFamily");
+      : !appUsesPiProviderForm(appId);
   const handleSubmitReadyChange = useCallback(
     (ready: boolean) => {
       if (currentFormSessionToken.current === formSessionToken) {
@@ -465,6 +465,7 @@ export function EditProviderDialog({
           onSubmittingChange={handleSubmittingChange}
           onSubmitReadyChange={handleSubmitReadyChange}
           initialData={initialData}
+          omoNativeAgentModelsEditorOpen={appId === "omo-native"}
           showButtons={false}
           isProxyTakeover={isProxyTakeover}
           inactiveFields={editorView?.inactive}

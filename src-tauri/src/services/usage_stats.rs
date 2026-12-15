@@ -450,26 +450,27 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
 /// authoritative mapping from placeholder to readable name.
 fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
     format!(
-        "COALESCE({provider_alias}.name, CASE {log_alias}.provider_id \
-         WHEN '_session' THEN 'Claude (Session)' \
-         WHEN '_codex_session' THEN 'Codex (Session)' \
-         WHEN '_gemini_session' THEN 'Gemini (Session)' \
-         WHEN '_opencode_session' THEN 'OpenCode (Session)' \
-         WHEN '_grok_session' THEN 'Grok Build (Session)' \
-         WHEN '_agy_session' THEN 'Antigravity (Session)' \
-         WHEN '_kimi_session' THEN 'Kimi Code (Session)' \
-         WHEN '_copilot_session' THEN 'Copilot CLI (Session)' \
-         WHEN '_workbuddy_session' THEN 'WorkBuddy (Session)' \
-         WHEN '_codebuddy_session' THEN 'CodeBuddy (Session)' \
-         WHEN '_dsh_session' THEN 'DeepSeek Harness (Session)' \
-         WHEN '_dsh_account_session' THEN 'DeepSeek Harness (OAuth)' \
-         WHEN '_qoder_session' THEN 'Qoder CLI (Session)' \
-         WHEN '_qoder_cn_session' THEN 'Qoder CLI CN (Session)' \
-         WHEN '_mcode_session' THEN 'MiniMax Code (Session)' \
-         WHEN '_pi_session' THEN 'Pi (Session)' \
-         WHEN '_zcode_session' THEN 'ZCode (Session)' \
-         WHEN '_omp_session' THEN 'Oh My Pi (Session)' \
-         ELSE {log_alias}.provider_id END)"
+        "CASE WHEN {log_alias}.app_type = 'omo-native' THEN 'OmO Native (Session)' \
+         ELSE COALESCE({provider_alias}.name, CASE \
+         WHEN {log_alias}.provider_id = '_session' THEN 'Claude (Session)' \
+         WHEN {log_alias}.provider_id = '_codex_session' THEN 'Codex (Session)' \
+         WHEN {log_alias}.provider_id = '_gemini_session' THEN 'Gemini (Session)' \
+         WHEN {log_alias}.provider_id = '_opencode_session' THEN 'OpenCode (Session)' \
+         WHEN {log_alias}.provider_id = '_grok_session' THEN 'Grok Build (Session)' \
+         WHEN {log_alias}.provider_id = '_agy_session' THEN 'Antigravity (Session)' \
+         WHEN {log_alias}.provider_id = '_kimi_session' THEN 'Kimi Code (Session)' \
+         WHEN {log_alias}.provider_id = '_copilot_session' THEN 'Copilot CLI (Session)' \
+         WHEN {log_alias}.provider_id = '_workbuddy_session' THEN 'WorkBuddy (Session)' \
+         WHEN {log_alias}.provider_id = '_codebuddy_session' THEN 'CodeBuddy (Session)' \
+         WHEN {log_alias}.provider_id = '_dsh_session' THEN 'DeepSeek Harness (Session)' \
+         WHEN {log_alias}.provider_id = '_dsh_account_session' THEN 'DeepSeek Harness (OAuth)' \
+         WHEN {log_alias}.provider_id = '_qoder_session' THEN 'Qoder CLI (Session)' \
+         WHEN {log_alias}.provider_id = '_qoder_cn_session' THEN 'Qoder CLI CN (Session)' \
+         WHEN {log_alias}.provider_id = '_mcode_session' THEN 'MiniMax Code (Session)' \
+         WHEN {log_alias}.provider_id = '_pi_session' THEN 'Pi (Session)' \
+         WHEN {log_alias}.provider_id = '_zcode_session' THEN 'ZCode (Session)' \
+         WHEN {log_alias}.provider_id = '_omp_session' THEN 'Oh My Pi (Session)' \
+         ELSE {log_alias}.provider_id END) END"
     )
 }
 

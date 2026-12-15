@@ -364,3 +364,12 @@ export function appHas<Cap extends keyof AppCaps>(
     APP_SPECS[app as AppId][cap]
   );
 }
+
+/**
+ * 表单是否由 `PiProviderForm` 渲染。OmO Native 的 live 状态属于 Pi 家族
+ * （`piFamily`），但它的新增 / 编辑用的是通用表单（OMO 预设 + agent 模型卡），
+ * 不是 Pi 表单，所以不能只看 `piFamily`。
+ */
+export function appUsesPiProviderForm(appId: string): boolean {
+  return appId !== "omo-native" && appHas(appId, "piFamily");
+}

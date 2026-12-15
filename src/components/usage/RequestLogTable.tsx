@@ -476,7 +476,11 @@ export function RequestLogTable({
       ),
       model: (
         <td className={cn(usageTable.td, usageTable.mono)}>
-          <span title={modelTitle}>{log.model}</span>
+          <span title={modelTitle}>
+            {log.appType === "omo-native"
+              ? (log.model.split("/").pop() ?? log.model)
+              : log.model}
+          </span>
         </td>
       ),
       freshInput: (

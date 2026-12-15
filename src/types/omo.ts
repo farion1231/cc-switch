@@ -12,7 +12,7 @@ export interface OmoAgentDef {
   descKey: string;
   tooltipKey: string;
   recommended?: string;
-  group: "main" | "sub";
+  group: string;
 }
 
 export interface OmoCategoryDef {

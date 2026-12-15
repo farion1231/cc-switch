@@ -4,7 +4,10 @@ import type { AppId } from "@/lib/api";
 import { providerPresets } from "@/config/claudeProviderPresets";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
 import { geminiProviderPresets } from "@/config/geminiProviderPresets";
-import { opencodeProviderPresets } from "@/config/opencodeProviderPresets";
+import {
+  opencodeProviderPresets,
+  omoNativeProviderPresets,
+} from "@/config/opencodeProviderPresets";
 import { openclawProviderPresets } from "@/config/openclawProviderPresets";
 import { hermesProviderPresets } from "@/config/hermesProviderPresets";
 import { zcodeProviderPresets } from "@/config/zcodeProviderPresets";
@@ -51,7 +54,7 @@ export function useProviderCategory({
     );
     if (!match) return;
 
-    const [, type, indexStr] = match;
+    const [, type, indexStr] = match ?? ["", "opencode", "0"];
     const index = parseInt(indexStr, 10);
 
     if (type === "codex" && appId === "codex") {
@@ -78,6 +81,9 @@ export function useProviderCategory({
       if (preset) {
         setCategory(preset.category || undefined);
       }
+    } else if (type === "opencode") {
+      const preset = omoNativeProviderPresets[index];
+      if (preset) setCategory(preset.category || undefined);
     } else if (type === "openclaw" && appId === "openclaw") {
       const preset = openclawProviderPresets[index];
       if (preset) {

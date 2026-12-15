@@ -74,6 +74,16 @@ export function presetDomain(preset: AnyPreset): string {
   }
 }
 
+/**
+ * 卡片副行：插件类预设（OMO）没有可用的接口地址，写完整官网比只写
+ * `github.com` 更能说明它是哪一个项目；其余预设仍写域名。
+ */
+export function presetSubtitle(preset: AnyPreset): string {
+  const url = (preset as PresetFields).websiteUrl;
+  if (url && presetGroup(preset) === "plugin") return url;
+  return presetDomain(preset);
+}
+
 const DOMAIN_PREFIXES =
   /^(www|api|platform|open|console|cloud|dashboard|app)\./;
 const DOMAIN_SUFFIXES =

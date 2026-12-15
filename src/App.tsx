@@ -99,7 +99,6 @@ import { WindowControls } from "@/components/shell/WindowControls";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
 import { ProviderList } from "@/components/providers/ProviderList";
-import { OmoNativeAgentModelsCard } from "@/components/providers/OmoNativeAgentModelsCard";
 import {
   hasOpencodeDefinition,
   isNativeOpencodeConfig,
@@ -1758,7 +1757,6 @@ function App() {
         className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-4"
       >
         <div className="space-y-4">
-          {activeApp === "omo-native" && <OmoNativeAgentModelsCard />}
           <ProviderList
             {...listCallbacks}
             providers={providers}

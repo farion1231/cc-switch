@@ -66,6 +66,8 @@ import {
 import { usesGeminiStyleForm } from "@/config/appConfig";
 import {
   opencodeProviderPresets,
+  omoNativeConfigFromPreset,
+  omoNativeProviderPresets,
   type OpenCodeProviderPreset,
 } from "@/config/opencodeProviderPresets";
 import {
@@ -159,6 +161,8 @@ import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
 import { OmoFormFields } from "./OmoFormFields";
+import { OmoNativeAgentModelsCard } from "@/components/providers/OmoNativeAgentModelsCard";
+import { collectNativeModelOptions } from "@/components/providers/OmoNativeAgentModelsCard";
 import { parseOmoOtherFieldsObject } from "@/types/omo";
 import type { AppMode } from "@/types/proxy";
 import {
@@ -190,6 +194,7 @@ import {
   CODEX_DEFAULT_CONFIG,
   GEMINI_DEFAULT_CONFIG,
   OPENCODE_DEFAULT_CONFIG,
+  OMO_NATIVE_DEFAULT_CONFIG,
   OPENCLAW_DEFAULT_CONFIG,
   hasNativeOpencodeDefinition,
   isNativeOpencodeConfig,
@@ -207,7 +212,7 @@ import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
 import { useProvidersQuery } from "@/lib/query/queries";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { normalizeEnabledCodexChatEffortParam } from "./helpers/codexChatReasoning";
-import { appHas } from "@/config/appSpecs";
+import { appHas, appUsesPiProviderForm } from "@/config/appSpecs";
 
 type PresetEntry = {
   id: string;
@@ -349,7 +354,7 @@ type LocalProxyRequestOverridesBuildResult = ReturnType<
 >;
 
 export interface ProviderFormProps {
-  appId: AppId;
+  appId: AppId | "omo-native";
   providerId?: string;
   submitLabel: string;
   onSubmit: (values: ProviderFormValues) => Promise<void> | void;
@@ -372,6 +377,7 @@ export interface ProviderFormProps {
     iconColor?: string;
   };
   showButtons?: boolean;
+  omoNativeAgentModelsEditorOpen?: boolean;
   isProxyTakeover?: boolean;
   /** 编辑器里行保存着、但不随切换生效的字段（Claude Code、Codex、Gemini CLI、Grok Build）。 */
   inactiveFields?: ProviderEditorInactiveField[];
@@ -416,7 +422,7 @@ export function ProviderForm(props: ProviderFormProps) {
     return <McodeProviderForm {...props} />;
   if (props.appId === "workbuddy") return <WorkBuddyProviderForm {...props} />;
   if (props.appId === "codebuddy") return <CodebuddyProviderForm {...props} />;
-  if (appHas(props.appId, "piFamily")) {
+  if (appUsesPiProviderForm(props.appId)) {
     return <PiProviderForm {...props} />;
   }
   if (props.appId === "claude-desktop") {
@@ -442,6 +448,7 @@ function ProviderFormFull({
   onAccountLoginChange,
   initialData,
   showButtons = true,
+  omoNativeAgentModelsEditorOpen = false,
   isProxyTakeover = false,
   inactiveFields,
   claudeLiveBase,
@@ -449,6 +456,7 @@ function ProviderFormFull({
   modeView,
   onStackLayoutChange,
 }: ProviderFormProps) {
+  const activeAppId = appId as AppId | "omo-native";
   if (appId === "claude-desktop") {
     throw new Error("ProviderFormFull should not receive claude-desktop");
   }
@@ -506,7 +514,8 @@ function ProviderFormFull({
       initialData?.category ??
       (hasExistingCodexOfficialIdentity ? "official" : undefined),
   });
-  const isOmoCategory = appId === "opencode" && category === "omo";
+  const isOmoCategory =
+    (appId === "opencode" || appId === "omo-native") && category === "omo";
   const isOmoSlimCategory = appId === "opencode" && category === "omo-slim";
   const isAnyOmoCategory = isOmoCategory || isOmoSlimCategory;
 
@@ -594,13 +603,15 @@ function ProviderFormFull({
               ? GEMINI_DEFAULT_CONFIG
               : appId === "opencode"
                 ? OPENCODE_DEFAULT_CONFIG
-                : appId === "openclaw"
-                  ? OPENCLAW_DEFAULT_CONFIG
-                  : appId === "hermes"
-                    ? HERMES_DEFAULT_CONFIG
-                    : appId === "zcode"
-                      ? ZCODE_DEFAULT_CONFIG
-                      : CLAUDE_DEFAULT_CONFIG,
+                : appId === "omo-native"
+                  ? OMO_NATIVE_DEFAULT_CONFIG
+                  : appId === "openclaw"
+                    ? OPENCLAW_DEFAULT_CONFIG
+                    : appId === "hermes"
+                      ? HERMES_DEFAULT_CONFIG
+                      : appId === "zcode"
+                        ? ZCODE_DEFAULT_CONFIG
+                        : CLAUDE_DEFAULT_CONFIG,
       icon: initialData?.icon ?? "",
       iconColor: initialData?.iconColor ?? "",
     }),
@@ -1083,6 +1094,11 @@ function ProviderFormFull({
         id: `opencode-${index}`,
         preset,
       }));
+    } else if (appId === "omo-native") {
+      return omoNativeProviderPresets.map<PresetEntry>((preset, index) => ({
+        id: `opencode-${index}`,
+        preset,
+      }));
     } else if (appId === "openclaw") {
       return openclawProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `openclaw-${index}`,
@@ -1308,7 +1324,18 @@ function ProviderFormFull({
     omoModelVariantsMap,
     omoPresetMetaMap,
     existingOpencodeKeys,
-  } = useOmoModelSource({ isOmoCategory: isAnyOmoCategory, providerId });
+  } = useOmoModelSource({
+    isOmoCategory: appId === "opencode" && isAnyOmoCategory,
+    providerId,
+  });
+
+  const { data: omoNativeProvidersData } = useProvidersQuery("omo-native");
+  const omoNativeModelOptions = useMemo(
+    () => collectNativeModelOptions(omoNativeProvidersData?.providers ?? {}),
+    [omoNativeProvidersData],
+  );
+  const isOmoNativeAgentEditor =
+    appId === "omo-native" && isOmoCategory && omoNativeAgentModelsEditorOpen;
 
   const {
     data: opencodeLiveProviderIds = [],
@@ -1665,6 +1692,17 @@ function ProviderFormFull({
           );
           return;
         }
+      }
+    }
+
+    if (appId === "omo-native" && !isAnyOmoCategory) {
+      if (!opencodeForm.opencodeProviderKey.trim()) {
+        toast.error(t("opencode.providerKeyRequired"));
+        return;
+      }
+      if (isOpencodeProviderKeyInvalid) {
+        toast.error(t("opencode.providerKeyInvalid"));
+        return;
       }
     }
 
@@ -2136,7 +2174,7 @@ function ProviderFormFull({
       payload.presetCategory = "official";
     }
 
-    if (appId === "opencode") {
+    if (activeAppId === "opencode" || activeAppId === "omo-native") {
       if (isAnyOmoCategory) {
         if (!isEditMode) {
           const prefix = category === "omo" ? "omo" : "omo-slim";
@@ -2153,7 +2191,10 @@ function ProviderFormFull({
       payload.providerKey = zcodeForm.zcodeProviderKey;
     }
 
-    if (isAnyOmoCategory && !payload.presetCategory) {
+    if (isOmoCategory && appId === "omo-native") {
+      payload.settingsConfig = JSON.stringify({});
+      if (!payload.presetCategory) payload.presetCategory = "omo";
+    } else if (isAnyOmoCategory && !payload.presetCategory) {
       payload.presetCategory = category;
     }
 
@@ -2579,6 +2620,9 @@ function ProviderFormFull({
         opencodeForm.resetOpencodeState();
         omoDraft.resetOmoDraftState();
       }
+      if (appId === "omo-native") {
+        opencodeForm.resetOmoNativeState();
+      }
       // OpenClaw 自定义模式：重置为空配置
       if (appId === "openclaw") {
         openclawForm.resetOpenclawState();
@@ -2657,9 +2701,39 @@ function ProviderFormFull({
       return;
     }
 
-    if (appId === "opencode") {
+    if (activeAppId === "opencode" || activeAppId === "omo-native") {
       const preset = entry.preset as OpenCodeProviderPreset;
       const config = preset.settingsConfig;
+
+      setActivePreset({ id: value, category: preset.category });
+
+      if (activeAppId === "omo-native") {
+        if (preset.category === "omo" || preset.category === "omo-slim") {
+          form.reset({
+            name: "OMO",
+            websiteUrl: preset.websiteUrl ?? "",
+            settingsConfig: JSON.stringify({}, null, 2),
+            icon: preset.icon ?? "",
+            iconColor: preset.iconColor ?? "",
+          });
+          return;
+        }
+        const presetName = preset.nameKey ? t(preset.nameKey) : preset.name;
+        const nativeConfig = omoNativeConfigFromPreset(preset);
+        opencodeForm.resetOmoNativeState(nativeConfig);
+        opencodeForm.setOpencodeProviderKey(
+          normalizeProviderKey(presetName) ||
+            `provider-${crypto.randomUUID().slice(0, 6)}`,
+        );
+        form.reset({
+          name: presetName,
+          websiteUrl: preset.websiteUrl ?? "",
+          settingsConfig: JSON.stringify(nativeConfig, null, 2),
+          icon: preset.icon ?? "",
+          iconColor: preset.iconColor ?? "",
+        });
+        return;
+      }
 
       if (preset.category === "omo" || preset.category === "omo-slim") {
         omoDraft.resetOmoDraftState();
@@ -2833,7 +2907,8 @@ function ProviderFormFull({
           <BasicFormFields
             form={form}
             beforeNameSlot={
-              appId === "opencode" && !isAnyOmoCategory ? (
+              (appId === "opencode" || appId === "omo-native") &&
+              !isAnyOmoCategory ? (
                 <div className="space-y-2">
                   <Label htmlFor="opencode-key">
                     {t("opencode.providerKey")}
@@ -3361,30 +3436,33 @@ function ProviderFormFull({
             />
           )}
 
-          {appId === "opencode" && !isAnyOmoCategory && !isNativeOpencode && (
-            <OpenCodeFormFields
-              allowBuiltinDefaults={canKeepExistingOpencodeOverride}
-              npm={opencodeForm.opencodeNpm}
-              onNpmChange={opencodeForm.handleOpencodeNpmChange}
-              apiKey={opencodeForm.opencodeApiKey}
-              onApiKeyChange={opencodeForm.handleOpencodeApiKeyChange}
-              category={category}
-              shouldShowApiKeyLink={shouldShowOpencodeApiKeyLink}
-              websiteUrl={opencodeWebsiteUrl}
-              isPartner={isOpencodePartner}
-              partnerPromotionKey={opencodePartnerPromotionKey}
-              baseUrl={opencodeForm.opencodeBaseUrl}
-              onBaseUrlChange={opencodeForm.handleOpencodeBaseUrlChange}
-              headers={opencodeForm.opencodeHeaders}
-              onHeadersChange={opencodeForm.handleOpencodeHeadersChange}
-              models={opencodeForm.opencodeModels}
-              onModelsChange={opencodeForm.handleOpencodeModelsChange}
-              extraOptions={opencodeForm.opencodeExtraOptions}
-              onExtraOptionsChange={
-                opencodeForm.handleOpencodeExtraOptionsChange
-              }
-            />
-          )}
+          {(appId === "opencode" || appId === "omo-native") &&
+            !isAnyOmoCategory &&
+            !isNativeOpencode && (
+              <OpenCodeFormFields
+                allowBuiltinDefaults={canKeepExistingOpencodeOverride}
+                npm={opencodeForm.opencodeNpm}
+                onNpmChange={opencodeForm.handleOpencodeNpmChange}
+                apiKey={opencodeForm.opencodeApiKey}
+                onApiKeyChange={opencodeForm.handleOpencodeApiKeyChange}
+                category={category}
+                shouldShowApiKeyLink={shouldShowOpencodeApiKeyLink}
+                websiteUrl={opencodeWebsiteUrl}
+                isPartner={isOpencodePartner}
+                partnerPromotionKey={opencodePartnerPromotionKey}
+                baseUrl={opencodeForm.opencodeBaseUrl}
+                onBaseUrlChange={opencodeForm.handleOpencodeBaseUrlChange}
+                headers={opencodeForm.opencodeHeaders}
+                onHeadersChange={opencodeForm.handleOpencodeHeadersChange}
+                models={opencodeForm.opencodeModels}
+                onModelsChange={opencodeForm.handleOpencodeModelsChange}
+                extraOptions={opencodeForm.opencodeExtraOptions}
+                onExtraOptionsChange={
+                  opencodeForm.handleOpencodeExtraOptionsChange
+                }
+                showExtraOptions={appId !== "omo-native"}
+              />
+            )}
 
           {appId === "opencode" &&
             (category === "omo" || category === "omo-slim") && (
@@ -3404,6 +3482,12 @@ function ProviderFormFull({
                 onOtherFieldsStrChange={omoDraft.setOmoOtherFieldsStr}
                 isSlim={category === "omo-slim"}
               />
+            )}
+          {appId === "omo-native" &&
+            isOmoCategory &&
+            isEditMode &&
+            isOmoNativeAgentEditor && (
+              <OmoNativeAgentModelsCard modelOptions={omoNativeModelOptions} />
             )}
 
           {/* OpenClaw 专属字段 */}
@@ -3520,7 +3604,8 @@ function ProviderFormFull({
               />
               {settingsConfigErrorField}
             </>
-          ) : appId === "opencode" &&
+          ) : appId === "omo-native" && isOmoCategory ? null : appId ===
+              "opencode" &&
             (category === "omo" || category === "omo-slim") ? (
             <div className="space-y-2">
               <Label>{t("provider.configJson")}</Label>
@@ -3569,7 +3654,8 @@ function ProviderFormFull({
               </div>
               {settingsConfigErrorField}
             </>
-          ) : appId === "openclaw" ||
+          ) : appId === "omo-native" ||
+            appId === "openclaw" ||
             appId === "hermes" ||
             appId === "zcode" ? (
             <>
@@ -3586,14 +3672,22 @@ function ProviderFormFull({
                     }
                   }}
                   placeholder={
-                    appId === "hermes"
+                    appId === "omo-native"
                       ? `{
+  "name": "my-provider",
+  "baseUrl": "https://api.example.com/v1",
+  "apiKey": "your-api-key-here",
+  "api": "openai-completions",
+  "models": []
+}`
+                      : appId === "hermes"
+                        ? `{
   "name": "my-provider",
   "base_url": "https://api.example.com/v1",
   "api_key": ""
 }`
-                      : appId === "zcode"
-                        ? `{
+                        : appId === "zcode"
+                          ? `{
   "name": "my-provider",
   "kind": "anthropic",
   "enabled": true,
@@ -3604,7 +3698,7 @@ function ProviderFormFull({
   },
   "models": {}
 }`
-                        : `{
+                          : `{
   "baseUrl": "https://api.example.com/v1",
   "apiKey": "your-api-key-here",
   "api": "openai-completions",

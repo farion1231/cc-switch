@@ -4590,3 +4590,84 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     icon: "aicoming",
   },
 ];
+
+// 插件分类只属于 OpenCode 本身：Oh My OpenCode / Slim 是它的插件条目，
+// OmO Native 复用同一份供应商目录时要把这两条去掉，只保留自己的 OMO。
+const OPENCODE_PLUGIN_CATEGORIES: ReadonlySet<string> = new Set([
+  "omo",
+  "omo-slim",
+]);
+
+// OmO Native 的 models.json 供应商节点是 Pi 风格（baseUrl / api / models 数组），
+// OpenCode 预设是 npm + options 结构，这里只取两边都有的连接信息。
+export const OMO_NATIVE_API_BY_NPM: Record<string, string> = {
+  "@ai-sdk/openai-compatible": "openai-completions",
+  "@ai-sdk/openai": "openai-responses",
+  "@ai-sdk/anthropic": "anthropic-messages",
+  "@ai-sdk/amazon-bedrock": "bedrock-converse-stream",
+  "@ai-sdk/google": "google-generative-ai",
+};
+
+function resolvePresetTemplate(
+  value: string | undefined,
+  preset: OpenCodeProviderPreset,
+): string {
+  if (!value) return "";
+  return value.replace(/\$\{([a-zA-Z0-9_]+)\}/g, (_, key: string) => {
+    const config = preset.templateValues?.[key];
+    return config ? (config.editorValue ?? config.defaultValue ?? "") : "";
+  });
+}
+
+/**
+ * 把 OpenCode 预设转成 OmO Native（models.json）的供应商节点：
+ * `{ name, baseUrl, apiKey, api, models: [{ id, name, ... }] }`。
+ * 只搬运两端通用的连接信息，OpenCode 专有的 npm / variants 不写进原生节点。
+ */
+export function omoNativeConfigFromPreset(
+  preset: OpenCodeProviderPreset,
+): Record<string, unknown> {
+  const settings = preset.settingsConfig;
+  const options = settings.options ?? {};
+  const baseUrl = resolvePresetTemplate(options.baseURL, preset).trim();
+  const apiKey = resolvePresetTemplate(options.apiKey, preset).trim();
+  const models = Object.entries(settings.models ?? {}).map(([id, model]) => {
+    const node: Record<string, unknown> = { id };
+    const enriched = model as {
+      name?: string;
+      reasoning?: boolean;
+      limit?: { context?: number; output?: number };
+      modalities?: { input?: string[] };
+    };
+    if (enriched.name) node.name = enriched.name;
+    if (enriched.reasoning) node.reasoning = true;
+    const input = enriched.modalities?.input?.filter(
+      (item) => item === "text" || item === "image",
+    );
+    if (input && input.length > 0) node.input = input;
+    if (enriched.limit?.context) node.contextWindow = enriched.limit.context;
+    if (enriched.limit?.output) node.maxTokens = enriched.limit.output;
+    return node;
+  });
+  return {
+    name: preset.name,
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(apiKey ? { apiKey } : {}),
+    api: OMO_NATIVE_API_BY_NPM[settings.npm ?? ""] ?? "openai-completions",
+    models,
+  };
+}
+
+export const omoNativeProviderPresets: OpenCodeProviderPreset[] = [
+  ...opencodeProviderPresets.filter(
+    (preset) => !OPENCODE_PLUGIN_CATEGORIES.has(preset.category ?? ""),
+  ),
+  {
+    name: "OMO",
+    websiteUrl: "https://github.com/code-yeongyu/oh-my-openagent",
+    settingsConfig: { npm: "", options: {}, models: {} },
+    category: "omo",
+    icon: "omo",
+    isCustomTemplate: true,
+  },
+];
