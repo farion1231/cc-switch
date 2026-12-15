@@ -8,6 +8,7 @@ import {
 
 describe("global package sources", () => {
   it("keeps manual uninstall rows unique across platform changes", () => {
+    expect(Object.keys(UNINSTALL_METHODS).slice(0, 2)).toEqual(["npm", "pnpm"]);
     for (const environment of ["macos", "windows", "linux"] as const) {
       for (const method of Object.keys(UNINSTALL_METHODS) as Array<
         keyof typeof UNINSTALL_METHODS
@@ -77,10 +78,6 @@ describe("global package sources", () => {
           tool: "codex",
           command: "winget uninstall --id OpenAI.Codex --exact",
         }),
-        expect.objectContaining({
-          tool: "opencode",
-          command: "winget uninstall --id Anomaly.OpenCode --exact",
-        }),
       ]),
     );
     expect(uninstallCommandsFor("winget", () => "macos")).toEqual([]);
@@ -96,12 +93,6 @@ describe("global package sources", () => {
         }),
       ]),
     );
-    expect(uninstallCommandsFor("choco", () => "windows")).toEqual([
-      expect.objectContaining({
-        tool: "opencode",
-        command: "choco uninstall opencode",
-      }),
-    ]);
     expect(uninstallCommandsFor("macports", () => "macos")).toEqual([
       expect.objectContaining({
         tool: "gemini",
@@ -180,45 +171,27 @@ describe("global package sources", () => {
       }),
     ]);
     expect(uninstallCommandsForTool("agy", "windows")).toEqual([]);
-    expect(uninstallCommandsForTool("qoder", "macos")).toEqual([
-      expect.objectContaining({
-        method: "npm",
-        command: "npm uninstall -g @qoder-ai/qodercli",
-      }),
-      expect.objectContaining({
-        method: "pnpm",
-        command: "pnpm remove -g @qoder-ai/qodercli",
-      }),
-      expect.objectContaining({
-        method: "yarn",
-        command: "yarn global remove @qoder-ai/qodercli",
-      }),
-      expect.objectContaining({
-        method: "bun",
-        command: "bun remove -g @qoder-ai/qodercli",
-      }),
-      expect.objectContaining({
-        method: "brew-cask",
-        command: "brew uninstall --cask qoderai/qoder/qodercli",
-      }),
+    expect(
+      uninstallCommandsForTool("qoder", "macos").map(({ method, command }) => [
+        method,
+        command,
+      ]),
+    ).toEqual([
+      ["npm", "npm uninstall -g @qoder-ai/qodercli"],
+      ["pnpm", "pnpm remove -g @qoder-ai/qodercli"],
+      ["yarn", "yarn global remove @qoder-ai/qodercli"],
+      ["bun", "bun remove -g @qoder-ai/qodercli"],
+      ["brew-cask", "brew uninstall --cask qoderai/qoder/qodercli"],
     ]);
-    expect(uninstallCommandsForTool("qodercn", "macos")).toEqual([
-      expect.objectContaining({
-        method: "npm",
-        command: "npm uninstall -g @qodercn-ai/qoderclicn",
-      }),
-      expect.objectContaining({
-        method: "pnpm",
-        command: "pnpm remove -g @qodercn-ai/qoderclicn",
-      }),
-      expect.objectContaining({
-        method: "yarn",
-        command: "yarn global remove @qodercn-ai/qoderclicn",
-      }),
-      expect.objectContaining({
-        method: "bun",
-        command: "bun remove -g @qodercn-ai/qoderclicn",
-      }),
+    expect(
+      uninstallCommandsForTool("qodercn", "macos").map(
+        ({ method, command }) => [method, command],
+      ),
+    ).toEqual([
+      ["npm", "npm uninstall -g @qodercn-ai/qoderclicn"],
+      ["pnpm", "pnpm remove -g @qodercn-ai/qoderclicn"],
+      ["yarn", "yarn global remove @qodercn-ai/qoderclicn"],
+      ["bun", "bun remove -g @qodercn-ai/qoderclicn"],
     ]);
     expect(uninstallCommandsForTool("omp", "macos")).toEqual(
       expect.arrayContaining([

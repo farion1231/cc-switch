@@ -1405,26 +1405,33 @@ describe("AppsPage installation channels", () => {
               expect(channel.method).toMatch(/^npm/);
             }
           }
-          if (
-            channels.some(
-              (channel) =>
-                channel.method?.startsWith("npm") ||
-                /^npm\b/.test(channel.name),
-            )
-          ) {
+          const npmCount = channels.filter(
+            (channel) =>
+              channel.method?.startsWith("npm") || /^npm\b/.test(channel.name),
+          ).length;
+          if (npmCount > 0) {
             expect(channels[0].method).toMatch(/^npm/);
+          }
+          const pnpmIndex = channels.findIndex(
+            (channel) =>
+              channel.method === "pnpm" ||
+              channel.method === "pnpm-build" ||
+              /^pnpm\b/.test(channel.name),
+          );
+          if (pnpmIndex !== -1) {
+            expect(pnpmIndex).toBe(npmCount);
           }
           if (app === "opencode") {
             expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
               platform === "windows"
-                ? ["npm-legacy", "npm-modern", "bun", "pnpm-build", "yarn"]
+                ? ["npm-legacy", "npm-modern", "pnpm-build", "bun", "yarn"]
                 : [
                     "npm-legacy",
                     "npm-modern",
+                    "pnpm-build",
                     "curl",
                     "homebrew",
                     "bun",
-                    "pnpm-build",
                     "yarn",
                   ],
             );
@@ -1432,8 +1439,8 @@ describe("AppsPage installation channels", () => {
           if (app === "codebuddy") {
             expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
               platform === "windows"
-                ? ["npm", "powershell", "pnpm", "yarn", "bun"]
-                : ["npm", "curl", "homebrew", "pnpm", "yarn", "bun"],
+                ? ["npm", "pnpm", "powershell", "yarn", "bun"]
+                : ["npm", "pnpm", "curl", "homebrew", "yarn", "bun"],
             );
           }
           if (app === "hermes" && platform === "linux") {

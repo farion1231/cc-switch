@@ -75,6 +75,11 @@ const isNpmInstallChannel = (channel: InstallChannel) =>
   channel.method === "npm-modern" ||
   /^npm\b/.test(channel.name);
 
+const isPnpmInstallChannel = (channel: InstallChannel) =>
+  channel.method === "pnpm" ||
+  channel.method === "pnpm-build" ||
+  /^pnpm\b/.test(channel.name);
+
 export const OPENCODE_V2_MIGRATION_URL = "https://opencode.ai/docs/migrate-v1/";
 
 export const OFFICIAL_INSTALL_PAGES: Record<
@@ -411,6 +416,10 @@ export function getInstallChannels(
   );
   return [
     ...ordered.filter(isNpmInstallChannel),
-    ...ordered.filter((channel) => !isNpmInstallChannel(channel)),
+    ...ordered.filter(isPnpmInstallChannel),
+    ...ordered.filter(
+      (channel) =>
+        !isNpmInstallChannel(channel) && !isPnpmInstallChannel(channel),
+    ),
   ];
 }
