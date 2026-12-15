@@ -801,6 +801,7 @@ pub(crate) fn remove_codex_provider<T>(
     expected_account: Option<&str>,
     owner: Option<&CodexGrantOwner>,
     expected_snapshot: Option<&Yaml>,
+    saved_custom: bool,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     let profiles: Vec<_> = target_paths()
@@ -821,6 +822,23 @@ pub(crate) fn remove_codex_provider<T>(
                     "DSH login changed while removing Codex; retry".into(),
                 ));
             }
+            // Compare every initialized profile under the file locks. The default
+            // profile may lack this ID even when two other profiles disagree.
+            let profile_texts = &texts[paths.len() - profiles.len()..];
+            let mut live_custom = false;
+            for (index, text) in profile_texts.iter().enumerate() {
+                if let Some(route) = existing_provider_node(text, "openai-codex")? {
+                    ensure_provider_copies_agree(&profiles, index, profile_texts, "openai-codex")?;
+                    let route = serde_json::to_value(route)
+                        .map_err(|_| AppError::Config("Invalid DSH openai-codex route".into()))?;
+                    live_custom = provider_is_custom_codex(&route);
+                    break;
+                }
+            }
+            // An inactive saved custom card can share its ID with native OAuth.
+            if saved_custom && !live_custom {
+                return Ok(texts.to_vec());
+            }
             let mut next = vec![String::new()];
             if let Some(account) = expected_account {
                 let mut document = credential_document_from(&texts[1])?;
@@ -840,15 +858,6 @@ pub(crate) fn remove_codex_provider<T>(
                 }
             } else {
                 next[0] = texts[0].clone();
-            }
-            let profile_texts = &texts[next.len()..];
-            if !profiles.is_empty() {
-                ensure_provider_copies_agree(
-                    &profiles,
-                    authoritative_index(&profiles),
-                    profile_texts,
-                    "openai-codex",
-                )?;
             }
             for text in profile_texts {
                 next.push(update_provider(text, "openai-codex", None, false)?);
@@ -3889,7 +3898,7 @@ mod tests {
         };
         let remove = |commit: fn() -> Result<(), AppError>| {
             let snapshot = codex_document_snapshot(&credential_document(&path).unwrap());
-            remove_codex_provider(Some(account), Some(&owner), Some(&snapshot), commit)
+            remove_codex_provider(Some(account), Some(&owner), Some(&snapshot), false, commit)
         };
         assert!(remove(|| Err(AppError::Database("test failure".into()))).is_err());
         assert_eq!(read_text(&profile).unwrap(), before_profile);

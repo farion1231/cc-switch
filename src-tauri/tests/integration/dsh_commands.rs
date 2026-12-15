@@ -319,4 +319,32 @@ fn dsh_listing_preserves_saved_custom_codex_when_native_oauth_appears() {
         assert_eq!(stored.settings_config, saved.settings_config);
         assert_eq!(fs::read_to_string(home.config()).unwrap(), profile);
     }
+    let desktop = home
+        .directory
+        .path()
+        .join("profiles/desktop/cordis.patch.yml");
+    fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+    let custom = profile.replace("displayName: Codex", "api: openai-completions");
+    fs::write(&desktop, &custom).unwrap();
+    assert!(ProviderService::delete(&state, AppType::Dsh, "openai-codex").is_err());
+    assert!(state
+        .db
+        .get_provider_by_id("openai-codex", &AppType::Dsh)
+        .unwrap()
+        .is_some());
+    assert_eq!(fs::read_to_string(&desktop).unwrap(), custom);
+    assert_eq!(fs::read_to_string(home.config()).unwrap(), profile);
+
+    fs::write(&desktop, profile).unwrap();
+    ProviderService::delete(&state, AppType::Dsh, "openai-codex").unwrap();
+    assert!(state
+        .db
+        .get_provider_by_id("openai-codex", &AppType::Dsh)
+        .unwrap()
+        .is_none());
+    assert_eq!(fs::read_to_string(home.config()).unwrap(), profile);
+    assert_eq!(
+        fs::read_to_string(home.directory.path().join(".cc-switch-codex-account")).unwrap(),
+        "local"
+    );
 }

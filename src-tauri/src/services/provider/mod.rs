@@ -7538,6 +7538,10 @@ impl ProviderService {
         if id != "openai-codex" {
             return crate::dsh_config::save_and_commit(id, None, false, commit);
         }
+        let saved_custom = state
+            .db
+            .get_provider_by_id(id, &AppType::Dsh)?
+            .is_some_and(|row| crate::dsh_config::provider_is_custom_codex(&row.settings_config));
         let account = crate::dsh_config::codex_binding()?;
         let prepared = account
             .as_deref()
@@ -7549,7 +7553,13 @@ impl ProviderService {
             Some((owner, snapshot)) => (owner.as_ref(), Some(snapshot)),
             None => (None, None),
         };
-        crate::dsh_config::remove_codex_provider(account.as_deref(), owner, snapshot, commit)
+        crate::dsh_config::remove_codex_provider(
+            account.as_deref(),
+            owner,
+            snapshot,
+            saved_custom,
+            commit,
+        )
     }
 
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
