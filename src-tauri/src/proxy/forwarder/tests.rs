@@ -1286,40 +1286,60 @@ fn codex_client_fingerprint_headers_are_dropped_for_anthropic_upstreams() {
 #[test]
 fn codex_anthropic_2xx_error_envelope_is_detected_for_failover() {
     let body = br#"{"type":"error","error":{"type":"overloaded_error","message":"busy"}}"#;
-    assert_eq!(
-        codex_anthropic_error_envelope_message(body).as_deref(),
-        Some("overloaded_error: busy")
-    );
-    assert!(
-        codex_anthropic_error_envelope_message(br#"{"type":"message","content":[]}"#).is_none()
-    );
+    let envelope = codex_anthropic_failure_envelope(body).expect("failure envelope");
+    assert_eq!(envelope.error_type, "overloaded_error");
+    assert_eq!(envelope.message, "busy");
+    assert!(codex_anthropic_failure_envelope(br#"{"type":"message","content":[]}"#).is_none());
 }
 
 #[test]
 fn responses_2xx_failure_is_detected_for_failover() {
-    assert_eq!(
-        responses_error_envelope_message(
-            br#"{"status":"failed","error":{"type":"server_error","message":"busy"},"output":[]}"#
-        )
-        .as_deref(),
-        Some("server_error: busy")
-    );
-    assert_eq!(
-        responses_error_envelope_message(br#"{"status":"cancelled","output":[]}"#).as_deref(),
-        Some("cancelled: response generation was cancelled")
-    );
-    assert!(responses_error_envelope_message(
+    let envelope = responses_failure_envelope(
+        br#"{"status":"failed","error":{"type":"server_error","message":"busy"},"output":[]}"#,
+    )
+    .expect("failure envelope");
+    assert_eq!(envelope.error_type, "server_error");
+    assert_eq!(envelope.message, "busy");
+
+    let cancelled = responses_failure_envelope(br#"{"status":"cancelled","output":[]}"#)
+        .expect("failure envelope");
+    assert_eq!(cancelled.error_type, "cancelled");
+    assert_eq!(cancelled.message, "response generation was cancelled");
+
+    assert!(responses_failure_envelope(
         br#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}"#
     )
     .is_none());
-    assert!(responses_error_envelope_message(
-        br#"{"status":"completed","error":null,"output":[]}"#
-    )
-    .is_none());
+    assert!(
+        responses_failure_envelope(br#"{"status":"completed","error":null,"output":[]}"#).is_none()
+    );
 }
 
 #[test]
-fn responses_stream_start_semantic_failure_is_retryable() {
+fn upstream_failure_on_success_path_carries_type_and_message_at_502() {
+    let envelope = UpstreamFailureEnvelope {
+        error_type: "upstream_error".to_string(),
+        message: "Upstream service temporarily unavailable".to_string(),
+    };
+    let ProxyError::UpstreamError { status, body } = upstream_failure_on_success_path(&envelope)
+    else {
+        panic!("expected an upstream error");
+    };
+    assert_eq!(status, 502);
+    let parsed: Value =
+        serde_json::from_str(&body.expect("envelope body")).expect("valid json body");
+    assert_eq!(
+        parsed.pointer("/error/type").and_then(Value::as_str),
+        Some("upstream_error")
+    );
+    assert_eq!(
+        parsed.pointer("/error/message").and_then(Value::as_str),
+        Some("Upstream service temporarily unavailable")
+    );
+}
+
+#[test]
+fn responses_stream_start_semantic_failure_maps_to_retryable_upstream_error() {
     let created = concat!(
         "event: response.created\n",
         "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}"
@@ -1330,10 +1350,29 @@ fn responses_stream_start_semantic_failure_is_retryable() {
         "event: response.failed\n",
         "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"server_error\",\"message\":\"boom\"}}}"
     );
-    assert!(matches!(
-        inspect_responses_start_event(failed),
-        Some(Err(ProxyError::TransformError(message))) if message.contains("boom")
-    ));
+    match inspect_responses_start_event(failed) {
+        Some(Err(ProxyError::UpstreamError {
+            status: 502,
+            body: Some(body),
+        })) => {
+            assert!(body.contains("\"type\":\"server_error\""));
+            assert!(body.contains("boom"));
+        }
+        other => panic!("expected an upstream 502, got {other:?}"),
+    }
+    // The upstream failure must keep failover semantics: 502 stays retryable.
+    let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
+    let provider = test_provider_with_type(None);
+    assert_eq!(
+        forwarder.categorize_proxy_error(
+            &ProxyError::UpstreamError {
+                status: 502,
+                body: None,
+            },
+            &provider,
+        ),
+        ErrorCategory::Retryable
+    );
 
     let delta = concat!(
         "event: response.output_text.delta\n",
@@ -1392,9 +1431,11 @@ fn responses_stream_start_accepts_unlabelled_whole_json() {
     let failed = inspect_responses_json_document(
         r#"{"status":"failed","error":{"message":"backend unavailable"}}"#,
     );
-    assert!(
-        matches!(failed, Some(Err(ProxyError::TransformError(message))) if message.contains("backend unavailable"))
-    );
+    assert!(matches!(
+        failed,
+        Some(Err(ProxyError::UpstreamError { status: 502, body: Some(body) }))
+            if body.contains("backend unavailable")
+    ));
 }
 
 #[test]

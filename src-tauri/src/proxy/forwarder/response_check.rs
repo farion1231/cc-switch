@@ -3,23 +3,60 @@
 
 use super::*;
 
-pub(super) fn codex_anthropic_error_envelope_message(body: &[u8]) -> Option<String> {
+/// A semantic failure envelope extracted from an upstream body that arrived on
+/// an HTTP-2xx success path (Responses `status:failed` / Anthropic
+/// `type:error` documents, or the matching SSE events).
+pub(super) struct UpstreamFailureEnvelope {
+    pub(super) error_type: String,
+    pub(super) message: String,
+}
+
+/// An upstream failure envelope on a 2xx success path is an upstream failure,
+/// not a local conversion defect: the response transformer never produced a
+/// wrong payload — the upstream itself reported the failure. Carry the original
+/// `type` and message in a 502 so clients see a retryable upstream error with
+/// the upstream's own wording, instead of a 422 "格式转换错误" that hides the
+/// real cause (#7581). 502 stays in the retryable status bucket of
+/// `categorize_proxy_error`, so ordinary failover is unchanged.
+///
+/// Check [`opaque_rejection_before_output`] first: a rejection of the request's
+/// own encrypted state has to stay a 400 so it is rectified and retried (#9424).
+pub(super) fn upstream_failure_on_success_path(envelope: &UpstreamFailureEnvelope) -> ProxyError {
+    ProxyError::UpstreamError {
+        status: http::StatusCode::BAD_GATEWAY.as_u16(),
+        body: Some(
+            serde_json::json!({
+                "error": { "type": envelope.error_type, "message": envelope.message }
+            })
+            .to_string(),
+        ),
+    }
+}
+
+pub(super) fn codex_anthropic_failure_envelope(body: &[u8]) -> Option<UpstreamFailureEnvelope> {
     let value: Value = serde_json::from_slice(body).ok()?;
     if value.get("type").and_then(Value::as_str) != Some("error") && value.get("error").is_none() {
         return None;
     }
     let error = value.get("error").unwrap_or(&value);
-    let error_type = error.get("type").and_then(Value::as_str).unwrap_or("error");
+    let error_type = error
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("error")
+        .to_string();
     let message = error
         .get("message")
         .and_then(Value::as_str)
         .or_else(|| error.as_str())
         .map(str::to_string)
         .unwrap_or_else(|| error.to_string());
-    Some(format!("{error_type}: {message}"))
+    Some(UpstreamFailureEnvelope {
+        error_type,
+        message,
+    })
 }
 
-pub(super) fn responses_error_envelope_message(body: &[u8]) -> Option<String> {
+pub(super) fn responses_failure_envelope(body: &[u8]) -> Option<UpstreamFailureEnvelope> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let status = value.get("status").and_then(Value::as_str);
     let has_error = value.get("error").is_some_and(|error| !error.is_null());
@@ -32,7 +69,8 @@ pub(super) fn responses_error_envelope_message(body: &[u8]) -> Option<String> {
         .get("type")
         .and_then(Value::as_str)
         .or_else(|| error.get("code").and_then(Value::as_str))
-        .unwrap_or_else(|| status.unwrap_or("error"));
+        .unwrap_or(status.unwrap_or("error"))
+        .to_string();
     let message = error
         .get("message")
         .and_then(Value::as_str)
@@ -41,8 +79,12 @@ pub(super) fn responses_error_envelope_message(body: &[u8]) -> Option<String> {
         .unwrap_or(match status {
             Some("cancelled") => "response generation was cancelled",
             _ => "response generation failed",
-        });
-    Some(format!("{error_type}: {message}"))
+        })
+        .to_string();
+    Some(UpstreamFailureEnvelope {
+        error_type,
+        message,
+    })
 }
 
 /// [`Forwarder::hold_opaque_state_stream`] 看到一个完整 SSE 块之后怎么做。
@@ -96,20 +138,18 @@ pub(super) fn inspect_responses_json_document(buffer: &str) -> Option<Result<(),
         return None;
     }
     let _: Value = serde_json::from_str(trimmed).ok()?;
-    if let Some(message) = responses_error_envelope_message(trimmed.as_bytes()) {
+    if let Some(envelope) = responses_failure_envelope(trimmed.as_bytes()) {
         if let Some(rejection) = responses_envelope_opaque_rejection(trimmed.as_bytes()) {
             return Some(Err(rejection));
         }
-        return Some(Err(ProxyError::TransformError(format!(
-            "Responses upstream returned a 2xx failure: {message}"
-        ))));
+        return Some(Err(upstream_failure_on_success_path(&envelope)));
     }
     Some(Ok(()))
 }
 
 /// 有些网关先回 HTTP 200，再在输出前（或 2xx 的 Response 对象里）说验不了请求里的密文
 /// （#9424）。这种失败改成上游 400，回到重试循环和 HTTP 报错一样做密文整流；
-/// 其余失败照旧当转换错误，可以换下一家。
+/// 其余失败当上游 502，可以换下一家。
 pub(super) fn opaque_rejection_before_output(error: &Value) -> Option<ProxyError> {
     crate::proxy::opaque_state_rectifier::in_stream_rejection(error, &Value::Null)
 }
@@ -162,16 +202,21 @@ pub(super) fn inspect_responses_start_event(block: &str) -> Option<Result<(), Pr
             .get("message")
             .and_then(Value::as_str)
             .or_else(|| error.as_str())
-            .unwrap_or("Responses upstream failed before output");
+            .unwrap_or("Responses upstream failed before output")
+            .to_string();
         let error_type = error
             .get("type")
             .and_then(Value::as_str)
             .or_else(|| error.get("code").and_then(Value::as_str))
             .or_else(|| response.get("status").and_then(Value::as_str))
-            .unwrap_or("upstream_error");
-        return Some(Err(ProxyError::TransformError(format!(
-            "Responses upstream {error_type}: {message}"
-        ))));
+            .unwrap_or("upstream_error")
+            .to_string();
+        return Some(Err(upstream_failure_on_success_path(
+            &UpstreamFailureEnvelope {
+                error_type,
+                message,
+            },
+        )));
     }
 
     match event {
@@ -184,15 +229,20 @@ pub(super) fn inspect_responses_start_event(block: &str) -> Option<Result<(), Pr
                 .get("message")
                 .and_then(Value::as_str)
                 .or_else(|| error.as_str())
-                .unwrap_or("Responses upstream emitted an error before output");
+                .unwrap_or("Responses upstream emitted an error before output")
+                .to_string();
             let error_type = error
                 .get("type")
                 .and_then(Value::as_str)
                 .or_else(|| error.get("code").and_then(Value::as_str))
-                .unwrap_or("upstream_error");
-            Some(Err(ProxyError::TransformError(format!(
-                "Responses upstream {error_type}: {message}"
-            ))))
+                .unwrap_or("upstream_error")
+                .to_string();
+            Some(Err(upstream_failure_on_success_path(
+                &UpstreamFailureEnvelope {
+                    error_type,
+                    message,
+                },
+            )))
         }
         "response.created" | "response.in_progress" | "response.queued" => None,
         "" => None,
@@ -269,10 +319,8 @@ impl RequestForwarder {
             None => raw.to_vec(),
         };
 
-        if let Some(message) = codex_anthropic_error_envelope_message(&decoded) {
-            return Err(ProxyError::TransformError(format!(
-                "Anthropic upstream returned a 2xx error envelope: {message}"
-            )));
+        if let Some(envelope) = codex_anthropic_failure_envelope(&decoded) {
+            return Err(upstream_failure_on_success_path(&envelope));
         }
 
         Ok(ProxyResponse::buffered(status, headers, raw))
@@ -296,13 +344,11 @@ impl RequestForwarder {
             None => raw.to_vec(),
         };
 
-        if let Some(message) = responses_error_envelope_message(&decoded) {
+        if let Some(envelope) = responses_failure_envelope(&decoded) {
             if let Some(rejection) = responses_envelope_opaque_rejection(&decoded) {
                 return Err(rejection);
             }
-            return Err(ProxyError::TransformError(format!(
-                "Responses upstream returned a 2xx failure: {message}"
-            )));
+            return Err(upstream_failure_on_success_path(&envelope));
         }
 
         Ok(ProxyResponse::buffered(status, headers, raw))
