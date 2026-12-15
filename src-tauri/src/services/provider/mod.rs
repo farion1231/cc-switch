@@ -5316,16 +5316,18 @@ wire_api = "responses"
             );
             universal.apps.set_enabled(&AppType::OpenClaw, true);
             universal.apps.set_enabled(&AppType::Pi, true);
-            universal.models.set_typed(
-                &AppType::Pi,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("openai-responses".into()),
-                    model: Some("gpt-x".into()),
-                    context_window: Some(200_000),
-                    max_tokens: Some(16_000),
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Pi,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-responses".into()),
+                        model: Some("gpt-x".into()),
+                        context_window: Some(200_000),
+                        max_tokens: Some(16_000),
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
@@ -5358,9 +5360,11 @@ wire_api = "responses"
             assert!(crate::pi_config::read_pi_native_provider("universal-pi-gw")
                 .unwrap()
                 .is_none());
-            assert!(crate::openclaw_config::get_provider("universal-openclaw-gw")
-                .unwrap()
-                .is_none());
+            assert!(
+                crate::openclaw_config::get_provider("universal-openclaw-gw")
+                    .unwrap()
+                    .is_none()
+            );
             assert!(state
                 .db
                 .get_provider_by_id("universal-pi-gw", &AppType::Pi)
