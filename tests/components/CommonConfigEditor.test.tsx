@@ -146,7 +146,6 @@ describe("CommonConfigEditor quick toggle help", () => {
 
     for (const key of [
       "hideAttribution",
-      "enableToolSearch",
       "disableAutoUpgrade",
       "disableArtifact",
       "disableAutoModeServer",

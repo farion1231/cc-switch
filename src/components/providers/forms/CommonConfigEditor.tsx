@@ -10,7 +10,6 @@ import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
 /** 编辑框上方的快捷开关，顺序即显示顺序；文案在 `claudeConfig.<key>` 和 `claudeConfig.<key>Help`。 */
 const QUICK_TOGGLES = [
   "hideAttribution",
-  "enableToolSearch",
   "disableAutoUpgrade",
   "disableArtifact",
   "disableAutoModeServer",
@@ -92,9 +91,6 @@ export function CommonConfigEditor({
           config?.attribution?.commit === "" &&
           config?.attribution?.pr === "" &&
           config?.attribution?.sessionUrl === false,
-        enableToolSearch:
-          config?.env?.ENABLE_TOOL_SEARCH === "true" ||
-          config?.env?.ENABLE_TOOL_SEARCH === "1",
         disableAutoUpgrade:
           config?.env?.DISABLE_AUTOUPDATER === "1" ||
           config?.env?.DISABLE_AUTOUPDATER === 1,
@@ -108,7 +104,6 @@ export function CommonConfigEditor({
     } catch {
       return {
         hideAttribution: false,
-        enableToolSearch: false,
         disableAutoUpgrade: false,
         disableArtifact: false,
         disableAutoModeServer: false,
@@ -127,15 +122,6 @@ export function CommonConfigEditor({
               config.attribution = { commit: "", pr: "", sessionUrl: false };
             } else {
               delete config.attribution;
-            }
-            break;
-          case "enableToolSearch":
-            if (!config.env) config.env = {};
-            if (checked) {
-              config.env.ENABLE_TOOL_SEARCH = "true";
-            } else {
-              delete config.env.ENABLE_TOOL_SEARCH;
-              if (Object.keys(config.env).length === 0) delete config.env;
             }
             break;
           case "disableAutoUpgrade":
