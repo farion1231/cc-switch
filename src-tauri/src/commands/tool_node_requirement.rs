@@ -428,4 +428,13 @@ mod tests {
         assert_eq!(node_range_satisfied("lts/* || >=18", "20.0.0"), Some(true));
         assert_eq!(node_range_satisfied(">=20", "not-a-version"), None);
     }
+
+    #[tokio::test]
+    async fn step_skips_node_requirement_gate() {
+        assert!(ensure_update_node("step").await.is_ok());
+        assert_eq!(
+            tool_version::npm_package_for_version("step", Some("1.0.0")),
+            None
+        );
+    }
 }

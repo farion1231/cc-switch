@@ -6,6 +6,7 @@ import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
 import { AgyOAuthSection } from "@/components/providers/forms/AgyOAuthSection";
 import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
+import { StepcodeAccountSection } from "@/components/providers/forms/StepcodeAccountSection";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
@@ -87,6 +88,7 @@ const AUTH_CARD_RENDERERS: Record<
   codebuddy_oauth: (helpSide) => (
     <CodebuddyAccountSection helpSide={helpSide} />
   ),
+  stepcode_oauth: (helpSide) => <StepcodeAccountSection helpSide={helpSide} />,
   qoder_oauth: () => <QoderAuthSection />,
 };
 

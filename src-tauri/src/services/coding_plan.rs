@@ -40,6 +40,9 @@ enum CodingPlanProvider {
     /// OpenKodo（Claude 端 `https://api.openkodo.ai`，OpenAI 端加 `/v1`）。
     /// 旧域名 `api.openkodo.dev` 仍在服务，同一套账号。
     OpenKodo,
+    /// StepFun Step Plan（`https://api.stepfun.com/step_plan[/v1]` 国内站、
+    /// `https://api.stepfun.ai/step_plan[/v1]` 海外站）。按量付费的 `/v1` 走余额查询，不在此命中。
+    StepFun,
 }
 
 fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
@@ -79,6 +82,8 @@ fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
         Some(CodingPlanProvider::MimoTokenPlan)
     } else if host_is(&["api.openkodo.ai", "api.openkodo.dev"]) {
         Some(CodingPlanProvider::OpenKodo)
+    } else if host_is(&["api.stepfun.com", "api.stepfun.ai"]) && path_starts(&["/step_plan"]) {
+        Some(CodingPlanProvider::StepFun)
     } else {
         None
     }
@@ -107,6 +112,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         CodingPlanProvider::OllamaCloud => "ollama_cloud",
         CodingPlanProvider::MimoTokenPlan => "mimo",
         CodingPlanProvider::OpenKodo => "openkodo",
+        CodingPlanProvider::StepFun => "stepfun",
     })
 }
 
@@ -1182,6 +1188,17 @@ async fn query_openkodo_at(url: &str, api_key: &str) -> Result<SubscriptionQuota
     })
 }
 
+// ── StepFun Step Plan ────────────────────────────────────────
+
+async fn query_stepfun(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
+    let mut quota =
+        crate::services::stepcode_account::quota::fetch_step_plan_quota(base_url, api_key)
+            .await
+            .map_err(|e| e.to_string())?;
+    quota.tool = "coding_plan".to_string();
+    Ok(quota)
+}
+
 // ── Command Code ─────────────────────────────────────────────
 
 /// Command Code 的 `/alpha` 控制面接口固定在根域名；推理数据面才使用
@@ -2087,6 +2104,7 @@ pub(crate) async fn query_coding_plan(
         CodingPlanProvider::OllamaCloud => query_ollama_cloud(api_key).await,
         CodingPlanProvider::MimoTokenPlan => query_mimo_token_plan(api_key).await,
         CodingPlanProvider::OpenKodo => query_openkodo(api_key).await,
+        CodingPlanProvider::StepFun => query_stepfun(base_url, api_key).await,
         // 火山已在上面的 AK/SK 分支提前返回，此处不可达。
         CodingPlanProvider::Volcengine => {
             unreachable!("volcengine handled via AK/SK branch above")
@@ -4037,6 +4055,12 @@ mod tests {
                 "https://relay.example.com/ark.cn-beijing.volces.com/api/coding",
                 None,
             ),
+            ("https://api.stepfun.com/step_plan", Some("stepfun")),
+            ("https://api.stepfun.com/step_plan/v1", Some("stepfun")),
+            ("https://api.stepfun.ai/step_plan/v1", Some("stepfun")),
+            ("https://api.stepfun.com/v1", None),
+            ("https://api.stepfun.ai/v1", None),
+            ("https://api.stepfun.com.evil.example/step_plan/v1", None),
         ] {
             assert_eq!(detect_provider_id(url), expected, "{url}");
         }

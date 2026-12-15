@@ -31,6 +31,7 @@ export function ProviderEmptyState({
     appId === "kimi" ||
     appId === "qoder" ||
     appId === "omp" ||
+    appId === "stepcode" ||
     appId === "workbuddy" ||
     appId === "codebuddy"
       ? appId

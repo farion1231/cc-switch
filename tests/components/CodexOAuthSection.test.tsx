@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/query/accountPlans", () => ({
   useAccountQuotaPlans: () => ({}),
+  useQuotaPlansByKey: () => ({}),
 }));
 
 vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
