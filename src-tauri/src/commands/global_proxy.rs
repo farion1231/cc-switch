@@ -131,8 +131,9 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
 
     let start = Instant::now();
 
-    // 构建带代理的临时客户端
-    let proxy = reqwest::Proxy::all(&url).map_err(|e| format!("Invalid proxy URL: {e}"))?;
+    // socks5:// 需按 socks5h:// 交给 reqwest，否则目标域名会在本地解析成 IP 再由代理分流
+    let proxy_url = proxy_url_for_reqwest(&url);
+    let proxy = reqwest::Proxy::all(&proxy_url).map_err(|e| format!("Invalid proxy URL: {e}"))?;
 
     let client = reqwest::Client::builder()
         .proxy(proxy)
@@ -193,6 +194,19 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
         latency_ms: latency,
         error: Some(error_msg),
     })
+}
+
+/// reqwest 的 `socks5://` 在本地解析目标域名、只把 IP 交给代理，`socks5h://` 才把域名交给代理；
+/// 同一代理端口会因 scheme 不同走出不同分流结果。测试连接复用全局客户端的语义，统一按远程解析。
+/// 仅改写 `socks5://`，其他 scheme 与无法解析的输入保持原样。
+fn proxy_url_for_reqwest(raw: &str) -> String {
+    match url::Url::parse(raw) {
+        Ok(mut parsed) if parsed.scheme() == "socks5" => {
+            let _ = parsed.set_scheme("socks5h");
+            parsed.to_string()
+        }
+        _ => raw.to_string(),
+    }
 }
 
 /// 出站代理状态信息
@@ -274,9 +288,29 @@ pub async fn scan_local_proxies() -> Vec<DetectedProxy> {
 
 #[cfg(test)]
 mod tests {
-    use super::reload_global_proxy_from_db;
+    use super::{proxy_url_for_reqwest, reload_global_proxy_from_db};
     use crate::database::Database;
     use crate::proxy::http_client::{apply_proxy, get_current_proxy_url, lock_proxy_env};
+
+    #[test]
+    fn test_proxy_url_for_reqwest_only_rewrites_socks5() {
+        assert_eq!(
+            proxy_url_for_reqwest("socks5://127.0.0.1:7897"),
+            "socks5h://127.0.0.1:7897"
+        );
+        assert_eq!(
+            proxy_url_for_reqwest("socks5://user:pass@127.0.0.1:7897"),
+            "socks5h://user:pass@127.0.0.1:7897"
+        );
+        for raw in [
+            "socks5h://127.0.0.1:7897",
+            "http://127.0.0.1:7897",
+            "https://proxy.example.com:443",
+            "127.0.0.1:7897",
+        ] {
+            assert_eq!(proxy_url_for_reqwest(raw), raw);
+        }
+    }
 
     #[test]
     #[serial_test::serial]
