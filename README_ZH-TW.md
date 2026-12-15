@@ -217,11 +217,6 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>感謝 Right Code 贊助本專案！Right Code 穩定提供 Claude Code、Codex、Gemini 等模型的路由服務，提供按量付費與包月訂閱兩種計費方式。儲值後可開立發票，企業與團隊用戶可獲得專屬一對一支援。Right Code 也為 CC Switch 用戶提供專屬優惠：透過<a href="https://www.rightapi.ai/register?aff=CCSWITCH">此連結</a>註冊，每次儲值都可獲得相當於實付金額 5% 的按量付費額度。</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>感謝 Cubence 贊助本專案！Cubence 是一家可靠、高效的 API 中轉服務商，提供 Claude Code、Codex、Gemini 等中轉服務，計費方式靈活，包含按量付費與包月方案。Cubence 為 CC Switch 用戶提供專屬優惠：透過<a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">此連結</a>註冊，儲值時輸入優惠碼「CCSWITCH」，每次儲值都可享 9 折優惠！</td>
 </tr>

@@ -217,11 +217,6 @@ TeamoRouter также предлагает корпоративные функ�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>Благодарим Right Code за спонсорство этого проекта! Right Code надёжно предоставляет маршрутизационные сервисы для таких моделей, как Claude Code, Codex и Gemini, с вариантами оплаты как по факту использования, так и по месячной подписке. Счета выписываются при пополнении, а корпоративные и командные пользователи могут получить выделенную индивидуальную поддержку. Right Code также предлагает эксклюзивную скидку пользователям CC Switch: зарегистрируйтесь по <a href="https://www.rightapi.ai/register?aff=CCSWITCH">этой ссылке</a>, и с каждым пополнением вы будете получать кредит с оплатой по факту использования, эквивалентный 5% от уплаченной суммы.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>Благодарим Cubence за спонсорство этого проекта! Cubence — надёжный и эффективный провайдер API-ретрансляции, предоставляющий ретрансляционные сервисы для Claude Code, Codex, Gemini и других с гибкими вариантами оплаты, включая оплату по факту использования и месячные тарифы. Cubence предлагает особые скидки пользователям CC Switch: зарегистрируйтесь по <a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">этой ссылке</a> и введите промокод "CCSWITCH" при пополнении, чтобы получать скидку 10% на каждое пополнение!</td>
 </tr>
