@@ -890,3 +890,297 @@ async fn exiting_proxy_after_logout_on_a_third_party_route_stays_logged_out() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     check_proxy_exit_keeps_login("relay", None).await;
 }
+
+// ===== #8390：接管期把原生登录换成行里的 Key 之后，退出 / 分离把登录还回去 =====
+
+/// 报告者环境里的官方卡：行里声明了一个 Key（旧版写脏的第三方 Key），UI 上却跟着 Codex
+/// 当前的 ChatGPT 登录。
+const PLACEHOLDER_KEY: &str = "wbk-placeholder";
+
+fn official_with_key_row() -> Provider {
+    official(
+        "codex-official",
+        json!({ "auth": { "OPENAI_API_KEY": PLACEHOLDER_KEY }, "config": "" }),
+    )
+}
+
+/// 接管期占位的归属证明：和登录暂存放在同一个设备目录里。
+fn takeover_record_path() -> PathBuf {
+    crate::golden::util::home().join(".cc-switch/codex-auth-takeover.json")
+}
+
+fn takeover_record() -> Option<Value> {
+    let path = takeover_record_path();
+    path.is_file().then(|| {
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read takeover record"))
+            .expect("parse takeover record")
+    })
+}
+
+fn live_auth_json() -> Value {
+    serde_json::from_str(&live_auth().expect("auth.json exists")).expect("parse auth.json")
+}
+
+fn oauth_login() -> Value {
+    serde_json::from_str::<Value>(OAUTH_LOGIN).expect("parse login")
+}
+
+/// 这些用例碰过的 live 文件。Windows 上别的用例可能还攥着 `.cc-switch` 里的库文件，
+/// `reset_test_fs` 清不干净；至少把断言依赖的这几个删掉，别把状态漏给下一个用例。
+const ROUTING_STATE_FILES: &[&str] = &[
+    ".cc-switch/codex-login-stash.json",
+    ".cc-switch/codex-auth-takeover.json",
+    ".cc-switch/live-state.json",
+    ".codex/auth.json",
+    ".codex/config.toml",
+];
+
+fn clear_8390_state() {
+    let home = crate::golden::util::home();
+    for rel in ROUTING_STATE_FILES {
+        let _ = std::fs::remove_file(home.join(rel));
+    }
+}
+
+/// 用例收尾：停掉这次起的代理，再把 live 文件清掉，别把端口和状态留给下一个用例。
+async fn finish_routing(state: &AppState) {
+    let _ = cc_switch_lib::mode::controller::exit_all(state).await;
+    clear_8390_state();
+}
+
+/// 走真实写入路径：官方卡行里带着 Key，当前就是这张卡、live 是 OAuth 登录，然后进入路由。
+async fn enter_routing_over_the_official_key_card() -> AppState {
+    reset_test_fs();
+    clear_8390_state();
+    set_login_preservation(false);
+    let state = create_test_state().expect("create test state");
+    seed_providers(
+        &state,
+        &AppType::Codex,
+        &[
+            official_with_key_row(),
+            codex(
+                "relay",
+                Some("sk-relay"),
+                &relay_config("relay", "https://relay.example/v1"),
+            ),
+        ],
+        "codex-official",
+    );
+    write_home_file(".codex/config.toml", "");
+    write_home_file(".codex/auth.json", OAUTH_LOGIN);
+    use_ephemeral_proxy_port(&state).await;
+    cc_switch_lib::mode::controller::enter(&state, &AppType::Codex, false)
+        .await
+        .expect("enter proxy");
+    state
+}
+
+async fn leave_routing(state: &AppState, detach: bool) {
+    if detach {
+        cc_switch_lib::mode::controller::detach_all(state).await;
+    } else {
+        cc_switch_lib::mode::controller::exit(state, &AppType::Codex)
+            .await
+            .expect("exit proxy");
+    }
+}
+
+/// #8390 第 4 条（真实链路）：进入路由时写入占位 Key，同时自动落下归属证明。
+#[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the test HOME and settings are process-global; the guard must span the async takeover calls"
+)]
+async fn issue_8390_entering_routing_writes_the_placeholder_and_leaves_a_proof() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let state = enter_routing_over_the_official_key_card().await;
+
+    assert_eq!(
+        live_auth_json(),
+        json!({ "OPENAI_API_KEY": PLACEHOLDER_KEY }),
+        "entering routing writes the row's key over the ChatGPT login"
+    );
+    let record = takeover_record().expect("the real ENTER path leaves a proof");
+    assert_eq!(record["version"], 2);
+    assert_eq!(
+        record["intent"], "takeover",
+        "entering routing is a temporary takeover"
+    );
+    assert_eq!(record["provider_id"], "codex-official");
+    assert_eq!(
+        record["displaced"], "account:account-1",
+        "the proof names the login the key displaced"
+    );
+
+    finish_routing(&state).await;
+}
+
+/// #8390：退出路由 / 分离时，被行里 Key 顶掉的 ChatGPT 登录要还回去，客户端不能停在
+/// 「地址已回直连 + 凭据是占位 Key」上（那组合每一次请求都是 401）。
+async fn check_routing_round_trip_restores_the_login(detach: bool) {
+    let state = enter_routing_over_the_official_key_card().await;
+    leave_routing(&state, detach).await;
+
+    assert_eq!(
+        live_auth_json(),
+        oauth_login(),
+        "detach={detach}: the displaced ChatGPT login comes back"
+    );
+    assert!(
+        takeover_record().is_none(),
+        "detach={detach}: the proof is spent"
+    );
+
+    finish_routing(&state).await;
+}
+
+/// CX-26 / #8390
+#[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the test HOME and settings are process-global; the guard must span the async takeover calls"
+)]
+async fn issue_8390_exit_restores_the_login_the_key_displaced() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    check_routing_round_trip_restores_the_login(false).await;
+}
+
+/// CX-26 / #8390
+#[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the test HOME and settings are process-global; the guard must span the async takeover calls"
+)]
+async fn issue_8390_detach_restores_the_login_the_key_displaced() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    check_routing_round_trip_restores_the_login(true).await;
+}
+
+/// #8390 第 1 条（重复进入 / 多次切换）：第二次进入路由时 live 已经是占位 Key，证明必须
+/// 原样保留原来的 `displaced`，否则第二次就再也还原不回来了。
+#[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the test HOME and settings are process-global; the guard must span the async takeover calls"
+)]
+async fn issue_8390_repeated_round_trips_keep_the_original_login() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let state = enter_routing_over_the_official_key_card().await;
+    let first = takeover_record().expect("first proof");
+    leave_routing(&state, false).await;
+    assert_eq!(live_auth_json(), oauth_login(), "first round trip");
+
+    // 第二次进入：live 已经是 OAuth（上一次还原回来的），证明应当重新记一份。
+    cc_switch_lib::mode::controller::enter(&state, &AppType::Codex, false)
+        .await
+        .expect("enter again");
+    assert_eq!(
+        takeover_record().expect("second proof")["displaced"],
+        first["displaced"],
+        "the second entry must still point at the same login"
+    );
+    leave_routing(&state, false).await;
+
+    assert_eq!(
+        live_auth_json(),
+        oauth_login(),
+        "repeated entries and exits must keep the ChatGPT login"
+    );
+    assert!(takeover_record().is_none(), "the proof is spent");
+
+    finish_routing(&state).await;
+}
+
+/// #8390 第 3 条：官方 API Key 卡自己声明的 Key 是用户配置的凭据。切到它、再进出路由，
+/// 退出后 `auth.json` 仍是这份 Key，不会被暂存里的登录顶掉。
+#[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the test HOME and settings are process-global; the guard must span the async takeover calls"
+)]
+async fn issue_8390_official_api_key_card_keeps_its_key_on_exit() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    clear_8390_state();
+    set_login_preservation(false);
+    let state = create_test_state().expect("create test state");
+    seed_providers(
+        &state,
+        &AppType::Codex,
+        &[
+            official_with_key_row(),
+            codex(
+                "relay",
+                Some("sk-relay"),
+                &relay_config("relay", "https://relay.example/v1"),
+            ),
+        ],
+        "relay",
+    );
+    write_home_file(".codex/config.toml", "");
+    write_home_file(".codex/auth.json", OAUTH_LOGIN);
+
+    // 普通切到这张卡：Key 是卡自己声明的凭据。
+    switch(&state, "codex-official").expect("switch to the official key card");
+    assert_eq!(
+        takeover_record().expect("a proof is written")["intent"],
+        "official_api_key",
+        "a plain switch is not a takeover"
+    );
+
+    use_ephemeral_proxy_port(&state).await;
+    cc_switch_lib::mode::controller::enter(&state, &AppType::Codex, false)
+        .await
+        .expect("enter proxy");
+    leave_routing(&state, false).await;
+
+    assert_eq!(
+        live_auth_json(),
+        json!({ "OPENAI_API_KEY": PLACEHOLDER_KEY }),
+        "the card's own key survives routing and exit"
+    );
+
+    finish_routing(&state).await;
+}
+
+/// review #8929 的 P2-1：没有归属证明的纯 Key 是用户自己 `codex login --api-key` 写的
+/// 登录。退出路由照写行里的 Key（卡自己声明的凭据），只把用户这份登录存进暂存，不用它
+/// 顶掉行里的 Key。
+#[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the test HOME and settings are process-global; the guard must span the async takeover calls"
+)]
+async fn issue_8390_a_users_own_api_key_login_is_not_replaced_on_exit() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let state = enter_routing_over_the_official_key_card().await;
+    // 用户自己用 `codex login --api-key` 写了登录：没有归属证明。
+    write_home_file(
+        ".codex/auth.json",
+        &json!({ "OPENAI_API_KEY": "sk-my-own" }).to_string(),
+    );
+    std::fs::remove_file(takeover_record_path()).expect("drop the proof");
+
+    leave_routing(&state, false).await;
+
+    assert_eq!(
+        live_auth_json(),
+        json!({ "OPENAI_API_KEY": PLACEHOLDER_KEY }),
+        "the card's own key is what detach writes"
+    );
+    let stash: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            crate::golden::util::home().join(".cc-switch/codex-login-stash.json"),
+        )
+        .expect("read stash"),
+    )
+    .expect("parse stash");
+    assert_eq!(
+        stash["logins"]["api-key"],
+        json!({ "OPENAI_API_KEY": "sk-my-own" }),
+        "the user's own key is stashed, not lost"
+    );
+
+    finish_routing(&state).await;
+}

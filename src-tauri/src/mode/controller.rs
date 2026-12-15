@@ -1174,6 +1174,14 @@ pub async fn detach_all(state: &AppState) {
         if let Err(error) = result {
             log::error!("退出时把 {} 指回直连失败: {error}", app.as_str());
         }
+        if app == AppType::Codex {
+            // 收尾兜底：auth.json 还停在占位上时提示（#8390 第 1 条）。自动还原只认有
+            // 归属证明的新现场；旧现场由用户在恢复入口里明确选择，或者重新登录。
+            let direct = direct_provider(state, &app).ok().flatten();
+            crate::services::provider::codex_recovery::warn_if_auth_left_as_key_placeholder(
+                direct.as_ref(),
+            );
+        }
     }
     if state.proxy_service.is_running().await {
         if let Err(error) = state.proxy_service.stop().await {
