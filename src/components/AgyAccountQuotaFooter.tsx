@@ -132,7 +132,7 @@ function renderReadOnlySnapshot(
 /**
  * 状态待加载 / 非当前登录号 / 第三方网关启用时的只读视图：纯本地读盘 `last_quota`，不读钥匙串、
  * 不广播伪缓存事件、不提供刷新按钮；卡片保留原生两行档位与多档明细下拉弹窗，并省略行尾重置倒计时
- * （快照时间分别在卡片副标题、明细弹窗标题右侧与悬停提示中展示）。
+ * （快照时间保留在明细弹窗标题右侧与悬停提示中）。
  * `reason === "pending"` 时无快照返回 null 防闪烁，状态就绪若仍为只读则原地更新、不卸载 DOM。
  */
 function ReadOnlyAgyQuotaFooter({
@@ -373,7 +373,7 @@ function LiveAgyQuotaFooter({
  * 绑了授权中心账号的 Antigravity 官方卡：与授权中心遵循同一套单活查额度规范。
  * 只有 agy 当前登录号且未开第三方网关时可实时刷新（并优先回显本地快照）；
  * 非当前号或第三方网关启用时纯本地读盘快照，隐藏 ↻ 并保留原生两行档位与多档明细下拉弹窗，
- * 省略行尾倒计时并在副标题、明细弹窗与悬停提示中标出快照时间。
+ * 省略行尾倒计时并在明细弹窗与悬停提示中标出快照时间。
  */
 const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
   accountId,

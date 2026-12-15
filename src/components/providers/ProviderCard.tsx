@@ -615,9 +615,6 @@ export function ProviderCard({
               boundAccountId={agyBoundAccountId}
               manualNote={manualNote}
               planSuffix={planSuffix("-ms-0.5")}
-              showSnapshotUpdatedAt={Boolean(
-                officialSubscriptionEnabled && agyBoundAccountId,
-              )}
               fallback={oauthSubtitle}
             />
           ) : copilotCliBoundAccountId ? (
