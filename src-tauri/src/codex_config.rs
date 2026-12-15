@@ -1487,6 +1487,30 @@ fn apply_codex_reasoning_level_override(
     true
 }
 
+/// 持续模式（∞）在官方目录里也是一档，但表单最高只到 ultra，选不了它；用户的档位覆盖
+/// 会整表替换，官方条目带的这一档要补回来。
+const CODEX_PERSISTENT_EFFORT: &str = "persistent";
+
+fn keep_official_persistent_level(
+    entry_obj: &mut serde_json::Map<String, Value>,
+    official: &Value,
+) {
+    let level = official
+        .get("supported_reasoning_levels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|level| level.get("effort").and_then(Value::as_str) == Some(CODEX_PERSISTENT_EFFORT));
+    if let (Some(level), Some(levels)) = (
+        level,
+        entry_obj
+            .get_mut("supported_reasoning_levels")
+            .and_then(Value::as_array_mut),
+    ) {
+        levels.push(level.clone());
+    }
+}
+
 /// Explicit, non-empty user instructions override the template / official entry
 /// identity. Codex reads `model_messages.instructions_template` first when
 /// present, so keep both instruction fields in sync.
@@ -3348,11 +3372,16 @@ fn codex_catalog_from_specs_for_row(
                         spec.display_name.as_deref(),
                     );
                     if let Some(obj) = entry.as_object_mut() {
-                        apply_codex_reasoning_level_override(
+                        let overridden = apply_codex_reasoning_level_override(
                             obj,
                             found.get("default_reasoning_level").and_then(Value::as_str),
                             spec,
                         );
+                        // 只给原生 Responses 补：持续模式发的是 `effort: "disabled"`，转成
+                        // Chat 时会被当成关闭思考。
+                        if overridden && profile == CodexCatalogToolProfile::NativeResponses {
+                            keep_official_persistent_level(obj, found);
+                        }
                     }
                     entry
                 }
@@ -3986,7 +4015,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                         || entry.get("default_reasoning_level")
                             != found.get("default_reasoning_level"))
                 {
-                    restored["reasoningLevels"] = json!(levels);
+                    // 持续模式不是用户填的档位，生成时会按官方条目补回。
+                    restored["reasoningLevels"] = levels
+                        .into_iter()
+                        .filter(|effort| effort != CODEX_PERSISTENT_EFFORT)
+                        .collect();
                     if let Some(default) =
                         entry.get("default_reasoning_level").and_then(Value::as_str)
                     {
