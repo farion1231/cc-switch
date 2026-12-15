@@ -25,6 +25,7 @@ const ENDPOINT_TIMEOUT_SECS: Record<AppId, number> = {
   qoder: 8,
   agy: 8,
   omp: 8,
+  "omo-native": 8,
   copilot: 8,
   workbuddy: 8,
   codebuddy: 8,

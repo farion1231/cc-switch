@@ -48,6 +48,7 @@ import {
   matchPresetRow,
   presetDisplayName,
   presetDomain,
+  presetSubtitle,
   presetGroup,
   presetMatches,
   presetNeedsRouting,
@@ -310,7 +311,7 @@ function PresetBar({
       ? familyDisplayName(family, t)
       : presetDisplayName(entry.preset, t)
     : "";
-  const domain = entry ? presetDomain(entry.preset) : "";
+  const domain = entry ? presetSubtitle(entry.preset) : "";
   return (
     <div
       data-preset-selector=""
@@ -861,7 +862,7 @@ function presetRowDetail(
       n: row.versions.length,
     });
   }
-  return presetDomain(first.preset);
+  return presetSubtitle(first.preset);
 }
 
 function CategoryButton({

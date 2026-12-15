@@ -37,6 +37,13 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
     dataDirExists: false,
   })),
+  getOmoDesktopStatus: vi.fn(async () => ({
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  })),
+  openExternal: vi.fn(),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -60,6 +67,12 @@ const mocks = vi.hoisted(() => ({
     version: null as string | null,
     installPath: null as string | null,
     dataDirExists: false,
+  },
+  omoDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
   },
 }));
 
@@ -827,6 +840,7 @@ describe("AppsPage visibility column", () => {
           "dsh",
           "agy",
           "omp",
+          "omo-native",
           "copilot",
           "workbuddy",
           "zcode",
@@ -957,6 +971,114 @@ describe("AppsPage visibility column", () => {
         callsBefore,
       ),
     );
+  });
+
+  it("installs the missing OmO Native CLI through the shared lifecycle action", async () => {
+    missing.add("omo-native");
+    await renderApps();
+
+    const row = card("OmO Native CLI");
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("omo-native");
+    expect(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+    await userEvent.click(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    );
+    await waitFor(() =>
+      expect(
+        mocks.runToolLifecycleAction.mock.calls.map(([names]) => names),
+      ).toContainEqual(["omo-native"]),
+    );
+  });
+
+  it("shows a separate Desktop download action when OmO Desktop is absent", async () => {
+    missing.add("omo-native");
+    await renderApps();
+
+    const subRow = document.querySelector(
+      '[data-tool-row="omo-native"] [data-omo-desktop-subrow]',
+    ) as HTMLElement;
+    expect(within(subRow).getByText("common.notInstalled")).toBeInTheDocument();
+    await userEvent.click(
+      within(subRow).getByRole("button", {
+        name: "appsPage.desktopInstall",
+      }),
+    );
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      "https://get.omo.dev/desktop/stable/",
+    );
+  });
+
+  it("shows OmO Desktop version and path independently from CLI state", async () => {
+    missing.add("omo-native");
+    mocks.omoDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "1.2.3",
+      installPath: "/Applications/OmO Desktop.app",
+    };
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("omo-native");
+    const subRow = document.querySelector(
+      '[data-tool-row="omo-native"] [data-omo-desktop-subrow]',
+    ) as HTMLElement;
+    expect(within(subRow).getByText("1.2.3")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("/Applications/OmO Desktop.app"),
+    ).toBeInTheDocument();
+    expect(
+      card("OmO Native CLI").getByRole("button", {
+        name: "settings.toolInstall",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps OmO grouping unknown until CLI and Desktop status settle", async () => {
+    missing.add("omo-native");
+    const desktop = deferred<{
+      supported: boolean;
+      installed: boolean;
+      version: string | null;
+      installPath: string | null;
+    }>();
+    mocks.getOmoDesktopStatus.mockReturnValue(desktop.promise);
+    const { AppsPage } = await import("@/components/apps/AppsPage");
+    const view = mountApps(AppsPage);
+
+    expect(rowApps("appsPage.columnApp")).toContain("omo-native");
+    expect(
+      screen.queryByRole("region", {
+        name: "appsPage.sectionNotInstalled",
+      }),
+    ).toBeNull();
+    await act(async () => desktop.resolve(mocks.omoDesktopStatus));
+    await waitFor(() =>
+      expect(rowApps("appsPage.sectionNotInstalled")).toContain("omo-native"),
+    );
+    view.unmount();
+  });
+
+  it("keeps OmO group unknown and offers retry when Desktop status fails", async () => {
+    missing.add("omo-native");
+    mocks.getOmoDesktopStatus.mockRejectedValue(new Error("IPC failed"));
+    await renderApps();
+
+    expect(
+      screen.queryByRole("region", {
+        name: "appsPage.sectionNotInstalled",
+      }),
+    ).toBeNull();
+    const subRow = document.querySelector(
+      '[data-tool-row="omo-native"] [data-omo-desktop-subrow]',
+    ) as HTMLElement;
+    expect(
+      within(subRow).getByRole("button", {
+        name: "appsPage.desktopStatusRetry",
+      }),
+    ).toBeInTheDocument();
+    expect(within(subRow).queryByText("common.notInstalled")).toBeNull();
   });
 });
 

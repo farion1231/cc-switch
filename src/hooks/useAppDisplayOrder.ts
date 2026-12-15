@@ -129,6 +129,7 @@ function resolveAppInstalledStatus(
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
+    omoDesktopInstalled: boolean | null;
   },
 ): boolean | null {
   if (app === "claude-desktop") return ctx.desktopInstalled;
@@ -156,6 +157,11 @@ function resolveAppInstalledStatus(
     if (cliInstalled === true) return true;
     if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.agyDesktopInstalled;
+  }
+  if (tool === "omo-native") {
+    if (cliInstalled === true) return true;
+    if (ctx.omoDesktopInstalled === null || cliInstalled === null) return null;
+    return ctx.omoDesktopInstalled;
   }
   return cliInstalled;
 }
@@ -239,6 +245,22 @@ export function useAppDisplayOrder(
       enabled: inTauri,
     });
 
+  const { data: omoDesktopStatus, isPending: isOmoDesktopStatusPending } =
+    useQuery({
+      queryKey: ["omo-desktop-status"],
+      queryFn: () =>
+        typeof settingsApi?.getOmoDesktopStatus === "function"
+          ? settingsApi.getOmoDesktopStatus()
+          : Promise.resolve({
+              supported: false,
+              installed: false,
+              version: null,
+              installPath: null,
+            }),
+      staleTime: 30_000,
+      enabled: inTauri,
+    });
+
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
   const appOrder = settings?.appOrder;
@@ -276,6 +298,12 @@ export function useAppDisplayOrder(
       : !inTauri || isAgyDesktopStatusPending
         ? null
         : false;
+  const omoDesktopInstalled =
+    omoDesktopStatus !== undefined
+      ? Boolean(omoDesktopStatus.installed)
+      : !inTauri || isOmoDesktopStatusPending
+        ? null
+        : false;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};
@@ -288,12 +316,14 @@ export function useAppDisplayOrder(
         workbuddyInstalled,
         zcodeInstalled,
         agyDesktopInstalled,
+        omoDesktopInstalled,
       });
     }
     return map;
   }, [
     agyDesktopInstalled,
     baseOrder,
+    omoDesktopInstalled,
     desktopInstalled,
     installReports,
     qoderTool,

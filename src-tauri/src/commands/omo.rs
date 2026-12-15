@@ -2,7 +2,7 @@ use crate::app_config::AppType;
 use crate::error::AppError;
 use tauri::State;
 
-use crate::services::omo::{OmoLocalFileData, SLIM, STANDARD};
+use crate::services::omo::{OmoLocalFileData, OmoNativeAgentModels, SLIM, STANDARD};
 use crate::services::OmoService;
 use crate::store::AppState;
 
@@ -54,4 +54,19 @@ pub async fn disable_current_omo_slim(
     OmoService::disable_current(&state, &SLIM)?;
     crate::tray::refresh_tray_menu(&app);
     Ok(())
+}
+
+// ── OMO Native agent models ─────────────────────────────────
+
+#[tauri::command]
+pub async fn read_omo_native_agent_models() -> Result<OmoNativeAgentModels, AppError> {
+    OmoService::read_native_agent_models()
+}
+
+#[tauri::command]
+pub async fn write_omo_native_agent_models(
+    agents: serde_json::Value,
+    categories: serde_json::Value,
+) -> Result<OmoNativeAgentModels, AppError> {
+    OmoService::write_native_agent_models(&agents, &categories)
 }

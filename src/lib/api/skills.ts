@@ -38,6 +38,7 @@ export interface SkillApps {
   qoder?: boolean;
   agy?: boolean;
   omp?: boolean;
+  "omo-native"?: boolean;
   copilot?: boolean;
   workbuddy?: boolean;
   codebuddy?: boolean;

@@ -4,9 +4,13 @@ import { isPlainObject } from "@/lib/requestOverrides";
 import {
   OPENCODE_DEFAULT_NPM,
   OPENCODE_DEFAULT_CONFIG,
+  OMO_NATIVE_DEFAULT_CONFIG,
   OPENCODE_EXTRA_OPTION_DRAFT_PREFIX,
   OPENCODE_HEADER_DRAFT_PREFIX,
   mergeOpencodeExtraOptionRows,
+  omoNativeApiFromNpm,
+  omoNativeModelsFromOpencode,
+  parseOmoNativeConfig,
   parseOpencodeConfig,
   toOpencodeExtraOptions,
 } from "../helpers/opencodeFormUtils";
@@ -37,6 +41,7 @@ export interface OpencodeFormState {
   handleOpencodeModelsChange: (models: Record<string, OpenCodeModel>) => void;
   handleOpencodeExtraOptionsChange: (options: Record<string, string>) => void;
   resetOpencodeState: (config?: OpenCodeProviderConfig) => void;
+  resetOmoNativeState: (config?: Record<string, unknown>) => void;
   syncOpencodeStateFromConfig: (json: string) => void;
 }
 
@@ -47,30 +52,34 @@ export function useOpencodeFormState({
   onSettingsConfigChange,
   getSettingsConfig,
 }: UseOpencodeFormStateParams): OpencodeFormState {
+  const isOmoNative = appId === "omo-native";
+  const usesOpencodeForm = appId === "opencode" || isOmoNative;
   const initialOpencodeConfig =
     appId === "opencode"
       ? parseOpencodeConfig(initialData?.settingsConfig)
-      : null;
+      : isOmoNative
+        ? parseOmoNativeConfig(initialData?.settingsConfig)
+        : null;
   const initialOpencodeOptions = initialOpencodeConfig?.options || {};
 
   const [opencodeProviderKey, setOpencodeProviderKey] = useState<string>(() => {
-    if (appId !== "opencode") return "";
+    if (appId !== "opencode" && appId !== "omo-native") return "";
     return providerId || "";
   });
 
   const [opencodeNpm, setOpencodeNpm] = useState<string>(() => {
-    if (appId !== "opencode") return OPENCODE_DEFAULT_NPM;
+    if (!usesOpencodeForm) return OPENCODE_DEFAULT_NPM;
     return initialOpencodeConfig?.npm ?? OPENCODE_DEFAULT_NPM;
   });
 
   const [opencodeApiKey, setOpencodeApiKey] = useState<string>(() => {
-    if (appId !== "opencode") return "";
+    if (!usesOpencodeForm) return "";
     const value = initialOpencodeOptions.apiKey;
     return typeof value === "string" ? value : "";
   });
 
   const [opencodeBaseUrl, setOpencodeBaseUrl] = useState<string>(() => {
-    if (appId !== "opencode") return "";
+    if (!usesOpencodeForm) return "";
     const value = initialOpencodeOptions.baseURL;
     return typeof value === "string" ? value : "";
   });
@@ -78,7 +87,7 @@ export function useOpencodeFormState({
   const [opencodeHeaders, setOpencodeHeaders] = useState<
     Record<string, string>
   >(() => {
-    if (appId !== "opencode") return {};
+    if (!usesOpencodeForm) return {};
     const headers = initialOpencodeOptions.headers;
     return headers && typeof headers === "object"
       ? (headers as Record<string, string>)
@@ -88,14 +97,14 @@ export function useOpencodeFormState({
   const [opencodeModels, setOpencodeModels] = useState<
     Record<string, OpenCodeModel>
   >(() => {
-    if (appId !== "opencode") return {};
+    if (!usesOpencodeForm) return {};
     return renderableModels(initialOpencodeConfig?.models);
   });
 
   const [opencodeExtraOptions, setOpencodeExtraOptions] = useState<
     Record<string, string>
   >(() => {
-    if (appId !== "opencode") return {};
+    if (!usesOpencodeForm) return {};
     return toOpencodeExtraOptions(initialOpencodeOptions);
   });
 
@@ -103,52 +112,68 @@ export function useOpencodeFormState({
     (updater: (config: Record<string, any>) => void) => {
       try {
         const config = JSON.parse(
-          getSettingsConfig() || OPENCODE_DEFAULT_CONFIG,
+          getSettingsConfig() ||
+            (isOmoNative ? OMO_NATIVE_DEFAULT_CONFIG : OPENCODE_DEFAULT_CONFIG),
         ) as Record<string, any>;
         updater(config);
         onSettingsConfigChange(JSON.stringify(config, null, 2));
       } catch {}
     },
-    [getSettingsConfig, onSettingsConfigChange],
+    [getSettingsConfig, isOmoNative, onSettingsConfigChange],
   );
 
   const handleOpencodeNpmChange = useCallback(
     (npm: string) => {
       setOpencodeNpm(npm);
       updateOpencodeSettings((config) => {
+        if (isOmoNative) {
+          config.api = omoNativeApiFromNpm(npm);
+          return;
+        }
         config.npm = npm;
       });
     },
-    [updateOpencodeSettings],
+    [isOmoNative, updateOpencodeSettings],
   );
 
   const handleOpencodeApiKeyChange = useCallback(
     (apiKey: string) => {
       setOpencodeApiKey(apiKey);
       updateOpencodeSettings((config) => {
+        if (isOmoNative) {
+          if (apiKey) config.apiKey = apiKey;
+          else delete config.apiKey;
+          return;
+        }
         if (!config.options) config.options = {};
         config.options.apiKey = apiKey;
       });
     },
-    [updateOpencodeSettings],
+    [isOmoNative, updateOpencodeSettings],
   );
 
   const handleOpencodeBaseUrlChange = useCallback(
     (baseUrl: string) => {
       setOpencodeBaseUrl(baseUrl);
       updateOpencodeSettings((config) => {
+        if (isOmoNative) {
+          const trimmed = baseUrl.trim();
+          if (trimmed) config.baseUrl = trimmed;
+          else delete config.baseUrl;
+          return;
+        }
         if (!config.options) config.options = {};
         config.options.baseURL = baseUrl.trim().replace(/\/+$/, "");
       });
     },
-    [updateOpencodeSettings],
+    [isOmoNative, updateOpencodeSettings],
   );
 
   const handleOpencodeHeadersChange = useCallback(
     (headers: Record<string, string>) => {
       setOpencodeHeaders(headers);
       updateOpencodeSettings((config) => {
-        if (!config.options) config.options = {};
+        if (!config.options && !isOmoNative) config.options = {};
 
         const nextHeaders: Record<string, string> = {};
         for (const [key, value] of Object.entries(headers)) {
@@ -158,24 +183,27 @@ export function useOpencodeFormState({
           }
         }
 
+        const target = isOmoNative ? config : config.options;
         if (Object.keys(nextHeaders).length > 0) {
-          config.options.headers = nextHeaders;
+          target.headers = nextHeaders;
         } else {
-          delete config.options.headers;
+          delete target.headers;
         }
       });
     },
-    [updateOpencodeSettings],
+    [isOmoNative, updateOpencodeSettings],
   );
 
   const handleOpencodeModelsChange = useCallback(
     (models: Record<string, OpenCodeModel>) => {
       setOpencodeModels(models);
       updateOpencodeSettings((config) => {
-        config.models = models;
+        config.models = isOmoNative
+          ? omoNativeModelsFromOpencode(models)
+          : models;
       });
     },
-    [updateOpencodeSettings],
+    [isOmoNative, updateOpencodeSettings],
   );
 
   const handleOpencodeExtraOptionsChange = useCallback(
@@ -198,6 +226,20 @@ export function useOpencodeFormState({
     setOpencodeModels(config?.models || {});
     setOpencodeExtraOptions(toOpencodeExtraOptions(config?.options || {}));
   }, []);
+
+  const resetOmoNativeState = useCallback(
+    (config?: Record<string, unknown>) => {
+      const parsed = parseOmoNativeConfig(config);
+      setOpencodeProviderKey("");
+      setOpencodeNpm(parsed.npm);
+      setOpencodeBaseUrl(parsed.options.baseURL || "");
+      setOpencodeApiKey(parsed.options.apiKey || "");
+      setOpencodeHeaders(parsed.options.headers || {});
+      setOpencodeModels(parsed.models);
+      setOpencodeExtraOptions({});
+    },
+    [],
+  );
 
   // The JSON editor writes settingsConfig directly. Mirror a hand-edited or
   // pasted declaration back into the structured fields, otherwise they keep
@@ -254,6 +296,7 @@ export function useOpencodeFormState({
     handleOpencodeModelsChange,
     handleOpencodeExtraOptionsChange,
     resetOpencodeState,
+    resetOmoNativeState,
     syncOpencodeStateFromConfig,
   };
 }

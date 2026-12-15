@@ -125,6 +125,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   qoder: "Qoder CLI",
   agy: "Antigravity",
   omp: "omp",
+  "omo-native": "OmO Native",
   copilot: "Copilot",
   workbuddy: "WorkBuddy",
   codebuddy: "CodeBuddy",
@@ -475,7 +476,11 @@ export function RequestLogTable({
       ),
       model: (
         <td className={cn(usageTable.td, usageTable.mono)}>
-          <span title={modelTitle}>{log.model}</span>
+          <span title={modelTitle}>
+            {log.appType === "omo-native"
+              ? (log.model.split("/").pop() ?? log.model)
+              : log.model}
+          </span>
         </td>
       ),
       freshInput: (

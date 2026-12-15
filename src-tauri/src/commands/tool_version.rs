@@ -11,6 +11,11 @@ fn probe_local_version(
     if let Some(distro) = wsl_distro {
         try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag)
     } else {
+        // `omo` 也可能由 oh-my-opencode 插件提供。PATH 默认入口不保证属于独立版，
+        // 只按带归属校验的搜索路径探测，免得拿插件的版本去比独立版的发布号。
+        if tool == "omo-native" {
+            return scan_cli_version(tool);
+        }
         #[cfg(target_os = "windows")]
         {
             // Probe the PATH-default entry (what `tool` resolves to in a
@@ -301,6 +306,9 @@ async fn prefetch_latest(client: &reqwest::Client, tool: &str) -> PrefetchedLate
     match (tool, tool_spec(tool).npm_package) {
         ("hermes", _) => PrefetchedLatest::Hermes(
             fetch_github_latest_version(client, "NousResearch/hermes-agent").await,
+        ),
+        ("omo-native", _) => PrefetchedLatest::Resolved(
+            fetch_github_latest_version(client, "code-yeongyu/oh-my-openagent").await,
         ),
         ("agy", _) => PrefetchedLatest::Resolved(fetch_agy_latest_version(client).await),
         ("opencode", Some(package)) => {

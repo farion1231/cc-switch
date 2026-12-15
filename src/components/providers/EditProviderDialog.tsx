@@ -26,7 +26,7 @@ import type {
 } from "@/lib/api/providers";
 import { useLiveEditConflict } from "@/components/providers/LiveEditConflictDialog";
 import { toastEditorViewFailed } from "@/components/providers/forms/hooks/useDraftEditorProjection";
-import { appHas } from "@/config/appSpecs";
+import { appHas, appUsesPiProviderForm } from "@/config/appSpecs";
 
 interface EditProviderDialogProps {
   open: boolean;
@@ -123,12 +123,12 @@ export function EditProviderDialog({
   );
   const [formReadyState, setFormReadyState] = useState({
     token: formSessionToken,
-    ready: !appHas(appId, "piFamily"),
+    ready: !appUsesPiProviderForm(appId),
   });
   const isFormReady =
     formReadyState.token === formSessionToken
       ? formReadyState.ready
-      : !appHas(appId, "piFamily");
+      : !appUsesPiProviderForm(appId);
   const handleSubmitReadyChange = useCallback(
     (ready: boolean) => {
       if (currentFormSessionToken.current === formSessionToken) {
@@ -240,9 +240,9 @@ export function EditProviderDialog({
         return;
       }
 
-      // OpenCode uses additive mode, while Pi's (and Oh My Pi's) native models
-      // file is owned by its provider service. Neither has a per-provider generic
-      // live snapshot that may replace the DB aggregate in this form.
+      // OpenCode uses additive mode, while native model files for Pi, Oh My Pi,
+      // and OmO Native are owned by their provider services. None has a generic
+      // per-provider live snapshot that may replace the DB aggregate in this form.
       if (
         appId === "opencode" ||
         appId === "pi" ||
@@ -251,6 +251,7 @@ export function EditProviderDialog({
         appId === "qoder" ||
         appId === "dsh" ||
         appId === "omp" ||
+        appId === "omo-native" ||
         appId === "copilot" ||
         appId === "workbuddy" ||
         appId === "codebuddy" ||
@@ -464,6 +465,7 @@ export function EditProviderDialog({
           onSubmittingChange={handleSubmittingChange}
           onSubmitReadyChange={handleSubmitReadyChange}
           initialData={initialData}
+          omoNativeAgentModelsEditorOpen={appId === "omo-native"}
           showButtons={false}
           isProxyTakeover={isProxyTakeover}
           inactiveFields={editorView?.inactive}

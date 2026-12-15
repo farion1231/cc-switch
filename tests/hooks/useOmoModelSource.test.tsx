@@ -36,22 +36,27 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/lib/api/model-fetch", () => ({
   getOpenCodeModels: mocks.getModels,
 }));
-vi.mock("@/config/opencodeProviderPresets", () => ({
-  OPENCODE_PRESET_MODEL_VARIANTS: {
-    "test-sdk": [
-      {
-        id: "model",
-        variants: {
-          low: {},
-          medium: { disabled: true },
-          high: { disabled: false },
+vi.mock("@/config/opencodeProviderPresets", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/config/opencodeProviderPresets")>();
+  return {
+    ...actual,
+    OPENCODE_PRESET_MODEL_VARIANTS: {
+      "test-sdk": [
+        {
+          id: "model",
+          variants: {
+            low: {},
+            medium: { disabled: true },
+            high: { disabled: false },
+          },
+          options: { reasoningEffort: "high" },
+          contextLimit: 1000,
         },
-        options: { reasoningEffort: "high" },
-        contextLimit: 1000,
-      },
-    ],
-  },
-}));
+      ],
+    },
+  };
+});
 
 function setModel(model: Record<string, unknown>) {
   mocks.providers = {

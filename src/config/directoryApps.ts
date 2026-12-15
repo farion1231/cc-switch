@@ -108,6 +108,13 @@ export const DIRECTORY_APPS = [
     syncsLive: false,
   },
   {
+    app: "omo-native",
+    field: "omoNativeConfigDir",
+    defaultFolder: ".omo/agent",
+    placeholderKey: "settings.browsePlaceholderOmoNative",
+    syncsLive: false,
+  },
+  {
     app: "copilot",
     field: "copilotConfigDir",
     defaultFolder: ".copilot",

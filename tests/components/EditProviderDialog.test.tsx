@@ -771,6 +771,31 @@ describe("EditProviderDialog", () => {
     await waitFor(() => expect(saveButton).toBeEnabled());
   });
 
+  it("keeps OmO Native edits out of the generic live-provider lookup", async () => {
+    const provider: Provider = {
+      id: "gateway",
+      name: "Gateway",
+      settingsConfig: {
+        baseUrl: "https://api.example.com/v1",
+        api: "openai-completions",
+        models: [{ id: "model-a" }],
+      },
+    };
+    render(
+      <EditProviderDialog
+        open
+        provider={provider}
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+        appId="omo-native"
+      />,
+    );
+
+    await screen.findByRole("button", { name: "common.save" });
+    expect(apiMocks.getCurrent).not.toHaveBeenCalled();
+    expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
+  });
+
   it("does not reload editorView when isProxyTakeover changes mid-edit", async () => {
     const provider: Provider = {
       id: "claude-provider",

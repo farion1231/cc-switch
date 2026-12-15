@@ -122,6 +122,16 @@ pub async fn get_config_status(
                 path,
             })
         }
+        AppType::OmoNative => {
+            let config_path = crate::omo_native_config::get_omo_native_models_path()?;
+            let path = crate::omo_native_config::get_omo_native_agent_dir()?
+                .to_string_lossy()
+                .to_string();
+            Ok(ConfigStatus {
+                exists: config_path.exists(),
+                path,
+            })
+        }
         AppType::Copilot => {
             let dir = crate::copilot_config::copilot_dir();
             Ok(ConfigStatus {
@@ -199,6 +209,13 @@ pub async fn get_agy_admin_gateway_path() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+pub async fn get_omo_desktop_status() -> Result<crate::commands::misc::OmoDesktopStatus, String> {
+    tokio::task::spawn_blocking(crate::commands::misc::omo_desktop_status)
+        .await
+        .map_err(|error| format!("OmO Desktop detection task failed: {error}"))
+}
+
+#[tauri::command]
 pub async fn get_config_dir(
     app: String,
     qoder_edition: Option<crate::qoder_config::QoderEdition>,
@@ -236,6 +253,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Dsh => crate::dsh_config::data_dir(),
         AppType::Kimi => crate::kimi_config::data_dir(),
         AppType::Omp => crate::omp_config::get_omp_agent_dir()?,
+        AppType::OmoNative => crate::omo_native_config::get_omo_native_agent_dir()?,
         AppType::Mcode => crate::mcode_config::config_path()
             .parent()
             .unwrap()

@@ -172,6 +172,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 "Oh My Pi",
                 crate::services::session_usage_omp::sync_omp_usage,
             ),
+            (
+                "OmO Native",
+                crate::services::session_usage_omo_native::sync_omo_native_usage,
+            ),
             ("MCode", |db, _cursors| {
                 crate::services::session_usage_mcode::sync_mcode_usage(db)
             }),

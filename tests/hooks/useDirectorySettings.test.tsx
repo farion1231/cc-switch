@@ -77,6 +77,7 @@ describe("useDirectorySettings", () => {
       if (app === "mcode") return "/remote/mcode";
       if (app === "kimi") return "/remote/kimi";
       if (app === "omp") return "/remote/omp";
+      if (app === "omo-native") return "/remote/omo-native";
       if (app === "dsh") return "/remote/dsh";
       if (app === "agy") return "/remote/agy";
       if (app === "copilot") return "/remote/copilot";
@@ -113,6 +114,7 @@ describe("useDirectorySettings", () => {
       mcode: "/remote/mcode",
       kimi: "/remote/kimi",
       omp: "/remote/omp",
+      "omo-native": "/remote/omo-native",
       dsh: "/remote/dsh",
       agy: "/remote/agy",
       copilot: "/remote/copilot",
@@ -398,6 +400,7 @@ describe("useDirectorySettings", () => {
     ["dsh", "dshConfigDir", "/home/mock/.dsh"],
     ["agy", "agyConfigDir", "/home/mock/.gemini"],
     ["omp", "ompConfigDir", "/home/mock/.omp/agent"],
+    ["omo-native", "omoNativeConfigDir", "/home/mock/.omo/agent"],
     ["copilot", "copilotConfigDir", "/home/mock/.copilot"],
     ["workbuddy", "workbuddyConfigDir", "/home/mock/.workbuddy"],
     ["codebuddy", "codebuddyConfigDir", "/home/mock/.codebuddy"],

@@ -36,7 +36,7 @@ import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets
 import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
 import type { AuthCenterTarget } from "@/lib/api";
 import type { AppMode } from "@/types/proxy";
-import { appHas } from "@/config/appSpecs";
+import { appHas, appUsesPiProviderForm } from "@/config/appSpecs";
 
 interface AddProviderDialogProps {
   open: boolean;
@@ -256,12 +256,12 @@ export function AddProviderDialog({
   }, [authSettingsTarget, closeDialog, step]);
   const [formReadyState, setFormReadyState] = useState({
     token: formSessionToken,
-    ready: !appHas(appId, "piFamily"),
+    ready: !appUsesPiProviderForm(appId),
   });
   const isFormReady =
     formReadyState.token === formSessionToken
       ? formReadyState.ready
-      : !appHas(appId, "piFamily");
+      : !appUsesPiProviderForm(appId);
   const handleSubmitReadyChange = useCallback(
     (ready: boolean) => {
       if (currentFormSessionToken.current === formSessionToken) {
@@ -634,7 +634,7 @@ export function AddProviderDialog({
       contentClassName={
         step === "pick"
           ? "flex h-full flex-col space-y-0 p-0"
-          : appHas(appId, "piFamily")
+          : appUsesPiProviderForm(appId)
             ? "pb-0 pt-4"
             : "pt-4"
       }

@@ -1,5 +1,6 @@
 import type { OpenCodeModel, OpenCodeProviderConfig } from "@/types";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
+import { OMO_NATIVE_API_BY_NPM } from "@/config/opencodeProviderPresets";
 import { isPlainObject } from "@/lib/requestOverrides";
 
 // ── Default configs ──────────────────────────────────────────────────
@@ -46,6 +47,143 @@ export const OPENCODE_KNOWN_OPTION_KEYS = [
 // collide with a legitimate custom header from an existing configuration.
 export { REQUEST_HEADER_DRAFT_PREFIX as OPENCODE_HEADER_DRAFT_PREFIX } from "./requestHeaders";
 export const OPENCODE_EXTRA_OPTION_DRAFT_PREFIX = "draft-option:";
+
+// ── OmO Native ───────────────────────────────────────────────────────
+// OmO Native's models.json provider node is Pi-shaped (`baseUrl` / `api` /
+// `apiKey` / `models` array), while the shared editor speaks OpenCode's
+// `npm` / `options` / model map. These helpers convert between the two.
+
+export const OMO_NATIVE_DEFAULT_CONFIG = JSON.stringify(
+  {
+    name: "",
+    baseUrl: "",
+    apiKey: "",
+    api: "openai-completions",
+    models: [],
+  },
+  null,
+  2,
+);
+
+const OMO_NATIVE_NPM_BY_API: Record<string, string> = Object.fromEntries(
+  Object.entries(OMO_NATIVE_API_BY_NPM).map(([npm, api]) => [api, npm]),
+);
+
+export function omoNativeNpmFromApi(api: unknown): string {
+  return typeof api === "string" && OMO_NATIVE_NPM_BY_API[api]
+    ? OMO_NATIVE_NPM_BY_API[api]
+    : OPENCODE_DEFAULT_NPM;
+}
+
+export function omoNativeApiFromNpm(npm: string): string {
+  return OMO_NATIVE_API_BY_NPM[npm] ?? "openai-completions";
+}
+
+// Fields the structured editor maps to dedicated controls. Everything else on
+// a model node is an attribute the editor does not own, so a save must carry it
+// over unchanged (Pi's contract: unknown fields are preserved).
+const OMO_NATIVE_MODEL_FIELDS = new Set([
+  "id",
+  "name",
+  "reasoning",
+  "input",
+  "contextWindow",
+  "maxTokens",
+]);
+const OPENCODE_MODEL_FIELDS = new Set([
+  "name",
+  "reasoning",
+  "limit",
+  "modalities",
+]);
+
+function omoNativeModelsToOpencode(
+  models: unknown,
+): Record<string, OpenCodeModel> {
+  if (!Array.isArray(models)) return {};
+  const result: Record<string, OpenCodeModel> = {};
+  for (const item of models) {
+    if (!isPlainObject(item)) continue;
+    const id = typeof item.id === "string" ? item.id : "";
+    if (!id) continue;
+    const model: OpenCodeModel = {
+      name: typeof item.name === "string" && item.name ? item.name : id,
+    };
+    if (item.reasoning === true) model.reasoning = true;
+    const input = Array.isArray(item.input)
+      ? item.input.filter(
+          (value): value is string => value === "text" || value === "image",
+        )
+      : [];
+    if (input.length > 0) model.modalities = { input, output: ["text"] };
+    const limit: { context?: number; output?: number } = {};
+    if (typeof item.contextWindow === "number") {
+      limit.context = item.contextWindow;
+    }
+    if (typeof item.maxTokens === "number") limit.output = item.maxTokens;
+    if (Object.keys(limit).length > 0) model.limit = limit;
+    for (const [key, value] of Object.entries(item)) {
+      if (OMO_NATIVE_MODEL_FIELDS.has(key)) continue;
+      model[key] = value;
+    }
+    result[id] = model;
+  }
+  return result;
+}
+
+export function omoNativeModelsFromOpencode(
+  models: Record<string, OpenCodeModel>,
+): Record<string, unknown>[] {
+  return Object.entries(models).map(([id, model]) => {
+    const node: Record<string, unknown> = { id };
+    if (typeof model.name === "string" && model.name.trim()) {
+      node.name = model.name;
+    }
+    if (model.reasoning === true) node.reasoning = true;
+    const modalities = model.modalities;
+    const input =
+      isPlainObject(modalities) && Array.isArray(modalities.input)
+        ? modalities.input.filter(
+            (value): value is string => value === "text" || value === "image",
+          )
+        : [];
+    if (input.length > 0) node.input = input;
+    if (typeof model.limit?.context === "number") {
+      node.contextWindow = model.limit.context;
+    }
+    if (typeof model.limit?.output === "number") {
+      node.maxTokens = model.limit.output;
+    }
+    for (const [key, value] of Object.entries(model)) {
+      if (OPENCODE_MODEL_FIELDS.has(key)) continue;
+      if (OMO_NATIVE_MODEL_FIELDS.has(key) || value === undefined) continue;
+      node[key] = value;
+    }
+    return node;
+  });
+}
+
+export function parseOmoNativeConfig(
+  settingsConfig?: Record<string, unknown>,
+): OpenCodeProviderConfig {
+  const config = settingsConfig ?? {};
+  const options: OpenCodeProviderConfig["options"] = {};
+  if (typeof config.baseUrl === "string" && config.baseUrl) {
+    options.baseURL = config.baseUrl;
+  }
+  if (typeof config.apiKey === "string" && config.apiKey) {
+    options.apiKey = config.apiKey;
+  }
+  if (isPlainObject(config.headers)) {
+    options.headers = config.headers as Record<string, string>;
+  }
+  return {
+    npm: omoNativeNpmFromApi(config.api),
+    ...(typeof config.name === "string" ? { name: config.name } : {}),
+    options,
+    models: omoNativeModelsToOpencode(config.models),
+  };
+}
 
 export const OPENCLAW_DEFAULT_CONFIG = JSON.stringify(
   {

@@ -5459,6 +5459,138 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
     Ok(())
 }
 
+/// Regression: OmO Native session rows must appear in the request-log list even
+/// when their `provider_id` has no row in `providers` (session-style rows carry a
+/// placeholder that is not a real provider). The list query must LEFT JOIN the
+/// provider table, label these rows "OmO Native (Session)", and honour the
+/// `app_type` filter and the date range.
+#[test]
+fn test_get_request_logs_lists_omo_native_session_rows_without_provider() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let ts = local_ts(2026, 12, 8, 12, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        // A real OmO provider exists for the attributed row.
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config) VALUES
+                 ('my-provider', 'omo-native', 'my-provider', '{}')",
+            [],
+        )?;
+        // Force the dedup branch that scans session sources (proxy + session rows).
+        insert_usage_log(
+            &conn,
+            "codex-proxy",
+            "codex",
+            "openai",
+            "gpt-5.4",
+            "proxy",
+            ts,
+            100,
+            20,
+            0,
+            0,
+            200,
+            "0.10",
+        )?;
+        insert_usage_log(
+            &conn,
+            "opencode-session",
+            "opencode",
+            "_opencode_session",
+            "claude-sonnet-4-5",
+            "opencode_session",
+            ts,
+            100,
+            20,
+            0,
+            0,
+            200,
+            "0.10",
+        )?;
+        // Attributed OmO row (provider exists).
+        insert_usage_log(
+            &conn,
+            "omo-native:attributed",
+            "omo-native",
+            "my-provider",
+            "deepseek/deepseek-v4.1-flash",
+            "omo_native_session",
+            ts + 1,
+            120,
+            30,
+            0,
+            0,
+            200,
+            "0.001",
+        )?;
+        // Orphan OmO row: its provider_id has no providers row.
+        insert_usage_log(
+            &conn,
+            "omo-native:orphan",
+            "omo-native",
+            "_omo_native_session",
+            "deepseek-v4.1-flash",
+            "omo_native_session",
+            ts + 2,
+            200,
+            50,
+            0,
+            0,
+            200,
+            "0.002",
+        )?;
+    }
+
+    // App filter alone (no provider filter): both OmO rows must be listed.
+    let logs = db.get_request_logs(
+        &LogFilters {
+            app_type: Some("omo-native".to_string()),
+            ..Default::default()
+        },
+        0,
+        10,
+    )?;
+    assert_eq!(logs.total, 2, "both OmO session rows must be listed");
+    let ids: Vec<&str> = logs
+        .data
+        .iter()
+        .map(|log| log.request_id.as_str())
+        .collect();
+    assert!(ids.contains(&"omo-native:attributed"));
+    assert!(ids.contains(&"omo-native:orphan"));
+    assert!(logs
+        .data
+        .iter()
+        .all(|log| log.provider_name.as_deref() == Some("OmO Native (Session)")));
+
+    // Same with a date range covering the rows.
+    let ranged = db.get_request_logs(
+        &LogFilters {
+            app_type: Some("omo-native".to_string()),
+            start_date: Some(ts - 60),
+            end_date: Some(ts + 60),
+            ..Default::default()
+        },
+        0,
+        10,
+    )?;
+    assert_eq!(ranged.total, 2);
+
+    // And the unfiltered list still contains them.
+    let all = db.get_request_logs(&LogFilters::default(), 0, 10)?;
+    assert!(all
+        .data
+        .iter()
+        .any(|log| log.request_id == "omo-native:orphan"));
+    assert!(all
+        .data
+        .iter()
+        .any(|log| log.request_id == "omo-native:attributed"));
+
+    Ok(())
+}
+
 #[test]
 fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> {
     let db = Database::memory()?;

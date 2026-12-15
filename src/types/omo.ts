@@ -12,7 +12,7 @@ export interface OmoAgentDef {
   descKey: string;
   tooltipKey: string;
   recommended?: string;
-  group: "main" | "sub";
+  group: string;
 }
 
 export interface OmoCategoryDef {
@@ -270,4 +270,10 @@ export function buildOmoProfilePreview(
   } catch {}
 
   return result;
+}
+
+export interface OmoNativeAgentModels {
+  agents: Record<string, unknown>;
+  categories: Record<string, unknown>;
+  path: string;
 }

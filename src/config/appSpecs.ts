@@ -35,7 +35,7 @@ export interface AppCaps {
    * 客户端自己的登录）；WorkBuddy、CodeBuddy 官方登录卡一定绑了号。
    */
   managedAccount: boolean;
-  /** Pi 一族：Oh My Pi 是 Pi 的分支，供应商表单、启用状态和用量脚本命令与 Pi 共用 */
+  /** Pi-compatible apps：共用供应商表单、启用状态和用量脚本命令 */
   piFamily: boolean;
   /**
    * 切换只替换关键字段：供应商编辑器显示「切到这个供应商之后配置文件的样子」，由后端
@@ -244,6 +244,20 @@ export const APP_SPECS = {
     editorView: false,
     officialSubscription: false,
   },
+  "omo-native": {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: false,
+    mcp: false,
+    prompts: false,
+    plugins: false,
+    managedAccount: false,
+    piFamily: true,
+    editorView: false,
+    officialSubscription: false,
+  },
   copilot: {
     localProxy: false,
     routeMode: false,
@@ -349,4 +363,13 @@ export function appHas<Cap extends keyof AppCaps>(
     Object.prototype.hasOwnProperty.call(APP_SPECS, app) &&
     APP_SPECS[app as AppId][cap]
   );
+}
+
+/**
+ * 表单是否由 `PiProviderForm` 渲染。OmO Native 的 live 状态属于 Pi 家族
+ * （`piFamily`），但它的新增 / 编辑用的是通用表单（OMO 预设 + agent 模型卡），
+ * 不是 Pi 表单，所以不能只看 `piFamily`。
+ */
+export function appUsesPiProviderForm(appId: string): boolean {
+  return appId !== "omo-native" && appHas(appId, "piFamily");
 }

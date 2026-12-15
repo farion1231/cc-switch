@@ -1,5 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { OmoLocalFileData } from "@/types/omo";
+import type { OmoLocalFileData, OmoNativeAgentModels } from "@/types/omo";
+
+export const omoNativeApi = {
+  readAgentModels: (): Promise<OmoNativeAgentModels> =>
+    invoke("read_omo_native_agent_models"),
+  writeAgentModels: (
+    agents: Record<string, unknown>,
+    categories: Record<string, unknown>,
+  ): Promise<OmoNativeAgentModels> =>
+    invoke("write_omo_native_agent_models", { agents, categories }),
+};
 
 export const omoApi = {
   readLocalFile: (): Promise<OmoLocalFileData> => invoke("read_omo_local_file"),

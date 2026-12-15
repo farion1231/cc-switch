@@ -19,6 +19,8 @@ export interface AppsPageMocks {
   getConfigStatus: Mock;
   isDesktopAppInstalled: Mock;
   getAgyDesktopStatus: Mock;
+  getOmoDesktopStatus?: Mock;
+  openExternal?: Mock;
   probeToolInstallations: Mock;
   listToolInstallations: Mock;
   runToolLifecycleAction: Mock;
@@ -44,6 +46,12 @@ export interface AppsPageMocks {
     installPath: string | null;
     dataDirExists: boolean;
   };
+  omoDesktopStatus?: {
+    supported: boolean;
+    installed: boolean;
+    version: string | null;
+    installPath: string | null;
+  };
 }
 
 export interface AppsPageToolState {
@@ -58,6 +66,20 @@ export function createToolState(): AppsPageToolState {
     outdated: new Set<string>(),
     missing: new Set<string>(),
   };
+}
+
+export function failToolDetection(mocks: AppsPageMocks, tool: string) {
+  const previous = mocks.getToolVersions.getMockImplementation();
+  if (!previous) {
+    throw new Error(
+      `getToolVersions has no implementation to wrap for ${tool}`,
+    );
+  }
+  mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+    ((await previous(tools)) as ToolVersions).map((item) =>
+      item.name === tool ? { ...item, error: "version probe failed" } : item,
+    ),
+  );
 }
 
 export function deferred<T>() {
@@ -209,6 +231,18 @@ export function resetAppsPageMocks(
     installPath: null,
     dataDirExists: false,
   };
+  if (mocks.omoDesktopStatus) {
+    mocks.omoDesktopStatus = {
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+    };
+  }
+  mocks.getOmoDesktopStatus
+    ?.mockReset()
+    .mockImplementation(async () => mocks.omoDesktopStatus);
+  mocks.openExternal?.mockReset();
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,
     path: "/home/me/.workbuddy",

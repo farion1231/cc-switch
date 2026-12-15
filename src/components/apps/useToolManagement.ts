@@ -58,6 +58,7 @@ export const TOOL_NAMES = [
   "omp",
   "copilot",
   "codebuddy",
+  "omo-native",
   // Qoder CLI 的国际版 / 国内版：应用页只显示设置里选的那一个
   "qoder",
   "qodercn",
@@ -275,6 +276,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
   codebuddy: "CodeBuddy CLI",
+  "omo-native": "OmO Native CLI",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
 };
@@ -301,6 +303,7 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   omp: "omp",
   copilot: "copilot",
   codebuddy: "codebuddy",
+  "omo-native": "omo-native",
   qoder: "qoder",
   qodercn: "qoder",
 };

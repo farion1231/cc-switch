@@ -1,5 +1,5 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { piApi } from "@/lib/api/pi";
+import { piApi, type PiCurrentStateAppId } from "@/lib/api/pi";
 import type { AppIdWith } from "@/config/appSpecs";
 
 export const piKeys = {
@@ -10,7 +10,7 @@ export const piKeys = {
 
 export const invalidatePiProviderCaches = async (
   queryClient: QueryClient,
-  app: AppIdWith<"piFamily"> = "pi",
+  app: PiCurrentStateAppId = "pi",
 ) => {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: [app, "currentState"] }),
@@ -32,7 +32,7 @@ export const invalidatePiDirectoryCaches = async (
 
 export function usePiCurrentState(
   enabled = true,
-  app: AppIdWith<"piFamily"> = "pi",
+  app: PiCurrentStateAppId = "pi",
 ) {
   return useQuery({
     queryKey: [app, "currentState"],

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   opencodeProviderPresets,
+  omoNativeProviderPresets,
   opencodeNpmPackages,
   OPENCODE_PRESET_MODEL_VARIANTS,
 } from "@/config/opencodeProviderPresets";
@@ -256,5 +257,26 @@ describe("SiliconFlow OpenCode provider presets", () => {
       kind: "single",
       dimension: "region",
     });
+  });
+});
+
+describe("OmO Native provider presets", () => {
+  it("mirrors the OpenCode catalog except its plugin entries, then adds OMO", () => {
+    const shared = opencodeProviderPresets.filter(
+      (preset) =>
+        preset.category !== "omo" && preset.category !== "omo-slim",
+    );
+
+    expect(omoNativeProviderPresets).toHaveLength(shared.length + 1);
+    expect(omoNativeProviderPresets.slice(0, -1)).toEqual(shared);
+
+    const plugins = omoNativeProviderPresets.filter(
+      (preset) =>
+        preset.category === "omo" || preset.category === "omo-slim",
+    );
+    expect(plugins.map((preset) => preset.name)).toEqual(["OMO"]);
+    expect(plugins[0].websiteUrl).toBe(
+      "https://github.com/code-yeongyu/oh-my-openagent",
+    );
   });
 });

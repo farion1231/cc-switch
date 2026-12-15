@@ -14,6 +14,7 @@ export type AppId =
   | "mcode"
   | "agy"
   | "omp"
+  | "omo-native"
   | "copilot"
   | "workbuddy"
   | "codebuddy"

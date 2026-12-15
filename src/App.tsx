@@ -431,7 +431,14 @@ function App() {
   const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
-  const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
+  const { data: piCurrentState } = usePiCurrentState(
+    activeApp === "pi" || activeApp === "omp" || activeApp === "omo-native",
+    activeApp === "omo-native"
+      ? "omo-native"
+      : activeApp === "omp"
+        ? "omp"
+        : "pi",
+  );
   const providers = useMemo(() => data?.providers ?? {}, [data]);
   const currentProviderId = data?.currentProviderId ?? "";
   const isOpenClawView = activeApp === "openclaw" && isAppPage(currentView);
@@ -462,20 +469,33 @@ function App() {
         );
       });
       toast.success(
-        t(`${app}.provider.enabled`, {
-          defaultValue: "已在 Pi 中启用",
-        }),
+        app === "omo-native"
+          ? t("notifications.addToConfigSuccess", {
+              defaultValue: "已添加到配置",
+            })
+          : t(`${app}.provider.enabled`, {
+              defaultValue: "已在 Pi 中启用",
+            }),
         { closeButton: true },
       );
     } catch (error) {
       const detail = extractErrorMessage(error);
       toast.error(
-        t(`${app}.provider.enableFailed`, {
-          defaultValue: "无法在 Pi 中启用此供应商",
-        }),
+        app === "omo-native"
+          ? t("notifications.addFailed", {
+              error: detail || t("common.unknown"),
+              defaultValue: "添加到 OMO 配置失败",
+            })
+          : t(`${app}.provider.enableFailed`, {
+              defaultValue: "无法在 Pi 中启用此供应商",
+            }),
         {
           description:
-            translatePiProviderMutationError(detail, t) || detail || undefined,
+            app === "omo-native"
+              ? undefined
+              : translatePiProviderMutationError(detail, t) ||
+                detail ||
+                undefined,
           closeButton: true,
         },
       );
@@ -1291,7 +1311,8 @@ function App() {
       activeApp === "hermes" ||
       activeApp === "zcode" ||
       activeApp === "pi" ||
-      activeApp === "omp"
+      activeApp === "omp" ||
+      activeApp === "omo-native"
     ) {
       let liveProviderIds: string[] = [];
       try {
@@ -1321,7 +1342,11 @@ function App() {
                         queryKey: [activeApp, "currentState"],
                         queryFn: () =>
                           piApi.getCurrentState(
-                            activeApp === "omp" ? "omp" : "pi",
+                            activeApp === "omo-native"
+                              ? "omo-native"
+                              : activeApp === "omp"
+                                ? "omp"
+                                : "pi",
                           ),
                       })
                     ).enabledProviderIds;
@@ -1428,11 +1453,15 @@ function App() {
             name: confirmAction.provider.name,
           });
     const isPiGlobalDefault =
-      activeApp === "pi" &&
+      (activeApp === "pi" || activeApp === "omo-native") &&
       piCurrentState?.defaultProviderId === confirmAction.provider.id;
 
     return isPiGlobalDefault
-      ? `${message}\n\n${t("confirm.piDefaultProviderWarning")}`
+      ? `${message}\n\n${t(
+          activeApp === "omo-native"
+            ? "confirm.omoNativeDefaultProviderWarning"
+            : "confirm.piDefaultProviderWarning",
+        )}`
       : message;
   }, [activeApp, confirmAction, piCurrentState?.defaultProviderId, t]);
 

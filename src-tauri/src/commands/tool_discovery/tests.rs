@@ -1492,3 +1492,65 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
         "system"
     );
 }
+
+/// 旧版 `oh-my-opencode` 插件也提供 `omo` 命令，但那指向插件自己的 JS；
+/// 它不能被当成 OmO Native 独立版，否则会拿独立版的发布号提示一次跨产品的「升级」。
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn omo_entries_require_the_standalone_cli_or_its_npm_package() {
+    let plugin_dir = tempfile::tempdir().unwrap();
+    let plugin_bin = plugin_dir.path().join("bin");
+    std::fs::create_dir_all(&plugin_bin).unwrap();
+    let plugin_target = plugin_dir
+        .path()
+        .join("lib/node_modules/oh-my-opencode/bin/oh-my-opencode.js");
+    std::fs::create_dir_all(plugin_target.parent().unwrap()).unwrap();
+    std::fs::write(&plugin_target, "#!/usr/bin/env node\n").unwrap();
+    let plugin_launcher = plugin_bin.join("omo");
+    std::os::unix::fs::symlink(&plugin_target, &plugin_launcher).unwrap();
+    assert!(!tool_entry_is_owned(
+        "omo-native",
+        &plugin_launcher,
+        &plugin_target
+    ));
+
+    let npm_dir = tempfile::tempdir().unwrap();
+    let npm_bin = npm_dir.path().join("bin");
+    std::fs::create_dir_all(&npm_bin).unwrap();
+    let package = npm_dir.path().join("lib/node_modules/omo-ai");
+    std::fs::create_dir_all(package.join("bin")).unwrap();
+    std::fs::write(package.join("package.json"), r#"{"name":"omo-ai"}"#).unwrap();
+    let npm_target = package.join("bin/omo.js");
+    std::fs::write(&npm_target, "launcher").unwrap();
+    let npm_launcher = npm_bin.join("omo");
+    std::os::unix::fs::symlink(&npm_target, &npm_launcher).unwrap();
+    assert!(tool_entry_is_owned(
+        "omo-native",
+        &npm_launcher,
+        &npm_target
+    ));
+
+    let native = npm_dir.path().join("omo");
+    std::fs::write(&native, [0xcfu8, 0xfa, 0xed, 0xfe]).unwrap();
+    assert!(tool_entry_is_owned("omo-native", &native, &native));
+
+    // 本地构建版：入口是一个 sh 启动脚本，回执里还记着改过 .zshrc。
+    let dev_dir = tempfile::tempdir().unwrap();
+    let dev_entry = dev_dir.path().join("omo");
+    std::fs::write(&dev_entry, "#!/bin/sh\nexec node omo.js \"$@\"\n").unwrap();
+    std::fs::write(
+        dev_dir.path().join(".omo-install.json"),
+        format!(
+            r#"{{"schema":1,"method":"standalone","binPath":"{}","profileEdits":["/Users/me/.zshrc"]}}"#,
+            dev_entry.display()
+        ),
+    )
+    .unwrap();
+    assert!(tool_entry_is_owned("omo-native", &dev_entry, &dev_entry));
+
+    assert!(tool_entry_is_owned(
+        "claude",
+        &plugin_launcher,
+        &plugin_target
+    ));
+}

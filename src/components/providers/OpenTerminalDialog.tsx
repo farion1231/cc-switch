@@ -154,6 +154,9 @@ export function terminalAvailable(
   appId: AppId,
   isCurrent: boolean,
 ): boolean {
+  // OmO Native's default provider lives in settings.json and remains user-managed.
+  // A provider-specific launch button would imply that CC Switch changes that default.
+  if (appId === "omo-native") return false;
   if (appId === "grokbuild") return isCurrent;
   if (appId !== "codex") return true;
   if (terminalNeedsRoute(provider, appId)) return true;
