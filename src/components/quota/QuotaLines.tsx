@@ -18,7 +18,6 @@ import {
   hasLiveQuotaLine,
   isValidTimestampMs,
   lineHint,
-  pickLines,
   resetText,
   resolveQuotaLine,
   type QuotaBreakdown,
@@ -227,8 +226,10 @@ interface QuotaLinesProps {
   onRefresh?: () => unknown;
   /** 不可刷新时悬停说明原因（替代「点击重新查询」） */
   refreshHint?: string;
-  /** 展示历史快照时在第二行显式标出「xx 更新」（多档额度并入第一行，保持卡片两行高度） */
+  /** 历史快照下拉明细弹窗标题右侧标出「xx 更新」 */
   showUpdatedAt?: boolean;
+  /** 历史快照卡片省略行尾重置倒计时（保留在悬停提示与明细弹窗中），避免多张快照卡因过期与否左右错位 */
+  hideReset?: boolean;
   /** 卡片上放不下的各档：整列做成一个下拉（Antigravity 四档，见 tierBreakdown） */
   breakdown?: QuotaBreakdown;
 }
@@ -248,6 +249,7 @@ export function QuotaLines({
   onRefresh,
   refreshHint,
   showUpdatedAt = false,
+  hideReset = false,
   breakdown,
 }: QuotaLinesProps) {
   const { t, i18n } = useTranslation();
@@ -271,27 +273,7 @@ export function QuotaLines({
   // 拆开布局时刷新区不止一块，悬停改用状态记（见下）
   const [hovered, setHovered] = useState(false);
   const ResultIcon = refresh.phase === "failed" ? X : Check;
-  const rows = (() => {
-    if (resolvedLines.length === 0) return [];
-    if (showUpdatedAt && hasQueriedAt) {
-      const updatedAtLine: QuotaLine = {
-        key: "snapshot_updated_at",
-        left: Infinity,
-        tone: "muted",
-        text: t("quota.updatedAt", {
-          time: formatRelativeTime(queriedAt!, now, t),
-        }),
-      };
-      const summaryRow =
-        resolvedLines.length === 1
-          ? [resolvedLines[0]]
-          : resolvedLines.every((line) => line.short)
-            ? pickLines(resolvedLines, 2)
-            : [pickLines(resolvedLines, 1)[0]];
-      return [summaryRow, [updatedAtLine]];
-    }
-    return cardRows(resolvedLines, max);
-  })();
+  const rows = cardRows(resolvedLines, max);
   const split = rows.some((row) => row.some((line) => line.breakdown));
   const layoutKind =
     rows.length === 0
@@ -331,8 +313,8 @@ export function QuotaLines({
     .filter(Boolean)
     .join("\n");
 
-  // 有一档带重置时间，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
-  const showReset = rows.some((row) => rowCountdown(row, now));
+  // 有一档带重置时间且未显式隐藏，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
+  const showReset = !hideReset && rows.some((row) => rowCountdown(row, now));
   // 有单档行带有效时间进度徽标时，为列宽额外预留 --w-quota-pace，避免长档名或非中文截断百分比
   const showPace = rows.some(
     (row) =>

@@ -1956,20 +1956,24 @@ describe("AgyAccountQuota", () => {
       }),
     );
 
-    render(<AgyAccountQuotaFooter accountId="b" inline isCurrent={false} />, {
-      wrapper: wrapperFor(newClient()),
-    });
+    const { container } = render(
+      <AgyAccountQuotaFooter accountId="b" inline isCurrent={false} />,
+      { wrapper: wrapperFor(newClient()) },
+    );
 
-    // 第二行显式标出快照时间，且没有刷新按钮/图标，不发 agy_account_quota
-    expect(await screen.findByText("2 小时前更新")).toBeInTheDocument();
+    // 卡片列保留原生两行档位、无刷新入口、省略行尾重置倒计时，不发送实时查询，且不在额度列塞入更新时间
+    expect(await screen.findByText(/Gemini 5 小时/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude 5 小时/)).toBeInTheDocument();
+    expect(screen.queryByText("2 小时前更新")).not.toBeInTheDocument();
+    expect(container.querySelector("span.font-mono")).toBeNull();
     expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
     expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: zh.quota.clickToRefresh }),
     ).not.toBeInTheDocument();
 
-    // 已过重置时间的旧 0% 降噪为中性灰态（不标红），第一行紧凑合并两档摘要
-    const cardZero = screen.getByText("Gemini 0%");
+    // 已过重置时间的旧 0% 降噪为中性灰态（不标红）
+    const cardZero = screen.getByText("Gemini 5 小时已用完");
     expect(cardZero.className).toContain("text-fg-3");
     expect(cardZero.className).not.toContain("text-red-500");
 

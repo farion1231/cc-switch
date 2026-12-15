@@ -1,8 +1,14 @@
-import type { ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Provider } from "@/types";
+import type { SubscriptionQuota } from "@/types/subscription";
+import { useNow } from "@/components/quota/QuotaLines";
+import {
+  formatRelativeTime,
+  isValidTimestampMs,
+} from "@/components/quota/quotaRules";
 import {
   managedAuthStatusQuery,
   xaiAuthStatusQuery,
@@ -16,28 +22,76 @@ function useResolvedAgyAccount(boundAccountId: string | null) {
   const account = targetAccountId
     ? data?.accounts.find((item) => item.id === targetAccountId)
     : undefined;
-  return { account };
+  const isReadOnlySnapshot = Boolean(
+    boundAccountId &&
+      data &&
+      (data.default_account_id !== boundAccountId ||
+        data.gateway_in_use === true),
+  );
+  return { account, isReadOnlySnapshot };
 }
 
-/** Antigravity 官方卡副标题（优先显示备注，否则账号邮箱，后接套餐），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
+/** 被动订阅磁盘快照缓存的 queriedAt，不发额外 IPC 请求。 */
+function useCachedAgySnapshotQueriedAt(
+  accountId: string | null,
+): number | null {
+  const queryClient = useQueryClient();
+  const subscribe = useCallback(
+    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
+    [queryClient],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    if (!accountId) return null;
+    const data = queryClient.getQueryData<SubscriptionQuota | null>([
+      "agy_oauth",
+      "last_quota",
+      accountId,
+    ]);
+    if (
+      data?.success !== true ||
+      !isValidTimestampMs(data.queriedAt) ||
+      data.queriedAt <= 0 ||
+      !Array.isArray(data.tiers) ||
+      data.tiers.length === 0
+    ) {
+      return null;
+    }
+    return data.queriedAt;
+  });
+}
+
+/** Antigravity 官方卡副标题（优先显示备注，否则账号邮箱，后接套餐与只读快照时间），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
 export function AgyOfficialSubtitle({
   boundAccountId,
   manualNote,
   planSuffix,
+  showSnapshotUpdatedAt = false,
   fallback,
 }: {
   boundAccountId: string | null;
   manualNote?: string;
   planSuffix: ReactNode;
+  showSnapshotUpdatedAt?: boolean;
   fallback: ReactNode;
 }) {
-  const { account } = useResolvedAgyAccount(boundAccountId);
+  const { t } = useTranslation();
+  const { account, isReadOnlySnapshot } = useResolvedAgyAccount(boundAccountId);
+  const snapshotQueriedAt = useCachedAgySnapshotQueriedAt(
+    showSnapshotUpdatedAt && isReadOnlySnapshot ? boundAccountId : null,
+  );
+  const now = useNow(snapshotQueriedAt !== null);
 
   if (!account) {
     return fallback;
   }
 
   const label = manualNote ?? account.login;
+  const updatedAtText =
+    snapshotQueriedAt !== null
+      ? t("quota.updatedAt", {
+          time: formatRelativeTime(snapshotQueriedAt, now, t),
+        })
+      : null;
 
   return (
     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
@@ -45,6 +99,11 @@ export function AgyOfficialSubtitle({
         {label}
       </span>
       {planSuffix}
+      {updatedAtText && (
+        <span className="-ms-0.5 shrink-0 tabular-nums text-fg-3">
+          · {updatedAtText}
+        </span>
+      )}
     </div>
   );
 }

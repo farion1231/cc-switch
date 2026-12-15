@@ -37,8 +37,10 @@ interface SubscriptionQuotaViewProps {
   refreshable?: boolean;
   /** 不可刷新时卡片悬停说明原因 */
   refreshHint?: string;
-  /** 卡片展示历史快照时在第二行标出「xx 更新」 */
+  /** 卡片历史快照下拉明细弹窗标题右侧标出「xx 更新」 */
   showUpdatedAt?: boolean;
+  /** 历史快照卡片省略行尾重置倒计时（保留在悬停提示与明细弹窗中） */
+  hideReset?: boolean;
   /**
    * 用于 `subscription.expiredHint` 的 {tool} 插值（CLI 命令名）；解耦了 hook 的 appId。
    * 不传＝账号由 CC Switch 自管（Codex / xAI OAuth），没有 CLI 命令可跑，提示改为去授权中心重新登录
@@ -243,11 +245,7 @@ export function tierLines(
     return {
       label,
       line: tierLine(t, tier, label, {
-        short: group
-          ? t(group)
-          : compact
-            ? label
-            : tierShortLabel(t, tier.name),
+        short: compact ? label : group ? label : tierShortLabel(t, tier.name),
         display,
         compact,
         paceDisabled,
@@ -366,6 +364,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
   refreshable = true,
   refreshHint,
   showUpdatedAt = false,
+  hideReset = false,
   appIdForExpiredHint,
   inline = false,
   display = "left",
@@ -467,6 +466,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
         onRefresh={onRefresh}
         refreshHint={refreshable ? undefined : refreshHint}
         showUpdatedAt={showUpdatedAt}
+        hideReset={hideReset}
         breakdown={
           tierBreakdown(t, quota.tiers || [], display, {
             queriedAt: quota.queriedAt,

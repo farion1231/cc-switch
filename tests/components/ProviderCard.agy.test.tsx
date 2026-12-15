@@ -513,4 +513,108 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
     expect(screen.getByText("bob@example.com")).toBeInTheDocument();
     expect(screen.getByText("· AI Pro")).toBeInTheDocument();
   });
+
+  it("shows read-only snapshot timestamp in subtitle only for non-current or gateway-in-use bound agy cards with cached snapshot", () => {
+    platform.mac = true;
+    const queriedAt = Date.now() - 3600_000;
+    const validSnapshot = {
+      success: true,
+      planName: "AI Pro",
+      queriedAt,
+      tiers: [
+        { name: "agy_gemini_five_hour", utilization: 30, resetsAt: null },
+      ],
+    };
+    const renderBoundCard = (
+      accountId: string,
+      {
+        authStatus = cachedAgyAuthStatus,
+        usageEnabled = true,
+        seedSnapshot = validSnapshot,
+      }: {
+        authStatus?: ManagedAuthStatus;
+        usageEnabled?: boolean;
+        seedSnapshot?: Record<string, unknown> | null;
+      } = {},
+    ) => {
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(agyAuthStatusQuery.queryKey, authStatus);
+      if (seedSnapshot !== null) {
+        queryClient.setQueryData(
+          ["agy_oauth", "last_quota", accountId],
+          seedSnapshot,
+        );
+      }
+      return render(
+        <QueryClientProvider client={queryClient}>
+          <ProviderCard
+            provider={{
+              ...agyOfficial,
+              meta: {
+                authBinding: {
+                  source: "managed_account",
+                  authProvider: "agy_oauth",
+                  accountId,
+                },
+                usage_script: {
+                  enabled: usageEnabled,
+                  language: "javascript",
+                  code: "",
+                  templateType: "official_subscription",
+                },
+              },
+            }}
+            appId="agy"
+            isCurrent={false}
+            presentation={{ chips: [], buttons: [] }}
+            onEdit={vi.fn()}
+            onDelete={vi.fn()}
+            onConfigureUsage={vi.fn()}
+            onOpenWebsite={vi.fn()}
+            onDuplicate={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    };
+
+    // 1. 非当前号 + 有有效 last_quota：副标题展示 · AI Pro · 更新时间
+    const nonCurrentRender = renderBoundCard("agy-other");
+    expect(screen.getByText("bob@example.com")).toBeInTheDocument();
+    expect(screen.getByText("· AI Pro")).toBeInTheDocument();
+    const updatedSpan = screen.getByText("· quota.updatedAt");
+    expect(updatedSpan).toHaveClass("text-fg-3");
+    nonCurrentRender.unmount();
+
+    // 2. 当前号且未开网关：即使存在 last_quota 缓存也不在副标题加快照时间
+    const activeRender = renderBoundCard("agy-active", {
+      authStatus: { ...cachedAgyAuthStatus, gateway_in_use: false },
+    });
+    expect(screen.getByText("alice@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("· quota.updatedAt")).not.toBeInTheDocument();
+    activeRender.unmount();
+
+    // 3. 当前号但开启了第三方网关：只读快照态，副标题展示更新时间
+    const gatewayRender = renderBoundCard("agy-active", {
+      authStatus: { ...cachedAgyAuthStatus, gateway_in_use: true },
+    });
+    expect(screen.getByText("alice@example.com")).toBeInTheDocument();
+    expect(screen.getByText("· quota.updatedAt")).toBeInTheDocument();
+    gatewayRender.unmount();
+
+    // 4. 非当前号但关闭了用量查询或快照为空：不展示更新时间
+    const disabledUsageRender = renderBoundCard("agy-other", {
+      usageEnabled: false,
+    });
+    expect(screen.queryByText("· quota.updatedAt")).not.toBeInTheDocument();
+    disabledUsageRender.unmount();
+
+    const emptyTiersRender = renderBoundCard("agy-other", {
+      seedSnapshot: { success: true, planName: "AI Pro", queriedAt, tiers: [] },
+    });
+    expect(screen.queryByText("· quota.updatedAt")).not.toBeInTheDocument();
+    emptyTiersRender.unmount();
+
+    renderBoundCard("agy-other", { seedSnapshot: null });
+    expect(screen.queryByText("· quota.updatedAt")).not.toBeInTheDocument();
+  });
 });
