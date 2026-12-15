@@ -66,9 +66,13 @@ export function AddProviderDialog({
   onOpenAuthCenter,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
-  // 统一供应商只能同步到这三个应用（`UniversalProviderApps`）
+  // 统一供应商只能同步到 `UniversalProviderApps` 中的应用
   const showUniversalTab =
-    appId === "claude" || appId === "codex" || appId === "gemini";
+    appId === "claude" ||
+    appId === "codex" ||
+    appId === "gemini" ||
+    appId === "openclaw" ||
+    appId === "pi";
   // 两步：先选预设，再填写（每次打开都从第 1 步开始）
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);

@@ -53,6 +53,8 @@ export function UniversalProviderFormModal({
   const [claudeEnabled, setClaudeEnabled] = useState(true);
   const [codexEnabled, setCodexEnabled] = useState(true);
   const [geminiEnabled, setGeminiEnabled] = useState(true);
+  const [openclawEnabled, setOpenclawEnabled] = useState(false);
+  const [piEnabled, setPiEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -77,6 +79,8 @@ export function UniversalProviderFormModal({
       setClaudeEnabled(editingProvider.apps.claude);
       setCodexEnabled(editingProvider.apps.codex);
       setGeminiEnabled(editingProvider.apps.gemini);
+      setOpenclawEnabled(editingProvider.apps.openclaw ?? false);
+      setPiEnabled(editingProvider.apps.pi ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -96,6 +100,8 @@ export function UniversalProviderFormModal({
       setClaudeEnabled(defaultPreset.defaultApps.claude);
       setCodexEnabled(defaultPreset.defaultApps.codex);
       setGeminiEnabled(defaultPreset.defaultApps.gemini);
+      setOpenclawEnabled(defaultPreset.defaultApps.openclaw ?? false);
+      setPiEnabled(defaultPreset.defaultApps.pi ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -109,6 +115,8 @@ export function UniversalProviderFormModal({
         setClaudeEnabled(preset.defaultApps.claude);
         setCodexEnabled(preset.defaultApps.codex);
         setGeminiEnabled(preset.defaultApps.gemini);
+        setOpenclawEnabled(preset.defaultApps.openclaw ?? false);
+        setPiEnabled(preset.defaultApps.pi ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -117,7 +125,11 @@ export function UniversalProviderFormModal({
 
   // 更新模型配置
   const updateModel = useCallback(
-    (app: "claude" | "codex" | "gemini", field: string, value: string) => {
+    (
+      app: "claude" | "codex" | "gemini" | "openclaw" | "pi",
+      field: string,
+      value: string,
+    ) => {
       setModels((prev) => ({
         ...prev,
         [app]: {
@@ -205,6 +217,8 @@ requires_openai_auth = true`;
             claude: claudeEnabled,
             codex: codexEnabled,
             gemini: geminiEnabled,
+            openclaw: openclawEnabled,
+            pi: piEnabled,
           },
           models,
         }
@@ -222,6 +236,8 @@ requires_openai_auth = true`;
         claude: claudeEnabled,
         codex: codexEnabled,
         gemini: geminiEnabled,
+        openclaw: openclawEnabled,
+        pi: piEnabled,
       };
       provider.models = models;
       provider.websiteUrl = websiteUrl.trim() || undefined;
@@ -240,6 +256,8 @@ requires_openai_auth = true`;
     claudeEnabled,
     codexEnabled,
     geminiEnabled,
+    openclawEnabled,
+    piEnabled,
     models,
     selectedPreset,
     onSave,
@@ -264,6 +282,8 @@ requires_openai_auth = true`;
             claude: claudeEnabled,
             codex: codexEnabled,
             gemini: geminiEnabled,
+            openclaw: openclawEnabled,
+            pi: piEnabled,
           },
           models,
         }
@@ -281,6 +301,8 @@ requires_openai_auth = true`;
         claude: claudeEnabled,
         codex: codexEnabled,
         gemini: geminiEnabled,
+        openclaw: openclawEnabled,
+        pi: piEnabled,
       };
       provider.models = models;
       provider.websiteUrl = websiteUrl.trim() || undefined;
@@ -298,6 +320,8 @@ requires_openai_auth = true`;
     claudeEnabled,
     codexEnabled,
     geminiEnabled,
+    openclawEnabled,
+    piEnabled,
     models,
     selectedPreset,
   ]);
@@ -515,6 +539,21 @@ requires_openai_auth = true`;
                 onCheckedChange={setGeminiEnabled}
               />
             </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">OpenClaw</span>
+              </div>
+              <Switch
+                checked={openclawEnabled}
+                onCheckedChange={setOpenclawEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">Pi</span>
+              </div>
+              <Switch checked={piEnabled} onCheckedChange={setPiEnabled} />
+            </div>
           </div>
         </div>
 
@@ -630,6 +669,64 @@ requires_openai_auth = true`;
                   }
                   placeholder="gemini-2.5-pro"
                 />
+              </div>
+            </div>
+          )}
+
+          {/* OpenClaw 模型（累加式应用：协议与模型） */}
+          {openclawEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">OpenClaw</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.openclaw?.api || ""}
+                    onChange={(e) => updateModel("openclaw", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.openclaw?.model || ""}
+                    onChange={(e) => updateModel("openclaw", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Pi 模型（累加式应用：协议与模型） */}
+          {piEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">Pi</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.pi?.api || ""}
+                    onChange={(e) => updateModel("pi", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.pi?.model || ""}
+                    onChange={(e) => updateModel("pi", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
               </div>
             </div>
           )}

@@ -950,6 +950,16 @@ export interface UniversalProviderApps {
   claude: boolean;
   codex: boolean;
   gemini: boolean;
+  openclaw?: boolean;
+  pi?: boolean;
+}
+
+// 累加式应用（OpenClaw、Pi）的模型配置
+export interface AdditiveModelConfig {
+  api?: string; // "openai-completions" | "anthropic-messages" | "openai-responses"
+  model?: string;
+  contextWindow?: number;
+  maxTokens?: number;
 }
 
 // Claude 模型配置
@@ -976,6 +986,8 @@ export interface UniversalProviderModels {
   claude?: ClaudeModelConfig;
   codex?: CodexModelConfig;
   gemini?: GeminiModelConfig;
+  openclaw?: AdditiveModelConfig;
+  pi?: AdditiveModelConfig;
 }
 
 // 统一供应商（跨应用共享配置）

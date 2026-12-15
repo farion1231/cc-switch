@@ -577,7 +577,7 @@ context_window = 500000
         />,
       );
       await screen.findByRole("button", { name: "common.add" });
-      const expected = ["claude", "codex", "gemini"].includes(appId)
+      const expected = ["claude", "codex", "gemini", "openclaw", "pi"].includes(appId)
         ? "function"
         : "undefined";
       expect(universalProps.onUniversalPresetSelect).toBeTypeOf(expected);
