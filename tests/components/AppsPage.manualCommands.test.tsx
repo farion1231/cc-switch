@@ -1402,134 +1402,82 @@ describe("AppsPage install commands", () => {
     }
   });
 
-  it("shows Windows direct install button only on the preferred terminal entry", async () => {
-    const agent = vi
-      .spyOn(navigator, "userAgent", "get")
-      .mockReturnValue("Windows NT 10.0");
-    const platform = vi
-      .spyOn(navigator, "platform", "get")
-      .mockReturnValue("Win32");
-    try {
-      const user = userEvent.setup();
-      let view = await renderApps();
-      await openInstallCommands(user);
-      let dialog = within(screen.getByRole("dialog"));
-      expect(
-        dialog.getByRole("button", {
-          name: "settings.toolInstall Command Prompt (CMD)",
-        }),
-      ).toBeEnabled();
-      expect(
-        dialog.getByRole("button", { name: "settings.toolInstall npm" }),
-      ).toBeEnabled();
-      expect(
-        dialog.queryByRole("button", {
-          name: "settings.toolInstall PowerShell",
-        }),
-      ).toBeNull();
-      expect(
-        dialog.queryByRole("button", { name: "settings.toolInstall WinGet" }),
-      ).toBeNull();
-      await user.click(
-        dialog.getByRole("button", {
-          name: "settings.toolInstall Command Prompt (CMD)",
-        }),
-      );
-      expect(mocks.runToolLifecycleAction).toHaveBeenLastCalledWith(
-        ["claude"],
-        "install",
-        {},
-        undefined,
-        undefined,
-        "cmd",
-      );
-      await user.click(dialog.getByRole("button", { name: "common.close" }));
-      await waitForOverlayTransition();
-      view.unmount();
+  it.each([
+    { preference: "default", terminal: "cmd" },
+    { preference: "powershell", terminal: "powershell" },
+    { preference: "wt", terminal: "powershell" },
+  ])(
+    "shows Windows direct install actions for $preference and launches $terminal",
+    async ({ preference, terminal }) => {
+      const agent = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      const platform = vi
+        .spyOn(navigator, "platform", "get")
+        .mockReturnValue("Win32");
+      try {
+        if (preference !== "default") {
+          mocks.settings = { preferredTerminal: preference };
+        }
+        const user = userEvent.setup();
+        await renderApps();
+        const dialog = await openInstallCommands(user);
+        const cmd = "settings.toolInstall Command Prompt (CMD)";
+        const powershell = "settings.toolInstall PowerShell";
+        const install = dialog.getByRole("button", {
+          name: terminal === "cmd" ? cmd : powershell,
+        });
+        expect(install).toBeEnabled();
+        expect(
+          dialog.getByRole("button", { name: "settings.toolInstall npm" }),
+        ).toBeEnabled();
+        if (preference === "wt") {
+          expect(dialog.getByRole("button", { name: cmd })).toBeEnabled();
+        } else {
+          expect(
+            dialog.queryByRole("button", {
+              name: terminal === "cmd" ? powershell : cmd,
+            }),
+          ).toBeNull();
+          expect(
+            dialog.queryByRole("button", {
+              name: "settings.toolInstall WinGet",
+            }),
+          ).toBeNull();
+        }
+        await user.click(install);
+        expect(mocks.runToolLifecycleAction).toHaveBeenLastCalledWith(
+          ["claude"],
+          "install",
+          {},
+          undefined,
+          undefined,
+          terminal,
+        );
 
-      mocks.settings = { preferredTerminal: "powershell" };
-      view = await renderApps();
-      await openInstallCommands(user);
-      dialog = within(screen.getByRole("dialog"));
-      expect(
-        dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
-      ).toBeEnabled();
-      expect(
-        dialog.getByRole("button", { name: "settings.toolInstall npm" }),
-      ).toBeEnabled();
-      expect(
-        dialog.queryByRole("button", {
-          name: "settings.toolInstall Command Prompt (CMD)",
-        }),
-      ).toBeNull();
-      expect(
-        dialog.queryByRole("button", { name: "settings.toolInstall WinGet" }),
-      ).toBeNull();
-      await user.click(
-        dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
-      );
-      expect(mocks.runToolLifecycleAction).toHaveBeenLastCalledWith(
-        ["claude"],
-        "install",
-        {},
-        undefined,
-        undefined,
-        "powershell",
-      );
-      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
-      expect(
-        dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
-      ).toBeEnabled();
-      await user.click(dialog.getByRole("button", { name: "Hermes" }));
-      expect(
-        dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
-      ).toBeEnabled();
-      await user.click(dialog.getByRole("button", { name: "common.close" }));
-      await waitForOverlayTransition();
-      view.unmount();
-
-      mocks.settings = { preferredTerminal: "wt" };
-      view = await renderApps();
-      await openInstallCommands(user);
-      dialog = within(screen.getByRole("dialog"));
-      expect(
-        dialog.getByRole("button", {
-          name: "settings.toolInstall PowerShell",
-        }),
-      ).toBeEnabled();
-      expect(
-        dialog.getByRole("button", {
-          name: "settings.toolInstall Command Prompt (CMD)",
-        }),
-      ).toBeEnabled();
-      expect(
-        dialog.getByRole("button", { name: "settings.toolInstall npm" }),
-      ).toBeEnabled();
-      await user.click(
-        dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
-      );
-      expect(mocks.runToolLifecycleAction).toHaveBeenLastCalledWith(
-        ["claude"],
-        "install",
-        {},
-        undefined,
-        undefined,
-        "powershell",
-      );
-      expect(
-        dialog.getByRole("button", { name: "common.copy PowerShell" }),
-      ).toBeEnabled();
-      expect(
-        dialog.getByRole("button", {
-          name: "common.copy Command Prompt (CMD)",
-        }),
-      ).toBeEnabled();
-      view.unmount();
-    } finally {
-      agent.mockRestore();
-      platform.mockRestore();
-    }
-  });
+        if (preference === "powershell") {
+          for (const name of ["Antigravity CLI", "Hermes"]) {
+            await user.click(dialog.getByRole("button", { name }));
+            expect(
+              dialog.getByRole("button", { name: powershell }),
+            ).toBeEnabled();
+          }
+        } else if (preference === "wt") {
+          expect(
+            dialog.getByRole("button", { name: "common.copy PowerShell" }),
+          ).toBeEnabled();
+          expect(
+            dialog.getByRole("button", {
+              name: "common.copy Command Prompt (CMD)",
+            }),
+          ).toBeEnabled();
+        }
+      } finally {
+        agent.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
 
   it("keeps Windows terminal install button available to retry when native install exists", async () => {
     const agent = vi
