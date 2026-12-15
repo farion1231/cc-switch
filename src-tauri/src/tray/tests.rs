@@ -2868,6 +2868,80 @@ fn stepcode_official_card_opens_app_instead_of_adding_a_model() {
     ));
 }
 
+#[test]
+#[serial_test::serial]
+fn stepcode_bound_official_cards_follow_local_accounts_in_tray_snapshot() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = crate::test_support::EnvVars::new()
+        .set("CC_SWITCH_TEST_HOME", home.path())
+        .set("HOME", home.path());
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    let app = AppType::StepCode;
+    let bound_card = |id: &str, account_id: &str| {
+        let mut card = provider(serde_json::json!({}), serde_json::json!({}));
+        card.id = id.into();
+        card.name = format!("Step Plan ({account_id})");
+        card.category = Some("official".into());
+        card.meta = Some(crate::provider::ProviderMeta {
+            auth_binding: Some(crate::provider::AuthBinding {
+                source: crate::provider::AuthBindingSource::ManagedAccount,
+                auth_provider: Some("stepcode_oauth".into()),
+                account_id: Some(account_id.into()),
+            }),
+            ..Default::default()
+        });
+        card
+    };
+    state
+        .db
+        .save_provider(&app, &bound_card("step-saved", "acct-saved"))
+        .unwrap();
+    state
+        .db
+        .save_provider(&app, &bound_card("step-missing", "acct-missing"))
+        .unwrap();
+
+    let data_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(
+        data_dir.join("stepcode_accounts.json"),
+        serde_json::json!({
+            "version": 1,
+            "accounts": {
+                "acct-saved": {
+                    "id": "acct-saved",
+                    "profile": "step_plan",
+                    "login": "saved@step.test",
+                    "auth_entry": {"type": "oauth"},
+                    "authenticated_at": 100
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let accounts = TrayAccountLabels::load_from_disk(&data_dir);
+    assert!(accounts.contains(&app, "acct-saved"));
+    assert!(!accounts.contains(&app, "acct-missing"));
+
+    let snapshot = collect_app_snapshot(
+        &state,
+        &en(),
+        &crate::settings::AppSettings::default(),
+        &app,
+        None,
+        &[],
+        &accounts,
+    )
+    .unwrap();
+    let ids: Vec<_> = snapshot.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["step-saved"]);
+}
+
 struct AdditiveTrayFixture {
     previous_settings: crate::settings::AppSettings,
     _env: crate::test_support::EnvVars,

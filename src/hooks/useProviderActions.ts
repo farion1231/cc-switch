@@ -31,7 +31,10 @@ import {
 } from "@/lib/query";
 import { usageKeys } from "@/lib/query/usage";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translatePiProviderMutationError,
+} from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
@@ -479,8 +482,10 @@ export function useProviderActions(
             { closeButton: true },
           );
         } catch (error) {
+          const raw = extractErrorMessage(error);
           toast.error(
-            extractErrorMessage(error) ||
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
               t("notifications.openclawDefaultModelSetFailed", {
                 defaultValue: "设置默认模型失败",
               }),
@@ -506,8 +511,10 @@ export function useProviderActions(
             { closeButton: true },
           );
         } catch (error) {
+          const raw = extractErrorMessage(error);
           toast.error(
-            extractErrorMessage(error) ||
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
               t("notifications.openclawDefaultModelSetFailed", {
                 defaultValue: "设置默认模型失败",
               }),

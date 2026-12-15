@@ -600,11 +600,9 @@ export function ProviderCard({
             />
           ) : isStepcodeOfficial ? (
             <StepcodeOfficialAccountLine
-              provider={provider}
               accountId={stepcodeAccountId}
               manualNote={manualNote}
               planSuffix={planSuffix()}
-              onEdit={onEdit}
             />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
             <WorkBuddyOfficialAccountLine provider={provider} />

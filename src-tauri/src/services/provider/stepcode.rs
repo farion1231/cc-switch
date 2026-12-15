@@ -577,4 +577,31 @@ mod tests {
         assert!(Svc::set_stepcode_default_model(&s, "inactive", None).is_err());
         assert_eq!(fs::read(mpath()).unwrap(), native_before);
     }
+
+    #[test]
+    #[serial_test::serial]
+    fn provider_delete_waits_for_stepcode_switch_lock() {
+        let (_a, s) = env();
+        Svc::add(&s, APP, p_id("locked-del"), true).unwrap();
+
+        let guard = futures::executor::block_on(s.proxy_service.lock_switch_for_app("stepcode"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state_bg = s.clone();
+        let handle = std::thread::spawn(move || {
+            let res = Svc::delete(&state_bg, APP, "locked-del");
+            tx.send(res).unwrap();
+        });
+
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(80))
+                .is_err(),
+            "ProviderService::delete must wait while the stepcode switch lock is held"
+        );
+        drop(guard);
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        handle.join().unwrap();
+        assert!(!live().contains_key("locked-del"));
+    }
 }

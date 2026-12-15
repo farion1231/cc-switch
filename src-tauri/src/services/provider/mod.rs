@@ -7549,9 +7549,13 @@ impl ProviderService {
         let _official_guard = if official_account_cards::auth_provider_for_app(&app_type).is_some()
             && !uses_native_lock(&app_type)
         {
-            Some(crate::mode::controller::lock_settled_blocking(
-                state, &app_type,
-            )?)
+            if app_type.spec().route_mode {
+                crate::mode::controller::lock_settled_blocking(state, &app_type)?
+            } else {
+                Some(futures::executor::block_on(
+                    state.proxy_service.lock_switch_for_app(app_type.as_str()),
+                ))
+            }
         } else {
             None
         };

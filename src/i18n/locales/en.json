@@ -5685,7 +5685,6 @@
       "invalid": "CC Switch couldn't read or recognize Step Code's sign-in. Check the sign-in in Step Code before switching accounts.",
       "statusLoadFailed": "Couldn't read Step Code accounts. Try again.",
       "empty": "No Step Code accounts yet. Click Add account to sign in, or add the account Step Code is signed in with.",
-      "login": "Sign in to new account",
       "current": "In use by Step Code",
       "removeNote": "Only removes CC Switch's copy. Step Code stays signed in.",
       "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer."

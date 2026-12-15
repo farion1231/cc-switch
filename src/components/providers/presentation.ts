@@ -890,9 +890,11 @@ function stepcodeOfficialItem(
   }
 
   if (isCurrentAccount) {
-    const switchingReason = state?.switchingId
-      ? t("stepcode.official.switching")
-      : undefined;
+    const disabledReason = account?.requiresReauth
+      ? t("stepcode.official.expired")
+      : state?.switchingId
+        ? t("stepcode.official.switching")
+        : undefined;
     return {
       added: true,
       item: {
@@ -904,7 +906,7 @@ function stepcodeOfficialItem(
               key: "setDefault",
               label: t("providerCard.action.setDefault"),
               onClick: () => switchAccount?.(p),
-              disabledReason: switchingReason,
+              disabledReason,
             },
           ],
         },

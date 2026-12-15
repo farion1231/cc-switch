@@ -5598,7 +5598,6 @@
       "invalid": "CC Switch, Step Code oturumunu okuyamadı veya tanıyamadı. Hesap değiştirmeden önce Step Code'daki oturumu kontrol edin.",
       "statusLoadFailed": "Step Code hesapları okunamadı. Tekrar deneyin.",
       "empty": "Henüz Step Code hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya Step Code'un oturum açtığı hesabı ekleyin.",
-      "login": "Yeni hesapla oturum aç",
       "current": "Step Code tarafından kullanılıyor",
       "removeNote": "Yalnızca CC Switch kopyasını kaldırır. Step Code oturumu açık kalır.",
       "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda tutulur ve senkronize edilmez. Başka bir bilgisayarda hesapları tekrar ekleyin."

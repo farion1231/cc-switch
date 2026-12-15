@@ -752,7 +752,10 @@ fn tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<
 /// Windows PowerShell installer,但跨 `wsl.exe` 边界后跑的是 Linux。这个 wrapper
 /// 强制生成 POSIX 版命令。
 #[cfg(target_os = "windows")]
-fn wsl_tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<String> {
+pub(super) fn wsl_tool_action_shell_command(
+    tool: &str,
+    action: ToolLifecycleAction,
+) -> Option<String> {
     match action {
         ToolLifecycleAction::Install => {
             let command = posix_install_command_for(tool);
@@ -1525,18 +1528,15 @@ fn pi_install_text(path: &Path, limit: u64) -> Option<String> {
     (text.len() as u64 <= limit).then_some(text)
 }
 
-/// 含空格才用 POSIX 单引号包一层,否则保持裸路径——命令展示更干净。
-/// claude / brew / volta / bun / npm 五个锚定分支共用,避免"含空格"判定漂移。
-///
-/// **仅按空格判定,不防其他 shell 元字符**(`$` / `` ` `` / `'` / `"` / `;` 等)。
-/// 调用方传入的是探测得到的可执行路径(`enumerate_tool_installations` 里来源于
-/// `Path::display()`),实际 macOS/Linux 上 home dir 名几乎不允许这类字符、
-/// npm/brew/volta/bun 也不会装到含这类字符的路径,与 diff 前内联在 npm 分支里的
-/// `if npm.contains(' ')` 实现等价。若未来要扩广,改成 `shell_single_quote` 无条件
-/// 包裹即可,但会失去"无空格时的清洁展示"。
+/// 仅在存在非安全裸字符（空格及各类 POSIX shell 元字符）时才用单引号包裹，
+/// 其余常见路径（字母数字及 `/`, `.`, `_`, `-`, `+`, `:`）保持裸路径——命令展示更干净。
 #[cfg(not(target_os = "windows"))]
 pub(super) fn quote_path_if_spaced(p: &str) -> String {
-    if p.contains(' ') {
+    if p.is_empty()
+        || !p
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | ':'))
+    {
         shell_single_quote(p)
     } else {
         p.to_string()
@@ -3224,8 +3224,8 @@ pub(super) fn plan_command_for(tool: &str, installs: &[ToolInstallation]) -> (Up
     {
         if wsl_distro_for_tool(tool).is_some() {
             let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
-                .unwrap_or_default();
-            return (UpdateCommand::Static(cmd), false);
+                .map_or(UpdateCommand::Unmanaged, UpdateCommand::Static);
+            return (cmd, false);
         }
     }
     (resolve_update_command(tool, installs), installs.len() >= 2)
@@ -4762,6 +4762,18 @@ mod tests {
         assert!(!command.contains("opencode-ai"));
     }
 
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn step_anchored_update_quotes_posix_shell_metacharacters_without_spaces() {
+        let bin = "/Users/o'brien/$(false)/bin/step";
+        let cmd = step_anchored_update_command_with_dir(bin, Some("/Users/o'brien/$(false)/bin"))
+            .unwrap();
+        assert_eq!(
+            cmd,
+            "STEP_INSTALL_DIR='/Users/o'\"'\"'brien/$(false)/bin' '/Users/o'\"'\"'brien/$(false)/bin/step' update"
+        );
+    }
+
     /// `.shim` 解析：scoop 复制的 shim.exe 与它同名同目录的那份文本文件。清单覆盖
     /// 引号 / 无引号、CRLF、BOM、`args =` 行、scoop 根目录自身含 `apps` 段、app 名与
     /// 命令名不同，以及认不出的形态（认不出必须返回 None，不许猜）。
@@ -5191,6 +5203,25 @@ mod tests {
                 "{explicit}"
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
+        }
+
+        #[test]
+        #[serial_test::serial]
+        fn step_wsl_override_resolves_distro_and_reports_unmanaged_update() {
+            let dir = tempfile::tempdir().unwrap();
+            let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+            let prev = crate::settings::get_settings();
+            let mut next = prev.clone();
+            next.stepcode_config_dir = Some(r"\\wsl$\Ubuntu\home\me\.stepcode".to_string());
+            crate::settings::update_settings(next).unwrap();
+
+            assert_eq!(wsl_distro_for_tool("step").as_deref(), Some("Ubuntu"));
+            assert_eq!(
+                plan_command_for("step", &[]),
+                (UpdateCommand::Unmanaged, false)
+            );
+
+            crate::settings::update_settings(prev).unwrap();
         }
     }
 
