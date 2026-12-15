@@ -112,7 +112,10 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       );
 
       if (cached) {
-        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingIds).toEqual([
+          "codex",
+          ...alphabeticalOrder.filter((app) => app !== "codex"),
+        ]);
         expect(pendingInstalledIds).toEqual(["codex"]);
       } else {
         expect(pendingIds.slice(0, 4)).toEqual([
@@ -404,11 +407,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "zcode",
   ];
 
-  it("orders each installation section by APP_IDS by default", async () => {
+  it("orders each installation section by name by default", async () => {
     missing.add("opencode").add("codex");
     await renderApps();
     expect(rowApps("appsPage.sectionInstalled")).toEqual(
-      APP_IDS.filter((app) => !missing.has(app)),
+      alphabeticalOrder.filter((app) => !missing.has(app)),
     );
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual([
       "codex",
@@ -504,7 +507,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     });
   });
 
-  it("orders rows by the saved app order within each section", async () => {
+  it("keeps installed apps in saved order and uninstalled apps alphabetical", async () => {
     missing.add("codex").add("hermes");
     mocks.settings = {
       appOrder: [
@@ -529,8 +532,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       "grokbuild",
     ]);
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual([
-      "hermes",
       "codex",
+      "hermes",
     ]);
     // 只有已安装的能拖
     expect(
@@ -557,10 +560,12 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       } as unknown as DragEndEvent);
     });
     const next = [
+      "agy",
       "claude-desktop",
+      "codebuddy",
       "codex",
       "claude",
-      ...APP_IDS.slice(APP_IDS.indexOf("codex") + 1),
+      ...alphabeticalOrder.slice(alphabeticalOrder.indexOf("codex") + 1),
     ];
     expect(mocks.updateSettings).toHaveBeenCalledWith({ appOrder: next });
     expect(mocks.autoSaveSettings).toHaveBeenCalledWith({ appOrder: next });
@@ -590,7 +595,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     ).toBeEnabled();
   });
 
-  it("upgrades CodeBuddy on its own", async () => {
+  it("upgrades CodeBuddy on its own with the original app order saved", async () => {
+    mocks.settings = { appOrder: [...APP_IDS] };
     outdated.add("codebuddy");
     const view = await renderApps();
     const names = Array.from(

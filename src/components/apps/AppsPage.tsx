@@ -367,11 +367,14 @@ export function AppsPage() {
     staleTime: 30_000,
   });
 
-  // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
+  // 已安装应用沿用保存的顺序，未安装应用始终按名称展示。
+  const baseOrder = settings?.appOrder?.length
+    ? settings.appOrder
+    : alphabeticalAppOrder;
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
-  // 拖动仍更新完整的基准顺序，分组只影响展示。
-  const appOrder = orderAppIds(settings?.appOrder);
+    useAppDisplayOrder({ ...settings, appOrder: baseOrder }, i18n.language, {
+      workbuddyStatusEnabled,
+    });
   const toRow = (app: AppId): Row =>
     app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app];
   const sections: RowSection[] = !hasInstalledGrouping
@@ -385,7 +388,12 @@ export function AppsPage() {
     : (
         [
           { key: "installed", apps: installedApps },
-          { key: "notInstalled", apps: notInstalledApps },
+          {
+            key: "notInstalled",
+            apps: alphabeticalAppOrder.filter((app) =>
+              notInstalledApps.includes(app),
+            ),
+          },
         ] as const
       )
         .map(({ key, apps }) => ({
@@ -503,6 +511,7 @@ export function AppsPage() {
   // 在整份顺序里移动：组内两行之间夹着的别组应用相对次序不变
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!settings || !over || active.id === over.id) return;
+    const appOrder = orderAppIds(baseOrder);
     const oldIndex = appOrder.indexOf(active.id as AppId);
     const newIndex = appOrder.indexOf(over.id as AppId);
     if (oldIndex === -1 || newIndex === -1) return;
