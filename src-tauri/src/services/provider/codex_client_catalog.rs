@@ -232,7 +232,7 @@ fn daemon_record() -> Option<(u32, u64)> {
 
 /// FILETIME（从 1601 年起的 100 纳秒数）换成 Unix 毫秒。
 #[cfg(any(windows, test))]
-fn filetime_to_unix_ms(filetime: u64) -> Option<u64> {
+pub(super) fn filetime_to_unix_ms(filetime: u64) -> Option<u64> {
     const UNIX_EPOCH_AS_FILETIME_MS: u64 = 11_644_473_600_000;
     (filetime / 10_000).checked_sub(UNIX_EPOCH_AS_FILETIME_MS)
 }
@@ -337,6 +337,34 @@ fn current_login_fingerprint() -> Option<String> {
     }
     let user = extract_codex_auth_user_identity(&auth);
     Some(sha256_hex(&serde_json::to_vec(&(account, user)).ok()?))
+}
+
+/// Limits the new restart action to running desktop instances that may still
+/// hold old config. This does not drive the existing warning or its dismissal.
+pub(crate) fn desktop_restart_targets(
+    store: &DeviceStore,
+    check_catalog: bool,
+) -> Vec<super::desktop_restart::DesktopClient> {
+    let processes = super::desktop_restart::codex_processes();
+    if processes.is_empty() {
+        return Vec::new();
+    }
+    let catalog =
+        check_catalog.then(|| (read_history(store, HISTORY_FILENAME), current_fingerprint()));
+    let login = current_login_fingerprint()
+        .map(|fingerprint| (read_history(store, LOGIN_HISTORY_FILENAME), fingerprint));
+    processes
+        .into_iter()
+        .filter(|app| {
+            catalog
+                .as_ref()
+                .is_some_and(|(history, current)| is_stale(history, current, app.started_ms))
+                || login.as_ref().is_some_and(|(history, current)| {
+                    history.len() > 1 && is_stale(history, current, app.started_ms)
+                })
+        })
+        .map(|app| app.client)
+        .collect()
 }
 
 /// 可能缓存旧账号或目录的客户端。`check_catalog` 只影响目录，账号检查不受模式限制。

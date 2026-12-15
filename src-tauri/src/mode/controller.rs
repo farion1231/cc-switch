@@ -1625,6 +1625,7 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
         notice,
         notice_reasons,
         stale_clients: None,
+        codex_desktop_restart_targets: Vec::new(),
         stale_revision: None,
         subagent_models,
     })
@@ -1639,11 +1640,20 @@ pub async fn stack_view_with_clients(state: &AppState, app: &AppType) -> Result<
     let mut view = stack_views(state, app)?;
     if matches!(app, AppType::Codex) {
         let check_catalog = view.notice != Some("routeOwnsCatalog");
-        (view.stale_clients, view.stale_revision) = codex_direct::off_runtime(move || {
-            let stale =
-                codex_client_catalog::stale_clients(&DeviceStore::for_device(), check_catalog);
+        (
+            view.stale_clients,
+            view.stale_revision,
+            view.codex_desktop_restart_targets,
+        ) = codex_direct::off_runtime(move || {
+            let store = DeviceStore::for_device();
+            let stale = codex_client_catalog::stale_clients(&store, check_catalog);
             let revision = stale.map(|_| codex_client_catalog::revision());
-            (stale, revision)
+            let targets = if stale.is_some_and(|clients| clients.others) {
+                codex_client_catalog::desktop_restart_targets(&store, check_catalog)
+            } else {
+                Vec::new()
+            };
+            (stale, revision, targets)
         })
         .await
         .map_err(err)?;

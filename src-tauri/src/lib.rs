@@ -1887,6 +1887,8 @@ pub fn run() {
             commands::adopt_codex_stack_catalog,
             commands::restart_codex_app_server_daemon,
             commands::acknowledge_codex_stale_clients,
+            commands::restart_codex_desktop,
+            commands::restart_provider_desktop,
             // Proxy failover commands
             commands::get_provider_health,
             // Failover queue management

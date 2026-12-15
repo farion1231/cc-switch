@@ -75,6 +75,8 @@ export function useProxyStack(appType: string, enabled: boolean) {
     queryKey: ["providers", appType, "stack"] as const,
     queryFn: () => proxyApi.getProxyStack(appType),
     enabled,
+    refetchInterval: (query) =>
+      appType === "codex" && query.state.data?.staleClients ? 10_000 : false,
   });
 }
 
@@ -210,9 +212,6 @@ export function useRestartCodexAppServerDaemon() {
   });
 }
 
-/**
- * 关掉看不到进程时出的「Codex 可能还在用旧的」提示：后端记下现在这份，之后再变才提示。
- */
 export function useAcknowledgeCodexStaleClients() {
   const queryClient = useQueryClient();
 
@@ -221,6 +220,36 @@ export function useAcknowledgeCodexStaleClients() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
     },
+  });
+}
+
+/** 依次重启确认时检测到的桌面端，单个失败不影响其余实例。 */
+export function useRestartCodexDesktops() {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+  const key = "proxy.stackMode.codexStale";
+
+  return useMutation({
+    mutationFn: async (ids: string[]) => {
+      for (const id of ids) {
+        try {
+          const outcome = await proxyApi.restartCodexDesktop(id);
+          if (outcome === "notRunning") {
+            toast.info(t(`${key}.desktopNotRunning`), { closeButton: true });
+          } else {
+            toast.success(t(`${key}.desktopRestarted`), { closeButton: true });
+          }
+        } catch (error) {
+          toast.error(
+            t(`${key}.desktopFailed`, {
+              error: extractErrorMessage(error),
+            }),
+          );
+        }
+      }
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ["providers", "codex"] }),
   });
 }
 

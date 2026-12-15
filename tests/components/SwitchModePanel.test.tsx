@@ -348,6 +348,58 @@ describe("SwitchModePanel — Stack mode", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the desktop-only notice while an affected instance is detected", async () => {
+    let stale = false;
+    mockMode("direct", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: false,
+          members: [],
+          staleClients: stale
+            ? {
+                daemon: false,
+                others: true,
+              }
+            : undefined,
+          codexDesktopRestartTargets: stale
+            ? [{ id: "10:100", edition: "stable" }]
+            : undefined,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/restart_codex_desktop`, () => {
+        stale = false;
+        return HttpResponse.json("restarted");
+      }),
+    );
+    const { queryClient } = renderPanel("codex", { route: provider("route") });
+    const stackKey = ["providers", "codex", "stack"];
+    await waitFor(() =>
+      expect(queryClient.getQueryState(stackKey)?.status).toBe("success"),
+    );
+    expect(
+      screen.queryByText("proxy.stackMode.codexStale.title"),
+    ).not.toBeInTheDocument();
+
+    stale = true;
+    await queryClient.invalidateQueries({ queryKey: stackKey });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "proxy.stackMode.codexStale.restartDesktop",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.confirm",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it.each(["direct", "route", "stack"] as const)(
     "shows a cached account notice in %s mode",
     async (mode) => {

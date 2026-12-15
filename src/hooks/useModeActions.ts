@@ -9,6 +9,7 @@ import { proxyKeys } from "@/lib/query/proxy";
 import { invalidateClaudeOfficialLoginCaches } from "@/lib/query/subscription";
 import type { AppMode } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { desktopRestartAction } from "@/utils/desktopRestartAction";
 
 /** 这几个客户端只在启动时读配置：改写了客户端文件要提示重启（Claude Code 会自己重读）。 */
 const RESTART_TO_APPLY = new Set<AppId>([
@@ -54,6 +55,7 @@ export function useModeActions(app: AppId) {
           route,
         );
         await refresh();
+        const restart = desktopRestartAction(app, t);
         toast.success(
           mode === "route"
             ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关
@@ -72,7 +74,7 @@ export function useModeActions(app: AppId) {
                     : "mode.toast.enteredStackLive",
                 { app: appName },
               ),
-          { closeButton: true },
+          { closeButton: true, ...(restart ? { action: restart } : {}) },
         );
       } finally {
         setPending(false);
@@ -105,6 +107,7 @@ export function useModeActions(app: AppId) {
         if (app === "claude") {
           await invalidateClaudeOfficialLoginCaches(queryClient);
         }
+        const restart = desktopRestartAction(app, t);
         toast.success(
           [
             t("mode.toast.exited", { app: appName, provider: providerName }),
@@ -112,7 +115,7 @@ export function useModeActions(app: AppId) {
           ]
             .filter(Boolean)
             .join(""),
-          { closeButton: true },
+          { closeButton: true, ...(restart ? { action: restart } : {}) },
         );
       } catch (error) {
         await refresh();

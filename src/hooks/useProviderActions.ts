@@ -31,6 +31,7 @@ import {
 } from "@/lib/query";
 import { usageKeys } from "@/lib/query/usage";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import { desktopRestartAction } from "@/utils/desktopRestartAction";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { qoderApi } from "@/lib/api/qoder";
@@ -339,7 +340,9 @@ export function useProviderActions(
           const message = result?.route
             ? routeSwitchNotification(result.route, activeApp, provider.name, t)
             : t(messageKey, { defaultValue: defaultMessage });
+          const restart = desktopRestartAction(activeApp, t, result?.route);
           toast.success(message, {
+            ...(restart ? { action: restart } : {}),
             closeButton: true,
             ...splitExtras,
           });

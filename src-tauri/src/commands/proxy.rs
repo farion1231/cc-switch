@@ -175,6 +175,29 @@ pub async fn acknowledge_codex_stale_clients() -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+pub async fn restart_codex_desktop(
+    client_id: String,
+) -> Result<crate::services::provider::desktop_restart::RestartOutcome, String> {
+    crate::services::provider::codex_direct::off_runtime(move || {
+        crate::services::provider::desktop_restart::restart_codex(&client_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn restart_provider_desktop(
+    app_type: String,
+) -> Result<crate::services::provider::desktop_restart::RestartOutcome, String> {
+    let app = AppType::from_str(&app_type)?;
+    crate::services::provider::codex_direct::off_runtime(move || {
+        crate::services::provider::desktop_restart::restart_provider(app)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Stack 模型：把一家加入或移出名单（`enabled` 是目标值）。成功时返回客户端看不到或看不全
 /// Stack 模型的提示；失败时 `partial` 为真表示已部分写入，下次操作或重启 CC Switch 时补完。
 #[tauri::command]
