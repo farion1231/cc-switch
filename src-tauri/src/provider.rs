@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::app_config::AppType;
+use crate::error::AppError;
 use crate::provider_kind::ProviderKind;
 
 pub(crate) fn parse_billing_multiplier(raw: &str) -> Result<rust_decimal::Decimal, String> {
@@ -921,6 +922,23 @@ pub struct GeminiModelConfig {
     pub model: Option<String>,
 }
 
+/// 累加式应用（OpenClaw、Pi）的模型配置。
+///
+/// `api` 为协议：`openai-completions`、`anthropic-messages`、`openai-responses`。
+/// 未填的字段使用默认值，见 `to_additive_provider`。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdditiveModelConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+}
+
 /// 各应用的模型配置：应用 id -> 该应用自己的配置对象。
 ///
 /// 用原始 JSON 保存，让新应用不需要改这个结构；读取时再按应用解析成对应的类型。
@@ -1152,6 +1170,69 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成累加式应用（OpenClaw、Pi）的子供应商。两者的配置结构相同：
+    /// `baseUrl`、`apiKey`、`api`、`models`；Pi 另需要 `name` 和模型能力字段。
+    pub fn to_additive_provider(&self, app: &AppType) -> Option<Provider> {
+        if !self.apps.is_enabled(app) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(app)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let model = cfg.model.clone().unwrap_or_else(|| {
+            if api == "anthropic-messages" {
+                "claude-sonnet-4-20250514".to_string()
+            } else {
+                "gpt-4o".to_string()
+            }
+        });
+
+        let settings_config = if *app == AppType::Pi {
+            serde_json::json!({
+                "name": self.name,
+                "baseUrl": self.base_url,
+                "apiKey": self.api_key,
+                "api": api,
+                "models": [{
+                    "id": model,
+                    "name": model,
+                    "reasoning": false,
+                    "input": ["text"],
+                    "contextWindow": cfg.context_window.unwrap_or(128_000),
+                    "maxTokens": cfg.max_tokens.unwrap_or(8_192),
+                }],
+            })
+        } else {
+            serde_json::json!({
+                "baseUrl": self.base_url,
+                "apiKey": self.api_key,
+                "api": api,
+                "models": [{ "id": model, "name": model }],
+            })
+        };
+
+        Some(Provider {
+            id: format!("universal-{}-{}", app.as_str(), self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     pub fn to_gemini_provider(&self) -> Option<Provider> {
         if !self.apps.is_enabled(&AppType::Gemini) {
             return None;
@@ -1412,6 +1493,22 @@ pub trait UniversalTarget: Sync {
     fn child_id(&self, universal_id: &str) -> String {
         format!("universal-{}-{universal_id}", self.app().as_str())
     }
+
+    /// 累加式应用：多个供应商并存于同一个配置文件，子供应商不依赖“当前启用项”，
+    /// 启用即写入配置文件，禁用或删除即从中移除。
+    fn is_additive(&self) -> bool {
+        false
+    }
+
+    /// 累加式应用：把子供应商写入（或更新）该应用的配置文件。
+    fn write_live(&self, _child: &Provider) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    /// 累加式应用：从该应用的配置文件中移除子供应商。
+    fn remove_live(&self, _child_id: &str) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 struct ClaudeUniversalTarget;
@@ -1452,9 +1549,73 @@ static CLAUDE_TARGET: ClaudeUniversalTarget = ClaudeUniversalTarget;
 static CODEX_TARGET: CodexUniversalTarget = CodexUniversalTarget;
 static GEMINI_TARGET: GeminiUniversalTarget = GeminiUniversalTarget;
 
+struct OpenClawUniversalTarget;
+struct PiUniversalTarget;
+
+impl UniversalTarget for OpenClawUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::OpenClaw
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_additive_provider(&AppType::OpenClaw)
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        crate::openclaw_config::set_provider(&child.id, child.settings_config.clone())?;
+        Ok(())
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::openclaw_config::remove_provider(child_id)?;
+        Ok(())
+    }
+}
+
+impl UniversalTarget for PiUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Pi
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_additive_provider(&AppType::Pi)
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // 已存在则替换，不存在则插入（插入会拒绝同名但内容不同的条目）。
+        if crate::pi_config::replace_pi_provider_if_present(&child.id, &child.settings_config)?
+            .is_none()
+        {
+            crate::pi_config::insert_pi_provider(&child.id, &child.settings_config)?;
+        }
+        Ok(())
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::pi_config::remove_pi_provider(child_id)?;
+        Ok(())
+    }
+}
+
+static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
+static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
+
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 3] =
-    [&CLAUDE_TARGET, &CODEX_TARGET, &GEMINI_TARGET];
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 5] = [
+    &CLAUDE_TARGET,
+    &CODEX_TARGET,
+    &GEMINI_TARGET,
+    &OPENCLAW_TARGET,
+    &PI_TARGET,
+];
 
 pub fn universal_targets() -> &'static [&'static dyn UniversalTarget] {
     &UNIVERSAL_TARGETS

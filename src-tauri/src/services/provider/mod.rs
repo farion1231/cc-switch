@@ -5305,6 +5305,72 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_additive_apps_live_and_removes_when_disabled() {
+        with_test_home(|state, _home| {
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::OpenClaw, true);
+            universal.apps.set_enabled(&AppType::Pi, true);
+            universal.models.set_typed(
+                &AppType::Pi,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("openai-responses".into()),
+                    model: Some("gpt-x".into()),
+                    context_window: Some(200_000),
+                    max_tokens: Some(16_000),
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            // OpenClaw: 写入 openclaw.json 的 models.providers
+            let oc = crate::openclaw_config::get_provider("universal-openclaw-gw")
+                .unwrap()
+                .expect("openclaw live entry");
+            assert_eq!(oc["baseUrl"], json!("https://gw.example/v1"));
+            assert_eq!(oc["api"], json!("openai-completions"));
+            assert_eq!(oc["models"][0]["id"], json!("gpt-4o"));
+
+            // Pi: 写入 models.json 的 providers，协议与模型来自配置
+            let pi = crate::pi_config::read_pi_native_provider("universal-pi-gw")
+                .unwrap()
+                .expect("pi live entry");
+            assert_eq!(pi["api"], json!("openai-responses"));
+            assert_eq!(pi["models"][0]["id"], json!("gpt-x"));
+            assert_eq!(pi["models"][0]["contextWindow"], json!(200_000));
+            assert!(state
+                .db
+                .get_provider_by_id("universal-pi-gw", &AppType::Pi)
+                .unwrap()
+                .is_some());
+
+            // 禁用 Pi 与 OpenClaw：数据库和配置文件中的子条目都要移除
+            universal.apps.set_enabled(&AppType::OpenClaw, false);
+            universal.apps.set_enabled(&AppType::Pi, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            assert!(crate::pi_config::read_pi_native_provider("universal-pi-gw")
+                .unwrap()
+                .is_none());
+            assert!(crate::openclaw_config::get_provider("universal-openclaw-gw")
+                .unwrap()
+                .is_none());
+            assert!(state
+                .db
+                .get_provider_by_id("universal-pi-gw", &AppType::Pi)
+                .unwrap()
+                .is_none());
+        });
+    }
+
+    #[test]
+    #[serial]
     fn universal_provider_icon_is_validated_on_save_and_sync() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(
@@ -9457,7 +9523,13 @@ impl ProviderService {
             for target in crate::provider::universal_targets() {
                 let app = target.app();
                 if p.apps.is_enabled(&app) {
-                    let _ = state.db.delete_provider(&app, &target.child_id(id));
+                    let child_id = target.child_id(id);
+                    let _ = state.db.delete_provider(&app, &child_id);
+                    if target.is_additive() {
+                        if let Err(err) = target.remove_live(&child_id) {
+                            log::warn!("统一供应商从 {} 配置移除失败: {err}", app.as_str());
+                        }
+                    }
                 }
             }
         }
@@ -9494,16 +9566,31 @@ impl ProviderService {
                         child.sort_index = existing.sort_index;
                     }
                     state.db.save_provider(&app, &child)?;
-                    Self::project_universal_child_to_live(
-                        state,
-                        app.clone(),
-                        &child.id,
-                        &mut live_failures,
-                    );
+                    if target.is_additive() {
+                        // 累加式应用：启用即写入，不依赖“当前启用项”
+                        if let Err(err) = target.write_live(&child) {
+                            log::warn!("统一供应商写入 {} 配置失败: {err}", app.as_str());
+                            live_failures.push(app.as_str().to_string());
+                        }
+                    } else {
+                        Self::project_universal_child_to_live(
+                            state,
+                            app.clone(),
+                            &child.id,
+                            &mut live_failures,
+                        );
+                    }
                 }
                 None => {
                     // 该应用未启用，删除之前生成的子供应商
-                    let _ = state.db.delete_provider(&app, &target.child_id(id));
+                    let child_id = target.child_id(id);
+                    let _ = state.db.delete_provider(&app, &child_id);
+                    if target.is_additive() {
+                        if let Err(err) = target.remove_live(&child_id) {
+                            log::warn!("统一供应商从 {} 配置移除失败: {err}", app.as_str());
+                            live_failures.push(app.as_str().to_string());
+                        }
+                    }
                 }
             }
         }
