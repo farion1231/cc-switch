@@ -1370,6 +1370,7 @@ describe("AppsPage installation channels", () => {
       copilot: [7, 7, 6],
       qoder: [6, 6, qoderWindowsCount],
       qodercn: [5, 5, qoderWindowsCount],
+      "agy-desktop": [0, 0, 0],
       workbuddy: [0, 0, 0],
       "claude-desktop": [1, 0, 1],
       zcode: [1, 1, 1],
@@ -1377,6 +1378,7 @@ describe("AppsPage installation channels", () => {
     try {
       for (const app of [
         ...TOOL_NAMES,
+        "agy-desktop",
         "zcode",
         "workbuddy",
         "claude-desktop",

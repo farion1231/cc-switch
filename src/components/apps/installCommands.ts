@@ -2,13 +2,20 @@ import installers from "@/config/appInstallers.json";
 import type { InstallMethod } from "@/lib/api/settings";
 import type { ToolName } from "./useToolManagement";
 
-export type DesktopInstallApp = "workbuddy" | "claude-desktop" | "zcode";
+export type DesktopInstallApp =
+  | "agy-desktop"
+  | "workbuddy"
+  | "claude-desktop"
+  | "zcode";
 export type InstallApp = ToolName | DesktopInstallApp;
 
 export const isDesktopInstallApp = (
   app: InstallApp,
 ): app is DesktopInstallApp =>
-  app === "workbuddy" || app === "claude-desktop" || app === "zcode";
+  app === "agy-desktop" ||
+  app === "workbuddy" ||
+  app === "claude-desktop" ||
+  app === "zcode";
 
 export type InstallPlatform = "macos" | "linux" | "windows";
 
@@ -82,6 +89,8 @@ const isPnpmInstallChannel = (channel: InstallChannel) =>
 
 export const OPENCODE_V2_MIGRATION_URL = "https://opencode.ai/docs/migrate-v1/";
 
+const AGY_DESKTOP_DOWNLOAD = "https://antigravity.google/download";
+
 export const OFFICIAL_INSTALL_PAGES: Record<
   InstallApp,
   string | { china: string; global: string }
@@ -100,7 +109,8 @@ export const OFFICIAL_INSTALL_PAGES: Record<
   },
   kimi: "https://www.kimi.com/products/download",
   dsh: "https://www.deepseek.com/en/harness/",
-  agy: "https://antigravity.google/download#antigravity-cli",
+  agy: `${AGY_DESKTOP_DOWNLOAD}#antigravity-cli`,
+  "agy-desktop": AGY_DESKTOP_DOWNLOAD,
   omp: "https://github.com/can1357/oh-my-pi/releases/latest",
   codebuddy: {
     china: "https://www.codebuddy.cn/",
@@ -162,6 +172,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
     ],
     windows: [packageChannel("codebuddy", "powershell", "PowerShell")],
   },
+  "agy-desktop": {},
   workbuddy: {},
   "claude-desktop": {
     windows: [
@@ -340,7 +351,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
   },
   agy: {
     all: [
-      guide("Antigravity Desktop", "https://antigravity.google/download", {
+      guide("Antigravity Desktop", AGY_DESKTOP_DOWNLOAD, {
         destination: "download",
       }),
     ],

@@ -45,7 +45,11 @@ import {
 const PLATFORM_LABELS = { macos: "macOS", windows: "Windows", linux: "Linux" };
 
 const installAppId = (app: InstallApp) =>
-  isDesktopInstallApp(app) ? app : TOOL_APP_IDS[app];
+  app === "agy-desktop"
+    ? "agy"
+    : isDesktopInstallApp(app)
+      ? app
+      : TOOL_APP_IDS[app];
 const isOpenCodeV2Version = (version?: string | null) =>
   Boolean(version && /^v?([2-9]|\d{2,})(?:\.|$)/i.test(version.trim()));
 const isQoderApp = (app: InstallApp) => app === "qoder" || app === "qodercn";
@@ -55,14 +59,16 @@ const isTerminalInstallMethod = (
   method === "powershell" || method === "cmd";
 const matchesInstallApp = (left: InstallApp, right: InstallApp) =>
   left === right || (isQoderApp(left) && isQoderApp(right));
-const installAppName = (app: InstallApp) =>
-  isQoderApp(app)
-    ? APP_DISPLAY_NAME.qoder
-    : isDesktopInstallApp(app)
-      ? APP_DISPLAY_NAME[app]
-      : toolDisplayName(app);
+const installAppName = (app: InstallApp) => {
+  if (app === "agy-desktop") return "Antigravity Desktop";
+  if (isQoderApp(app)) return APP_DISPLAY_NAME.qoder;
+  return isDesktopInstallApp(app)
+    ? APP_DISPLAY_NAME[app]
+    : toolDisplayName(app);
+};
 const INSTALL_APPS: InstallApp[] = [
   ...TOOL_NAMES,
+  "agy-desktop",
   "workbuddy",
   "claude-desktop",
   "zcode",
@@ -399,6 +405,13 @@ export function InstallCommandsDialog({
                     >
                       <AppGlyph
                         app={installAppId(name)}
+                        badge={
+                          name === "agy-desktop"
+                            ? "desktop"
+                            : name === "agy"
+                              ? "terminal"
+                              : undefined
+                        }
                         size={16}
                         badgeClassName={selected ? "bg-selected" : "bg-sidebar"}
                       />

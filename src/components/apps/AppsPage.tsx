@@ -310,13 +310,13 @@ export function AppsPage() {
     : undefined;
 
   const installFromChannel = async (app: InstallApp, method: InstallMethod) => {
-    if (app === "workbuddy" || app === "zcode") return;
-    if (app !== "claude-desktop") {
+    if (!isDesktopInstallApp(app)) {
       await tools.handleRunToolAction([app], "install", {
         installMethod: method,
       });
       return;
     }
+    if (app !== "claude-desktop") return;
     setDesktopInstalling(true);
     try {
       await settingsApi.runToolLifecycleAction(
@@ -522,6 +522,11 @@ export function AppsPage() {
     <Button
       variant="neutral"
       size="compact"
+      aria-label={
+        app === "agy-desktop"
+          ? `${t("settings.toolInstall")} Antigravity Desktop`
+          : undefined
+      }
       disabled={app === "claude-desktop" && desktopInstalling}
       onClick={() => setInstallCommandsFor({ tool: app })}
     >
@@ -587,7 +592,11 @@ export function AppsPage() {
           </HelpTip>
         </span>
       </div>
-      <div />
+      <div className="flex justify-end">
+        {agyDesktopStatus?.supported &&
+          !agyDesktopStatus.installed &&
+          desktopInstallButton("agy-desktop")}
+      </div>
       <div />
       <div />
     </div>
@@ -951,6 +960,8 @@ export function AppsPage() {
           officialClaudeDesktop={Boolean(officialClaude)}
           isAppInstalled={(app) => {
             if (app === "zcode") return false;
+            if (app === "agy-desktop")
+              return Boolean(agyDesktopStatus?.installed);
             if (app === "claude-desktop") {
               return Boolean(officialClaude || desktopStatus?.installed);
             }
@@ -959,11 +970,6 @@ export function AppsPage() {
               overviews: tools.overviews,
               installReports: tools.installReports,
             });
-            if (app === "agy" && cliInstalled !== true) {
-              return cliInstalled === null
-                ? false
-                : Boolean(agyDesktopStatus?.installed);
-            }
             return cliInstalled === true;
           }}
           onInstall={installFromChannel}

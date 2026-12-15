@@ -19,6 +19,7 @@ import {
   isReady,
   rowApps,
   updateButton,
+  openInstallCommands,
   mountApps,
   renderApps,
   updateAllButton,
@@ -1083,6 +1084,35 @@ describe("AppsPage visibility column", () => {
     },
   );
 
+  it.each([false, true])(
+    "keeps Antigravity install status separate when only Desktop is present: %s",
+    async (desktopOnly) => {
+      missing.clear();
+      if (desktopOnly) missing.add("agy");
+      mocks.agyDesktopStatus.installed = desktopOnly;
+      // The shared tool-version fixture reports Windows installations.
+      const agent = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      try {
+        await renderApps();
+        const user = userEvent.setup();
+        const dialog = await openInstallCommands(user);
+        for (const [name, installed] of [
+          ["Antigravity CLI", !desktopOnly],
+          ["Antigravity Desktop", desktopOnly],
+        ] as const) {
+          await user.click(dialog.getByRole("button", { name }));
+          expect(
+            Boolean(dialog.queryByText("appsPage.installAlreadyInstalled")),
+          ).toBe(installed);
+        }
+      } finally {
+        agent.mockRestore();
+      }
+    },
+  );
+
   it("attaches Antigravity Desktop detection under Antigravity CLI and shares the single sidebar switch", async () => {
     vi.resetModules();
     missing.clear();
@@ -1165,6 +1195,28 @@ describe("AppsPage visibility column", () => {
     expect(
       within(subRow).getByText("appsPage.notDetected"),
     ).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(
+      within(subRow).getByRole("button", {
+        name: "settings.toolInstall Antigravity Desktop",
+      }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByRole("heading", { name: "Antigravity Desktop" }),
+    ).toBeInTheDocument();
+    expect(
+      dialog.queryByRole("button", { name: /^settings.toolInstall/ }),
+    ).toBeNull();
+    await user.click(
+      dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+    );
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      "https://antigravity.google/download",
+    );
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: "common.close" }));
 
     const callsBefore = mocks.getAgyDesktopStatus.mock.calls.length;
     await userEvent.click(
