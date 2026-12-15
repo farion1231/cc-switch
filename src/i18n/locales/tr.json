@@ -2589,6 +2589,7 @@
     "modelPricingDesc": "Her model için token maliyetlerini yapılandırma",
     "noPricingData": "Fiyatlandırma verisi yok. Model fiyatlandırma yapılandırmasını eklemek için \"Ekle\"yi tıklayın.",
     "model": "Model",
+    "reasoningEffort": "Akıl yürütme düzeyi",
     "pricingModel": "Fiyatlandırma Modeli",
     "displayName": "Görünen Ad",
     "inputCost": "Girdi Maliyeti",
