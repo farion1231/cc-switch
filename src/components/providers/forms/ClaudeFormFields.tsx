@@ -814,6 +814,13 @@ export function ClaudeFormFields({
     </>
   );
 
+  const showAnthropicApiKeyApprovalHint =
+    shouldShowApiKey &&
+    !usesOAuth &&
+    category !== "official" &&
+    apiFormat === "anthropic" &&
+    apiKeyField === "ANTHROPIC_API_KEY";
+
   const apiKeySection = (
     <>
       {/* API Key 输入框（非 OAuth 预设时显示） */}
@@ -828,6 +835,11 @@ export function ClaudeFormFields({
           isPartner={isPartner}
           partnerPromotionKey={partnerPromotionKey}
         />
+      )}
+      {showAnthropicApiKeyApprovalHint && (
+        <p className="text-xs leading-relaxed text-fg-2">
+          {t("providerForm.anthropicApiKeyApprovalHint")}
+        </p>
       )}
     </>
   );

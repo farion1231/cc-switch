@@ -2070,6 +2070,7 @@
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN（默认）",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
     "authFieldHint": "直连时是写进 settings.json 的变量名；经过路由时，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 发给上游。",
+    "anthropicApiKeyApprovalHint": "首次以交互方式启动 Claude Code 会要求批准这个自定义 API Key，请选择 Yes（默认项是 No）；如果之前选过 No，请在 Claude Code 里输入 /config 并打开 Use custom API key。",
     "apiHintResponses": "💡 填写兼容 OpenAI Responses API 的服务端点地址，不要以斜杠结尾",
     "anthropicDefaultHaikuModel": "Haiku 默认模型",
     "anthropicDefaultSonnetModel": "Sonnet 默认模型",

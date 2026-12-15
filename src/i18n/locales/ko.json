@@ -2070,6 +2070,7 @@
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN(기본값)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
     "authFieldHint": "직접 연결 모드에서 settings.json에 저장할 변수 이름입니다. 라우팅 모드에서는 AUTH_TOKEN을 Bearer 인증으로, API_KEY를 x-api-key 헤더로 업스트림에 전송합니다.",
+    "anthropicApiKeyApprovalHint": "Claude Code를 처음 대화형으로 실행하면 이 사용자 지정 API Key를 승인할지 묻습니다. Yes를 선택하세요(기본값은 No). 이미 No를 선택했다면 Claude Code에서 /config를 실행하고 Use custom API key를 켜세요.",
     "apiHintResponses": "💡 OpenAI Responses API 호환 서비스의 엔드포인트를 입력하세요. 끝에 슬래시를 붙이지 마세요",
     "anthropicDefaultHaikuModel": "기본 Haiku 모델",
     "anthropicDefaultSonnetModel": "기본 Sonnet 모델",

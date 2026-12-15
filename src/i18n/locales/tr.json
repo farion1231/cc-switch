@@ -1983,6 +1983,7 @@
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Varsayılan)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
     "authFieldHint": "Doğrudan modda bu, settings.json'a yazılan değişken adıdır; Yönlendirme yoluyla AUTH_TOKEN, Taşıyıcı olarak yukarı yönde ve API_KEY, x-api-key olarak gönderilir.",
+    "anthropicApiKeyApprovalHint": "Claude Code'u ilk kez etkileşimli başlattığınızda bu özel API anahtarını onaylamanız istenir — Yes seçin (varsayılan No'dur). Daha önce No'yu seçtiyseniz Claude Code'da /config komutunu çalıştırıp Use custom API key seçeneğini açın.",
     "apiHintResponses": "💡 OpenAI Yanıtlarını doldurun API uyumlu hizmet uç noktası, sondaki eğik çizgiden kaçının",
     "anthropicDefaultHaikuModel": "Varsayılan Haiku Modeli",
     "anthropicDefaultSonnetModel": "Varsayılan Sonnet Modeli",

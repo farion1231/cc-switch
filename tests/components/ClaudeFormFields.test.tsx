@@ -384,4 +384,91 @@ describe("ClaudeFormFields", () => {
       "深度求索 V4",
     );
   });
+
+  it.each(["classic", "stack"] as const)(
+    "直连 Anthropic 格式且认证字段为 ANTHROPIC_API_KEY 时显示首次启动确认提示（%s）",
+    (variant) => {
+      renderCopilotForm({
+        variant,
+        isCopilotPreset: false,
+        usesOAuth: false,
+        category: "third_party",
+        shouldShowApiKey: true,
+        shouldShowApiKeyLink: true,
+        websiteUrl: "https://opencode.ai/go",
+        partnerPromotionKey: "opencode_go",
+        apiKey: "oc-test",
+        apiFormat: "anthropic",
+        apiKeyField: "ANTHROPIC_API_KEY",
+      });
+
+      expect(
+        screen.getByText("providerForm.anthropicApiKeyApprovalHint"),
+      ).toBeVisible();
+    },
+  );
+
+  it("路由模式的 ANTHROPIC_AUTH_TOKEN 不显示首次启动确认提示", () => {
+    renderCopilotForm({
+      isCopilotPreset: false,
+      usesOAuth: false,
+      category: "third_party",
+      shouldShowApiKey: true,
+      apiKey: "oc-test",
+      apiFormat: "anthropic",
+      apiKeyField: "ANTHROPIC_AUTH_TOKEN",
+    });
+
+    expect(
+      screen.queryByText("providerForm.anthropicApiKeyApprovalHint"),
+    ).toBeNull();
+  });
+
+  it("非 Anthropic 上游格式不显示 API Key 审批提示", () => {
+    renderCopilotForm({
+      isCopilotPreset: false,
+      usesOAuth: false,
+      category: "third_party",
+      shouldShowApiKey: true,
+      apiKey: "oc-test",
+      apiFormat: "openai_chat",
+      apiKeyField: "ANTHROPIC_API_KEY",
+    });
+
+    expect(
+      screen.queryByText("providerForm.anthropicApiKeyApprovalHint"),
+    ).toBeNull();
+  });
+
+  it("不使用自有 API Key 的 OAuth 卡不显示 API Key 审批提示", () => {
+    renderCopilotForm({
+      isCopilotPreset: false,
+      usesOAuth: true,
+      category: "third_party",
+      shouldShowApiKey: true,
+      apiKey: "oc-test",
+      apiFormat: "anthropic",
+      apiKeyField: "ANTHROPIC_API_KEY",
+    });
+
+    expect(
+      screen.queryByText("providerForm.anthropicApiKeyApprovalHint"),
+    ).toBeNull();
+  });
+
+  it("不显示自有 API Key 输入框的卡不显示审批提示", () => {
+    renderCopilotForm({
+      isCopilotPreset: false,
+      usesOAuth: false,
+      category: "third_party",
+      shouldShowApiKey: false,
+      apiKey: "",
+      apiFormat: "anthropic",
+      apiKeyField: "ANTHROPIC_API_KEY",
+    });
+
+    expect(
+      screen.queryByText("providerForm.anthropicApiKeyApprovalHint"),
+    ).toBeNull();
+  });
 });

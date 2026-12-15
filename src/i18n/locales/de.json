@@ -2070,6 +2070,7 @@
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Standard)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
     "authFieldHint": "Im Direktmodus ist dies der Variablenname, der in settings.json geschrieben wird; beim Routing wird AUTH_TOKEN als Bearer und API_KEY als x-api-key an den Upstream gesendet.",
+    "anthropicApiKeyApprovalHint": "Beim ersten interaktiven Start von Claude Code werden Sie aufgefordert, diesen benutzerdefinierten API-Schlüssel zu bestätigen – wählen Sie Yes (die Voreinstellung ist No). Falls Sie bereits No gewählt haben, führen Sie /config in Claude Code aus und aktivieren Sie Use custom API key.",
     "apiHintResponses": "💡 Tragen Sie den Endpunkt eines mit der OpenAI Responses API kompatiblen Dienstes ein, ohne abschließenden Schrägstrich",
     "anthropicDefaultHaikuModel": "Standard-Haiku-Modell",
     "anthropicDefaultSonnetModel": "Standard-Sonnet-Modell",
