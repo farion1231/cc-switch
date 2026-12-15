@@ -32,8 +32,8 @@ pub(crate) const OMO_NATIVE: Flavor = Flavor {
 };
 
 fn session_files() -> Result<Vec<PathBuf>, String> {
-    let agent_dir = crate::omo_native_config::get_omo_native_agent_dir()
-        .map_err(|error| error.to_string())?;
+    let agent_dir =
+        crate::omo_native_config::get_omo_native_agent_dir().map_err(|error| error.to_string())?;
     let mut files = Vec::new();
     collect_jsonl(&agent_dir.join("sessions"), &mut files, MAX_SESSION_DEPTH);
     files.sort();
@@ -98,8 +98,8 @@ mod tests {
     }
 
     #[test]
-    fn imports_omo_native_session_usage_under_its_own_source()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn imports_omo_native_session_usage_under_its_own_source(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let _agent_dir = crate::omo_native_config::test_support::TestAgentDir::new();
         let agent_dir = crate::omo_native_config::get_omo_native_agent_dir()?;
         let project = agent_dir.join("sessions/--Users-me--");

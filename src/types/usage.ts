@@ -240,12 +240,12 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "dsh",
   "agy",
   "omp",
+  "omo-native",
   "copilot",
   "workbuddy",
   "codebuddy",
   "zcode",
   "qoder",
-  "omo-native",
 ];
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([

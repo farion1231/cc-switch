@@ -353,15 +353,15 @@ export function OmoFormFields({
 }: OmoFormFieldsProps) {
   const { t } = useTranslation();
 
-  const builtinAgentDefs = agentCatalog ?? (isSlim
-    ? OMO_SLIM_BUILTIN_AGENTS
-    : OMO_BUILTIN_AGENTS);
+  const builtinAgentDefs =
+    agentCatalog ?? (isSlim ? OMO_SLIM_BUILTIN_AGENTS : OMO_BUILTIN_AGENTS);
   const builtinAgentKeys = useMemo(
-    () => agentCatalog
-      ? new Set(builtinAgentDefs.map((agent) => agent.key))
-      : isSlim
-        ? BUILTIN_AGENT_KEYS_SLIM
-        : BUILTIN_AGENT_KEYS,
+    () =>
+      agentCatalog
+        ? new Set(builtinAgentDefs.map((agent) => agent.key))
+        : isSlim
+          ? BUILTIN_AGENT_KEYS_SLIM
+          : BUILTIN_AGENT_KEYS,
     [agentCatalog, builtinAgentDefs, isSlim],
   );
   const builtinCategoryKeys = useMemo(
@@ -788,9 +788,9 @@ export function OmoFormFields({
 
     const updatedAgents = { ...agents };
     for (const agentDef of builtinAgentDefs) {
-        const recommendedValue = recommendedModelForSlot
-          ? recommendedModelForSlot(agentDef.key)
-          : resolveRecommendedModel(agentDef.recommended);
+      const recommendedValue = recommendedModelForSlot
+        ? recommendedModelForSlot(agentDef.key)
+        : resolveRecommendedModel(agentDef.recommended);
       if (!recommendedValue) {
         unmatchedCount++;
         unmatchedExamples.push(
@@ -930,9 +930,9 @@ export function OmoFormFields({
       setCategoryAdvancedDrafts({});
       setCustomAgents(collectCustomModels(importedAgents, builtinAgentKeys));
       if (!isSlim) {
-          setCustomCategories(
-            collectCustomModels(importedCategories, builtinCategoryKeys),
-          );
+        setCustomCategories(
+          collectCustomModels(importedCategories, builtinCategoryKeys),
+        );
       }
       setLocalFilePath(data.filePath);
       toast.success(
@@ -1303,32 +1303,88 @@ export function OmoFormFields({
         )}
       </div>
 
-      {agentGroupLabels ? agentGroups.map((group, index) => renderModelSection({
-        title: group.title,
-        isOpen: index === 0 ? mainAgentsOpen : index === 1 ? subAgentsOpen : (expandedAgents[`group:${group.key}`] ?? true),
-        onToggle: () => index === 0 ? setMainAgentsOpen(!mainAgentsOpen) : index === 1 ? setSubAgentsOpen(!subAgentsOpen) : setExpandedAgents((prev) => ({ ...prev, [`group:${group.key}`]: !(prev[`group:${group.key}`] ?? true) })),
-        badge: `${group.agents.length + (index === agentGroups.length - 1 ? customAgents.length : 0)}`,
-        action: index === agentGroups.length - 1 ? renderCustomAddButton(() => addCustomModel("agent")) : undefined,
-        children: <>{group.agents.map(renderAgentRow)}{index === agentGroups.length - 1 && customAgents.length > 0 && <>{renderCustomDivider(t("omo.customAgents", { defaultValue: "Custom Agents" }))}{customAgents.map((agent, i) => renderCustomModelRow("agent", agent, i))}</>}</>,
-      })) : <>
-        {renderModelSection({
-          title: agentGroups[0].title,
-          isOpen: mainAgentsOpen,
-          onToggle: () => setMainAgentsOpen(!mainAgentsOpen),
-          badge: `${agentGroups[0].agents.length}`,
-          children: agentGroups[0].agents.map(renderAgentRow),
-        })}
-        {renderModelSection({
-          title: agentGroups[1].title,
-          isOpen: subAgentsOpen,
-          onToggle: () => setSubAgentsOpen(!subAgentsOpen),
-          badge: `${agentGroups[1].agents.length + customAgents.length}`,
-          action: renderCustomAddButton(() => addCustomModel("agent")),
-          children: <>{agentGroups[1].agents.map(renderAgentRow)}{customAgents.length > 0 && <>{renderCustomDivider(t("omo.customAgents", { defaultValue: "Custom Agents" }))}{customAgents.map((agent, i) => renderCustomModelRow("agent", agent, i))}</>}</>,
-        })}
-      </>}
+      {agentGroupLabels ? (
+        agentGroups.map((group, index) =>
+          renderModelSection({
+            title: group.title,
+            isOpen:
+              index === 0
+                ? mainAgentsOpen
+                : index === 1
+                  ? subAgentsOpen
+                  : (expandedAgents[`group:${group.key}`] ?? true),
+            onToggle: () =>
+              index === 0
+                ? setMainAgentsOpen(!mainAgentsOpen)
+                : index === 1
+                  ? setSubAgentsOpen(!subAgentsOpen)
+                  : setExpandedAgents((prev) => ({
+                      ...prev,
+                      [`group:${group.key}`]: !(
+                        prev[`group:${group.key}`] ?? true
+                      ),
+                    })),
+            badge: `${group.agents.length + (index === agentGroups.length - 1 ? customAgents.length : 0)}`,
+            action:
+              index === agentGroups.length - 1
+                ? renderCustomAddButton(() => addCustomModel("agent"))
+                : undefined,
+            children: (
+              <>
+                {group.agents.map(renderAgentRow)}
+                {index === agentGroups.length - 1 &&
+                  customAgents.length > 0 && (
+                    <>
+                      {renderCustomDivider(
+                        t("omo.customAgents", {
+                          defaultValue: "Custom Agents",
+                        }),
+                      )}
+                      {customAgents.map((agent, i) =>
+                        renderCustomModelRow("agent", agent, i),
+                      )}
+                    </>
+                  )}
+              </>
+            ),
+          }),
+        )
+      ) : (
+        <>
+          {renderModelSection({
+            title: agentGroups[0].title,
+            isOpen: mainAgentsOpen,
+            onToggle: () => setMainAgentsOpen(!mainAgentsOpen),
+            badge: `${agentGroups[0].agents.length}`,
+            children: agentGroups[0].agents.map(renderAgentRow),
+          })}
+          {renderModelSection({
+            title: agentGroups[1].title,
+            isOpen: subAgentsOpen,
+            onToggle: () => setSubAgentsOpen(!subAgentsOpen),
+            badge: `${agentGroups[1].agents.length + customAgents.length}`,
+            action: renderCustomAddButton(() => addCustomModel("agent")),
+            children: (
+              <>
+                {agentGroups[1].agents.map(renderAgentRow)}
+                {customAgents.length > 0 && (
+                  <>
+                    {renderCustomDivider(
+                      t("omo.customAgents", { defaultValue: "Custom Agents" }),
+                    )}
+                    {customAgents.map((agent, i) =>
+                      renderCustomModelRow("agent", agent, i),
+                    )}
+                  </>
+                )}
+              </>
+            ),
+          })}
+        </>
+      )}
 
-      {!isSlim && onCategoriesChange &&
+      {!isSlim &&
+        onCategoriesChange &&
         renderModelSection({
           title: t("omo.categories", { defaultValue: "Categories" }),
           isOpen: categoriesOpen,
@@ -1394,7 +1450,12 @@ export function OmoFormFields({
       {configPreview !== undefined && (
         <div className="space-y-2">
           <Label>{t("provider.configJson")}</Label>
-          <JsonEditor value={configPreview} onChange={() => {}} rows={3} language="json" />
+          <JsonEditor
+            value={configPreview}
+            onChange={() => {}}
+            rows={3}
+            language="json"
+          />
         </div>
       )}
 

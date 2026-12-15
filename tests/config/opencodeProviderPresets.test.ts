@@ -263,16 +263,14 @@ describe("SiliconFlow OpenCode provider presets", () => {
 describe("OmO Native provider presets", () => {
   it("mirrors the OpenCode catalog except its plugin entries, then adds OMO", () => {
     const shared = opencodeProviderPresets.filter(
-      (preset) =>
-        preset.category !== "omo" && preset.category !== "omo-slim",
+      (preset) => preset.category !== "omo" && preset.category !== "omo-slim",
     );
 
     expect(omoNativeProviderPresets).toHaveLength(shared.length + 1);
     expect(omoNativeProviderPresets.slice(0, -1)).toEqual(shared);
 
     const plugins = omoNativeProviderPresets.filter(
-      (preset) =>
-        preset.category === "omo" || preset.category === "omo-slim",
+      (preset) => preset.category === "omo" || preset.category === "omo-slim",
     );
     expect(plugins.map((preset) => preset.name)).toEqual(["OMO"]);
     expect(plugins[0].websiteUrl).toBe(

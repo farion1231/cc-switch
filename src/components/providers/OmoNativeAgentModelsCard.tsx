@@ -6,7 +6,11 @@ import { OmoFormFields } from "@/components/providers/forms/OmoFormFields";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { useProvidersQuery } from "@/lib/query/queries";
 import { omoNativeApi } from "@/lib/api/omo";
-import { buildOmoProfilePreview, type OmoAgentDef, type OmoCategoryDef } from "@/types/omo";
+import {
+  buildOmoProfilePreview,
+  type OmoAgentDef,
+  type OmoCategoryDef,
+} from "@/types/omo";
 
 type AgentGroup = "research" | "plan" | "review";
 
@@ -18,9 +22,21 @@ export const OMO_NATIVE_AGENTS: Record<
   librarian: { name: "librarian", zh: "文档与依赖研究", group: "research" },
   "plan-consultant": { name: "plan-consultant", zh: "规划顾问", group: "plan" },
   "plan-reviewer": { name: "plan-reviewer", zh: "规划评审", group: "plan" },
-  "omo-native-code-reviewer": { name: "code-reviewer", zh: "代码评审", group: "review" },
-  "omo-native-gate-reviewer": { name: "gate-reviewer", zh: "交付前把关", group: "review" },
-  "omo-native-qa-executor": { name: "qa-executor", zh: "验收执行", group: "review" },
+  "omo-native-code-reviewer": {
+    name: "code-reviewer",
+    zh: "代码评审",
+    group: "review",
+  },
+  "omo-native-gate-reviewer": {
+    name: "gate-reviewer",
+    zh: "交付前把关",
+    group: "review",
+  },
+  "omo-native-qa-executor": {
+    name: "qa-executor",
+    zh: "验收执行",
+    group: "review",
+  },
 };
 
 export const OMO_NATIVE_CATEGORIES: Record<string, string> = {
@@ -41,8 +57,13 @@ type ModelOption = { value: string; label: string };
 export function toSection(section: Section): Section {
   return Object.fromEntries(
     Object.entries(section)
-      .filter(([, entry]) => typeof entry.model === "string" && entry.model.trim())
-      .map(([key, entry]) => [key, { ...entry, model: (entry.model as string).trim() }]),
+      .filter(
+        ([, entry]) => typeof entry.model === "string" && entry.model.trim(),
+      )
+      .map(([key, entry]) => [
+        key,
+        { ...entry, model: (entry.model as string).trim() },
+      ]),
   );
 }
 
@@ -51,19 +72,27 @@ export function collectNativeModelOptions(
 ): ModelOption[] {
   return Object.entries(providers).flatMap(([providerId, provider]) => {
     const config = provider.settingsConfig;
-    const models = config && typeof config === "object"
-      ? (config as Record<string, unknown>).models
-      : undefined;
+    const models =
+      config && typeof config === "object"
+        ? (config as Record<string, unknown>).models
+        : undefined;
     if (!Array.isArray(models)) return [];
     return models.flatMap((model) => {
-      const id = model && typeof model === "object"
-        ? (model as Record<string, unknown>).id
-        : undefined;
+      const id =
+        model && typeof model === "object"
+          ? (model as Record<string, unknown>).id
+          : undefined;
       if (typeof id !== "string" || !id) return [];
-      const name = model && typeof model === "object"
-        ? (model as Record<string, unknown>).name
-        : undefined;
-      return [{ value: `${providerId}/${id}`, label: `${provider.name || providerId} / ${typeof name === "string" && name ? name : id}` }];
+      const name =
+        model && typeof model === "object"
+          ? (model as Record<string, unknown>).name
+          : undefined;
+      return [
+        {
+          value: `${providerId}/${id}`,
+          label: `${provider.name || providerId} / ${typeof name === "string" && name ? name : id}`,
+        },
+      ];
     });
   });
 }
@@ -89,14 +118,18 @@ const CATEGORY_TOOLTIPS: Record<string, string> = {
   writing: "omo.categoryTooltip.writing",
 };
 
-const agentCatalog: OmoAgentDef[] = Object.entries(OMO_NATIVE_AGENTS).map(([key, value]) => ({
-  key,
-  display: value.name,
-  descKey: value.zh,
-  tooltipKey: AGENT_TOOLTIPS[key] ?? "omo.agentTooltip.explore",
-  group: value.group,
-}));
-const categoryCatalog: OmoCategoryDef[] = Object.entries(OMO_NATIVE_CATEGORIES).map(([key, label]) => ({
+const agentCatalog: OmoAgentDef[] = Object.entries(OMO_NATIVE_AGENTS).map(
+  ([key, value]) => ({
+    key,
+    display: value.name,
+    descKey: value.zh,
+    tooltipKey: AGENT_TOOLTIPS[key] ?? "omo.agentTooltip.explore",
+    group: value.group,
+  }),
+);
+const categoryCatalog: OmoCategoryDef[] = Object.entries(
+  OMO_NATIVE_CATEGORIES,
+).map(([key, label]) => ({
   key,
   display: key,
   descKey: label,
@@ -135,7 +168,12 @@ export function OmoNativeAgentModelsCard({
   const draftsHydratedRef = useRef(false);
   const bypassFormSubmitRef = useRef(false);
   const preview = useMemo(
-    () => JSON.stringify(buildOmoProfilePreview(agents, categories, otherFieldsStr), null, 2),
+    () =>
+      JSON.stringify(
+        buildOmoProfilePreview(agents, categories, otherFieldsStr),
+        null,
+        2,
+      ),
     [agents, categories, otherFieldsStr],
   );
 
@@ -150,7 +188,8 @@ export function OmoNativeAgentModelsCard({
   useEffect(() => resetDrafts(), [data]);
 
   const save = useMutation({
-    mutationFn: () => omoNativeApi.writeAgentModels(toSection(agents), toSection(categories)),
+    mutationFn: () =>
+      omoNativeApi.writeAgentModels(toSection(agents), toSection(categories)),
     onSuccess: (saved) => {
       queryClient.setQueryData(["omo-native-agent-models"], saved);
       toast.success(t("omo.globalConfigSaved"));
@@ -172,7 +211,8 @@ export function OmoNativeAgentModelsCard({
       const savedCategories = toSection((data.categories ?? {}) as Section);
       return (
         JSON.stringify(toSection(agents)) !== JSON.stringify(savedAgents) ||
-        JSON.stringify(toSection(categories)) !== JSON.stringify(savedCategories)
+        JSON.stringify(toSection(categories)) !==
+          JSON.stringify(savedCategories)
       );
     };
 
@@ -205,16 +245,23 @@ export function OmoNativeAgentModelsCard({
   }, [agents, categories, data, save]);
 
   const pickRecommended = (key: string) => {
-    const pattern =
-      /deep|ultrabrain|architect|consultant|reviewer/.test(key)
-        ? /opus|gpt-6|sol|pro|strong|max/i
-        : /flash|mini|haiku|fast|small|luna/i;
-    return modelOptions.find((option) => pattern.test(option.value))?.value ?? modelOptions[0]?.value ?? "";
+    const pattern = /deep|ultrabrain|architect|consultant|reviewer/.test(key)
+      ? /opus|gpt-6|sol|pro|strong|max/i
+      : /flash|mini|haiku|fast|small|luna/i;
+    return (
+      modelOptions.find((option) => pattern.test(option.value))?.value ??
+      modelOptions[0]?.value ??
+      ""
+    );
   };
 
   return (
     <div ref={cardRef} className="space-y-2" data-omo-native-agent-models>
-      <div className="flex items-center gap-2"><ProviderIconBox icon="omo" name="OmO Native" /><span className="text-sm font-medium">{t("omo.agentModels")}</span><span className="text-xs text-fg-2">{data?.path ?? ""}</span></div>
+      <div className="flex items-center gap-2">
+        <ProviderIconBox icon="omo" name="OmO Native" />
+        <span className="text-sm font-medium">{t("omo.agentModels")}</span>
+        <span className="text-xs text-fg-2">{data?.path ?? ""}</span>
+      </div>
       <OmoFormFields
         modelOptions={modelOptions}
         agents={agents}
@@ -229,8 +276,13 @@ export function OmoNativeAgentModelsCard({
         importLocal={async () => {
           const result = await refetch();
           const loaded = result.data;
-          if (!loaded) throw new Error("No OmO Native agent models were loaded");
-          return { agents: loaded.agents as Section, categories: loaded.categories as Section, filePath: loaded.path };
+          if (!loaded)
+            throw new Error("No OmO Native agent models were loaded");
+          return {
+            agents: loaded.agents as Section,
+            categories: loaded.categories as Section,
+            filePath: loaded.path,
+          };
         }}
         recommendedModelForSlot={pickRecommended}
         showFooter

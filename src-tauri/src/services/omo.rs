@@ -1524,8 +1524,7 @@ mod tests {
 "#,
         )
         .unwrap();
-        let _env =
-            crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", temp_home.path());
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", temp_home.path());
 
         let before = OmoService::read_native_agent_models().unwrap();
         let mut agents = before.agents.clone();
