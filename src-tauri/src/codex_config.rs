@@ -3150,7 +3150,8 @@ pub(crate) fn apply_codex_auto_review_model(catalog: &mut Value, model: &str) ->
 }
 
 /// Codex 自带的 OpenAI 官方模型列表（`codex debug models --bundled`），给第三方的 GPT
-/// 行按模型名找官方条目用。只缓存成功读到的列表：Codex 升级后要重启 CC Switch 才换新。
+/// 行按模型名找官方条目用。只缓存成功读到的列表。CC Switch 启动后、在应用页升级 Codex
+/// 后重读一次（`codex_official_models::reload_bundled`）；在别处升级的，重启 CC Switch 才换新。
 #[cfg(not(test))]
 static CODEX_OPENAI_OFFICIAL_MODELS_CACHE: std::sync::Mutex<Option<Vec<Value>>> =
     std::sync::Mutex::new(None);
@@ -3187,6 +3188,30 @@ fn codex_openai_official_models() -> Vec<Value> {
     CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE
         .with(|rows| rows.borrow().clone())
         .unwrap_or_else(codex_static_official_models)
+}
+
+fn with_codex_bundled_models<T>(work: impl FnOnce(&mut Option<Vec<Value>>) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        use crate::sync_utils::MutexExt;
+        work(&mut CODEX_OPENAI_OFFICIAL_MODELS_CACHE.lock_recover())
+    }
+    #[cfg(test)]
+    CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE.with(|rows| work(&mut rows.borrow_mut()))
+}
+
+/// 有没有读到过 Codex 自带的列表。没有的话第三方 GPT 行只有内置的 gpt-5.5 可对照。
+pub(crate) fn codex_bundled_models_loaded() -> bool {
+    with_codex_bundled_models(|cache| cache.is_some())
+}
+
+/// 换上刚从 Codex 读到的自带列表（校验过的），返回和之前用的是不是不同。
+pub(crate) fn replace_codex_bundled_models(rows: Vec<Value>) -> bool {
+    with_codex_bundled_models(|cache| {
+        let changed = cache.as_ref() != Some(&rows);
+        *cache = Some(rows);
+        changed
+    })
 }
 
 /// 按 Codex 自己查模型信息的规则找官方条目（codex-rs `models-manager/src/manager.rs` 的

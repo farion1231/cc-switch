@@ -1587,7 +1587,8 @@ pub async fn run_tool_lifecycle_action(
     // 排队结束后再探测安装目标，与执行一起持锁，避免读到另一升级的中间状态。
     let progress = ToolLifecycleProgress::from_app(app, &requested);
     let queued = progress.clone();
-    TOOL_LIFECYCLE
+    let codex = requested.contains(&"codex");
+    let result = TOOL_LIFECYCLE
         .run_with_queue_notice(
             requested,
             move || queued.queued(),
@@ -1646,7 +1647,12 @@ pub async fn run_tool_lifecycle_action(
                 run_tool_lifecycle_silently(&command_line, label, &progress)
             },
         )
-        .await
+        .await;
+    if codex && result.is_ok() {
+        // 模型目录里的 GPT 行按 Codex 自带的列表写：升级后重读一次。
+        crate::services::provider::codex_official_models::recheck_bundled_after_upgrade();
+    }
+    result
 }
 
 /// 静默执行工具安装/更新脚本：直接捕获子进程输出并阻塞到命令真正结束，
