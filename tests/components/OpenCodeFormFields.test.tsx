@@ -824,6 +824,40 @@ describe("OpenCodeFormFields", () => {
     });
   });
 
+  it.each(["context", "output"] as const)(
+    "clears the DSH native %s alias with its editor override",
+    (field) => {
+      const onModelsChange = vi.fn();
+      renderOpenCodeForm({
+        modelDialect: "dsh",
+        onModelsChange,
+        models: {
+          "kimi-k2": {
+            name: "Kimi K2",
+            contextWindow: 1048576,
+            maxTokens: 131072,
+            limit: { context: 1048576, output: 131072 },
+          },
+        },
+      });
+      expandFirstModel();
+      fireEvent.change(
+        screen.getByLabelText(
+          field === "context" ? "pi.form.contextWindow" : "pi.form.maxTokens",
+        ),
+        { target: { value: "" } },
+      );
+      const saved = onModelsChange.mock.calls.at(-1)![0]["kimi-k2"];
+      expect(saved.limit).not.toHaveProperty(field);
+      expect(saved).not.toHaveProperty(
+        field === "context" ? "contextWindow" : "maxTokens",
+      );
+      expect(saved).toHaveProperty(
+        field === "context" ? "maxTokens" : "contextWindow",
+      );
+    },
+  );
+
   it("removes model limit when both fields are cleared", () => {
     const onModelsChange = vi.fn();
     const { rerender, props } = renderOpenCodeForm({ onModelsChange });

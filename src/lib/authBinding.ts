@@ -1,6 +1,6 @@
 import { isLinux, isMac, isWindows } from "@/lib/platform";
 import type { AppId, AuthCenterTarget } from "@/lib/api";
-import type { ProviderMeta } from "@/types";
+import type { Provider, ProviderMeta } from "@/types";
 
 /** 官方账号登录在授权中心与供应商页之间的一一映射（单一事实源） */
 export const OFFICIAL_AUTH_TARGET_BY_APP: Partial<
@@ -82,4 +82,52 @@ export function resolveManagedAccountId(
   }
 
   return null;
+}
+
+export function isDshCodexAccountProvider(
+  appId: string,
+  providerId: string | undefined,
+  meta: ProviderMeta | undefined,
+): boolean {
+  return (
+    appId === "dsh" &&
+    providerId === "openai-codex" &&
+    meta?.authBinding?.source === "managed_account" &&
+    meta.authBinding.authProvider === "codex_oauth"
+  );
+}
+
+export function isDshCodexOAuthRoute(
+  appId: string,
+  providerId: string | undefined,
+  settings: Record<string, unknown> | undefined,
+): boolean {
+  if (appId !== "dsh" || providerId !== "openai-codex") return false;
+  const options = settings?.options as Record<string, unknown> | undefined;
+  const connectionValues = [
+    settings?.api,
+    settings?.baseURL,
+    settings?.apiKeyEnv,
+    options?.apiKey,
+    options?.baseURL,
+  ];
+  const hasConnection = connectionValues.some(
+    (value) => typeof value === "string" && value.trim() !== "",
+  );
+  const hasHeaders = [settings?.headers, options?.headers].some(
+    (value) =>
+      value != null &&
+      (typeof value !== "object" || Object.keys(value).length > 0),
+  );
+  return !hasConnection && !hasHeaders;
+}
+
+/** Native DSH Codex uses its local binding, not the CLI or proxy default account. */
+export function resolveDshCodexAccountId(
+  appId: string,
+  provider: Provider,
+): string | null {
+  return isDshCodexAccountProvider(appId, provider.id, provider.meta)
+    ? resolveManagedAccountId(provider.meta, "codex_oauth")?.trim() || null
+    : null;
 }

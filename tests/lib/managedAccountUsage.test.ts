@@ -5,6 +5,8 @@ import {
   groupUsersByApp,
 } from "@/lib/managedAccountUsage";
 
+import { isDshCodexOAuthRoute } from "@/lib/authBinding";
+
 const provider = (
   id: string,
   extra: Partial<Provider> = {},
@@ -211,5 +213,22 @@ describe("findManagedAccountUsers — CodeBuddy", () => {
     expect(groupUsersByApp(users)).toEqual([
       { appId: "codebuddy", names: ["cb-a"] },
     ]);
+  });
+});
+
+describe("DSH native versus custom Codex editor", () => {
+  it.each([
+    [{}, true],
+    [
+      { name: "Codex", options: { baseURL: null, apiKey: "", headers: {} } },
+      true,
+    ],
+    [{ api: "openai-responses" }, false],
+    [{ baseURL: "https://example.invalid" }, false],
+    [{ options: { baseURL: "https://example.invalid" } }, false],
+    [{ headers: { "X-Route": "custom" } }, false],
+    [{ apiKeyEnv: "CUSTOM_KEY" }, false],
+  ])("preserves the editor for connection overrides %j", (settings, native) => {
+    expect(isDshCodexOAuthRoute("dsh", "openai-codex", settings)).toBe(native);
   });
 });

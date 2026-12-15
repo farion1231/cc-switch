@@ -15,7 +15,7 @@ const AUTH_PROVIDER_APPS: Record<
 > = {
   claude_official: ["claude"],
   github_copilot: ["copilot", "claude", "claude-desktop", "codex"],
-  codex_oauth: ["codex", "claude", "claude-desktop"],
+  codex_oauth: ["codex", "claude", "claude-desktop", "dsh"],
   xai_oauth: ["grokbuild", "claude", "claude-desktop", "codex"],
   agy_oauth: ["agy"],
   workbuddy_account: ["workbuddy"],

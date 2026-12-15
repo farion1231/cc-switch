@@ -18,6 +18,10 @@ vi.mock("@/components/settings/AuthCenterPanel", () => ({
   }) => <div data-testid="auth-center-mock">{authScrollTarget}</div>,
 }));
 
+vi.mock("@/components/providers/DshCodexAccount", () => ({
+  DshCodexAccount: () => <div data-testid="dsh-codex-binding-form" />,
+}));
+
 vi.mock("@/components/JsonEditor", () => ({
   default: () => null,
 }));
@@ -127,6 +131,29 @@ describe("AddProviderDialog official presets route directly to Auth Center", () 
       expect(onSubmit).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps DSH's Codex preset in its native binding form instead of opening DeepSeek Auth Center", async () => {
+    const onOpenChange = vi.fn();
+    const onOpenAuthCenter = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AddProviderDialog
+          open
+          appId="dsh"
+          onOpenChange={onOpenChange}
+          onSubmit={vi.fn()}
+          onOpenAuthCenter={onOpenAuthCenter}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "dsh.codex.name" }),
+    );
+    expect(await screen.findByTestId("dsh-codex-binding-form")).toBeVisible();
+    expect(onOpenAuthCenter).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 
   it("opens the embedded AuthSettingsPanel directly when onOpenAuthCenter is omitted", async () => {
     const onOpenChange = vi.fn();
