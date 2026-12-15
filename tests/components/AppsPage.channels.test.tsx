@@ -1351,27 +1351,27 @@ describe("AppsPage installation channels", () => {
       windows: ["Windows NT 10.0", "Win32"],
     } as const;
     const qoderWindowsCount =
-      import.meta.env.TAURI_ENV_ARCH === "aarch64" ? 1 : 3;
+      import.meta.env.TAURI_ENV_ARCH === "aarch64" ? 1 : 6;
     const expected = {
-      claude: [3, 4, 4],
-      codex: [4, 4, 3],
-      gemini: [4, 3, 2],
-      grok: [2, 2, 3],
-      opencode: [12, 14, 10],
-      openclaw: [8, 10, 5],
+      claude: [6, 7, 8],
+      codex: [7, 7, 8],
+      gemini: [8, 7, 6],
+      grok: [5, 5, 6],
+      opencode: [12, 14, 13],
+      openclaw: [9, 11, 7],
       hermes: [3, 3, 3],
-      pi: [2, 2, 2],
+      pi: [5, 5, 5],
       mcode: [2, 2, 2],
-      kimi: [2, 2, 2],
-      dsh: [3, 3, 3],
-      agy: [2, 2, 2],
+      kimi: [5, 5, 5],
+      dsh: [6, 6, 6],
+      agy: [3, 2, 2],
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
-      copilot: [4, 4, 3],
-      qoder: [3, 3, qoderWindowsCount],
-      qodercn: [2, 2, qoderWindowsCount],
+      copilot: [7, 7, 6],
+      qoder: [6, 6, qoderWindowsCount],
+      qodercn: [5, 5, qoderWindowsCount],
       workbuddy: [0, 0, 0],
-      "claude-desktop": [1, 0, 0],
+      "claude-desktop": [1, 0, 1],
       zcode: [1, 1, 1],
     };
     try {
@@ -1405,15 +1405,24 @@ describe("AppsPage installation channels", () => {
               expect(channel.method).toMatch(/^npm/);
             }
           }
+          if (
+            channels.some(
+              (channel) =>
+                channel.method?.startsWith("npm") ||
+                /^npm\b/.test(channel.name),
+            )
+          ) {
+            expect(channels[0].method).toMatch(/^npm/);
+          }
           if (app === "opencode") {
             expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
               platform === "windows"
                 ? ["npm-legacy", "npm-modern", "bun", "pnpm-build", "yarn"]
                 : [
-                    "curl",
-                    "homebrew",
                     "npm-legacy",
                     "npm-modern",
+                    "curl",
+                    "homebrew",
                     "bun",
                     "pnpm-build",
                     "yarn",
@@ -1423,8 +1432,8 @@ describe("AppsPage installation channels", () => {
           if (app === "codebuddy") {
             expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
               platform === "windows"
-                ? ["powershell", "npm", "pnpm", "yarn", "bun"]
-                : ["curl", "homebrew", "npm", "pnpm", "yarn", "bun"],
+                ? ["npm", "powershell", "pnpm", "yarn", "bun"]
+                : ["npm", "curl", "homebrew", "pnpm", "yarn", "bun"],
             );
           }
           if (app === "hermes" && platform === "linux") {

@@ -2386,7 +2386,7 @@ fn selected_tool_update_command(
     if let Some((bun_root, package, _)) = bun_global_package(tool, launcher, real) {
         let bun = selected_manager_executable(launcher, "bun")?;
         let target = format!("{package}@{}", target_version.unwrap_or("latest"));
-        let trust = if matches!(tool, "opencode" | "openclaw") {
+        let trust = if matches!(tool, "claude" | "grok" | "mcode" | "opencode" | "openclaw") {
             " --trust"
         } else {
             ""

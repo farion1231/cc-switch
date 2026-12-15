@@ -1213,7 +1213,7 @@ describe("AppsPage install commands", () => {
         "true",
       );
 
-      // OpenCode on Windows shows npm, pnpm (v1 & v2), and yarn, but not bun/vite/Homebrew.
+      // OpenCode on Windows shows npm, pnpm (v1 & v2), yarn, and bun v2, but not bun v1/vite/Homebrew.
       await user.click(dialog.getByRole("button", { name: "OpenCode" }));
       expect(
         dialog.getByText("pnpm remove -g opencode-ai"),
@@ -1229,8 +1229,8 @@ describe("AppsPage install commands", () => {
         dialog.queryByText("bun remove -g opencode-ai"),
       ).not.toBeInTheDocument();
       expect(
-        dialog.queryByText("bun remove -g @opencode/cli"),
-      ).not.toBeInTheDocument();
+        dialog.getByText("bun remove -g @opencode/cli"),
+      ).toBeInTheDocument();
       expect(
         dialog.queryByText("vp remove -g @opencode/cli"),
       ).not.toBeInTheDocument();

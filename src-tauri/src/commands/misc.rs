@@ -2991,6 +2991,40 @@ mod tests {
             app_install_command("codebuddy", InstallMethod::Pnpm, "linux"),
             Ok("pnpm add -g @tencent-ai/codebuddy-code")
         );
+        assert_eq!(
+            app_install_command("claude", InstallMethod::PnpmBuild, "windows"),
+            Ok("pnpm add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Pnpm, "windows"),
+            Ok("pnpm add -g @openai/codex@latest")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Yarn, "macos"),
+            Ok("yarn global add @openai/codex")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Bun, "linux"),
+            Ok("bun install -g @openai/codex@latest")
+        );
+        assert_eq!(
+            app_install_command("openclaw", InstallMethod::PnpmBuild, "windows"),
+            Ok("pnpm add -g --allow-build=openclaw openclaw@latest")
+        );
+        assert_eq!(
+            app_install_command("agy", InstallMethod::Homebrew, "macos"),
+            Ok("brew install --cask antigravity-cli")
+        );
+        assert!(app_install_command("agy", InstallMethod::Homebrew, "linux").is_err());
+        assert_eq!(
+            app_install_command("omp", InstallMethod::Homebrew, "linux"),
+            Ok("brew install can1357/tap/omp")
+        );
+        assert_eq!(
+            app_install_command("copilot", InstallMethod::Homebrew, "macos"),
+            Ok("brew install --cask copilot-cli")
+        );
+        assert!(app_install_command("copilot", InstallMethod::Homebrew, "linux").is_err());
         for method in [
             InstallMethod::NpmLegacy,
             InstallMethod::NpmModern,
