@@ -22,11 +22,30 @@ describe("parseOmoOtherFieldsObject", () => {
 
 describe("buildOmoProfilePreview", () => {
   it("只合并 otherFields 的对象值，忽略数组", () => {
-    const fromArray = buildOmoProfilePreview({}, {}, '["a", "b"]');
+    const fromArray = buildOmoProfilePreview(
+      undefined,
+      undefined,
+      '["a", "b"]',
+    );
     expect(fromArray).toEqual({});
 
-    const fromObject = buildOmoProfilePreview({}, {}, '{ "foo": "bar" }');
+    const fromObject = buildOmoProfilePreview(
+      undefined,
+      undefined,
+      '{ "foo": "bar" }',
+    );
     expect(fromObject).toEqual({ foo: "bar" });
+  });
+
+  it("shows the same agent entries as the live writer for overlapping older settings", () => {
+    const agents = { oracle: { model: "structured" } };
+    expect(
+      buildOmoProfilePreview(
+        agents,
+        {},
+        '{"agents":{"oracle":{"model":"old"}}}',
+      ),
+    ).toEqual({ agents, categories: {} });
   });
 });
 

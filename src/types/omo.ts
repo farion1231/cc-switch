@@ -248,26 +248,19 @@ export const OMO_SLIM_BUILTIN_AGENTS: OmoAgentDef[] = [
 ];
 
 export function buildOmoProfilePreview(
-  agents: Record<string, Record<string, unknown>>,
+  agents: Record<string, Record<string, unknown>> | undefined,
   categories: Record<string, Record<string, unknown>> | undefined,
   otherFieldsStr: string,
   options?: { slim?: boolean },
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  const isSlim = options?.slim ?? false;
-
-  if (Object.keys(agents).length > 0) result["agents"] = agents;
-  if (!isSlim && categories && Object.keys(categories).length > 0)
-    result["categories"] = categories;
-
+  let other: Record<string, unknown> | undefined;
   try {
-    const other = parseOmoOtherFieldsObject(otherFieldsStr);
-    if (other) {
-      for (const [k, v] of Object.entries(other)) {
-        result[k] = v;
-      }
-    }
+    other = parseOmoOtherFieldsObject(otherFieldsStr);
   } catch {}
-
-  return result;
+  // Match OmoService::build_config when an older profile has overlapping fields.
+  return {
+    ...other,
+    ...(agents && { agents }),
+    ...(!options?.slim && categories && { categories }),
+  };
 }
