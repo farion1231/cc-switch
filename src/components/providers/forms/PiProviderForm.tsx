@@ -111,6 +111,7 @@ import {
   piSendsReasoningEffort,
   piThinkingLevelMapFromEfforts,
 } from "./modelMetadataFill";
+import { usePiCurrentState } from "@/lib/query/pi";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
 import { translatePiProviderMutationError } from "@/utils/errorUtils";
@@ -504,6 +505,13 @@ export function PiProviderForm({
     [initialData?.settingsConfig],
   );
   const isEdit = Boolean(initialData);
+  const { data: piCurrentState, isLoading: isPiCurrentStateLoading } =
+    usePiCurrentState(isEdit, isOmp ? "omp" : "pi");
+  const isProviderKeyLockStateLoading = isEdit && isPiCurrentStateLoading;
+  const isProviderKeyLocked =
+    isEdit && providerId
+      ? (piCurrentState?.enabledProviderIds.includes(providerId) ?? false)
+      : false;
   const initialNativeName = optionalText(initialConfig.name);
   const initialDisplayName = initialData?.name ?? initialNativeName;
   const initialConfigHasNativeName = hasOwn(initialConfig, "name");
@@ -550,7 +558,7 @@ export function PiProviderForm({
   const { data: existingProviders } = useProvidersQuery(isOmp ? "omp" : "pi");
   // 预设自带标识；同一家加第二次时会撞上已有的卡，在字段下直接提示。
   const isDuplicateProviderKey =
-    !isEdit &&
+    (!isEdit || providerKey.trim() !== providerId) &&
     Object.prototype.hasOwnProperty.call(
       existingProviders?.providers ?? {},
       providerKey.trim(),
@@ -1420,13 +1428,11 @@ export function PiProviderForm({
   const issues: FormIssue[] = !isDraftReadable
     ? [{ field: CONFIG_FIELD, message: "" }]
     : [
-        ...(isEdit
-          ? []
-          : providerKeyIssues(t, "pi-provider-key", {
-              value: providerKey.trim(),
-              valid: true,
-              duplicate: isDuplicateProviderKey,
-            })),
+        ...providerKeyIssues(t, "pi-provider-key", {
+          value: providerKey.trim(),
+          valid: true,
+          duplicate: isDuplicateProviderKey,
+        }),
         ...nameIssues(t, displayName),
         ...(modelWithoutApi
           ? [
@@ -1506,7 +1512,7 @@ export function PiProviderForm({
         settingsConfig: JSON.stringify(settingsConfig),
         icon: identity.icon || selectedPreset?.icon || "",
         iconColor: identity.iconColor || selectedPreset?.iconColor || "",
-        providerKey: isEdit ? providerId : providerKey.trim(),
+        providerKey: providerKey.trim(),
         presetId: selectedPresetId ?? undefined,
         presetCategory: category,
         meta: initialData?.meta,
@@ -1596,11 +1602,11 @@ export function PiProviderForm({
                   value={providerKey}
                   onChange={setProviderKey}
                   normalize={normalizeProviderKey}
-                  locked={isEdit}
+                  locked={isProviderKeyLocked || isProviderKeyLockStateLoading}
                   placeholder="my-provider"
                   error={errorFor("pi-provider-key")}
                   hint={
-                    isEdit
+                    isProviderKeyLocked
                       ? t("opencode.providerKeyLockedHint")
                       : t("opencode.providerKeyHint")
                   }
