@@ -1803,6 +1803,7 @@ struct TrayAccountLabels {
     agy: HashMap<String, String>,
     workbuddy: HashSet<String>,
     codebuddy: HashSet<String>,
+    stepcode: HashSet<String>,
 }
 
 impl TrayAccountLabels {
@@ -1815,6 +1816,7 @@ impl TrayAccountLabels {
             AppType::Copilot => self.copilot.labels.contains_key(id),
             AppType::WorkBuddy => self.workbuddy.contains(id),
             AppType::Codebuddy => self.codebuddy.contains(id),
+            AppType::StepCode => self.stepcode.contains(id),
             _ => false,
         }
     }
@@ -1833,6 +1835,7 @@ impl TrayAccountLabels {
             ),
             workbuddy: crate::services::workbuddy_account::account_ids_on_disk(data_dir),
             codebuddy: crate::services::codebuddy_account::account_ids_on_disk(data_dir),
+            stepcode: crate::services::stepcode_account::account_ids_on_disk(data_dir),
             agy: crate::services::agy_account::last_known_status()
                 .map(|status| {
                     status

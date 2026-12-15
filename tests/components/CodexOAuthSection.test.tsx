@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/query/accountPlans", () => ({
   useAccountQuotaPlans: () => ({}),
-  useQuotaPlansByKey: () => ({}),
 }));
 
 vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
@@ -65,6 +64,9 @@ vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
 }));
 vi.mock("@/components/providers/DshAccount", () => ({
   DshAccountLogin: () => <div />,
+}));
+vi.mock("@/components/providers/forms/StepcodeAccountSection", () => ({
+  StepcodeAccountSection: () => <div />,
 }));
 
 describe("CodexOAuthSection", () => {

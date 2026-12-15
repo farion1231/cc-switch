@@ -2736,7 +2736,14 @@ async fn tool_installation_reports(
                 let update_plan = default_install(&installs)
                     .and_then(|install| plan_selected_tool_update(tool, install));
                 let (update, needs_confirmation) = if uses_wsl {
-                    (UpdateCommand::Static(String::new()), false)
+                    #[cfg(target_os = "windows")]
+                    let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
+                        .map_or(UpdateCommand::Unmanaged, |_| {
+                            UpdateCommand::Static(String::new())
+                        });
+                    #[cfg(not(target_os = "windows"))]
+                    let cmd = UpdateCommand::Static(String::new());
+                    (cmd, false)
                 } else {
                     plan_command_for(tool, &installs)
                 };
@@ -3110,6 +3117,7 @@ pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
         "qodercn" => {
             crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Cn)?
         }
+        "step" => crate::settings::get_override_dir(&crate::app_config::AppType::StepCode)?,
         id => {
             let app = id.parse::<crate::app_config::AppType>().ok()?;
             crate::settings::get_override_dir(&app)?

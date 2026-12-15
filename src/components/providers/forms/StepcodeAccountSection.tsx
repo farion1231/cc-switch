@@ -1,4 +1,5 @@
 import React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { StepcodeRegion } from "@/lib/api/stepcodeAccount";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,7 @@ import {
 import { signedInDate } from "@/components/settings/auth/accountDetails";
 import { StepcodeAccountQuota } from "@/components/settings/auth/AccountQuota";
 import { useQuotaPlansByKey } from "@/lib/query/accountPlans";
+import { invalidateManagedAuthQuotaCaches } from "@/lib/query/subscription";
 import {
   stepcodeRegion,
   useStepcodeAccountSwitch,
@@ -64,15 +66,23 @@ export const StepcodeAccountSection: React.FC<{
   helpSide?: "top" | "bottom";
 }> = ({ helpSide }) => {
   const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
   const [region, setRegion] = React.useState<StepcodeRegion>("step_plan");
-  const invalidateRef = React.useRef<() => void>(() => {});
+  const invalidateRef = React.useRef<(accountId?: string) => void>(() => {});
   const auth = useManagedAuth("stepcode_oauth", region, undefined, {
-    onLoginComplete: () => invalidateRef.current(),
+    onLoginComplete: (account) => invalidateRef.current(account.id),
   });
   const { accounts, defaultAccountId } = auth;
   const { live, liveLogin, importCurrent, regionLabel, invalidate } =
     useStepcodeLiveSession(auth.isPolling, auth.refetchStatus);
-  invalidateRef.current = () => void invalidate();
+  invalidateRef.current = (accountId) => {
+    void invalidate();
+    if (accountId) {
+      void invalidateManagedAuthQuotaCaches(queryClient, "stepcode_oauth", {
+        accountId,
+      });
+    }
+  };
   const accountUsers = useManagedAccountUsers(
     "stepcode_oauth",
     defaultAccountId,

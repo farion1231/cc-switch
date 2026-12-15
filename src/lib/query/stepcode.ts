@@ -12,6 +12,7 @@ import {
   type StepcodeRegion,
 } from "@/lib/api/stepcodeAccount";
 import { managedAuthStatusQueryKey } from "@/lib/query/managedAuth";
+import { invalidateManagedAuthQuotaCaches } from "@/lib/query/subscription";
 import { toast } from "@/lib/toast";
 import type { Provider } from "@/types";
 import type { StepcodeAccountsState } from "@/components/providers/presentation";
@@ -74,6 +75,13 @@ export function useStepcodeLiveSession(
       );
       await refetchStatus();
       await invalidate();
+      await invalidateManagedAuthQuotaCaches(qc, "stepcode_oauth", {
+        accountId: account.id,
+      });
+      await qc.invalidateQueries({
+        queryKey: ["providers", "stepcode"],
+        refetchType: "all",
+      });
     },
     onError: (e) => toast.error(errText(e)),
   });

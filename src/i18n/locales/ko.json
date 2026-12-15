@@ -5728,7 +5728,6 @@
       "invalid": "CC Switch에서 Step Code의 로그인 정보를 읽거나 인식하지 못했습니다. 계정을 전환하기 전에 Step Code에서 로그인 상태를 확인하세요.",
       "statusLoadFailed": "Step Code 계정을 읽을 수 없습니다. 다시 시도하세요.",
       "empty": "아직 Step Code 계정이 없습니다. 계정 추가를 클릭해 로그인하거나 현재 로그인된 계정을 추가하세요.",
-      "login": "새 계정으로 로그인",
       "current": "Step Code에서 사용 중",
       "removeNote": "CC Switch에 저장된 사본만 제거합니다. Step Code 로그인은 유지됩니다.",
       "localOnly": "계정 사본은 이 컴퓨터에만 저장되며 동기화되지 않습니다. 다른 컴퓨터에서는 다시 추가하세요."

@@ -5728,7 +5728,6 @@
       "invalid": "CC Switch 无法读取或识别 Step Code 的登录凭据。切换账号前，请先在 Step Code 检查登录状态。",
       "statusLoadFailed": "无法读取 Step Code 账号，请重试。",
       "empty": "还没有 Step Code 账号。点「添加账号」登录，或收录 Step Code 当前登录的号。",
-      "login": "登录新账号",
       "current": "Step Code 在用",
       "removeNote": "只删除 CC Switch 里的副本，不会让 Step Code 退出登录。",
       "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。"

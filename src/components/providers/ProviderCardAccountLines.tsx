@@ -148,17 +148,13 @@ export function CodebuddyOfficialQuota({
 
 /** Step Code 官方 Step Plan 卡副标题：绑定账号 + 国内/海外站；缺失或报错时提供重新选择入口。 */
 export function StepcodeOfficialAccountLine({
-  provider,
   accountId,
   manualNote,
   planSuffix,
-  onEdit,
 }: {
-  provider: Provider;
   accountId: string | null;
   manualNote?: string;
   planSuffix: ReactNode;
-  onEdit: (provider: Provider) => void;
 }) {
   const { t } = useTranslation();
   const regionLabel = useStepcodeRegionLabel();
@@ -196,23 +192,14 @@ export function StepcodeOfficialAccountLine({
           </span>
         </span>
       ) : isSuccess || !accountId ? (
-        <>
-          <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">
-              {accountId
-                ? t("stepcode.official.accountDeleted")
-                : t("stepcode.official.unbound")}
-            </span>
+        <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {accountId
+              ? t("stepcode.official.accountDeleted")
+              : t("stepcode.official.unbound")}
           </span>
-          <button
-            type="button"
-            className="shrink-0 text-body font-medium text-action-text hover:underline"
-            onClick={() => onEdit(provider)}
-          >
-            {t("codex.chooseAccount")}
-          </button>
-        </>
+        </span>
       ) : (
         <span className="min-w-0 truncate">
           {t("stepcode.official.statusLoading")}

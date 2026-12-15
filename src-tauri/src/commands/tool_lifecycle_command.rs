@@ -752,7 +752,10 @@ fn tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<
 /// Windows PowerShell installer,但跨 `wsl.exe` 边界后跑的是 Linux。这个 wrapper
 /// 强制生成 POSIX 版命令。
 #[cfg(target_os = "windows")]
-fn wsl_tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<String> {
+pub(super) fn wsl_tool_action_shell_command(
+    tool: &str,
+    action: ToolLifecycleAction,
+) -> Option<String> {
     match action {
         ToolLifecycleAction::Install => {
             let command = posix_install_command_for(tool);
@@ -3518,8 +3521,8 @@ pub(super) fn plan_command_for(tool: &str, installs: &[ToolInstallation]) -> (Up
     {
         if wsl_distro_for_tool(tool).is_some() {
             let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
-                .unwrap_or_default();
-            return (UpdateCommand::Static(cmd), false);
+                .map_or(UpdateCommand::Unmanaged, UpdateCommand::Static);
+            return (cmd, false);
         }
     }
     (resolve_update_command(tool, installs), installs.len() >= 2)
@@ -5068,6 +5071,18 @@ mod tests {
         assert!(!command.contains("opencode-ai"));
     }
 
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn step_anchored_update_quotes_posix_shell_metacharacters_without_spaces() {
+        let bin = "/Users/o'brien/$(false)/bin/step";
+        let cmd = step_anchored_update_command_with_dir(bin, Some("/Users/o'brien/$(false)/bin"))
+            .unwrap();
+        assert_eq!(
+            cmd,
+            "STEP_INSTALL_DIR='/Users/o'\"'\"'brien/$(false)/bin' '/Users/o'\"'\"'brien/$(false)/bin/step' update"
+        );
+    }
+
     /// `.shim` 解析：scoop 复制的 shim.exe 与它同名同目录的那份文本文件。清单覆盖
     /// 引号 / 无引号、CRLF、BOM、`args =` 行、scoop 根目录自身含 `apps` 段、app 名与
     /// 命令名不同，以及认不出的形态（认不出必须返回 None，不许猜）。
@@ -5515,6 +5530,25 @@ mod tests {
                 "{explicit}"
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
+        }
+
+        #[test]
+        #[serial_test::serial]
+        fn step_wsl_override_resolves_distro_and_reports_unmanaged_update() {
+            let dir = tempfile::tempdir().unwrap();
+            let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+            let prev = crate::settings::get_settings();
+            let mut next = prev.clone();
+            next.stepcode_config_dir = Some(r"\\wsl$\Ubuntu\home\me\.stepcode".to_string());
+            crate::settings::update_settings(next).unwrap();
+
+            assert_eq!(wsl_distro_for_tool("step").as_deref(), Some("Ubuntu"));
+            assert_eq!(
+                plan_command_for("step", &[]),
+                (UpdateCommand::Unmanaged, false)
+            );
+
+            crate::settings::update_settings(prev).unwrap();
         }
     }
 

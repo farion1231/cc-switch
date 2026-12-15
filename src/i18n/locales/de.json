@@ -5728,7 +5728,6 @@
       "invalid": "CC Switch konnte die Anmeldung von Step Code nicht lesen oder erkennen. Prüfen Sie sie in Step Code, bevor Sie das Konto wechseln.",
       "statusLoadFailed": "Step Code-Konten konnten nicht gelesen werden. Bitte erneut versuchen.",
       "empty": "Noch keine Step Code-Konten. Klicken Sie auf Konto hinzufügen oder übernehmen Sie das aktuell angemeldete Konto.",
-      "login": "Bei neuem Konto anmelden",
       "current": "Von Step Code verwendet",
       "removeNote": "Entfernt nur die Kopie in CC Switch. Step Code bleibt angemeldet.",
       "localOnly": "Kontokopien werden nur auf diesem Computer gespeichert und nicht synchronisiert. Fügen Sie Konten auf einem anderen Computer erneut hinzu."
