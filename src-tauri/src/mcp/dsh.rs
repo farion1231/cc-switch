@@ -21,6 +21,14 @@ pub(crate) fn remove_disabled_if_managed(id: &str, spec: &Value) -> Result<(), A
     crate::dsh_config::remove_disabled_mcp_if_managed(id, spec)
 }
 
+pub(crate) fn is_disabled_managed(id: &str, spec: &Value) -> Result<bool, AppError> {
+    crate::dsh_config::is_disabled_managed_mcp(id, spec)
+}
+
+pub(crate) fn can_sync_spec(id: &str, spec: &Value) -> bool {
+    crate::dsh_config::validate_mcp_spec_for_sync(id, spec).is_ok()
+}
+
 pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
     Ok(crate::dsh_config::mcp_entries()?
         .into_iter()

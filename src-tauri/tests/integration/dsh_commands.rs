@@ -116,6 +116,7 @@ fn dsh_directory_setting_takes_precedence_over_dsh_home() {
 #[test]
 fn dsh_mcp_failure_leaves_native_file_and_managed_flags_unchanged() {
     let _guard = test_mutex().lock().unwrap();
+    let _versions = cc_switch_lib::dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
     reset_test_fs();
     let home = DshHome::new();
     let state = create_test_state().unwrap();
@@ -163,6 +164,7 @@ fn dsh_mcp_failure_leaves_native_file_and_managed_flags_unchanged() {
 #[test]
 fn dsh_mcp_disable_preserves_dsh_side_adjustments_across_re_enable_and_delete() {
     let _guard = test_mutex().lock().unwrap();
+    let _versions = cc_switch_lib::dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
     reset_test_fs();
     let home = DshHome::new();
     let state = create_test_state().unwrap();
@@ -239,6 +241,7 @@ fn dsh_mcp_disable_preserves_dsh_side_adjustments_across_re_enable_and_delete() 
 #[test]
 fn dsh_mcp_delete_while_disabled_cleans_unmodified_managed_entry_only() {
     let _guard = test_mutex().lock().unwrap();
+    let _versions = cc_switch_lib::dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
     reset_test_fs();
     let home = DshHome::new();
     let state = create_test_state().unwrap();
@@ -266,6 +269,7 @@ fn dsh_mcp_delete_while_disabled_cleans_unmodified_managed_entry_only() {
 #[test]
 fn dsh_mcp_startup_migrates_legacy_rows_even_after_profile_receipt_exists() {
     let _guard = test_mutex().lock().unwrap();
+    let _versions = cc_switch_lib::dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
     reset_test_fs();
     let home = DshHome::new();
     let state = create_test_state().unwrap();
@@ -401,4 +405,205 @@ fn dsh_and_omp_mcp_writes_roll_back_together() {
         .contains("server.js"));
     let omp: serde_json::Value = serde_json::from_slice(&fs::read(&omp_path).unwrap()).unwrap();
     assert!(omp["mcpServers"].get("shared").is_none());
+}
+
+#[test]
+fn dsh_mcp_old_and_unknown_versions_skip_migration_and_write_client_rows() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+
+    fs::write(
+        home.directory.path().join(".cc-switch-profile-sync.json"),
+        "[\"web\",\"desktop\"]",
+    )
+    .unwrap();
+    fs::create_dir_all(home.directory.path().join("profiles/desktop")).unwrap();
+    let legacy = concat!(
+        "- insert:\n",
+        "  - id: cc-switch-mcp-legacy\n",
+        "    name: '@deepseek-ai/dsh-mcp-client'\n",
+        "    config:\n",
+        "      serverName: legacy\n",
+        "      transport: stdio\n",
+        "      command: node\n",
+        "      env:\n",
+        "        API_TOKEN: secret-legacy\n",
+    );
+    fs::write(home.config(), legacy).unwrap();
+    fs::write(
+        home.directory
+            .path()
+            .join("profiles/desktop/cordis.patch.yml"),
+        legacy,
+    )
+    .unwrap();
+
+    for (cli, desktop) in [(Some("0.2.1-rc.5"), Some("0.2.2-rc.5")), (None, None)] {
+        let _versions = cc_switch_lib::dsh_versions_test_guard(cli, desktop);
+        ProviderService::sync_current_to_live(&state).unwrap();
+        for profile in ["web", "desktop"] {
+            let patch: serde_yaml::Value = serde_yaml::from_str(
+                &fs::read_to_string(
+                    home.directory
+                        .path()
+                        .join(format!("profiles/{profile}/cordis.patch.yml")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(patch[0]["insert"][0]["name"], "@deepseek-ai/dsh-mcp-client");
+            assert_eq!(
+                patch[0]["insert"][0]["config"]["env"]["API_TOKEN"],
+                "secret-legacy"
+            );
+        }
+    }
+
+    let _versions = cc_switch_lib::dsh_versions_test_guard(Some("0.2.1-rc.5"), Some("0.2.1-rc.5"));
+    let server = McpServer {
+        id: "demo".into(),
+        name: "Demo".into(),
+        server: json!({"type": "stdio", "command": "npx", "env": {"KEY": "val"}}),
+        apps: McpApps {
+            dsh: true,
+            ..Default::default()
+        },
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    McpService::upsert_server(&state, server).unwrap();
+    let patch: serde_yaml::Value =
+        serde_yaml::from_str(&fs::read_to_string(home.config()).unwrap()).unwrap();
+    let demo = patch
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["insert"].as_sequence().unwrap())
+        .find(|e| e["config"]["serverName"] == "demo")
+        .unwrap();
+    assert_eq!(demo["name"], "@deepseek-ai/dsh-mcp-client");
+    assert_eq!(demo["config"]["env"]["KEY"], "val");
+}
+
+#[test]
+fn dsh_mcp_headless_and_acp_keep_client_rows_alongside_manager_web_and_desktop() {
+    let _guard = test_mutex().lock().unwrap();
+    let _versions = cc_switch_lib::dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+    reset_test_fs();
+    let home = DshHome::new();
+    for profile in ["desktop", "headless", "acp"] {
+        let dir = home.directory.path().join(format!("profiles/{profile}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("cordis.patch.yml"), "[]\n").unwrap();
+    }
+    let state = create_test_state().unwrap();
+    let server = McpServer {
+        id: "demo".into(),
+        name: "Demo".into(),
+        server: json!({"type": "stdio", "command": "npx", "env": {"SECRET": "tok"}}),
+        apps: McpApps {
+            dsh: true,
+            ..Default::default()
+        },
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    McpService::upsert_server(&state, server).unwrap();
+
+    for profile in ["web", "desktop"] {
+        let patch: serde_yaml::Value = serde_yaml::from_str(
+            &fs::read_to_string(
+                home.directory
+                    .path()
+                    .join(format!("profiles/{profile}/cordis.patch.yml")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            patch[0]["insert"][0]["name"],
+            "@deepseek-ai/dsh-mcp-manager/server"
+        );
+        assert_eq!(
+            patch[0]["insert"][0]["config"]["env"]["SECRET"],
+            "${credential:MCP_DEMO_ENV_SECRET}"
+        );
+    }
+    for profile in ["headless", "acp"] {
+        let patch: serde_yaml::Value = serde_yaml::from_str(
+            &fs::read_to_string(
+                home.directory
+                    .path()
+                    .join(format!("profiles/{profile}/cordis.patch.yml")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(patch[0]["insert"][0]["name"], "@deepseek-ai/dsh-mcp-client");
+        assert_eq!(patch[0]["insert"][0]["config"]["env"]["SECRET"], "tok");
+    }
+}
+
+#[test]
+fn dsh_mcp_edit_while_disabled_keeps_unmodified_tombstone_cleanable_on_delete() {
+    let _guard = test_mutex().lock().unwrap();
+    let _versions = cc_switch_lib::dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+
+    let server = McpServer {
+        id: "svc".into(),
+        name: "Service".into(),
+        server: json!({
+            "type": "stdio",
+            "command": "node",
+            "toolCallTimeoutMs": 12000,
+            "env": {"KEY": "v1"}
+        }),
+        apps: McpApps {
+            dsh: true,
+            ..Default::default()
+        },
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    McpService::upsert_server(&state, server.clone()).unwrap();
+    McpService::toggle_app(&state, "svc", AppType::Dsh, false).unwrap();
+
+    // Edit in CC Switch while DSH remains unchecked.
+    let mut updated = server;
+    updated.apps.dsh = false;
+    updated.server = json!({
+        "type": "stdio",
+        "command": "npx",
+        "toolCallTimeoutMs": 18000,
+        "env": {"KEY": "v2"}
+    });
+    McpService::upsert_server(&state, updated).unwrap();
+
+    let patch: serde_yaml::Value =
+        serde_yaml::from_str(&fs::read_to_string(home.config()).unwrap()).unwrap();
+    assert_eq!(patch[0]["insert"][0]["disabled"], true);
+    assert_eq!(patch[0]["insert"][0]["config"]["command"], "npx");
+    assert_eq!(patch[0]["insert"][0]["config"]["toolCallTimeoutMs"], 18000);
+
+    // Deleting the server cleans the updated disabled tombstone and its unused credential.
+    assert!(McpService::delete_server(&state, "svc").unwrap());
+    let empty: serde_yaml::Value =
+        serde_yaml::from_slice(&fs::read(home.config()).unwrap()).unwrap();
+    assert_eq!(empty, serde_yaml::Value::Sequence(vec![]));
+    let creds: serde_yaml::Value = serde_yaml::from_str(
+        &fs::read_to_string(home.directory.path().join(".credentials.yaml")).unwrap(),
+    )
+    .unwrap();
+    assert!(creds["refs"].get("MCP_SVC_ENV_KEY").is_none());
 }

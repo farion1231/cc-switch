@@ -179,6 +179,12 @@ impl McpService {
             || previous.as_ref().is_some_and(|saved| {
                 mcp::omp::is_disabled_managed(&saved.id, &saved.server).unwrap_or(false)
             });
+        // Keep an unmodified disabled DSH row in step with edits while the checkbox is off.
+        let dsh_disabled_managed = !server.apps.dsh
+            && !prev_apps.dsh
+            && previous.as_ref().is_some_and(|saved| {
+                mcp::dsh::is_disabled_managed(&saved.id, &saved.server).unwrap_or(false)
+            });
         // Native MCP writes and managed state commit together.
         let save_with_copilot = || {
             if server.apps.copilot || prev_apps.copilot {
@@ -239,6 +245,13 @@ impl McpService {
                     mcp::dsh::DshChange::from_enabled(server.apps.dsh.then_some(&server.server)),
                     save_with_codebuddy,
                 )
+            } else if dsh_disabled_managed {
+                let change = if mcp::dsh::can_sync_spec(&server.id, &server.server) {
+                    mcp::dsh::DshChange::UpdateDisabled(&server.server)
+                } else {
+                    mcp::dsh::DshChange::Remove
+                };
+                mcp::dsh::sync_and_commit(&server.id, change, save_with_codebuddy)
             } else {
                 save_with_codebuddy()
             }

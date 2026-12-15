@@ -89,6 +89,8 @@ pub use commands::*;
 pub use config::{get_claude_mcp_path, get_claude_settings_path, read_json_file};
 pub use database::{Database, Profile};
 pub use deeplink::{import_provider_from_deeplink, parse_deeplink_url};
+#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+pub use dsh_config::{dsh_versions_test_guard, DshVersionTestGuard};
 pub use error::AppError;
 pub use grok_config::get_grok_config_path;
 pub use mcp::{import_from_claude, import_from_codex, sync_single_server_to_codex};

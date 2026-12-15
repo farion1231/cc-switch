@@ -1024,6 +1024,36 @@ fn initialize_profiles_and_commit<T>(
     servers: &IndexMap<String, Value>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
+    let profiles = target_paths();
+    let receipt = profile_receipt_path();
+    let initialized = parse_profile_receipt(&read_text(&receipt)?)?;
+    let pending_profiles: Vec<_> = profiles
+        .iter()
+        .filter(|path| !initialized.contains(&profile_name(path)))
+        .collect();
+    if pending_profiles.is_empty() || (providers.is_empty() && servers.is_empty()) {
+        return commit();
+    }
+    let versions = if servers.is_empty() {
+        DshInstalledVersions::default()
+    } else {
+        let need_cli = pending_profiles
+            .iter()
+            .any(|path| profile_name(path) == "web");
+        let need_desktop = pending_profiles
+            .iter()
+            .any(|path| profile_name(path) == "desktop");
+        detect_installed_versions(need_cli, need_desktop)
+    };
+    initialize_profiles_and_commit_with_versions(providers, servers, &versions, commit)
+}
+
+fn initialize_profiles_and_commit_with_versions<T>(
+    providers: &IndexMap<String, Value>,
+    servers: &IndexMap<String, Value>,
+    versions: &DshInstalledVersions,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
     if providers.is_empty() && servers.is_empty() {
         return commit();
     }
@@ -1055,9 +1085,9 @@ fn initialize_profiles_and_commit<T>(
                 let has_providers = providers.keys().try_fold(false, |found, id| {
                     Ok::<_, AppError>(found || existing_provider_node(text, id)?.is_some())
                 })?;
-                let has_servers = servers.keys().try_fold(false, |found, id| {
-                    Ok::<_, AppError>(found || existing_mcp_entry(text, id)?.is_some())
-                })?;
+                let has_servers = servers
+                    .keys()
+                    .any(|id| matches!(existing_mcp_entry(text, id), Ok(Some(_)) | Err(_)));
                 if !has_providers && !providers.is_empty() {
                     // Copying managed nodes into a new profile is not a user edit: a home-level
                     // llm-pi-ai config hides them until it is removed, but refusing here would
@@ -1094,44 +1124,25 @@ fn initialize_profiles_and_commit<T>(
                     }
                 }
                 if !has_servers {
+                    let target_format = versions.format_for_profile(&name, None);
                     for (id, spec) in servers {
-                        validate_mcp_spec(id, spec)?;
-                        let mut source = None;
-                        for text in &texts[1..=profiles.len()] {
-                            if let Some(entry) = existing_mcp_entry(text, id)? {
-                                // Apply the same tag/anchor checks as an explicit native edit.
-                                mcp_edit(text, id, PreparedDshChange::Enable(spec))?;
-                                source = Some(entry);
-                                break;
-                            }
-                        }
-                        match source {
-                            Some(source) => {
-                                let seeded = insert_mcp_entry(&next[index + 1], &source)?;
-                                let credentials_doc = credential_document_from(&next[0])?;
-                                let uses_stored =
-                                    entry_uses_stored_credential(&source, &credentials_doc);
-                                next[index + 1] = restore_headless_credentials_if_stored(
-                                    path,
-                                    &seeded,
-                                    uses_stored,
-                                )?;
-                            }
-                            None => {
-                                let (prepared_spec, credentials_next, uses_stored) =
-                                    prepare_mcp_spec(id, spec, None, &next[0])?;
-                                next[0] = credentials_next;
-                                let edited = mcp_edit(
-                                    &next[index + 1],
-                                    id,
-                                    PreparedDshChange::Enable(&prepared_spec),
-                                )?;
-                                next[index + 1] = restore_headless_credentials_if_stored(
-                                    path,
-                                    &edited,
-                                    uses_stored,
-                                )?;
-                            }
+                        let mut profile_text = next[index + 1].clone();
+                        let (creds_slice, profile_slice) = next.split_at_mut(1);
+                        let seed_result = seed_mcp_server_into_profile(
+                            path,
+                            id,
+                            spec,
+                            target_format,
+                            &profile_slice[..profiles.len()],
+                            &mut creds_slice[0],
+                            &mut profile_text,
+                        );
+                        if let Err(error) = seed_result {
+                            log::warn!(
+                                "Skipping DeepSeek Harness MCP '{id}' while initializing profile '{name}': {error}"
+                            );
+                        } else {
+                            next[index + 1] = profile_text;
                         }
                     }
                 }
@@ -1143,6 +1154,98 @@ fn initialize_profiles_and_commit<T>(
         },
         commit,
     )
+}
+
+fn seed_mcp_server_into_profile(
+    path: &Path,
+    id: &str,
+    spec: &Value,
+    target_format: McpRowFormat,
+    source_texts: &[String],
+    credentials_text: &mut String,
+    profile_text: &mut String,
+) -> Result<(), AppError> {
+    validate_mcp_spec(id, spec)?;
+    let mut source = None;
+    for candidate_text in source_texts {
+        if let Some(entry) = existing_mcp_entry(candidate_text, id)? {
+            // Apply the same tag/anchor checks as an explicit native edit.
+            let candidate_creds = credential_document_from(credentials_text)?;
+            mcp_edit(
+                candidate_text,
+                id,
+                PreparedDshChange::Enable(spec),
+                target_format,
+                &candidate_creds,
+            )?;
+            source = Some(entry);
+            break;
+        }
+    }
+    match source {
+        Some(mut source_entry) => {
+            let mut credentials_doc = credential_document_from(credentials_text)?;
+            let mut credentials_changed = false;
+            match target_format {
+                McpRowFormat::Client => {
+                    source_entry["name"] = Yaml::from(MCP_CLIENT_PLUGIN);
+                    if source_entry["config"]["expandTemplates"].as_bool() != Some(true) {
+                        resolve_entry_credentials(&mut source_entry, &credentials_doc);
+                    }
+                }
+                McpRowFormat::Manager => {
+                    source_entry["name"] = Yaml::from(MCP_MANAGER_PLUGIN);
+                    let mut dummy_uses_stored = false;
+                    let mut prior_templates = HashMap::new();
+                    externalize_entry_maps_in_yaml(
+                        id,
+                        &mut source_entry,
+                        &mut credentials_doc,
+                        &mut credentials_changed,
+                        &mut dummy_uses_stored,
+                        &mut prior_templates,
+                    );
+                }
+            }
+            let seeded = insert_mcp_entry(profile_text, &source_entry)?;
+            if credentials_changed {
+                *credentials_text = serde_yaml::to_string(&credentials_doc)
+                    .map_err(|error| AppError::Config(error.to_string()))?;
+            }
+            let uses_stored = entry_uses_stored_credential(&source_entry, &credentials_doc);
+            *profile_text = restore_headless_credentials_if_stored(path, &seeded, uses_stored)?;
+        }
+        None => {
+            let credentials_doc = credential_document_from(credentials_text)?;
+            let edited = match target_format {
+                McpRowFormat::Manager => {
+                    let (prepared_spec, credentials_next, _) =
+                        prepare_mcp_spec(id, spec, None, credentials_text, true)?;
+                    *credentials_text = credentials_next;
+                    let next_creds = credential_document_from(credentials_text)?;
+                    mcp_edit(
+                        profile_text,
+                        id,
+                        PreparedDshChange::Enable(&prepared_spec),
+                        McpRowFormat::Manager,
+                        &next_creds,
+                    )?
+                }
+                McpRowFormat::Client => mcp_edit(
+                    profile_text,
+                    id,
+                    PreparedDshChange::Enable(spec),
+                    McpRowFormat::Client,
+                    &credentials_doc,
+                )?,
+            };
+            let next_creds = credential_document_from(credentials_text)?;
+            let uses_stored = existing_mcp_entry(&edited, id)?
+                .is_some_and(|entry| entry_uses_stored_credential(&entry, &next_creds));
+            *profile_text = restore_headless_credentials_if_stored(path, &edited, uses_stored)?;
+        }
+    }
+    Ok(())
 }
 
 /// Position of the authoritative profile ([`config_path`]) among `paths`.
@@ -1241,15 +1344,452 @@ fn ensure_provider_key_is_free(
 
 const MCP_MANAGER_PLUGIN: &str = "@deepseek-ai/dsh-mcp-manager/server";
 const MCP_CLIENT_PLUGIN: &str = "@deepseek-ai/dsh-mcp-client";
+/// `@deepseek-ai/dsh-mcp-manager/server` was exported starting in DSH `0.2.3-alpha.3`.
+const MCP_MANAGER_MIN_VERSION: &str = "0.2.3-alpha.3";
 
 fn is_mcp_plugin_name(name: Option<&str>) -> bool {
     matches!(name, Some(MCP_MANAGER_PLUGIN | MCP_CLIENT_PLUGIN))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum McpRowFormat {
+    Manager,
+    Client,
+}
+
+impl McpRowFormat {
+    fn plugin_name(self) -> &'static str {
+        match self {
+            Self::Manager => MCP_MANAGER_PLUGIN,
+            Self::Client => MCP_CLIENT_PLUGIN,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct DshInstalledVersions {
+    cli: Option<String>,
+    desktop: Option<String>,
+}
+
+impl DshInstalledVersions {
+    fn version_for_profile(&self, profile: &str) -> Option<&str> {
+        match profile {
+            "web" => self.cli.as_deref(),
+            "desktop" => self.desktop.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn confirmed_manager_for_profile(&self, profile: &str) -> bool {
+        matches!(profile, "web" | "desktop")
+            && version_supports_mcp_manager(self.version_for_profile(profile))
+    }
+
+    fn format_for_profile(&self, profile: &str, existing_plugin: Option<&str>) -> McpRowFormat {
+        // Only `web` and `desktop` mount `@deepseek-ai/dsh-mcp-manager`; `headless` and `acp`
+        // do not provide `ctx.mcpManager`, so they must stay on `@deepseek-ai/dsh-mcp-client`.
+        if !matches!(profile, "web" | "desktop") {
+            return McpRowFormat::Client;
+        }
+        match self.version_for_profile(profile) {
+            Some(version) if version_supports_mcp_manager(Some(version)) => McpRowFormat::Manager,
+            Some(_) => McpRowFormat::Client,
+            // When the runtime version cannot be detected, preserve an existing manager row
+            // (e.g., created natively by DSH Desktop) rather than downgrading it, while keeping
+            // new or legacy rows on `dsh-mcp-client`.
+            None if existing_plugin == Some(MCP_MANAGER_PLUGIN) => McpRowFormat::Manager,
+            None => McpRowFormat::Client,
+        }
+    }
+}
+
+fn sanitize_dsh_version(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let version = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    (!version.is_empty() && crate::commands::compare_semver(version, "0.0.0").is_some())
+        .then(|| version.to_owned())
+}
+
+fn version_supports_mcp_manager(version: Option<&str>) -> bool {
+    let Some(raw) = version else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    let version = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    matches!(
+        crate::commands::compare_semver(version, MCP_MANAGER_MIN_VERSION),
+        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+    )
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[derive(Debug, Clone)]
+struct DshWindowsUninstallEntry {
+    display_name: String,
+    display_version: Option<String>,
+    display_icon: Option<String>,
+    install_location: Option<String>,
+    uninstall_string: Option<String>,
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn is_dsh_desktop_display_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.eq_ignore_ascii_case("DeepSeek Harness")
+        || trimmed
+            .get(..17)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("DeepSeek Harness "))
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn strip_wrapping_quotes(raw: &str) -> &str {
+    raw.trim()
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or_else(|| raw.trim())
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn parse_dsh_display_icon_exe(raw: &str) -> Option<PathBuf> {
+    let trimmed = strip_wrapping_quotes(raw);
+    let path_str = match trimmed.rsplit_once(',') {
+        Some((head, idx))
+            if !idx.is_empty()
+                && idx
+                    .trim()
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            strip_wrapping_quotes(head)
+        }
+        _ => trimmed,
+    };
+    if path_str.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path_str);
+    let is_dsh_exe = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("DeepSeek Harness.exe"));
+    is_dsh_exe.then_some(path)
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn parse_dsh_uninstall_dir(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0
+    } else if lower.ends_with(".exe") {
+        trimmed
+    } else if let Some(idx) = lower.find(".exe ") {
+        trimmed.get(..idx + 4)?
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    Path::new(exe_str).parent().map(Path::to_path_buf)
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn dsh_windows_exe_candidates(
+    display_icon: Option<&str>,
+    install_location: Option<&str>,
+    uninstall_string: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(path) = display_icon.and_then(parse_dsh_display_icon_exe) {
+        candidates.push(path);
+    }
+    if let Some(dir) = install_location
+        .map(strip_wrapping_quotes)
+        .filter(|s| !s.is_empty())
+    {
+        candidates.push(PathBuf::from(dir).join("DeepSeek Harness.exe"));
+    }
+    if let Some(dir) = uninstall_string.and_then(parse_dsh_uninstall_dir) {
+        candidates.push(dir.join("DeepSeek Harness.exe"));
+    }
+    candidates
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn detect_windows_dsh_desktop_version(
+    registry_entries: &[DshWindowsUninstallEntry],
+    standard_exes: &[PathBuf],
+) -> Option<String> {
+    let mut fallback_version: Option<String> = None;
+    for entry in registry_entries {
+        if !is_dsh_desktop_display_name(&entry.display_name) {
+            continue;
+        }
+        let version = entry
+            .display_version
+            .as_deref()
+            .and_then(sanitize_dsh_version);
+        let candidates = dsh_windows_exe_candidates(
+            entry.display_icon.as_deref(),
+            entry.install_location.as_deref(),
+            entry.uninstall_string.as_deref(),
+        );
+        if candidates.iter().any(|candidate| candidate.is_file()) {
+            if let Some(version) = version {
+                return Some(version);
+            }
+        }
+        if candidates.is_empty() && fallback_version.is_none() {
+            fallback_version = version;
+        }
+    }
+    if standard_exes.iter().any(|exe| exe.is_file()) {
+        return fallback_version;
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn read_dsh_windows_uninstall_entries() -> Vec<DshWindowsUninstallEntry> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let roots = [
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+    ];
+    let mut entries = Vec::new();
+    for (hive, subkey) in roots {
+        let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
+            continue;
+        };
+        for name in parent.enum_keys().flatten() {
+            let Ok(item) = parent.open_subkey(&name) else {
+                continue;
+            };
+            let Ok(display_name) = item.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            if !is_dsh_desktop_display_name(&display_name) {
+                continue;
+            }
+            entries.push(DshWindowsUninstallEntry {
+                display_name,
+                display_version: item.get_value::<String, _>("DisplayVersion").ok(),
+                display_icon: item.get_value::<String, _>("DisplayIcon").ok(),
+                install_location: item.get_value::<String, _>("InstallLocation").ok(),
+                uninstall_string: item.get_value::<String, _>("UninstallString").ok(),
+            });
+        }
+    }
+    entries
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn parse_info_plist_version(content: &str) -> Option<String> {
+    if content.starts_with("bplist") {
+        return None;
+    }
+    let key_tag = "<key>CFBundleShortVersionString</key>";
+    let after_key = content.split_once(key_tag)?.1;
+    let after_open = after_key.split_once("<string>")?.1;
+    let value = after_open.split_once("</string>")?.0;
+    sanitize_dsh_version(value)
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn detect_macos_dsh_desktop_version(bundles: &[PathBuf]) -> Option<String> {
+    for bundle in bundles {
+        let plist_path = bundle.join("Contents").join("Info.plist");
+        if !bundle.is_dir() || !plist_path.is_file() {
+            continue;
+        }
+        if let Ok(xml) = fs::read_to_string(&plist_path) {
+            if let Some(version) = parse_info_plist_version(&xml) {
+                return Some(version);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let Ok(output) = std::process::Command::new("/usr/bin/plutil")
+            .args(["-convert", "xml1", "-o", "-"])
+            .arg(&plist_path)
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(xml) = String::from_utf8(output.stdout) {
+                    if let Some(version) = parse_info_plist_version(&xml) {
+                        return Some(version);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn detect_linux_dsh_desktop_version(manifests: &[PathBuf]) -> Option<String> {
+    for manifest in manifests {
+        let Ok(raw) = fs::read_to_string(manifest) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(version) = json
+            .get("version")
+            .and_then(Value::as_str)
+            .and_then(sanitize_dsh_version)
+        {
+            return Some(version);
+        }
+    }
+    None
+}
+
+fn detect_dsh_desktop_version() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let entries = read_dsh_windows_uninstall_entries();
+        let mut standard_exes = Vec::new();
+        if let Some(local_app_data) = dirs::data_local_dir() {
+            standard_exes.push(
+                local_app_data
+                    .join("Programs")
+                    .join("DeepSeek Harness")
+                    .join("DeepSeek Harness.exe"),
+            );
+            standard_exes.push(
+                local_app_data
+                    .join("Programs")
+                    .join("deepseek-harness")
+                    .join("DeepSeek Harness.exe"),
+            );
+        }
+        detect_windows_dsh_desktop_version(&entries, &standard_exes)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let bundles = [
+            PathBuf::from("/Applications/DeepSeek Harness.app"),
+            get_home_dir()
+                .join("Applications")
+                .join("DeepSeek Harness.app"),
+        ];
+        detect_macos_dsh_desktop_version(&bundles)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let manifests = [
+            PathBuf::from("/opt/DeepSeek Harness/resources/app/package.json"),
+            PathBuf::from("/usr/lib/deepseek-harness/resources/app/package.json"),
+        ];
+        detect_linux_dsh_desktop_version(&manifests)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+fn is_wsl_dsh_dir() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::path::{Component, Prefix};
+        let dir = data_dir();
+        let Some(Component::Prefix(prefix)) = dir.components().next() else {
+            return false;
+        };
+        match prefix.kind() {
+            Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => {
+                let server_name = server.to_string_lossy();
+                server_name.eq_ignore_ascii_case("wsl$")
+                    || server_name.eq_ignore_ascii_case("wsl.localhost")
+            }
+            _ => false,
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+static TEST_INSTALLED_VERSIONS: std::sync::Mutex<Option<DshInstalledVersions>> =
+    std::sync::Mutex::new(None);
+
+#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+pub struct DshVersionTestGuard {
+    previous: Option<DshInstalledVersions>,
+}
+
+impl Drop for DshVersionTestGuard {
+    fn drop(&mut self) {
+        let mut guard = TEST_INSTALLED_VERSIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = self.previous.take();
+    }
+}
+
+#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+pub fn dsh_versions_test_guard(cli: Option<&str>, desktop: Option<&str>) -> DshVersionTestGuard {
+    let mut guard = TEST_INSTALLED_VERSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let previous = guard.replace(DshInstalledVersions {
+        cli: cli.map(str::to_owned),
+        desktop: desktop.map(str::to_owned),
+    });
+    DshVersionTestGuard { previous }
+}
+
+fn detect_installed_versions(need_cli: bool, need_desktop: bool) -> DshInstalledVersions {
+    if let Some(overridden) = TEST_INSTALLED_VERSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return DshInstalledVersions {
+            cli: need_cli.then_some(overridden.cli).flatten(),
+            desktop: need_desktop.then_some(overridden.desktop).flatten(),
+        };
+    }
+    if std::env::var_os("CC_SWITCH_TEST_HOME").is_some_and(|value| !value.is_empty()) {
+        return DshInstalledVersions::default();
+    }
+    DshInstalledVersions {
+        cli: if need_cli {
+            crate::commands::local_tool_version("dsh")
+        } else {
+            None
+        },
+        desktop: if need_desktop && !is_wsl_dsh_dir() {
+            detect_dsh_desktop_version()
+        } else {
+            None
+        },
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum DshMcpChange<'a> {
     Enable(&'a Value),
     Disable,
+    UpdateDisabled(&'a Value),
     Remove,
 }
 
@@ -1263,6 +1803,7 @@ impl<'a> DshMcpChange<'a> {
 enum PreparedDshChange<'a> {
     Enable(&'a Value),
     Disable,
+    UpdateDisabled(&'a Value),
     Remove,
 }
 
@@ -1278,6 +1819,56 @@ fn duplicate_mcp_error(id: &str) -> AppError {
     )
 }
 
+type McpMatch<'a> = (usize, Option<usize>, &'a Yaml);
+
+/// Resolve all MCP entries matching `serverName == id` inside one profile.
+/// Allows a single entry OR a client+manager pair where at least one side is `disabled: true`
+/// (the mirror-row workaround from #10572), returning `(primary, optional_shadowed_mirror)`.
+fn resolve_profile_mcp_matches<'a>(
+    id: &str,
+    matches: Vec<McpMatch<'a>>,
+) -> Result<Option<(McpMatch<'a>, Option<McpMatch<'a>>)>, AppError> {
+    match matches.len() {
+        0 => Ok(None),
+        1 => Ok(Some((matches.into_iter().next().unwrap(), None))),
+        2 => {
+            let mut iter = matches.into_iter();
+            let first = iter.next().unwrap();
+            let second = iter.next().unwrap();
+            let first_name = first.2["name"].as_str();
+            let second_name = second.2["name"].as_str();
+            let is_client_manager_pair = matches!(
+                (first_name, second_name),
+                (Some(MCP_CLIENT_PLUGIN), Some(MCP_MANAGER_PLUGIN))
+                    | (Some(MCP_MANAGER_PLUGIN), Some(MCP_CLIENT_PLUGIN))
+            );
+            let first_disabled = first.2["disabled"].as_bool() == Some(true);
+            let second_disabled = second.2["disabled"].as_bool() == Some(true);
+            if !is_client_manager_pair || (!first_disabled && !second_disabled) {
+                return Err(duplicate_mcp_error(id));
+            }
+            let expected_id = format!("cc-switch-mcp-{id}");
+            let (primary, shadowed) = if first_disabled != second_disabled {
+                if !first_disabled {
+                    (first, second)
+                } else {
+                    (second, first)
+                }
+            } else if first.2["id"].as_str() == Some(expected_id.as_str()) {
+                (first, second)
+            } else if second.2["id"].as_str() == Some(expected_id.as_str()) {
+                (second, first)
+            } else if first_name == Some(MCP_MANAGER_PLUGIN) {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            Ok(Some((primary, Some(shadowed))))
+        }
+        _ => Err(duplicate_mcp_error(id)),
+    }
+}
+
 /// The MCP plugin entry on a profile for server `id`, if any (recognizes both manager and client).
 fn existing_mcp_entry(text: &str, id: &str) -> Result<Option<Yaml>, AppError> {
     let all_entries = entries(text)?;
@@ -1286,12 +1877,36 @@ fn existing_mcp_entry(text: &str, id: &str) -> Result<Option<Yaml>, AppError> {
             is_mcp_plugin_name(entry["name"].as_str())
                 && entry["config"]["serverName"].as_str() == Some(id)
         })
-        .map(|(_, _, entry)| entry.clone())
         .collect();
-    if matches.len() > 1 {
-        return Err(duplicate_mcp_error(id));
+    Ok(resolve_profile_mcp_matches(id, matches)?.map(|(primary, _)| primary.2.clone()))
+}
+
+fn raw_mcp_match_count(text: &str, id: &str) -> Result<usize, AppError> {
+    let all_entries = entries(text)?;
+    Ok(plugin_entries(&all_entries)
+        .filter(|(_, _, entry)| {
+            is_mcp_plugin_name(entry["name"].as_str())
+                && entry["config"]["serverName"].as_str() == Some(id)
+        })
+        .count())
+}
+
+fn normalize_mcp_entry_for_comparison(entry: &Yaml, credentials: &Yaml) -> Yaml {
+    let mut normalized = entry.clone();
+    resolve_entry_credentials(&mut normalized, credentials);
+    if let Some(map) = normalized.as_mapping_mut() {
+        map.remove(Yaml::from("name"));
+        if map.get(Yaml::from("disabled")) == Some(&Yaml::Bool(false)) {
+            map.remove(Yaml::from("disabled"));
+        }
+        if let Some(config_map) = map
+            .get_mut(Yaml::from("config"))
+            .and_then(Yaml::as_mapping_mut)
+        {
+            config_map.remove(Yaml::from("enabled"));
+        }
     }
-    Ok(matches.into_iter().next())
+    normalized
 }
 
 /// Compare existing copies, preferring the displayed profile when it has one. A missing copy
@@ -1301,19 +1916,24 @@ fn ensure_mcp_copies_agree(
     authoritative: usize,
     texts: &[String],
     id: &str,
+    credentials: &Yaml,
 ) -> Result<Option<Yaml>, AppError> {
     let mut source = texts
         .get(authoritative)
         .map(|text| existing_mcp_entry(text, id))
         .transpose()?
         .flatten()
-        .map(|entry| (authoritative, entry));
+        .map(|entry| {
+            let norm = normalize_mcp_entry_for_comparison(&entry, credentials);
+            (authoritative, entry, norm)
+        });
     for (index, text) in texts.iter().enumerate() {
         let Some(copy) = existing_mcp_entry(text, id)? else {
             continue;
         };
-        if let Some((source_index, source)) = &source {
-            if copy != *source {
+        let norm_copy = normalize_mcp_entry_for_comparison(&copy, credentials);
+        if let Some((source_index, _, source_norm)) = &source {
+            if norm_copy != *source_norm {
                 return Err(diverged_mcp_error(
                     id,
                     paths.get(index),
@@ -1321,10 +1941,10 @@ fn ensure_mcp_copies_agree(
                 ));
             }
         } else {
-            source = Some((index, copy));
+            source = Some((index, copy, norm_copy));
         }
     }
-    Ok(source.map(|(_, entry)| entry))
+    Ok(source.map(|(_, entry, _)| entry))
 }
 
 fn diverged_mcp_error(id: &str, other: Option<&PathBuf>, source: Option<&PathBuf>) -> AppError {
@@ -1748,6 +2368,68 @@ fn spec_other_fields_use_stored_credential(spec: &Value, credentials: &Yaml) -> 
         })
 }
 
+fn restore_existing_non_map_templates(
+    prepared_obj: &mut serde_json::Map<String, Value>,
+    existing_config: Option<&Yaml>,
+    credentials_doc: &Yaml,
+    uses_stored: &mut bool,
+) {
+    let Some(existing_cfg) = existing_config else {
+        return;
+    };
+    for field in ["url", "command", "cwd"] {
+        let Some(incoming) = prepared_obj.get(field).and_then(Value::as_str) else {
+            continue;
+        };
+        if has_only_valid_credential_templates(incoming) {
+            continue;
+        }
+        if let Some(existing) = existing_cfg[field].as_str() {
+            if has_only_valid_credential_templates(existing)
+                && expand_credential_templates(existing, credentials_doc) == incoming
+            {
+                if references_stored_credential(existing, credentials_doc) {
+                    *uses_stored = true;
+                }
+                prepared_obj.insert(field.to_owned(), Value::String(existing.to_owned()));
+            }
+        }
+    }
+    if let (Some(incoming_args), Some(existing_args)) = (
+        prepared_obj.get_mut("args").and_then(Value::as_array_mut),
+        existing_cfg["args"].as_sequence(),
+    ) {
+        let existing_strs: Vec<&str> = existing_args.iter().filter_map(Yaml::as_str).collect();
+        for (idx, incoming_val) in incoming_args.iter_mut().enumerate() {
+            let Some(incoming) = incoming_val.as_str() else {
+                continue;
+            };
+            if has_only_valid_credential_templates(incoming) {
+                continue;
+            }
+            let matched = existing_strs
+                .get(idx)
+                .copied()
+                .filter(|existing| {
+                    has_only_valid_credential_templates(existing)
+                        && expand_credential_templates(existing, credentials_doc) == incoming
+                })
+                .or_else(|| {
+                    existing_strs.iter().copied().find(|existing| {
+                        has_only_valid_credential_templates(existing)
+                            && expand_credential_templates(existing, credentials_doc) == incoming
+                    })
+                });
+            if let Some(existing) = matched {
+                if references_stored_credential(existing, credentials_doc) {
+                    *uses_stored = true;
+                }
+                *incoming_val = Value::String(existing.to_owned());
+            }
+        }
+    }
+}
+
 fn externalize_mcp_config_maps(
     server_id: &str,
     config_obj: &mut serde_json::Map<String, Value>,
@@ -1755,6 +2437,7 @@ fn externalize_mcp_config_maps(
     credentials_doc: &mut Yaml,
     credentials_changed: &mut bool,
     uses_stored: &mut bool,
+    externalize_new_literals: bool,
 ) {
     const SECTIONS: [(&str, &str); 2] = [("env", "ENV"), ("headers", "HEADER")];
     let mut used_refs: HashSet<String> = HashSet::new();
@@ -1817,6 +2500,10 @@ fn externalize_mcp_config_maps(
         }
     }
 
+    if !externalize_new_literals {
+        return;
+    }
+
     // Pass 2: externalize remaining non-empty literal (or invalid-template) values into `.credentials.yaml`.
     for (section, prefix) in SECTIONS {
         let Some(map) = config_obj.get_mut(section).and_then(Value::as_object_mut) else {
@@ -1853,12 +2540,10 @@ fn externalize_mcp_config_maps(
                     } else {
                         format!("{base}_{index}")
                     };
-                    let occupied_by_different_value = credentials_doc["refs"]
+                    let occupied = credentials_doc["refs"]
                         .get(&candidate)
-                        .is_some_and(|existing| {
-                            !existing.is_null() && existing.as_str() != Some(secret_to_store)
-                        });
-                    if !used_refs.contains(&candidate) && !occupied_by_different_value {
+                        .is_some_and(|existing| !existing.is_null());
+                    if !used_refs.contains(&candidate) && !occupied {
                         used_refs.insert(candidate.clone());
                         break candidate;
                     }
@@ -1887,8 +2572,24 @@ fn prepare_mcp_spec(
     spec: &Value,
     existing_entry: Option<&Yaml>,
     credentials_text: &str,
+    externalize_maps: bool,
 ) -> Result<(Value, String, bool), AppError> {
-    if !spec_uses_or_needs_credentials(spec) {
+    let existing_config = existing_entry.and_then(|entry| entry.get("config"));
+    let needs_doc = spec_uses_or_needs_credentials(spec)
+        || existing_config.is_some_and(|cfg| {
+            !credentials_text.trim().is_empty() && {
+                ["url", "command", "cwd"].iter().any(|field| {
+                    cfg[*field]
+                        .as_str()
+                        .is_some_and(|val| val.contains("${credential:"))
+                }) || cfg["args"].as_sequence().is_some_and(|seq| {
+                    seq.iter()
+                        .filter_map(Yaml::as_str)
+                        .any(|val| val.contains("${credential:"))
+                })
+            }
+        });
+    if !needs_doc {
         return Ok((spec.clone(), credentials_text.to_owned(), false));
     }
     let mut credentials_doc = credential_document_from(credentials_text)?;
@@ -1896,13 +2597,20 @@ fn prepare_mcp_spec(
     let mut credentials_changed = false;
     let mut uses_stored = spec_other_fields_use_stored_credential(spec, &credentials_doc);
     if let Some(obj) = prepared.as_object_mut() {
+        restore_existing_non_map_templates(
+            obj,
+            existing_config,
+            &credentials_doc,
+            &mut uses_stored,
+        );
         externalize_mcp_config_maps(
             server_id,
             obj,
-            existing_entry.and_then(|entry| entry.get("config")),
+            existing_config,
             &mut credentials_doc,
             &mut credentials_changed,
             &mut uses_stored,
+            externalize_maps,
         );
     }
     let credentials_next = if credentials_changed {
@@ -1994,7 +2702,23 @@ pub(crate) fn sync_mcp_and_commit<T>(
     change: DshMcpChange<'_>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    sync_mcp_files_and_commit(&target_paths(), &credentials_path(), id, change, commit)
+    let paths = target_paths();
+    let versions = if matches!(change, DshMcpChange::Remove) {
+        DshInstalledVersions::default()
+    } else {
+        let need_cli = paths.iter().any(|path| profile_name(path) == "web");
+        let need_desktop = paths.iter().any(|path| profile_name(path) == "desktop");
+        detect_installed_versions(need_cli, need_desktop)
+    };
+    sync_mcp_files_and_commit(
+        &paths,
+        &credentials_path(),
+        id,
+        change,
+        &versions,
+        None,
+        commit,
+    )
 }
 
 #[cfg(test)]
@@ -2008,7 +2732,137 @@ fn sync_mcp_file_and_commit<T>(
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(".credentials.yaml");
-    sync_mcp_files_and_commit(&[path.to_path_buf()], &credentials, id, change, commit)
+    let versions = DshInstalledVersions {
+        cli: Some("0.3.0-rc.2".into()),
+        desktop: Some("0.3.0-rc.2".into()),
+    };
+    let default_format = (!matches!(profile_name(path).as_str(), "headless" | "acp"))
+        .then_some(McpRowFormat::Manager);
+    sync_mcp_files_and_commit(
+        &[path.to_path_buf()],
+        &credentials,
+        id,
+        change,
+        &versions,
+        default_format,
+        commit,
+    )
+}
+
+fn is_server_owned_mcp_ref(server_id: &str, ref_name: &str) -> bool {
+    let prefix = format!("MCP_{}_", sanitize_ref_segment(server_id));
+    ref_name.starts_with(&prefix)
+}
+
+fn collect_yaml_credential_refs(node: &Yaml, out: &mut HashSet<String>) {
+    match node {
+        Yaml::String(value) => {
+            for_each_credential_ref(value, |name| {
+                out.insert(name.to_owned());
+            });
+        }
+        Yaml::Sequence(items) => {
+            for item in items {
+                collect_yaml_credential_refs(item, out);
+            }
+        }
+        Yaml::Mapping(map) => {
+            for (key, value) in map {
+                if key.as_str() == Some("apiKeyEnv") {
+                    if let Some(ref_name) = value.as_str() {
+                        out.insert(ref_name.to_owned());
+                    }
+                }
+                collect_yaml_credential_refs(value, out);
+            }
+        }
+        Yaml::Tagged(tagged) => {
+            collect_yaml_credential_refs(&tagged.value, out);
+        }
+        _ => {}
+    }
+}
+
+fn collect_entry_credential_refs(entry: &Yaml, out: &mut HashSet<String>) {
+    if let Some(config) = entry.get("config") {
+        collect_yaml_credential_refs(config, out);
+    }
+}
+
+fn collect_all_referenced_credentials_in_text(text: &str, out: &mut HashSet<String>) {
+    if text.trim().is_empty() {
+        return;
+    }
+    match entries(text) {
+        Ok(patches) => {
+            for patch in patches {
+                collect_yaml_credential_refs(&patch, out);
+            }
+        }
+        Err(_) => {
+            for_each_credential_ref(text, |name| {
+                out.insert(name.to_owned());
+            });
+        }
+    }
+}
+
+fn cleanup_unused_server_credentials(
+    server_id: &str,
+    candidate_refs: &HashSet<String>,
+    edited_paths: &[PathBuf],
+    edited_texts: &[String],
+    credentials_path: &Path,
+    credentials_text: &str,
+) -> Result<String, AppError> {
+    if candidate_refs.is_empty() || credentials_text.trim().is_empty() {
+        return Ok(credentials_text.to_owned());
+    }
+    let mut credentials_doc = credential_document_from(credentials_text)?;
+    let Some(refs_map) = credentials_doc
+        .get_mut("refs")
+        .and_then(Yaml::as_mapping_mut)
+    else {
+        return Ok(credentials_text.to_owned());
+    };
+    let mut still_referenced = HashSet::new();
+    for text in edited_texts {
+        collect_all_referenced_credentials_in_text(text, &mut still_referenced);
+    }
+    let edited_identities: Vec<PathBuf> = edited_paths.iter().map(|p| path_identity(p)).collect();
+    if let Some(dsh_dir) = credentials_path.parent() {
+        let home_patch = dsh_dir.join("cordis.patch.yml");
+        if home_patch.is_file() && !edited_identities.contains(&path_identity(&home_patch)) {
+            if let Ok(text) = read_text(&home_patch) {
+                collect_all_referenced_credentials_in_text(&text, &mut still_referenced);
+            }
+        }
+        let profiles_dir = dsh_dir.join("profiles");
+        if let Ok(read_dir) = fs::read_dir(profiles_dir) {
+            for entry in read_dir.flatten() {
+                let patch = entry.path().join("cordis.patch.yml");
+                if patch.is_file() && !edited_identities.contains(&path_identity(&patch)) {
+                    if let Ok(text) = read_text(&patch) {
+                        collect_all_referenced_credentials_in_text(&text, &mut still_referenced);
+                    }
+                }
+            }
+        }
+    }
+    let mut removed_any = false;
+    for candidate in candidate_refs {
+        if is_server_owned_mcp_ref(server_id, candidate)
+            && !still_referenced.contains(candidate)
+            && refs_map.remove(Yaml::from(candidate.as_str())).is_some()
+        {
+            removed_any = true;
+        }
+    }
+    if removed_any {
+        serde_yaml::to_string(&credentials_doc).map_err(|error| AppError::Config(error.to_string()))
+    } else {
+        Ok(credentials_text.to_owned())
+    }
 }
 
 fn sync_mcp_files_and_commit<T>(
@@ -2016,39 +2870,68 @@ fn sync_mcp_files_and_commit<T>(
     credentials_path: &Path,
     id: &str,
     change: DshMcpChange<'_>,
+    versions: &DshInstalledVersions,
+    default_format: Option<McpRowFormat>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     let spec = match change {
-        DshMcpChange::Enable(spec) => {
+        DshMcpChange::Enable(spec) | DshMcpChange::UpdateDisabled(spec) => {
             validate_mcp_spec(id, spec)?;
             Some(spec)
         }
         DshMcpChange::Disable | DshMcpChange::Remove => None,
     };
-    let paths: Vec<_> = if spec.is_none() {
-        paths.iter().filter(|path| path.exists()).cloned().collect()
-    } else {
+    let paths: Vec<_> = if matches!(change, DshMcpChange::Enable(_)) {
         paths.to_vec()
+    } else {
+        paths.iter().filter(|path| path.exists()).cloned().collect()
     };
     if paths.is_empty() {
         return commit();
     }
-    let needs_credentials = spec.is_some_and(spec_uses_or_needs_credentials);
-    if !needs_credentials {
-        let prepared = match change {
-            DshMcpChange::Enable(spec) => PreparedDshChange::Enable(spec),
-            DshMcpChange::Disable => PreparedDshChange::Disable,
-            DshMcpChange::Remove => PreparedDshChange::Remove,
-        };
+    let format_for = |path: &Path, existing: Option<&Yaml>| -> McpRowFormat {
+        let profile = profile_name(path);
+        let existing_plugin = existing.and_then(|entry| entry["name"].as_str());
+        if matches!(profile.as_str(), "web" | "desktop") {
+            versions.format_for_profile(&profile, existing_plugin)
+        } else if matches!(profile.as_str(), "headless" | "acp") {
+            McpRowFormat::Client
+        } else {
+            default_format.unwrap_or_else(|| versions.format_for_profile(&profile, existing_plugin))
+        }
+    };
+    let with_credentials_file =
+        credentials_path.exists() || spec.is_some_and(spec_uses_or_needs_credentials);
+    if !with_credentials_file {
+        let empty_creds = credential_document_from("")?;
         return edit_files_and_commit(
             &paths,
             |texts| {
                 let authoritative = authoritative_index(&paths);
-                let source = ensure_mcp_copies_agree(&paths, authoritative, texts, id)?;
-                texts
-                    .iter()
-                    .map(|text| mcp_edit_with_source(text, id, prepared, source.as_ref()))
-                    .collect()
+                let source =
+                    ensure_mcp_copies_agree(&paths, authoritative, texts, id, &empty_creds)?;
+                let mut next = Vec::with_capacity(paths.len());
+                for (path, text) in paths.iter().zip(texts) {
+                    let existing = existing_mcp_entry(text, id)?;
+                    let format = format_for(path, existing.as_ref());
+                    let prepared = match change {
+                        DshMcpChange::Enable(spec) => PreparedDshChange::Enable(spec),
+                        DshMcpChange::UpdateDisabled(spec) => {
+                            PreparedDshChange::UpdateDisabled(spec)
+                        }
+                        DshMcpChange::Disable => PreparedDshChange::Disable,
+                        DshMcpChange::Remove => PreparedDshChange::Remove,
+                    };
+                    next.push(mcp_edit_with_source(
+                        text,
+                        id,
+                        prepared,
+                        source.as_ref(),
+                        format,
+                        &empty_creds,
+                    )?);
+                }
+                Ok(next)
             },
             commit,
         );
@@ -2059,29 +2942,143 @@ fn sync_mcp_files_and_commit<T>(
         &files,
         |texts| {
             let profile_texts = &texts[1..];
+            let credentials_doc = credential_document_from(&texts[0])?;
             let authoritative = authoritative_index(&paths);
-            let source = ensure_mcp_copies_agree(&paths, authoritative, profile_texts, id)?;
-            let (prepared_spec, credentials_next, uses_stored) =
-                prepare_mcp_spec(id, spec.unwrap(), source.as_ref(), &texts[0])?;
-            let mut next = Vec::with_capacity(files.len());
-            next.push(credentials_next);
+            let source = ensure_mcp_copies_agree(
+                &paths,
+                authoritative,
+                profile_texts,
+                id,
+                &credentials_doc,
+            )?;
+            let mut profile_existing = Vec::with_capacity(paths.len());
+            let mut profile_formats = Vec::with_capacity(paths.len());
             for (path, text) in paths.iter().zip(profile_texts) {
-                let edited = mcp_edit_with_source(
-                    text,
-                    id,
-                    PreparedDshChange::Enable(&prepared_spec),
-                    source.as_ref(),
-                )?;
-                next.push(restore_headless_credentials_if_stored(
-                    path,
-                    &edited,
-                    uses_stored,
-                )?);
+                let existing = existing_mcp_entry(text, id)?;
+                let format = format_for(path, existing.as_ref());
+                profile_existing.push(existing);
+                profile_formats.push(format);
+            }
+            let mut next = Vec::with_capacity(files.len());
+            match change {
+                DshMcpChange::Enable(spec) | DshMcpChange::UpdateDisabled(spec) => {
+                    let has_manager = profile_formats.contains(&McpRowFormat::Manager);
+                    let manager_existing = profile_existing
+                        .iter()
+                        .flatten()
+                        .find(|entry| entry["name"].as_str() == Some(MCP_MANAGER_PLUGIN))
+                        .or(source.as_ref());
+                    let (prepared_manager_spec, credentials_next) = if has_manager {
+                        let (prepared_spec, credentials_next, _) =
+                            prepare_mcp_spec(id, spec, manager_existing, &texts[0], true)?;
+                        (Some(prepared_spec), credentials_next)
+                    } else {
+                        (None, texts[0].clone())
+                    };
+                    let next_creds_doc = credential_document_from(&credentials_next)?;
+                    next.push(credentials_next);
+                    let is_update_disabled = matches!(change, DshMcpChange::UpdateDisabled(_));
+                    for ((path, text), (existing, format)) in paths
+                        .iter()
+                        .zip(profile_texts)
+                        .zip(profile_existing.iter().zip(profile_formats))
+                    {
+                        let client_spec = if format == McpRowFormat::Client {
+                            if existing.as_ref().is_some_and(|e| {
+                                e["config"]["expandTemplates"].as_bool() == Some(true)
+                            }) {
+                                let (prepared_client, _, _) = prepare_mcp_spec(
+                                    id,
+                                    spec,
+                                    existing.as_ref(),
+                                    &texts[0],
+                                    false,
+                                )?;
+                                Some(prepared_client)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        let spec_for_profile = match format {
+                            McpRowFormat::Manager => prepared_manager_spec.as_ref().unwrap(),
+                            McpRowFormat::Client => client_spec.as_ref().unwrap_or(spec),
+                        };
+                        let prepared_change = if is_update_disabled {
+                            PreparedDshChange::UpdateDisabled(spec_for_profile)
+                        } else {
+                            PreparedDshChange::Enable(spec_for_profile)
+                        };
+                        let edited = mcp_edit_with_source(
+                            text,
+                            id,
+                            prepared_change,
+                            source.as_ref(),
+                            format,
+                            &next_creds_doc,
+                        )?;
+                        let uses_stored = existing_mcp_entry(&edited, id)?.is_some_and(|entry| {
+                            entry_uses_stored_credential(&entry, &next_creds_doc)
+                        });
+                        next.push(restore_headless_credentials_if_stored(
+                            path,
+                            &edited,
+                            uses_stored,
+                        )?);
+                    }
+                }
+                DshMcpChange::Disable => {
+                    next.push(texts[0].clone());
+                    for (text, format) in profile_texts.iter().zip(profile_formats) {
+                        next.push(mcp_edit(
+                            text,
+                            id,
+                            PreparedDshChange::Disable,
+                            format,
+                            &credentials_doc,
+                        )?);
+                    }
+                }
+                DshMcpChange::Remove => {
+                    let mut candidate_refs = HashSet::new();
+                    for text in profile_texts {
+                        for entry in mcp_entries_from(text)? {
+                            if entry["config"]["serverName"].as_str() == Some(id) {
+                                collect_entry_credential_refs(&entry, &mut candidate_refs);
+                            }
+                        }
+                    }
+                    let mut edited_profiles = Vec::with_capacity(paths.len());
+                    for (text, format) in profile_texts.iter().zip(profile_formats) {
+                        edited_profiles.push(mcp_edit(
+                            text,
+                            id,
+                            PreparedDshChange::Remove,
+                            format,
+                            &credentials_doc,
+                        )?);
+                    }
+                    let credentials_next = cleanup_unused_server_credentials(
+                        id,
+                        &candidate_refs,
+                        &paths,
+                        &edited_profiles,
+                        credentials_path,
+                        &texts[0],
+                    )?;
+                    next.push(credentials_next);
+                    next.extend(edited_profiles);
+                }
             }
             Ok(next)
         },
         commit,
     )
+}
+
+pub(crate) fn validate_mcp_spec_for_sync(id: &str, spec: &Value) -> Result<(), AppError> {
+    validate_mcp_spec(id, spec)
 }
 
 fn validate_mcp_spec(id: &str, spec: &Value) -> Result<(), AppError> {
@@ -2109,14 +3106,22 @@ fn mcp_edit_with_source(
     id: &str,
     change: PreparedDshChange<'_>,
     source: Option<&Yaml>,
+    format: McpRowFormat,
+    credentials: &Yaml,
 ) -> Result<String, AppError> {
     if let (Some(source), PreparedDshChange::Enable(_)) = (source, change) {
         if existing_mcp_entry(text, id)?.is_none() {
-            let seeded = insert_mcp_entry(text, source)?;
-            return mcp_edit(&seeded, id, change);
+            let mut seeded_source = source.clone();
+            if format == McpRowFormat::Client
+                && seeded_source["config"]["expandTemplates"].as_bool() != Some(true)
+            {
+                resolve_entry_credentials(&mut seeded_source, credentials);
+            }
+            let seeded = insert_mcp_entry(text, &seeded_source)?;
+            return mcp_edit(&seeded, id, change, format, credentials);
         }
     }
-    mcp_edit(text, id, change)
+    mcp_edit(text, id, change, format, credentials)
 }
 
 fn insert_mcp_entry(text: &str, entry: &Yaml) -> Result<String, AppError> {
@@ -2180,7 +3185,13 @@ fn apply_mcp_patch(
 }
 
 /// One profile's text with MCP server `id` enabled/updated, disabled, or removed.
-fn mcp_edit(text: &str, id: &str, change: PreparedDshChange<'_>) -> Result<String, AppError> {
+fn mcp_edit(
+    text: &str,
+    id: &str,
+    change: PreparedDshChange<'_>,
+    format: McpRowFormat,
+    credentials: &Yaml,
+) -> Result<String, AppError> {
     let all_entries = entries(text)?;
     let matches: Vec<_> = plugin_entries(&all_entries)
         .filter(|(_, _, entry)| {
@@ -2188,18 +3199,20 @@ fn mcp_edit(text: &str, id: &str, change: PreparedDshChange<'_>) -> Result<Strin
                 && entry["config"]["serverName"].as_str() == Some(id)
         })
         .collect();
-    if matches.len() > 1 {
-        return Err(duplicate_mcp_error(id));
+    let resolved = resolve_profile_mcp_matches(id, matches)?;
+    if let Some((_, Some((m_idx, m_insert_idx, _)))) = resolved {
+        let cleaned = apply_mcp_patch(text, &all_entries, Some((m_idx, m_insert_idx)), None)?;
+        return mcp_edit(&cleaned, id, change, format, credentials);
     }
-    let location = matches
-        .into_iter()
-        .next()
-        .map(|(index, insert_index, entry)| (index, insert_index, entry.clone()));
+    let location =
+        resolved.map(|((index, insert_index, entry), _)| (index, insert_index, entry.clone()));
     let existing = location.as_ref().map(|(_, _, entry)| entry.clone());
     if existing.is_none()
         && matches!(
             change,
-            PreparedDshChange::Disable | PreparedDshChange::Remove
+            PreparedDshChange::Disable
+                | PreparedDshChange::UpdateDisabled(_)
+                | PreparedDshChange::Remove
         )
     {
         return Ok(text.to_owned());
@@ -2227,17 +3240,22 @@ fn mcp_edit(text: &str, id: &str, change: PreparedDshChange<'_>) -> Result<Strin
             "DeepSeek Harness plugin id '{plugin_id}' is already in use"
         )));
     }
+    let plugin_name = format.plugin_name();
     let next = match change {
-        PreparedDshChange::Enable(spec) => {
+        PreparedDshChange::Enable(spec) | PreparedDshChange::UpdateDisabled(spec) => {
             let mut entry = existing.unwrap_or(
-                serde_yaml::to_value(json!({"id":plugin_id,"name":MCP_MANAGER_PLUGIN,"config":{}}))
+                serde_yaml::to_value(json!({"id":plugin_id,"name":plugin_name,"config":{}}))
                     .unwrap(),
             );
             let entry_map = entry
                 .as_mapping_mut()
                 .ok_or_else(|| AppError::Config("Invalid DeepSeek Harness MCP entry".into()))?;
-            entry_map.insert(Yaml::from("name"), Yaml::from(MCP_MANAGER_PLUGIN));
-            entry_map.remove(Yaml::from("disabled"));
+            entry_map.insert(Yaml::from("name"), Yaml::from(plugin_name));
+            if matches!(change, PreparedDshChange::UpdateDisabled(_)) {
+                entry_map.insert(Yaml::from("disabled"), Yaml::Bool(true));
+            } else {
+                entry_map.remove(Yaml::from("disabled"));
+            }
             let config = entry["config"].as_mapping_mut().ok_or_else(|| {
                 AppError::Config("Invalid DeepSeek Harness MCP configuration".into())
             })?;
@@ -2275,10 +3293,14 @@ fn mcp_edit(text: &str, id: &str, change: PreparedDshChange<'_>) -> Result<Strin
             let entry_map = entry
                 .as_mapping_mut()
                 .ok_or_else(|| AppError::Config("Invalid DeepSeek Harness MCP entry".into()))?;
-            entry_map.insert(Yaml::from("name"), Yaml::from(MCP_MANAGER_PLUGIN));
+            entry_map.insert(Yaml::from("name"), Yaml::from(plugin_name));
             entry_map.insert(Yaml::from("disabled"), Yaml::Bool(true));
-            if let Some(config_map) = entry.get_mut("config").and_then(Yaml::as_mapping_mut) {
-                config_map.remove(Yaml::from("enabled"));
+            if format == McpRowFormat::Manager {
+                if let Some(config_map) = entry.get_mut("config").and_then(Yaml::as_mapping_mut) {
+                    config_map.remove(Yaml::from("enabled"));
+                }
+            } else if entry["config"]["expandTemplates"].as_bool() != Some(true) {
+                resolve_entry_credentials(&mut entry, credentials);
             }
             Some(entry)
         }
@@ -2293,25 +3315,19 @@ fn mcp_edit(text: &str, id: &str, change: PreparedDshChange<'_>) -> Result<Strin
 }
 
 fn entry_matches_unmodified_spec(id: &str, entry: &Yaml, spec: &Value, credentials: &Yaml) -> bool {
-    const ALLOWED_KEYS: [&str; 8] = [
-        "serverName",
-        "transport",
-        "command",
-        "args",
-        "env",
-        "cwd",
-        "url",
-        "headers",
-    ];
+    const ALLOWED_ENTRY_KEYS: [&str; 4] = ["id", "name", "disabled", "config"];
+    let Some(entry_map) = entry.as_mapping() else {
+        return false;
+    };
+    if entry_map.keys().any(|key| {
+        key.as_str()
+            .is_none_or(|k| !ALLOWED_ENTRY_KEYS.contains(&k))
+    }) {
+        return false;
+    }
     let Some(config_map) = entry.get("config").and_then(Yaml::as_mapping) else {
         return false;
     };
-    if config_map
-        .keys()
-        .any(|key| key.as_str().is_none_or(|k| !ALLOWED_KEYS.contains(&k)))
-    {
-        return false;
-    }
     if config_map
         .get(Yaml::from("serverName"))
         .and_then(Yaml::as_str)
@@ -2331,17 +3347,6 @@ fn entry_matches_unmodified_spec(id: &str, entry: &Yaml, spec: &Value, credentia
     {
         return false;
     }
-    let mut resolved = entry.clone();
-    resolve_entry_credentials(&mut resolved, credentials);
-    let Ok(mut actual_config) = serde_json::to_value(&resolved["config"]) else {
-        return false;
-    };
-    let Some(actual_obj) = actual_config.as_object_mut() else {
-        return false;
-    };
-    actual_obj.remove("serverName");
-    actual_obj.remove("transport");
-
     let Some(spec_obj) = spec.as_object() else {
         return false;
     };
@@ -2351,7 +3356,68 @@ fn entry_matches_unmodified_spec(id: &str, entry: &Yaml, spec: &Value, credentia
             expected_obj.insert(key.clone(), value.clone());
         }
     }
-    *actual_obj == expected_obj
+
+    let config_matches = |candidate_entry: &Yaml| -> bool {
+        let Ok(mut actual_config) = serde_json::to_value(&candidate_entry["config"]) else {
+            return false;
+        };
+        let Some(actual_obj) = actual_config.as_object_mut() else {
+            return false;
+        };
+        actual_obj.remove("serverName");
+        actual_obj.remove("transport");
+        *actual_obj == expected_obj
+    };
+    if config_matches(entry) {
+        return true;
+    }
+    let mut resolved = entry.clone();
+    resolve_entry_credentials(&mut resolved, credentials);
+    config_matches(&resolved)
+}
+
+pub(crate) fn is_disabled_managed_mcp(id: &str, spec: &Value) -> Result<bool, AppError> {
+    is_disabled_managed_mcp_in(&target_paths(), &credentials_path(), id, spec)
+}
+
+fn is_disabled_managed_mcp_in(
+    paths: &[PathBuf],
+    credentials_path: &Path,
+    id: &str,
+    spec: &Value,
+) -> Result<bool, AppError> {
+    let existing_paths: Vec<_> = paths.iter().filter(|path| path.exists()).cloned().collect();
+    if existing_paths.is_empty() {
+        return Ok(false);
+    }
+    let expected_plugin_id = format!("cc-switch-mcp-{id}");
+    let credentials = credential_document(credentials_path)?;
+    let texts: Vec<String> = existing_paths
+        .iter()
+        .map(|path| read_text(path))
+        .collect::<Result<_, _>>()?;
+    let authoritative = authoritative_index(&existing_paths);
+    if ensure_mcp_copies_agree(&existing_paths, authoritative, &texts, id, &credentials)?.is_none()
+    {
+        return Ok(false);
+    }
+    let mut found_any = false;
+    for text in &texts {
+        if raw_mcp_match_count(text, id)? > 1 {
+            return Ok(false);
+        }
+        let Some(entry) = existing_mcp_entry(text, id)? else {
+            continue;
+        };
+        found_any = true;
+        if entry["id"].as_str() != Some(&expected_plugin_id)
+            || entry["disabled"].as_bool() != Some(true)
+            || !entry_matches_unmodified_spec(id, &entry, spec, &credentials)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(found_any)
 }
 
 /// When deleting a server from CC Switch while `enabled_dsh` is false, clean up an orphaned
@@ -2372,16 +3438,39 @@ fn remove_disabled_mcp_if_managed_in(
         return Ok(());
     }
     let expected_plugin_id = format!("cc-switch-mcp-{id}");
+    let has_credentials_file = credentials_path.exists();
+    let mut files = Vec::with_capacity(existing_paths.len() + usize::from(has_credentials_file));
+    if has_credentials_file {
+        files.push(credentials_path.to_path_buf());
+    }
+    files.extend(existing_paths.iter().cloned());
     edit_files_and_commit(
-        &existing_paths,
+        &files,
         |texts| {
-            let credentials = credential_document(credentials_path)?;
+            let (credentials_text, profile_texts) = if has_credentials_file {
+                (texts[0].as_str(), &texts[1..])
+            } else {
+                ("", texts)
+            };
+            let credentials = credential_document_from(credentials_text)?;
             let authoritative = authoritative_index(&existing_paths);
-            if ensure_mcp_copies_agree(&existing_paths, authoritative, texts, id)?.is_none() {
+            if ensure_mcp_copies_agree(
+                &existing_paths,
+                authoritative,
+                profile_texts,
+                id,
+                &credentials,
+            )?
+            .is_none()
+            {
                 return Ok(texts.to_vec());
             }
             let mut found_any = false;
-            for text in texts {
+            let mut candidate_refs = HashSet::new();
+            for text in profile_texts {
+                if raw_mcp_match_count(text, id)? > 1 {
+                    return Ok(texts.to_vec());
+                }
                 let Some(entry) = existing_mcp_entry(text, id)? else {
                     continue;
                 };
@@ -2392,14 +3481,39 @@ fn remove_disabled_mcp_if_managed_in(
                 {
                     return Ok(texts.to_vec());
                 }
+                collect_entry_credential_refs(&entry, &mut candidate_refs);
             }
             if !found_any {
                 return Ok(texts.to_vec());
             }
-            texts
+            let edited_profiles: Vec<String> = profile_texts
                 .iter()
-                .map(|text| mcp_edit(text, id, PreparedDshChange::Remove))
-                .collect()
+                .map(|text| {
+                    mcp_edit(
+                        text,
+                        id,
+                        PreparedDshChange::Remove,
+                        McpRowFormat::Manager,
+                        &credentials,
+                    )
+                })
+                .collect::<Result<_, _>>()?;
+            if has_credentials_file {
+                let credentials_next = cleanup_unused_server_credentials(
+                    id,
+                    &candidate_refs,
+                    &existing_paths,
+                    &edited_profiles,
+                    credentials_path,
+                    credentials_text,
+                )?;
+                let mut next = Vec::with_capacity(files.len());
+                next.push(credentials_next);
+                next.extend(edited_profiles);
+                Ok(next)
+            } else {
+                Ok(edited_profiles)
+            }
         },
         || Ok(()),
     )
@@ -2418,47 +3532,143 @@ fn profile_legacy_mcp_status(text: &str) -> Result<(Vec<String>, HashSet<String>
         }
         offset += line.len();
     }
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for (_, _, entry) in plugin_entries(&all_entries) {
+    let mut grouped: HashMap<String, Vec<(usize, &Yaml)>> = HashMap::new();
+    for (patch_index, _, entry) in plugin_entries(&all_entries) {
         if is_mcp_plugin_name(entry["name"].as_str()) {
             if let Some(name) = entry["config"]["serverName"].as_str() {
-                *counts.entry(name.to_owned()).or_insert(0) += 1;
+                grouped
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push((patch_index, entry));
             }
         }
     }
     if all_entries.len() != starts.len() {
-        return Ok((vec![], counts.into_keys().collect()));
+        return Ok((vec![], grouped.into_keys().collect()));
     }
     let mut ids = Vec::new();
     let mut blocked = HashSet::new();
-    for (patch_index, _, entry) in plugin_entries(&all_entries) {
-        if !is_mcp_plugin_name(entry["name"].as_str()) {
+    for (server_name, group) in grouped {
+        let patch_safe = group.iter().all(|(patch_index, entry)| {
+            let end = starts.get(patch_index + 1).copied().unwrap_or(text.len());
+            entry["config"].is_mapping()
+                && !text[starts[*patch_index]..end]
+                    .lines()
+                    .any(crate::omp_config::has_yaml_reference_tokens)
+        });
+        if !patch_safe {
+            blocked.insert(server_name);
             continue;
         }
-        let Some(server_name) = entry["config"]["serverName"].as_str() else {
-            continue;
+        let expected_id = format!("cc-switch-mcp-{server_name}");
+        let is_cc_client = |entry: &Yaml| {
+            entry["name"].as_str() == Some(MCP_CLIENT_PLUGIN)
+                && entry["id"].as_str() == Some(expected_id.as_str())
         };
-        if counts.get(server_name) != Some(&1) {
-            blocked.insert(server_name.to_owned());
-            continue;
+        let is_disabled_manager = |entry: &Yaml| {
+            entry["name"].as_str() == Some(MCP_MANAGER_PLUGIN)
+                && entry["disabled"].as_bool() == Some(true)
+        };
+        match group.len() {
+            1 => {
+                if is_cc_client(group[0].1) {
+                    ids.push(server_name);
+                }
+            }
+            2 => {
+                let (e0, e1) = (group[0].1, group[1].1);
+                if (is_cc_client(e0) && is_disabled_manager(e1))
+                    || (is_cc_client(e1) && is_disabled_manager(e0))
+                {
+                    ids.push(server_name);
+                } else {
+                    blocked.insert(server_name);
+                }
+            }
+            _ => {
+                blocked.insert(server_name);
+            }
         }
-        if entry["name"].as_str() != Some(MCP_CLIENT_PLUGIN)
-            || entry["id"].as_str() != Some(&format!("cc-switch-mcp-{server_name}"))
-        {
-            continue;
-        }
-        let end = starts.get(patch_index + 1).copied().unwrap_or(text.len());
-        if !entry["config"].is_mapping()
-            || text[starts[patch_index]..end]
-                .lines()
-                .any(crate::omp_config::has_yaml_reference_tokens)
-        {
-            blocked.insert(server_name.to_owned());
-            continue;
-        }
-        ids.push(server_name.to_owned());
     }
     Ok((ids, blocked))
+}
+
+type MigratedTemplateCache = HashMap<(String, String, String), (String, String)>;
+
+fn externalize_entry_maps_in_yaml(
+    id: &str,
+    entry: &mut Yaml,
+    credentials_doc: &mut Yaml,
+    credentials_changed: &mut bool,
+    uses_stored: &mut bool,
+    prior_templates: &mut MigratedTemplateCache,
+) {
+    let Some(config_map) = entry.get_mut("config").and_then(Yaml::as_mapping_mut) else {
+        return;
+    };
+    config_map.remove(Yaml::from("enabled"));
+    let mut temp_obj = serde_json::Map::new();
+    for section in ["env", "headers"] {
+        if let Some(map) = config_map
+            .get(Yaml::from(section))
+            .and_then(Yaml::as_mapping)
+        {
+            let mut json_map = serde_json::Map::new();
+            for (key, value) in map {
+                if let (Some(k), Some(v)) = (key.as_str(), value.as_str()) {
+                    if let Some((cached_secret, cached_template)) =
+                        prior_templates.get(&(id.to_owned(), section.to_owned(), k.to_owned()))
+                    {
+                        if cached_secret == v {
+                            json_map.insert(k.to_owned(), Value::String(cached_template.clone()));
+                            *uses_stored = true;
+                            continue;
+                        }
+                    }
+                    json_map.insert(k.to_owned(), Value::String(v.to_owned()));
+                }
+            }
+            if !json_map.is_empty() {
+                temp_obj.insert(section.to_owned(), Value::Object(json_map));
+            }
+        }
+    }
+    if !temp_obj.is_empty() {
+        let original_obj = temp_obj.clone();
+        externalize_mcp_config_maps(
+            id,
+            &mut temp_obj,
+            None,
+            credentials_doc,
+            credentials_changed,
+            uses_stored,
+            true,
+        );
+        for section in ["env", "headers"] {
+            if let (Some(Yaml::Mapping(target_map)), Some(Value::Object(updated_map))) = (
+                config_map.get_mut(Yaml::from(section)),
+                temp_obj.get(section),
+            ) {
+                for (key, value) in updated_map {
+                    if let Some(s) = value.as_str() {
+                        target_map.insert(Yaml::from(key.as_str()), Yaml::from(s));
+                        if let Some(orig) = original_obj
+                            .get(section)
+                            .and_then(|m| m.get(key))
+                            .and_then(Value::as_str)
+                        {
+                            if orig != s {
+                                prior_templates.insert(
+                                    (id.to_owned(), section.to_owned(), key.clone()),
+                                    (orig.to_owned(), s.to_owned()),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn migrate_single_legacy_mcp_entry(
@@ -2466,85 +3676,109 @@ fn migrate_single_legacy_mcp_entry(
     id: &str,
     credentials_doc: &mut Yaml,
     credentials_changed: &mut bool,
+    prior_templates: &mut MigratedTemplateCache,
 ) -> Result<(String, bool), AppError> {
-    let all_entries = entries(text)?;
+    let mut working_text = text.to_owned();
+    let mut all_entries = entries(&working_text)?;
+    let expected_id = format!("cc-switch-mcp-{id}");
+    // Collapse any disabled manager mirror row added as a workaround for #10572.
+    let mirror_loc = plugin_entries(&all_entries)
+        .find(|(_, _, entry)| {
+            entry["name"].as_str() == Some(MCP_MANAGER_PLUGIN)
+                && entry["disabled"].as_bool() == Some(true)
+                && entry["config"]["serverName"].as_str() == Some(id)
+        })
+        .map(|(m_index, m_insert_index, _)| (m_index, m_insert_index));
+    if let Some((m_index, m_insert_index)) = mirror_loc {
+        working_text = apply_mcp_patch(
+            &working_text,
+            &all_entries,
+            Some((m_index, m_insert_index)),
+            None,
+        )?;
+        all_entries = entries(&working_text)?;
+    }
     let Some((index, insert_index, existing)) = plugin_entries(&all_entries)
         .find(|(_, _, entry)| {
             entry["name"].as_str() == Some(MCP_CLIENT_PLUGIN)
+                && entry["id"].as_str() == Some(expected_id.as_str())
                 && entry["config"]["serverName"].as_str() == Some(id)
         })
         .map(|(index, insert_index, entry)| (index, insert_index, entry.clone()))
     else {
-        return Ok((text.to_owned(), false));
+        return Ok((working_text, false));
     };
     let mut entry = existing;
     entry["name"] = Yaml::from(MCP_MANAGER_PLUGIN);
     let mut uses_stored = entry_uses_stored_credential(&entry, credentials_doc);
-    if let Some(config_map) = entry.get_mut("config").and_then(Yaml::as_mapping_mut) {
-        config_map.remove(Yaml::from("enabled"));
-        let mut temp_obj = serde_json::Map::new();
-        for section in ["env", "headers"] {
-            if let Some(map) = config_map
-                .get(Yaml::from(section))
-                .and_then(Yaml::as_mapping)
-            {
-                let mut json_map = serde_json::Map::new();
-                for (key, value) in map {
-                    if let (Some(k), Some(v)) = (key.as_str(), value.as_str()) {
-                        json_map.insert(k.to_owned(), Value::String(v.to_owned()));
-                    }
-                }
-                if !json_map.is_empty() {
-                    temp_obj.insert(section.to_owned(), Value::Object(json_map));
-                }
-            }
-        }
-        if !temp_obj.is_empty() {
-            externalize_mcp_config_maps(
-                id,
-                &mut temp_obj,
-                None,
-                credentials_doc,
-                credentials_changed,
-                &mut uses_stored,
-            );
-            for section in ["env", "headers"] {
-                if let (Some(Yaml::Mapping(target_map)), Some(Value::Object(updated_map))) = (
-                    config_map.get_mut(Yaml::from(section)),
-                    temp_obj.get(section),
-                ) {
-                    for (key, value) in updated_map {
-                        if let Some(s) = value.as_str() {
-                            target_map.insert(Yaml::from(key.as_str()), Yaml::from(s));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let next_text = apply_mcp_patch(text, &all_entries, Some((index, insert_index)), Some(entry))?;
+    externalize_entry_maps_in_yaml(
+        id,
+        &mut entry,
+        credentials_doc,
+        credentials_changed,
+        &mut uses_stored,
+        prior_templates,
+    );
+    let next_text = apply_mcp_patch(
+        &working_text,
+        &all_entries,
+        Some((index, insert_index)),
+        Some(entry),
+    )?;
     Ok((next_text, uses_stored))
 }
 
 /// Automatically migrate CC Switch-owned `@deepseek-ai/dsh-mcp-client` rows (`cc-switch-mcp-*`)
 /// to `@deepseek-ai/dsh-mcp-manager/server` and externalize plaintext `env`/`headers` into
-/// `.credentials.yaml`. Skips profiles/rows that cannot be safely migrated (e.g., YAML tags,
-/// mirror-row conflicts across any profile, or non-CC-Switch native rows). Takes no locks when
-/// nothing needs migrating.
+/// `.credentials.yaml`. Only `web` and `desktop` profiles whose installed DSH runtime is
+/// confirmed `>= 0.2.3-alpha.3` are migrated; `headless`, `acp`, older/unknown runtimes, YAML
+/// tags, and conflicting rows are skipped. Takes no locks when nothing needs migrating.
 pub(crate) fn migrate_legacy_mcp_entries() -> Result<(), AppError> {
-    migrate_legacy_mcp_entries_in(&target_paths(), &credentials_path())
+    let paths = target_paths();
+    let candidate_paths: Vec<_> = paths
+        .iter()
+        .filter(|path| matches!(profile_name(path).as_str(), "web" | "desktop") && path.exists())
+        .cloned()
+        .collect();
+    if candidate_paths.is_empty() {
+        return Ok(());
+    }
+    let mut precheck_ids = Vec::new();
+    let mut global_blocked = HashSet::new();
+    for path in &candidate_paths {
+        let Ok(text) = read_text(path) else {
+            return Ok(());
+        };
+        let Ok((ids, blocked)) = profile_legacy_mcp_status(&text) else {
+            return Ok(());
+        };
+        global_blocked.extend(blocked);
+        precheck_ids.push((path, ids));
+    }
+    let need_cli = precheck_ids.iter().any(|(path, ids)| {
+        profile_name(path) == "web" && ids.iter().any(|id| !global_blocked.contains(id))
+    });
+    let need_desktop = precheck_ids.iter().any(|(path, ids)| {
+        profile_name(path) == "desktop" && ids.iter().any(|id| !global_blocked.contains(id))
+    });
+    if !need_cli && !need_desktop {
+        return Ok(());
+    }
+    let versions = detect_installed_versions(need_cli, need_desktop);
+    migrate_legacy_mcp_entries_in(&paths, &credentials_path(), &versions)
 }
 
 fn migrate_legacy_mcp_entries_in(
     paths: &[PathBuf],
     credentials_path: &Path,
+    versions: &DshInstalledVersions,
 ) -> Result<(), AppError> {
     let mut existing_paths = Vec::new();
     let mut precheck_ids = Vec::new();
     let mut global_blocked = HashSet::new();
     let mut had_unreadable = false;
     for path in paths {
-        if !path.exists() {
+        if !path.exists() || !versions.confirmed_manager_for_profile(&profile_name(path)) {
             continue;
         }
         let text = match read_text(path) {
@@ -2596,6 +3830,7 @@ fn migrate_legacy_mcp_entries_in(
                 locked_blocked.extend(blocked);
                 statuses.push(ids);
             }
+            let mut prior_templates = HashMap::new();
             let mut next = Vec::with_capacity(files.len());
             next.push(texts[0].clone());
             for ((path, text), ids) in existing_paths.iter().zip(&texts[1..]).zip(statuses) {
@@ -2607,6 +3842,7 @@ fn migrate_legacy_mcp_entries_in(
                         &id,
                         &mut credentials_doc,
                         &mut credentials_changed,
+                        &mut prior_templates,
                     )?;
                     migrated = updated;
                     profile_uses_stored |= uses_stored;
@@ -3400,6 +4636,7 @@ mod tests {
         use crate::provider::{Provider, ProviderMeta};
         use crate::services::provider::{initialize_dsh_profiles, ProviderService};
 
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web"]);
@@ -3965,6 +5202,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_missing_from_web_can_be_edited_and_removed() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["desktop"]);
@@ -4087,6 +5325,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_writes_manager_rows_and_externalizes_env_and_headers_credentials() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web", "desktop"]);
@@ -4161,6 +5400,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_credentials_preserve_custom_templates_and_avoid_ref_collisions() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web"]);
@@ -4236,16 +5476,27 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_with_stored_credentials_restores_headless_credentials_store() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web", "headless", "acp"]);
 
+        // Plaintext env stays literal in `headless` (client format), so `credentials` is untouched.
         let spec = json!({
             "type": "stdio",
             "command": "npx",
             "env": {"SECRET": "top-secret"}
         });
         sync_mcp_and_commit("svc", DshMcpChange::Enable(&spec), || Ok(())).unwrap();
+        assert!(credentials_rows(&profile_text(root, "headless").unwrap()).is_empty());
+
+        // When a spec explicitly references a stored credential, `headless` restores `credentials`.
+        let ref_spec = json!({
+            "type": "stdio",
+            "command": "npx",
+            "env": {"SECRET": "${credential:MCP_SVC_ENV_SECRET}"}
+        });
+        sync_mcp_and_commit("svc_ref", DshMcpChange::Enable(&ref_spec), || Ok(())).unwrap();
 
         let headless = profile_text(root, "headless").unwrap();
         let rows = credentials_rows(&headless);
@@ -4258,7 +5509,8 @@ mod tests {
         // Explicit `credentials` choice in headless is respected.
         let explicit = "- id: credentials\n  disabled: true\n";
         fs::write(profile_path("headless"), explicit).unwrap();
-        let spec2 = json!({"command": "node", "env": {"OTHER": "other-secret"}});
+        let spec2 =
+            json!({"command": "node", "env": {"OTHER": "${credential:MCP_SVC_ENV_SECRET}"}});
         sync_mcp_and_commit("svc2", DshMcpChange::Enable(&spec2), || Ok(())).unwrap();
         let headless = profile_text(root, "headless").unwrap();
         assert!(headless.starts_with(explicit), "{headless}");
@@ -4289,6 +5541,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_disable_sets_row_level_disabled_and_preserves_dsh_extensions() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web", "desktop"]);
@@ -4325,6 +5578,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn migrate_legacy_mcp_entries_upgrades_owned_rows_and_is_idempotent() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web", "desktop", "headless"]);
@@ -4345,6 +5599,19 @@ mod tests {
             "      serverName: native\n",
             "      transport: stdio\n",
             "      command: python\n",
+            "  - id: cc-switch-mcp-mirror\n",
+            "    name: '@deepseek-ai/dsh-mcp-client'\n",
+            "    config:\n",
+            "      serverName: mirror\n",
+            "      transport: stdio\n",
+            "      command: node\n",
+            "  - id: mcp-server-mirror\n",
+            "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
+            "    disabled: true\n",
+            "    config:\n",
+            "      serverName: mirror\n",
+            "      transport: stdio\n",
+            "      command: node\n",
             "  - id: cc-switch-mcp-conflict\n",
             "    name: '@deepseek-ai/dsh-mcp-client'\n",
             "    config:\n",
@@ -4353,13 +5620,12 @@ mod tests {
             "      command: node\n",
             "  - id: mcp-server-conflict\n",
             "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
-            "    disabled: true\n",
             "    config:\n",
             "      serverName: conflict\n",
             "      transport: stdio\n",
             "      command: node\n",
         );
-        let legacy_headless = concat!(
+        let legacy_other = concat!(
             "- insert:\n",
             "  - id: cc-switch-mcp-github\n",
             "    name: '@deepseek-ai/dsh-mcp-client'\n",
@@ -4371,8 +5637,8 @@ mod tests {
             "        GITHUB_TOKEN: ghp_123\n",
         );
         fs::write(profile_path("web"), legacy_web).unwrap();
-        fs::write(profile_path("desktop"), legacy_headless).unwrap();
-        fs::write(profile_path("headless"), legacy_headless).unwrap();
+        fs::write(profile_path("desktop"), legacy_other).unwrap();
+        fs::write(profile_path("headless"), legacy_other).unwrap();
 
         migrate_legacy_mcp_entries().unwrap();
 
@@ -4393,23 +5659,35 @@ mod tests {
             .unwrap();
         assert_eq!(native["name"], MCP_CLIENT_PLUGIN);
 
-        // Conflicting mirror pair is left untouched rather than failing startup.
+        // Disabled manager mirror row (#10572 workaround) is collapsed and upgraded cleanly.
+        let mirror_rows: Vec<_> = web_entries
+            .iter()
+            .filter(|e| e["config"]["serverName"] == "mirror")
+            .collect();
+        assert_eq!(mirror_rows.len(), 1);
+        assert_eq!(mirror_rows[0]["name"], MCP_MANAGER_PLUGIN);
+        assert_eq!(mirror_rows[0]["id"], "cc-switch-mcp-mirror");
+
+        // Truly conflicting duplicate (both enabled) is left untouched rather than failing startup.
         let conflict_rows: Vec<_> = web_entries
             .iter()
             .filter(|e| e["config"]["serverName"] == "conflict")
             .collect();
         assert_eq!(conflict_rows.len(), 2);
 
-        // Desktop and headless share the same credential ref; headless restores `credentials`.
+        // Desktop shares the credential ref; headless stays on client format with plaintext env.
         let desktop_entries = mcp_entries_from(&profile_text(root, "desktop").unwrap()).unwrap();
         assert_eq!(
             desktop_entries[0]["config"]["env"]["GITHUB_TOKEN"],
             "${credential:MCP_GITHUB_ENV_GITHUB_TOKEN}"
         );
+        let headless_entries = mcp_entries_from(&profile_text(root, "headless").unwrap()).unwrap();
+        assert_eq!(headless_entries[0]["name"], MCP_CLIENT_PLUGIN);
         assert_eq!(
-            credentials_rows(&profile_text(root, "headless").unwrap()).len(),
-            1
+            headless_entries[0]["config"]["env"]["GITHUB_TOKEN"],
+            "ghp_123"
         );
+        assert!(credentials_rows(&profile_text(root, "headless").unwrap()).is_empty());
         assert_eq!(
             credential_document(&credentials_path()).unwrap()["refs"]
                 ["MCP_GITHUB_ENV_GITHUB_TOKEN"],
@@ -4424,47 +5702,51 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn duplicate_mcp_entries_block_writes_and_prefer_enabled_manager_on_read() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web"]);
-        fs::write(
-            profile_path("web"),
-            concat!(
-                "- insert:\n",
-                "  - id: cc-switch-mcp-dup\n",
-                "    name: '@deepseek-ai/dsh-mcp-client'\n",
-                "    config:\n",
-                "      serverName: dup\n",
-                "      transport: stdio\n",
-                "      command: old-client\n",
-                "  - id: mcp-server-dup\n",
-                "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
-                "    disabled: true\n",
-                "    config:\n",
-                "      serverName: dup\n",
-                "      transport: stdio\n",
-                "      command: disabled-manager\n",
-            ),
-        )
-        .unwrap();
+        let mirror_pair = concat!(
+            "- insert:\n",
+            "  - id: cc-switch-mcp-dup\n",
+            "    name: '@deepseek-ai/dsh-mcp-client'\n",
+            "    config:\n",
+            "      serverName: dup\n",
+            "      transport: stdio\n",
+            "      command: old-client\n",
+            "  - id: mcp-server-dup\n",
+            "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
+            "    disabled: true\n",
+            "    config:\n",
+            "      serverName: dup\n",
+            "      transport: stdio\n",
+            "      command: disabled-manager\n",
+        );
+        fs::write(profile_path("web"), mirror_pair).unwrap();
 
         let listed = mcp_entries().unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["config"]["command"], "old-client");
 
-        // When both are enabled, manager wins.
+        // Disabled mirror row collapses cleanly when saving from CC Switch (#10572 P2).
+        let spec = json!({"command": "node"});
+        sync_mcp_and_commit("dup", DshMcpChange::Enable(&spec), || Ok(())).unwrap();
+        let collapsed = mcp_entries_from(&profile_text(root, "web").unwrap()).unwrap();
+        assert_eq!(collapsed.len(), 1);
+        assert_eq!(collapsed[0]["name"], MCP_MANAGER_PLUGIN);
+        assert_eq!(collapsed[0]["id"], "cc-switch-mcp-dup");
+        assert_eq!(collapsed[0]["config"]["command"], "node");
+
+        // When both are enabled, manager wins on read and writes still refuse the duplicate.
         fs::write(
             profile_path("web"),
-            profile_text(root, "web")
-                .unwrap()
-                .replace("    disabled: true\n", ""),
+            mirror_pair.replace("    disabled: true\n", ""),
         )
         .unwrap();
         let listed = mcp_entries().unwrap();
         assert_eq!(listed[0]["name"], MCP_MANAGER_PLUGIN);
         assert_eq!(listed[0]["config"]["command"], "disabled-manager");
 
-        let spec = json!({"command": "node"});
         let error = sync_mcp_and_commit("dup", DshMcpChange::Enable(&spec), || Ok(())).unwrap_err();
         assert!(error.to_string().contains("dup"), "{error}");
     }
@@ -4472,6 +5754,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_strips_enabled_field_from_server_row_config() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web", "desktop"]);
@@ -4508,6 +5791,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_resolves_credential_templates_in_url_args_and_command_and_restores_headless() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web", "headless"]);
@@ -4568,6 +5852,7 @@ mod tests {
     #[serial_test::serial]
     fn migrate_legacy_mcp_entries_skips_server_across_all_profiles_when_any_profile_has_mirror_row()
     {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web", "desktop"]);
@@ -4588,7 +5873,6 @@ mod tests {
             "    config: {serverName: github, transport: stdio, command: node}\n",
             "  - id: mcp-server-github\n",
             "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
-            "    disabled: true\n",
             "    config: {serverName: github, transport: stdio, command: node}\n",
             "  - id: cc-switch-mcp-fetch\n",
             "    name: '@deepseek-ai/dsh-mcp-client'\n",
@@ -4629,6 +5913,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn mcp_externalizes_invalid_template_syntax_safely() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
         let home = DshHome::new();
         let root = home.dir.path();
         init_profiles(root, &["web"]);
@@ -4664,5 +5949,537 @@ mod tests {
             creds["refs"]["MCP_TMPL_ENV_MIXED_INVALID"],
             "prefix ${bad} ${credential:OK}"
         );
+    }
+
+    #[test]
+    fn version_gating_respects_0_2_3_alpha_3_boundary_and_desktop_detectors() {
+        assert!(!version_supports_mcp_manager(None));
+        assert!(!version_supports_mcp_manager(Some("")));
+        assert!(!version_supports_mcp_manager(Some("0.2.1-rc.5")));
+        assert!(!version_supports_mcp_manager(Some("0.2.2-rc.5")));
+        assert!(!version_supports_mcp_manager(Some("0.2.3-alpha.2")));
+        assert!(version_supports_mcp_manager(Some("0.2.3-alpha.3")));
+        assert!(version_supports_mcp_manager(Some(
+            "0.2.3-alpha.3.20260916.1"
+        )));
+        assert!(version_supports_mcp_manager(Some("v0.2.3")));
+        assert!(version_supports_mcp_manager(Some("0.3.0-rc.2")));
+
+        let temp = tempfile::tempdir().unwrap();
+        let valid_dir = temp.path().join("dsh-valid");
+        let stale_dir = temp.path().join("dsh-stale");
+        fs::create_dir_all(&valid_dir).unwrap();
+        let valid_exe = valid_dir.join("DeepSeek Harness.exe");
+        fs::write(&valid_exe, "").unwrap();
+        let entries = vec![
+            DshWindowsUninstallEntry {
+                display_name: "Other App".into(),
+                display_version: Some("9.9.9".into()),
+                display_icon: None,
+                install_location: Some(valid_dir.to_string_lossy().into_owned()),
+                uninstall_string: None,
+            },
+            DshWindowsUninstallEntry {
+                display_name: "DeepSeek Harness".into(),
+                display_version: Some("0.2.1-rc.5".into()),
+                display_icon: None,
+                install_location: Some(stale_dir.to_string_lossy().into_owned()),
+                uninstall_string: None,
+            },
+            DshWindowsUninstallEntry {
+                display_name: "DeepSeek Harness".into(),
+                display_version: Some("0.3.0-rc.2".into()),
+                display_icon: Some(format!("\"{}\",0", valid_exe.display())),
+                install_location: Some(valid_dir.to_string_lossy().into_owned()),
+                uninstall_string: None,
+            },
+        ];
+        assert_eq!(
+            detect_windows_dsh_desktop_version(&entries, &[]),
+            Some("0.3.0-rc.2".into())
+        );
+
+        let app_bundle = temp.path().join("DeepSeek Harness.app");
+        fs::create_dir_all(app_bundle.join("Contents")).unwrap();
+        fs::write(
+            app_bundle.join("Contents/Info.plist"),
+            concat!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+                "<plist version=\"1.0\"><dict>\n",
+                "<key>CFBundleShortVersionString</key><string>0.3.0-rc.2</string>\n",
+                "</dict></plist>\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            detect_macos_dsh_desktop_version(&[app_bundle]),
+            Some("0.3.0-rc.2".into())
+        );
+
+        let linux_manifest = temp.path().join("package.json");
+        fs::write(
+            &linux_manifest,
+            r#"{"name":"dsh-desktop","version":"0.3.0-rc.2"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            detect_linux_dsh_desktop_version(&[linux_manifest]),
+            Some("0.3.0-rc.2".into())
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn old_and_unknown_dsh_versions_keep_client_rows_and_skip_migration() {
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+        let legacy = concat!(
+            "- insert:\n",
+            "  - id: cc-switch-mcp-legacy\n",
+            "    name: '@deepseek-ai/dsh-mcp-client'\n",
+            "    config:\n",
+            "      serverName: legacy\n",
+            "      transport: stdio\n",
+            "      command: node\n",
+            "      env:\n",
+            "        TOKEN: old-secret\n",
+        );
+        fs::write(profile_path("web"), legacy).unwrap();
+        fs::write(profile_path("desktop"), legacy).unwrap();
+
+        for (cli, desktop) in [(Some("0.2.1-rc.5"), Some("0.2.2-rc.5")), (None, None)] {
+            let _versions = dsh_versions_test_guard(cli, desktop);
+            migrate_legacy_mcp_entries().unwrap();
+            for name in ["web", "desktop"] {
+                let entry = mcp_entries_from(&profile_text(root, name).unwrap())
+                    .unwrap()
+                    .remove(0);
+                assert_eq!(entry["name"], MCP_CLIENT_PLUGIN);
+                assert_eq!(entry["config"]["env"]["TOKEN"], "old-secret");
+            }
+            assert!(!credentials_path().exists());
+
+            // Adding, editing, and disabling also write client rows with literals.
+            let spec = json!({
+                "type": "stdio",
+                "command": "npx",
+                "env": {"API_KEY": "literal-key"}
+            });
+            sync_mcp_and_commit("added", DshMcpChange::Enable(&spec), || Ok(())).unwrap();
+            let added = mcp_entries_from(&profile_text(root, "web").unwrap())
+                .unwrap()
+                .into_iter()
+                .find(|e| e["config"]["serverName"] == "added")
+                .unwrap();
+            assert_eq!(added["name"], MCP_CLIENT_PLUGIN);
+            assert_eq!(added["config"]["env"]["API_KEY"], "literal-key");
+            assert!(!credentials_path().exists());
+
+            sync_mcp_and_commit("added", DshMcpChange::Disable, || Ok(())).unwrap();
+            let disabled = mcp_entries_from(&profile_text(root, "web").unwrap())
+                .unwrap()
+                .into_iter()
+                .find(|e| e["config"]["serverName"] == "added")
+                .unwrap();
+            assert_eq!(disabled["name"], MCP_CLIENT_PLUGIN);
+            assert_eq!(disabled["disabled"], Yaml::Bool(true));
+
+            sync_mcp_and_commit("added", DshMcpChange::Remove, || Ok(())).unwrap();
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mixed_cli_and_desktop_versions_use_per_profile_format_and_reuse_manager_refs() {
+        let _versions = dsh_versions_test_guard(Some("0.2.1-rc.5"), Some("0.3.0-rc.2"));
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+
+        let spec = json!({
+            "type": "http",
+            "url": "https://api.example.com/mcp",
+            "headers": {"Authorization": "Bearer secret-1"}
+        });
+        sync_mcp_and_commit("svc", DshMcpChange::Enable(&spec), || Ok(())).unwrap();
+
+        let web_entry = mcp_entries_from(&profile_text(root, "web").unwrap())
+            .unwrap()
+            .remove(0);
+        assert_eq!(web_entry["name"], MCP_CLIENT_PLUGIN);
+        assert_eq!(
+            web_entry["config"]["headers"]["Authorization"],
+            "Bearer secret-1"
+        );
+
+        let desktop_entry = mcp_entries_from(&profile_text(root, "desktop").unwrap())
+            .unwrap()
+            .remove(0);
+        assert_eq!(desktop_entry["name"], MCP_MANAGER_PLUGIN);
+        assert_eq!(
+            desktop_entry["config"]["headers"]["Authorization"],
+            "Bearer ${credential:MCP_SVC_TOKEN}"
+        );
+
+        // Editing with a new token must NOT fail `ensure_mcp_copies_agree` and must reuse
+        // `MCP_SVC_TOKEN` on desktop rather than allocating `MCP_SVC_TOKEN_2`.
+        let updated = json!({
+            "type": "http",
+            "url": "https://api.example.com/mcp",
+            "headers": {"Authorization": "Bearer secret-2"}
+        });
+        sync_mcp_and_commit("svc", DshMcpChange::Enable(&updated), || Ok(())).unwrap();
+        let creds = credential_document(&credentials_path()).unwrap();
+        assert_eq!(creds["refs"]["MCP_SVC_TOKEN"], "secret-2");
+        assert!(creds["refs"].get("MCP_SVC_TOKEN_2").is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn headless_and_acp_stay_on_client_format_and_agree_with_manager_web_desktop() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop", "headless", "acp"]);
+
+        let spec = json!({
+            "type": "stdio",
+            "command": "npx",
+            "env": {"API_KEY": "secret-val"}
+        });
+        sync_mcp_and_commit("svc", DshMcpChange::Enable(&spec), || Ok(())).unwrap();
+
+        for name in ["web", "desktop"] {
+            let entry = mcp_entries_from(&profile_text(root, name).unwrap())
+                .unwrap()
+                .remove(0);
+            assert_eq!(entry["name"], MCP_MANAGER_PLUGIN);
+            assert_eq!(
+                entry["config"]["env"]["API_KEY"],
+                "${credential:MCP_SVC_ENV_API_KEY}"
+            );
+        }
+        for name in ["headless", "acp"] {
+            let entry = mcp_entries_from(&profile_text(root, name).unwrap())
+                .unwrap()
+                .remove(0);
+            assert_eq!(entry["name"], MCP_CLIENT_PLUGIN);
+            assert_eq!(entry["config"]["env"]["API_KEY"], "secret-val");
+        }
+
+        // Editing again succeeds across manager (`web`/`desktop`) and client (`headless`/`acp`).
+        let updated = json!({
+            "type": "stdio",
+            "command": "npx",
+            "args": ["--flag"],
+            "env": {"API_KEY": "secret-val"}
+        });
+        sync_mcp_and_commit("svc", DshMcpChange::Enable(&updated), || Ok(())).unwrap();
+
+        // A real edit inside `headless` is still caught as a divergence error.
+        let headless_path = profile_path("headless");
+        let modified = profile_text(root, "headless")
+            .unwrap()
+            .replace("command: npx", "command: python3");
+        fs::write(&headless_path, modified).unwrap();
+        let err = sync_mcp_and_commit("svc", DshMcpChange::Disable, || Ok(())).unwrap_err();
+        assert!(err.to_string().contains("headless"), "{err}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn initialize_profiles_isolates_conflicting_mcp_servers_and_adapts_formats() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "headless"]);
+
+        // `web` has one truly conflicting duplicate (`bad`) and one healthy server (`good`).
+        fs::write(
+            profile_path("web"),
+            concat!(
+                "- insert:\n",
+                "  - id: cc-switch-mcp-bad\n",
+                "    name: '@deepseek-ai/dsh-mcp-client'\n",
+                "    config: {serverName: bad, transport: stdio, command: node}\n",
+                "  - id: mcp-server-bad\n",
+                "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
+                "    config: {serverName: bad, transport: stdio, command: node}\n",
+                "  - id: cc-switch-mcp-good\n",
+                "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
+                "    config:\n",
+                "      serverName: good\n",
+                "      transport: stdio\n",
+                "      command: npx\n",
+                "      env:\n",
+                "        TOKEN: '${credential:MCP_GOOD_ENV_TOKEN}'\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            credentials_path(),
+            "version: 1\nrefs:\n  MCP_GOOD_ENV_TOKEN: secret-good\nrecords: {}\n",
+        )
+        .unwrap();
+
+        let providers = IndexMap::new();
+        let servers = IndexMap::from([
+            ("bad".into(), json!({"command": "node"})),
+            (
+                "good".into(),
+                json!({"command": "npx", "env": {"TOKEN": "secret-good"}}),
+            ),
+            (
+                "fresh".into(),
+                json!({"command": "uvx", "env": {"KEY": "fresh-secret"}}),
+            ),
+        ]);
+        initialize_profiles(&providers, &servers).unwrap();
+
+        // Receipt is written even though `bad` had a duplicate conflict.
+        assert!(profile_receipt_path().exists());
+
+        // `desktop` gets manager rows for `good` & `fresh` (skipping `bad`).
+        let desktop_entries = mcp_entries_from(&profile_text(root, "desktop").unwrap()).unwrap();
+        assert_eq!(desktop_entries.len(), 2);
+        assert!(desktop_entries
+            .iter()
+            .all(|e| e["name"] == MCP_MANAGER_PLUGIN));
+        assert!(desktop_entries
+            .iter()
+            .all(|e| e["config"]["serverName"] != "bad"));
+
+        // `headless` gets client rows with expanded literals (skipping `bad`).
+        let headless_entries = mcp_entries_from(&profile_text(root, "headless").unwrap()).unwrap();
+        assert_eq!(headless_entries.len(), 2);
+        assert!(headless_entries
+            .iter()
+            .all(|e| e["name"] == MCP_CLIENT_PLUGIN));
+        let headless_good = headless_entries
+            .iter()
+            .find(|e| e["config"]["serverName"] == "good")
+            .unwrap();
+        assert_eq!(headless_good["config"]["env"]["TOKEN"], "secret-good");
+        let headless_fresh = headless_entries
+            .iter()
+            .find(|e| e["config"]["serverName"] == "fresh")
+            .unwrap();
+        assert_eq!(headless_fresh["config"]["env"]["KEY"], "fresh-secret");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn p3_identical_secrets_with_normalized_server_id_collision_get_distinct_refs() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+
+        let spec1 = json!({"command": "node", "env": {"API_KEY": "same-initial-secret"}});
+        let spec2 = json!({"command": "node", "env": {"API_KEY": "same-initial-secret"}});
+        sync_mcp_and_commit("my-app", DshMcpChange::Enable(&spec1), || Ok(())).unwrap();
+        sync_mcp_and_commit("my_app", DshMcpChange::Enable(&spec2), || Ok(())).unwrap();
+
+        let web_entries = mcp_entries_from(&profile_text(root, "web").unwrap()).unwrap();
+        let r1 = web_entries
+            .iter()
+            .find(|e| e["config"]["serverName"] == "my-app")
+            .unwrap()["config"]["env"]["API_KEY"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let r2 = web_entries
+            .iter()
+            .find(|e| e["config"]["serverName"] == "my_app")
+            .unwrap()["config"]["env"]["API_KEY"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(r1, "${credential:MCP_MY_APP_ENV_API_KEY}");
+        assert_eq!(r2, "${credential:MCP_MY_APP_ENV_API_KEY_2}");
+
+        // Updating `my_app` must not affect `my-app`.
+        let updated2 = json!({"command": "node", "env": {"API_KEY": "changed-secret"}});
+        sync_mcp_and_commit("my_app", DshMcpChange::Enable(&updated2), || Ok(())).unwrap();
+        let creds = credential_document(&credentials_path()).unwrap();
+        assert_eq!(
+            creds["refs"]["MCP_MY_APP_ENV_API_KEY"],
+            "same-initial-secret"
+        );
+        assert_eq!(creds["refs"]["MCP_MY_APP_ENV_API_KEY_2"], "changed-secret");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn p3_handwritten_credential_templates_in_url_args_command_cwd_survive_resync() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web"]);
+        fs::write(
+            credentials_path(),
+            "version: 1\nrefs:\n  URL_TOK: tok-u\n  ARG_TOK: tok-a\n  CMD_TOK: tok-c\n  CWD_TOK: tok-w\nrecords: {}\n",
+        )
+        .unwrap();
+        fs::write(
+            profile_path("web"),
+            concat!(
+                "- insert:\n",
+                "  - id: mcp-server-remote\n",
+                "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
+                "    config:\n",
+                "      serverName: remote\n",
+                "      transport: streamable-http\n",
+                "      url: 'https://example.com/mcp?token=${credential:URL_TOK}'\n",
+                "  - id: mcp-server-cli\n",
+                "    name: '@deepseek-ai/dsh-mcp-manager/server'\n",
+                "    config:\n",
+                "      serverName: cli\n",
+                "      transport: stdio\n",
+                "      command: '/opt/${credential:CMD_TOK}/bin/mcp'\n",
+                "      cwd: '/srv/${credential:CWD_TOK}'\n",
+                "      args: ['--token', '${credential:ARG_TOK}']\n",
+            ),
+        )
+        .unwrap();
+
+        // Simulate import -> re-sync with resolved plaintext (no `env`/`headers`).
+        let remote_resolved = json!({
+            "type": "http",
+            "url": "https://example.com/mcp?token=tok-u"
+        });
+        sync_mcp_and_commit("remote", DshMcpChange::Enable(&remote_resolved), || Ok(())).unwrap();
+        let cli_resolved = json!({
+            "type": "stdio",
+            "command": "/opt/tok-c/bin/mcp",
+            "cwd": "/srv/tok-w",
+            "args": ["--token", "tok-a", "--extra"]
+        });
+        sync_mcp_and_commit("cli", DshMcpChange::Enable(&cli_resolved), || Ok(())).unwrap();
+
+        let entries = mcp_entries_from(&profile_text(root, "web").unwrap()).unwrap();
+        let remote = entries
+            .iter()
+            .find(|e| e["config"]["serverName"] == "remote")
+            .unwrap();
+        assert_eq!(
+            remote["config"]["url"],
+            "https://example.com/mcp?token=${credential:URL_TOK}"
+        );
+        let cli = entries
+            .iter()
+            .find(|e| e["config"]["serverName"] == "cli")
+            .unwrap();
+        assert_eq!(
+            cli["config"]["command"],
+            "/opt/${credential:CMD_TOK}/bin/mcp"
+        );
+        assert_eq!(cli["config"]["cwd"], "/srv/${credential:CWD_TOK}");
+        assert_eq!(cli["config"]["args"][1], "${credential:ARG_TOK}");
+        assert_eq!(cli["config"]["args"][2], "--extra");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn p3_extra_spec_fields_and_edits_while_disabled_cleanup_cleanly() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+
+        let spec = json!({
+            "type": "stdio",
+            "command": "node",
+            "toolCallTimeoutMs": 15000,
+            "env": {"KEY": "v1"}
+        });
+        sync_mcp_and_commit("ext", DshMcpChange::Enable(&spec), || Ok(())).unwrap();
+        sync_mcp_and_commit("ext", DshMcpChange::Disable, || Ok(())).unwrap();
+        assert!(is_disabled_managed_mcp("ext", &spec).unwrap());
+
+        // Edit in CC Switch while DSH remains disabled.
+        let edited = json!({
+            "type": "stdio",
+            "command": "npx",
+            "toolCallTimeoutMs": 20000,
+            "env": {"KEY": "v2"}
+        });
+        sync_mcp_and_commit("ext", DshMcpChange::UpdateDisabled(&edited), || Ok(())).unwrap();
+        assert!(is_disabled_managed_mcp("ext", &edited).unwrap());
+
+        let web_entry = mcp_entries_from(&profile_text(root, "web").unwrap())
+            .unwrap()
+            .remove(0);
+        assert_eq!(web_entry["disabled"], Yaml::Bool(true));
+        assert_eq!(web_entry["config"]["command"], "npx");
+        assert_eq!(web_entry["config"]["toolCallTimeoutMs"], 20000);
+
+        // Deleting while disabled removes the unmodified entry AND cleans its credential ref.
+        remove_disabled_mcp_if_managed("ext", &edited).unwrap();
+        assert!(mcp_entries().unwrap().is_empty());
+        let creds = credential_document(&credentials_path()).unwrap();
+        assert!(creds["refs"].get("MCP_EXT_ENV_KEY").is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn p3_remove_cleans_unused_server_credentials_atomically_and_preserves_shared_refs() {
+        let _versions = dsh_versions_test_guard(Some("0.3.0-rc.2"), Some("0.3.0-rc.2"));
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop", "sdk"]);
+
+        fs::write(
+            credentials_path(),
+            "version: 1\nrefs:\n  USER_CUSTOM: keep-me\nrecords: {}\n",
+        )
+        .unwrap();
+        let spec_a = json!({
+            "type": "http",
+            "url": "https://a.example/mcp",
+            "headers": {
+                "Authorization": "Bearer tok-a",
+                "X-Custom": "${credential:USER_CUSTOM}"
+            }
+        });
+        sync_mcp_and_commit("svc-a", DshMcpChange::Enable(&spec_a), || Ok(())).unwrap();
+
+        // Reference `MCP_SVC_A_TOKEN` in a second server `svc-b` (e.g. shared manually in DSH)
+        // and in an unmanaged `sdk` profile to ensure shared refs are preserved.
+        let spec_b = json!({
+            "type": "stdio",
+            "command": "node",
+            "env": {"OWN": "own-b", "SHARED": "${credential:MCP_SVC_A_TOKEN}"}
+        });
+        sync_mcp_and_commit("svc-b", DshMcpChange::Enable(&spec_b), || Ok(())).unwrap();
+        fs::write(
+            profile_path("sdk"),
+            "- insert:\n  - id: sdk-ref\n    name: '@deepseek-ai/dsh-mcp-manager/server'\n    config: {serverName: sdk_s, transport: stdio, command: node, env: {T: '${credential:MCP_SVC_A_TOKEN}'}}\n",
+        )
+        .unwrap();
+
+        // Removing `svc-a` keeps `MCP_SVC_A_TOKEN` (used by `svc-b` & `sdk`) and `USER_CUSTOM`.
+        sync_mcp_and_commit("svc-a", DshMcpChange::Remove, || Ok(())).unwrap();
+        let creds = credential_document(&credentials_path()).unwrap();
+        assert_eq!(creds["refs"]["USER_CUSTOM"], "keep-me");
+        assert_eq!(creds["refs"]["MCP_SVC_A_TOKEN"], "tok-a");
+        assert_eq!(creds["refs"]["MCP_SVC_B_ENV_OWN"], "own-b");
+
+        // Removing `svc-b` rolls back `.credentials.yaml` too when DB commit fails.
+        let err: Result<(), AppError> = sync_mcp_and_commit("svc-b", DshMcpChange::Remove, || {
+            Err(AppError::Database("injected".into()))
+        });
+        assert!(err.is_err());
+        let creds_after_fail = credential_document(&credentials_path()).unwrap();
+        assert_eq!(creds_after_fail["refs"]["MCP_SVC_B_ENV_OWN"], "own-b");
+
+        // Removing `svc-b` with succeeding commit deletes `MCP_SVC_B_ENV_OWN` while keeping
+        // `MCP_SVC_A_TOKEN` (still referenced in `sdk`) and `USER_CUSTOM`.
+        sync_mcp_and_commit("svc-b", DshMcpChange::Remove, || Ok(())).unwrap();
+        let creds_final = credential_document(&credentials_path()).unwrap();
+        assert!(creds_final["refs"].get("MCP_SVC_B_ENV_OWN").is_none());
+        assert_eq!(creds_final["refs"]["MCP_SVC_A_TOKEN"], "tok-a");
+        assert_eq!(creds_final["refs"]["USER_CUSTOM"], "keep-me");
     }
 }
