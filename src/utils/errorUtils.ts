@@ -172,3 +172,137 @@ export const translateMcpBackendError = (
 
   return "";
 };
+
+const TOOL_UNINSTALL_ERROR_PATTERNS: Array<{
+  pattern: RegExp;
+  key: string;
+  params?: (match: RegExpMatchArray) => Record<string, string>;
+}> = [
+  {
+    pattern:
+      /^Cannot identify the installation of (.+?) to uninstall\. Check installations and try again\.$/,
+    key: "settings.toolUninstallError.cannotIdentify",
+    params: (match) => ({ tool: match[1] }),
+  },
+  {
+    pattern: /^This CLI is managed by the desktop application\.$/,
+    key: "settings.toolUninstallError.desktopManaged",
+  },
+  {
+    pattern:
+      /^Cannot automatically uninstall (.+?) at (.+)\. Use the original installer or package manager to uninstall it\.$/,
+    key: "settings.toolUninstallError.cannotAutoUninstall",
+    params: (match) => ({ tool: match[1], path: match[2] }),
+  },
+  {
+    pattern:
+      /^Cannot automatically uninstall (.+?): Homebrew package (.+?) is not a verified owner\. Use the original installer or package manager\.$/,
+    key: "settings.toolUninstallError.unverifiedHomebrewOwner",
+    params: (match) => ({ tool: match[1], package: match[2] }),
+  },
+  {
+    pattern:
+      /^Cannot find the Homebrew executable at (.+)\. Use the original package manager to uninstall this application\.$/,
+    key: "settings.toolUninstallError.homebrewExecutableNotFound",
+    params: (match) => ({ path: match[1] }),
+  },
+  {
+    pattern:
+      /^Installation changed since the uninstall preview\. Check installations and confirm again\.$/,
+    key: "settings.toolUninstallError.changedSincePreview",
+  },
+  {
+    pattern:
+      /^Installation changed during uninstall\. Check installations and try again\.$/,
+    key: "settings.toolUninstallError.changedDuringUninstall",
+  },
+  {
+    pattern: /^Cannot verify removal of (.+?): ([\s\S]+)$/,
+    key: "settings.toolUninstallError.cannotVerifyRemoval",
+    params: (match) => ({ path: match[1], detail: match[2] }),
+  },
+  {
+    pattern:
+      /^(.+?) is still installed at (.+)\. Use the original installer or package manager to uninstall it\.$/,
+    key: "settings.toolUninstallError.stillInstalledAt",
+    params: (match) => ({ tool: match[1], path: match[2] }),
+  },
+  {
+    pattern: /^Cannot remove (.+?): ([\s\S]+)$/,
+    key: "settings.toolUninstallError.cannotRemoveFile",
+    params: (match) => ({ path: match[1], detail: match[2] }),
+  },
+  {
+    pattern: /^Refusing to remove directory (.+)$/,
+    key: "settings.toolUninstallError.refusingRemoveDirectory",
+    params: (match) => ({ path: match[1] }),
+  },
+  {
+    pattern: /^Cannot start WSL uninstall: ([\s\S]+)$/,
+    key: "settings.toolUninstallError.cannotStartWsl",
+    params: (match) => ({ detail: match[1] }),
+  },
+  {
+    pattern: /^Cannot inspect WSL installation: ([\s\S]+)$/,
+    key: "settings.toolUninstallError.cannotInspectWsl",
+    params: (match) => ({ detail: match[1] }),
+  },
+  {
+    pattern:
+      /^Cannot identify the WSL shell\. Use the original installer to uninstall it\.$/,
+    key: "settings.toolUninstallError.cannotIdentifyWslShell",
+  },
+  {
+    pattern: /^Invalid WSL shell: (.+)$/,
+    key: "settings.toolUninstallError.invalidWslShell",
+    params: (match) => ({ value: match[1] }),
+  },
+  {
+    pattern: /^Invalid WSL shell flag: (.+)$/,
+    key: "settings.toolUninstallError.invalidWslShellFlag",
+    params: (match) => ({ value: match[1] }),
+  },
+  {
+    pattern: /^Invalid WSL distro name: (.+)$/,
+    key: "settings.toolUninstallError.invalidWslDistro",
+    params: (match) => ({ value: match[1] }),
+  },
+  {
+    pattern:
+      /^Cannot identify the WSL installation(?: paths)?\. Use the original installer to uninstall it\.$/,
+    key: "settings.toolUninstallError.cannotIdentifyWsl",
+  },
+  {
+    pattern: /^Use Homebrew to uninstall this WSL application\.$/,
+    key: "settings.toolUninstallError.wslUseHomebrew",
+  },
+  {
+    pattern:
+      /^Use the original installer or package manager to uninstall this WSL application\.$/,
+    key: "settings.toolUninstallError.wslUseOriginalInstaller",
+  },
+  {
+    pattern: /^Application is still installed$/,
+    key: "settings.toolUninstallError.stillInstalled",
+  },
+  {
+    pattern:
+      /^(?:Uninstall requires only an uninstall plan\.|Preview the uninstall plan before confirming\.|The uninstall plan does not match the selected tool\.)$/,
+    key: "settings.toolUninstallError.invalidPlan",
+  },
+];
+
+export const translateToolUninstallError = (
+  message: string,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string => {
+  const msg = message.trim();
+  if (!msg) return "";
+  for (const { pattern, key, params } of TOOL_UNINSTALL_ERROR_PATTERNS) {
+    const match = msg.match(pattern);
+    if (match) {
+      return params ? t(key, params(match)) : t(key);
+    }
+  }
+  return "";
+};

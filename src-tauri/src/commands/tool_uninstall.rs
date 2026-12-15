@@ -125,7 +125,11 @@ fn plan_and_removals(
         // The official CLI removes only the Gateway service with this scope.
         // Stop on failure; config, sessions and workspaces must remain untouched.
         #[cfg(target_os = "windows")]
-        let next = "call ";
+        let next = if command.starts_with("set \"") {
+            ""
+        } else {
+            "call "
+        };
         #[cfg(not(target_os = "windows"))]
         let next = "";
         format!(
@@ -185,7 +189,10 @@ pub(super) fn uninstall(
 
 fn run_package_uninstall(command: &str, progress: &ToolLifecycleProgress) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let batch = format!("@chcp 65001>nul\r\n@echo off\r\ncall {command}\r\nexit /b %errorlevel%");
+    let batch = format!(
+        "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
+        windows_wrap_batch_command(command)
+    );
     #[cfg(target_os = "windows")]
     let command = batch.as_str();
     run_tool_lifecycle_silently(command, "tool_uninstall", progress)
@@ -302,9 +309,41 @@ fn npm_installation_for_layout(
 }
 
 fn node_package_uninstall_command(tool: &str, inst: &ToolInstallation) -> Option<String> {
+    let launcher = Path::new(&inst.path);
+    if let Some((pnpm_home, package, _)) = pnpm_global_package(tool, launcher, &inst.real) {
+        let pnpm = selected_pnpm_executable(&pnpm_home, launcher)?;
+        #[cfg(not(target_os = "windows"))]
+        let args = format!("remove -g {}", shell_single_quote(package));
+        #[cfg(target_os = "windows")]
+        let args = format!("remove -g {package}");
+        return render_pnpm_global_command(&pnpm_home, launcher.parent()?, &pnpm, &args);
+    }
+    if let Some((bun_root, package, _)) = bun_global_package(tool, launcher, &inst.real) {
+        let bun = selected_manager_executable(launcher, "bun")?;
+        #[cfg(not(target_os = "windows"))]
+        let args = format!("remove -g {}", shell_single_quote(package));
+        #[cfg(target_os = "windows")]
+        let args = format!("remove -g {package}");
+        return render_bun_global_command(&bun_root, &bun, &args);
+    }
+    if let Some((yarn_global_dir, package, _)) = yarn_global_package(tool, launcher, &inst.real) {
+        let yarn = selected_manager_executable(launcher, "yarn")?;
+        #[cfg(not(target_os = "windows"))]
+        let args = format!("global remove {}", shell_single_quote(package));
+        #[cfg(target_os = "windows")]
+        let args = format!("global remove {package}");
+        return render_yarn_global_command(&yarn_global_dir, launcher, &yarn, &args);
+    }
+    if let Some((vp_bin_dir, _, package, _)) = vite_global_package(tool, launcher, &inst.real) {
+        #[cfg(not(target_os = "windows"))]
+        let args = format!("remove -g {}", shell_single_quote(package));
+        #[cfg(target_os = "windows")]
+        let args = format!("remove -g {package}");
+        return render_vite_global_command(&vp_bin_dir, &args);
+    }
     // A source badge or a sibling manager is not proof of package ownership.
-    // pnpm/Bun commands remain available manually for the clients that document
-    // them; until their global roots are verified, do not guess or fall back to npm.
+    // pnpm/Bun commands without verified global store manifests must not fall
+    // back to guessing or to npm.
     // Homebrew/mise can also supply Node itself: after excluding their own
     // formulae and shims, an independently verified npm layout is still valid.
     if !matches!(
@@ -2209,5 +2248,149 @@ mod tests {
         let inst = installation(&agy_bin);
         let error = plan_for_install("agy", &inst).unwrap_err();
         assert_eq!(error, "This CLI is managed by the desktop application.");
+    }
+
+    #[test]
+    fn verified_pnpm_and_bun_installs_use_native_manager_uninstall() {
+        let temp = tempfile::tempdir().unwrap();
+        let pnpm_home = temp.path().join("pnpm");
+        let pnpm_layout = pnpm_home.join("global/5");
+        let pnpm_pkg = pnpm_layout.join("node_modules/@anthropic-ai/claude-code");
+        std::fs::create_dir_all(&pnpm_pkg).unwrap();
+        std::fs::write(
+            pnpm_layout.join("package.json"),
+            r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pnpm_pkg.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+        )
+        .unwrap();
+        let real_cli = pnpm_pkg.join("cli.js");
+        std::fs::write(&real_cli, "console.log('claude')").unwrap();
+        let pnpm_mgr_name = if cfg!(windows) { "pnpm.cmd" } else { "pnpm" };
+        std::fs::write(pnpm_home.join(pnpm_mgr_name), "fixture pnpm").unwrap();
+        let claude_launcher = pnpm_home.join(if cfg!(windows) {
+            "claude.cmd"
+        } else {
+            "claude"
+        });
+        std::fs::write(
+            &claude_launcher,
+            r#"@"%basedir%\global\5\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+        )
+        .unwrap();
+        let claude_inst = ToolInstallation {
+            real: real_cli.canonicalize().unwrap(),
+            source: "pnpm".into(),
+            ..installation(&claude_launcher)
+        };
+        let claude_plan = plan_for_install("claude", &claude_inst).unwrap();
+        assert!(!claude_plan.native);
+        assert!(
+            claude_plan
+                .command
+                .contains("remove -g @anthropic-ai/claude-code")
+                || claude_plan
+                    .command
+                    .contains("remove -g '@anthropic-ai/claude-code'"),
+            "{}",
+            claude_plan.command
+        );
+
+        let bun_root = temp.path().join(".bun");
+        let bun_bin = bun_root.join("bin");
+        let bun_pkg = bun_root.join("install/global/node_modules/openclaw");
+        std::fs::create_dir_all(&bun_bin).unwrap();
+        std::fs::create_dir_all(&bun_pkg).unwrap();
+        std::fs::write(
+            bun_root.join("install/global/package.json"),
+            r#"{"dependencies":{"openclaw":"1.0.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            bun_pkg.join("package.json"),
+            r#"{"name":"openclaw","version":"1.0.0","bin":{"openclaw":"openclaw.mjs"}}"#,
+        )
+        .unwrap();
+        let openclaw_entry = bun_pkg.join("openclaw.mjs");
+        std::fs::write(&openclaw_entry, "console.log('openclaw')").unwrap();
+        let bun_mgr_name = if cfg!(windows) { "bun.exe" } else { "bun" };
+        std::fs::write(bun_bin.join(bun_mgr_name), "fixture bun").unwrap();
+        let openclaw_launcher = bun_bin.join(if cfg!(windows) {
+            "openclaw.exe"
+        } else {
+            "openclaw"
+        });
+        std::fs::write(&openclaw_launcher, "launcher").unwrap();
+        let openclaw_inst = ToolInstallation {
+            real: openclaw_entry.canonicalize().unwrap(),
+            source: "bun".into(),
+            ..installation(&openclaw_launcher)
+        };
+        let openclaw_plan = plan_for_install("openclaw", &openclaw_inst).unwrap();
+        assert!(openclaw_plan
+            .command
+            .contains("uninstall --service --yes --non-interactive"));
+        assert!(
+            openclaw_plan.command.contains("remove -g openclaw")
+                || openclaw_plan.command.contains("remove -g 'openclaw'"),
+            "{}",
+            openclaw_plan.command
+        );
+
+        let pnpm11_home = temp.path().join("pnpm11");
+        let pnpm11_bin = pnpm11_home.join("bin");
+        let pnpm11_hash = pnpm11_home.join("global/v12/hash999");
+        let pnpm11_pkg = pnpm11_hash.join("node_modules/@anthropic-ai/claude-code");
+        std::fs::create_dir_all(&pnpm11_bin).unwrap();
+        std::fs::create_dir_all(&pnpm11_pkg).unwrap();
+        std::fs::write(
+            pnpm11_hash.join("package.json"),
+            r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pnpm11_pkg.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+        )
+        .unwrap();
+        let pnpm11_real = pnpm11_pkg.join("cli.js");
+        std::fs::write(&pnpm11_real, "console.log('claude')").unwrap();
+        std::fs::write(pnpm11_home.join(pnpm_mgr_name), "fixture pnpm").unwrap();
+        let pnpm11_launcher = pnpm11_bin.join(if cfg!(windows) {
+            "claude.cmd"
+        } else {
+            "claude"
+        });
+        std::fs::write(&pnpm11_launcher, "launcher").unwrap();
+        let pnpm11_inst = ToolInstallation {
+            real: pnpm11_real.canonicalize().unwrap(),
+            source: "pnpm".into(),
+            ..installation(&pnpm11_launcher)
+        };
+        let pnpm11_plan = plan_for_install("claude", &pnpm11_inst).unwrap();
+        assert!(!pnpm11_plan.native);
+        assert!(
+            pnpm11_plan
+                .command
+                .contains(&format!("PNPM_HOME={}", pnpm11_home.display()))
+                || pnpm11_plan
+                    .command
+                    .contains(&format!("PNPM_HOME='{}'", pnpm11_home.display())),
+            "{}",
+            pnpm11_plan.command
+        );
+        assert!(
+            pnpm11_plan
+                .command
+                .contains("remove -g @anthropic-ai/claude-code")
+                || pnpm11_plan
+                    .command
+                    .contains("remove -g '@anthropic-ai/claude-code'"),
+            "{}",
+            pnpm11_plan.command
+        );
     }
 }

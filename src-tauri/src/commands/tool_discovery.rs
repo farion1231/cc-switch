@@ -107,7 +107,11 @@ fn extend_existing_child_search_paths(
 
 #[cfg(target_os = "windows")]
 fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home: &Path) {
-    push_env_single_dir(paths, std::env::var_os("PNPM_HOME"));
+    if let Some(pnpm_home) = std::env::var_os("PNPM_HOME").filter(|value| !value.is_empty()) {
+        let pnpm_home = std::path::PathBuf::from(pnpm_home);
+        push_unique_path(paths, pnpm_home.join("bin"));
+        push_unique_path(paths, pnpm_home);
+    }
     push_env_child_dir(paths, std::env::var_os("VOLTA_HOME"), "bin");
     push_env_single_dir(paths, std::env::var_os("NVM_SYMLINK"));
     push_env_child_dir(paths, std::env::var_os("SCOOP"), "shims");
@@ -130,7 +134,9 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
     }
 
     if let Some(local_data) = dirs::data_local_dir() {
-        push_unique_path(paths, local_data.join("pnpm"));
+        let local_pnpm = local_data.join("pnpm");
+        push_unique_path(paths, local_pnpm.join("bin"));
+        push_unique_path(paths, local_pnpm);
         push_unique_path(paths, local_data.join("Volta").join("bin"));
         push_unique_path(paths, local_data.join("Yarn").join("bin"));
     }
@@ -673,6 +679,10 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             if tool == "agy" {
                 // Antigravity CLI official install.ps1 location.
                 push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
+            }
+            if tool == "codebuddy" {
+                // CodeBuddy CLI official install.ps1 location.
+                push_unique_path(&mut search_paths, local_data.join("codebuddy").join("bin"));
             }
         }
         if tool == "agy" && !home.as_os_str().is_empty() {
@@ -1465,19 +1475,182 @@ fn install_json(path: &Path) -> Option<serde_json::Value> {
         .flatten()
 }
 
+fn read_bounded_launcher_text(launcher: &Path) -> Option<String> {
+    use std::io::Read;
+    const LIMIT: u64 = 32 * 1024;
+    if !std::fs::metadata(launcher).is_ok_and(|meta| meta.is_file() && meta.len() <= LIMIT)
+        || is_native_executable(launcher)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    if std::fs::File::open(launcher)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .is_err()
+        || bytes.len() > LIMIT as usize
+    {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn manifest_declares_tool_bin(tool: &str, package: &str, manifest: &serde_json::Value) -> bool {
+    match manifest.get("bin") {
+        Some(serde_json::Value::Object(map)) => {
+            map.get(tool).and_then(|value| value.as_str()).is_some()
+        }
+        Some(serde_json::Value::String(_)) => package.rsplit('/').next().unwrap_or(package) == tool,
+        _ => false,
+    }
+}
+
+fn collect_pnpm_layout_dirs(root: &Path, include_root: bool) -> Vec<(PathBuf, PathBuf)> {
+    let mut dirs = Vec::new();
+    if include_root {
+        dirs.push((root.to_path_buf(), root.to_path_buf()));
+    }
+    if let Ok(entries) = std::fs::read_dir(root.join("global")) {
+        for entry in entries.take(16).flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let version_dir = entry.path();
+            dirs.push((root.to_path_buf(), version_dir.clone()));
+            if let Ok(sub_entries) = std::fs::read_dir(&version_dir) {
+                for sub in sub_entries.take(128).flatten() {
+                    // pnpm 11+ 的启动脚本经哈希符号链接指向真实目录
+                    if sub.path().is_dir() {
+                        dirs.push((root.to_path_buf(), sub.path()));
+                    }
+                }
+            }
+        }
+    }
+    dirs
+}
+
+pub(super) fn pnpm_global_package(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(PathBuf, &'static str, serde_json::Value)> {
+    let bin = launcher.parent()?;
+    let mut layout_dirs = Vec::new();
+    if bin
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        if let Some(parent) = bin.parent() {
+            layout_dirs.extend(collect_pnpm_layout_dirs(parent, false));
+        }
+    }
+    layout_dirs.extend(collect_pnpm_layout_dirs(bin, true));
+    let launcher_text = read_bounded_launcher_text(launcher)
+        .map(|script| script.replace('\\', "/").to_ascii_lowercase());
+    let owners = layout_dirs.into_iter().flat_map(|(root, layout_dir)| {
+        let project = install_json(&layout_dir.join("package.json"))?;
+        let modules = layout_dir.join("node_modules");
+        let rel_prefix = layout_dir
+            .strip_prefix(&root)
+            .ok()
+            .filter(|rel| !rel.as_os_str().is_empty())
+            .map(|rel| {
+                let mut s = rel
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_ascii_lowercase();
+                if !s.ends_with('/') {
+                    s.push('/');
+                }
+                s
+            })
+            .unwrap_or_default();
+        let found = npm_package_candidates(tool)
+            .filter_map(|package| {
+                project.get("dependencies")?.get(package)?;
+                let directory = modules.join(package).canonicalize().ok()?;
+                let manifest = install_json(&directory.join("package.json"))?;
+                if manifest.get("name")?.as_str()? != package {
+                    return None;
+                }
+                let pkg_lower = package.to_ascii_lowercase();
+                let pkg_plus = pkg_lower.replace('/', "+");
+                let owns = real.starts_with(&directory)
+                    || launcher_text.as_ref().is_some_and(|text| {
+                        text.contains(&format!("{rel_prefix}node_modules/{pkg_lower}/"))
+                            || text.contains(&format!("{rel_prefix}node_modules/.pnpm/{pkg_plus}@"))
+                            || text.contains(&format!("{rel_prefix}.pnpm/{pkg_plus}@"))
+                    });
+                owns.then_some((root.clone(), package, directory, manifest))
+            })
+            .collect::<Vec<_>>();
+        Some(found)
+    });
+    let mut seen = std::collections::HashSet::new();
+    let mut unique_owners = Vec::new();
+    for (root, package, directory, manifest) in owners.flatten() {
+        if seen.insert((root.clone(), package, directory)) {
+            unique_owners.push((root, package, manifest));
+        }
+    }
+    let mut flat = unique_owners.into_iter();
+    let (root, package, manifest) = flat.next()?;
+    flat.next().is_none().then_some((root, package, manifest))
+}
+
+pub(super) fn bun_global_package(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(PathBuf, &'static str, serde_json::Value)> {
+    let bin = launcher.parent()?;
+    if !bin
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        return None;
+    }
+    let bun_root = bin.parent()?;
+    let global_dir = bun_root.join("install").join("global");
+    let project = install_json(&global_dir.join("package.json"))?;
+    let modules = global_dir.join("node_modules");
+    let windows_bun_shim = bin.join("bun.exe").is_file()
+        && launcher
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    let mut owners = npm_package_candidates(tool).filter_map(|package| {
+        project.get("dependencies")?.get(package)?;
+        let directory = modules.join(package).canonicalize().ok()?;
+        let manifest = install_json(&directory.join("package.json"))?;
+        if manifest.get("name")?.as_str()? != package {
+            return None;
+        }
+        let owns = real.starts_with(&directory)
+            || (windows_bun_shim && manifest_declares_tool_bin(tool, package, &manifest));
+        owns.then_some((package, manifest))
+    });
+    let (package, manifest) = owners.next()?;
+    owners
+        .next()
+        .is_none()
+        .then(|| (bun_root.to_path_buf(), package, manifest))
+}
+
 /// A Yarn lockfile alone also exists in projects. Require the configured global
 /// root, its dependency declaration, and the expected package owning the target.
-fn yarn_global_manifest(
+fn yarn_global_manifest_with_package(
     tool: &str,
     launcher: &Path,
     real: &Path,
     global: &Path,
-) -> Option<serde_json::Value> {
+) -> Option<(&'static str, serde_json::Value)> {
     if !global.is_absolute() || !global.join("yarn.lock").is_file() {
         return None;
     }
     let project = install_json(&global.join("package.json"))?;
-    npm_package_candidates(tool).find_map(|package| {
+    let mut owners = npm_package_candidates(tool).filter_map(|package| {
         project.get("dependencies")?.get(package)?;
         let directory = global
             .join("node_modules")
@@ -1490,8 +1663,20 @@ fn yarn_global_manifest(
         }
         let owns = real.starts_with(&directory)
             || yarn_cmd_points_to_package(tool, launcher, &directory, &manifest);
-        owns.then_some(manifest)
-    })
+        owns.then_some((package, manifest))
+    });
+    let found = owners.next()?;
+    owners.next().is_none().then_some(found)
+}
+
+#[allow(dead_code)]
+fn yarn_global_manifest(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    global: &Path,
+) -> Option<serde_json::Value> {
+    yarn_global_manifest_with_package(tool, launcher, real, global).map(|(_, manifest)| manifest)
 }
 
 /// Yarn Classic's cmd-shim embeds a quoted path relative to %~dp0. Verify
@@ -1526,21 +1711,10 @@ fn yarn_cmd_points_to_package(
     let Some(parent) = launcher.parent() else {
         return false;
     };
-    use std::io::Read;
-    if !std::fs::metadata(launcher).is_ok_and(|meta| meta.is_file() && meta.len() <= 32 * 1024) {
-        return false;
-    }
-    let mut bytes = Vec::new();
-    if std::fs::File::open(launcher)
-        .and_then(|file| file.take(32 * 1024 + 1).read_to_end(&mut bytes))
-        .is_err()
-        || bytes.len() > 32 * 1024
-    {
-        return false;
-    }
-    let Ok(script) = String::from_utf8(bytes) else {
+    let Some(text) = read_bounded_launcher_text(launcher) else {
         return false;
     };
+    let script = text.replace('\\', "/");
     script.split('"').skip(1).step_by(2).any(|quoted| {
         let quoted = quoted.replace('\\', "/");
         let relative = quoted
@@ -1556,46 +1730,44 @@ fn yarn_cmd_points_to_package(
 
 /// Vite+ shims all resolve to `vp`, not the installed CLI. Match the bin receipt
 /// and package manifest; never interpret an arbitrary vp symlink as an installed app.
-fn vite_global_manifest(tool: &str, launcher: &Path, real: &Path) -> Option<serde_json::Value> {
+fn vite_global_dirs(launcher: &Path) -> Option<(PathBuf, PathBuf)> {
     let home = crate::config::get_home_dir();
-    let (bin, data) =
-        if let Some(root) = manager_directory_env("VP_HOME").filter(|root| root.is_absolute()) {
-            (root.join("bin"), root)
-        } else if std::fs::symlink_metadata(home.join(".vite-plus/current")).is_ok() {
-            let root = home.join(".vite-plus");
-            (root.join("bin"), root)
-        } else if let (Some(bin), Some(data), Some(cache)) = (
-            manager_directory_env("VP_BIN_DIR"),
-            manager_directory_env("VP_DATA_DIR"),
-            manager_directory_env("VP_CACHE_DIR"),
-        ) {
-            if !bin.is_absolute() || !data.is_absolute() || !cache.is_absolute() {
-                return None;
-            }
-            (bin, data)
+    if let Some(root) = manager_directory_env("VP_HOME").filter(|root| root.is_absolute()) {
+        Some((root.join("bin"), root))
+    } else if std::fs::symlink_metadata(home.join(".vite-plus/current")).is_ok() {
+        let root = home.join(".vite-plus");
+        Some((root.join("bin"), root))
+    } else if let (Some(bin), Some(data), Some(cache)) = (
+        manager_directory_env("VP_BIN_DIR"),
+        manager_directory_env("VP_DATA_DIR"),
+        manager_directory_env("VP_CACHE_DIR"),
+    ) {
+        if !bin.is_absolute() || !data.is_absolute() || !cache.is_absolute() {
+            return None;
+        }
+        Some((bin, data))
+    } else {
+        let bin = launcher.parent()?;
+        let root = bin.parent()?;
+        if root.join(".vp-owned").exists() {
+            Some((bin.to_path_buf(), root.to_path_buf()))
         } else {
-            let bin = launcher.parent()?;
-            let root = bin.parent()?;
-            if root.join(".vp-owned").exists() {
-                (bin.to_path_buf(), root.to_path_buf())
-            } else {
-                let data = manager_directory_env("XDG_DATA_HOME")
-                    .filter(|path| path.is_absolute())
-                    .unwrap_or_else(|| home.join(".local/share"))
-                    .join("vite-plus");
-                (data.join("bin"), data)
-            }
-        };
-    vite_global_manifest_at(tool, launcher, real, &bin, &data)
+            let data = manager_directory_env("XDG_DATA_HOME")
+                .filter(|path| path.is_absolute())
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("vite-plus");
+            Some((data.join("bin"), data))
+        }
+    }
 }
 
-fn vite_global_manifest_at(
+fn vite_global_manifest_with_package_at(
     tool: &str,
     launcher: &Path,
     real: &Path,
     bin: &Path,
     data: &Path,
-) -> Option<serde_json::Value> {
+) -> Option<(&'static str, serde_json::Value)> {
     if launcher.parent()?.canonicalize().ok()? != bin.canonicalize().ok()?
         || !["vp", "vp.exe"]
             .iter()
@@ -1604,13 +1776,11 @@ fn vite_global_manifest_at(
         return None;
     }
     let receipt = install_json(&data.join("bins").join(format!("{tool}.json")))?;
-    let package = receipt.get("package")?.as_str()?;
-    if receipt.get("name")?.as_str()? != tool
-        || receipt.get("source")?.as_str()? != "vp"
-        || !npm_package_candidates(tool).any(|expected| expected == package)
-    {
+    let package_name = receipt.get("package")?.as_str()?;
+    if receipt.get("name")?.as_str()? != tool || receipt.get("source")?.as_str()? != "vp" {
         return None;
     }
+    let package = npm_package_candidates(tool).find(|expected| *expected == package_name)?;
     let version = receipt.get("version")?.as_str()?;
     // Release directories have opaque IDs. Bound the scan and do not follow
     // package-directory symlinks outside this manager's store.
@@ -1634,10 +1804,33 @@ fn vite_global_manifest_at(
         if manifest.get("name").and_then(|value| value.as_str()) == Some(package)
             && manifest.get("version").and_then(|value| value.as_str()) == Some(version)
         {
-            return Some(manifest);
+            return Some((package, manifest));
         }
     }
     None
+}
+
+#[allow(dead_code)]
+fn vite_global_manifest_at(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    bin: &Path,
+    data: &Path,
+) -> Option<serde_json::Value> {
+    vite_global_manifest_with_package_at(tool, launcher, real, bin, data)
+        .map(|(_, manifest)| manifest)
+}
+
+pub(super) fn vite_global_package(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(PathBuf, PathBuf, &'static str, serde_json::Value)> {
+    let (bin, data) = vite_global_dirs(launcher)?;
+    let (package, manifest) =
+        vite_global_manifest_with_package_at(tool, launcher, real, &bin, &data)?;
+    Some((bin, data, package, manifest))
 }
 
 fn manager_directory_env(key: &str) -> Option<PathBuf> {
@@ -1686,17 +1879,16 @@ fn yarn_global_dir() -> PathBuf {
     })
 }
 
-pub(super) fn alternate_global_manifest(
+pub(super) fn yarn_global_package(
     tool: &str,
     launcher: &Path,
     real: &Path,
-) -> Option<(&'static str, serde_json::Value)> {
+) -> Option<(PathBuf, &'static str, serde_json::Value)> {
     let global = yarn_global_dir();
-    if let Some(manifest) = yarn_global_manifest(tool, launcher, real, &global) {
-        return Some(("yarn", manifest));
-    }
-    if let Some(manifest) = vite_global_manifest(tool, launcher, real) {
-        return Some(("vite", manifest));
+    if let Some((package, manifest)) =
+        yarn_global_manifest_with_package(tool, launcher, real, &global)
+    {
+        return Some((global, package, manifest));
     }
     // Ask Yarn itself for .yarnrc-derived global-folder settings. The shared
     // bounded cache avoids spawning one manager process for every app.
@@ -1711,10 +1903,74 @@ pub(super) fn alternate_global_manifest(
         .flatten()
         .filter(|path| path != &global)
     {
-        return yarn_global_manifest(tool, launcher, real, &configured)
-            .map(|manifest| ("yarn", manifest));
+        return yarn_global_manifest_with_package(tool, launcher, real, &configured)
+            .map(|(package, manifest)| (configured, package, manifest));
     }
     None
+}
+
+pub(super) fn alternate_global_manifest(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(&'static str, serde_json::Value)> {
+    if let Some((_, _, manifest)) = pnpm_global_package(tool, launcher, real) {
+        return Some(("pnpm", manifest));
+    }
+    if let Some((_, _, manifest)) = bun_global_package(tool, launcher, real) {
+        return Some(("bun", manifest));
+    }
+    if let Some((_, _, manifest)) = yarn_global_package(tool, launcher, real) {
+        return Some(("yarn", manifest));
+    }
+    if let Some((_, _, _, manifest)) = vite_global_package(tool, launcher, real) {
+        return Some(("vite", manifest));
+    }
+    None
+}
+
+fn is_versioned_codebuddy(root: PathBuf, real: &Path, allow_exe: bool) -> bool {
+    root.canonicalize()
+        .ok()
+        .and_then(|canon| real.strip_prefix(canon).ok().map(Path::to_path_buf))
+        .is_some_and(|relative| {
+            relative.components().count() == 2
+                && relative
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name == "codebuddy"
+                            || (allow_exe && name.eq_ignore_ascii_case("codebuddy.exe"))
+                    })
+        })
+}
+
+fn is_codebuddy_script_install(real: &Path, home: &Path, local_data: Option<&Path>) -> bool {
+    if is_versioned_codebuddy(
+        home.join(".local")
+            .join("share")
+            .join("codebuddy")
+            .join("versions"),
+        real,
+        cfg!(target_os = "windows"),
+    ) {
+        return true;
+    }
+    let Some(local_data) = local_data else {
+        return false;
+    };
+    is_versioned_codebuddy(
+        local_data.join("codebuddy").join("Data").join("versions"),
+        real,
+        true,
+    ) || local_data
+        .join("codebuddy")
+        .join("bin")
+        .join("codebuddy.exe")
+        .canonicalize()
+        .ok()
+        .as_deref()
+        == Some(real)
 }
 
 pub(super) fn additional_script_install(tool: &str, launcher: &Path, real: &Path) -> bool {
@@ -1775,22 +2031,16 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
                     && is_grok_native_install(&launcher.to_string_lossy(), &real.to_string_lossy())
             }
         }
-        "codebuddy" => home
-            .join(".local/share/codebuddy/versions")
-            .canonicalize()
-            .ok()
-            .and_then(|root| real.strip_prefix(root).ok().map(Path::to_path_buf))
-            .is_some_and(|relative| {
-                relative.components().count() == 2
-                    && relative
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| {
-                            name == "codebuddy"
-                                || (cfg!(target_os = "windows")
-                                    && name.eq_ignore_ascii_case("codebuddy.exe"))
-                        })
-            }),
+        "codebuddy" => {
+            #[cfg(target_os = "windows")]
+            {
+                is_codebuddy_script_install(real, home, dirs::data_local_dir().as_deref())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                is_codebuddy_script_install(real, home, None)
+            }
+        }
         "omp" => is_omp_standalone_install(launcher, real),
         "agy" => {
             #[cfg(target_os = "macos")]

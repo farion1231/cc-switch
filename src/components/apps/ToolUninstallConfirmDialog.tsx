@@ -6,7 +6,10 @@ import type {
   ToolUninstallCandidate,
   ToolUninstallPlan,
 } from "@/lib/api/settings";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translateToolUninstallError,
+} from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -92,7 +95,8 @@ export function ToolUninstallConfirmDialog({
       )}
       {candidate.unavailable_reason && (
         <p className="break-words text-caption text-fg-2">
-          {candidate.unavailable_reason}
+          {translateToolUninstallError(candidate.unavailable_reason, t) ||
+            candidate.unavailable_reason}
         </p>
       )}
       {candidate.reinstalled_by_updater && (
@@ -123,7 +127,11 @@ export function ToolUninstallConfirmDialog({
           {error !== null ? (
             <div role="alert" className="space-y-2 text-body">
               <p>{t("settings.toolUninstallManualRequired")}</p>
-              {error && <p className="break-words text-fg-2">{error}</p>}
+              {error && (
+                <p className="break-words text-fg-2">
+                  {translateToolUninstallError(error, t) || error}
+                </p>
+              )}
             </div>
           ) : candidates ? (
             <>
