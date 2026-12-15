@@ -107,7 +107,11 @@ fn extend_existing_child_search_paths(
 
 #[cfg(target_os = "windows")]
 fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home: &Path) {
-    push_env_single_dir(paths, std::env::var_os("PNPM_HOME"));
+    if let Some(pnpm_home) = std::env::var_os("PNPM_HOME").filter(|value| !value.is_empty()) {
+        let pnpm_home = std::path::PathBuf::from(pnpm_home);
+        push_unique_path(paths, pnpm_home.join("bin"));
+        push_unique_path(paths, pnpm_home);
+    }
     push_env_child_dir(paths, std::env::var_os("VOLTA_HOME"), "bin");
     push_env_single_dir(paths, std::env::var_os("NVM_SYMLINK"));
     push_env_child_dir(paths, std::env::var_os("SCOOP"), "shims");
@@ -130,7 +134,9 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
     }
 
     if let Some(local_data) = dirs::data_local_dir() {
-        push_unique_path(paths, local_data.join("pnpm"));
+        let local_pnpm = local_data.join("pnpm");
+        push_unique_path(paths, local_pnpm.join("bin"));
+        push_unique_path(paths, local_pnpm);
         push_unique_path(paths, local_data.join("Volta").join("bin"));
         push_unique_path(paths, local_data.join("Yarn").join("bin"));
     }
@@ -1498,25 +1504,67 @@ fn manifest_declares_tool_bin(tool: &str, package: &str, manifest: &serde_json::
     }
 }
 
+fn collect_pnpm_layout_dirs(root: &Path, include_root: bool) -> Vec<(PathBuf, PathBuf)> {
+    let mut dirs = Vec::new();
+    if include_root {
+        dirs.push((root.to_path_buf(), root.to_path_buf()));
+    }
+    if let Ok(entries) = std::fs::read_dir(root.join("global")) {
+        for entry in entries.take(16).flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let version_dir = entry.path();
+            dirs.push((root.to_path_buf(), version_dir.clone()));
+            if let Ok(sub_entries) = std::fs::read_dir(&version_dir) {
+                for sub in sub_entries.take(128).flatten() {
+                    if sub.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        dirs.push((root.to_path_buf(), sub.path()));
+                    }
+                }
+            }
+        }
+    }
+    dirs
+}
+
 pub(super) fn pnpm_global_package(
     tool: &str,
     launcher: &Path,
     real: &Path,
 ) -> Option<(PathBuf, &'static str, serde_json::Value)> {
     let bin = launcher.parent()?;
-    let mut layout_dirs = vec![bin.to_path_buf()];
-    if let Ok(entries) = std::fs::read_dir(bin.join("global")) {
-        for entry in entries.take(16).flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                layout_dirs.push(entry.path());
-            }
+    let mut layout_dirs = Vec::new();
+    if bin
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        if let Some(parent) = bin.parent() {
+            layout_dirs.extend(collect_pnpm_layout_dirs(parent, false));
         }
     }
+    layout_dirs.extend(collect_pnpm_layout_dirs(bin, true));
     let launcher_text = read_bounded_launcher_text(launcher)
         .map(|script| script.replace('\\', "/").to_ascii_lowercase());
-    let mut owners = layout_dirs.into_iter().flat_map(|layout_dir| {
+    let mut owners = layout_dirs.into_iter().flat_map(|(root, layout_dir)| {
         let project = install_json(&layout_dir.join("package.json"))?;
         let modules = layout_dir.join("node_modules");
+        let rel_prefix = layout_dir
+            .strip_prefix(&root)
+            .ok()
+            .filter(|rel| !rel.as_os_str().is_empty())
+            .map(|rel| {
+                let mut s = rel
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_ascii_lowercase();
+                if !s.ends_with('/') {
+                    s.push('/');
+                }
+                s
+            })
+            .unwrap_or_default();
         let found = npm_package_candidates(tool)
             .filter_map(|package| {
                 project.get("dependencies")?.get(package)?;
@@ -1529,19 +1577,17 @@ pub(super) fn pnpm_global_package(
                 let pkg_plus = pkg_lower.replace('/', "+");
                 let owns = real.starts_with(&directory)
                     || launcher_text.as_ref().is_some_and(|text| {
-                        text.contains(&format!("node_modules/{pkg_lower}/"))
-                            || text.contains(&format!("node_modules/.pnpm/{pkg_plus}@"))
+                        text.contains(&format!("{rel_prefix}node_modules/{pkg_lower}/"))
+                            || text.contains(&format!("{rel_prefix}node_modules/.pnpm/{pkg_plus}@"))
                     });
-                owns.then_some((package, manifest))
+                owns.then_some((root.clone(), package, manifest))
             })
             .collect::<Vec<_>>();
         Some(found)
     });
     let mut flat = owners.by_ref().flatten();
-    let (package, manifest) = flat.next()?;
-    flat.next()
-        .is_none()
-        .then(|| (bin.to_path_buf(), package, manifest))
+    let (root, package, manifest) = flat.next()?;
+    flat.next().is_none().then(|| (root, package, manifest))
 }
 
 pub(super) fn bun_global_package(

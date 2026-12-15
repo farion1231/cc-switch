@@ -1315,7 +1315,10 @@ function ToolRow({
       ? (desktop?.version ?? info?.version)
       : (primaryCopyVersion ?? info?.version);
   const selectedIsNonDefault = Boolean(
-    !usesWsl && selectedCopy && !selectedCopy.is_path_default,
+    !usesWsl &&
+      selectedCopy &&
+      !selectedCopy.is_path_default &&
+      rows.length > 1,
   );
   const primaryUpdatePlan =
     !usesWsl && !usingBundled && primaryDetail
@@ -1324,9 +1327,8 @@ function ToolRow({
   const displayLatestVersion =
     usingBundled || desktopManaged
       ? null
-      : !usesWsl && primaryDetail
-        ? primaryDetail.latest_version &&
-          isUpdateAvailable(displayVersion, primaryDetail.latest_version)
+      : !usesWsl && primaryDetail?.latest_version
+        ? isUpdateAvailable(displayVersion, primaryDetail.latest_version)
           ? primaryDetail.latest_version
           : null
         : selectedIsNonDefault
@@ -1336,7 +1338,7 @@ function ToolRow({
             ? info.latest_version
             : null;
   const primaryNodeGap =
-    !usesWsl && primaryDetail
+    !usesWsl && primaryDetail?.latest_version
       ? (primaryDetail.update_blocked_by_node ?? null)
       : selectedIsNonDefault
         ? null

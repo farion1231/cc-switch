@@ -1565,6 +1565,7 @@ pub async fn run_tool_lifecycle_action(
         {
             return Err("The update plan does not match the selected tool.".into());
         }
+        tool_node_requirement::ensure_selected_update_node(plan).await?;
     } else if matches!(action, ToolLifecycleAction::Update) {
         for tool in &requested {
             tool_node_requirement::ensure_update_node(tool).await?;

@@ -2446,3 +2446,58 @@ fn pnpm_and_bun_global_package_verify_store_ownership() {
     assert_eq!(bun_pkg_name, "openclaw");
     assert_eq!(bun_manifest["version"], "1.2.3");
 }
+
+#[test]
+fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let pnpm_home = temp.path().join("pnpm");
+    let pnpm_bin = pnpm_home.join("bin");
+    let hashed_store = pnpm_home.join("global/v11/abc123def");
+    let pkg_dir = hashed_store.join("node_modules/@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&pnpm_bin).unwrap();
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(
+        hashed_store.join("package.json"),
+        r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_dir.join("package.json"),
+        r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+    )
+    .unwrap();
+    let real_cli = pkg_dir.join("cli.js");
+    std::fs::write(&real_cli, "console.log('claude')").unwrap();
+
+    let shim = pnpm_bin.join("claude.cmd");
+    std::fs::write(
+        &shim,
+        r#"@"%basedir%\..\global\v11\abc123def\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    let (home, pkg, manifest) = pnpm_global_package("claude", &shim, &shim).unwrap();
+    assert_eq!(home, pnpm_home);
+    assert_eq!(pkg, "@anthropic-ai/claude-code");
+    assert_eq!(manifest["version"], "2.1.341");
+    assert_eq!(
+        alternate_global_manifest("claude", &shim, &shim).map(|(source, _)| source),
+        Some("pnpm")
+    );
+
+    // Unix-style symlink directly resolving into global/v11/<hash>/node_modules/...
+    let unix_launcher = pnpm_bin.join("claude");
+    std::fs::write(&unix_launcher, "native-or-symlink").unwrap();
+    let (home_real, pkg_real, _) =
+        pnpm_global_package("claude", &unix_launcher, &real_cli.canonicalize().unwrap()).unwrap();
+    assert_eq!(home_real, pnpm_home);
+    assert_eq!(pkg_real, "@anthropic-ai/claude-code");
+
+    // Unrelated hash directory must not match a shim pointing to a different hash.
+    let other_shim = pnpm_bin.join("claude-other.cmd");
+    std::fs::write(
+        &other_shim,
+        r#"@"%basedir%\..\global\v11\other999\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    assert!(pnpm_global_package("claude", &other_shim, &other_shim).is_none());
+}

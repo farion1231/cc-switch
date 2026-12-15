@@ -23,6 +23,7 @@ import {
   card,
   updateButton,
   renderApps,
+  rowMenu,
   mountApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -1948,5 +1949,127 @@ describe("AppsPage installation channels", () => {
     expect(
       codex.getAllByRole("button", { name: "settings.toolUpdate" }),
     ).toHaveLength(1);
+  });
+
+  it("retains the Node requirement hint and suppresses Update after expanding a single copy", async () => {
+    outdated.clear();
+    const npm = candidate(null, {
+      path: "/opt/node22/bin/openclaw",
+      real_path: "/opt/node22/lib/node_modules/openclaw/openclaw.mjs",
+      source: "npm",
+      version: "2026.9.2",
+      is_path_default: true,
+    });
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await original(tools)) as ToolVersions).map((tool) =>
+        tool.name === "openclaw"
+          ? {
+              ...tool,
+              version: "2026.9.2",
+              latest_version: "2026.9.5",
+              update_blocked_by_node: {
+                required: ">=24.16.0",
+                current: "22.23.3",
+              },
+            }
+          : tool,
+      ),
+    );
+    mockToolInstallations("openclaw", [npm]);
+    mocks.getToolInstallationUpdates.mockImplementation(
+      async (tool, _path, includeLatest) =>
+        tool === "openclaw"
+          ? [
+              {
+                installation: npm,
+                latest_version: includeLatest ? "2026.9.5" : null,
+                update_blocked_by_node: null,
+              },
+            ]
+          : [],
+    );
+
+    const user = userEvent.setup();
+    await renderApps();
+    const openclaw = card("OpenClaw");
+    expect(
+      await openclaw.findByText("appsPage.newVersion"),
+    ).toBeInTheDocument();
+    expect(openclaw.getByText("appsPage.updateNeedsNode")).toBeInTheDocument();
+    expect(
+      openclaw.queryByRole("button", { name: "settings.toolUpdate" }),
+    ).toBeNull();
+
+    await user.click(rowMenu("OpenClaw"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "appsPage.manageInstallations",
+      }),
+    );
+    await openclaw.findByRole("region", {
+      name: "appsPage.inspectInstallations",
+    });
+
+    expect(openclaw.getByText("appsPage.newVersion")).toBeInTheDocument();
+    expect(openclaw.getByText("appsPage.updateNeedsNode")).toBeInTheDocument();
+    expect(
+      openclaw.queryByRole("button", { name: "settings.toolUpdate" }),
+    ).toBeNull();
+  });
+
+  it("keeps new-version hint and Update button for a lone copy outside PATH", async () => {
+    outdated.clear();
+    const lonePnpm = candidate(null, {
+      path: "/Users/me/Library/pnpm/bin/claude",
+      real_path:
+        "/Users/me/Library/pnpm/global/v11/hash/node_modules/@anthropic-ai/claude-code/cli.js",
+      source: "pnpm",
+      version: "2.1.341",
+      is_path_default: false,
+    });
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await original(tools)) as ToolVersions).map((tool) =>
+        tool.name === "claude"
+          ? {
+              ...tool,
+              version: "2.1.341",
+              latest_version: "2.1.350",
+            }
+          : tool,
+      ),
+    );
+    mockToolInstallations("claude", [lonePnpm]);
+    mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+      tool === "claude"
+        ? [{ installation: lonePnpm, latest_version: null }]
+        : [],
+    );
+    mocks.getPreferredToolInstallation.mockImplementation(async (tool) =>
+      tool === "claude"
+        ? {
+            supported: true,
+            path: lonePnpm.path,
+            disabled_paths: [],
+            selected_path: lonePnpm.path,
+            selected_real_path: lonePnpm.real_path,
+            selection: "explicit",
+          }
+        : {
+            supported: false,
+            path: null,
+            disabled_paths: [],
+            selected_path: null,
+            selected_real_path: null,
+            selection: "unknown",
+          },
+    );
+
+    await renderApps();
+    const claude = card("Claude Code");
+    expect(await claude.findByText("2.1.341")).toBeInTheDocument();
+    expect(claude.getByText("appsPage.newVersion")).toBeInTheDocument();
+    expect(updateButton("Claude Code")).toBeEnabled();
   });
 });
