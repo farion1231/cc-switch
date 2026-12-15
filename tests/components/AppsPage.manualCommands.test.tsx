@@ -1663,4 +1663,79 @@ describe("AppsPage install commands", () => {
       platform.mockRestore();
     }
   });
+
+  it("isolates inner scroll containers from dialog wheel-lock near top and resets scroll on app switch", async () => {
+    const user = userEvent.setup();
+    await renderApps();
+
+    const verifyScrollBehavior = async (
+      leftListName: string,
+      sampleCommandPattern: RegExp,
+      switchAppName: string,
+      expectDecoupledBorder: boolean,
+    ) => {
+      const dialog = within(screen.getByRole("dialog"));
+      const leftList = dialog.getByRole("list", { name: leftListName });
+      expect(leftList).toHaveClass("overscroll-contain");
+
+      const sampleCode = dialog.getByText(sampleCommandPattern);
+      const commandList = sampleCode.closest("ul")!;
+      const scrollContainer = commandList.parentElement!;
+      expect(scrollContainer).toHaveClass("overflow-y-auto");
+      expect(scrollContainer).toHaveClass("overscroll-contain");
+      if (expectDecoupledBorder) {
+        expect(scrollContainer).not.toHaveClass("rounded-panel");
+        expect(commandList).toHaveClass("rounded-panel");
+      }
+
+      scrollContainer.style.overflowY = "auto";
+      Object.defineProperty(scrollContainer, "scrollHeight", {
+        configurable: true,
+        value: 600,
+      });
+      Object.defineProperty(scrollContainer, "clientHeight", {
+        configurable: true,
+        value: 200,
+      });
+      scrollContainer.scrollTop = 0.5;
+
+      const wheelEvent = new WheelEvent("wheel", {
+        deltaY: -100,
+        bubbles: true,
+        cancelable: true,
+      });
+      sampleCode.dispatchEvent(wheelEvent);
+      expect(wheelEvent.defaultPrevented).toBe(false);
+
+      scrollContainer.scrollTop = 120;
+      await user.click(dialog.getByRole("button", { name: switchAppName }));
+      expect(scrollContainer.scrollTop).toBe(0);
+
+      await user.click(dialog.getByRole("button", { name: "common.close" }));
+      await waitForOverlayTransition();
+    };
+
+    await openInstallCommands(user);
+    await verifyScrollBehavior(
+      "appsPage.manualCommands",
+      /npm install -g/,
+      "Codex",
+      true,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "appsPage.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "settings.manualUninstallCommands",
+      }),
+    );
+    await verifyScrollBehavior(
+      "settings.manualUninstallCommands",
+      /npm uninstall -g/,
+      "Codex",
+      false,
+    );
+  });
 });

@@ -1587,7 +1587,7 @@ pub(super) fn pnpm_global_package(
     });
     let mut flat = owners.by_ref().flatten();
     let (root, package, manifest) = flat.next()?;
-    flat.next().is_none().then(|| (root, package, manifest))
+    flat.next().is_none().then_some((root, package, manifest))
 }
 
 pub(super) fn bun_global_package(

@@ -65,6 +65,7 @@ export function ManualUninstallDialog({
     UninstallEnvironment | "auto"
   >("auto");
 
+  const detailsScrollRef = useRef<HTMLDivElement | null>(null);
   const toolButtonRefs = useRef<
     Partial<Record<ToolName, HTMLButtonElement | null>>
   >({});
@@ -86,6 +87,7 @@ export function ManualUninstallDialog({
 
   useEffect(() => {
     setTool(initialTool);
+    if (scrolledInitialToolRef.current === initialTool) return;
     scrolledInitialToolRef.current = null;
     scrollInitialTool(
       initialTool,
@@ -95,6 +97,12 @@ export function ManualUninstallDialog({
           : null),
     );
   }, [initialTool]);
+
+  useEffect(() => {
+    if (detailsScrollRef.current) {
+      detailsScrollRef.current.scrollTop = 0;
+    }
+  }, [tool]);
 
   const query = search.trim().toLowerCase();
   const visibleTools = UNINSTALL_APPS.filter(
@@ -176,7 +184,7 @@ export function ManualUninstallDialog({
             </label>
             <ul
               aria-label={t("settings.manualUninstallCommands")}
-              className="max-h-36 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5 sm:max-h-none"
+              className="max-h-36 min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-1.5 sm:max-h-none"
             >
               {visibleTools.map((name) => {
                 const selected = matchesUninstallApp(name, tool);
@@ -274,7 +282,10 @@ export function ManualUninstallDialog({
                 />
               )}
             </div>
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+            <div
+              ref={detailsScrollRef}
+              className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain"
+            >
               {tool === "openclaw" && (
                 <p className="rounded-panel border border-border bg-subtle p-3 text-caption text-fg-2">
                   {t("settings.manualUninstallOpenClawHint")}
