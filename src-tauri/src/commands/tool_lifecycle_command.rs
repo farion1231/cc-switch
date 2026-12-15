@@ -4186,7 +4186,7 @@ mod tests {
         let bin = if cfg!(windows) {
             prefix.path().to_owned()
         } else {
-            prefix.path().join("bin")
+            prefix.path().join(".nvm/versions/node/v22.0.0/bin")
         };
         std::fs::create_dir_all(&bin).unwrap();
         let launcher = bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
@@ -4195,7 +4195,7 @@ mod tests {
         let standalone = install(
             launcher.to_str().unwrap(),
             launcher.to_str().unwrap(),
-            "npm",
+            if cfg!(windows) { "npm" } else { "nvm" },
             true,
         );
         let UpdateCommand::Anchored(command) =
