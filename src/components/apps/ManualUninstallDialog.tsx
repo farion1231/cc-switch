@@ -12,6 +12,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
+import { isToolPresent } from "@/hooks/useAppDisplayOrder";
+import { InstalledChannels } from "./InstalledChannels";
 import { copyText } from "@/lib/clipboard";
 import { isLinux, isMac, isWindows } from "@/lib/platform";
 import { toast } from "@/lib/toast";
@@ -20,6 +22,7 @@ import {
   TOOL_APP_IDS,
   TOOL_NAMES,
   toolDisplayName,
+  useToolInstallState,
   type ToolName,
   type ToolVersion,
 } from "./useToolManagement";
@@ -47,11 +50,13 @@ const UNINSTALL_APPS: ToolName[] = [...TOOL_NAMES].sort((left, right) =>
 
 export function ManualUninstallDialog({
   initialTool = "claude",
+  appOrder,
   qoderTool = "qoder",
   onClose,
   toolVersionByName,
 }: {
   initialTool?: ToolName;
+  appOrder?: readonly string[];
   qoderTool?: "qoder" | "qodercn";
   onClose: () => void;
   toolVersionByName: ReadonlyMap<string, ToolVersion>;
@@ -110,6 +115,13 @@ export function ManualUninstallDialog({
       (!isQoderApp(name) || name === qoderTool) &&
       uninstallAppName(name).toLowerCase().includes(query),
   );
+  if (appOrder) {
+    visibleTools.sort(
+      (left, right) =>
+        appOrder.indexOf(TOOL_APP_IDS[left]) -
+        appOrder.indexOf(TOOL_APP_IDS[right]),
+    );
+  }
 
   // Reuse the app page's per-tool detection, including the configured WSL distro.
   // Until a result is available, the host platform supplies the native fallback.
@@ -121,13 +133,16 @@ export function ManualUninstallDialog({
         ? "linux"
         : undefined;
   const detectedInfo = toolVersionByName.get(tool);
-  const activeEnvironment: UninstallEnvironment | undefined = (() => {
-    if (environmentChoice !== "auto") return environmentChoice;
-    if (detectedInfo?.env_type === "wsl") return "linux";
-    return detectedInfo?.env_type && detectedInfo.env_type !== "unknown"
-      ? detectedInfo.env_type
-      : hostEnvironment;
-  })();
+  const detectedEnvironment =
+    detectedInfo?.env_type === "wsl"
+      ? "linux"
+      : detectedInfo?.env_type === "unknown"
+        ? hostEnvironment
+        : detectedInfo?.env_type;
+  const activeEnvironment =
+    environmentChoice === "auto"
+      ? (detectedEnvironment ?? hostEnvironment)
+      : environmentChoice;
   const environmentLabel = (() => {
     if (environmentChoice === "auto" && detectedInfo?.env_type === "wsl") {
       return detectedInfo.wsl_distro
@@ -142,6 +157,21 @@ export function ManualUninstallDialog({
     }[activeEnvironment];
   })();
 
+  // Installation reports describe the host, even when the CLI runs in WSL.
+  const { installReports, overviews } = useToolInstallState();
+  const nativeSelected =
+    !!hostEnvironment && activeEnvironment === hostEnvironment;
+  const report = nativeSelected ? installReports?.[tool] : undefined;
+  const selectedInfo =
+    activeEnvironment && activeEnvironment === detectedEnvironment
+      ? detectedInfo
+      : undefined;
+  const officialClient =
+    nativeSelected &&
+    Boolean(
+      selectedInfo?.desktop_installation ||
+        overviews?.[tool]?.desktop_installed,
+    );
   const commands = uninstallCommandsForTool(tool, activeEnvironment);
 
   const copyCommand = async (command: string) => {
@@ -282,6 +312,12 @@ export function ManualUninstallDialog({
                 />
               )}
             </div>
+            {(officialClient || isToolPresent(selectedInfo, report)) && (
+              <InstalledChannels
+                officialClient={officialClient}
+                installs={report?.installs}
+              />
+            )}
             <div
               ref={detailsScrollRef}
               className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain"
