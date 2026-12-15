@@ -31,6 +31,14 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import { generateUUID } from "@/utils/uuid";
 import { codebuddyPresetModelSources } from "@/config/presetModelMetadata";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { useFormIssues } from "./hooks";
+import {
+  NAME_FIELD,
+  type FormIssue,
+  isHttpUrlOrTemplate,
+  nameIssues,
+  urlIssues,
+} from "./helpers/formIssues";
 import {
   ApiKeySection,
   EndpointField,
@@ -38,6 +46,8 @@ import {
   OfficialAccountAddForm,
   OfficialAccountManagedInfo,
   useOfficialAccountAddStep,
+  FieldError,
+  fieldErrorProps,
 } from "./shared";
 import {
   fillCodebuddyModel,
@@ -56,19 +66,6 @@ const EMPTY_CONFIG: CodebuddyModelConfig = {
   url: "",
   apiKey: "",
   supportsToolCall: true,
-};
-
-const isValidUrl = (value: string) => {
-  const trimmed = value.trim();
-  if (trimmed.includes("${")) return true;
-  try {
-    const url = new URL(trimmed);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") && !!url.host
-    );
-  } catch {
-    return false;
-  }
 };
 
 const isModelConfig = (value: unknown): value is CodebuddyModelConfig =>
@@ -114,7 +111,6 @@ export function CodebuddyProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
   onAccountLoginChange,
   onManageAuthAccounts,
 }: ProviderFormProps) {
@@ -158,7 +154,6 @@ export function CodebuddyProviderForm({
   const keyTaken =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(existing?.providers ?? {}, trimmedId);
-  const keyInvalid = !isEdit && modelId !== "" && trimmedId !== modelId;
   const form = useForm<ProviderFormData>({
     defaultValues: {
       name: initialData?.name ?? "",
@@ -171,21 +166,33 @@ export function CodebuddyProviderForm({
   });
   const name = form.watch("name");
   const url = config.url ?? "";
-  const urlInvalid = url.trim() !== "" && !isValidUrl(url);
-  const ready = isOfficialAccountAdd
-    ? false
-    : isOfficial
-      ? Boolean(name.trim())
-      : Boolean(
-          jsonValid &&
-            name.trim() &&
-            (isEdit || (trimmedId && !keyInvalid && !keyTaken)) &&
-            url.trim() &&
-            !urlInvalid,
-        );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+  const modelIdIssues = (): FormIssue[] => {
+    const field = "codebuddy-model-id";
+    if (!trimmedId)
+      return [{ field, message: t("providerForm.validation.modelIdRequired") }];
+    if (keyTaken)
+      return [{ field, message: t("codebuddy.modelIdDuplicate"), live: true }];
+    return trimmedId === modelId
+      ? []
+      : [{ field, message: t("codebuddy.modelIdInvalid"), live: true }];
+  };
+  const issues: FormIssue[] = isOfficial
+    ? nameIssues(t, name)
+    : !jsonValid
+      ? [
+          {
+            field: "codebuddy-settings-config",
+            message: t("providerForm.configJsonError"),
+            live: true,
+          },
+        ]
+      : [
+          ...nameIssues(t, name),
+          ...urlIssues(t, "codebuddy-url", url, isHttpUrlOrTemplate),
+          ...(isEdit ? [] : modelIdIssues()),
+        ];
+  const { errorFor, blockSave } = useFormIssues(issues, presetId);
+  const modelIdError = errorFor("codebuddy-model-id");
 
   const configRef = useLatestRef(config);
   const modelIdRef = useLatestRef(trimmedId);
@@ -327,7 +334,7 @@ export function CodebuddyProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy || blockSave()) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
@@ -393,7 +400,7 @@ export function CodebuddyProviderForm({
             disabled={busy}
             className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
           >
-            <BasicFormFields form={form} />
+            <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
             <OfficialAccountManagedInfo
               authProvider={CODEBUDDY_OFFICIAL_AUTH_PROVIDER}
               accountId={officialAccountId}
@@ -415,7 +422,7 @@ export function CodebuddyProviderForm({
               disabled={busy || !jsonValid}
               className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
             >
-              <BasicFormFields form={form} />
+              <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
               <ApiKeySection
                 id="codebuddy-api-key"
                 value={apiKey}
@@ -430,21 +437,15 @@ export function CodebuddyProviderForm({
                   thirdParty: t("codebuddy.apiKeyPlaceholder"),
                 }}
               />
-              <div className="space-y-2">
-                <EndpointField
-                  id="codebuddy-url"
-                  label={t("providerForm.apiEndpoint")}
-                  value={url}
-                  onChange={(value) => setField("url", value)}
-                  placeholder="https://api.example.com/v1/chat/completions"
-                  hint={urlInvalid ? undefined : t("codebuddy.urlHint")}
-                />
-                {urlInvalid && (
-                  <p className="text-xs text-destructive">
-                    {t("codebuddy.urlInvalid")}
-                  </p>
-                )}
-              </div>
+              <EndpointField
+                id="codebuddy-url"
+                label={t("providerForm.apiEndpoint")}
+                value={url}
+                onChange={(value) => setField("url", value)}
+                placeholder="https://api.example.com/v1/chat/completions"
+                hint={t("codebuddy.urlHint")}
+                error={errorFor("codebuddy-url")}
+              />
               <div className="space-y-2">
                 <Label htmlFor="codebuddy-vendor">
                   {t("codebuddy.vendor")}
@@ -519,7 +520,11 @@ export function CodebuddyProviderForm({
                           disabled={isEdit}
                           placeholder="deepseek-chat"
                           aria-label={t("opencode.modelId")}
-                          aria-invalid={keyTaken || keyInvalid}
+                          aria-required
+                          {...fieldErrorProps(
+                            "codebuddy-model-id",
+                            modelIdError,
+                          )}
                           autoComplete="off"
                           className="min-w-0 flex-1"
                         />
@@ -547,13 +552,11 @@ export function CodebuddyProviderForm({
                       {/* 一张卡片就是一个模型，不能删；留出和 Kimi 删除列同宽的位置让两列对齐。 */}
                       <span aria-hidden="true" className="h-9 w-9 shrink-0" />
                     </div>
-                    {(keyTaken || keyInvalid) && (
-                      <p className="ml-11 text-xs text-destructive">
-                        {keyTaken
-                          ? t("codebuddy.modelIdDuplicate")
-                          : t("codebuddy.modelIdInvalid")}
-                      </p>
-                    )}
+                    <FieldError
+                      field="codebuddy-model-id"
+                      message={modelIdError}
+                      className="ml-11"
+                    />
                     {expanded && (
                       <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2">
                         <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
@@ -636,6 +639,10 @@ export function CodebuddyProviderForm({
                   }
                 }}
               />
+              <FieldError
+                field="codebuddy-settings-config"
+                message={errorFor("codebuddy-settings-config")}
+              />
               <p className="text-xs text-fg-2">{t("codebuddy.jsonHint")}</p>
             </div>
           </>
@@ -650,7 +657,7 @@ export function CodebuddyProviderForm({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
+            <Button type="submit" disabled={busy}>
               {submitLabel}
             </Button>
           </div>

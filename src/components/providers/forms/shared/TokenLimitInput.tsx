@@ -58,7 +58,6 @@ export function TokenLimitInput({
 }: TokenLimitInputProps) {
   const { t } = useTranslation();
   const text = value === undefined || value === null ? "" : String(value);
-  const message = error;
   const label =
     ariaLabel ??
     (id
@@ -92,8 +91,10 @@ export function TokenLimitInput({
             }))
       }
       aria-label={label}
-      aria-invalid={message ? true : undefined}
-      required={required}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={error && id ? `${id}-error` : undefined}
+      // 不用原生 required：浏览器自己的提示会抢在表单校验之前把保存拦下
+      aria-required={required}
       disabled={disabled}
     />
   );
@@ -101,7 +102,11 @@ export function TokenLimitInput({
   return (
     <div className={cn("space-y-1", className)}>
       {input}
-      {message && <p className="text-xs text-danger-text">{message}</p>}
+      {error && (
+        <p id={id && `${id}-error`} className="text-xs text-danger-text">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

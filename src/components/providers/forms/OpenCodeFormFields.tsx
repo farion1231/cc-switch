@@ -17,9 +17,12 @@ import { toast } from "@/lib/toast";
 import { Plus, Trash2, ChevronDown, ChevronRight } from "lucide-react";
 import {
   ApiKeySection,
+  FieldError,
   GptContextWindowHint,
   ModelDropdown,
+  NoModels,
   TokenLimitInput,
+  fieldErrorProps,
 } from "./shared";
 import {
   fetchModelsForConfig,
@@ -42,6 +45,7 @@ import {
 } from "./helpers/opencodeFormUtils";
 import { StructuredOptionsEditor } from "./StructuredOptionsEditor";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
+import { REQUIRED_LABEL } from "./BasicFormFields";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import {
   findRequestHeaderValue,
@@ -318,7 +322,18 @@ interface OpenCodeFormFieldsProps {
   // Extra Options
   extraOptions: Record<string, string>;
   onExtraOptionsChange: (options: Record<string, string>) => void;
+
+  /** 保存时会校验的字段（MiniMax Code、DSH）：标星；红字按元素 id 取 */
+  required?: { apiKey: boolean; baseUrl: boolean; models: boolean };
+  errorFor?: (field: string) => string | undefined;
 }
+
+/** 表单校验按这些元素 id 定位字段 */
+export const OPENCODE_FIELD_IDS = {
+  apiKey: "apiKey",
+  baseUrl: "opencode-baseurl",
+  addModel: "opencode-add-model",
+} as const;
 
 export function OpenCodeFormFields({
   allowBuiltinDefaults = false,
@@ -342,8 +357,11 @@ export function OpenCodeFormFields({
   onModelsChange,
   extraOptions,
   onExtraOptionsChange,
+  required,
+  errorFor,
 }: OpenCodeFormFieldsProps) {
   const { t } = useTranslation();
+  const baseUrlError = errorFor?.(OPENCODE_FIELD_IDS.baseUrl);
 
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
@@ -764,6 +782,7 @@ export function OpenCodeFormFields({
 
       {/* API Key */}
       <ApiKeySection
+        id={OPENCODE_FIELD_IDS.apiKey}
         value={apiKey}
         onChange={onApiKeyChange}
         category={category}
@@ -771,19 +790,27 @@ export function OpenCodeFormFields({
         websiteUrl={websiteUrl}
         isPartner={isPartner}
         partnerPromotionKey={partnerPromotionKey}
+        required={required?.apiKey}
+        error={errorFor?.(OPENCODE_FIELD_IDS.apiKey)}
       />
 
       {/* Base URL */}
       <div className="space-y-2">
-        <FormLabel htmlFor="opencode-baseurl">
+        <FormLabel
+          htmlFor={OPENCODE_FIELD_IDS.baseUrl}
+          className={required?.baseUrl ? REQUIRED_LABEL : undefined}
+        >
           {t("opencode.baseUrl", { defaultValue: "Base URL" })}
         </FormLabel>
         <ImeSafeInput
-          id="opencode-baseurl"
+          id={OPENCODE_FIELD_IDS.baseUrl}
           value={baseUrl}
           onValueChange={onBaseUrlChange}
           placeholder="https://api.example.com/v1"
+          aria-required={required?.baseUrl}
+          {...fieldErrorProps(OPENCODE_FIELD_IDS.baseUrl, baseUrlError)}
         />
+        <FieldError field={OPENCODE_FIELD_IDS.baseUrl} message={baseUrlError} />
       </div>
 
       <RequestHeadersEditor
@@ -880,7 +907,7 @@ export function OpenCodeFormFields({
       {/* Models Editor */}
       <div className="space-y-3 border-l border-border pl-3">
         <div className="flex items-center justify-between">
-          <FormLabel>
+          <FormLabel className={required?.models ? REQUIRED_LABEL : undefined}>
             {t("opencode.models", { defaultValue: "Models" })}
           </FormLabel>
           <div className="flex gap-1">
@@ -893,6 +920,7 @@ export function OpenCodeFormFields({
               metadataSource={{ baseUrl, presets: presetModelSources }}
             />
             <Button
+              id={OPENCODE_FIELD_IDS.addModel}
               type="button"
               variant="outline"
               size="sm"
@@ -906,11 +934,10 @@ export function OpenCodeFormFields({
         </div>
 
         {Object.keys(models).length === 0 ? (
-          <p className="text-sm text-fg-2 py-2">
-            {t("opencode.noModels", {
-              defaultValue: "No models configured. Click Add to add a model.",
-            })}
-          </p>
+          <NoModels
+            addButton={OPENCODE_FIELD_IDS.addModel}
+            error={errorFor?.(OPENCODE_FIELD_IDS.addModel)}
+          />
         ) : (
           <div className="space-y-2">
             <div className="flex items-center gap-2 text-xs text-fg-2 px-1 mb-1">

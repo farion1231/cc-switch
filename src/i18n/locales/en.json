@@ -2028,8 +2028,16 @@
     "apiKeyRequired": "API Key is required for non-official providers",
     "softValidation": {
       "title": "Configuration has the following issues",
-      "hint": "Save anyway? Switching to this provider may fail; you can fill these in later.",
+      "hint": "Save anyway? This provider may not work until you fill these in; you can do that later.",
       "saveAnyway": "Save anyway"
+    },
+    "validation": {
+      "urlRequired": "Enter the endpoint URL",
+      "urlInvalid": "Enter a valid http(s) URL",
+      "apiKeyRequired": "Enter an API key",
+      "modelIdRequired": "Enter a model ID",
+      "modelIdDuplicate": "Duplicate model ID: {{model}}",
+      "contextWindowRequired": "Enter the context window"
     },
     "configJsonError": "Config JSON format error, please check syntax",
     "configTomlError": "config.toml format error, please check syntax",
@@ -2224,7 +2232,6 @@
       "maxPromptTokens": "Max prompt tokens",
       "byokModelsHint": "Each model shows up in Copilot's /model as \"{{id}}/model ID\"; add at least one. The model ID is also the name sent to the endpoint unless you expand the row and set an upstream model name. Opening a terminal from this card uses the first model.",
       "providerIdHint": "Also the provider name in Copilot; /model shows \"{{id}}/model\". Can't be changed after saving. Letters, numbers, dots, underscores and hyphens only.",
-      "duplicateModelId": "Duplicate model ID: {{model}}",
       "wireModel": "Upstream model name",
       "wireModelHint": "The model name sent to the endpoint (wireModel). Leave empty to use the model ID.",
       "azureApiVersion": "Azure API version",
@@ -5776,7 +5783,6 @@
     "modelIdInvalid": "The model ID can't start or end with a space.",
     "vendor": "Vendor label",
     "urlHint": "Use the full path, usually ending in /chat/completions. ${VAR} environment references work.",
-    "urlInvalid": "Enter a valid http(s) URL.",
     "apiKeyPlaceholder": "Enter an API key, or reference an environment variable as ${MY_API_KEY}",
     "maxInputTokens": "Max input tokens",
     "maxOutputTokens": "Max output tokens",

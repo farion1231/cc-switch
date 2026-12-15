@@ -2028,8 +2028,16 @@
     "apiKeyRequired": "公式以外は API Key が必須です",
     "softValidation": {
       "title": "設定に以下の問題があります",
-      "hint": "それでも保存しますか？保存後、このプロバイダーへの切り替えが失敗する可能性がありますが、後から補完できます。",
+      "hint": "それでも保存しますか？このプロバイダーの使用時に失敗する可能性がありますが、後から補完できます。",
       "saveAnyway": "それでも保存"
+    },
+    "validation": {
+      "urlRequired": "エンドポイントを入力してください",
+      "urlInvalid": "有効な http(s) URL を入力してください",
+      "apiKeyRequired": "API Key を入力してください",
+      "modelIdRequired": "モデル ID を入力してください",
+      "modelIdDuplicate": "モデル ID が重複しています：{{model}}",
+      "contextWindowRequired": "コンテキストウィンドウを入力してください"
     },
     "configJsonError": "Config JSON の形式が正しくありません。構文を確認してください",
     "configTomlError": "config.toml の形式が正しくありません。構文を確認してください",
@@ -2224,7 +2232,6 @@
       "maxPromptTokens": "最大入力トークン",
       "byokModelsHint": "各モデルは Copilot の /model に「{{id}}/モデル ID」として表示されます。少なくとも 1 つ必要です。モデル ID はそのままエンドポイントに送る名前になります。異なる場合は行を展開して「上流のモデル名」を入力してください。このカードからターミナルを開くと先頭のモデルを使います。",
       "providerIdHint": "Copilot でのプロバイダー名でもあり、/model には「{{id}}/モデル」と表示されます。保存後は変更できません。英字、数字、ドット、アンダースコア、ハイフンのみ使用できます。",
-      "duplicateModelId": "モデル ID が重複しています：{{model}}",
       "wireModel": "上流のモデル名",
       "wireModelHint": "エンドポイントに送るモデル名（wireModel）。空欄ならモデル ID を使います。",
       "azureApiVersion": "Azure API バージョン",
@@ -5776,7 +5783,6 @@
     "modelIdInvalid": "モデル ID の先頭と末尾に空白は使えません。",
     "vendor": "ベンダー表示名",
     "urlHint": "完全なパスを入力します（通常は /chat/completions で終わります）。${VAR} の環境変数参照も使えます。",
-    "urlInvalid": "有効な http(s) URL を入力してください。",
     "apiKeyPlaceholder": "API キーを入力するか、${MY_API_KEY} で環境変数を参照します",
     "maxInputTokens": "最大入力トークン",
     "maxOutputTokens": "最大出力トークン",

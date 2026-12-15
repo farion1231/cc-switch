@@ -1941,8 +1941,16 @@
     "apiKeyRequired": "Resmi olmayan sağlayıcılar için API Anahtarı gereklidir",
     "softValidation": {
       "title": "Yapılandırmada aşağıdaki sorunlar var",
-      "hint": "Yine de kaydedilsin mi? Bu sağlayıcıya geçiş başarısız olabilir; bunları daha sonra doldurabilirsiniz.",
+      "hint": "Yine de kaydedilsin mi? Bu sağlayıcı kullanılırken hata oluşabilir; bunları daha sonra doldurabilirsiniz.",
       "saveAnyway": "Yine de kaydet"
+    },
+    "validation": {
+      "urlRequired": "Uç nokta adresini girin",
+      "urlInvalid": "Geçerli bir http(s) adresi girin",
+      "apiKeyRequired": "API anahtarını girin",
+      "modelIdRequired": "Model kimliğini girin",
+      "modelIdDuplicate": "Yinelenen model kimliği: {{model}}",
+      "contextWindowRequired": "Bağlam penceresini girin"
     },
     "configJsonError": "Yapılandırma JSON biçim hatası, lütfen sözdizimini kontrol edin",
     "configTomlError": "config.toml biçim hatası, lütfen sözdizimini kontrol edin",
@@ -2137,7 +2145,6 @@
       "maxPromptTokens": "En fazla istem token'ı",
       "byokModelsHint": "Her model Copilot'un /model listesinde \"{{id}}/model kimliği\" olarak görünür; en az bir tane ekleyin. Satırı açıp bir üst akış model adı girmediğiniz sürece model kimliği uç noktaya gönderilen addır. Bu karttan terminal açıldığında ilk model kullanılır.",
       "providerIdHint": "Copilot'taki sağlayıcı adıdır da; /model içinde \"{{id}}/model\" olarak görünür. Kaydettikten sonra değiştirilemez. Yalnızca harf, rakam, nokta, alt çizgi ve kısa çizgi kullanılabilir.",
-      "duplicateModelId": "Yinelenen model kimliği: {{model}}",
       "wireModel": "Üst akış model adı",
       "wireModelHint": "Uç noktaya gönderilen model adı (wireModel). Boş bırakılırsa model kimliği kullanılır.",
       "azureApiVersion": "Azure API sürümü",
@@ -5689,7 +5696,6 @@
     "modelIdInvalid": "Model kimliği boşlukla başlayamaz veya bitemez.",
     "vendor": "Sağlayıcı firma",
     "urlHint": "Tam yolu girin, genellikle /chat/completions ile biter. ${VAR} ortam değişkeni başvuruları desteklenir.",
-    "urlInvalid": "Geçerli bir http(s) adresi girin.",
     "apiKeyPlaceholder": "API anahtarını girin veya ${MY_API_KEY} ile bir ortam değişkenine başvurun",
     "maxInputTokens": "Maksimum giriş token",
     "maxOutputTokens": "Maksimum çıkış token",

@@ -2028,8 +2028,16 @@
     "apiKeyRequired": "非官方供应商请填写 API Key",
     "softValidation": {
       "title": "配置存在以下问题",
-      "hint": "仍要保存吗？保存后切换此供应商时可能失败，可以之后再补全。",
+      "hint": "仍要保存吗？保存后使用此供应商时可能失败，可以之后再补全。",
       "saveAnyway": "仍要保存"
+    },
+    "validation": {
+      "urlRequired": "请填写接口地址",
+      "urlInvalid": "请输入有效的 http(s) 地址",
+      "apiKeyRequired": "请填写 API Key",
+      "modelIdRequired": "请填写模型 ID",
+      "modelIdDuplicate": "模型 ID 重复：{{model}}",
+      "contextWindowRequired": "请填写上下文窗口"
     },
     "configJsonError": "配置JSON格式错误，请检查语法",
     "configTomlError": "config.toml 格式错误，请检查语法",
@@ -2224,7 +2232,6 @@
       "maxPromptTokens": "最大输入 Token",
       "byokModelsHint": "每个模型在 Copilot 的 /model 里显示为「{{id}}/模型 ID」，至少填一个。模型 ID 默认就是发给接口的名字，需要不同时展开填「接口模型名」。从这张卡打开终端时用第一个模型。",
       "providerIdHint": "也是 Copilot 里的供应商名，/model 里显示为「{{id}}/模型」；保存后不能修改。只能用字母、数字、点、下划线和连字符。",
-      "duplicateModelId": "模型 ID 重复：{{model}}",
       "wireModel": "接口模型名",
       "wireModelHint": "发给接口的模型名（wireModel）。留空则用模型 ID。",
       "azureApiVersion": "Azure API 版本",
@@ -5776,7 +5783,6 @@
     "modelIdInvalid": "模型 ID 不能以空格开头或结尾。",
     "vendor": "厂商标签",
     "urlHint": "填写完整路径，通常以 /chat/completions 结尾；支持 ${VAR} 环境变量引用。",
-    "urlInvalid": "请输入有效的 http(s) 地址。",
     "apiKeyPlaceholder": "输入 API Key，或写成 ${MY_API_KEY} 引用环境变量",
     "maxInputTokens": "最大输入 Token",
     "maxOutputTokens": "最大输出 Token",

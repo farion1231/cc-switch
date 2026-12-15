@@ -3688,7 +3688,7 @@ function ProviderFormFull({
           "\n\n" +
           t("providerForm.softValidation.hint", {
             defaultValue:
-              "仍要保存吗？保存后切换此供应商时可能失败，可以之后再补全。",
+              "仍要保存吗？保存后使用此供应商时可能失败，可以之后再补全。",
           })
         }
         confirmText={t("providerForm.softValidation.saveAnyway", {

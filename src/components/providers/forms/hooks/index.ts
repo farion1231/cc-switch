@@ -1,4 +1,6 @@
 export { useProviderCategory } from "./useProviderCategory";
+export { useFormIssues } from "./useFormIssues";
+export { useSoftSaveConfirm } from "./useSoftSaveConfirm";
 export { useApiKeyState } from "./useApiKeyState";
 export { useBaseUrlState } from "./useBaseUrlState";
 export { useModelState } from "./useModelState";

@@ -2028,8 +2028,16 @@
     "apiKeyRequired": "Für nicht offizielle Anbieter ist ein API-Schlüssel erforderlich",
     "softValidation": {
       "title": "Die Konfiguration weist folgende Probleme auf",
-      "hint": "Trotzdem speichern? Das Wechseln zu diesem Anbieter kann fehlschlagen; Sie können diese Angaben später nachtragen.",
+      "hint": "Trotzdem speichern? Die Verwendung dieses Anbieters kann fehlschlagen; Sie können diese Angaben später nachtragen.",
       "saveAnyway": "Trotzdem speichern"
+    },
+    "validation": {
+      "urlRequired": "Geben Sie die Endpunkt-URL ein",
+      "urlInvalid": "Geben Sie eine gültige http(s)-URL ein",
+      "apiKeyRequired": "Geben Sie einen API-Schlüssel ein",
+      "modelIdRequired": "Geben Sie eine Modell-ID ein",
+      "modelIdDuplicate": "Doppelte Modell-ID: {{model}}",
+      "contextWindowRequired": "Geben Sie das Kontextfenster ein"
     },
     "configJsonError": "Konfigurations-JSON ist fehlerhaft, bitte Syntax prüfen",
     "configTomlError": "config.toml ist fehlerhaft, bitte Syntax prüfen",
@@ -2224,7 +2232,6 @@
       "maxPromptTokens": "Max. Prompt-Token",
       "byokModelsHint": "Jedes Modell erscheint in /model von Copilot als „{{id}}/Modell-ID“; fügen Sie mindestens eines hinzu. Die Modell-ID ist auch der an den Endpunkt gesendete Name, sofern Sie die Zeile nicht aufklappen und einen Upstream-Modellnamen festlegen. Beim Öffnen eines Terminals über diese Karte wird das erste Modell verwendet.",
       "providerIdHint": "Zugleich der Anbietername in Copilot; /model zeigt „{{id}}/Modell“. Nach dem Speichern nicht mehr änderbar. Nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche.",
-      "duplicateModelId": "Doppelte Modell-ID: {{model}}",
       "wireModel": "Upstream-Modellname",
       "wireModelHint": "Der an den Endpunkt gesendete Modellname (wireModel). Leer lassen, um die Modell-ID zu verwenden.",
       "azureApiVersion": "Azure-API-Version",
@@ -5776,7 +5783,6 @@
     "modelIdInvalid": "Die Modell-ID darf nicht mit einem Leerzeichen beginnen oder enden.",
     "vendor": "Anbieterbezeichnung",
     "urlHint": "Verwenden Sie den vollständigen Pfad, meist mit /chat/completions am Ende. Umgebungsverweise wie ${VAR} funktionieren.",
-    "urlInvalid": "Geben Sie eine gültige http(s)-URL ein.",
     "apiKeyPlaceholder": "API-Schlüssel eingeben oder eine Umgebungsvariable als ${MY_API_KEY} referenzieren",
     "maxInputTokens": "Max. Eingabe-Tokens",
     "maxOutputTokens": "Max. Ausgabe-Tokens",

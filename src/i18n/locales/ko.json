@@ -2028,8 +2028,16 @@
     "apiKeyRequired": "비공식 공급자에는 API 키가 필요합니다.",
     "softValidation": {
       "title": "설정에 다음과 같은 문제가 있습니다.",
-      "hint": "저장하시겠습니까? 이 공급자로 전환하는 데 실패할 수 있습니다. 나중에 입력할 수 있습니다.",
+      "hint": "저장하시겠습니까? 이 공급자를 사용할 때 실패할 수 있습니다. 나중에 입력할 수 있습니다.",
       "saveAnyway": "무시하고 저장"
+    },
+    "validation": {
+      "urlRequired": "엔드포인트 URL을 입력하세요.",
+      "urlInvalid": "올바른 http(s) URL을 입력하세요.",
+      "apiKeyRequired": "API Key를 입력하세요.",
+      "modelIdRequired": "모델 ID를 입력하세요.",
+      "modelIdDuplicate": "모델 ID가 중복됩니다: {{model}}",
+      "contextWindowRequired": "컨텍스트 창을 입력하세요."
     },
     "configJsonError": "설정 JSON 형식 오류입니다. 구문을 확인하세요.",
     "configTomlError": "config.toml 형식 오류입니다. 구문을 확인하세요.",
@@ -2224,7 +2232,6 @@
       "maxPromptTokens": "최대 입력 토큰",
       "byokModelsHint": "각 모델은 Copilot의 /model에 「{{id}}/모델 ID」로 표시되며 하나 이상 필요합니다. 기본적으로 모델 ID가 그대로 엔드포인트에 보내는 이름이 되며, 다르게 보내려면 행을 펼쳐 「업스트림 모델 이름」을 입력하세요. 이 카드로 터미널을 열면 첫 번째 모델을 사용합니다.",
       "providerIdHint": "Copilot에서의 공급자 이름이기도 하며 /model에는 「{{id}}/모델」로 표시됩니다. 저장 후에는 바꿀 수 없습니다. 영문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.",
-      "duplicateModelId": "모델 ID가 중복됩니다: {{model}}",
       "wireModel": "업스트림 모델 이름",
       "wireModelHint": "엔드포인트에 보내는 모델 이름(wireModel)입니다. 비워 두면 모델 ID를 사용합니다.",
       "azureApiVersion": "Azure API 버전",
@@ -5776,7 +5783,6 @@
     "modelIdInvalid": "모델 ID는 공백으로 시작하거나 끝날 수 없습니다.",
     "vendor": "공급업체 라벨",
     "urlHint": "전체 경로를 사용하세요. 보통 /chat/completions로 끝납니다. ${VAR} 환경 변수 참조를 사용할 수 있습니다.",
-    "urlInvalid": "올바른 http(s) URL을 입력하세요.",
     "apiKeyPlaceholder": "API 키를 입력하거나 ${MY_API_KEY} 형식으로 환경 변수를 참조하세요",
     "maxInputTokens": "최대 입력 토큰",
     "maxOutputTokens": "최대 출력 토큰",
