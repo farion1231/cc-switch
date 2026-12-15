@@ -350,10 +350,6 @@
       "platforms": ["macos", "linux", "windows"],
       "command": "pnpm add -g @deepseek-ai/dsh@latest"
     },
-    "yarn": {
-      "platforms": ["macos", "linux", "windows"],
-      "command": "yarn global add @deepseek-ai/dsh"
-    },
     "bun": {
       "platforms": ["macos", "linux", "windows"],
       "command": "bun install -g @deepseek-ai/dsh@latest"

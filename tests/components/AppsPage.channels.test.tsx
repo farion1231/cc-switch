@@ -1363,7 +1363,7 @@ describe("AppsPage installation channels", () => {
       pi: [5, 5, 5],
       mcode: [2, 2, 2],
       kimi: [5, 5, 5],
-      dsh: [6, 6, 6],
+      dsh: [5, 5, 5],
       agy: [3, 2, 2],
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
@@ -1441,6 +1441,11 @@ describe("AppsPage installation channels", () => {
               platform === "windows"
                 ? ["npm", "pnpm", "powershell", "yarn", "bun"]
                 : ["npm", "pnpm", "curl", "homebrew", "yarn", "bun"],
+            );
+          }
+          if (app === "dsh") {
+            expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
+              ["npm", "pnpm", "bun"],
             );
           }
           if (app === "hermes" && platform === "linux") {

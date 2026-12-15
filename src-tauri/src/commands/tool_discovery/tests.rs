@@ -2404,7 +2404,7 @@ fn pnpm_and_bun_global_package_verify_store_ownership() {
     let pnpm_shim = pnpm_home.join("claude.cmd");
     std::fs::write(
         &pnpm_shim,
-        r#"@"%basedir%\global\5\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+        r#"@"%basedir%\global\5\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
     )
     .unwrap();
     let (home, pkg, manifest) = pnpm_global_package("claude", &pnpm_shim, &pnpm_shim).unwrap();
@@ -2412,6 +2412,18 @@ fn pnpm_and_bun_global_package_verify_store_ownership() {
     assert_eq!(pkg, "@anthropic-ai/claude-code");
     assert_eq!(manifest["version"], "2.1.341");
     assert!(pnpm_global_package("codex", &pnpm_shim, &pnpm_shim).is_none());
+
+    let pnpm9_shim = pnpm_home.join("claude");
+    std::fs::write(
+        &pnpm9_shim,
+        r#"#!/bin/sh
+exec node "$basedir/global/5/node_modules/.pnpm/@anthropic-ai+claude-code@2.1.341/node_modules/@anthropic-ai/claude-code/cli.js" "$@""#,
+    )
+    .unwrap();
+    let (home9, pkg9, manifest9) = pnpm_global_package("claude", &pnpm9_shim, &pnpm9_shim).unwrap();
+    assert_eq!(home9, pnpm_home);
+    assert_eq!(pkg9, "@anthropic-ai/claude-code");
+    assert_eq!(manifest9["version"], "2.1.341");
 
     let unrelated = pnpm_home.join("codex.cmd");
     std::fs::write(&unrelated, "echo unrelated").unwrap();
@@ -2452,12 +2464,26 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     let temp = tempfile::tempdir().unwrap();
     let pnpm_home = temp.path().join("pnpm");
     let pnpm_bin = pnpm_home.join("bin");
-    let hashed_store = pnpm_home.join("global/v11/abc123def");
-    let pkg_dir = hashed_store.join("node_modules/@anthropic-ai/claude-code");
+    let v11_dir = pnpm_home.join("global/v11");
+    let hashed_store = v11_dir.join("abc123def");
+    #[cfg(unix)]
+    let store_target = {
+        let target = temp.path().join("pnpm-store/v11/abc123def");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&v11_dir).unwrap();
+        std::os::unix::fs::symlink(&target, &hashed_store).unwrap();
+        target
+    };
+    #[cfg(not(unix))]
+    let store_target = {
+        std::fs::create_dir_all(&hashed_store).unwrap();
+        hashed_store.clone()
+    };
+    let pkg_dir = store_target.join("node_modules/@anthropic-ai/claude-code");
     std::fs::create_dir_all(&pnpm_bin).unwrap();
     std::fs::create_dir_all(&pkg_dir).unwrap();
     std::fs::write(
-        hashed_store.join("package.json"),
+        store_target.join("package.json"),
         r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
     )
     .unwrap();
@@ -2472,7 +2498,7 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     let shim = pnpm_bin.join("claude.cmd");
     std::fs::write(
         &shim,
-        r#"@"%basedir%\..\global\v11\abc123def\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+        r#"@"%basedir%\..\global\v11\abc123def\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
     )
     .unwrap();
     let (home, pkg, manifest) = pnpm_global_package("claude", &shim, &shim).unwrap();
@@ -2482,6 +2508,17 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     assert_eq!(
         alternate_global_manifest("claude", &shim, &shim).map(|(source, _)| source),
         Some("pnpm")
+    );
+
+    let legacy_shim = pnpm_bin.join("claude-nm.cmd");
+    std::fs::write(
+        &legacy_shim,
+        r#"@"%basedir%\..\global\v11\abc123def\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    assert_eq!(
+        pnpm_global_package("claude", &legacy_shim, &legacy_shim).map(|(_, p, _)| p),
+        Some("@anthropic-ai/claude-code")
     );
 
     // Unix-style symlink directly resolving into global/v11/<hash>/node_modules/...
@@ -2496,7 +2533,7 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     let other_shim = pnpm_bin.join("claude-other.cmd");
     std::fs::write(
         &other_shim,
-        r#"@"%basedir%\..\global\v11\other999\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+        r#"@"%basedir%\..\global\v11\other999\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
     )
     .unwrap();
     assert!(pnpm_global_package("claude", &other_shim, &other_shim).is_none());

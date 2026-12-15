@@ -3046,6 +3046,9 @@ mod tests {
         assert!(!pnpm_supports_allow_build("10.3.0"));
         assert!(pnpm_supports_allow_build("10.4.0"));
         assert!(app_install_command("workbuddy", InstallMethod::Homebrew, "macos").is_err());
+        for platform in ["macos", "linux", "windows"] {
+            assert!(app_install_command("dsh", InstallMethod::Yarn, platform).is_err());
+        }
         for platform in ["macos", "linux"] {
             assert_eq!(
                 app_install_command("qoder", InstallMethod::Homebrew, platform),

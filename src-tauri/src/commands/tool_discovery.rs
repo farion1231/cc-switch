@@ -1511,14 +1511,15 @@ fn collect_pnpm_layout_dirs(root: &Path, include_root: bool) -> Vec<(PathBuf, Pa
     }
     if let Ok(entries) = std::fs::read_dir(root.join("global")) {
         for entry in entries.take(16).flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if !entry.path().is_dir() {
                 continue;
             }
             let version_dir = entry.path();
             dirs.push((root.to_path_buf(), version_dir.clone()));
             if let Ok(sub_entries) = std::fs::read_dir(&version_dir) {
                 for sub in sub_entries.take(128).flatten() {
-                    if sub.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    // pnpm 11+ 的启动脚本经哈希符号链接指向真实目录
+                    if sub.path().is_dir() {
                         dirs.push((root.to_path_buf(), sub.path()));
                     }
                 }
@@ -1547,7 +1548,7 @@ pub(super) fn pnpm_global_package(
     layout_dirs.extend(collect_pnpm_layout_dirs(bin, true));
     let launcher_text = read_bounded_launcher_text(launcher)
         .map(|script| script.replace('\\', "/").to_ascii_lowercase());
-    let mut owners = layout_dirs.into_iter().flat_map(|(root, layout_dir)| {
+    let owners = layout_dirs.into_iter().flat_map(|(root, layout_dir)| {
         let project = install_json(&layout_dir.join("package.json"))?;
         let modules = layout_dir.join("node_modules");
         let rel_prefix = layout_dir
@@ -1579,13 +1580,21 @@ pub(super) fn pnpm_global_package(
                     || launcher_text.as_ref().is_some_and(|text| {
                         text.contains(&format!("{rel_prefix}node_modules/{pkg_lower}/"))
                             || text.contains(&format!("{rel_prefix}node_modules/.pnpm/{pkg_plus}@"))
+                            || text.contains(&format!("{rel_prefix}.pnpm/{pkg_plus}@"))
                     });
-                owns.then_some((root.clone(), package, manifest))
+                owns.then_some((root.clone(), package, directory, manifest))
             })
             .collect::<Vec<_>>();
         Some(found)
     });
-    let mut flat = owners.by_ref().flatten();
+    let mut seen = std::collections::HashSet::new();
+    let mut unique_owners = Vec::new();
+    for (root, package, directory, manifest) in owners.flatten() {
+        if seen.insert((root.clone(), package, directory)) {
+            unique_owners.push((root, package, manifest));
+        }
+    }
+    let mut flat = unique_owners.into_iter();
     let (root, package, manifest) = flat.next()?;
     flat.next().is_none().then_some((root, package, manifest))
 }

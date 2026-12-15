@@ -2363,13 +2363,16 @@ fn selected_tool_update_command(
         let pnpm = selected_pnpm_executable(&pnpm_home, launcher)?;
         let target = format!("{package}@{}", target_version.unwrap_or("latest"));
         let allow_packages = pnpm_allow_build_packages(package);
-        let allow_build = if !allow_packages.is_empty()
-            && probe_pnpm_version(&pnpm).is_some_and(|version| pnpm_supports_allow_build(&version))
-        {
-            allow_packages
-                .iter()
-                .map(|pkg| format!(" --allow-build={pkg}"))
-                .collect::<String>()
+        let allow_build = if !allow_packages.is_empty() {
+            let version = probe_pnpm_version(&pnpm)?;
+            if pnpm_supports_allow_build(&version) {
+                allow_packages
+                    .iter()
+                    .map(|pkg| format!(" --allow-build={pkg}"))
+                    .collect::<String>()
+            } else {
+                String::new()
+            }
         } else {
             String::new()
         };
@@ -2549,20 +2552,38 @@ fn pnpm_allow_build_packages(package: &str) -> &'static [&'static str] {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+fn probe_pnpm_path(
+    pnpm_dir: &Path,
+    inherited: &std::ffi::OsStr,
+    login_path: Option<&str>,
+) -> std::ffi::OsString {
+    let base_path: std::ffi::OsString = match login_path {
+        Some(login_path) => merge_path_segments(login_path, &inherited.to_string_lossy()).into(),
+        None => inherited.to_os_string(),
+    };
+    prepend_search_dir_to_path(pnpm_dir, &base_path)
+}
+
 fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
     use std::process::Stdio;
     let pnpm_dir = pnpm.parent()?;
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
-        let base_path = effective_path_os().unwrap_or_default();
-        let path = prepend_search_dir_to_path(pnpm_dir, &base_path);
+        let login_env = cached_login_shell_env();
+        let inherited = effective_path_os().unwrap_or_default();
+        let path = probe_pnpm_path(
+            pnpm_dir,
+            &inherited,
+            login_env.and_then(|env| env.path.as_deref()),
+        );
         let mut cmd = std::process::Command::new(pnpm);
         cmd.arg("--version")
             .env("PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(env) = cached_login_shell_env() {
+        if let Some(env) = login_env {
             apply_login_shell_vars(&mut cmd, &env.vars);
         }
         isolate_child_process_group(&mut cmd);
@@ -4920,81 +4941,109 @@ mod tests {
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
         }
+    }
 
-        #[test]
-        fn pnpm_only_claude_upgrades_via_pnpm_not_claude_update_or_npm() {
-            let write_fixture_pnpm = |dir: &Path, version: &str| {
-                #[cfg(windows)]
-                {
-                    let path = dir.join("pnpm.cmd");
-                    std::fs::write(&path, format!("@echo {version}\r\n")).unwrap();
-                    let _ = path;
-                }
-                #[cfg(not(windows))]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let path = dir.join("pnpm");
-                    std::fs::write(&path, format!("#!/bin/sh\necho {version}\n")).unwrap();
-                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-                        .unwrap();
-                }
-            };
+    #[test]
+    fn pnpm_only_claude_upgrades_via_pnpm_not_claude_update_or_npm() {
+        let write_fixture_pnpm = |dir: &Path, script_body: &str| {
+            #[cfg(windows)]
+            {
+                let path = dir.join("pnpm.cmd");
+                std::fs::write(&path, format!("{script_body}\r\n")).unwrap();
+            }
+            #[cfg(not(windows))]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = dir.join("pnpm");
+                std::fs::write(&path, format!("#!/bin/sh\n{script_body}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+        let version_script = |version: &str| {
+            #[cfg(windows)]
+            {
+                format!("@echo {version}")
+            }
+            #[cfg(not(windows))]
+            {
+                format!("echo {version}")
+            }
+        };
+        let failing_script = || {
+            #[cfg(windows)]
+            {
+                "@exit /b 1"
+            }
+            #[cfg(not(windows))]
+            {
+                "exit 1"
+            }
+        };
 
-            // pnpm 10 (without pnpm-workspace.yaml) adds --allow-build for Claude Code & OpenCode 1.
-            let temp = tempfile::tempdir().unwrap();
-            let pnpm_home = temp.path().join("pnpm10");
-            let pnpm_layout = pnpm_home.join("global/5");
-            let claude_pkg = pnpm_layout.join("node_modules/@anthropic-ai/claude-code");
-            let opencode_pkg = pnpm_layout.join("node_modules/opencode-ai");
-            std::fs::create_dir_all(&claude_pkg).unwrap();
-            std::fs::create_dir_all(&opencode_pkg).unwrap();
-            std::fs::write(
+        // pnpm 10 (without pnpm-workspace.yaml) uses global/5/.pnpm/... and adds --allow-build.
+        let temp = tempfile::tempdir().unwrap();
+        let pnpm_home = temp.path().join("pnpm10");
+        let pnpm_layout = pnpm_home.join("global/5");
+        let claude_pkg = pnpm_layout.join("node_modules/@anthropic-ai/claude-code");
+        let opencode_pkg = pnpm_layout.join("node_modules/opencode-ai");
+        let codex_pkg = pnpm_layout.join("node_modules/@openai/codex");
+        std::fs::create_dir_all(&claude_pkg).unwrap();
+        std::fs::create_dir_all(&opencode_pkg).unwrap();
+        std::fs::create_dir_all(&codex_pkg).unwrap();
+        std::fs::write(
                 pnpm_layout.join("package.json"),
-                r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341","opencode-ai":"1.19.5"}}"#,
+                r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341","opencode-ai":"1.19.5","@openai/codex":"0.50.0"}}"#,
             )
             .unwrap();
-            std::fs::write(
-                claude_pkg.join("package.json"),
-                r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
-            )
-            .unwrap();
-            std::fs::write(
-                opencode_pkg.join("package.json"),
-                r#"{"name":"opencode-ai","version":"1.19.5"}"#,
-            )
-            .unwrap();
-            let real_cli = claude_pkg.join("cli.js");
-            let real_oc = opencode_pkg.join("bin/opencode");
-            std::fs::create_dir_all(real_oc.parent().unwrap()).unwrap();
-            std::fs::write(&real_cli, "console.log('claude')").unwrap();
-            std::fs::write(&real_oc, "console.log('opencode')").unwrap();
-            write_fixture_pnpm(&pnpm_home, "10.34.10");
+        std::fs::write(
+            claude_pkg.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            opencode_pkg.join("package.json"),
+            r#"{"name":"opencode-ai","version":"1.19.5"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            codex_pkg.join("package.json"),
+            r#"{"name":"@openai/codex","version":"0.50.0"}"#,
+        )
+        .unwrap();
+        let real_cli = claude_pkg.join("cli.js");
+        let real_oc = opencode_pkg.join("bin/opencode");
+        let real_codex = codex_pkg.join("bin/codex.js");
+        std::fs::create_dir_all(real_oc.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(real_codex.parent().unwrap()).unwrap();
+        std::fs::write(&real_cli, "console.log('claude')").unwrap();
+        std::fs::write(&real_oc, "console.log('opencode')").unwrap();
+        std::fs::write(&real_codex, "console.log('codex')").unwrap();
+        write_fixture_pnpm(&pnpm_home, &version_script("10.34.10"));
 
-            let claude_launcher = pnpm_home.join(if cfg!(windows) {
-                "claude.cmd"
-            } else {
-                "claude"
-            });
-            std::fs::write(
+        let claude_launcher = pnpm_home.join(if cfg!(windows) {
+            "claude.cmd"
+        } else {
+            "claude"
+        });
+        std::fs::write(
                 &claude_launcher,
-                r#"@"%basedir%\global\5\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+                r#"@"%basedir%\global\5\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
             )
             .unwrap();
-            let claude_inst = ToolInstallation {
-                path: claude_launcher.to_string_lossy().into_owned(),
-                real: real_cli.canonicalize().unwrap(),
-                version: Some("2.1.341".into()),
-                runnable: true,
-                error: None,
-                exited_with_error: false,
-                source: "pnpm".into(),
-                is_path_default: true,
-            };
-            let plan =
-                plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
-                    .expect("pnpm 10 claude update plan");
-            assert_eq!(plan.source, "pnpm");
-            assert!(
+        let claude_inst = ToolInstallation {
+            path: claude_launcher.to_string_lossy().into_owned(),
+            real: claude_launcher.canonicalize().unwrap(),
+            version: Some("2.1.341".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+        let plan = plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
+            .expect("pnpm 10 claude update plan");
+        assert_eq!(plan.source, "pnpm");
+        assert!(
                 plan.command
                     .contains("add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.350")
                     || plan
@@ -5003,158 +5052,235 @@ mod tests {
                 "{}",
                 plan.command
             );
-            assert!(!plan.command.contains("claude update"), "{}", plan.command);
-            assert!(!plan.command.contains("npm "), "{}", plan.command);
-            assert_eq!(
-                resolve_update_command("claude", std::slice::from_ref(&claude_inst)),
-                UpdateCommand::Anchored(plan.command.replace("2.1.350", "latest"))
-            );
+        assert!(!plan.command.contains("claude update"), "{}", plan.command);
+        assert!(!plan.command.contains("npm "), "{}", plan.command);
+        assert_eq!(
+            resolve_update_command("claude", std::slice::from_ref(&claude_inst)),
+            UpdateCommand::Anchored(plan.command.replace("2.1.350", "latest"))
+        );
 
-            let oc_launcher = pnpm_home.join(if cfg!(windows) {
-                "opencode.cmd"
-            } else {
-                "opencode"
-            });
-            std::fs::write(
+        let oc_launcher = pnpm_home.join(if cfg!(windows) {
+            "opencode.cmd"
+        } else {
+            "opencode"
+        });
+        std::fs::write(
                 &oc_launcher,
-                r#"@"%basedir%\global\5\node_modules\.pnpm\opencode-ai@1.19.5\node_modules\opencode-ai\bin\opencode" %*"#,
+                r#"@"%basedir%\global\5\.pnpm\opencode-ai@1.19.5\node_modules\opencode-ai\bin\opencode" %*"#,
             )
             .unwrap();
-            let oc_inst = ToolInstallation {
-                path: oc_launcher.to_string_lossy().into_owned(),
-                real: real_oc.canonicalize().unwrap(),
-                version: Some("1.19.5".into()),
-                runnable: true,
-                error: None,
-                exited_with_error: false,
-                source: "pnpm".into(),
-                is_path_default: true,
-            };
-            let oc_plan =
-                plan_selected_tool_update_for_version("opencode", &oc_inst, Some("1.19.6"))
-                    .expect("pnpm 10 opencode update plan");
-            assert!(
-                oc_plan
+        let oc_inst = ToolInstallation {
+            path: oc_launcher.to_string_lossy().into_owned(),
+            real: oc_launcher.canonicalize().unwrap(),
+            version: Some("1.19.5".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+        let oc_plan = plan_selected_tool_update_for_version("opencode", &oc_inst, Some("1.19.6"))
+            .expect("pnpm 10 opencode update plan");
+        assert!(
+            oc_plan
+                .command
+                .contains("add -g --allow-build=opencode-ai opencode-ai@1.19.6")
+                || oc_plan
                     .command
-                    .contains("add -g --allow-build=opencode-ai opencode-ai@1.19.6")
-                    || oc_plan
-                        .command
-                        .contains("add -g --allow-build=opencode-ai 'opencode-ai@1.19.6'"),
-                "{}",
-                oc_plan.command
-            );
+                    .contains("add -g --allow-build=opencode-ai 'opencode-ai@1.19.6'"),
+            "{}",
+            oc_plan.command
+        );
 
-            // pnpm 9 does not recognize --allow-build, so omit it.
-            write_fixture_pnpm(&pnpm_home, "9.15.4");
-            let v9_plan =
-                plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
-                    .expect("pnpm 9 claude update plan");
-            assert!(
-                !v9_plan.command.contains("--allow-build"),
-                "{}",
-                v9_plan.command
-            );
-            assert!(
-                v9_plan
-                    .command
-                    .contains("add -g @anthropic-ai/claude-code@2.1.350")
-                    || v9_plan
-                        .command
-                        .contains("add -g '@anthropic-ai/claude-code@2.1.350'"),
-                "{}",
-                v9_plan.command
-            );
-
-            // pnpm 11/12 layout: launchers live in <PNPM_HOME>/bin and store in global/v11/<hash>.
-            let v11_home = temp.path().join("pnpm11");
-            let v11_bin = v11_home.join("bin");
-            let v11_hash = v11_home.join("global/v11/abc123def");
-            let v11_pkg = v11_hash.join("node_modules/@anthropic-ai/claude-code");
-            std::fs::create_dir_all(&v11_bin).unwrap();
-            std::fs::create_dir_all(&v11_pkg).unwrap();
-            std::fs::write(
-                v11_hash.join("package.json"),
-                r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+        let codex_launcher = pnpm_home.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
+        std::fs::write(
+                &codex_launcher,
+                r#"@"%basedir%\global\5\.pnpm\@openai+codex@0.50.0\node_modules\@openai\codex\bin\codex.js" %*"#,
             )
             .unwrap();
-            std::fs::write(
-                v11_pkg.join("package.json"),
-                r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+        let codex_inst = ToolInstallation {
+            path: codex_launcher.to_string_lossy().into_owned(),
+            real: codex_launcher.canonicalize().unwrap(),
+            version: Some("0.50.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+
+        // pnpm 9 does not recognize --allow-build, so omit it.
+        write_fixture_pnpm(&pnpm_home, &version_script("9.15.4"));
+        let v9_plan =
+            plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
+                .expect("pnpm 9 claude update plan");
+        assert!(
+            !v9_plan.command.contains("--allow-build"),
+            "{}",
+            v9_plan.command
+        );
+        assert!(
+            v9_plan
+                .command
+                .contains("add -g @anthropic-ai/claude-code@2.1.350")
+                || v9_plan
+                    .command
+                    .contains("add -g '@anthropic-ai/claude-code@2.1.350'"),
+            "{}",
+            v9_plan.command
+        );
+
+        // When pnpm --version probe fails, refuse auto-upgrade for build-script packages
+        // rather than dropping --allow-build; packages without build scripts still upgrade.
+        write_fixture_pnpm(&pnpm_home, failing_script());
+        assert!(
+            plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
+                .is_none()
+        );
+        assert_eq!(
+            resolve_update_command("claude", std::slice::from_ref(&claude_inst)),
+            UpdateCommand::Unmanaged
+        );
+        assert!(
+            plan_selected_tool_update_for_version("opencode", &oc_inst, Some("1.19.6")).is_none()
+        );
+        assert_eq!(
+            resolve_update_command("opencode", std::slice::from_ref(&oc_inst)),
+            UpdateCommand::Unmanaged
+        );
+        let codex_plan =
+            plan_selected_tool_update_for_version("codex", &codex_inst, Some("0.51.0"))
+                .expect("non-build-script package should still upgrade if probe fails");
+        assert_eq!(codex_plan.source, "pnpm");
+        assert!(
+            codex_plan.command.contains("add -g @openai/codex@0.51.0")
+                || codex_plan.command.contains("add -g '@openai/codex@0.51.0'"),
+            "{}",
+            codex_plan.command
+        );
+
+        // pnpm 11/12 layout: launchers live in <PNPM_HOME>/bin and store in symlinked global/v11/<hash>.
+        let v11_home = temp.path().join("pnpm11");
+        let v11_bin = v11_home.join("bin");
+        let v11_dir = v11_home.join("global/v11");
+        let v11_hash = v11_dir.join("abc123def");
+        #[cfg(unix)]
+        let v11_store = {
+            let target = temp.path().join("pnpm11-store/abc123def");
+            std::fs::create_dir_all(&target).unwrap();
+            std::fs::create_dir_all(&v11_dir).unwrap();
+            std::os::unix::fs::symlink(&target, &v11_hash).unwrap();
+            target
+        };
+        #[cfg(not(unix))]
+        let v11_store = {
+            std::fs::create_dir_all(&v11_hash).unwrap();
+            v11_hash.clone()
+        };
+        let v11_pkg = v11_store.join("node_modules/@anthropic-ai/claude-code");
+        std::fs::create_dir_all(&v11_bin).unwrap();
+        std::fs::create_dir_all(&v11_pkg).unwrap();
+        std::fs::write(
+            v11_store.join("package.json"),
+            r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            v11_pkg.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+        )
+        .unwrap();
+        let v11_real = v11_pkg.join("cli.js");
+        std::fs::write(&v11_real, "console.log('claude')").unwrap();
+        write_fixture_pnpm(&v11_bin, &version_script("11.29.1"));
+        let v11_launcher = v11_bin.join(if cfg!(windows) {
+            "claude.cmd"
+        } else {
+            "claude"
+        });
+        std::fs::write(
+                &v11_launcher,
+                r#"@"%basedir%\..\global\v11\abc123def\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
             )
             .unwrap();
-            let v11_real = v11_pkg.join("cli.js");
-            std::fs::write(&v11_real, "console.log('claude')").unwrap();
-            write_fixture_pnpm(&v11_bin, "11.29.1");
-            let v11_launcher = v11_bin.join(if cfg!(windows) {
-                "claude.cmd"
-            } else {
-                "claude"
-            });
-            std::fs::write(&v11_launcher, "launcher").unwrap();
-            let v11_inst = ToolInstallation {
-                path: v11_launcher.to_string_lossy().into_owned(),
-                real: v11_real.canonicalize().unwrap(),
-                version: Some("2.1.341".into()),
-                runnable: true,
-                error: None,
-                exited_with_error: false,
-                source: "pnpm".into(),
-                is_path_default: false,
-            };
-            let v11_plan =
-                plan_selected_tool_update_for_version("claude", &v11_inst, Some("2.1.350"))
-                    .expect("pnpm 11/12 claude update plan");
-            assert_eq!(v11_plan.source, "pnpm");
-            assert!(
-                v11_plan
+        let v11_inst = ToolInstallation {
+            path: v11_launcher.to_string_lossy().into_owned(),
+            real: v11_launcher.canonicalize().unwrap(),
+            version: Some("2.1.341".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: false,
+        };
+        let v11_plan = plan_selected_tool_update_for_version("claude", &v11_inst, Some("2.1.350"))
+            .expect("pnpm 11/12 claude update plan");
+        assert_eq!(v11_plan.source, "pnpm");
+        assert!(
+            v11_plan
+                .command
+                .contains(&format!("PNPM_HOME={}", v11_home.display()))
+                || v11_plan
                     .command
-                    .contains(&format!("PNPM_HOME={}", v11_home.display()))
-                    || v11_plan
-                        .command
-                        .contains(&format!("PNPM_HOME='{}'", v11_home.display())),
-                "{}",
-                v11_plan.command
-            );
-            assert!(
-                v11_plan.command.contains(&v11_bin.display().to_string()),
-                "{}",
-                v11_plan.command
-            );
-            assert!(
-                v11_plan
-                    .command
-                    .contains("--allow-build=@anthropic-ai/claude-code"),
-                "{}",
-                v11_plan.command
-            );
-            assert_eq!(
-                resolve_update_command("claude", &[v11_inst]),
-                UpdateCommand::Anchored(v11_plan.command.replace("2.1.350", "latest"))
-            );
-        }
+                    .contains(&format!("PNPM_HOME='{}'", v11_home.display())),
+            "{}",
+            v11_plan.command
+        );
+        assert!(
+            v11_plan.command.contains(&v11_bin.display().to_string()),
+            "{}",
+            v11_plan.command
+        );
+        assert!(
+            v11_plan
+                .command
+                .contains("--allow-build=@anthropic-ai/claude-code"),
+            "{}",
+            v11_plan.command
+        );
+        assert_eq!(
+            resolve_update_command("claude", &[v11_inst]),
+            UpdateCommand::Anchored(v11_plan.command.replace("2.1.350", "latest"))
+        );
+    }
 
-        #[test]
-        fn yarn_global_command_includes_prefix_when_launcher_is_in_bin() {
-            let temp = tempfile::tempdir().unwrap();
-            let prefix = temp.path().join("yarn-prefix");
-            let launcher = prefix.join("bin").join(if cfg!(windows) {
-                "opencode.cmd"
-            } else {
-                "opencode"
-            });
-            let yarn = temp
-                .path()
-                .join(if cfg!(windows) { "yarn.cmd" } else { "yarn" });
-            let global_dir = temp.path().join("yarn-global");
-            let cmd = render_yarn_global_command(&global_dir, &launcher, &yarn, "global add x")
-                .expect("yarn command");
-            assert!(cmd.contains("--global-folder"), "{cmd}");
-            assert!(
-                cmd.contains(&format!("--prefix {}", prefix.display()))
-                    || cmd.contains(&format!("--prefix '{}'", prefix.display()))
-                    || cmd.contains(&format!("--prefix \"{}\"", prefix.display())),
-                "{cmd}"
-            );
-        }
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn probe_pnpm_path_merges_login_shell_path_for_gui_launches() {
+        let path = probe_pnpm_path(
+            Path::new("/pnpm/bin"),
+            std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+            Some("/opt/homebrew/bin:/nvm/bin:/usr/bin"),
+        );
+        assert_eq!(
+            path,
+            std::ffi::OsStr::new(
+                "/pnpm/bin:/opt/homebrew/bin:/nvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            )
+        );
+    }
+
+    #[test]
+    fn yarn_global_command_includes_prefix_when_launcher_is_in_bin() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path().join("yarn-prefix");
+        let launcher = prefix.join("bin").join(if cfg!(windows) {
+            "opencode.cmd"
+        } else {
+            "opencode"
+        });
+        let yarn = temp
+            .path()
+            .join(if cfg!(windows) { "yarn.cmd" } else { "yarn" });
+        let global_dir = temp.path().join("yarn-global");
+        let cmd = render_yarn_global_command(&global_dir, &launcher, &yarn, "global add x")
+            .expect("yarn command");
+        assert!(cmd.contains("--global-folder"), "{cmd}");
+        assert!(
+            cmd.contains(&format!("--prefix {}", prefix.display()))
+                || cmd.contains(&format!("--prefix '{}'", prefix.display()))
+                || cmd.contains(&format!("--prefix \"{}\"", prefix.display())),
+            "{cmd}"
+        );
     }
 }

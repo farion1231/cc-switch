@@ -329,7 +329,6 @@ const channels: Record<InstallApp, PlatformChannels> = {
     all: [
       packageChannel("dsh", "npm", "npm"),
       packageChannel("dsh", "pnpm", "pnpm"),
-      packageChannel("dsh", "yarn", "Yarn"),
       packageChannel("dsh", "bun", "Bun"),
       command("npx (Web UI)", "npx @deepseek-ai/dsh web", "npxWebUi"),
       guide(

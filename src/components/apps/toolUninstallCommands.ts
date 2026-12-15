@@ -106,7 +106,6 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
       command: "yarn global remove @earendil-works/pi-coding-agent",
     },
     { tool: "kimi", command: "yarn global remove @moonshot-ai/kimi-code" },
-    { tool: "dsh", command: "yarn global remove @deepseek-ai/dsh" },
     { tool: "copilot", command: "yarn global remove @github/copilot" },
     {
       tool: "codebuddy",
