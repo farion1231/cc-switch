@@ -66,7 +66,11 @@ pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool
     pi::delete_session_for(&STEPCODE, root, path, session_id)
 }
 
-fn resume_command(source: &str, bin: Option<&Path>) -> Result<String, String> {
+fn resume_command(source: &str, bin: Option<&Path>) -> Result<Option<String>, String> {
+    let Some(bin) = bin else {
+        // Keep the transcript readable without falling back to a different step on PATH.
+        return Ok(None);
+    };
     let home = crate::config::get_home_dir();
     let agent = crate::stepcode_config::get_stepcode_agent_dir().map_err(|e| e.to_string())?;
     let agent_str = || agent.to_string_lossy().into_owned();
@@ -84,24 +88,19 @@ fn resume_command(source: &str, bin: Option<&Path>) -> Result<String, String> {
     if let Some(dir) = nonempty_env("STEP_CODING_AGENT_SESSION_DIR") {
         vars.push(("STEP_CODING_AGENT_SESSION_DIR", dir));
     }
-    Ok(format_resume_command(bin, source, &vars))
+    Ok(Some(format_resume_command(bin, source, &vars)))
 }
 
-fn format_resume_command(bin: Option<&Path>, src: &str, vars: &[(&str, String)]) -> String {
+fn format_resume_command(bin: &Path, src: &str, vars: &[(&str, String)]) -> String {
     #[cfg(windows)]
     {
         let ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
-        let inv = bin.map_or_else(
-            || "step".to_string(),
-            |p| {
-                let raw = p.to_string_lossy();
-                let clean = match raw.strip_prefix(r"\\?\UNC\") {
-                    Some(u) => format!(r"\\{u}"),
-                    None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
-                };
-                format!("& {}", ps(&clean))
-            },
-        );
+        let raw = bin.to_string_lossy();
+        let clean = match raw.strip_prefix(r"\\?\UNC\") {
+            Some(u) => format!(r"\\{u}"),
+            None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+        };
+        let inv = format!("& {}", ps(&clean));
         let cmd = format!("{inv} --session {}", ps(src));
         if vars.is_empty() {
             return cmd;
@@ -115,7 +114,7 @@ fn format_resume_command(bin: Option<&Path>, src: &str, vars: &[(&str, String)])
     #[cfg(not(windows))]
     {
         use crate::session_manager::terminal::shell_escape as esc;
-        let inv = bin.map_or_else(|| "step".into(), |p| esc(&p.to_string_lossy()));
+        let inv = esc(&bin.to_string_lossy());
         let cmd = format!("{inv} --session {}", esc(src));
         if vars.is_empty() {
             return cmd;
@@ -298,7 +297,7 @@ mod tests {
             &small,
             "#!/bin/sh\necho 'Smallstep CLI/0.27.4 (darwin/arm64)'\n",
         );
-        mk(&real, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo probe >> \"$(dirname \"$0\")/probes\"; echo '0.4.2'; exit 0; fi\nprintf '%s\\n' \"$STEP_CODING_AGENT_DIR\" \"$STEP_CODING_AGENT_SESSION_DIR\" \"$@\"\n");
+        mk(&real, "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then echo probe >> \"$(dirname \"$0\")/probes\"; echo 'step config --session'; exit 0; fi\nprintf '%s\\n' \"$STEP_CODING_AGENT_DIR\" \"$STEP_CODING_AGENT_SESSION_DIR\" \"$@\"\n");
 
         let p_env = format!(
             "{}:{}",
@@ -350,10 +349,9 @@ mod tests {
             ]
         );
 
-        let plain = format_resume_command(None, "/tmp/a'b.jsonl", &[]);
-        assert_eq!(plain, "step --session '/tmp/a'\\''b.jsonl'");
+        assert!(resume_command("/tmp/a.jsonl", None).unwrap().is_none());
         let bin = Path::new("/opt/my step/bin/step");
-        let custom = format_resume_command(Some(bin), "/tmp/a'b.jsonl", &[]);
+        let custom = format_resume_command(bin, "/tmp/a'b.jsonl", &[]);
         assert_eq!(
             custom,
             "'/opt/my step/bin/step' --session '/tmp/a'\\''b.jsonl'"
@@ -374,15 +372,12 @@ mod tests {
                 r"C:\tmp\step sessions".into(),
             ),
         ];
-        let got = format_resume_command(None, r"C:\tmp\quote'$(false).jsonl", &vars);
-        let exp = "$env:STEP_CODING_AGENT_DIR='C:\\Users\\o''brien\\.step\\agent'; $env:STEP_CODING_AGENT_SESSION_DIR='C:\\tmp\\step sessions'; step --session 'C:\\tmp\\quote''$(false).jsonl'";
+        let bin = Path::new(r"C:\step.exe");
+        let got = format_resume_command(bin, r"C:\tmp\quote'$(false).jsonl", &vars);
+        let exp = "$env:STEP_CODING_AGENT_DIR='C:\\Users\\o''brien\\.step\\agent'; $env:STEP_CODING_AGENT_SESSION_DIR='C:\\tmp\\step sessions'; & 'C:\\step.exe' --session 'C:\\tmp\\quote''$(false).jsonl'";
         assert_eq!(got, exp);
-        assert_eq!(
-            format_resume_command(None, r"C:\tmp\s.jsonl", &[]),
-            r"step --session 'C:\tmp\s.jsonl'"
-        );
         let bin = Path::new(r"\\?\C:\Users\o'brien\step bin\step.exe");
-        let with_bin = format_resume_command(Some(bin), r"C:\tmp\s.jsonl", &[]);
+        let with_bin = format_resume_command(bin, r"C:\tmp\s.jsonl", &[]);
         assert_eq!(
             with_bin,
             "& 'C:\\Users\\o''brien\\step bin\\step.exe' --session 'C:\\tmp\\s.jsonl'"

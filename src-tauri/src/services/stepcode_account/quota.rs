@@ -124,9 +124,7 @@ pub(crate) async fn fetch_step_plan_quota_at(
     let status = resp.status();
     if !status.is_success() {
         let code = status.as_u16();
-        let cs = matches!(code, 401 | 403)
-            .then_some(Expired)
-            .unwrap_or(Valid);
+        let cs = if code == 401 { Expired } else { Valid };
         let msg = match code {
             401 => "Authentication failed (HTTP 401). Please re-login or check your Step Plan key."
                 .into(),

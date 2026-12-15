@@ -1,5 +1,6 @@
 import { useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { managedAuthStatusQueryKey } from "@/lib/query/managedAuth";
 import { stepcodeAccountApi } from "@/lib/api/stepcodeAccount";
 import type { SubscriptionQuota } from "@/types/subscription";
 import {
@@ -50,6 +51,7 @@ export function useStepcodeAccountQuota(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const queryClient = useQueryClient();
   const force = useRef(false);
   const seenForceEpoch = useRef(stepcodeForceRefreshEpoch);
   const policy = useQuotaPolicy();
@@ -61,12 +63,21 @@ export function useStepcodeAccountQuota(
 
   const query = useQuery<SubscriptionQuota>({
     queryKey: [STEPCODE_QUOTA_KEY[0], accountId],
-    queryFn: () => {
+    queryFn: async () => {
       const skipCache =
         force.current || seenForceEpoch.current !== stepcodeForceRefreshEpoch;
       force.current = false;
       seenForceEpoch.current = stepcodeForceRefreshEpoch;
-      return stepcodeAccountApi.quota(accountId, skipCache);
+      const quota = await stepcodeAccountApi.quota(accountId, skipCache);
+      if (
+        quota.credentialStatus === "expired" ||
+        (skipCache && quota.success)
+      ) {
+        void queryClient.invalidateQueries({
+          queryKey: managedAuthStatusQueryKey("stepcode_oauth"),
+        });
+      }
+      return quota;
     },
     enabled: autoAllowed && enabled && Boolean(accountId),
     refetchInterval,

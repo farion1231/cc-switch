@@ -49,7 +49,7 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 }
 
 pub(crate) fn scan_sessions_with_status(status: &mut super::utils::ScanStatus) -> Vec<SessionMeta> {
-    pi::scan_sessions_for_with_status(&OMP, status, &resume_command)
+    pi::scan_sessions_for_with_status(&OMP, status, &|source| resume_command(source).map(Some))
 }
 
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {

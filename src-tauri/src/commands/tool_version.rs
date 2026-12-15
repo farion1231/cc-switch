@@ -10,6 +10,9 @@ fn probe_local_version(
 ) -> ShellProbe {
     if let Some(distro) = wsl_distro {
         try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag)
+    } else if tool == "step" {
+        // The bare PATH command may be a different program named step.
+        scan_cli_version(tool)
     } else {
         #[cfg(target_os = "windows")]
         {
@@ -1044,7 +1047,14 @@ const VERSION_PROBE_SENTINEL: &str = "__CCSWITCH_VERSION__";
 /// 不含单引号，可以直接嵌进外层 `'...'`。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn version_probe_payload(tool: &str) -> String {
-    format!("echo {VERSION_PROBE_SENTINEL}; echo {VERSION_PROBE_SENTINEL} >&2; {tool} --version")
+    let check = if tool == "step" {
+        r#"step --help | grep -F ".stepcode/models.json" >/dev/null && "#
+    } else {
+        ""
+    };
+    format!(
+        "echo {VERSION_PROBE_SENTINEL}; echo {VERSION_PROBE_SENTINEL} >&2; {check}{tool} --version"
+    )
 }
 /// 取哨兵**最后一次**出现之后的输出。
 ///
@@ -1708,6 +1718,7 @@ mod tests {
 
     #[test]
     fn step_version_parsing_and_smallstep_disambiguation() {
+        assert!(!version_probe_payload("step").contains('\''));
         assert_eq!(
             (extract_version("0.1.0"), extract_version("step-v0.4.2")),
             ("0.1.0".into(), "0.4.2".into())

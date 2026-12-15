@@ -485,7 +485,8 @@ fn known_step_native_install(
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.eq_ignore_ascii_case("step") || n.eq_ignore_ascii_case("step.exe"));
-    if !is_step_name || is_foreign_step_installation(inst) {
+    // Enumeration checks Step Code's help on both preview and confirmation.
+    if !is_step_name || !inst.runnable || inst.version.as_deref().and_then(parse_semver).is_none() {
         return false;
     }
     let norm = inst
@@ -503,16 +504,7 @@ fn known_step_native_install(
     let Some(parent) = inst.real.parent() else {
         return false;
     };
-    if std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()) != dir_real {
-        return false;
-    }
-    // Custom `STEP_INSTALL_DIR` may be a shared bin dir; require positive Step Code verification.
-    let verified = inst.runnable
-        && inst
-            .version
-            .as_deref()
-            .is_some_and(|v| !v.trim().is_empty() && !is_foreign_tool_version_output("step", v));
-    verified || classify_step_binary(&inst.real) == StepBinaryCheck::Verified
+    std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()) == dir_real
 }
 
 const GROK_PLATFORMS: [&str; 6] = [
@@ -1529,8 +1521,6 @@ mod tests {
             ("opencode", ".opencode/bin/opencode"),
             ("agy", ".local/bin/agy"),
             ("agy", "AppData/Local/agy/bin/agy.exe"),
-            ("step", ".stepcode/bin/step"),
-            ("step", ".stepcode/bin/step.exe"),
         ] {
             let path = temp.path().join(binary);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2499,7 +2489,9 @@ mod tests {
         ];
         let kept = kept.map(|f| agent.join(f));
         kept.iter().for_each(|p| std::fs::write(p, "{}\n").unwrap());
-        uninstall_only(&binary, &installation(&binary));
+        reject(&installation(&binary));
+        reject(&with_ver(&binary, "unrelated tool"));
+        uninstall_only(&binary, &with_ver(&binary, "0.4.2"));
         assert!(kept.iter().all(|p| p.exists()));
 
         // Foreign `step` outside `~/.stepcode/bin` and shell wrapper inside are rejected.
