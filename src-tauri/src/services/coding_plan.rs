@@ -856,8 +856,8 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
-    // 用量端点只认 `Authorization: Bearer`——与推理侧 /messages 只认
-    // x-api-key 正好相反，不能互换。
+    // 用量端点只认 `Authorization: Bearer`；推理侧 V1 /zen/go 只认
+    // x-api-key，V2 /inference/go/anthropic 两种头都认，仍不能与用量端点互换。
     let request = client
         .get("https://opencode.ai/inference/go/v1/usage")
         .header("Authorization", format!("Bearer {api_key}"))

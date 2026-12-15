@@ -676,11 +676,11 @@ function PresetPicker({
   );
   const renderRow = ({ row, hits }: VisiblePresetRow) => {
     const first = row.versions[0];
-    // 搜索命中某个版本时选中那个版本，否则选 family 默认版本（OpenCode 默认 V2）
-    const target =
-      hits.length > 0
-        ? row.versions[hits[0]]
-        : defaultFamilyPreset(row.versions);
+    // 搜索命中多个版本时也在命中项里优先选 family 默认版本（OpenCode 默认 V2）；
+    // 只命中 V1 时仍选中 V1。
+    const target = defaultFamilyPreset(
+      hits.length > 0 ? hits.map((index) => row.versions[index]) : row.versions,
+    );
     return (
       <PresetRow
         key={row.key}
@@ -869,7 +869,10 @@ function presetRowDetail(
 ): string {
   const first = row.versions[0];
   if (hits.length > 0) {
-    const name = presetDisplayName(row.versions[hits[0]].preset, t);
+    const matched = defaultFamilyPreset(
+      hits.map((index) => row.versions[index]),
+    );
+    const name = presetDisplayName(matched.preset, t);
     return hits.length > 1
       ? t("providerPreset.matchedVersions", {
           name,

@@ -861,6 +861,36 @@ describe("ProviderPresetSelector", () => {
     expect(versions()[0]).toHaveAttribute("aria-pressed", "true");
   });
 
+  it.each([
+    ["OpenCode Go", "oc-go-v2"],
+    ["go", "oc-go-v2"],
+    ["Zen", "oc-zen-v2"],
+  ])(
+    "prefers V2 when searching %s matches both OpenCode versions",
+    async (query, expectedId) => {
+      const user = userEvent.setup();
+      const onPresetChange = vi.fn();
+      render(
+        <TwoSteps
+          onPresetChange={onPresetChange}
+          presetEntries={[...entries.slice(0, 1), ...openCodeEntries]}
+        />,
+      );
+      const host = await screen.findByTestId("host");
+      await user.type(
+        within(host).getByRole("textbox", {
+          name: "providerPreset.searchAriaLabel",
+        }),
+        query,
+      );
+      expect(
+        within(host).getByText("providerPreset.matchedVersions"),
+      ).toBeInTheDocument();
+      await user.click(within(host).getByRole("button", { name: "OpenCode" }));
+      expect(onPresetChange).toHaveBeenLastCalledWith(expectedId);
+    },
+  );
+
   it("selects V1 when the search matched V1", async () => {
     const user = userEvent.setup();
     const onPresetChange = vi.fn();

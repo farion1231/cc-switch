@@ -510,6 +510,7 @@ function toPiPreset(entry: ChatPreset): PiProviderPreset {
     category: source.category,
     family: source.family,
     planKey: source.planKey,
+    versionKey: source.versionKey,
     regionKey: source.regionKey,
     isPartner: source.isPartner,
     primePartner: source.primePartner,
