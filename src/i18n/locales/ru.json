@@ -4600,6 +4600,17 @@
     "installCommandApp": "Поиск приложений",
     "installAppNotFound": "Совпадений нет",
     "installOfficialSite": "Официальный сайт",
+    "installChannelLabels": {
+      "cliBinaries": "Исполняемые файлы CLI",
+      "desktopDownloads": "Скачать настольную версию",
+      "installFromSource": "Установка из исходного кода",
+      "runFromSource": "Запуск из исходного кода",
+      "desktopMsix": "Настольная версия (MSIX)",
+      "npxWebUi": "npx (запустить веб-интерфейс)",
+      "commandPrompt": "Командная строка (CMD)"
+    },
+    "installDownloadPage": "Страница загрузки",
+    "installReleasePage": "Страница релиза",
     "installDownload": "Официальная документация",
     "installManagerMissing": "{{manager}} или его среда выполнения отсутствует в PATH",
     "installAlreadyInstalled": "Уже установлено",

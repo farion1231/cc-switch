@@ -4602,6 +4602,17 @@
     "installCommandApp": "앱 검색",
     "installAppNotFound": "일치하는 앱이 없습니다",
     "installOfficialSite": "공식 사이트",
+    "installChannelLabels": {
+      "cliBinaries": "CLI 바이너리",
+      "desktopDownloads": "데스크톱 버전 다운로드",
+      "installFromSource": "소스에서 설치",
+      "runFromSource": "소스에서 실행",
+      "desktopMsix": "데스크톱 버전 (MSIX)",
+      "npxWebUi": "npx (웹 UI 실행)",
+      "commandPrompt": "명령 프롬프트 (CMD)"
+    },
+    "installDownloadPage": "다운로드 페이지",
+    "installReleasePage": "릴리스 페이지",
     "installDownload": "공식 문서",
     "installManagerMissing": "PATH에서 {{manager}} 또는 런타임을 찾을 수 없습니다",
     "installAlreadyInstalled": "설치됨",

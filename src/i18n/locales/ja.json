@@ -4602,6 +4602,17 @@
     "installCommandApp": "アプリを検索",
     "installAppNotFound": "一致するアプリがありません",
     "installOfficialSite": "公式サイト",
+    "installChannelLabels": {
+      "cliBinaries": "CLI バイナリ",
+      "desktopDownloads": "デスクトップ版のダウンロード",
+      "installFromSource": "ソースからインストール",
+      "runFromSource": "ソースから実行",
+      "desktopMsix": "デスクトップ版（MSIX）",
+      "npxWebUi": "npx（Web UI を起動）",
+      "commandPrompt": "コマンド プロンプト（CMD）"
+    },
+    "installDownloadPage": "ダウンロードページ",
+    "installReleasePage": "リリースページ",
     "installDownload": "公式ドキュメント",
     "installManagerMissing": "{{manager}} または実行環境が PATH に見つかりません",
     "installAlreadyInstalled": "インストール済み",

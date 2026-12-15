@@ -4602,6 +4602,17 @@
     "installCommandApp": "搜索应用",
     "installAppNotFound": "没有匹配的应用",
     "installOfficialSite": "官方页面",
+    "installChannelLabels": {
+      "cliBinaries": "CLI 可执行文件",
+      "desktopDownloads": "桌面版下载",
+      "installFromSource": "从源码安装",
+      "runFromSource": "从源码运行",
+      "desktopMsix": "桌面版（MSIX）",
+      "npxWebUi": "npx（启动 Web 界面）",
+      "commandPrompt": "命令提示符（CMD）"
+    },
+    "installDownloadPage": "下载页面",
+    "installReleasePage": "发布页面",
     "installDownload": "官方文档",
     "installManagerMissing": "{{manager}} 或其运行环境未在 PATH 中找到",
     "installAlreadyInstalled": "已安装",

@@ -200,7 +200,7 @@ describe("AppsPage install commands", () => {
       await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
       await user.click(
         dialog.getByRole("button", {
-          name: "appsPage.installDownload Antigravity Desktop",
+          name: "appsPage.installDownloadPage Antigravity Desktop",
         }),
       );
       expect(mocks.openExternal).toHaveBeenLastCalledWith(
@@ -251,63 +251,96 @@ describe("AppsPage install commands", () => {
     }
   });
 
-  it("switches Qoder install commands between global and China editions on Windows and WSL", async () => {
-    const platform = vi
-      .spyOn(navigator, "userAgent", "get")
-      .mockReturnValue("Windows NT 10.0");
-    try {
-      missing.add("qoder");
-      const user = userEvent.setup();
-      await renderApps();
-      await openInstallCommands(user);
-      const dialog = within(screen.getByRole("dialog"));
+  it.each(["x86_64", "aarch64"])(
+    "switches Qoder editions on Windows %s and WSL",
+    async (arch) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      try {
+        vi.stubEnv("TAURI_ENV_ARCH", arch);
+        missing.add("qoder");
+        const user = userEvent.setup();
+        await renderApps();
+        await openInstallCommands(user);
+        const dialog = within(screen.getByRole("dialog"));
 
-      expect(dialog.queryByRole("button", { name: "Qoder CLI CN" })).toBeNull();
-      await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
-      expect(
-        dialog.getByText("appsPage.installAlreadyInstalled"),
-      ).toBeVisible();
-      expect(
-        dialog.getByText("irm https://qoder.cn/install.ps1 | iex"),
-      ).toBeVisible();
-      expect(
-        dialog.getByText(
-          "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
-        ),
-      ).toBeVisible();
+        expect(
+          dialog.queryByRole("button", { name: "Qoder CLI CN" }),
+        ).toBeNull();
+        await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
+        expect(
+          dialog.getByText("appsPage.installAlreadyInstalled"),
+        ).toBeVisible();
+        if (arch === "aarch64") {
+          await user.click(
+            dialog.getByRole("button", {
+              name: "appsPage.installDownload Windows ARM64",
+            }),
+          );
+          expect(mocks.openExternal).toHaveBeenLastCalledWith(
+            "https://docs.qoder.cn/cli/installation",
+          );
+        } else {
+          expect(
+            dialog.getByText("irm https://qoder.cn/install.ps1 | iex"),
+          ).toBeVisible();
+          expect(
+            dialog.getByText(
+              "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
+            ),
+          ).toBeVisible();
+        }
 
-      await user.click(
-        dialog.getByRole("button", { name: "qoder.globalEdition" }),
-      );
-      expect(
-        dialog.queryByText("appsPage.installEnvironmentPending"),
-      ).toBeNull();
-      expect(
-        dialog.getByText("irm https://qoder.com/install.ps1 | iex"),
-      ).toBeVisible();
-      expect(
-        dialog.getByText(
-          "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd",
-        ),
-      ).toBeVisible();
+        await user.click(
+          dialog.getByRole("button", { name: "qoder.globalEdition" }),
+        );
+        expect(
+          dialog.queryByText("appsPage.installEnvironmentPending"),
+        ).toBeNull();
+        if (arch === "aarch64") {
+          await user.click(
+            dialog.getByRole("button", {
+              name: "appsPage.installDownload Windows ARM64",
+            }),
+          );
+          expect(mocks.openExternal).toHaveBeenLastCalledWith(
+            "https://docs.qoder.com/cli/installation",
+          );
+        } else {
+          expect(
+            dialog.getByText("irm https://qoder.com/install.ps1 | iex"),
+          ).toBeVisible();
+          expect(
+            dialog.getByText(
+              "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd",
+            ),
+          ).toBeVisible();
+        }
 
-      expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
-      expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
-      await user.click(dialog.getByRole("button", { name: "WSL" }));
-      expect(
-        dialog.getByText((text) => text.includes("https://qoder.com/install")),
-      ).toBeVisible();
+        expect(
+          dialog.queryByText("appsPage.installAlreadyInstalled"),
+        ).toBeNull();
+        expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+        await user.click(dialog.getByRole("button", { name: "WSL" }));
+        expect(
+          dialog.getByText((text) =>
+            text.includes("https://qoder.com/install"),
+          ),
+        ).toBeVisible();
 
-      await user.click(
-        dialog.getByRole("button", { name: "qoder.chinaEdition" }),
-      );
-      expect(
-        dialog.getByText((text) => text.includes("https://qoder.cn/install")),
-      ).toBeVisible();
-    } finally {
-      platform.mockRestore();
-    }
-  });
+        await user.click(
+          dialog.getByRole("button", { name: "qoder.chinaEdition" }),
+        );
+        expect(
+          dialog.getByText((text) => text.includes("https://qoder.cn/install")),
+        ).toBeVisible();
+      } finally {
+        vi.unstubAllEnvs();
+        platform.mockRestore();
+      }
+    },
+  );
 
   it("copies only the selected application's manual command and switches installation methods", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;

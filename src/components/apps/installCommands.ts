@@ -12,9 +12,17 @@ export const isDesktopInstallApp = (
 
 export type InstallPlatform = "macos" | "linux" | "windows";
 
-type InstallChannel = { name: string } & (
+type InstallChannelLabelKey =
+  keyof typeof import("@/i18n/locales/en.json").appsPage.installChannelLabels;
+
+type GuideOptions = {
+  labelKey?: InstallChannelLabelKey;
+  destination?: "download" | "release";
+};
+
+type InstallChannel = { name: string; labelKey?: InstallChannelLabelKey } & (
   | { command: string; method?: InstallMethod; guide?: never }
-  | { guide: string; command?: never; method?: never }
+  | ({ guide: string; command?: never; method?: never } & GuideOptions)
 );
 
 type PlatformChannels = {
@@ -22,13 +30,23 @@ type PlatformChannels = {
   unix?: InstallChannel[];
 } & Partial<Record<InstallPlatform, InstallChannel[]>>;
 
-const command = (name: string, command: string): InstallChannel => ({
+const command = (
+  name: string,
+  command: string,
+  labelKey?: InstallChannelLabelKey,
+): InstallChannel => ({
   name,
+  labelKey,
   command,
 });
 
-const guide = (name: string, url: string): InstallChannel => ({
+const guide = (
+  name: string,
+  url: string,
+  options?: GuideOptions,
+): InstallChannel => ({
   name,
+  ...options,
   guide: url,
 });
 
@@ -43,8 +61,10 @@ const packageChannel = (
   app: InstallApp,
   method: InstallMethod,
   name: string,
+  labelKey?: InstallChannelLabelKey,
 ): InstallChannel => ({
   name,
+  labelKey,
   method,
   command: installersByApp[app]![method]!.command,
 });
@@ -92,14 +112,14 @@ const channels: Record<InstallApp, PlatformChannels> = {
     all: [packageChannel("qoder", "npm", "npm")],
     windows: [
       packageChannel("qoder", "powershell", "PowerShell"),
-      packageChannel("qoder", "cmd", "Command Prompt (CMD)"),
+      packageChannel("qoder", "cmd", "Command Prompt (CMD)", "commandPrompt"),
     ],
   },
   qodercn: {
     all: [packageChannel("qodercn", "npm", "npm")],
     windows: [
       packageChannel("qodercn", "powershell", "PowerShell"),
-      packageChannel("qodercn", "cmd", "Command Prompt (CMD)"),
+      packageChannel("qodercn", "cmd", "Command Prompt (CMD)", "commandPrompt"),
     ],
   },
   codebuddy: {
@@ -114,7 +134,11 @@ const channels: Record<InstallApp, PlatformChannels> = {
   workbuddy: {},
   "claude-desktop": {},
   zcode: {
-    all: [guide("Desktop downloads", "https://zcode.z.ai/docs/install")],
+    all: [
+      guide("Desktop downloads", "https://zcode.z.ai/docs/install", {
+        labelKey: "desktopDownloads",
+      }),
+    ],
   },
   claude: {
     all: [packageChannel("claude", "npm", "npm")],
@@ -126,14 +150,16 @@ const channels: Record<InstallApp, PlatformChannels> = {
     ],
     windows: [
       packageChannel("claude", "powershell", "PowerShell"),
-      packageChannel("claude", "cmd", "Command Prompt (CMD)"),
+      packageChannel("claude", "cmd", "Command Prompt (CMD)", "commandPrompt"),
       command("WinGet", "winget install --id Anthropic.ClaudeCode --exact"),
     ],
   },
   codex: {
     all: [
       packageChannel("codex", "npm", "npm"),
-      guide("ChatGPT Desktop", "https://chatgpt.com/download/"),
+      guide("ChatGPT Desktop", "https://chatgpt.com/download/", {
+        destination: "download",
+      }),
     ],
     windows: [packageChannel("codex", "powershell", "PowerShell")],
   },
@@ -157,8 +183,12 @@ const channels: Record<InstallApp, PlatformChannels> = {
   // OpenCode 2 uses a different npm package and Homebrew formula from OpenCode 1.
   opencode: {
     all: [
-      guide("CLI binaries", "https://opencode.ai/docs/#cli"),
-      guide("Desktop downloads", "https://opencode.ai/docs/#desktop"),
+      guide("CLI binaries", "https://opencode.ai/docs/#cli", {
+        labelKey: "cliBinaries",
+      }),
+      guide("Desktop downloads", "https://opencode.ai/docs/#desktop", {
+        labelKey: "desktopDownloads",
+      }),
       guide("Docker", "https://opencode.ai/docs/#docker"),
     ],
     windows: [packageChannel("opencode", "npm", "npm (OpenCode 1)")],
@@ -181,7 +211,9 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("openclaw", "npm-legacy", "npm ≤ 11.15"),
       packageChannel("openclaw", "npm-modern", "npm 11.16+"),
       guide("Docker", "https://docs.openclaw.ai/install/docker"),
-      guide("From source", "https://docs.openclaw.ai/install#from-source"),
+      guide("From source", "https://docs.openclaw.ai/install#from-source", {
+        labelKey: "installFromSource",
+      }),
     ],
     unix: [
       packageChannel("openclaw", "pnpm-build", "pnpm"),
@@ -211,6 +243,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       guide(
         "Desktop (MSIX)",
         "https://hermesagent.com/docs/getting-started/installation#desktop-packages-on-macos-windows-and-linux",
+        { labelKey: "desktopMsix" },
       ),
       packageChannel("hermes", "powershell", "PowerShell"),
     ],
@@ -230,15 +263,20 @@ const channels: Record<InstallApp, PlatformChannels> = {
   dsh: {
     all: [
       packageChannel("dsh", "npm", "npm"),
-      command("npx (Web UI)", "npx @deepseek-ai/dsh web"),
+      command("npx (Web UI)", "npx @deepseek-ai/dsh web", "npxWebUi"),
       guide(
         "From source",
         "https://github.com/deepseek-ai/deepseek-harness#run-from-source",
+        { labelKey: "runFromSource" },
       ),
     ],
   },
   agy: {
-    all: [guide("Antigravity Desktop", "https://antigravity.google/download")],
+    all: [
+      guide("Antigravity Desktop", "https://antigravity.google/download", {
+        destination: "download",
+      }),
+    ],
     windows: [packageChannel("agy", "powershell", "PowerShell")],
   },
   omp: {
@@ -256,6 +294,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       guide(
         "GitHub Releases",
         "https://github.com/github/copilot-cli/releases/latest",
+        { destination: "release" },
       ),
     ],
     linux: [command("Homebrew", "brew install --cask copilot-cli")],

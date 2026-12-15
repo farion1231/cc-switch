@@ -558,22 +558,33 @@ export function InstallCommandsDialog({
             ) : channels.length ? (
               <ul className="min-h-0 shrink divide-y divide-border overflow-y-auto rounded-panel border border-border">
                 {channels.map((channel) => {
+                  const label = channel.labelKey
+                    ? t(`appsPage.installChannelLabels.${channel.labelKey}`, {
+                        defaultValue: channel.name,
+                      })
+                    : channel.name;
                   if (channel.command === undefined) {
-                    const { guide, name } = channel;
+                    const { guide, name, destination } = channel;
+                    const action =
+                      destination === "download"
+                        ? t("appsPage.installDownloadPage")
+                        : destination === "release"
+                          ? t("appsPage.installReleasePage")
+                          : t("appsPage.installDownload");
                     return (
                       <li
                         key={name}
                         className="flex flex-wrap items-center justify-between gap-2 px-3 py-3"
                       >
-                        <span className="text-body font-medium">{name}</span>
+                        <span className="text-body font-medium">{label}</span>
                         <Button
                           variant="neutral"
                           size="compact"
-                          aria-label={`${t("appsPage.installDownload")} ${name}`}
+                          aria-label={`${action} ${label}`}
                           onClick={() => openInstallPage(guide)}
                         >
                           <ExternalLink className="size-3.5" />
-                          {t("appsPage.installDownload")}
+                          {action}
                         </Button>
                       </li>
                     );
@@ -627,14 +638,12 @@ export function InstallCommandsDialog({
                       aria-busy={installing}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                        <span className="text-body font-medium">
-                          {channel.name}
-                        </span>
+                        <span className="text-body font-medium">{label}</span>
                         <div className="ml-auto flex items-center gap-1.5">
                           <Button
                             variant="neutral"
                             size="compact"
-                            aria-label={`${t("common.copy")} ${channel.name}`}
+                            aria-label={`${t("common.copy")} ${label}`}
                             onClick={() => void copyCommand(command)}
                           >
                             <Copy className="size-3.5" />
@@ -669,11 +678,11 @@ export function InstallCommandsDialog({
                                         manager:
                                           executableMethod === "yarn"
                                             ? "Yarn Classic (1.x)"
-                                            : channel.name,
+                                            : label,
                                       })
                                     : undefined
                                 }
-                                aria-label={`${t("settings.toolInstall")} ${channel.name}`}
+                                aria-label={`${t("settings.toolInstall")} ${label}`}
                                 onClick={() => void install(executableMethod)}
                               >
                                 {installing ? (
