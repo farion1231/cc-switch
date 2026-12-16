@@ -76,6 +76,8 @@ mod tray_panel;
 mod usage_events;
 mod usage_script;
 mod window_fit;
+#[cfg(target_os = "windows")]
+mod windows_launch_guard;
 mod workbuddy_config;
 mod zcode_config;
 
@@ -476,6 +478,9 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    windows_launch_guard::maybe_relaunch_without_redirection_guard();
+
     // WebKit caches its process-wide renderer settings before creating the first view.
     #[cfg(target_os = "linux")]
     let rendering = linux_rendering::configure_environment();
