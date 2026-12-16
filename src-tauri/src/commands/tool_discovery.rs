@@ -499,6 +499,16 @@ fn is_launchable_file(path: &Path) -> bool {
 }
 
 pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
+    let mut search_paths = tool_install_search_paths(tool);
+    extend_from_cli_path_env(&mut search_paths, effective_path_os());
+    for path in super::manager_bin_paths() {
+        push_unique_path(&mut search_paths, path);
+    }
+    search_paths.into_iter().collect()
+}
+
+/// Paths added by discovery itself, before the user's PATH and manager cache.
+fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     let home = crate::config::get_home_dir();
     let platform = current_install_platform();
 
@@ -813,12 +823,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
 
-    let path_env = effective_path_os();
-    extend_from_cli_path_env(&mut search_paths, path_env);
-    for path in super::manager_bin_paths() {
-        push_unique_path(&mut search_paths, path);
-    }
-    search_paths.into_iter().collect()
+    search_paths
 }
 
 #[cfg(target_os = "windows")]

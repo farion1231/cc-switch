@@ -2266,6 +2266,7 @@ fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool
                 std::env::consts::OS,
                 Some((Path::new(&install.path), &install.real)),
             ))
+        || is_local_node_modules_bin(tool, Path::new(&install.path), &install.real)
 }
 
 /// Build a preview only when the updater and its installation root are known.
@@ -3084,21 +3085,33 @@ fn render_volta_update_command(package: &str, manager: &Path, root: &Path) -> Op
     }
 }
 
-pub(super) fn is_local_node_modules_bin(path: &Path) -> bool {
+pub(super) fn is_local_node_modules_bin(tool: &str, path: &Path, real: &Path) -> bool {
     let Some(bin_dir) = path.parent() else {
         return false;
     };
     let Some(modules_dir) = bin_dir.parent() else {
         return false;
     };
-    bin_dir
+    let is_modules_bin = bin_dir
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.eq_ignore_ascii_case(".bin"))
         && modules_dir
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("node_modules"))
+            .is_some_and(|name| name.eq_ignore_ascii_case("node_modules"));
+    if !is_modules_bin {
+        return false;
+    }
+    // Yarn Classic also exposes global commands in node_modules/.bin. Verify
+    // both the package and its directory, since a project can link to it too.
+    !yarn_global_package(tool, path, real).is_some_and(|(root, _, _)| {
+        let global_bin = root.join("node_modules").join(".bin");
+        bin_dir == global_bin
+            || global_bin
+                .canonicalize()
+                .is_ok_and(|global| bin_dir.canonicalize().is_ok_and(|bin| bin == global))
+    })
 }
 
 pub(super) fn is_version_manager_shim(path: &Path) -> bool {
@@ -3157,7 +3170,6 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
                 &install.real,
                 &install.source,
             )
-            || is_local_node_modules_bin(Path::new(&install.path))
     }) {
         return UpdateCommand::Unmanaged;
     }

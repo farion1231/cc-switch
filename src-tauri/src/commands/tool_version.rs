@@ -354,7 +354,7 @@ pub(super) fn installation_supports_update_check(
 ) -> bool {
     if desktop_managed_codex_cli(tool, real)
         || desktop_managed_agy_cli(tool, launcher, real)
-        || is_local_node_modules_bin(launcher)
+        || is_local_node_modules_bin(tool, launcher, real)
     {
         return false;
     }

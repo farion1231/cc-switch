@@ -296,13 +296,15 @@ fn home_search_paths_use_native_separators() {
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
     let home = crate::config::get_home_dir();
-    let has_path = |paths: &[PathBuf], expected: &Path| {
+    let has_path = |paths: &IndexSet<PathBuf>, expected: &Path| {
         paths
             .iter()
             .any(|path| path.as_os_str() == expected.as_os_str())
     };
 
-    let claude_paths = build_tool_search_paths("claude");
+    // User PATH and the package-manager cache may contain undocumented channels.
+    // Only the paths added automatically are constrained by the catalog.
+    let claude_paths = tool_install_search_paths("claude");
     for expected in [
         home.join(".local").join("bin"),
         home.join(".npm-global").join("bin"),
@@ -325,7 +327,7 @@ fn home_search_paths_use_native_separators() {
         &home.join(".nix-profile").join("bin")
     ));
 
-    let opencode_paths = build_tool_search_paths("opencode");
+    let opencode_paths = tool_install_search_paths("opencode");
     assert!(has_path(
         &opencode_paths,
         &home.join(".vite-plus").join("bin")
@@ -337,7 +339,7 @@ fn home_search_paths_use_native_separators() {
     ));
 
     for undocumented_tool in ["mcode", "agy"] {
-        let paths = build_tool_search_paths(undocumented_tool);
+        let paths = tool_install_search_paths(undocumented_tool);
         assert!(!has_path(&paths, &home.join(".bun").join("bin")));
         assert!(!has_path(&paths, &home.join(".vite-plus").join("bin")));
         assert!(!has_path(&paths, &home.join(".nix-profile").join("bin")));
@@ -345,7 +347,7 @@ fn home_search_paths_use_native_separators() {
 
     #[cfg(not(target_os = "windows"))]
     for nix_tool in ["hermes", "openclaw", "omp"] {
-        let paths = build_tool_search_paths(nix_tool);
+        let paths = tool_install_search_paths(nix_tool);
         assert!(
             has_path(&paths, &home.join(".nix-profile").join("bin")),
             "missing .nix-profile/bin for {nix_tool}"
@@ -354,17 +356,20 @@ fn home_search_paths_use_native_separators() {
 
     #[cfg(target_os = "windows")]
     {
-        let openclaw_paths = build_tool_search_paths("openclaw");
+        let openclaw_paths = tool_install_search_paths("openclaw");
         assert!(!has_path(&openclaw_paths, &home.join(".bun").join("bin")));
         if let Some(local) = dirs::data_local_dir() {
             let winget_links = local.join("Microsoft").join("WinGet").join("Links");
             assert!(has_path(&claude_paths, &winget_links));
             assert!(has_path(&opencode_paths, &winget_links));
-            assert!(!has_path(&build_tool_search_paths("mcode"), &winget_links));
+            assert!(!has_path(
+                &tool_install_search_paths("mcode"),
+                &winget_links
+            ));
 
             let copilot_msi_dir = local.join("GitHubCopilotCLI");
             assert!(has_path(
-                &build_tool_search_paths("copilot"),
+                &tool_install_search_paths("copilot"),
                 &copilot_msi_dir
             ));
             assert!(!has_path(&claude_paths, &copilot_msi_dir));
@@ -375,7 +380,7 @@ fn home_search_paths_use_native_separators() {
         let choco_bin = program_data.join("chocolatey").join("bin");
         assert!(has_path(&opencode_paths, &choco_bin));
         assert!(!has_path(&claude_paths, &choco_bin));
-        assert!(!has_path(&build_tool_search_paths("mcode"), &choco_bin));
+        assert!(!has_path(&tool_install_search_paths("mcode"), &choco_bin));
     }
 }
 
@@ -2065,6 +2070,71 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
         infer_install_source_for_tool("opencode", &unrelated, &unrelated),
         "system"
     );
+}
+
+#[test]
+#[serial_test::serial]
+fn yarn_global_bin_updates_but_a_project_link_to_the_same_package_does_not() {
+    let temp = tempfile::tempdir().unwrap();
+    let global = temp.path().join("yarn/global");
+    let _env = crate::test_support::EnvVars::new().set("YARN_GLOBAL_FOLDER", &global);
+    let package = global.join("node_modules/@github/copilot");
+    let global_bin = global.join("node_modules/.bin");
+    let project_bin = temp.path().join("project/node_modules/.bin");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(global.join("yarn.lock"), "# yarn lockfile v1").unwrap();
+    std::fs::write(
+        global.join("package.json"),
+        r#"{"dependencies":{"@github/copilot":"1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"@github/copilot","version":"1.0.0","bin":"cli.js"}"#,
+    )
+    .unwrap();
+    let entry = package.join("cli.js");
+    std::fs::write(&entry, "fixture").unwrap();
+    let real = entry.canonicalize().unwrap();
+    for bin in [&global_bin, &project_bin] {
+        std::fs::create_dir_all(bin).unwrap();
+        std::fs::write(
+            bin.join(if cfg!(windows) { "yarn.cmd" } else { "yarn" }),
+            "",
+        )
+        .unwrap();
+        let launcher = bin.join("copilot");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&entry, &launcher).unwrap();
+        #[cfg(windows)]
+        std::fs::write(&launcher, "fixture").unwrap();
+        let source = infer_install_source_for_install("copilot", &launcher, &real);
+        assert_eq!(source, "yarn");
+        let install = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            real: real.clone(),
+            version: Some("1.0.0".into()),
+            runnable: true,
+            exited_with_error: false,
+            source: source.into(),
+            is_path_default: true,
+            error: None,
+        };
+        let supported =
+            installation_supports_update_check("copilot", &launcher, &real, Some("1.0.0"));
+        let selected = plan_selected_tool_update("copilot", &install);
+        let default = resolve_update_command("copilot", &[install]);
+        if bin == &global_bin {
+            assert!(supported);
+            let plan = selected.expect("Yarn global installation");
+            assert!(plan.command.contains("--global-folder"));
+            assert_eq!(default, UpdateCommand::Anchored(plan.command));
+        } else {
+            assert!(!supported);
+            assert!(selected.is_none());
+            assert_eq!(default, UpdateCommand::Unmanaged);
+        }
+    }
 }
 
 #[test]
