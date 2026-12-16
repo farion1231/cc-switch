@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isLinux } from "@/lib/platform";
 
 type Theme = "light" | "dark" | "system";
 
@@ -81,34 +82,98 @@ export function ThemeProvider({
       return;
     }
 
-    const isDark =
-      theme === "system"
-        ? window.matchMedia &&
-          window.matchMedia("(prefers-color-scheme: dark)").matches
-        : theme === "dark";
-    applyColorScheme(isDark);
-  }, [theme]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
+    if (theme !== "system") {
+      applyColorScheme(theme === "dark");
       return;
     }
 
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleChange = () => {
-      if (theme !== "system") {
+    const mediaQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const readMediaDark = () => Boolean(mediaQuery?.matches);
+
+    // Non-Linux platforms (macOS / Windows) receive live prefers-color-scheme
+    // updates via matchMedia; follow mediaQuery directly without async IPC races.
+    if (!isLinux()) {
+      const applyMediaTheme = (event?: MediaQueryListEvent) => {
+        applyColorScheme(
+          typeof event?.matches === "boolean" ? event.matches : readMediaDark(),
+        );
+      };
+
+      applyMediaTheme();
+      mediaQuery?.addEventListener("change", applyMediaTheme);
+      return () => {
+        mediaQuery?.removeEventListener("change", applyMediaTheme);
+      };
+    }
+
+    let isMounted = true;
+    let inFlight = false;
+    let pendingResync = false;
+
+    const applyTheme = (isDark: boolean) => {
+      if (!isMounted) return;
+      applyColorScheme(isDark);
+    };
+
+    const syncSystemTheme = async (queueIfInFlight = false) => {
+      if (!isMounted) return;
+      if (inFlight) {
+        if (queueIfInFlight) {
+          pendingResync = true;
+        }
         return;
       }
 
-      applyColorScheme(mediaQuery.matches);
+      inFlight = true;
+      try {
+        do {
+          pendingResync = false;
+          let resolved: boolean | null = null;
+          try {
+            const sysTheme = await invoke<string | null>("get_system_theme");
+            if (sysTheme === "dark") {
+              resolved = true;
+            } else if (sysTheme === "light") {
+              resolved = false;
+            }
+          } catch (e) {
+            console.debug(
+              "Failed to read system theme via get_system_theme:",
+              e,
+            );
+          }
+
+          if (!isMounted) return;
+          // A fresh media change arrived while this probe was in flight:
+          // discard the potentially stale result and re-probe immediately.
+          if (pendingResync) continue;
+
+          applyTheme(resolved ?? readMediaDark());
+        } while (pendingResync && isMounted);
+      } finally {
+        inFlight = false;
+      }
     };
 
-    if (theme === "system") {
-      handleChange();
-    }
+    // Initial sync
+    void syncSystemTheme();
 
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
+    const handleMediaChange = () => {
+      void syncSystemTheme(true);
+    };
+    mediaQuery?.addEventListener("change", handleMediaChange);
+
+    // Fallback periodic polling for Linux/KDE Portal theme changes
+    // which may not emit WebKit mediaQuery events.
+    const intervalId = setInterval(() => {
+      void syncSystemTheme();
+    }, 2000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(intervalId);
+      mediaQuery?.removeEventListener("change", handleMediaChange);
+    };
   }, [theme]);
 
   // Sync native window theme (Windows/macOS title bar)
