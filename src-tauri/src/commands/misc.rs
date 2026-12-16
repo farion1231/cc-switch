@@ -652,11 +652,13 @@ pub async fn get_tool_installation_updates(
                     } else {
                         None
                     };
-                    // The npm plan installs @latest. A newer prerelease shown by
+                    // The npm-family plan installs @latest. A newer prerelease shown by
                     // discovery does not authorize that plan to install stable.
                     let plan = plan
                         .and_then(|plan| {
-                            if plan.source == "npm" && latest_version.is_some() {
+                            if is_node_package_manager_source(&plan.source)
+                                && latest_version.is_some()
+                            {
                                 plan_selected_tool_update_for_version(
                                     tool,
                                     &install,
@@ -667,7 +669,7 @@ pub async fn get_tool_installation_updates(
                             }
                         })
                         .filter(|plan| {
-                            plan.source != "npm"
+                            !is_node_package_manager_source(&plan.source)
                                 || !latest_version
                                     .as_deref()
                                     .is_some_and(tool_version::version_is_prerelease)
@@ -734,8 +736,8 @@ fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result
     )?;
     #[cfg(target_os = "windows")]
     return Ok(format!(
-        "@chcp 65001>nul\r\n@echo off\r\ncall {}\r\nexit /b %errorlevel%",
-        plan.command
+        "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
+        windows_wrap_batch_command(&plan.command)
     ));
     #[cfg(not(target_os = "windows"))]
     Ok(format!("set -e\n{}", plan.command))
@@ -833,8 +835,8 @@ fn windows_terminal_method_allowed(
         .filter(|value| !value.is_empty())
         .unwrap_or("cmd");
     match method {
-        InstallMethod::Powershell => terminal == "powershell",
-        InstallMethod::Cmd => terminal == "cmd",
+        InstallMethod::Powershell => matches!(terminal, "powershell" | "wt"),
+        InstallMethod::Cmd => matches!(terminal, "cmd" | "wt"),
         _ => true,
     }
 }
@@ -931,15 +933,41 @@ fn extract_windows_powershell_installer_url(command: &str) -> Result<&str, Strin
 }
 
 #[cfg(any(target_os = "windows", test))]
+const WINDOWS_POWERSHELL_PRELUDE: &str = concat!(
+    r#"$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"; "#,
+    "$ProgressPreference = 'SilentlyContinue'; ",
+    "$global:__cc_switch_read_host_counts = @{}; ",
+    "$global:__cc_switch_read_host_total = 0; ",
+    "function global:Read-Host { ",
+    "param([Parameter(ValueFromRemainingArguments = $true)] $PromptArgs); ",
+    "$global:__cc_switch_read_host_total++; ",
+    "$key = [string]($PromptArgs -join ' '); ",
+    "$count = if ($global:__cc_switch_read_host_counts.ContainsKey($key)) { $global:__cc_switch_read_host_counts[$key] + 1 } else { 1 }; ",
+    "$global:__cc_switch_read_host_counts[$key] = $count; ",
+    "if ($count -gt 3 -or $global:__cc_switch_read_host_total -gt 16) { ",
+    "throw \"Non-interactive installer requires input: $key\" ",
+    "}; ",
+    "return '' ",
+    "}; ",
+);
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_powershell_non_interactive_script(body: &str) -> String {
+    format!(
+        "{WINDOWS_POWERSHELL_PRELUDE}try {{ {body} }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); $__cc_code = Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue; if ($__cc_code -and $__cc_code -ne 0) {{ exit $__cc_code }} else {{ exit 1 }} }}"
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn windows_powershell_batch(command: &str, launcher: &Path) -> Result<String, String> {
     let url = extract_windows_powershell_installer_url(command)?;
     let launcher = windows_shell_compatible_path(launcher);
     let executable = win_double_quote(&launcher.to_string_lossy().replace('%', "%%"));
     // Scope ErrorAction Stop to the download so upstream install.ps1 non-terminating
     // errors keep their default behavior while network failures abort before iex.
-    let script = format!(
-        "$env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; $__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"
-    );
+    let script = windows_powershell_non_interactive_script(&format!(
+        "$__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"
+    ));
     let encoded = tool_lifecycle_command::powershell_encoded_command(&script);
     Ok(format!(
         "@echo off\r\n@chcp 65001>nul\r\n{executable} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}\r\n"
@@ -1537,6 +1565,7 @@ pub async fn run_tool_lifecycle_action(
         {
             return Err("The update plan does not match the selected tool.".into());
         }
+        tool_node_requirement::ensure_selected_update_node(plan).await?;
     } else if matches!(action, ToolLifecycleAction::Update) {
         for tool in &requested {
             tool_node_requirement::ensure_update_node(tool).await?;
@@ -1558,7 +1587,8 @@ pub async fn run_tool_lifecycle_action(
     // 排队结束后再探测安装目标，与执行一起持锁，避免读到另一升级的中间状态。
     let progress = ToolLifecycleProgress::from_app(app, &requested);
     let queued = progress.clone();
-    TOOL_LIFECYCLE
+    let codex = requested.contains(&"codex");
+    let result = TOOL_LIFECYCLE
         .run_with_queue_notice(
             requested,
             move || queued.queued(),
@@ -1617,7 +1647,12 @@ pub async fn run_tool_lifecycle_action(
                 run_tool_lifecycle_silently(&command_line, label, &progress)
             },
         )
-        .await
+        .await;
+    if codex && result.is_ok() {
+        // 模型目录里的 GPT 行按 Codex 自带的列表写：升级后重读一次。
+        crate::services::provider::codex_official_models::recheck_bundled_after_upgrade();
+    }
+    result
 }
 
 /// 静默执行工具安装/更新脚本：直接捕获子进程输出并阻塞到命令真正结束，
@@ -1655,6 +1690,182 @@ fn run_tool_lifecycle_silently(
     finish_lifecycle_output(&output)
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn normalize_windows_proxy_url(raw: &str, cc_switch_port: u16) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let is_loopback = matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1" | "[::1]"
+    );
+    if is_loopback && parsed.port() == Some(cc_switch_port) {
+        return None;
+    }
+    Some(with_scheme)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_system_proxy(
+    proxy_server: &str,
+    cc_switch_port: u16,
+) -> (Option<String>, Option<String>) {
+    let trimmed = proxy_server.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if !trimmed.contains('=') {
+        let single = normalize_windows_proxy_url(trimmed, cc_switch_port);
+        return (single.clone(), single);
+    }
+    let mut http_proxy = None;
+    let mut https_proxy = None;
+    for entry in trimmed.split(';') {
+        let Some((scheme, value)) = entry.trim().split_once('=') else {
+            continue;
+        };
+        match scheme.trim().to_ascii_lowercase().as_str() {
+            "http" => {
+                http_proxy = normalize_windows_proxy_url(value, cc_switch_port);
+            }
+            "https" => {
+                https_proxy = normalize_windows_proxy_url(value, cc_switch_port);
+            }
+            _ => {}
+        }
+    }
+    if https_proxy.is_none() {
+        https_proxy = http_proxy.clone();
+    }
+    (http_proxy, https_proxy)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_proxy_override_to_no_proxy(override_str: Option<&str>) -> String {
+    let mut entries = Vec::new();
+    let mut push_unique = |item: &str| {
+        if !item.is_empty() && !entries.iter().any(|existing| existing == item) {
+            entries.push(item.to_string());
+        }
+    };
+    if let Some(raw) = override_str {
+        for part in raw.split(';') {
+            let item = part.trim();
+            if item.is_empty() {
+                continue;
+            }
+            if item.eq_ignore_ascii_case("<local>") {
+                push_unique("localhost");
+                push_unique("127.0.0.1");
+                push_unique("::1");
+            } else {
+                push_unique(item);
+            }
+        }
+    }
+    if entries.is_empty() {
+        return "localhost,127.0.0.1,::1".to_string();
+    }
+    entries.join(",")
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_git_bash_in_path(path_env: &str) -> Option<PathBuf> {
+    for dir in std::env::split_paths(path_env) {
+        if !dir.join("git.exe").is_file() {
+            continue;
+        }
+        let mut roots = vec![dir.clone()];
+        if let Some(parent) = dir.parent() {
+            roots.push(parent.to_path_buf());
+            if let Some(grandparent) = parent.parent() {
+                roots.push(grandparent.to_path_buf());
+            }
+        }
+        for root in roots {
+            for candidate in [
+                root.join("bin").join("bash.exe"),
+                root.join("usr").join("bin").join("bash.exe"),
+            ] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_system_proxy_env(cmd: &mut std::process::Command) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    if crate::proxy::http_client::get_current_proxy_url().is_some() {
+        return;
+    }
+    if ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+        .into_iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+    {
+        return;
+    }
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+    else {
+        return;
+    };
+    let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+    if enabled != 1 {
+        return;
+    }
+    let Ok(proxy_server): Result<String, _> = key.get_value("ProxyServer") else {
+        return;
+    };
+    let cc_switch_port = crate::proxy::http_client::get_proxy_port();
+    let (http_proxy, https_proxy) = parse_windows_system_proxy(&proxy_server, cc_switch_port);
+    if http_proxy.is_none() && https_proxy.is_none() {
+        return;
+    }
+    if let Some(url) = &http_proxy {
+        cmd.env("HTTP_PROXY", url);
+        cmd.env("http_proxy", url);
+    }
+    if let Some(url) = &https_proxy {
+        cmd.env("HTTPS_PROXY", url);
+        cmd.env("https_proxy", url);
+    }
+    if std::env::var_os("NO_PROXY").is_none_or(|v| v.is_empty())
+        && std::env::var_os("no_proxy").is_none_or(|v| v.is_empty())
+    {
+        let proxy_override: Option<String> = key.get_value("ProxyOverride").ok();
+        let no_proxy = windows_proxy_override_to_no_proxy(proxy_override.as_deref());
+        cmd.env("NO_PROXY", &no_proxy);
+        cmd.env("no_proxy", &no_proxy);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_git_bash_env(cmd: &mut std::process::Command, effective_path: &str) {
+    if std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    if let Some(bash_path) = find_git_bash_in_path(effective_path) {
+        cmd.env("CLAUDE_CODE_GIT_BASH_PATH", bash_path);
+    }
+}
+
 /// Windows 静默执行：command_line 是 .bat 内容（chcp 65001 + @echo off + call/wsl 行，CRLF 分隔），
 /// 写临时 .bat 后用 `cmd /C` 执行，`CREATE_NO_WINDOW` 抑制 console 窗口。
 #[cfg(target_os = "windows")]
@@ -1671,9 +1882,12 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let mut command = windows_lifecycle_command(&bat_file, &effective_path_string());
+    let effective_path = effective_path_string();
+    let mut command = windows_lifecycle_command(&bat_file, &effective_path);
     // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理（WSL 里的安装不经这里）。
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    apply_windows_system_proxy_env(&mut command);
+    apply_windows_git_bash_env(&mut command, &effective_path);
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
@@ -1706,6 +1920,47 @@ fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::proc
     command
 }
 
+/// Windows PowerShell 5.1 writes `#< CLIXML` to piped stderr whenever `-EncodedCommand` runs.
+/// Extract `<S S="Error">` lines as plain text; return `Some("")` if the CLIXML contains only
+/// progress/information records so `finish_lifecycle_output` can fall back to stdout.
+fn clean_powershell_clixml(raw: &str) -> Option<String> {
+    let trimmed = raw.trim_start();
+    if !trimmed.starts_with("#< CLIXML") {
+        return None;
+    }
+    let mut decoded = String::new();
+    let mut rest = trimmed;
+    while let Some(start) = rest.find("<S S=\"Error\">") {
+        let after_open = &rest[start + "<S S=\"Error\">".len()..];
+        let Some(end) = after_open.find("</S>") else {
+            break;
+        };
+        let segment = after_open[..end]
+            .replace("_x000D__x000A_", "\n")
+            .replace("_x000A_", "\n")
+            .replace("_x000D_", "\n")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        if !decoded.is_empty() && !decoded.ends_with('\n') && !segment.starts_with('\n') {
+            decoded.push('\n');
+        }
+        decoded.push_str(&segment);
+        rest = &after_open[end + "</S>".len()..];
+    }
+    Some(decoded.trim().to_string())
+}
+
+fn is_generic_installer_failure(stderr: &str) -> bool {
+    let trimmed = stderr.trim();
+    trimmed.lines().count() == 1
+        && trimmed
+            .to_ascii_lowercase()
+            .starts_with("installation failed")
+}
+
 /// 把子进程退出结果转成 `Result`：成功返回 `Ok`；失败提取 stderr（空则回退 stdout）
 /// 的末尾若干行作为错误详情，避免把整段安装日志塞进 toast。
 fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> {
@@ -1714,10 +1969,17 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     }
     let stderr = decode_command_output(&output.stderr);
     let stdout = decode_command_output(&output.stdout);
-    let raw = if stderr.trim().is_empty() {
-        stdout.trim()
+    let cleaned_stderr = clean_powershell_clixml(&stderr);
+    let stderr_text = cleaned_stderr.as_deref().unwrap_or(stderr.as_str()).trim();
+    let stdout_text = stdout.trim();
+    let combined;
+    let raw = if stderr_text.is_empty() {
+        stdout_text
+    } else if is_generic_installer_failure(stderr_text) && !stdout_text.is_empty() {
+        combined = format!("{}\n{stderr_text}", last_lines(stdout_text, 6));
+        combined.as_str()
     } else {
-        stderr.trim()
+        stderr_text
     };
     let detail = npm_bin_collision_detail(raw).unwrap_or_else(|| last_lines(raw, 8));
     Err(if detail.is_empty() {
@@ -2177,7 +2439,11 @@ async fn tool_installation_reports(
     if pin_updates {
         let client = crate::proxy::http_client::get();
         for report in &mut reports {
-            let Some(plan) = report.update_plan.as_ref().filter(|p| p.source == "npm") else {
+            let Some(plan) = report
+                .update_plan
+                .as_ref()
+                .filter(|p| is_node_package_manager_source(&p.source))
+            else {
                 continue;
             };
             let Some(install) = report
@@ -2731,10 +2997,64 @@ mod tests {
             app_install_command("codebuddy", InstallMethod::Pnpm, "linux"),
             Ok("pnpm add -g @tencent-ai/codebuddy-code")
         );
-        assert!(app_install_command("opencode", InstallMethod::NpmModern, "windows").is_err());
+        assert_eq!(
+            app_install_command("claude", InstallMethod::PnpmBuild, "windows"),
+            Ok("pnpm add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Pnpm, "windows"),
+            Ok("pnpm add -g @openai/codex@latest")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Yarn, "macos"),
+            Ok("yarn global add @openai/codex")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Bun, "linux"),
+            Ok("bun install -g @openai/codex@latest")
+        );
+        assert_eq!(
+            app_install_command("openclaw", InstallMethod::PnpmBuild, "windows"),
+            Ok("pnpm add -g --allow-build=openclaw openclaw@latest")
+        );
+        assert_eq!(
+            app_install_command("agy", InstallMethod::Homebrew, "macos"),
+            Ok("brew install --cask antigravity-cli")
+        );
+        assert!(app_install_command("agy", InstallMethod::Homebrew, "linux").is_err());
+        assert_eq!(
+            app_install_command("omp", InstallMethod::Homebrew, "linux"),
+            Ok("brew install can1357/tap/omp")
+        );
+        assert_eq!(
+            app_install_command("copilot", InstallMethod::Homebrew, "macos"),
+            Ok("brew install --cask copilot-cli")
+        );
+        assert!(app_install_command("copilot", InstallMethod::Homebrew, "linux").is_err());
+        for method in [
+            InstallMethod::NpmLegacy,
+            InstallMethod::NpmModern,
+            InstallMethod::Bun,
+            InstallMethod::PnpmBuild,
+            InstallMethod::Yarn,
+        ] {
+            let cmd = app_install_command("opencode", method, "windows")
+                .expect("opencode v2 package manager should be available on windows");
+            assert!(cmd.contains("@opencode/cli"));
+        }
+        for method in [
+            InstallMethod::Npm,
+            InstallMethod::Curl,
+            InstallMethod::Homebrew,
+        ] {
+            assert!(app_install_command("opencode", method, "windows").is_err());
+        }
         assert!(!pnpm_supports_allow_build("10.3.0"));
         assert!(pnpm_supports_allow_build("10.4.0"));
         assert!(app_install_command("workbuddy", InstallMethod::Homebrew, "macos").is_err());
+        for platform in ["macos", "linux", "windows"] {
+            assert!(app_install_command("dsh", InstallMethod::Yarn, platform).is_err());
+        }
         for platform in ["macos", "linux"] {
             assert_eq!(
                 app_install_command("qoder", InstallMethod::Homebrew, platform),
@@ -2807,9 +3127,13 @@ mod tests {
             InstallMethod::Powershell,
             Some("powershell")
         ));
-        assert!(!windows_terminal_method_allowed(
+        assert!(windows_terminal_method_allowed(
             InstallMethod::Powershell,
             Some("wt")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Powershell,
+            Some("unknown")
         ));
 
         assert!(windows_terminal_method_allowed(InstallMethod::Cmd, None));
@@ -2825,9 +3149,13 @@ mod tests {
             InstallMethod::Cmd,
             Some("powershell")
         ));
-        assert!(!windows_terminal_method_allowed(
+        assert!(windows_terminal_method_allowed(
             InstallMethod::Cmd,
             Some("wt")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Cmd,
+            Some("unknown")
         ));
 
         for terminal in [None, Some(""), Some("cmd"), Some("powershell"), Some("wt")] {
@@ -2884,6 +3212,11 @@ mod tests {
             assert!(!batch.contains("call "), "{batch}");
             let script = decode_ps_script(&batch);
             assert!(!script.contains("$ErrorActionPreference"), "{script}");
+            assert!(
+                script.contains("$ProgressPreference = 'SilentlyContinue'"),
+                "{script}"
+            );
+            assert!(script.contains("function global:Read-Host"), "{script}");
             assert!(
                 script.contains("Invoke-RestMethod -Uri 'https://"),
                 "{script}"
@@ -3411,6 +3744,193 @@ mod tests {
         );
         assert_eq!(npm_bin_collision_detail("npm error code E404"), None);
         assert_eq!(npm_bin_collision_detail("EEXIST without a path"), None);
+    }
+
+    #[test]
+    fn finish_lifecycle_output_decodes_powershell_clixml_stderr() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        use std::process::Output;
+
+        let failed_status = std::process::ExitStatus::from_raw(1);
+        let clixml_with_error = concat!(
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<Obj S=\"information\"><ToString>Pi was installed</ToString></Obj>",
+            "<S S=\"Error\">Write-Error : &lt;boom&gt; &amp; &amp;lt;tag&amp;gt;_x000D__x000A_</S>",
+            "<S S=\"Error\">At line:1 char:1_x000D__x000A_</S>",
+            "</Objs>"
+        );
+        let output = Output {
+            status: failed_status,
+            stdout: b"ignored stdout".to_vec(),
+            stderr: clixml_with_error.as_bytes().to_vec(),
+        };
+        let err = finish_lifecycle_output(&output).unwrap_err();
+        assert!(!err.contains("#< CLIXML"), "{err}");
+        assert!(!err.contains("<Objs"), "{err}");
+        assert!(err.contains("Write-Error : <boom> & &lt;tag&gt;"), "{err}");
+        assert!(err.contains("At line:1 char:1"), "{err}");
+
+        let clixml_info_only = concat!(
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<Obj S=\"information\"><ToString>Pi was installed</ToString></Obj>",
+            "</Objs>"
+        );
+        let fallback_output = Output {
+            status: failed_status,
+            stdout: b"installer failed on stdout\n".to_vec(),
+            stderr: clixml_info_only.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&fallback_output).unwrap_err(),
+            "installer failed on stdout"
+        );
+
+        let generic_wrapper = Output {
+            status: failed_status,
+            stdout: b"line 1\nnetwork timeout reaching downloads.claude.ai\n".to_vec(),
+            stderr: b"Installation failed (exit code 1)\n".to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&generic_wrapper).unwrap_err(),
+            "line 1\nnetwork timeout reaching downloads.claude.ai\nInstallation failed (exit code 1)"
+        );
+    }
+
+    #[test]
+    fn windows_system_proxy_and_git_bash_helpers_handle_common_layouts() {
+        assert_eq!(
+            parse_windows_system_proxy("127.0.0.1:10809", 15721),
+            (
+                Some("http://127.0.0.1:10809".to_string()),
+                Some("http://127.0.0.1:10809".to_string()),
+            )
+        );
+        assert_eq!(
+            parse_windows_system_proxy(
+                "http=127.0.0.1:8080;https=127.0.0.1:8443;socks=127.0.0.1:1080",
+                15721
+            ),
+            (
+                Some("http://127.0.0.1:8080".to_string()),
+                Some("http://127.0.0.1:8443".to_string()),
+            )
+        );
+        assert_eq!(
+            parse_windows_system_proxy("127.0.0.1:15721", 15721),
+            (None, None)
+        );
+        assert_eq!(
+            windows_proxy_override_to_no_proxy(Some("localhost;192.168.*;<local>;127.0.0.1")),
+            "localhost,192.168.*,127.0.0.1,::1"
+        );
+        assert_eq!(
+            windows_proxy_override_to_no_proxy(None),
+            "localhost,127.0.0.1,::1"
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let git_root = root.path().join("Git");
+        let git_cmd = git_root.join("cmd");
+        let git_bin = git_root.join("bin");
+        std::fs::create_dir_all(&git_cmd).unwrap();
+        std::fs::create_dir_all(&git_bin).unwrap();
+        std::fs::write(git_cmd.join("git.exe"), "").unwrap();
+        let bash = git_bin.join("bash.exe");
+        std::fs::write(&bash, "").unwrap();
+        let joined = std::env::join_paths([git_cmd]).unwrap();
+        assert_eq!(find_git_bash_in_path(&joined.to_string_lossy()), Some(bash));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_powershell_prelude_accepts_default_read_host_and_breaks_prompt_loops() {
+        let launcher = resolve_windows_powershell().expect("PowerShell should exist on Windows");
+        let launcher_path = windows_shell_compatible_path(&launcher);
+        let exe = win_double_quote(&launcher_path.to_string_lossy().replace('%', "%%"));
+        let root = tempfile::tempdir().unwrap();
+        let system_dir = std::env::var_os("SystemRoot").unwrap();
+
+        let accept_body = concat!(
+            "Set-StrictMode -Version Latest; ",
+            "$answer = Read-Host 'Add C:\\pi\\bin to your user PATH now? [Y/n]'; ",
+            "if (-not $answer -or $answer -notmatch '^(n|no)$') { Write-Output 'PATH_ACCEPTED' } else { exit 2 }"
+        );
+        let accept_encoded = tool_lifecycle_command::powershell_encoded_command(
+            &windows_powershell_non_interactive_script(accept_body),
+        );
+        let accept_bat = root.path().join("accept.bat");
+        std::fs::write(
+            &accept_bat,
+            format!(
+                "@echo off\r\n@chcp 65001>nul\r\n{exe} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {accept_encoded}\r\n"
+            ),
+        )
+        .unwrap();
+        let accept_out = windows_lifecycle_command(&accept_bat, &effective_path_string())
+            .current_dir(&system_dir)
+            .output()
+            .unwrap();
+        assert!(accept_out.status.success(), "{accept_out:?}");
+        assert_eq!(
+            decode_command_output(&accept_out.stdout).trim(),
+            "PATH_ACCEPTED"
+        );
+
+        let loop_body = "Set-StrictMode -Version Latest; while ($true) { $a = Read-Host 'Enter y'; if ($a -eq 'y') { break } }";
+        let loop_encoded = tool_lifecycle_command::powershell_encoded_command(
+            &windows_powershell_non_interactive_script(loop_body),
+        );
+        let loop_bat = root.path().join("loop.bat");
+        std::fs::write(
+            &loop_bat,
+            format!(
+                "@echo off\r\n@chcp 65001>nul\r\n{exe} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {loop_encoded}\r\n"
+            ),
+        )
+        .unwrap();
+        let loop_out = windows_lifecycle_command(&loop_bat, &effective_path_string())
+            .current_dir(&system_dir)
+            .output()
+            .unwrap();
+        assert!(!loop_out.status.success());
+        let err = finish_lifecycle_output(&loop_out).unwrap_err();
+        assert!(
+            err.contains("Non-interactive installer requires input: Enter y"),
+            "{err}"
+        );
+        assert!(!err.contains("#< CLIXML"), "{err}");
+
+        let claude_like_body = "Set-StrictMode -Version Latest; $ErrorActionPreference = 'Stop'; Write-Output 'real error from binary'; Write-Error 'Installation failed (exit code 1)'; exit 1";
+        let claude_encoded = tool_lifecycle_command::powershell_encoded_command(
+            &windows_powershell_non_interactive_script(claude_like_body),
+        );
+        let claude_bat = root.path().join("claude_like.bat");
+        std::fs::write(
+            &claude_bat,
+            format!(
+                "@echo off\r\n@chcp 65001>nul\r\n{exe} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {claude_encoded}\r\n"
+            ),
+        )
+        .unwrap();
+        let claude_out = windows_lifecycle_command(&claude_bat, &effective_path_string())
+            .current_dir(&system_dir)
+            .output()
+            .unwrap();
+        assert!(!claude_out.status.success());
+        let claude_stderr = decode_command_output(&claude_out.stderr);
+        assert!(!claude_stderr.contains("#< CLIXML"), "{claude_stderr}");
+        assert!(!claude_stderr.contains("_total -gt 16"), "{claude_stderr}");
+        assert_eq!(
+            finish_lifecycle_output(&claude_out).unwrap_err(),
+            "real error from binary\nInstallation failed (exit code 1)"
+        );
     }
 
     fn mcode_custom_install(

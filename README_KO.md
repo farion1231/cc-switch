@@ -217,11 +217,6 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 Right Code에 감사드립니다! Right Code는 Claude Code, Codex, Gemini 등 모델의 라우팅 서비스를 안정적으로 제공하며, 종량제와 월 구독 과금 옵션을 모두 이용할 수 있습니다. 충전 시 세금계산서를 발행할 수 있고, 기업 및 팀 사용자는 전담 1:1 지원을 받을 수 있습니다. Right Code는 CC Switch 사용자를 위한 전용 할인도 제공합니다. <a href="https://www.rightapi.ai/register?aff=CCSWITCH">이 링크</a>로 가입하면 충전할 때마다 결제 금액의 5%에 해당하는 종량제 크레딧을 받습니다.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 Cubence에 감사드립니다! Cubence는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, Claude Code, Codex, Gemini 등의 릴레이 서비스를 종량제와 월 요금제 등 유연한 과금 옵션과 함께 제공합니다. Cubence는 CC Switch 사용자에게 특별 할인을 제공합니다. <a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">이 링크</a>로 가입하고 충전할 때 "CCSWITCH" 프로모션 코드를 입력하면 모든 충전에서 10% 할인을 받을 수 있습니다!</td>
 </tr>

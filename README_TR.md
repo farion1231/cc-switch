@@ -217,11 +217,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için Right Code'a teşekkürler! Right Code; Claude Code, Codex ve Gemini gibi modeller için güvenilir biçimde yönlendirme hizmeti sunar ve kullandıkça öde ile aylık abonelik faturalandırma seçenekleri vardır. Yükleme sonrası fatura kesilebilir; kurumsal ve ekip kullanıcıları birebir özel destek alabilir. Right Code ayrıca CC Switch kullanıcılarına özel bir indirim sunar: <a href="https://www.rightapi.ai/register?aff=CCSWITCH">bu bağlantıdan</a> kayıt olun; her yüklemede ödediğiniz tutarın %5'ine denk gelen kullandıkça öde kredisi kazanırsınız.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için Cubence'e teşekkürler! Cubence; Claude Code, Codex, Gemini ve daha fazlası için aktarma hizmeti sunan, kullandıkça öde ve aylık planlar gibi esnek faturalandırma seçenekleri bulunan güvenilir ve verimli bir API aktarma hizmeti sağlayıcısıdır. Cubence, CC Switch kullanıcılarına özel indirimler sunar: <a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">bu bağlantıyı</a> kullanarak kayıt olun ve yükleme sırasında "CCSWITCH" promosyon kodunu girerek her yüklemede %10 indirim kazanın!</td>
 </tr>

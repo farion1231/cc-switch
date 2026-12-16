@@ -200,13 +200,7 @@ pub(super) async fn get_single_tool_version_impl(
         desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real)
     });
     #[cfg(target_os = "macos")]
-    let desktop_installation = if tool == "codex"
-        && (should_fallback_to_macos_codex_desktop(
-            tool,
-            local_version.as_deref(),
-            installed_but_broken,
-        ) || desktop_managed)
-    {
+    let desktop_installation = if tool == "codex" {
         tokio::task::spawn_blocking(crate::codex_config::codex_macos_official_installation)
             .await
             .ok()
