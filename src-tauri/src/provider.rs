@@ -1170,6 +1170,53 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 DeepSeek Harness（Dsh）的子供应商。协议直接用 `api` 值，默认 `openai-completions`。
+    pub fn to_dsh_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::Dsh) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::Dsh)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let model = cfg.model.clone().unwrap_or_else(|| {
+            if api == "anthropic-messages" {
+                "claude-sonnet-4-20250514".to_string()
+            } else {
+                "gpt-4o".to_string()
+            }
+        });
+
+        let settings_config = serde_json::json!({
+            "name": self.name,
+            "kind": "custom",
+            "enabled": true,
+            "api": api,
+            "options": { "baseURL": self.base_url, "apiKey": self.api_key },
+            "models": { model.clone(): { "name": model } },
+        });
+
+        Some(Provider {
+            id: format!("universal-dsh-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 Mcode 的子供应商（config.yaml 的 `custom_provider` 下的一项）。协议直接用 `api` 值，
     /// 默认 `openai-completions`。
     pub fn to_mcode_provider(&self) -> Option<Provider> {
@@ -1919,6 +1966,39 @@ impl UniversalTarget for McodeUniversalTarget {
 }
 
 static MCODE_TARGET: McodeUniversalTarget = McodeUniversalTarget;
+struct DshUniversalTarget;
+
+impl UniversalTarget for DshUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Dsh
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_dsh_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // Upsert across every DSH profile (create = false). The commit closure is a no-op:
+        // the sync layer saves the database row itself.
+        crate::dsh_config::save_and_commit(
+            &child.id,
+            Some(child.settings_config.clone()),
+            false,
+            || Ok(()),
+        )
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::dsh_config::save_and_commit(child_id, None, false, || Ok(()))
+    }
+}
+
+static DSH_TARGET: DshUniversalTarget = DshUniversalTarget;
+
 
 
 
@@ -1926,7 +2006,7 @@ static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 9] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 10] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
@@ -1935,6 +2015,7 @@ static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 9] = [
     &HERMES_TARGET,
     &PI_TARGET,
     &MCODE_TARGET,
+    &DSH_TARGET,
     &OMP_TARGET,
 ];
 

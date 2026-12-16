@@ -59,6 +59,7 @@ export function UniversalProviderFormModal({
   const [hermesEnabled, setHermesEnabled] = useState(false);
   const [ompEnabled, setOmpEnabled] = useState(false);
   const [mcodeEnabled, setMcodeEnabled] = useState(false);
+  const [dshEnabled, setDshEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -89,6 +90,7 @@ export function UniversalProviderFormModal({
       setHermesEnabled(editingProvider.apps.hermes ?? false);
       setOmpEnabled(editingProvider.apps.omp ?? false);
       setMcodeEnabled(editingProvider.apps.mcode ?? false);
+      setDshEnabled(editingProvider.apps.dsh ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -114,6 +116,7 @@ export function UniversalProviderFormModal({
       setHermesEnabled(defaultPreset.defaultApps.hermes ?? false);
       setOmpEnabled(defaultPreset.defaultApps.omp ?? false);
       setMcodeEnabled(defaultPreset.defaultApps.mcode ?? false);
+      setDshEnabled(defaultPreset.defaultApps.dsh ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -133,6 +136,7 @@ export function UniversalProviderFormModal({
         setHermesEnabled(preset.defaultApps.hermes ?? false);
         setOmpEnabled(preset.defaultApps.omp ?? false);
         setMcodeEnabled(preset.defaultApps.mcode ?? false);
+        setDshEnabled(preset.defaultApps.dsh ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -142,7 +146,17 @@ export function UniversalProviderFormModal({
   // 更新模型配置
   const updateModel = useCallback(
     (
-      app: "claude" | "codex" | "gemini" | "openclaw" | "pi" | "opencode" | "hermes" | "omp" | "mcode",
+      app:
+        | "claude"
+        | "codex"
+        | "gemini"
+        | "openclaw"
+        | "pi"
+        | "opencode"
+        | "hermes"
+        | "omp"
+        | "mcode"
+        | "dsh",
       field: string,
       value: string,
     ) => {
@@ -238,6 +252,7 @@ requires_openai_auth = true`;
             hermes: hermesEnabled,
             omp: ompEnabled,
             mcode: mcodeEnabled,
+            dsh: dshEnabled,
             pi: piEnabled,
           },
           models,
@@ -261,6 +276,7 @@ requires_openai_auth = true`;
         hermes: hermesEnabled,
         omp: ompEnabled,
         mcode: mcodeEnabled,
+        dsh: dshEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -286,6 +302,7 @@ requires_openai_auth = true`;
     hermesEnabled,
     ompEnabled,
     mcodeEnabled,
+    dshEnabled,
     models,
     selectedPreset,
     onSave,
@@ -315,6 +332,7 @@ requires_openai_auth = true`;
             hermes: hermesEnabled,
             omp: ompEnabled,
             mcode: mcodeEnabled,
+            dsh: dshEnabled,
             pi: piEnabled,
           },
           models,
@@ -338,6 +356,7 @@ requires_openai_auth = true`;
         hermes: hermesEnabled,
         omp: ompEnabled,
         mcode: mcodeEnabled,
+        dsh: dshEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -362,6 +381,7 @@ requires_openai_auth = true`;
     hermesEnabled,
     ompEnabled,
     mcodeEnabled,
+    dshEnabled,
     models,
     selectedPreset,
   ]);
@@ -622,6 +642,15 @@ requires_openai_auth = true`;
               <Switch
                 checked={mcodeEnabled}
                 onCheckedChange={setMcodeEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">DeepSeek Harness</span>
+              </div>
+              <Switch
+                checked={dshEnabled}
+                onCheckedChange={setDshEnabled}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
@@ -887,6 +916,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.mcode?.model || ""}
                     onChange={(e) => updateModel("mcode", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* DeepSeek Harness 模型（累加式应用：协议与模型） */}
+          {dshEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">DeepSeek Harness</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.dsh?.api || ""}
+                    onChange={(e) => updateModel("dsh", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.dsh?.model || ""}
+                    onChange={(e) => updateModel("dsh", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>

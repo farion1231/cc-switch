@@ -5528,6 +5528,65 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_dsh_profiles_and_keeps_user_providers() {
+        with_test_home(|state, home| {
+            let dsh_home = home.join("dsh-home");
+            let _dsh = EnvVars::new().set("DSH_HOME", &dsh_home);
+            for name in ["web", "desktop", "headless", "acp"] {
+                let path = dsh_home.join("profiles").join(name).join("cordis.patch.yml");
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, "[]\n").unwrap();
+            }
+            let user = json!({
+                "name": "User",
+                "kind": "custom",
+                "enabled": true,
+                "api": "openai-completions",
+                "options": { "baseURL": "https://user.example/v1", "apiKey": "user-key" },
+                "models": { "own-model": { "name": "own-model" } },
+            });
+            crate::dsh_config::set_provider("user-dsh", user).unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Dsh, true);
+            universal.models.set_typed(
+                &AppType::Dsh,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("anthropic-messages".into()),
+                    model: Some("claude-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::dsh_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-dsh"), "user provider kept");
+            let entry = providers
+                .get("universal-dsh-gw")
+                .expect("dsh live entry");
+            assert_eq!(entry["api"], json!("anthropic-messages"));
+            assert_eq!(entry["options"]["baseURL"], json!("https://gw.example/v1"));
+
+            universal.apps.set_enabled(&AppType::Dsh, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            let providers = crate::dsh_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-dsh"));
+            assert!(!providers.contains_key("universal-dsh-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(

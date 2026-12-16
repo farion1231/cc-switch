@@ -956,6 +956,7 @@ export interface UniversalProviderApps {
   hermes?: boolean;
   omp?: boolean;
   mcode?: boolean;
+  dsh?: boolean;
 }
 
 // 累加式应用（OpenClaw、Pi）的模型配置
@@ -996,6 +997,7 @@ export interface UniversalProviderModels {
   hermes?: AdditiveModelConfig;
   omp?: AdditiveModelConfig;
   mcode?: AdditiveModelConfig;
+  dsh?: AdditiveModelConfig;
 }
 
 // 统一供应商（跨应用共享配置）
