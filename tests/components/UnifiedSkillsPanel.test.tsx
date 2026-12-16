@@ -781,7 +781,7 @@ describe("UnifiedSkillsPanel", () => {
       screen.getByRole("textbox", { name: "skills.installedSearchAriaLabel" }),
     ).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole("button", { name: "common.cancel" }),
+      screen.getByRole("button", { name: "skillsPage.selection.clear" }),
     );
     expect(screen.getByText("skillsPage.filter.updates")).toBeInTheDocument();
 
