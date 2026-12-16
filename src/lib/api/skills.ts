@@ -186,6 +186,7 @@ export interface SkillsShDiscoverableSkill {
 export interface SkillsShSearchResult {
   skills: SkillsShDiscoverableSkill[];
   totalCount: number;
+  hasMore?: boolean;
   query: string;
 }
 

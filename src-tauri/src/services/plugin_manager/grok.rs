@@ -80,7 +80,10 @@ fn parse_entry(item: &Value, config_text: &str, wsl_root: Option<&Path>) -> Opti
         installed_id: None,
         catalog_id: None,
         install_path: path,
-        updated_at: None,
+        updated_at: str_field(item, "updatedAt"),
+        repository: super::declared_repository(item).or(manifest.repository),
+        monthly_downloads: None,
+        weekly_downloads: None,
         name,
     })
 }

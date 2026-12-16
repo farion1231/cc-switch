@@ -1,3 +1,15 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useQuery } from "@tanstack/react-query";
+import {
+  CatalogControls,
+  CatalogValue,
+} from "@/components/catalog/CatalogControls";
+import {
+  repositoryLabel,
+  repositorySorts,
+  skillRepository,
+  useCatalog,
+} from "@/components/catalog/catalog";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
@@ -39,7 +51,6 @@ import type {
   InstalledSkill,
   SkillRepo,
   SkillRepoFailure,
-  SkillsShDiscoverableSkill,
 } from "@/lib/api/skills";
 import {
   formatSkillError,
@@ -66,6 +77,7 @@ type InstallRunner = <T extends { id: string }>(
 }>;
 
 const SKILLSSH_PAGE_SIZE = 20;
+const SKILLSSH_SEARCH_CAP = 200;
 const POPOVER_CLASS =
   "z-[110] rounded-panel border border-border bg-surface p-1 text-fg-1 shadow-v7-md outline-none";
 
@@ -149,6 +161,12 @@ interface SkillsPageProps {
   initialQuery?: string;
 }
 
+interface TrendingSkill {
+  source: string;
+  skillId: string;
+  installs?: number;
+}
+
 interface DiscoverRow {
   key: string;
   name: string;
@@ -223,10 +241,7 @@ export function SkillsPage({
     "all",
   );
   const [skillsShQuery, setSkillsShQuery] = useState("");
-  const [skillsShOffset, setSkillsShOffset] = useState(0);
-  const [skillsShPages, setSkillsShPages] = useState<
-    Map<number, SkillsShDiscoverableSkill[]>
-  >(() => new Map());
+  const [skillsShLimit, setSkillsShLimit] = useState(SKILLSSH_PAGE_SIZE);
   const [installing, setInstalling] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Record<string, string>>({});
 
@@ -249,80 +264,53 @@ export function SkillsPage({
     data: skillsShResult,
     isLoading: loadingSkillsSh,
     isFetching: fetchingSkillsSh,
-    isPlaceholderData: placeholderSkillsSh,
     isError: skillsShError,
-    dataUpdatedAt: skillsShUpdatedAt,
     refetch: refetchSkillsSh,
-  } = useSearchSkillsSh(skillsShQuery, SKILLSSH_PAGE_SIZE, skillsShOffset);
+  } = useSearchSkillsSh(skillsShQuery, skillsShLimit, 0);
   const installMutation = useInstallSkill();
   const { setRepoEnabled } = useSkillRepoActions();
 
-  // 按 offset 存每一页：同一页后台重拉（窗口聚焦/重连）时原地替换，不重复追加；
-  // 带上 skillsShUpdatedAt 确保返回相同数据时也同步更新。
-  useEffect(() => {
-    if (skillsShResult && !placeholderSkillsSh) {
-      setSkillsShPages((prev) => {
-        const next = skillsShOffset === 0 ? new Map() : new Map(prev);
-        next.set(skillsShOffset, skillsShResult.skills);
-        return next;
-      });
-    }
-  }, [skillsShResult, skillsShOffset, placeholderSkillsSh, skillsShUpdatedAt]);
-
-  const accumulated = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: SkillsShDiscoverableSkill[] = [];
-    const offsets = [...skillsShPages.keys()].sort((a, b) => a - b);
-    for (const offset of offsets) {
-      for (const item of skillsShPages.get(offset) ?? []) {
-        if (seen.has(item.key)) continue;
-        seen.add(item.key);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [skillsShPages]);
+  const searchResults =
+    skillsShResult?.query.toLowerCase() === skillsShQuery.toLowerCase()
+      ? skillsShResult
+      : undefined;
+  const accumulated = searchResults?.skills;
 
   const isSkillsSh = source === "skillssh";
+  const trends = useQuery({
+    queryKey: ["catalog-trending-skills"],
+    queryFn: () => invoke<TrendingSkill[]>("get_catalog_trending_skills"),
+    enabled: isSkillsSh,
+    staleTime: 15 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const showLeaderboard = isSkillsSh && !skillsShQuery;
+  const trendRanks = useMemo(
+    () =>
+      new Map(
+        (trends.data ?? []).map((item, index) => [
+          `${item.source}/${item.skillId}`.toLowerCase(),
+          index + 1,
+        ]),
+      ),
+    [trends.data],
+  );
   const enabledRepos = repos.filter((repo) => repo.enabled);
-  const refetchPageZeroRef = useRef(false);
-
-  useEffect(() => {
-    if (skillsShOffset === 0 && refetchPageZeroRef.current) {
-      refetchPageZeroRef.current = false;
-      void refetchSkillsSh();
-    }
-  }, [skillsShOffset, refetchSkillsSh]);
-
   const submitSkillsSh = () => {
     const trimmed = query.trim();
-    if (trimmed.length < 2) return;
-    if (trimmed === skillsShQuery && skillsShOffset === 0) return;
-    setSkillsShOffset(0);
-    setSkillsShPages(new Map());
+    if (trimmed && trimmed.length < 2) return;
+    if (trimmed !== skillsShQuery) setSkillsShLimit(SKILLSSH_PAGE_SIZE);
     setSkillsShQuery(trimmed);
   };
 
-  // 第一页失败时 query key 没变，光把 offset 设回 0 什么都不会发生，要显式重新请求
   const retrySkillsSh = () => {
-    setSkillsShPages(new Map());
-    if (skillsShOffset === 0) {
-      void refetchSkillsSh();
-    } else {
-      refetchPageZeroRef.current = true;
-      setSkillsShOffset(0);
-    }
+    void refetchSkillsSh();
   };
 
-  // 页头刷新：不先清空已展示的列表；翻过页时回到第一页并强制重拉（不吃 5 分钟缓存）
   const refreshSkillsSh = () => {
-    if (skillsShQuery.length < 2) return;
-    if (skillsShOffset === 0) {
-      void refetchSkillsSh();
-    } else {
-      refetchPageZeroRef.current = true;
-      setSkillsShOffset(0);
-    }
+    if (skillsShQuery) void refetchSkillsSh();
+    else void trends.refetch();
   };
 
   const refreshSkillsShRef = useRef(refreshSkillsSh);
@@ -331,11 +319,17 @@ export function SkillsPage({
   useEffect(() => {
     if (!isSkillsSh || !onSkillsShRefreshChange) return;
     onSkillsShRefreshChange({
-      canRefresh: skillsShQuery.length >= 2,
-      refreshing: fetchingSkillsSh,
+      canRefresh: true,
+      refreshing: fetchingSkillsSh || trends.isFetching,
       refresh: () => refreshSkillsShRef.current(),
     });
-  }, [isSkillsSh, skillsShQuery, fetchingSkillsSh, onSkillsShRefreshChange]);
+  }, [
+    isSkillsSh,
+    skillsShQuery,
+    fetchingSkillsSh,
+    trends.isFetching,
+    onSkillsShRefreshChange,
+  ]);
 
   // ─── 已安装 / 目录名占用 ────────────────────────────────────────────
   const installedByKey = useMemo(() => {
@@ -415,7 +409,22 @@ export function SkillsPage({
 
   const skillsShRows: DiscoverRow[] = useMemo(
     () =>
-      accumulated.map((item) => ({
+      (showLeaderboard
+        ? (trends.data ?? []).map((item) => {
+            const [repoOwner, repoName] = item.source.split("/");
+            return {
+              key: `${item.source}/${item.skillId}`,
+              name: item.skillId,
+              directory: item.skillId,
+              repoOwner,
+              repoName,
+              repoBranch: "main",
+              installs: item.installs,
+              readmeUrl: `https://github.com/${item.source}`,
+            };
+          })
+        : (accumulated ?? [])
+      ).map((item) => ({
         key: item.key,
         name: item.name,
         directory: item.directory,
@@ -434,7 +443,7 @@ export function SkillsPage({
           readmeUrl: item.readmeUrl,
         },
       })),
-    [accumulated],
+    [accumulated, showLeaderboard, trends.data],
   );
 
   const statusOf = (row: DiscoverRow) => {
@@ -454,23 +463,59 @@ export function SkillsPage({
   };
 
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleRows = useMemo(() => {
-    if (isSkillsSh) return skillsShRows;
-    return repoRows.filter((row) => {
-      if (statusFilter === "uninstalled" && statusOf(row).kind !== "available")
-        return false;
-      if (!normalizedQuery) return true;
-      return (row.searchHaystack ?? "").includes(normalizedQuery);
-    });
+  const browseRows = useMemo(() => {
+    const rows = isSkillsSh ? skillsShRows : repoRows;
+    return rows
+      .filter(
+        (row) =>
+          isSkillsSh ||
+          !normalizedQuery ||
+          (row.searchHaystack ?? "").includes(normalizedQuery),
+      )
+      .map((row) => {
+        const status = statusOf(row).kind;
+        return {
+          item: row,
+          name: row.name,
+          repository: skillRepository(row.skill),
+          installs: row.installs,
+          trending: trendRanks.get(
+            `${row.repoOwner}/${row.repoName}/${row.directory}`.toLowerCase(),
+          ),
+          facets: { status },
+        };
+      })
+      .filter(
+        (entry) =>
+          statusFilter === "all" ||
+          isSkillsSh ||
+          entry.facets.status === "available",
+      );
   }, [
     isSkillsSh,
     skillsShRows,
     repoRows,
     statusFilter,
     normalizedQuery,
+    trendRanks,
     installedByKey,
     installedByDir,
   ]);
+  const catalog = useCatalog(browseRows, {
+    scope: `skills-${source}`,
+    sortFields: [
+      "default",
+      "name",
+      "repository",
+      ...repositorySorts,
+      ...(isSkillsSh ? (["installs", "trending"] as const) : []),
+    ],
+    facets: isSkillsSh ? ["repository", "status"] : ["repository"],
+  });
+  const visibleRows = useMemo(
+    () => catalog.rows.map(({ item }) => item),
+    [catalog.rows],
+  );
 
   // 列表虚拟化：几个仓库加起来上千行，只渲染可视区域和前后各几行（每行固定 56）
   const listScrollRef = useRef<HTMLDivElement>(null);
@@ -480,7 +525,13 @@ export function SkillsPage({
     : enabledRepos.map(repoFailureKey).sort().join("\n");
   useLayoutEffect(() => {
     if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
-  }, [resultQuery, statusFilter, repoFilterKey]);
+  }, [
+    resultQuery,
+    statusFilter,
+    repoFilterKey,
+    catalog.stateKey,
+    catalog.metrics,
+  ]);
 
   const rowVirtualizer = useVirtualizer({
     count: visibleRows.length,
@@ -557,20 +608,30 @@ export function SkillsPage({
         });
 
   const loadingList = isSkillsSh
-    ? (loadingSkillsSh || fetchingSkillsSh) && accumulated.length === 0
+    ? showLeaderboard
+      ? trends.isPending
+      : (loadingSkillsSh || fetchingSkillsSh) && !accumulated?.length
     : loadingDiscoverable || (fetchingDiscoverable && !discoverable?.length);
 
   const hasMoreSkillsSh =
     isSkillsSh &&
-    skillsShResult &&
-    accumulated.length < skillsShResult.totalCount;
+    !showLeaderboard &&
+    Boolean(searchResults?.hasMore && skillsShLimit < SKILLSSH_SEARCH_CAP);
 
   const renderEmpty = () => {
     let title = "";
     let body = "";
     let buttons: Array<{ label: string; onClick: () => void }> = [];
-    if (isSkillsSh) {
-      if (skillsShQuery.length < 2) {
+    if (catalog.filtersActive && browseRows.length > 0) {
+      title = t("catalog.noMatches");
+      buttons = [{ label: t("catalog.clearFilters"), onClick: catalog.clear }];
+    } else if (isSkillsSh) {
+      if (showLeaderboard && trends.isError) {
+        title = t("catalog.trendingFailed");
+        buttons = [
+          { label: t("common.retry"), onClick: () => void trends.refetch() },
+        ];
+      } else if (showLeaderboard) {
         body = t("skillsPage.discover.skillsShHint");
       } else if (skillsShError) {
         title = t("skills.skillssh.error");
@@ -683,7 +744,13 @@ export function SkillsPage({
           className="w-[320px] min-w-[180px] shrink"
           inputId={`sk-${source}-search`}
           value={query}
-          onValueChange={setQuery}
+          onValueChange={(next) => {
+            setQuery(next);
+            if (isSkillsSh && !next.trim() && skillsShQuery) {
+              setSkillsShQuery("");
+              setSkillsShLimit(SKILLSSH_PAGE_SIZE);
+            }
+          }}
           onEnter={isSkillsSh ? submitSkillsSh : undefined}
           placeholder={
             isSkillsSh
@@ -701,6 +768,25 @@ export function SkillsPage({
               : ""
           }
         />
+        <CatalogControls
+          catalog={catalog}
+          facetLabel={(facet, value) =>
+            facet === "status" ? t(`catalog.${value}`) : repositoryLabel(value)
+          }
+        />
+        {showLeaderboard && (trends.data?.length ?? 0) > 0 && (
+          <span className="text-caption text-fg-2">
+            {t("catalog.verifiedTrend")}
+          </span>
+        )}
+        {isSkillsSh &&
+          !showLeaderboard &&
+          hasMoreSkillsSh &&
+          (catalog.filtersActive || catalog.preferences.sort !== "default") && (
+            <span className="text-caption text-fg-2">
+              {t("catalog.loadedOnly")}
+            </span>
+          )}
         {!isSkillsSh && (
           <>
             <ReposFilterPopover
@@ -739,18 +825,23 @@ export function SkillsPage({
           </>
         )}
         {!loadingList &&
-          (isSkillsSh ? accumulated.length > 0 : repoRows.length > 0) && (
+          (isSkillsSh ? browseRows.length > 0 : repoRows.length > 0) && (
             <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-2">
-              {isSkillsSh
-                ? formatSkillCount(
-                    skillsShResult?.totalCount ?? accumulated.length,
-                  )
-                : visibleRows.length === repoRows.length
-                  ? formatSkillCount(repoRows.length)
-                  : t("skillsPage.countFiltered", {
-                      shown: visibleRows.length,
-                      count: repoRows.length,
-                    })}
+              {isSkillsSh && catalog.filtersActive
+                ? t("skillsPage.countFiltered", {
+                    shown: visibleRows.length,
+                    count: browseRows.length,
+                  })
+                : isSkillsSh
+                  ? formatSkillCount(
+                      showLeaderboard ? browseRows.length : browseRows.length,
+                    )
+                  : visibleRows.length === repoRows.length
+                    ? formatSkillCount(repoRows.length)
+                    : t("skillsPage.countFiltered", {
+                        shown: visibleRows.length,
+                        count: repoRows.length,
+                      })}
             </span>
           )}
         <div className="flex-1" />
@@ -886,6 +977,13 @@ export function SkillsPage({
                               : row.description}
                         </span>
                       </div>
+                      {catalog.preferences.sort !== "installs" &&
+                        catalog.rows[index] && (
+                          <CatalogValue
+                            catalog={catalog}
+                            entry={catalog.rows[index]}
+                          />
+                        )}
                       <div className="flex max-w-[180px] shrink-0 justify-end">
                         {status.kind === "installed" ? (
                           <button
@@ -989,7 +1087,7 @@ export function SkillsPage({
             )}
           </div>
         </div>
-        {isSkillsSh && accumulated.length > 0 && (
+        {isSkillsSh && (accumulated?.length ?? 0) > 0 && (
           <div className="mt-3 flex shrink-0 flex-col items-center gap-2">
             {hasMoreSkillsSh && (
               <Button
@@ -998,7 +1096,9 @@ export function SkillsPage({
                 size="compact"
                 disabled={fetchingSkillsSh}
                 onClick={() =>
-                  setSkillsShOffset((prev) => prev + SKILLSSH_PAGE_SIZE)
+                  setSkillsShLimit((prev) =>
+                    Math.min(prev + SKILLSSH_PAGE_SIZE, SKILLSSH_SEARCH_CAP),
+                  )
                 }
               >
                 {fetchingSkillsSh && (

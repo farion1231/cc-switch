@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { renderWithQueryClient as render } from "../utils/testQueryClient";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
@@ -40,7 +41,7 @@ const searchCache = new Map<
 
 const setSearchResult = (
   query: string,
-  offset: number,
+  limit: number,
   result: SkillsShSearchResult | undefined,
   state: Partial<{
     isLoading: boolean;
@@ -50,7 +51,7 @@ const setSearchResult = (
     refetch: () => void;
   }> = {},
 ) => {
-  searchCache.set(`${query}:${offset}`, {
+  searchCache.set(`${query}:${limit}`, {
     data: result,
     isLoading: false,
     isFetching: false,
@@ -90,8 +91,8 @@ vi.mock("@/hooks/useSkills", () => ({
   useSkillRepos: () => ({ data: m.repos, isLoading: false, refetch: vi.fn() }),
   useAddSkillRepo: () => ({ mutateAsync: m.addRepo }),
   useRemoveSkillRepo: () => ({ mutateAsync: vi.fn() }),
-  useSearchSkillsSh: (query: string, _limit: number, offset: number) =>
-    searchCache.get(`${query}:${offset}`) ?? {
+  useSearchSkillsSh: (query: string, limit: number) =>
+    searchCache.get(`${query}:${limit}`) ?? {
       data: undefined,
       isLoading: false,
       isFetching: false,
@@ -174,7 +175,7 @@ describe("SkillsPage (Discover)", () => {
   });
 
   it("installs the chosen skills.sh result into the first install-to app", async () => {
-    setSearchResult("agent", 0, {
+    setSearchResult("agent", 20, {
       skills: [
         makeSkillsSh({ key: "a", name: "Agent Browser A" }),
         makeSkillsSh({
@@ -210,7 +211,7 @@ describe("SkillsPage (Discover)", () => {
   });
 
   it("keeps skills.sh results when the same query is submitted again", async () => {
-    setSearchResult("figma", 0, {
+    setSearchResult("figma", 20, {
       skills: [makeSkillsSh({ key: "f", name: "figma-use" })],
       totalCount: 1,
       query: "figma",
@@ -227,20 +228,20 @@ describe("SkillsPage (Discover)", () => {
 
   it("refetches the first skills.sh page when retrying after a failure", async () => {
     const refetch = vi.fn();
-    setSearchResult("boom", 0, undefined, { isError: true, refetch });
+    setSearchResult("boom", 20, undefined, { isError: true, refetch });
     renderPage();
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
       "boom{Enter}",
     );
     expect(screen.getByText("skills.skillssh.error")).toBeInTheDocument();
-    // 第一页失败时 query key 没变，重试必须显式 refetch，不能只把 offset 设回 0
+    // A failed search with the same query and result limit must refetch explicitly.
     await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it("shows the loading state while a skills.sh query is fetching", async () => {
-    setSearchResult("x1", 0, undefined, { isLoading: true, isFetching: true });
+    setSearchResult("x1", 20, undefined, { isLoading: true, isFetching: true });
     renderPage();
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
@@ -499,28 +500,32 @@ describe("SkillsPage (Discover)", () => {
     expect(onOpenSkillsSh).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps skills.sh results when Refresh returns identical data and forces page-0 refetch after Load more", async () => {
-    const refetchPage0 = vi.fn();
-    const refetchPage1 = vi.fn();
-    setSearchResult(
-      "react",
-      0,
-      {
-        skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
-        totalCount: 25,
-        query: "react",
-      },
-      { refetch: refetchPage0 },
-    );
+  it("refreshes the current skills.sh result limit without dropping results", async () => {
+    const refetchInitial = vi.fn();
+    const refetchExpanded = vi.fn();
     setSearchResult(
       "react",
       20,
       {
-        skills: [makeSkillsSh({ key: "p1", name: "Page 1 Skill" })],
+        skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
+        totalCount: 25,
+        hasMore: true,
+        query: "react",
+      },
+      { refetch: refetchInitial },
+    );
+    setSearchResult(
+      "react",
+      40,
+      {
+        skills: [
+          makeSkillsSh({ key: "p0", name: "Page 0 Skill" }),
+          makeSkillsSh({ key: "p1", name: "Page 1 Skill" }),
+        ],
         totalCount: 25,
         query: "react",
       },
-      { refetch: refetchPage1 },
+      { refetch: refetchExpanded },
     );
 
     let handle: {
@@ -544,7 +549,7 @@ describe("SkillsPage (Discover)", () => {
 
     // Refresh on page 0: refetches without wiping results even if data reference is unchanged
     handle.refresh();
-    expect(refetchPage0).toHaveBeenCalledTimes(1);
+    expect(refetchInitial).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Page 0 Skill")).toBeInTheDocument();
 
     // Load more -> page 1
@@ -553,25 +558,32 @@ describe("SkillsPage (Discover)", () => {
     );
     await screen.findByText("Page 1 Skill");
 
-    // Refresh after Load more: drops back to page 0 and forces a fresh refetch
+    // Refresh the expanded limit and preserve both rows.
     handle.refresh();
-    await waitFor(() => expect(refetchPage0).toHaveBeenCalledTimes(2));
+    expect(refetchInitial).toHaveBeenCalledTimes(1);
+    expect(refetchExpanded).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Page 1 Skill")).toBeInTheDocument();
     expect(screen.getByText("Page 0 Skill")).toBeInTheDocument();
   });
 
-  it("does not duplicate page 2 rows on a same-page background refetch after Load more", async () => {
-    const page0 = {
+  it("does not duplicate expanded results on a background refetch", async () => {
+    const initialResults = {
       skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
       totalCount: 3,
+      hasMore: true,
       query: "bg",
     };
-    const page1 = {
-      skills: [makeSkillsSh({ key: "p1", name: "Page 1 Skill" })],
+    const expandedResults = {
+      skills: [
+        ...initialResults.skills,
+        makeSkillsSh({ key: "p1", name: "Page 1 Skill" }),
+      ],
       totalCount: 3,
+      hasMore: true,
       query: "bg",
     };
-    setSearchResult("bg", 0, page0, { dataUpdatedAt: 100 });
-    setSearchResult("bg", 20, page1, { dataUpdatedAt: 100 });
+    setSearchResult("bg", 20, initialResults, { dataUpdatedAt: 100 });
+    setSearchResult("bg", 40, expandedResults, { dataUpdatedAt: 100 });
 
     const installTo = vi.fn(
       async (install: (first: AppId) => Promise<Array<{ id: string }>>) => ({
@@ -606,8 +618,8 @@ describe("SkillsPage (Discover)", () => {
       screen.getByRole("button", { name: "skills.skillssh.loadMore" }),
     ).toBeInTheDocument();
 
-    // Simulate TanStack Query background refetch of page 1 (same data, newer dataUpdatedAt)
-    setSearchResult("bg", 20, page1, { dataUpdatedAt: 200 });
+    // Simulate a background refetch of the expanded result set.
+    setSearchResult("bg", 40, expandedResults, { dataUpdatedAt: 200 });
     rerender(<SkillsPage {...props} />);
 
     expect(screen.getAllByText("Page 1 Skill")).toHaveLength(1);

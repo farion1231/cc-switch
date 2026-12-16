@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { renderWithQueryClient as render } from "../utils/testQueryClient";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import UnifiedSkillsPanel from "@/components/skills/UnifiedSkillsPanel";

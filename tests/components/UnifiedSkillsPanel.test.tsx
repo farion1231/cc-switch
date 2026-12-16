@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within, act } from "@testing-library/react";
+import { renderWithQueryClient as render } from "../utils/testQueryClient";
+import { screen, waitFor, within, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import i18n from "i18next";

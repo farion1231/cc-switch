@@ -1,3 +1,13 @@
+import {
+  CatalogControls,
+  CatalogValue,
+} from "@/components/catalog/CatalogControls";
+import {
+  repositorySorts,
+  skillRepository,
+  timestamp,
+  useCatalog,
+} from "@/components/catalog/catalog";
 import React, {
   useCallback,
   useEffect,
@@ -408,7 +418,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     APP_IDS_WITH.skills.some((app) => Boolean(skill.apps[app]));
 
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
-  const filteredSkills = useMemo(() => {
+  const matchingSkills = useMemo(() => {
     return installedSkills.filter((skill) => {
       if (statusFilter === "updates" && !updatesMap[skill.id]) return false;
       if (statusFilter === "none" && hasAnyEnabledApp(skill)) return false;
@@ -430,6 +440,36 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     updatesMap,
     searchHaystackById,
   ]);
+  const catalogEntries = useMemo(
+    () =>
+      matchingSkills.map((skill) => ({
+        item: skill,
+        name: skill.name,
+        repository: skillRepository(skill),
+        date: timestamp(skill.updatedAt),
+        added: timestamp(skill.installedAt),
+        apps: APP_IDS_WITH.skills.filter((app) => skill.apps[app]).length,
+      })),
+    [matchingSkills],
+  );
+  const catalog = useCatalog(catalogEntries, {
+    scope: "skills-installed",
+    sortFields: [
+      "default",
+      "name",
+      "repository",
+      "date",
+      "added",
+      "apps",
+      ...repositorySorts,
+    ],
+    dateFields: ["date", "added", "activity"],
+    enabled: view === "installed",
+  });
+  const filteredSkills = useMemo(
+    () => catalog.rows.map(({ item }) => item),
+    [catalog.rows],
+  );
   const {
     selected,
     setSelected,
@@ -477,7 +517,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     prevUpdatesRef.current = nApplicableUpdates;
   }, [nApplicableUpdates, statusFilter]);
 
-  const filtersActive = statusFilter !== "all" || sourceFilter !== "all";
+  const filtersActive =
+    statusFilter !== "all" || sourceFilter !== "all" || catalog.filtersActive;
   const scope = useMemo(
     () =>
       resolveBulkScope(
@@ -556,7 +597,13 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
   useLayoutEffect(() => {
     if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
-  }, [normalizedQuery, statusFilter, sourceFilter]);
+  }, [
+    normalizedQuery,
+    statusFilter,
+    sourceFilter,
+    catalog.stateKey,
+    catalog.metrics,
+  ]);
 
   const handleRowFocus = useCallback((id: string, focused: boolean) => {
     setFocusedRowId((current) =>
@@ -1648,6 +1695,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                       onClick={() => {
                         setStatusFilter("all");
                         setSourceFilter("all");
+                        catalog.clear();
                       }}
                     >
                       {t("skillsPage.clearFilters")}
@@ -1673,6 +1721,15 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     <InstalledRow
                       key={skill.id}
                       skill={skill}
+                      metric={
+                        catalog.preferences.sort !== "default" ||
+                        catalog.filtersActive ? (
+                          <CatalogValue
+                            catalog={catalog}
+                            entry={catalog.rows[index]}
+                          />
+                        ) : undefined
+                      }
                       first={index === 0}
                       gap={previous ? item.start - previous.end : 0}
                       posInSet={index + 1}
@@ -1801,6 +1858,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     : ""
                 }
               />
+              <CatalogControls catalog={catalog} />
               <InstalledFilterMenu
                 active={filtersActive}
                 statusItems={(["all", "updates", "none"] as StatusFilter[]).map(
@@ -2207,6 +2265,7 @@ interface InstalledRowProps {
   rowFails?: Partial<Record<AppId, WriteFailure>>;
   disabled: boolean;
   sourceText: string;
+  metric?: React.ReactNode;
   onPick: ReturnType<typeof useInstalledSkillSelection>["pick"];
   onRowFocus: (id: string, focused: boolean) => void;
   onCheckboxKey: (
@@ -2239,6 +2298,7 @@ const InstalledRow = React.memo(function InstalledRow({
   rowFails,
   disabled,
   sourceText,
+  metric,
   onPick,
   onRowFocus,
   onCheckboxKey,
@@ -2358,6 +2418,7 @@ const InstalledRow = React.memo(function InstalledRow({
                 {sourceText}
               </span>
             )}
+            {metric}
             {/* 「可更新」本身就是更新按钮，不用再去「⋯」里找 */}
             {hasUpdate && (
               <HoverTip content={t("skills.update")}>

@@ -524,6 +524,13 @@ fn parse_search_page(value: &Value) -> (Vec<(String, PluginEntry)>, usize) {
                         manageable: true,
                         removable: true,
                         updated_at: str_field(pkg, "date"),
+                        repository: pkg
+                            .get("links")
+                            .and_then(|links| str_field(links, "repository")),
+                        monthly_downloads: item
+                            .pointer("/downloads/monthly")
+                            .and_then(Value::as_u64),
+                        weekly_downloads: item.pointer("/downloads/weekly").and_then(Value::as_u64),
                         ..Default::default()
                     };
                     Some((name, entry))

@@ -352,6 +352,7 @@ struct SkillsShApiSkill {
 pub struct SkillsShSearchResult {
     pub skills: Vec<SkillsShDiscoverableSkill>,
     pub total_count: usize,
+    pub has_more: bool,
     pub query: String,
 }
 

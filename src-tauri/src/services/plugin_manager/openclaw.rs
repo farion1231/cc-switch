@@ -82,7 +82,10 @@ pub(super) fn parse_installed(value: &Value) -> Vec<PluginEntry> {
                         installed_id: None,
                         catalog_id: None,
                         install_path: str_field(item, "rootDir"),
-                        updated_at: None,
+                        updated_at: str_field(item, "updatedAt"),
+                        repository: super::declared_repository(item),
+                        monthly_downloads: None,
+                        weekly_downloads: None,
                         id,
                     })
                 })
@@ -111,6 +114,8 @@ pub(super) fn parse_catalog(value: &Value) -> Vec<PluginEntry> {
                         removable: true,
                         installable: true,
                         installed_id,
+                        repository: super::declared_repository(item),
+                        updated_at: str_field(item, "updatedAt"),
                         id,
                         ..Default::default()
                     })

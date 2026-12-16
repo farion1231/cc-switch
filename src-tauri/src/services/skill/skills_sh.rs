@@ -11,15 +11,17 @@ impl SkillService {
         limit: usize,
         offset: usize,
     ) -> Result<SkillsShSearchResult> {
+        const SEARCH_CAP: usize = 200;
+        let offset = offset.min(SEARCH_CAP);
+        let limit = limit.min(SEARCH_CAP - offset);
+        // skills.sh returns the first N ranked results and ignores offset.
+        // Probe one extra row to tell whether there are more results.
+        let requested = (offset + limit + 1).min(SEARCH_CAP);
         let client = crate::proxy::http_client::get();
 
         let url = url::Url::parse_with_params(
             "https://skills.sh/api/search",
-            &[
-                ("q", query),
-                ("limit", &limit.to_string()),
-                ("offset", &offset.to_string()),
-            ],
+            &[("q", query), ("limit", &requested.to_string())],
         )?;
 
         let resp = client
@@ -31,9 +33,12 @@ impl SkillService {
             .json::<SkillsShApiResponse>()
             .await?;
 
+        let has_more = resp.skills.len() > offset + limit;
         let skills = resp
             .skills
             .into_iter()
+            .skip(offset)
+            .take(limit)
             .filter_map(|s| {
                 let parts: Vec<&str> = s.source.splitn(2, '/').collect();
                 if parts.len() != 2 {
@@ -65,6 +70,7 @@ impl SkillService {
         Ok(SkillsShSearchResult {
             skills,
             total_count: resp.count,
+            has_more,
             query: resp.query,
         })
     }

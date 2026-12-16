@@ -1849,6 +1849,9 @@ pub fn run() {
             commands::open_cc_switch_skills_dir,
             commands::open_skill_dir,
             commands::search_skills_sh,
+            commands::get_catalog_repository_metrics,
+            commands::get_catalog_npm_metrics,
+            commands::get_catalog_trending_skills,
             // Skill repository / token / ZIP management
             commands::get_skill_repos,
             commands::add_skill_repo,

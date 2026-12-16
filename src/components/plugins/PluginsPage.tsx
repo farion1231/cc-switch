@@ -1,4 +1,17 @@
 import {
+  CatalogControls,
+  CatalogValue,
+} from "@/components/catalog/CatalogControls";
+import {
+  npmPackage,
+  repositoryKey,
+  repositoryLabel,
+  repositorySorts,
+  sourceHost,
+  timestamp,
+  useCatalog,
+} from "@/components/catalog/catalog";
+import {
   useDeferredValue,
   useEffect,
   useMemo,
@@ -109,6 +122,7 @@ export function filterPlugins(
       entry.description,
       entry.category,
       entry.marketplace,
+      entry.repository,
       projectPathOf(entry),
     ].some((field) => field?.toLowerCase().includes(q)),
   );
@@ -145,12 +159,15 @@ export function withCatalogDetails(
     const item =
       byId.get(entry.id) ??
       (entry.catalogId ? byId.get(entry.catalogId) : undefined);
-    if (!item || (entry.description && entry.displayName)) return entry;
+    if (!item) return entry;
     return {
       ...entry,
       description: entry.description || item.description,
       displayName: entry.displayName || item.displayName,
       category: entry.category || item.category,
+      repository: entry.repository ?? item.repository,
+      monthlyDownloads: entry.monthlyDownloads ?? item.monthlyDownloads,
+      weeklyDownloads: entry.weeklyDownloads ?? item.weeklyDownloads,
     };
   });
 }
@@ -252,33 +269,119 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
         : [],
     [catalogQuery.data, installedQuery.data],
   );
-  const installed = useMemo(
-    () => filterPlugins(installedAll, deferredSearch),
-    [installedAll, deferredSearch],
-  );
-  // 几千项的目录只在发现页里搜；停在别的页签时不算
-  const available = useMemo(
+  const pluginEntries = useMemo(() => {
+    if (view === "marketplaces") return [];
+    const entries = view === "installed" ? installedAll : availableAll;
+    return filterPlugins(entries, deferredSearch).map((entry) => ({
+      item: entry,
+      name: entry.displayName || entry.name,
+      npmPackage:
+        app === "pi" &&
+        entry.id.startsWith("npm:") &&
+        (entry.monthlyDownloads == null ||
+          entry.weeklyDownloads == null ||
+          !entry.updatedAt)
+          ? npmPackage(entry.id)
+          : undefined,
+      repository: repositoryKey(entry.repository ?? entry.id),
+      source: entry.marketplace || undefined,
+      date: timestamp(entry.updatedAt),
+      downloads: entry.monthlyDownloads ?? undefined,
+      weekly: entry.weeklyDownloads ?? undefined,
+      facets: {
+        category: entry.category ?? undefined,
+        marketplace: entry.marketplace || undefined,
+        scope: entry.scope ?? undefined,
+        status: entry.installed
+          ? entry.enabled
+            ? "enabled"
+            : "disabled"
+          : "available",
+      },
+    }));
+  }, [app, view, installedAll, availableAll, deferredSearch]);
+  const pluginCatalog = useCatalog(pluginEntries, {
+    scope: `plugins-${app}-${view}`,
+    sortFields: [
+      "default",
+      "name",
+      "repository",
+      "date",
+      ...repositorySorts,
+      ...(app === "pi" ? (["downloads", "weekly"] as const) : []),
+    ],
+    dateFields: ["date", "activity"],
+    facets: [
+      "repository",
+      "category",
+      "marketplace",
+      ...(view === "installed" ? ["status", "scope"] : []),
+    ],
+    enabled: view !== "marketplaces",
+  });
+  const marketplaceEntries = useMemo(
     () =>
-      view === "discover" ? filterPlugins(availableAll, deferredSearch) : [],
-    [view, availableAll, deferredSearch],
+      (marketplaces.data ?? NO_MARKETPLACES)
+        .filter((market) =>
+          [market.name, market.source, market.location].some((value) =>
+            value?.toLowerCase().includes(deferredSearch.trim().toLowerCase()),
+          ),
+        )
+        .map((market) => ({
+          item: market,
+          name: market.name,
+          repository:
+            repositoryKey(market.source) ??
+            (market.source && /^[\w.-]+\/[\w.-]+$/.test(market.source)
+              ? repositoryKey(`https://github.com/${market.source}`)
+              : undefined),
+          source: sourceHost(market.source),
+          facets: { status: market.removable ? "custom" : "builtIn" },
+        })),
+    [marketplaces.data, deferredSearch],
   );
-
-  // 换应用、换关键词、改每页条数回到第一页；装、卸只改列表，停在当前页（变少时收回到最后一页）
+  const marketplaceCatalog = useCatalog(marketplaceEntries, {
+    scope: `plugins-${app}-marketplaces`,
+    sortFields: ["default", "name", "repository", ...repositorySorts],
+    facets: ["repository", "status"],
+    enabled: view === "marketplaces",
+  });
+  const rows = pluginCatalog.rows;
   const discoverPager = useClientPagination(
-    available,
-    JSON.stringify([app, deferredSearch.trim(), pageSize]),
+    rows,
+    JSON.stringify([
+      app,
+      deferredSearch.trim(),
+      pageSize,
+      pluginCatalog.stateKey,
+      pluginCatalog.metrics,
+    ]),
     pageSize,
   );
   const marketPager = useClientPagination(
-    marketplaces.data ?? NO_MARKETPLACES,
-    JSON.stringify([app, pageSize]),
+    marketplaceCatalog.rows,
+    JSON.stringify([
+      app,
+      deferredSearch.trim(),
+      pageSize,
+      marketplaceCatalog.stateKey,
+      marketplaceCatalog.metrics,
+    ]),
     pageSize,
   );
 
-  // 翻页后从这一页的第一行看起
   useEffect(() => {
     if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
-  }, [discoverPager.page, marketPager.page]);
+  }, [
+    view,
+    deferredSearch,
+    pluginCatalog.stateKey,
+    pluginCatalog.metrics,
+    marketplaceCatalog.stateKey,
+    marketplaceCatalog.metrics,
+    discoverPager.page,
+    marketPager.page,
+  ]);
 
   const { busy, run: runWrite } = usePluginWrites(app);
 
@@ -688,7 +791,6 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
       );
     }
 
-    const rows = view === "installed" ? installed : available;
     const total =
       view === "installed" ? installedAll.length : availableAll.length;
     // 显示的是本地缓存或上一次的结果，后台正在重读
@@ -726,10 +828,10 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
     }
 
     const shown = view === "discover" ? discoverPager.pageRows : rows;
-    const rowKeys = pluginRowKeys(shown);
+    const rowKeys = pluginRowKeys(shown.map(({ item }) => item));
     return (
       <>
-        <div className="flex h-14 shrink-0 items-center gap-3">
+        <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 py-2">
           <SearchField
             containerClassName="w-[320px] min-w-[180px] shrink"
             value={search}
@@ -738,8 +840,18 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
             aria-label={t("pluginsPage.searchAria")}
             clearLabel={t("common.clear")}
           />
+          <CatalogControls
+            catalog={pluginCatalog}
+            facetLabel={(facet, value) =>
+              facet === "status"
+                ? t(`catalog.${value}`)
+                : facet === "repository"
+                  ? repositoryLabel(value)
+                  : value
+            }
+          />
           <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-2">
-            {deferredSearch.trim()
+            {deferredSearch.trim() || pluginCatalog.filtersActive
               ? t("pluginsPage.countFiltered", {
                   shown: rows.length,
                   count: total,
@@ -764,9 +876,25 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
         </div>
         {rows.length === 0 ? (
           <CenteredState
-            title={t("pluginsPage.noMatches", {
-              query: deferredSearch.trim(),
-            })}
+            title={
+              pluginCatalog.filtersActive
+                ? t("catalog.noMatches")
+                : t("pluginsPage.noMatches", {
+                    query: deferredSearch.trim(),
+                  })
+            }
+            action={
+              pluginCatalog.filtersActive && (
+                <Button
+                  type="button"
+                  variant="neutral"
+                  size="compact"
+                  onClick={pluginCatalog.clear}
+                >
+                  {t("catalog.clearFilters")}
+                </Button>
+              )
+            }
           />
         ) : (
           <div className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface">
@@ -775,21 +903,22 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
               data-testid={`plugins-${view}`}
               className="min-h-0 overflow-auto scroll-stable"
             >
-              {shown.map((entry, index) => (
+              {shown.map((meta, index) => (
                 <PluginRow
                   key={rowKeys[index]}
-                  entry={entry}
+                  entry={meta.item}
+                  metric={<CatalogValue catalog={pluginCatalog} entry={meta} />}
                   isLast={index === shown.length - 1}
                   busyAction={
-                    entry.installed && !entry.manageable
+                    meta.item.installed && !meta.item.manageable
                       ? undefined
-                      : busy[entry.id]
+                      : busy[meta.item.id]
                   }
                   canUpdate={features.update}
-                  onInstall={() => requestInstall(entry)}
-                  onToggle={(enabled) => void toggle(entry, enabled)}
-                  onUpdate={() => void update(entry)}
-                  onUninstall={() => setUninstallTarget(entry)}
+                  onInstall={() => requestInstall(meta.item)}
+                  onToggle={(enabled) => void toggle(meta.item, enabled)}
+                  onUpdate={() => void update(meta.item)}
+                  onUninstall={() => setUninstallTarget(meta.item)}
                 />
               ))}
             </div>
@@ -833,7 +962,7 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
         />
       );
     }
-    if (marketPager.total === 0) {
+    if ((marketplaces.data?.length ?? 0) === 0) {
       return (
         <CenteredState
           title={t("pluginsPage.emptyMarketsTitle")}
@@ -853,59 +982,100 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
       );
     }
     return (
-      <div className="mt-3 flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface">
-        <div
-          ref={listScrollRef}
-          data-testid="plugins-marketplaces"
-          className="min-h-0 overflow-auto scroll-stable"
-        >
-          {marketPager.pageRows.map((market, index, markets) => {
-            const removing = Boolean(busy[`market:${market.name}`]);
-            return (
-              <div
-                key={market.name}
-                className={cn(
-                  "flex items-center gap-3 px-4 py-2.5",
-                  index < markets.length - 1 && "border-b border-border",
-                )}
+      <>
+        <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 py-2">
+          <SearchField
+            containerClassName="w-[320px] min-w-[180px] shrink"
+            value={search}
+            onValueChange={setSearch}
+            placeholder={t("catalog.searchMarketplaces")}
+            aria-label={t("catalog.searchMarketplaces")}
+            clearLabel={t("common.clear")}
+          />
+          <CatalogControls
+            catalog={marketplaceCatalog}
+            facetLabel={(facet, value) =>
+              facet === "status"
+                ? t(`catalog.${value}`)
+                : repositoryLabel(value)
+            }
+          />
+        </div>
+        {marketPager.total === 0 ? (
+          <CenteredState
+            title={t("catalog.noMatches")}
+            action={
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                onClick={() => {
+                  setSearch("");
+                  marketplaceCatalog.clear();
+                }}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-body font-medium text-fg-1">
-                      {market.name}
-                    </span>
-                    {!market.removable && (
-                      <span className="shrink-0 rounded-[4px] bg-subtle px-1.5 text-caption text-fg-2">
-                        {t("pluginsPage.builtIn")}
-                      </span>
+                {t("catalog.clearFilters")}
+              </Button>
+            }
+          />
+        ) : (
+          <div className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface">
+            <div
+              ref={listScrollRef}
+              data-testid="plugins-marketplaces"
+              className="min-h-0 overflow-auto scroll-stable"
+            >
+              {marketPager.pageRows.map((meta, index, markets) => {
+                const market = meta.item;
+                const removing = Boolean(busy[`market:${market.name}`]);
+                return (
+                  <div
+                    key={market.name}
+                    className={cn(
+                      "flex items-center gap-3 px-4 py-2.5",
+                      index < markets.length - 1 && "border-b border-border",
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-body font-medium text-fg-1">
+                          {market.name}
+                        </span>
+                        {!market.removable && (
+                          <span className="shrink-0 rounded-[4px] bg-subtle px-1.5 text-caption text-fg-2">
+                            {t("pluginsPage.builtIn")}
+                          </span>
+                        )}
+                      </div>
+                      {(market.source || market.location) && (
+                        <div className="truncate font-mono text-caption text-fg-3">
+                          {market.source || market.location}
+                        </div>
+                      )}
+                    </div>
+                    <CatalogValue catalog={marketplaceCatalog} entry={meta} />
+                    {market.removable && (
+                      <Button
+                        type="button"
+                        variant="neutral"
+                        size="compact"
+                        disabled={removing || anyBusy}
+                        onClick={() => setRemoveMarketTarget(market)}
+                      >
+                        {removing && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        )}
+                        {t("pluginsPage.removeMarketplace")}
+                      </Button>
                     )}
                   </div>
-                  {(market.source || market.location) && (
-                    <div className="truncate font-mono text-caption text-fg-3">
-                      {market.source || market.location}
-                    </div>
-                  )}
-                </div>
-                {market.removable && (
-                  <Button
-                    type="button"
-                    variant="neutral"
-                    size="compact"
-                    disabled={removing || anyBusy}
-                    onClick={() => setRemoveMarketTarget(market)}
-                  >
-                    {removing && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    )}
-                    {t("pluginsPage.removeMarketplace")}
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {renderPager(marketPager)}
-      </div>
+                );
+              })}
+            </div>
+            {renderPager(marketPager)}
+          </div>
+        )}
+      </>
     );
   };
 
@@ -1151,6 +1321,7 @@ function CenteredState({
 
 function PluginRow({
   entry,
+  metric,
   isLast,
   busyAction,
   canUpdate,
@@ -1160,6 +1331,7 @@ function PluginRow({
   onUninstall,
 }: {
   entry: PluginEntry;
+  metric?: ReactNode;
   isLast: boolean;
   busyAction?: string;
   /** 这个应用的 CLI 有更新命令 */
@@ -1241,6 +1413,7 @@ function PluginRow({
         )}
       </div>
 
+      {metric}
       {busy && (
         <Loader2
           className="h-4 w-4 shrink-0 animate-spin text-fg-2"

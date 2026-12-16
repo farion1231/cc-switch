@@ -142,6 +142,12 @@ pub struct PluginEntry {
     pub catalog_id: Option<String>,
     pub install_path: Option<String>,
     pub updated_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monthly_downloads: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_downloads: Option<u64>,
 }
 
 /// 一次 `plugin list` 的解析结果（`available` 已去掉已安装的 id）。
@@ -640,6 +646,7 @@ struct ManifestInfo {
     display_name: Option<String>,
     description: Option<String>,
     category: Option<String>,
+    repository: Option<String>,
 }
 
 /// 依次找 `<dir>/<manifest_dir>/plugin.json`（空串表示插件根目录），用第一个读得到的。
@@ -654,6 +661,14 @@ fn read_manifest(dir: &Path, manifest_dir: &str) -> ManifestInfo {
     read_manifest_file(&dir.join(manifest_dir).join("plugin.json")).unwrap_or_default()
 }
 
+fn declared_repository(value: &Value) -> Option<String> {
+    let repository = value.get("repository")?;
+    repository
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| str_field(repository, "url"))
+}
+
 fn read_manifest_file(path: &Path) -> Option<ManifestInfo> {
     let text = std::fs::read_to_string(path).ok()?;
     let value = serde_json::from_str::<Value>(&text).ok()?;
@@ -663,6 +678,7 @@ fn read_manifest_file(path: &Path) -> Option<ManifestInfo> {
         description: str_field(&interface, "shortDescription")
             .or_else(|| str_field(&value, "description")),
         category: str_field(&interface, "category"),
+        repository: declared_repository(&value),
     })
 }
 
@@ -696,6 +712,8 @@ fn parse_claude_listing(value: &Value, wsl_root: Option<&Path>) -> PluginListing
                 marketplace: str_field(item, "marketplaceName").unwrap_or(market),
                 version: str_field(item, "version"),
                 description: str_field(item, "description"),
+                repository: declared_repository(item),
+                updated_at: str_field(item, "updatedAt"),
                 installable: true,
                 id,
                 ..Default::default()
@@ -744,6 +762,9 @@ fn parse_claude_listing(value: &Value, wsl_root: Option<&Path>) -> PluginListing
                 install_path,
                 updated_at: str_field(item, "lastUpdated")
                     .or_else(|| str_field(item, "installedAt")),
+                repository: declared_repository(item).or(manifest.repository),
+                monthly_downloads: None,
+                weekly_downloads: None,
                 id,
             })
         })
@@ -815,7 +836,10 @@ fn parse_codex_entry(item: &Value, wsl_root: Option<&Path>) -> Option<PluginEntr
         installed_id: None,
         catalog_id: None,
         install_path: None,
-        updated_at: None,
+        updated_at: str_field(item, "updatedAt"),
+        repository: declared_repository(item).or(manifest.repository),
+        monthly_downloads: None,
+        weekly_downloads: None,
         scope: None,
         project_path: None,
         id,

@@ -33,7 +33,10 @@ fn parse_entry(item: &Value, installed: bool) -> Option<PluginEntry> {
         installed_id: None,
         catalog_id: None,
         install_path: None,
-        updated_at: None,
+        updated_at: str_field(item, "updatedAt"),
+        repository: super::declared_repository(item),
+        monthly_downloads: None,
+        weekly_downloads: None,
         id,
     })
 }

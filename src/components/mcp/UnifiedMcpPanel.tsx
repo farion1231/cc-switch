@@ -1,4 +1,16 @@
-import React, { useMemo, useRef, useState } from "react";
+import {
+  CatalogControls,
+  CatalogValue,
+} from "@/components/catalog/CatalogControls";
+import {
+  mcpNpmPackage,
+  repositoryKey,
+  repositoryLabel,
+  repositorySorts,
+  sourceHost,
+  useCatalog,
+} from "@/components/catalog/catalog";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useMcpConnectivity } from "@/hooks/useMcpConnectivity";
 import { useTranslation } from "react-i18next";
@@ -189,6 +201,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   >({});
   const [writePending, setWritePending] = useState(false);
   const writeLockRef = useRef(false);
+  const matrixScrollRef = useRef<HTMLDivElement>(null);
 
   const {
     data: serversMap,
@@ -271,17 +284,73 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   }, [serversMap]);
 
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
-  const filteredServerEntries = useMemo(() => {
-    if (!normalizedSearchQuery) return serverEntries;
-    return serverEntries.filter(([id, server]) =>
-      getMcpSearchText(id, server).includes(normalizedSearchQuery),
-    );
-  }, [normalizedSearchQuery, serverEntries]);
-
+  const catalogEntries = useMemo(
+    () =>
+      serverEntries
+        .filter(
+          ([id, server]) =>
+            !normalizedSearchQuery ||
+            getMcpSearchText(id, server).includes(normalizedSearchQuery),
+        )
+        .map((item) => {
+          const [id, server] = item;
+          const repository =
+            repositoryKey(server.source) ??
+            repositoryKey(server.homepage) ??
+            repositoryKey(server.docs);
+          const npmPackage = mcpNpmPackage(
+            server.server?.command,
+            server.server?.args,
+          );
+          const apps = APP_IDS_WITH.mcp.filter((app) => server.apps[app]);
+          return {
+            item,
+            name: server.name?.trim() || id,
+            repository,
+            npmPackage,
+            source:
+              sourceHost(server.server?.url) ??
+              sourceHost(server.homepage) ??
+              (npmPackage ? `npm:${npmPackage}` : undefined),
+            apps: apps.length,
+            facets: {
+              app: apps,
+              tag: server.tags,
+              status: apps.length ? "enabled" : "disabled",
+              transport:
+                server.server?.type ??
+                (server.server?.command ? "stdio" : undefined),
+            },
+          };
+        }),
+    [normalizedSearchQuery, serverEntries],
+  );
+  const catalog = useCatalog(catalogEntries, {
+    scope: "mcp",
+    sortFields: [
+      "default",
+      "name",
+      "repository",
+      "apps",
+      "date",
+      "downloads",
+      "weekly",
+      ...repositorySorts,
+    ],
+    dateFields: ["activity", "date"],
+    facets: ["repository", "transport", "status", "app", "tag"],
+  });
+  const filteredServerEntries = useMemo(
+    () => catalog.rows.map(({ item }) => item),
+    [catalog.rows],
+  );
+  useLayoutEffect(() => {
+    if (matrixScrollRef.current) matrixScrollRef.current.scrollTop = 0;
+  }, [normalizedSearchQuery, catalog.stateKey, catalog.metrics]);
   const scope = resolveBulkScope(
     serverEntries,
     filteredServerEntries,
-    normalizedSearchQuery ? "search" : null,
+    normalizedSearchQuery ? "search" : catalog.filtersActive ? "filter" : null,
   );
 
   const noun = t("mcpPage.noun");
@@ -736,7 +805,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 
       <div id="main-content" className="flex min-h-0 flex-1 flex-col">
         {showList && (
-          <div className="flex h-14 shrink-0 items-center gap-3 px-6">
+          <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 px-6 py-2">
             <MatrixSearch
               className="w-[320px] min-w-[180px] shrink"
               value={searchQuery}
@@ -751,8 +820,18 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   : ""
               }
             />
+            <CatalogControls
+              catalog={catalog}
+              labels={{ date: t("catalog.packageUpdated") }}
+              facetLabel={(facet, value) => {
+                if (facet === "app")
+                  return APP_DISPLAY_NAME[value as AppIdWith<"mcp">] ?? value;
+                if (facet === "status") return t(`catalog.${value}`);
+                return facet === "repository" ? repositoryLabel(value) : value;
+              }}
+            />
             <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-2">
-              {normalizedSearchQuery
+              {normalizedSearchQuery || catalog.filtersActive
                 ? t("mcpPage.countFiltered", {
                     shown: filteredServerEntries.length,
                     count: serverEntries.length,
@@ -923,11 +1002,16 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
             </div>
           ) : (
             <div
+              ref={matrixScrollRef}
               data-testid="mcp-matrix"
               className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
             >
               <MatrixColumnHighlight>
-                <div className="min-w-[560px]">
+                <div
+                  style={{
+                    minWidth: Math.max(560, 240 + appIds.length * 36 + 88),
+                  }}
+                >
                   <div className="sticky top-0 z-10 flex h-11 items-center border-b border-border bg-subtle pe-2 ps-4">
                     <span className="min-w-0 flex-1 text-caption font-semibold text-fg-2">
                       {t("mcpPage.columnName")}
@@ -968,15 +1052,24 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   {filteredServerEntries.length === 0 ? (
                     <div className="flex flex-col items-center gap-3 px-6 py-8 text-center">
                       <span className="text-body text-fg-2">
-                        {t("mcpPage.noMatch", { query: searchQuery.trim() })}
+                        {catalog.filtersActive
+                          ? t("catalog.noMatches")
+                          : t("mcpPage.noMatch", { query: searchQuery.trim() })}
                       </span>
                       <Button
                         type="button"
                         variant="neutral"
                         size="regular"
-                        onClick={() => setSearchQuery("")}
+                        onClick={() => {
+                          setSearchQuery("");
+                          catalog.clear();
+                        }}
                       >
-                        {t("mcpPage.clearSearch")}
+                        {t(
+                          catalog.filtersActive
+                            ? "catalog.clearFilters"
+                            : "mcpPage.clearSearch",
+                        )}
                       </Button>
                     </div>
                   ) : (
@@ -1057,13 +1150,17 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                   </NeutralBadge>
                                 )}
                               </div>
-                              <div className="flex min-w-0 items-center text-caption text-fg-2">
+                              <div className="flex min-w-0 items-center gap-2 text-caption text-fg-2">
                                 <span
                                   title={summary}
                                   className="min-w-0 truncate font-mono"
                                 >
                                   {summary}
                                 </span>
+                                <CatalogValue
+                                  catalog={catalog}
+                                  entry={catalog.rows[index]}
+                                />
                                 {rowFailedApps.length > 0 && (
                                   <span className="ms-2.5 shrink-0 whitespace-nowrap text-warning-text">
                                     {t("mcpPage.rowFail", {

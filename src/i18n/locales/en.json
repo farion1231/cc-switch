@@ -6006,5 +6006,67 @@
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
     }
+  },
+  "catalog": {
+    "sortBy": "Sort by",
+    "searchMarketplaces": "Search marketplaces",
+    "packageUpdated": "npm package updated",
+    "custom": "Custom",
+    "builtIn": "Built-in",
+    "filters": "Browse filters",
+    "activeFilters": "Browse filters ({{count}} active)",
+    "reverse": "Reverse sort order",
+    "dateField": "Date to filter",
+    "recency": "Recency",
+    "all": "All",
+    "clearFilters": "Clear browse filters",
+    "loading": "Loading catalog metadata…",
+    "partial": "Some values unavailable",
+    "unavailable": "No values available",
+    "unknownValue": "This source did not provide a value",
+    "coverageHelp": "Coverage depends on what each source publishes. Private repositories, rate limits, and local entries can leave values unknown.",
+    "noMatches": "No entries match these filters",
+    "verifiedTrend": "Trending on skills.sh",
+    "trendingFailed": "Could not load the skills.sh trending leaderboard",
+    "loadedOnly": "Sort and filters apply to loaded search results.",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "available": "Available",
+    "conflict": "Directory in use",
+    "installed": "Installed",
+    "sort": {
+      "default": "Default order",
+      "name": "Name",
+      "repository": "Repository / source",
+      "date": "Last updated",
+      "added": "Date installed",
+      "activity": "Repository activity",
+      "stars": "Repository stars",
+      "forks": "Repository forks",
+      "installs": "skills.sh installs",
+      "downloads": "Monthly downloads",
+      "trending": "Trending on skills.sh",
+      "weekly": "Weekly downloads",
+      "apps": "Enabled app count"
+    },
+    "period": {
+      "any": "Any time",
+      "7": "Last 7 days",
+      "30": "Last 30 days",
+      "90": "Last 90 days",
+      "365": "Last year",
+      "older": "More than a year ago",
+      "unknown": "Unknown date"
+    },
+    "facet": {
+      "repository": "Repository / source",
+      "category": "Category",
+      "marketplace": "Marketplace",
+      "scope": "Install scope",
+      "status": "Status",
+      "transport": "Transport",
+      "tag": "Tag",
+      "app": "Enabled in"
+    }
   }
 }
