@@ -57,6 +57,7 @@ export function UniversalProviderFormModal({
   const [piEnabled, setPiEnabled] = useState(false);
   const [opencodeEnabled, setOpencodeEnabled] = useState(false);
   const [hermesEnabled, setHermesEnabled] = useState(false);
+  const [ompEnabled, setOmpEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -85,6 +86,7 @@ export function UniversalProviderFormModal({
       setPiEnabled(editingProvider.apps.pi ?? false);
       setOpencodeEnabled(editingProvider.apps.opencode ?? false);
       setHermesEnabled(editingProvider.apps.hermes ?? false);
+      setOmpEnabled(editingProvider.apps.omp ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -108,6 +110,7 @@ export function UniversalProviderFormModal({
       setPiEnabled(defaultPreset.defaultApps.pi ?? false);
       setOpencodeEnabled(defaultPreset.defaultApps.opencode ?? false);
       setHermesEnabled(defaultPreset.defaultApps.hermes ?? false);
+      setOmpEnabled(defaultPreset.defaultApps.omp ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -125,6 +128,7 @@ export function UniversalProviderFormModal({
         setPiEnabled(preset.defaultApps.pi ?? false);
         setOpencodeEnabled(preset.defaultApps.opencode ?? false);
         setHermesEnabled(preset.defaultApps.hermes ?? false);
+        setOmpEnabled(preset.defaultApps.omp ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -134,7 +138,7 @@ export function UniversalProviderFormModal({
   // 更新模型配置
   const updateModel = useCallback(
     (
-      app: "claude" | "codex" | "gemini" | "openclaw" | "pi" | "opencode" | "hermes",
+      app: "claude" | "codex" | "gemini" | "openclaw" | "pi" | "opencode" | "hermes" | "omp",
       field: string,
       value: string,
     ) => {
@@ -228,6 +232,7 @@ requires_openai_auth = true`;
             openclaw: openclawEnabled,
             opencode: opencodeEnabled,
             hermes: hermesEnabled,
+            omp: ompEnabled,
             pi: piEnabled,
           },
           models,
@@ -249,6 +254,7 @@ requires_openai_auth = true`;
         openclaw: openclawEnabled,
         opencode: opencodeEnabled,
         hermes: hermesEnabled,
+        omp: ompEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -272,6 +278,7 @@ requires_openai_auth = true`;
     piEnabled,
     opencodeEnabled,
     hermesEnabled,
+    ompEnabled,
     models,
     selectedPreset,
     onSave,
@@ -299,6 +306,7 @@ requires_openai_auth = true`;
             openclaw: openclawEnabled,
             opencode: opencodeEnabled,
             hermes: hermesEnabled,
+            omp: ompEnabled,
             pi: piEnabled,
           },
           models,
@@ -320,6 +328,7 @@ requires_openai_auth = true`;
         openclaw: openclawEnabled,
         opencode: opencodeEnabled,
         hermes: hermesEnabled,
+        omp: ompEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -342,6 +351,7 @@ requires_openai_auth = true`;
     piEnabled,
     opencodeEnabled,
     hermesEnabled,
+    ompEnabled,
     models,
     selectedPreset,
   ]);
@@ -588,6 +598,15 @@ requires_openai_auth = true`;
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
+                <span className="font-medium">Oh My Pi</span>
+              </div>
+              <Switch
+                checked={ompEnabled}
+                onCheckedChange={setOmpEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
                 <span className="font-medium">Pi</span>
               </div>
               <Switch checked={piEnabled} onCheckedChange={setPiEnabled} />
@@ -791,6 +810,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.hermes?.model || ""}
                     onChange={(e) => updateModel("hermes", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Oh My Pi 模型（累加式应用：协议与模型） */}
+          {ompEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">Oh My Pi</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.omp?.api || ""}
+                    onChange={(e) => updateModel("omp", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.omp?.model || ""}
+                    onChange={(e) => updateModel("omp", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>

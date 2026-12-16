@@ -5427,6 +5427,56 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_omp_node_and_keeps_user_providers() {
+        let agent = crate::omp_config::test_support::TestAgentDir::new();
+        let _ = &agent;
+        with_test_home(|state, _home| {
+            let models = crate::omp_config::get_omp_models_path().unwrap();
+            std::fs::create_dir_all(models.parent().unwrap()).unwrap();
+            std::fs::write(
+                &models,
+                "providers:\n  user-omp:\n    baseUrl: https://user.example/v1\n    apiKey: USER_KEY\n    api: openai-completions\n    models:\n      - id: user-model\n",
+            )
+            .unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Omp, true);
+            universal.models.set_typed(
+                &AppType::Omp,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("anthropic-messages".into()),
+                    model: Some("claude-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::omp_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-omp"), "user provider kept");
+            let entry = providers.get("universal-omp-gw").expect("omp live entry");
+            assert_eq!(entry["api"], json!("anthropic-messages"));
+            assert_eq!(entry["baseUrl"], json!("https://gw.example/v1"));
+
+            universal.apps.set_enabled(&AppType::Omp, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            let providers = crate::omp_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-omp"));
+            assert!(!providers.contains_key("universal-omp-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(
