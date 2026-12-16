@@ -694,6 +694,10 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                 // CodeBuddy CLI official install.ps1 location.
                 push_unique_path(&mut search_paths, local_data.join("codebuddy").join("bin"));
             }
+            if tool == "copilot" {
+                // GitHub Copilot CLI official per-user MSI install location (also used by VS Code copilot-shim).
+                push_unique_path(&mut search_paths, local_data.join("GitHubCopilotCLI"));
+            }
         }
         if tool == "agy" && !home.as_os_str().is_empty() {
             // The Antigravity desktop installer ships `agy.exe` here without
@@ -2118,6 +2122,43 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
     }
 }
 
+#[cfg(target_os = "windows")]
+pub(super) fn is_copilot_windows_msi_install(launcher: &Path, real: &Path) -> bool {
+    let Some(local_data) = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::data_local_dir)
+    else {
+        return false;
+    };
+    is_copilot_windows_msi_install_at(launcher, real, &local_data)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn is_copilot_windows_msi_install_at(
+    launcher: &Path,
+    real: &Path,
+    local_data: &Path,
+) -> bool {
+    if !is_native_executable(real) {
+        return false;
+    }
+    let normalize = |path: &Path| {
+        let s = path.to_string_lossy().replace('\\', "/");
+        s.strip_prefix("//?/").unwrap_or(&s).to_ascii_lowercase()
+    };
+    let expected = local_data.join("GitHubCopilotCLI").join("copilot.exe");
+    let expected_real = std::fs::canonicalize(&expected).unwrap_or_else(|_| expected.clone());
+    let expected_norm = normalize(&expected);
+    let expected_real_norm = normalize(&expected_real);
+    let launcher_norm = normalize(launcher);
+    let real_norm = normalize(real);
+    launcher_norm == expected_norm
+        || launcher_norm == expected_real_norm
+        || real_norm == expected_norm
+        || real_norm == expected_real_norm
+}
+
 /// Resolved files establish bundle and Homebrew ownership. Keep the launcher
 /// path for version manager shims such as nvm, Volta, and fnm.
 pub(super) fn infer_install_source_for_install(
@@ -2184,6 +2225,10 @@ pub(super) fn infer_install_source_for_install(
         && mcode_receipt_install_root(&launcher.to_string_lossy(), McodeLayout::NATIVE).is_some()
     {
         return script_source;
+    }
+    #[cfg(target_os = "windows")]
+    if tool == "copilot" && is_copilot_windows_msi_install(launcher, real) {
+        return "msi";
     }
     if additional_script_install(tool, launcher, real) {
         return script_source;

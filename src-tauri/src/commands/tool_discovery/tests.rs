@@ -361,6 +361,13 @@ fn home_search_paths_use_native_separators() {
             assert!(has_path(&claude_paths, &winget_links));
             assert!(has_path(&opencode_paths, &winget_links));
             assert!(!has_path(&build_tool_search_paths("mcode"), &winget_links));
+
+            let copilot_msi_dir = local.join("GitHubCopilotCLI");
+            assert!(has_path(
+                &build_tool_search_paths("copilot"),
+                &copilot_msi_dir
+            ));
+            assert!(!has_path(&claude_paths, &copilot_msi_dir));
         }
         let program_data = std::env::var_os("ProgramData")
             .map(PathBuf::from)
@@ -2723,4 +2730,42 @@ fn custom_npm_prefix_and_external_managers_classify_consistently() {
             &grok_home
         ));
     }
+
+    // Copilot Windows per-user MSI layout verification
+    let msi_local = temp.path().join("localappdata");
+    let msi_exe = msi_local.join("GitHubCopilotCLI/copilot.exe");
+    std::fs::create_dir_all(msi_exe.parent().unwrap()).unwrap();
+    std::fs::write(&msi_exe, b"MZ\x90\x00").unwrap();
+    assert!(is_copilot_windows_msi_install_at(
+        &msi_exe, &msi_exe, &msi_local
+    ));
+    let non_native = msi_local.join("GitHubCopilotCLI/copilot-script.exe");
+    std::fs::write(&non_native, "echo not native").unwrap();
+    assert!(!is_copilot_windows_msi_install_at(
+        &msi_exe,
+        &non_native,
+        &msi_local
+    ));
+    let other_exe = temp.path().join("other/copilot.exe");
+    std::fs::create_dir_all(other_exe.parent().unwrap()).unwrap();
+    std::fs::write(&other_exe, b"MZ\x90\x00").unwrap();
+    assert!(!is_copilot_windows_msi_install_at(
+        &other_exe, &other_exe, &msi_local
+    ));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[serial_test::serial]
+fn copilot_windows_msi_is_classified_as_msi() {
+    let temp = tempfile::tempdir().unwrap();
+    let _env = crate::test_support::EnvVars::new().set("LOCALAPPDATA", temp.path());
+    let msi_exe = temp.path().join("GitHubCopilotCLI").join("copilot.exe");
+    std::fs::create_dir_all(msi_exe.parent().unwrap()).unwrap();
+    std::fs::write(&msi_exe, b"MZ\x90\x00").unwrap();
+    let real = msi_exe.canonicalize().unwrap();
+    assert_eq!(
+        infer_install_source_for_install("copilot", &msi_exe, &real),
+        "msi"
+    );
 }

@@ -829,6 +829,7 @@ pub(super) fn tool_documents_install_channel(tool: &str, channel: &str, platform
             matches!(platform, "macos" | "linux") && matches!(tool, "openclaw" | "hermes" | "omp")
         }
         "macports" => platform == "macos" && tool == "gemini",
+        "msi" => platform == "windows" && tool == "copilot",
         _ => false,
     }
 }
@@ -4181,6 +4182,9 @@ mod tests {
             ("gemini", "macports", "macos", true),
             ("gemini", "macports", "linux", false),
             ("copilot", "winget", "windows", true),
+            ("copilot", "msi", "windows", true),
+            ("copilot", "msi", "macos", false),
+            ("claude", "msi", "windows", false),
             ("copilot", "homebrew", "linux", true),
             ("copilot", "homebrew", "windows", false),
         ] {

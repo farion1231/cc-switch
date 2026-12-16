@@ -2504,6 +2504,25 @@ fn selected_tool_update_command_inner(
         ));
     }
 
+    #[cfg(target_os = "windows")]
+    if tool == "copilot" && is_copilot_windows_msi_install(launcher, real) {
+        return Some((
+            "msi",
+            format!(
+                "{} update",
+                win_quote_path_for_batch(windows_shell_compatible_path(launcher).to_str()?)
+            ),
+        ));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    if tool == "copilot" && additional_script_install(tool, launcher, real) {
+        return Some((
+            "curl",
+            format!("{} update", shell_single_quote(launcher.to_str()?)),
+        ));
+    }
+
     if let Some((pnpm_home, package, _)) = pnpm_global_package(tool, launcher, real) {
         let pnpm = selected_pnpm_executable(&pnpm_home, launcher)?;
         let target = format!("{package}@{}", target_version.unwrap_or("latest"));
@@ -3166,10 +3185,14 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
     }
-    // A native Copilot binary has no verified self-updater here. A sibling npm
-    // must not make installing a second copy look like updating this one.
+    // Only verified official native Copilot installations (Windows per-user MSI or
+    // signed macOS curl binary) use `copilot update`; unrecognized native binaries
+    // stay Unmanaged and never fall back to a sibling npm.
     if tool == "copilot" && default.is_some_and(is_unmanaged_native_install) {
-        return UpdateCommand::Unmanaged;
+        return default
+            .and_then(|install| plan_selected_tool_update(tool, install))
+            .map(|plan| UpdateCommand::Anchored(plan.command))
+            .unwrap_or(UpdateCommand::Unmanaged);
     }
     // These managers have independent global stores. Never let an app's generic
     // self-updater or an npm fallback guess which installation to replace.
@@ -5938,5 +5961,35 @@ mod tests {
                 "expected no plan for {tool} via {source}"
             );
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[serial_test::serial]
+    fn windows_copilot_msi_updates_in_place_via_copilot_update() {
+        let temp = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("LOCALAPPDATA", temp.path());
+        let exe = temp.path().join("GitHubCopilotCLI").join("copilot.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"MZ\x90\x00").unwrap();
+        let real = exe.canonicalize().unwrap();
+        let inst = ToolInstallation {
+            path: exe.to_string_lossy().into_owned(),
+            real,
+            version: Some("1.0.100".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: infer_install_source_for_install("copilot", &exe, &exe).into(),
+            is_path_default: true,
+        };
+        assert_eq!(inst.source, "msi");
+        let plan = plan_selected_tool_update("copilot", &inst).expect("copilot msi plan");
+        assert_eq!(plan.source, "msi");
+        assert!(plan.command.ends_with(" update"), "{}", plan.command);
+        assert_eq!(
+            resolve_update_command("copilot", &[inst]),
+            UpdateCommand::Anchored(plan.command)
+        );
     }
 }

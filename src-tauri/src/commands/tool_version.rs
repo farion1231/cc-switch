@@ -397,6 +397,13 @@ pub(super) fn installation_supports_update_check(
         }
         #[cfg(not(target_os = "windows"))]
         "scoop" => false,
+        #[cfg(target_os = "windows")]
+        "msi" => {
+            tool_documents_install_channel(tool, "msi", "windows")
+                && selected_tool_update_command(tool, launcher, real, false, None, local).is_some()
+        }
+        #[cfg(not(target_os = "windows"))]
+        "msi" => false,
         "pnpm" => {
             tool_documents_install_channel(tool, "pnpm", platform)
                 && pnpm_global_package(tool, launcher, real)
@@ -2230,6 +2237,29 @@ mod tests {
                 &omp_scoop,
                 &omp_scoop,
                 Some("14.0.0")
+            ));
+
+            // Verified Windows Copilot per-user MSI vs unrelated custom copilot.exe
+            let local_root = temp.path().join("localappdata");
+            let _env = crate::test_support::EnvVars::new().set("LOCALAPPDATA", &local_root);
+            let msi = local_root.join("GitHubCopilotCLI").join("copilot.exe");
+            std::fs::create_dir_all(msi.parent().unwrap()).unwrap();
+            std::fs::write(&msi, b"MZ\x90\x00").unwrap();
+            assert!(installation_supports_update_check(
+                "copilot",
+                &msi,
+                &msi.canonicalize().unwrap(),
+                Some("1.0.100")
+            ));
+
+            let custom_copilot = temp.path().join("custom/copilot.exe");
+            std::fs::create_dir_all(custom_copilot.parent().unwrap()).unwrap();
+            std::fs::write(&custom_copilot, b"MZ\x90\x00").unwrap();
+            assert!(!installation_supports_update_check(
+                "copilot",
+                &custom_copilot,
+                &custom_copilot,
+                Some("1.0.100")
             ));
         }
     }

@@ -41,6 +41,7 @@ describe("global package sources", () => {
       ["winget", "WinGet"],
       ["choco", "Chocolatey"],
       ["macports", "MacPorts"],
+      ["msi", "MSI"],
     ]) {
       expect(getToolInstallSourceLabel(source)).toBe(label);
     }
