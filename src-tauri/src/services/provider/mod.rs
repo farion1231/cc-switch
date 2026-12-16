@@ -5745,6 +5745,54 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_zcode_rule_and_keeps_user_providers() {
+        with_test_home(|state, _home| {
+            let user = json!({
+                "name": "User",
+                "kind": "openai-compatible",
+                "enabled": true,
+                "source": "custom",
+                "options": { "baseURL": "https://user.example/v1", "apiKey": "user-key" },
+                "models": { "own-model": {} },
+            });
+            crate::zcode_config::set_provider("user-zcode", user).unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::ZCode, true);
+            universal.models.set_typed(
+                &AppType::ZCode,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("openai-responses".into()),
+                    model: Some("gpt-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::zcode_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-zcode"), "user provider kept");
+            assert!(providers.contains_key("universal-zcode-gw"), "zcode rule written");
+
+            universal.apps.set_enabled(&AppType::ZCode, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            let providers = crate::zcode_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-zcode"));
+            assert!(!providers.contains_key("universal-zcode-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(

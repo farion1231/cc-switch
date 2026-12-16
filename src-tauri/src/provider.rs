@@ -1170,6 +1170,60 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 ZCode 的子供应商（provider_config.json 的一条个人供应商规则）。协议映射到 ZCode 的
+    /// `kind`：`openai-compatible` / `openai` / `anthropic`，与 `openai-completions` /
+    /// `openai-responses` / `anthropic-messages` 一一对应。
+    pub fn to_zcode_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::ZCode) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::ZCode)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let kind = match api.as_str() {
+            "anthropic-messages" => "anthropic",
+            "openai-responses" => "openai",
+            _ => "openai-compatible",
+        };
+        let model = cfg.model.clone().unwrap_or_else(|| {
+            if api == "anthropic-messages" {
+                "claude-sonnet-4-20250514".to_string()
+            } else {
+                "gpt-4o".to_string()
+            }
+        });
+
+        let settings_config = serde_json::json!({
+            "name": self.name,
+            "kind": kind,
+            "enabled": true,
+            "source": "custom",
+            "options": { "baseURL": self.base_url, "apiKey": self.api_key },
+            "models": { model: {} },
+        });
+
+        Some(Provider {
+            id: format!("universal-zcode-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 Qoder 的子供应商（settings.json 的 `providers` 下的一项）。协议映射到 Qoder 的
     /// `protocol`：`openai-completions` -> `openai`，`openai-responses` -> `openai-responses`，
     /// `anthropic-messages` -> `anthropic`。
@@ -2189,6 +2243,37 @@ impl UniversalTarget for QoderUniversalTarget {
 }
 
 static QODER_TARGET: QoderUniversalTarget = QoderUniversalTarget;
+struct ZCodeUniversalTarget;
+
+impl UniversalTarget for ZCodeUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::ZCode
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_zcode_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // Typed write only: ZCode's rule builder needs the parsed config. Upserting a rule never
+        // touches defaultModelSelection, so ZCode's selected model is left alone.
+        let config: ZCodeProviderConfig = serde_json::from_value(child.settings_config.clone())
+            .map_err(|error| AppError::Config(error.to_string()))?;
+        crate::zcode_config::set_typed_provider(&child.id, &config)
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        // ZCode clears defaultModelSelection only when it points at this provider.
+        crate::zcode_config::remove_provider(child_id)
+    }
+}
+
+static ZCODE_TARGET: ZCodeUniversalTarget = ZCodeUniversalTarget;
+
 
 
 
@@ -2199,7 +2284,7 @@ static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 12] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 13] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
@@ -2211,6 +2296,7 @@ static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 12] = [
     &KIMI_TARGET,
     &DSH_TARGET,
     &OMP_TARGET,
+    &ZCODE_TARGET,
     &QODER_TARGET,
 ];
 

@@ -513,7 +513,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
-                universal: false,
+                universal: true,
             },
             // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
             // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。

@@ -62,6 +62,7 @@ export function UniversalProviderFormModal({
   const [dshEnabled, setDshEnabled] = useState(false);
   const [kimiEnabled, setKimiEnabled] = useState(false);
   const [qoderEnabled, setQoderEnabled] = useState(false);
+  const [zcodeEnabled, setZcodeEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -95,6 +96,7 @@ export function UniversalProviderFormModal({
       setDshEnabled(editingProvider.apps.dsh ?? false);
       setKimiEnabled(editingProvider.apps.kimi ?? false);
       setQoderEnabled(editingProvider.apps.qoder ?? false);
+      setZcodeEnabled(editingProvider.apps.zcode ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -123,6 +125,7 @@ export function UniversalProviderFormModal({
       setDshEnabled(defaultPreset.defaultApps.dsh ?? false);
       setKimiEnabled(defaultPreset.defaultApps.kimi ?? false);
       setQoderEnabled(defaultPreset.defaultApps.qoder ?? false);
+      setZcodeEnabled(defaultPreset.defaultApps.zcode ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -145,6 +148,7 @@ export function UniversalProviderFormModal({
         setDshEnabled(preset.defaultApps.dsh ?? false);
         setKimiEnabled(preset.defaultApps.kimi ?? false);
         setQoderEnabled(preset.defaultApps.qoder ?? false);
+        setZcodeEnabled(preset.defaultApps.zcode ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -166,6 +170,7 @@ export function UniversalProviderFormModal({
         | "mcode"
         | "kimi"
         | "dsh"
+        | "zcode"
         | "qoder",
       field: string,
       value: string,
@@ -265,6 +270,7 @@ requires_openai_auth = true`;
             dsh: dshEnabled,
             kimi: kimiEnabled,
             qoder: qoderEnabled,
+            zcode: zcodeEnabled,
             pi: piEnabled,
           },
           models,
@@ -291,6 +297,7 @@ requires_openai_auth = true`;
         dsh: dshEnabled,
         kimi: kimiEnabled,
         qoder: qoderEnabled,
+        zcode: zcodeEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -319,6 +326,7 @@ requires_openai_auth = true`;
     dshEnabled,
     kimiEnabled,
     qoderEnabled,
+    zcodeEnabled,
     models,
     selectedPreset,
     onSave,
@@ -351,6 +359,7 @@ requires_openai_auth = true`;
             dsh: dshEnabled,
             kimi: kimiEnabled,
             qoder: qoderEnabled,
+            zcode: zcodeEnabled,
             pi: piEnabled,
           },
           models,
@@ -377,6 +386,7 @@ requires_openai_auth = true`;
         dsh: dshEnabled,
         kimi: kimiEnabled,
         qoder: qoderEnabled,
+        zcode: zcodeEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -404,6 +414,7 @@ requires_openai_auth = true`;
     dshEnabled,
     kimiEnabled,
     qoderEnabled,
+    zcodeEnabled,
     models,
     selectedPreset,
   ]);
@@ -691,6 +702,15 @@ requires_openai_auth = true`;
               <Switch
                 checked={qoderEnabled}
                 onCheckedChange={setQoderEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">ZCode</span>
+              </div>
+              <Switch
+                checked={zcodeEnabled}
+                onCheckedChange={setZcodeEnabled}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
@@ -1043,6 +1063,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.qoder?.model || ""}
                     onChange={(e) => updateModel("qoder", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ZCode 模型（累加式应用：协议与模型） */}
+          {zcodeEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">ZCode</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.zcode?.api || ""}
+                    onChange={(e) => updateModel("zcode", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.zcode?.model || ""}
+                    onChange={(e) => updateModel("zcode", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>
