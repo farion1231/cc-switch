@@ -459,8 +459,7 @@ fn build_client_from(
     // 有代理地址则使用代理，否则跟随系统代理
     if let Some(url) = proxy_url {
         // 先验证 URL 格式和 scheme
-        let parsed = url::Url::parse(url)
-            .map_err(|e| format!("Invalid proxy URL '{}': {}", mask_url(url), e))?;
+        let parsed = url::Url::parse(url).map_err(|e| format!("Invalid proxy URL: {e}"))?;
 
         let scheme = parsed.scheme();
         if !["http", "https", "socks5", "socks5h"].contains(&scheme) {
@@ -563,17 +562,8 @@ pub fn mask_url(url: &str) -> String {
             None => format!("{}://{}", parsed.scheme(), host),
         }
     } else {
-        // URL 解析失败，返回部分内容。截断点回退到最近的字符边界，
-        // 避免在多字节 UTF-8 字符中间切割导致 panic。
-        if url.len() > 20 {
-            let cut = (0..=20)
-                .rev()
-                .find(|&i| url.is_char_boundary(i))
-                .unwrap_or(0);
-            format!("{}...", &url[..cut])
-        } else {
-            url.to_string()
-        }
+        // 无法定位凭据边界时，连 URL 前缀也不能写入日志。
+        "<invalid URL>".to_string()
     }
 }
 
@@ -699,13 +689,15 @@ mod tests {
     }
 
     #[test]
-    fn test_mask_url_does_not_panic_on_multibyte_boundary() {
-        // 一个无法被 Url::parse 解析、且在字节 20 处正好切在多字节字符中间的字符串。
-        // 回归 https://github.com/farion1231/cc-switch 的 mask_url 越界 panic。
-        let bad = "这是一个无效的代理地址不能解析";
-        assert!(bad.len() > 20 && !bad.is_char_boundary(20));
-        let masked = mask_url(bad);
-        assert!(masked.ends_with("..."));
+    fn test_mask_url_hides_unparseable_input() {
+        // 包括曾在截断时切到多字节字符中间的输入。
+        for bad in [
+            "这是一个无效的代理地址不能解析",
+            "http://user:pass@",
+            "socks5://user:pass@host:bad",
+        ] {
+            assert_eq!(mask_url(bad), "<invalid URL>");
+        }
     }
 
     #[test]
@@ -786,18 +778,48 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn socks5_clients_send_target_hostname_to_proxy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("socks5://{}", listener.local_addr().unwrap());
+        let timeout = Duration::from_secs(5);
+        for client in [
+            build_client(Some(&proxy)).unwrap(),
+            temporary_client_with_proxy(&proxy, timeout).unwrap(),
+        ] {
+            // localhost 本地可解析；若退回本地 DNS，CONNECT 里会是 IP 而不是域名。
+            let request = client.head("https://localhost/").timeout(timeout).send();
+            let check_connect = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await.unwrap();
+                assert_eq!(greeting, [5, 1, 0]);
+                stream.write_all(&[5, 0]).await.unwrap();
+
+                let mut header = [0; 4];
+                stream.read_exact(&mut header).await.unwrap();
+                assert_eq!(header, [5, 1, 0, 3], "expected a domain in SOCKS5 CONNECT");
+                let mut host = vec![0; stream.read_u8().await.unwrap() as usize];
+                stream.read_exact(&mut host).await.unwrap();
+                assert_eq!(host, b"localhost");
+            };
+            // 只检查握手，不建立到目标的连接。
+            tokio::select! {
+                () = check_connect => {}
+                result = request => panic!("request ended before SOCKS5 CONNECT: {result:?}"),
+            }
+        }
+    }
+
     #[test]
-    fn test_temporary_client_with_proxy_accepts_socks5() {
-        temporary_client_with_proxy("socks5://user:pass@127.0.0.1:7897", Duration::from_secs(1))
-            .expect("socks5 proxy should be accepted");
-        let error =
-            temporary_client_with_proxy("ftp://user:secret@127.0.0.1:7897", Duration::from_secs(1))
-                .expect_err("unsupported scheme should be rejected");
-        assert!(error.contains("Invalid proxy scheme"), "{error}");
-        assert!(
-            !error.contains("secret"),
-            "credentials should be masked: {error}"
-        );
+    fn malformed_proxy_url_does_not_expose_credentials() {
+        let url = "socks5://user:pass@127.0.0.1:invalid";
+        let error = build_client(Some(url)).expect_err("invalid port should be rejected");
+        assert!(error.contains("Invalid proxy URL"));
+        assert!(!error.contains("user") && !error.contains("pass"));
     }
 
     #[test]

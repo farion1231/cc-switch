@@ -131,10 +131,7 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
 
     let start = Instant::now();
 
-    // 复用全局客户端的代理校验与 socks5 远程解析语义，
-    // 避免测试连接和保存后的真实出站行为不一致。
-    let client =
-        http_client::temporary_client_with_proxy(&url, std::time::Duration::from_secs(10))?;
+    let client = http_client::temporary_client_with_proxy(&url, Duration::from_secs(10))?;
 
     // 使用多个测试目标，提高兼容性
     // 优先使用 httpbin（专门用于 HTTP 测试），回退到其他公共端点
