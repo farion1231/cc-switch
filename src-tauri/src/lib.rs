@@ -474,6 +474,12 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
     }
 }
 
+fn backup_check_interval() -> tokio::time::Interval {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(5 * 60));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // WebKit caches its process-wide renderer settings before creating the first view.
@@ -1506,19 +1512,27 @@ pub fn run() {
 
                 // Backup and log maintenance can hold the database lock for a
                 // long time. Keep disk work off both the UI and async workers.
-                // The first interval tick runs startup maintenance; later ticks
-                // run daily, without a catch-up burst after sleep.
+                // Check for due backups independently of daily retention and log
+                // cleanup. Missed checks after sleep collapse into a single run.
                 let db_for_timer = state.db.clone();
                 tauri::async_runtime::spawn(async move {
-                    const PERIODIC_MAINTENANCE_INTERVAL_SECS: u64 = 24 * 60 * 60;
-                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(
-                        PERIODIC_MAINTENANCE_INTERVAL_SECS,
-                    ));
-                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let mut interval = backup_check_interval();
+                    let mut next_maintenance = tokio::time::Instant::now();
                     loop {
                         interval.tick().await;
+                        let now = tokio::time::Instant::now();
+                        let maintenance_due = now >= next_maintenance;
+                        if maintenance_due {
+                            next_maintenance = now + std::time::Duration::from_secs(24 * 60 * 60);
+                        }
                         let db = db_for_timer.clone();
-                        match tauri::async_runtime::spawn_blocking(move || db.periodic_backup_if_needed()).await {
+                        match tauri::async_runtime::spawn_blocking(move || {
+                            if maintenance_due {
+                                db.periodic_backup_if_needed()
+                            } else {
+                                db.backup_if_needed()
+                            }
+                        }).await {
                             Ok(Ok(())) => {}
                             Ok(Err(e)) => log::warn!("Periodic maintenance failed: {e}"),
                             Err(e) => log::warn!("Periodic maintenance task failed: {e}"),
@@ -2687,6 +2701,21 @@ mod tests {
         redact_url_origin_for_log, runtime_log_level_allows, window_state_unreliable,
         ExitRequestAction,
     };
+
+    #[tokio::test(start_paused = true)]
+    async fn backup_checks_cover_short_intervals_without_catch_up_bursts() {
+        use std::time::Duration;
+        let mut timer = super::backup_check_interval();
+        let start = timer.tick().await;
+        for hours in [6, 12] {
+            let due = start + Duration::from_secs(hours * 3600);
+            tokio::time::advance(due - tokio::time::Instant::now()).await;
+            timer.tick().await;
+            assert_eq!(tokio::time::Instant::now(), due);
+            let next = timer.tick().await;
+            assert!(next > due && next <= due + Duration::from_secs(300));
+        }
+    }
 
     #[test]
     fn hidden_main_window_state_is_not_saved() {

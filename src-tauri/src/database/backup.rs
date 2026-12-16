@@ -538,8 +538,8 @@ impl Database {
         Ok(())
     }
 
-    /// Create a backup if the latest one is older than the configured interval.
-    fn backup_if_needed(&self) -> Result<(), AppError> {
+    /// Create a backup if the latest one has reached the configured interval.
+    pub(crate) fn backup_if_needed(&self) -> Result<(), AppError> {
         let interval_hours = crate::settings::effective_backup_interval_hours();
         if interval_hours > 0 {
             let backup_file_guard = lock_backup_file_operations();
@@ -560,13 +560,13 @@ impl Database {
                     None => true,
                     Some(last_modified) => {
                         last_modified.elapsed().unwrap_or_default()
-                            > std::time::Duration::from_secs(interval_secs)
+                            >= std::time::Duration::from_secs(interval_secs)
                     }
                 };
 
                 if needs_backup {
                     log::info!(
-                        "Periodic backup: latest backup is older than {interval_hours} hours, creating new backup"
+                        "Periodic backup: latest backup is at least {interval_hours} hours, creating new backup"
                     );
                     self.backup_database_file_locked(&backup_file_guard)?;
                 }
