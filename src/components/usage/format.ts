@@ -1,3 +1,4 @@
+import { getNumberFormatter } from "@/lib/intlFormatters";
 import {
   isTraditionalChineseTag,
   LANGUAGES,
@@ -25,7 +26,7 @@ export function fmtInt(
 ): string {
   const num = parseFiniteNumber(value);
   if (num == null) return fallback;
-  return new Intl.NumberFormat(locale).format(Math.trunc(num));
+  return getNumberFormatter(locale).format(Math.trunc(num));
 }
 
 /** 用量金额的显示币种。库里一律存美元，只在显示时按 `rate`（1 美元折多少）换算。 */
@@ -465,7 +466,7 @@ export function formatTokensCompact(value: unknown, locale?: string): string {
   if (num == null) return "--";
   const abs = Math.abs(num);
   if (abs < 10_000) {
-    return new Intl.NumberFormat(locale).format(Math.round(num));
+    return getNumberFormatter(locale).format(Math.round(num));
   }
   const units: Array<[number, string]> = [
     [1e9, "B"],
@@ -541,7 +542,7 @@ export function formatTokensShort(
   if (isTraditionalChineseTag(normalizedLang)) {
     if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 億`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 萬`;
-    return value.toLocaleString("zh-TW");
+    return getNumberFormatter("zh-TW").format(value);
   }
   if (
     normalizedLang === "zh" ||
@@ -551,17 +552,17 @@ export function formatTokensShort(
   ) {
     if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 亿`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 万`;
-    return value.toLocaleString();
+    return getNumberFormatter().format(value);
   }
   if (normalizedLang === "ko" || normalizedLang.startsWith("ko-")) {
     if (value >= 1e8) return `${(value / 1e8).toFixed(2)}억`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)}만`;
-    return value.toLocaleString("ko-KR");
+    return getNumberFormatter("ko-KR").format(value);
   }
   if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
   if (value >= 1e3) return `${(value / 1e3).toFixed(decimals)}K`;
-  return value.toLocaleString();
+  return getNumberFormatter().format(value);
 }
 
 /** 「刚刚」「N 分钟前」「N 小时前」「N 天前」 */
