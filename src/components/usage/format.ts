@@ -279,6 +279,7 @@ interface OutputTokensPerSecondInput {
   outputTokens: unknown;
   latencyMs: unknown;
   firstTokenMs?: unknown;
+  durationMs?: unknown;
   dataSource?: unknown;
   statusCode?: unknown;
 }
@@ -290,9 +291,12 @@ function isSuccessStatusOrUnset(statusCode: unknown): boolean {
 }
 
 /**
- * 一条请求的生成时间（毫秒）= 耗时 − 首字。缺耗时或首字、或差值不大于 0 时返回 null。
- * 只算路由服务记的请求：会话日志的耗时和首字都是按时间戳估的，不算精确速度
- * （会话日志另有估算，见 [getEstimatedTokensPerSecond]）；非流式请求没有首字。
+ * 一条请求的生成时间（毫秒）。路由服务记录的首字可能落在隐藏推理之后（Codex/Responses
+ * 不暴露思考帧时，输出 token 仍含 reasoning tokens），此时后端会写入覆盖后的
+ * `durationMs`（生成窗口），优先采用它；旧行缺失时回落到 `latencyMs - firstTokenMs`。
+ * 缺耗时或首字、或差值不大于 0 时返回 null。只算路由服务记的请求：会话日志的耗时和
+ * 首字都是按时间戳估的，不算精确速度（会话日志另有估算，见 [getEstimatedTokensPerSecond]）；
+ * 非流式请求没有首字。
  */
 export function getGenerationMs(
   log: OutputTokensPerSecondInput,
@@ -302,6 +306,10 @@ export function getGenerationMs(
   const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
   if (latencyMs == null || firstTokenMs == null || firstTokenMs < 0) {
     return null;
+  }
+  const recordedMs = parseFiniteNumber(log.durationMs);
+  if (recordedMs != null && recordedMs > 0) {
+    return recordedMs;
   }
   const generationMs = latencyMs - firstTokenMs;
   return generationMs > 0 ? generationMs : null;

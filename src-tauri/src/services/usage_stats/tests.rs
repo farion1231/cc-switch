@@ -3070,6 +3070,57 @@ fn test_get_provider_stats_preserves_app_type_identity_across_apps() -> Result<(
 }
 
 #[test]
+fn test_speed_uses_recorded_generation_duration_for_hidden_reasoning() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      output: i64,
+                      latency: i64,
+                      first: Option<i64>,
+                      recorded_generation: Option<i64>| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, duration_ms, status_code, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    id,
+                    "p1",
+                    "codex",
+                    "gpt-6.1-sol",
+                    10,
+                    output,
+                    "0",
+                    latency,
+                    first,
+                    recorded_generation,
+                    200,
+                    1000
+                ],
+            )
+        };
+        // Hidden reasoning: 249 output tokens, TTFT 11.5s, only 160ms of visible
+        // streaming, but the recorded generation window is the full 11.56s.
+        insert("hidden-a", 249, 11_660, Some(11_500), Some(11_560))?;
+        // Same shape whose raw latency-first window is under the 100ms burst gate;
+        // the recorded 9.2s generation window makes it eligible.
+        insert("hidden-b", 153, 9_300, Some(9_280), Some(9_200))?;
+        // Legacy row without a recorded duration keeps latency - first token.
+        insert("legacy", 300, 4_000, Some(1_000), None)?;
+    }
+
+    let stats = db.get_provider_stats(None, None, None, None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].speed_output_tokens, 702);
+    assert_eq!(stats[0].speed_generation_ms, 11_560 + 9_200 + 3_000);
+
+    Ok(())
+}
+
+#[test]
 fn test_get_provider_stats_speed_sums_only_eligible_requests() -> Result<(), AppError> {
     let db = Database::memory()?;
 
