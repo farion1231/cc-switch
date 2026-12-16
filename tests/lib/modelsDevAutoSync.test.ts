@@ -285,4 +285,27 @@ describe("syncModelsDevPricing", () => {
     expect(updateModelPricingBatch).not.toHaveBeenCalled();
     expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
+
+  it("ignores a failed download if the user switched source in the meantime", async () => {
+    getModelsDevSyncConfig.mockResolvedValueOnce(state).mockResolvedValueOnce({
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev",
+        lastSyncAt: 888,
+      },
+    });
+    invokeMock.mockRejectedValueOnce(new Error("offline"));
+
+    const result = await syncModelsDevPricing();
+
+    expect(result).toEqual({
+      skipped: true,
+      selected: 0,
+      imported: 0,
+      changed: 0,
+      syncedAt: 888,
+    });
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
+  });
 });

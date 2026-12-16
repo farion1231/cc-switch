@@ -709,6 +709,7 @@ export function ModelsDevAutoSyncPanel() {
               variant="quiet"
               size="compact"
               onClick={() => setIsDialogOpen(true)}
+              disabled={isSaving || isSyncing}
             >
               {t("usage.modelsDevAutoSync.configure")}
             </Button>
@@ -717,7 +718,7 @@ export function ModelsDevAutoSyncPanel() {
               variant="neutral"
               size="compact"
               onClick={() => void syncNow()}
-              disabled={isSyncing}
+              disabled={isSaving || isSyncing}
             >
               {isSyncing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {t("usage.modelsDevAutoSync.syncNow")}

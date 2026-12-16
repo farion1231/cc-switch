@@ -48,10 +48,21 @@ pub enum ModelCatalogSource {
     ModelInfoDev,
 }
 
+fn deserialize_model_catalog_source<'de, D>(deserializer: D) -> Result<ModelCatalogSource, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Option<String> = Option::deserialize(deserializer)?;
+    Ok(match raw.as_deref() {
+        Some("modelinfo.dev") => ModelCatalogSource::ModelInfoDev,
+        _ => ModelCatalogSource::ModelsDev,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelsDevSyncConfig {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_model_catalog_source")]
     pub source: ModelCatalogSource,
     #[serde(default = "default_true")]
     pub auto_sync_enabled: bool,
@@ -482,7 +493,9 @@ fn decode_models_dev_body(
     ) {
         Ok(decompressed) => decompressed
             .ok_or_else(|| format!("Unsupported {source_label} content-encoding: {encoding}")),
-        Err(error) => Err(format!("Failed to decompress {source_label} response: {error}")),
+        Err(error) => Err(format!(
+            "Failed to decompress {source_label} response: {error}"
+        )),
     }
 }
 
@@ -726,6 +739,26 @@ mod tests {
 
             let content = fs::read_to_string(path).expect("read pricing file");
             assert!(content.contains(r#""source": "modelinfo.dev""#));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn unknown_or_null_catalog_source_falls_back_to_models_dev() {
+        with_test_home(|db, path| {
+            fs::create_dir_all(path.parent().expect("pricing file parent"))
+                .expect("create config dir");
+
+            for raw_source in ["null", r#""future-source""#] {
+                fs::write(
+                    path,
+                    format!(r#"{{"version":1,"modelsDevSync":{{"source":{raw_source}}}}}"#),
+                )
+                .expect("write pricing file");
+
+                let state = get_models_dev_sync_state(db).expect("load sync state");
+                assert_eq!(state.config.source, ModelCatalogSource::ModelsDev);
+            }
         });
     }
 
@@ -996,7 +1029,8 @@ mod tests {
     #[test]
     fn models_dev_decode_passes_through_plain_body() {
         let body = br#"{"schema_version":1}"#.to_vec();
-        let decoded = decode_models_dev_body(None, body.clone(), "models.dev").expect("pass through");
+        let decoded =
+            decode_models_dev_body(None, body.clone(), "models.dev").expect("pass through");
         assert_eq!(decoded, body);
     }
 
@@ -1028,8 +1062,8 @@ mod tests {
         std::io::Write::write_all(&mut encoder, &payload).expect("gzip encode");
         let compressed = encoder.finish().expect("finish gzip");
 
-        let err = decode_models_dev_body(Some("gzip"), compressed, "models.dev")
-            .expect_err("too large");
+        let err =
+            decode_models_dev_body(Some("gzip"), compressed, "models.dev").expect_err("too large");
         assert!(err.contains("Failed to decompress models.dev response"));
     }
 }

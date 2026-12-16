@@ -174,9 +174,9 @@ export function useModelMetadataFill({
       const cachedConfig = queryClient.getQueryData<ModelsDevSyncState>(
         MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
       );
-      const cachedSource = normalizeModelCatalogSource(
-        cachedConfig?.config.source,
-      );
+      const cachedSource = cachedConfig
+        ? normalizeModelCatalogSource(cachedConfig.config.source)
+        : undefined;
       const cachedModelsDev =
         cachedSource === "models.dev"
           ? queryClient.getQueryData(modelsDevQueryOptions.queryKey)

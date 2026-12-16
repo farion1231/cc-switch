@@ -172,9 +172,12 @@ function FetchedModelPickerBody({
     enabled: !!metadataSource,
     retry: false,
   });
-  const catalogSource = normalizeModelCatalogSource(syncState?.config.source);
+  const activeSyncState = metadataSource ? syncState : undefined;
+  const catalogSource = normalizeModelCatalogSource(
+    activeSyncState?.config.source,
+  );
   const catalogEnabled =
-    !!metadataSource && (syncState !== undefined || isSyncConfigFetched);
+    !!metadataSource && (activeSyncState !== undefined || isSyncConfigFetched);
 
   const { data: modelsDev } = useQuery({
     ...modelsDevQueryOptions,
@@ -195,9 +198,14 @@ function FetchedModelPickerBody({
       const metadata = resolveModelMetadata(id, {
         baseUrl,
         presets: presetSources,
-        modelsDev: catalogSource === "models.dev" ? modelsDev : undefined,
+        modelsDev:
+          catalogEnabled && catalogSource === "models.dev"
+            ? modelsDev
+            : undefined,
         modelInfoDev:
-          catalogSource === "modelinfo.dev" ? modelInfoDev : undefined,
+          catalogEnabled && catalogSource === "modelinfo.dev"
+            ? modelInfoDev
+            : undefined,
       });
       if (!metadata) continue;
       const parts: string[] = [];
@@ -213,7 +221,16 @@ function FetchedModelPickerBody({
       if (parts.length > 0) result.set(id, parts.join(" · "));
     }
     return result;
-  }, [allIdsKey, baseUrl, catalogSource, modelInfoDev, modelsDev, presets, t]);
+  }, [
+    allIdsKey,
+    baseUrl,
+    catalogEnabled,
+    catalogSource,
+    modelInfoDev,
+    modelsDev,
+    presets,
+    t,
+  ]);
 
   const setChecked = (ids: string[], checked: boolean) =>
     setDraft((prev) => {

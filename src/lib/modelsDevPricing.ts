@@ -40,7 +40,14 @@ const NON_TEXT_MODEL_MARKERS = [
   "tts",
   "video",
 ];
-const NON_TEXT_OUTPUT_MODALITIES = new Set(["audio", "image", "video"]);
+const NON_TEXT_OUTPUT_MODALITIES = new Set([
+  "3d",
+  "audio",
+  "embedding",
+  "image",
+  "score",
+  "video",
+]);
 const MODELINFO_TEXT_API_TYPES = new Set([
   "chat",
   "responses",
@@ -153,7 +160,7 @@ export function flattenModelInfoModels(
         price &&
         price.currency?.toUpperCase() === "USD" &&
         price.unit === "1M_tokens" &&
-        (typeof price.input === "number" || typeof price.output === "number"),
+        (Number.isFinite(price.input) || Number.isFinite(price.output)),
     );
     if (!usdPrice) continue;
 
@@ -178,12 +185,16 @@ export function flattenModelInfoModels(
         typeof model.info?.release_date === "string"
           ? model.info.release_date
           : "",
-      input: typeof usdPrice.input === "number" ? usdPrice.input : 0,
-      output: typeof usdPrice.output === "number" ? usdPrice.output : 0,
-      cacheRead:
-        typeof usdPrice.cache_read === "number" ? usdPrice.cache_read : 0,
-      cacheWrite:
-        typeof usdPrice.cache_write === "number" ? usdPrice.cache_write : 0,
+      input: Number.isFinite(usdPrice.input) ? (usdPrice.input as number) : 0,
+      output: Number.isFinite(usdPrice.output)
+        ? (usdPrice.output as number)
+        : 0,
+      cacheRead: Number.isFinite(usdPrice.cache_read)
+        ? (usdPrice.cache_read as number)
+        : 0,
+      cacheWrite: Number.isFinite(usdPrice.cache_write)
+        ? (usdPrice.cache_write as number)
+        : 0,
     });
   }
   entries.sort(

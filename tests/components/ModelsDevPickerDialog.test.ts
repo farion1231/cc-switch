@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { parseModelInfoDevPayload } from "@/lib/modelInfoDev";
 import { normalizeModelsDevModelId } from "@/lib/modelsDev";
 import {
   flattenModelInfoModels,
@@ -404,6 +405,16 @@ describe("flattenModelInfoModels", () => {
           info: { status: "active", release_date: "2026-09-01" },
           prices: [{ currency: "USD", unit: "request", input: 0.1 }],
         },
+        {
+          id: "score-output-model",
+          owned_by: "google",
+          api: { types: ["generate"] },
+          modalities: { output: ["text", "score"] },
+          info: { status: "active", release_date: "2026-09-01" },
+          prices: [
+            { currency: "USD", unit: "1M_tokens", input: 0.1, output: 0.2 },
+          ],
+        },
       ],
     });
 
@@ -485,5 +496,14 @@ describe("flattenModelInfoModels", () => {
       ]),
     );
     expect(getCommonModelKeys(entries, "models.dev").size).toBe(0);
+  });
+
+  it("throws when modelinfo.dev models payload lacks a data array", () => {
+    expect(() =>
+      parseModelInfoDevPayload({
+        models: JSON.stringify({ error: "upstream error" }),
+        vendors: null,
+      }),
+    ).toThrow(/missing data array/);
   });
 });

@@ -89,9 +89,12 @@ export function parseModelInfoDevPayload(
   const modelsJson = JSON.parse(payload.models) as {
     data?: unknown;
   };
-  const models = Array.isArray(modelsJson?.data)
-    ? (modelsJson.data as ModelInfoDevModel[])
-    : [];
+  if (!modelsJson || !Array.isArray(modelsJson.data)) {
+    throw new Error(
+      "Invalid modelinfo.dev models response: missing data array",
+    );
+  }
+  const models = modelsJson.data as ModelInfoDevModel[];
 
   const vendors: Record<string, ModelInfoDevVendor> = {};
   if (payload.vendors) {

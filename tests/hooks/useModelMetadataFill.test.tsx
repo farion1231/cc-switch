@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { modelsDevQueryOptions } from "@/lib/modelsDev";
 import type { PresetModelSource } from "@/lib/modelMetadata";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -202,5 +203,84 @@ describe("useModelMetadataFill", () => {
     );
     expect(calledModelInfoDev).toBe(true);
     expect(calledModelsDev).toBe(false);
+  });
+
+  it("does not leak pre-cached models.dev metadata before sync config loads when source is modelinfo.dev", async () => {
+    server.use(
+      http.post("http://tauri.local/get_models_dev_sync_config", () =>
+        HttpResponse.json({
+          configPath: "/x",
+          config: {
+            source: "modelinfo.dev",
+            autoSyncEnabled: true,
+            includeCommonModels: true,
+            selectedModelKeys: [],
+            excludedCommonModelKeys: [],
+            lastSyncAt: null,
+            lastSyncError: null,
+          },
+        }),
+      ),
+      http.post("http://tauri.local/fetch_modelinfo_dev", () =>
+        HttpResponse.json({
+          models: JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "model-x",
+                owned_by: "example",
+                limits: { context: 1000000, output: 128000 },
+                info: { status: "active" },
+              },
+            ],
+          }),
+          vendors: null,
+        }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    client.setQueryData(modelsDevQueryOptions.queryKey, {
+      example: {
+        api: "https://api.example.com/v1",
+        models: {
+          "model-x": { limit: { context: 1000000, output: 32000 } },
+        },
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () =>
+        useModelMetadataFill({
+          baseUrl: "https://api.example.com/v1",
+          presets,
+          prefetch: false,
+        }),
+      { wrapper },
+    );
+
+    const apply = vi.fn(() => true);
+    result.current("model-x", apply);
+
+    // 同步阶段未拿到 sync config，只能用预设，不能泄漏已缓存的 models.dev
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith({
+      contextWindow: 500000,
+      sources: ["preset"],
+    });
+
+    await waitFor(() =>
+      expect(apply).toHaveBeenLastCalledWith({
+        contextWindow: 500000,
+        maxOutputTokens: 128000,
+        sources: ["preset", "modelinfo-dev"],
+      }),
+    );
+    for (const call of apply.mock.calls as unknown[][]) {
+      const arg = call[0] as { sources?: string[] } | undefined;
+      expect(arg?.sources).not.toContain("models-dev");
+    }
   });
 });

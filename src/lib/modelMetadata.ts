@@ -283,11 +283,34 @@ function findInModelInfoDev(
   return candidates.find(isActiveModelInfo) ?? candidates[0];
 }
 
+const MODELINFO_STANDARD_MODALITIES = new Set([
+  "text",
+  "image",
+  "audio",
+  "video",
+  "pdf",
+]);
+
+function normalizeModelInfoModalities(value: unknown): string[] | undefined {
+  const list = stringList(value);
+  if (!list) return undefined;
+  const normalized = [
+    ...new Set(
+      list
+        .map((item) => (item === "document" ? "pdf" : item))
+        .filter((item) => MODELINFO_STANDARD_MODALITIES.has(item)),
+    ),
+  ];
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 function metadataFromModelInfoDev(
   model: ModelInfoDevModel,
   baseUrl: string,
 ): KnownModelMetadata {
-  let contextWindow = positiveInteger(model.limits?.context);
+  let contextWindow =
+    positiveInteger(model.limits?.context) ??
+    positiveInteger(model.limits?.input);
   if (
     contextWindow !== undefined &&
     endpointKey(baseUrl) !== "api.openai.com"
@@ -302,8 +325,8 @@ function metadataFromModelInfoDev(
         ? model.reasoning.supported
         : undefined,
     reasoningEfforts: stringList(model.reasoning?.efforts),
-    inputModalities: stringList(model.modalities?.input),
-    outputModalities: stringList(model.modalities?.output),
+    inputModalities: normalizeModelInfoModalities(model.modalities?.input),
+    outputModalities: normalizeModelInfoModalities(model.modalities?.output),
   };
 }
 

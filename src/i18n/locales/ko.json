@@ -2770,9 +2770,9 @@
     "editPricing": "요금 수정",
     "pricingAdded": "요금이 추가되었습니다",
     "pricingUpdated": "요금이 업데이트되었습니다.",
-    "importFromModelsDev": "models.dev에서 가져오기",
-    "modelsDevHint": "직접 입력할 필요 없이 models.dev에서 모델 요금을 선택할 수 있습니다.",
-    "modelsDevPickerTitle": "models.dev에서 요금 가져오기",
+    "importFromModelsDev": "{{source}}에서 가져오기",
+    "modelsDevHint": "직접 입력할 필요 없이 {{source}}에서 모델 요금을 선택할 수 있습니다.",
+    "modelsDevPickerTitle": "{{source}}에서 요금 가져오기",
     "modelsDevPickerDesc": "가져올 모델을 선택하세요(100만 토큰당 USD 요금). 한 번에 모델 하나를 가져올 수 있습니다.",
     "modelsDevSearchPlaceholder": "모델 또는 공급자 검색(전체 검색)...",
     "modelsDevAllProviders": "모든 공급자",
@@ -2790,7 +2790,7 @@
       "enabled": "활성화됨",
       "disabled": "비활성화됨",
       "enableConfirmTitle": "자동 요금 동기화를 활성화하시겠습니까?",
-      "enableConfirmMessage": "켜면 CC Switch 시작 시 models.dev에서 선택한 모델의 요금을 주기적으로 업데이트합니다 (최대 6시간에 한 번). 같은 모델 ID의 내장 요금과 직접 설정한 요금은 모두 덮어씁니다.",
+      "enableConfirmMessage": "켜면 CC Switch 시작 시 {{source}}에서 선택한 모델의 요금을 주기적으로 업데이트합니다 (최대 6시간에 한 번). 같은 모델 ID의 내장 요금과 직접 설정한 요금은 모두 덮어씁니다.",
       "enableConfirmAction": "자동 동기화 활성화",
       "configure": "모델 선택",
       "configureTitle": "자동 요금 동기화를 위한 모델 선택",
@@ -3013,7 +3013,7 @@
     "nextMonth": "다음 달",
     "settings": {
       "title": "사용량 설정",
-      "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev에서 동기화하세요.",
+      "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev / modelinfo.dev에서 동기화하세요.",
       "managePricing": "요금 관리…"
     },
     "sessionAccountProvider": {
@@ -4244,7 +4244,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "모델 요금을 동기화하지 못했습니다",
-      "description": "CC Switch는 사용 비용을 계산하기 위해 주기적으로 models.dev에서 모델 요금을 가져오는데, 이번에는 실패했습니다: {{detail}}. 다른 기능에는 영향이 없습니다."
+      "description": "CC Switch는 사용 비용을 계산하기 위해 주기적으로 {{source}}에서 모델 요금을 가져오는데, 이번에는 실패했습니다: {{detail}}. 다른 기능에는 영향이 없습니다."
     },
     "networkError": "서버에 연결할 수 없습니다",
     "mute": "다시 표시 안 함",

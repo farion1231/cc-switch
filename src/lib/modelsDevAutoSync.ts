@@ -33,10 +33,10 @@ export const pricingSyncConfigQueryOptions = queryOptions({
 });
 export const MODELS_DEV_STARTUP_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-let lastAttemptedSyncSource: ModelCatalogSource = DEFAULT_MODEL_CATALOG_SOURCE;
+let lastStartupSyncSource: ModelCatalogSource = DEFAULT_MODEL_CATALOG_SOURCE;
 
 export function getLastPricingSyncSource(): ModelCatalogSource {
-  return lastAttemptedSyncSource;
+  return lastStartupSyncSource;
 }
 
 const errorMessage = (error: unknown) =>
@@ -45,13 +45,13 @@ const errorMessage = (error: unknown) =>
 export async function syncModelsDevPricing(
   state?: ModelsDevSyncState,
   force = false,
+  options?: { onSourceResolved?: (source: ModelCatalogSource) => void },
 ): Promise<ModelsDevSyncResult> {
-  lastAttemptedSyncSource = DEFAULT_MODEL_CATALOG_SOURCE;
   const initialState = state ?? (await usageApi.getModelsDevSyncConfig());
   const requestedSource = normalizeModelCatalogSource(
     initialState.config.source,
   );
-  lastAttemptedSyncSource = requestedSource;
+  options?.onSourceResolved?.(requestedSource);
 
   const recentlySynced =
     initialState.config.lastSyncAt !== null &&
@@ -105,6 +105,21 @@ export async function syncModelsDevPricing(
       syncedAt,
     };
   } catch (error) {
+    const latestState = await usageApi
+      .getModelsDevSyncConfig()
+      .catch(() => null);
+    if (
+      latestState &&
+      normalizeModelCatalogSource(latestState.config.source) !== requestedSource
+    ) {
+      return {
+        skipped: true,
+        selected: 0,
+        imported: 0,
+        changed: 0,
+        syncedAt: latestState.config.lastSyncAt,
+      };
+    }
     try {
       await usageApi.recordModelsDevSyncResult(null, errorMessage(error));
     } catch (saveError) {
@@ -121,6 +136,13 @@ let startupSync: Promise<ModelsDevSyncResult> | null = null;
 
 /** Run once per renderer and at most once per interval across WebView rebuilds. */
 export function syncModelsDevPricingOnStartup(): Promise<ModelsDevSyncResult> {
-  startupSync ??= syncModelsDevPricing();
+  if (!startupSync) {
+    lastStartupSyncSource = DEFAULT_MODEL_CATALOG_SOURCE;
+    startupSync = syncModelsDevPricing(undefined, false, {
+      onSourceResolved: (source) => {
+        lastStartupSyncSource = source;
+      },
+    });
+  }
   return startupSync;
 }
