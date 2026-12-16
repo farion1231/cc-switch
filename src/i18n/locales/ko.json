@@ -686,6 +686,7 @@
     "configCorrupted": "SQL 파일이 손상되었거나 잘못되었을 수 있습니다.",
     "backupId": "백업 ID",
     "backupManager": {
+      "loadFailed": "백업을 불러오지 못했습니다",
       "title": "데이터베이스 백업",
       "description": "이전 상태로 복원하기 위한 자동 데이터베이스 스냅샷",
       "empty": "아직 백업이 없습니다.",

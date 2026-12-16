@@ -686,6 +686,7 @@
     "configCorrupted": "SQL dosyası bozuk veya geçersiz olabilir",
     "backupId": "Yedekleme Kimliği",
     "backupManager": {
+      "loadFailed": "Yedekler yüklenemedi",
       "title": "Veritabanı Yedeklemeleri",
       "description": "Önceki bir duruma geri dönmek için otomatik veritabanı anlık görüntüleri",
       "empty": "Henüz yedekleme yok",

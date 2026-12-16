@@ -81,6 +81,9 @@ export function BackupListSection({
   const {
     backups,
     isLoading,
+    error,
+    isFetching,
+    refetch,
     create,
     isCreating,
     restore,
@@ -359,9 +362,30 @@ export function BackupListSection({
           </Button>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 py-2 text-sm"
+          >
+            <span className="break-words text-destructive">
+              {t("settings.backupManager.loadFailed", {
+                defaultValue: "Could not load backups",
+              })}{" "}
+              {extractErrorMessage(error)}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isFetching}
+              onClick={() => void refetch()}
+            >
+              {t("common.retry", { defaultValue: "Retry" })}
+            </Button>
+          </div>
+        )}
         {isLoading ? (
           <div className="text-sm text-fg-2 py-2">Loading...</div>
-        ) : backups.length === 0 ? (
+        ) : error && !backups.length ? null : backups.length === 0 ? (
           <div className="text-sm text-fg-2 py-2">
             {t("settings.backupManager.empty", {
               defaultValue: "No backups yet",

@@ -686,6 +686,7 @@
     "configCorrupted": "SQL ファイルが壊れているか形式が無効な可能性があります",
     "backupId": "バックアップ ID",
     "backupManager": {
+      "loadFailed": "バックアップを読み込めませんでした",
       "title": "データベースバックアップ",
       "description": "以前の状態に復元するための自動データベーススナップショット",
       "empty": "バックアップはまだありません",
