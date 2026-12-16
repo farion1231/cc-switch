@@ -305,7 +305,16 @@ pub(crate) fn set_owned_provider(owner: &str, model_id: &str, mut config: Value)
         .as_object_mut()
         .ok_or_else(|| AppError::InvalidInput("CodeBuddy model configuration must be a JSON object".into()))?
         .insert(OWNER_FIELD.into(), json!(owner));
-    set_provider(model_id, config)
+    set_provider(model_id, config)?;
+    // A renamed model leaves its previous entry behind under the same owner; drop those now that
+    // the new entry is written. If CodeBuddy refuses (that old model is the current default), the
+    // error is returned and the new entry already exists.
+    for (id, entry) in get_providers()? {
+        if id != model_id && entry.get(OWNER_FIELD).and_then(Value::as_str) == Some(owner) {
+            remove_provider(&id)?;
+        }
+    }
+    Ok(())
 }
 
 /// Remove the model entries that this owner wrote.

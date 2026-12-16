@@ -1229,7 +1229,7 @@ requires_openai_auth = true`;
                   <Input
                     value={models.grokbuild?.api || ""}
                     onChange={(e) => updateModel("grokbuild", "api", e.target.value)}
-                    placeholder="openai-completions"
+                    placeholder="openai-responses"
                   />
                 </div>
                 <div className="space-y-1">

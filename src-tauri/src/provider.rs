@@ -1195,13 +1195,20 @@ requires_openai_auth = true"#
             .unwrap_or(crate::grok_config::DEFAULT_CONTEXT_WINDOW as u64);
         let profile = format!("universal-grokbuild-{}", self.id);
         let base = self.base_url.trim().trim_end_matches('/');
+        // JSON string escaping is valid TOML basic-string escaping (\uXXXX for control characters);
+        // Rust's Debug format is not, because it emits \u{..}.
+        let q = |value: &str| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
 
         // Same layout grok_config::validate_config_toml requires: [models].default plus
         // [model."<profile>"] with the connection fields.
         let config = format!(
-            "[models]\ndefault = {profile:?}\n\n[model.{profile:?}]\nmodel = {model:?}\nbase_url = {base:?}\nname = {name:?}\napi_key = {key:?}\napi_backend = \"responses\"\ncontext_window = {context_window}\n",
-            name = self.name,
-            key = self.api_key,
+            "[models]\ndefault = {}\n\n[model.{}]\nmodel = {}\nbase_url = {}\nname = {}\napi_key = {}\napi_backend = \"responses\"\ncontext_window = {context_window}\n",
+            q(&profile),
+            q(&profile),
+            q(&model),
+            q(base),
+            q(&self.name),
+            q(&self.api_key),
         );
 
         Some(Provider {
@@ -2062,6 +2069,12 @@ pub trait UniversalTarget: Sync {
         false
     }
 
+    /// 同步前检查统一供应商能否用于该应用；不能用时返回错误，同步会把该应用报告为失败，
+    /// 而不是静默跳过。
+    fn check(&self, _universal: &UniversalProvider) -> Result<(), AppError> {
+        Ok(())
+    }
+
     /// 累加式应用：把子供应商写入（或更新）该应用的配置文件。
     fn write_live(&self, _child: &Provider) -> Result<(), AppError> {
         Ok(())
@@ -2500,6 +2513,23 @@ impl UniversalTarget for GrokBuildUniversalTarget {
     fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
         universal.to_grok_provider()
     }
+
+    fn check(&self, universal: &UniversalProvider) -> Result<(), AppError> {
+        if !universal.apps.is_enabled(&AppType::GrokBuild) {
+            return Ok(());
+        }
+        let api = universal
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::GrokBuild)
+            .and_then(|cfg| cfg.api)
+            .unwrap_or_else(|| "openai-responses".to_string());
+        if api != "openai-responses" {
+            return Err(AppError::InvalidInput(format!(
+                "Grok Build 只支持 openai-responses 协议，当前为 {api}，统一供应商未写入"
+            )));
+        }
+        Ok(())
+    }
 }
 
 static GROKBUILD_TARGET: GrokBuildUniversalTarget = GrokBuildUniversalTarget;
@@ -2542,6 +2572,22 @@ pub fn universal_targets() -> &'static [&'static dyn UniversalTarget] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn grokbuild_child_toml_escapes_quotes_and_control_characters() {
+        let mut universal = UniversalProvider::new(
+            "gw".into(),
+            "Gate \"way\"\u{1}".into(),
+            "newapi".into(),
+            "https://gw.example/v1".into(),
+            "k\"ey".into(),
+        );
+        universal.apps.set_enabled(&AppType::GrokBuild, true);
+        let child = universal.to_grok_provider().expect("grok child");
+        let config = child.settings_config["config"].as_str().unwrap();
+        crate::grok_config::validate_config_toml(config)
+            .expect("generated TOML must parse with Grok's validator");
+    }
+
     #[test]
     fn universal_targets_match_app_spec_flag() {
         use crate::app_config::AppType;
