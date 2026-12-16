@@ -696,10 +696,7 @@ requires_openai_auth = true`;
               <div className="flex items-center gap-2">
                 <span className="font-medium">Oh My Pi</span>
               </div>
-              <Switch
-                checked={ompEnabled}
-                onCheckedChange={setOmpEnabled}
-              />
+              <Switch checked={ompEnabled} onCheckedChange={setOmpEnabled} />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
@@ -714,19 +711,13 @@ requires_openai_auth = true`;
               <div className="flex items-center gap-2">
                 <span className="font-medium">DeepSeek Harness</span>
               </div>
-              <Switch
-                checked={dshEnabled}
-                onCheckedChange={setDshEnabled}
-              />
+              <Switch checked={dshEnabled} onCheckedChange={setDshEnabled} />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
                 <span className="font-medium">Kimi Code</span>
               </div>
-              <Switch
-                checked={kimiEnabled}
-                onCheckedChange={setKimiEnabled}
-              />
+              <Switch checked={kimiEnabled} onCheckedChange={setKimiEnabled} />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
@@ -901,15 +892,21 @@ requires_openai_auth = true`;
           {/* OpenClaw 模型（累加式应用：协议与模型） */}
           {openclawEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">OpenClaw</div>
+              <div className="flex items-center gap-2 font-medium">
+                OpenClaw
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.openclaw?.api || ""}
-                    onChange={(e) => updateModel("openclaw", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("openclaw", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -919,7 +916,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.openclaw?.model || ""}
-                    onChange={(e) => updateModel("openclaw", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("openclaw", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -930,15 +929,21 @@ requires_openai_auth = true`;
           {/* OpenCode 模型（累加式应用：协议与模型） */}
           {opencodeEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">OpenCode</div>
+              <div className="flex items-center gap-2 font-medium">
+                OpenCode
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.opencode?.api || ""}
-                    onChange={(e) => updateModel("opencode", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("opencode", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -948,7 +953,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.opencode?.model || ""}
-                    onChange={(e) => updateModel("opencode", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("opencode", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -963,11 +970,15 @@ requires_openai_auth = true`;
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.hermes?.api || ""}
-                    onChange={(e) => updateModel("hermes", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("hermes", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -977,7 +988,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.hermes?.model || ""}
-                    onChange={(e) => updateModel("hermes", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("hermes", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -988,11 +1001,15 @@ requires_openai_auth = true`;
           {/* Oh My Pi 模型（累加式应用：协议与模型） */}
           {ompEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">Oh My Pi</div>
+              <div className="flex items-center gap-2 font-medium">
+                Oh My Pi
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.omp?.api || ""}
@@ -1006,7 +1023,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.omp?.model || ""}
-                    onChange={(e) => updateModel("omp", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("omp", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1021,11 +1040,15 @@ requires_openai_auth = true`;
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.mcode?.api || ""}
-                    onChange={(e) => updateModel("mcode", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("mcode", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -1035,7 +1058,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.mcode?.model || ""}
-                    onChange={(e) => updateModel("mcode", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("mcode", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1046,11 +1071,15 @@ requires_openai_auth = true`;
           {/* DeepSeek Harness 模型（累加式应用：协议与模型） */}
           {dshEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">DeepSeek Harness</div>
+              <div className="flex items-center gap-2 font-medium">
+                DeepSeek Harness
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.dsh?.api || ""}
@@ -1064,7 +1093,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.dsh?.model || ""}
-                    onChange={(e) => updateModel("dsh", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("dsh", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1075,11 +1106,15 @@ requires_openai_auth = true`;
           {/* Kimi Code 模型（累加式应用：协议与模型） */}
           {kimiEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">Kimi Code</div>
+              <div className="flex items-center gap-2 font-medium">
+                Kimi Code
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.kimi?.api || ""}
@@ -1093,7 +1128,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.kimi?.model || ""}
-                    onChange={(e) => updateModel("kimi", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("kimi", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1108,11 +1145,15 @@ requires_openai_auth = true`;
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.qoder?.api || ""}
-                    onChange={(e) => updateModel("qoder", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("qoder", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -1122,7 +1163,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.qoder?.model || ""}
-                    onChange={(e) => updateModel("qoder", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("qoder", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1137,11 +1180,15 @@ requires_openai_auth = true`;
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.zcode?.api || ""}
-                    onChange={(e) => updateModel("zcode", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("zcode", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -1151,7 +1198,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.zcode?.model || ""}
-                    onChange={(e) => updateModel("zcode", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("zcode", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1162,15 +1211,21 @@ requires_openai_auth = true`;
           {/* WorkBuddy 模型（累加式应用：协议与模型） */}
           {workbuddyEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">WorkBuddy</div>
+              <div className="flex items-center gap-2 font-medium">
+                WorkBuddy
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.workbuddy?.api || ""}
-                    onChange={(e) => updateModel("workbuddy", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("workbuddy", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -1180,7 +1235,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.workbuddy?.model || ""}
-                    onChange={(e) => updateModel("workbuddy", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("workbuddy", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1191,15 +1248,21 @@ requires_openai_auth = true`;
           {/* CodeBuddy 模型（累加式应用：协议与模型） */}
           {codebuddyEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">CodeBuddy</div>
+              <div className="flex items-center gap-2 font-medium">
+                CodeBuddy
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.codebuddy?.api || ""}
-                    onChange={(e) => updateModel("codebuddy", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("codebuddy", "api", e.target.value)
+                    }
                     placeholder="openai-completions"
                   />
                 </div>
@@ -1209,7 +1272,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.codebuddy?.model || ""}
-                    onChange={(e) => updateModel("codebuddy", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("codebuddy", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1220,15 +1285,21 @@ requires_openai_auth = true`;
           {/* Grok Build 模型（累加式应用：协议与模型） */}
           {grokbuildEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-center gap-2 font-medium">Grok Build</div>
+              <div className="flex items-center gap-2 font-medium">
+                Grok Build
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.grokbuild?.api || ""}
-                    onChange={(e) => updateModel("grokbuild", "api", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("grokbuild", "api", e.target.value)
+                    }
                     placeholder="openai-responses"
                   />
                 </div>
@@ -1238,7 +1309,9 @@ requires_openai_auth = true`;
                   </Label>
                   <Input
                     value={models.grokbuild?.model || ""}
-                    onChange={(e) => updateModel("grokbuild", "model", e.target.value)}
+                    onChange={(e) =>
+                      updateModel("grokbuild", "model", e.target.value)
+                    }
                     placeholder="gpt-4o"
                   />
                 </div>
@@ -1253,7 +1326,9 @@ requires_openai_auth = true`;
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">
-                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                    {t("universalProvider.apiProtocol", {
+                      defaultValue: "协议",
+                    })}
                   </Label>
                   <Input
                     value={models.pi?.api || ""}

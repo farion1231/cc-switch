@@ -5393,16 +5393,18 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::Hermes, true);
-            universal.models.set_typed(
-                &AppType::Hermes,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("openai-responses".into()),
-                    model: Some("gpt-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Hermes,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-responses".into()),
+                        model: Some("gpt-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
@@ -5447,16 +5449,18 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::Omp, true);
-            universal.models.set_typed(
-                &AppType::Omp,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("anthropic-messages".into()),
-                    model: Some("claude-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Omp,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("anthropic-messages".into()),
+                        model: Some("claude-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
@@ -5495,22 +5499,26 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::Mcode, true);
-            universal.models.set_typed(
-                &AppType::Mcode,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("openai-responses".into()),
-                    model: Some("gpt-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Mcode,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-responses".into()),
+                        model: Some("gpt-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
             let providers = crate::mcode_config::get_providers().unwrap();
             assert!(providers.contains_key("user-mc"), "user provider kept");
-            let entry = providers.get("universal-mcode-gw").expect("mcode live entry");
+            let entry = providers
+                .get("universal-mcode-gw")
+                .expect("mcode live entry");
             assert_eq!(entry["api"], json!("openai-responses"));
             assert_eq!(entry["options"]["baseURL"], json!("https://gw.example/v1"));
 
@@ -5533,7 +5541,10 @@ wire_api = "responses"
             let dsh_home = home.join("dsh-home");
             let _dsh = EnvVars::new().set("DSH_HOME", &dsh_home);
             for name in ["web", "desktop", "headless", "acp"] {
-                let path = dsh_home.join("profiles").join(name).join("cordis.patch.yml");
+                let path = dsh_home
+                    .join("profiles")
+                    .join(name)
+                    .join("cordis.patch.yml");
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(&path, "[]\n").unwrap();
             }
@@ -5555,24 +5566,24 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::Dsh, true);
-            universal.models.set_typed(
-                &AppType::Dsh,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("anthropic-messages".into()),
-                    model: Some("claude-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Dsh,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("anthropic-messages".into()),
+                        model: Some("claude-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
             let providers = crate::dsh_config::get_providers().unwrap();
             assert!(providers.contains_key("user-dsh"), "user provider kept");
-            let entry = providers
-                .get("universal-dsh-gw")
-                .expect("dsh live entry");
+            let entry = providers.get("universal-dsh-gw").expect("dsh live entry");
             assert_eq!(entry["api"], json!("anthropic-messages"));
             assert_eq!(entry["options"]["baseURL"], json!("https://gw.example/v1"));
 
@@ -5605,7 +5616,10 @@ wire_api = "responses"
             let error = ProviderService::sync_universal_to_apps(state, "gw")
                 .expect_err("unseeded Dsh profiles must be reported");
             assert!(error.to_string().contains("dsh"), "{error}");
-            assert!(!dsh_home.join("profiles").exists(), "no profile was created");
+            assert!(
+                !dsh_home.join("profiles").exists(),
+                "no profile was created"
+            );
             // The database row is still saved, so the next sync after seeding can write it.
             assert!(state
                 .db
@@ -5655,26 +5669,29 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::Kimi, true);
-            universal.models.set_typed(
-                &AppType::Kimi,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("anthropic-messages".into()),
-                    model: Some("claude-x".into()),
-                    context_window: Some(200_000),
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Kimi,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("anthropic-messages".into()),
+                        model: Some("claude-x".into()),
+                        context_window: Some(200_000),
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
             let providers = crate::kimi_config::get_providers().unwrap();
             assert!(providers.contains_key("user-kimi"), "user provider kept");
-            let entry = providers
-                .get("universal-kimi-gw")
-                .expect("kimi live entry");
+            let entry = providers.get("universal-kimi-gw").expect("kimi live entry");
             assert_eq!(entry["provider"]["type"], json!("anthropic"));
-            assert_eq!(entry["provider"]["base_url"], json!("https://gw.example/v1"));
+            assert_eq!(
+                entry["provider"]["base_url"],
+                json!("https://gw.example/v1")
+            );
 
             universal.apps.set_enabled(&AppType::Kimi, false);
             state.db.save_universal_provider(&universal).unwrap();
@@ -5713,16 +5730,18 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::Qoder, true);
-            universal.models.set_typed(
-                &AppType::Qoder,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("openai-responses".into()),
-                    model: Some("gpt-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Qoder,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-responses".into()),
+                        model: Some("gpt-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
@@ -5765,22 +5784,27 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::ZCode, true);
-            universal.models.set_typed(
-                &AppType::ZCode,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("openai-responses".into()),
-                    model: Some("gpt-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::ZCode,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-responses".into()),
+                        model: Some("gpt-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
             let providers = crate::zcode_config::get_providers().unwrap();
             assert!(providers.contains_key("user-zcode"), "user provider kept");
-            assert!(providers.contains_key("universal-zcode-gw"), "zcode rule written");
+            assert!(
+                providers.contains_key("universal-zcode-gw"),
+                "zcode rule written"
+            );
 
             universal.apps.set_enabled(&AppType::ZCode, false);
             state.db.save_universal_provider(&universal).unwrap();
@@ -5829,10 +5853,27 @@ wire_api = "responses"
         with_test_home(|state, home| {
             let data_dir = home.join("codebuddy-data");
             let _env = EnvVars::new().set("CODEBUDDY_CONFIG_DIR", &data_dir);
-            let mut universal = UniversalProvider::new("gw".into(), "G".into(), "newapi".into(), "https://gw.example/v1".into(), "k".into());
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "G".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "k".into(),
+            );
             universal.apps.set_enabled(&AppType::Codebuddy, true);
             let set_model = |universal: &mut UniversalProvider, model: &str| {
-                universal.models.set_typed(&AppType::Codebuddy, &crate::provider::AdditiveModelConfig { api: Some("openai-completions".into()), model: Some(model.into()), context_window: None, max_tokens: None }).unwrap();
+                universal
+                    .models
+                    .set_typed(
+                        &AppType::Codebuddy,
+                        &crate::provider::AdditiveModelConfig {
+                            api: Some("openai-completions".into()),
+                            model: Some(model.into()),
+                            context_window: None,
+                            max_tokens: None,
+                        },
+                    )
+                    .unwrap();
             };
             set_model(&mut universal, "model-a");
             state.db.save_universal_provider(&universal).unwrap();
@@ -5843,7 +5884,10 @@ wire_api = "responses"
 
             let models = crate::codebuddy_config::get_providers().unwrap();
             assert!(models.contains_key("model-b"));
-            assert!(!models.contains_key("model-a"), "renamed model must not stay live");
+            assert!(
+                !models.contains_key("model-a"),
+                "renamed model must not stay live"
+            );
         });
     }
 
@@ -5853,23 +5897,50 @@ wire_api = "responses"
         with_test_home(|state, home| {
             let data_dir = home.join("codebuddy-data");
             let _env = EnvVars::new().set("CODEBUDDY_CONFIG_DIR", &data_dir);
-            let mut universal = UniversalProvider::new("gw".into(), "G".into(), "newapi".into(), "https://gw.example/v1".into(), "k".into());
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "G".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "k".into(),
+            );
             universal.apps.set_enabled(&AppType::Codebuddy, true);
-            universal.models.set_typed(&AppType::Codebuddy, &crate::provider::AdditiveModelConfig { api: Some("openai-completions".into()), model: Some("model-a".into()), context_window: None, max_tokens: None }).unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Codebuddy,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-completions".into()),
+                        model: Some("model-a".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
             std::fs::write(data_dir.join("settings.json"), r#"{"model":"model-a"}"#).unwrap();
 
             let err = ProviderService::delete_universal(state, "gw");
-            assert!(err.is_err(), "delete must not report success while the live entry remains");
-            assert!(state.db.get_universal_provider("gw").unwrap().is_some(), "provider kept for retry");
-            assert!(crate::codebuddy_config::get_providers().unwrap().contains_key("model-a"));
+            assert!(
+                err.is_err(),
+                "delete must not report success while the live entry remains"
+            );
+            assert!(
+                state.db.get_universal_provider("gw").unwrap().is_some(),
+                "provider kept for retry"
+            );
+            assert!(crate::codebuddy_config::get_providers()
+                .unwrap()
+                .contains_key("model-a"));
 
             // Once the default no longer points at it, deleting removes the live entry too.
             std::fs::write(data_dir.join("settings.json"), r#"{"model":"other"}"#).unwrap();
             assert!(ProviderService::delete_universal(state, "gw").unwrap());
             assert!(state.db.get_universal_provider("gw").unwrap().is_none());
-            assert!(!crate::codebuddy_config::get_providers().unwrap().contains_key("model-a"));
+            assert!(!crate::codebuddy_config::get_providers()
+                .unwrap()
+                .contains_key("model-a"));
         });
     }
 
@@ -5877,14 +5948,40 @@ wire_api = "responses"
     #[serial]
     fn sync_universal_grokbuild_unsupported_protocol_is_reported_not_skipped() {
         with_test_home(|state, _home| {
-            let mut universal = UniversalProvider::new("gw".into(), "G".into(), "newapi".into(), "https://gw.example/v1".into(), "k".into());
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "G".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "k".into(),
+            );
             universal.apps.set_enabled(&AppType::GrokBuild, true);
-            universal.models.set_typed(&AppType::GrokBuild, &crate::provider::AdditiveModelConfig { api: Some("anthropic-messages".into()), model: None, context_window: None, max_tokens: None }).unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::GrokBuild,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("anthropic-messages".into()),
+                        model: None,
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
 
-            let err = ProviderService::sync_universal_to_apps(state, "gw").unwrap_err().to_string();
-            assert!(err.contains("grokbuild"), "sync failure names the app: {err}");
-            assert!(state.db.get_provider_by_id("universal-grokbuild-gw", &AppType::GrokBuild).unwrap().is_none());
+            let err = ProviderService::sync_universal_to_apps(state, "gw")
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("grokbuild"),
+                "sync failure names the app: {err}"
+            );
+            assert!(state
+                .db
+                .get_provider_by_id("universal-grokbuild-gw", &AppType::GrokBuild)
+                .unwrap()
+                .is_none());
         });
     }
 
@@ -5909,23 +6006,28 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::Codebuddy, true);
-            universal.models.set_typed(
-                &AppType::Codebuddy,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("openai-completions".into()),
-                    model: Some("gpt-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::Codebuddy,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-completions".into()),
+                        model: Some("gpt-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
             let models = crate::codebuddy_config::get_providers().unwrap();
             assert!(models.contains_key("user-model"), "user model kept");
             let entry = models.get("gpt-x").expect("codebuddy model written");
-            assert_eq!(entry["url"], json!("https://gw.example/v1/chat/completions"));
+            assert_eq!(
+                entry["url"],
+                json!("https://gw.example/v1/chat/completions")
+            );
             assert_eq!(entry["ccSwitchProviderId"], json!("universal-codebuddy-gw"));
 
             // A same-named model the user wrote is refused, and the user's entry is untouched.
@@ -5961,16 +6063,18 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::GrokBuild, true);
-            universal.models.set_typed(
-                &AppType::GrokBuild,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("openai-responses".into()),
-                    model: Some("grok-x".into()),
-                    context_window: Some(200_000),
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::GrokBuild,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("openai-responses".into()),
+                        model: Some("grok-x".into()),
+                        context_window: Some(200_000),
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
@@ -5995,16 +6099,18 @@ wire_api = "responses"
 
             // Other protocols have no Grok api_backend, so no child is produced.
             universal.apps.set_enabled(&AppType::GrokBuild, true);
-            universal.models.set_typed(
-                &AppType::GrokBuild,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("anthropic-messages".into()),
-                    model: None,
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::GrokBuild,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("anthropic-messages".into()),
+                        model: None,
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             assert!(universal.to_grok_provider().is_none());
         });
     }
@@ -6021,16 +6127,18 @@ wire_api = "responses"
                 "gw-key".into(),
             );
             universal.apps.set_enabled(&AppType::OpenCode, true);
-            universal.models.set_typed(
-                &AppType::OpenCode,
-                &crate::provider::AdditiveModelConfig {
-                    api: Some("anthropic-messages".into()),
-                    model: Some("claude-x".into()),
-                    context_window: None,
-                    max_tokens: None,
-                },
-            )
-            .unwrap();
+            universal
+                .models
+                .set_typed(
+                    &AppType::OpenCode,
+                    &crate::provider::AdditiveModelConfig {
+                        api: Some("anthropic-messages".into()),
+                        model: Some("claude-x".into()),
+                        context_window: None,
+                        max_tokens: None,
+                    },
+                )
+                .unwrap();
             state.db.save_universal_provider(&universal).unwrap();
             ProviderService::sync_universal_to_apps(state, "gw").unwrap();
 
@@ -6084,9 +6192,11 @@ wire_api = "responses"
             assert_eq!(default.primary, "user-provider/own-model");
             assert_eq!(default.fallbacks, vec!["user-provider/backup".to_string()]);
             // 子供应商仍然写入
-            assert!(crate::openclaw_config::get_provider("universal-openclaw-gw")
-                .unwrap()
-                .is_some());
+            assert!(
+                crate::openclaw_config::get_provider("universal-openclaw-gw")
+                    .unwrap()
+                    .is_some()
+            );
         });
     }
 

@@ -1289,10 +1289,7 @@ requires_openai_auth = true"#
             .api
             .clone()
             .unwrap_or_else(|| "openai-completions".to_string());
-        let model = cfg
-            .model
-            .clone()
-            .unwrap_or_else(|| "gpt-4o".to_string());
+        let model = cfg.model.clone().unwrap_or_else(|| "gpt-4o".to_string());
         let base = self.base_url.trim().trim_end_matches('/');
         let url = if base.ends_with("/chat/completions") {
             base.to_string()
@@ -2196,7 +2193,14 @@ impl UniversalTarget for OpenCodeUniversalTarget {
     }
 
     fn write_live(&self, child: &Provider) -> Result<(), AppError> {
-        crate::opencode_config::set_provider(&child.id, child.settings_config.clone())
+        // `opencode_config::set_provider` only exists in test builds; use the production writer
+        // with the format inferred from the content, which is what that helper does.
+        let format = crate::opencode_config::provider_format(&child.settings_config, None);
+        crate::opencode_config::set_provider_with_format(
+            &child.id,
+            child.settings_config.clone(),
+            format,
+        )
     }
 
     fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
@@ -2255,15 +2259,21 @@ impl UniversalTarget for OmpUniversalTarget {
         } else {
             crate::omp_config::Change::Insert
         };
-        crate::omp_config::change_and_commit(&child.id, Some(&child.settings_config), change, |_| {
-            Ok(())
-        })
+        crate::omp_config::change_and_commit(
+            &child.id,
+            Some(&child.settings_config),
+            change,
+            |_| Ok(()),
+        )
     }
 
     fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
-        crate::omp_config::change_and_commit(child_id, None, crate::omp_config::Change::Remove, |_| {
-            Ok(())
-        })
+        crate::omp_config::change_and_commit(
+            child_id,
+            None,
+            crate::omp_config::Change::Remove,
+            |_| Ok(()),
+        )
     }
 }
 
@@ -2314,7 +2324,10 @@ impl UniversalTarget for DshUniversalTarget {
         // A missing profile file reads as empty text, so writing would create a bare profile
         // that never gets the factory layer. Refuse until every target exists (the seed creates
         // them); the database row is already saved, so a later sync writes it.
-        if crate::dsh_config::target_paths().iter().any(|path| !path.exists()) {
+        if crate::dsh_config::target_paths()
+            .iter()
+            .any(|path| !path.exists())
+        {
             return Err(AppError::Message(
                 "DeepSeek Harness 的配置还没有初始化，统一供应商未写入。请先打开一次 DeepSeek Harness，再重新同步。".into(),
             ));
@@ -2534,15 +2547,6 @@ impl UniversalTarget for GrokBuildUniversalTarget {
 
 static GROKBUILD_TARGET: GrokBuildUniversalTarget = GrokBuildUniversalTarget;
 
-
-
-
-
-
-
-
-
-
 static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
@@ -2595,9 +2599,7 @@ mod tests {
             .iter()
             .map(|target| target.app())
             .collect();
-        let flagged: Vec<AppType> = AppType::all()
-            .filter(|app| app.spec().universal)
-            .collect();
+        let flagged: Vec<AppType> = AppType::all().filter(|app| app.spec().universal).collect();
         assert_eq!(
             targets, flagged,
             "universal_targets() 与 AppSpec::universal 不一致：新增应用时两处都要改"
