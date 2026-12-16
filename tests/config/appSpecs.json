@@ -77,7 +77,7 @@
     "localProxy": false,
     "routeMode": false,
     "stack": false,
-    "universal": false
+    "universal": true
   },
   {
     "id": "kimi",

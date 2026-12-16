@@ -5477,6 +5477,57 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_mcode_node_and_keeps_selected_model() {
+        with_test_home(|state, home| {
+            let config = home.join(".minimax").join("config.yaml");
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            std::fs::write(
+                &config,
+                "defaultModel: custom_provider:user-mc/own-model\ncustom_provider:\n  user-mc:\n    name: User\n    kind: custom\n    enabled: true\n    api: openai-completions\n    options:\n      baseURL: https://user.example/v1\n      apiKey: USER_KEY\n    models:\n      own-model:\n        name: own-model\n",
+            )
+            .unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Mcode, true);
+            universal.models.set_typed(
+                &AppType::Mcode,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("openai-responses".into()),
+                    model: Some("gpt-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::mcode_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-mc"), "user provider kept");
+            let entry = providers.get("universal-mcode-gw").expect("mcode live entry");
+            assert_eq!(entry["api"], json!("openai-responses"));
+            assert_eq!(entry["options"]["baseURL"], json!("https://gw.example/v1"));
+
+            let text = std::fs::read_to_string(&config).unwrap();
+            assert!(text.contains("defaultModel: custom_provider:user-mc/own-model"));
+
+            universal.apps.set_enabled(&AppType::Mcode, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            let providers = crate::mcode_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-mc"));
+            assert!(!providers.contains_key("universal-mcode-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(
