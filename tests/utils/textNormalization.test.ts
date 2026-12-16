@@ -128,8 +128,41 @@ describe("normalizeTomlText", () => {
     expect(normalizeTomlText("desc = “““multi\nline”””")).toBe(
       'desc = """multi\nline"""',
     );
+    expect(normalizeTomlText('x = “""abc\nline”””')).toBe(
+      'x = """abc\nline"""',
+    );
     expect(normalizeTomlText('desc = ""“say “hi”\nsecond”””')).toBe(
       'desc = """say “hi”\nsecond"""',
     );
+    expect(normalizeTomlText('x = "““say “hi”\ndef”””')).toBe(
+      'x = """say “hi”\ndef"""',
+    );
+    const withCommentAndNextLine = 'x = "““abc\n#def”””\ny = "hello ” world"';
+    const normalized = normalizeTomlText(withCommentAndNextLine);
+    expect(normalized).toBe('x = """abc\n#def"""\ny = "hello ” world"');
+    expect(parseToml(normalized)).toEqual({
+      x: "abc\n#def",
+      y: "hello ” world",
+    });
+
+    const withAsciiQuoteOnOpeningLine =
+      'x = "““say "hi"\nsecond”””\na = "a” # hi"';
+    const normalizedAscii = normalizeTomlText(withAsciiQuoteOnOpeningLine);
+    expect(normalizedAscii).toBe('x = """say "hi"\nsecond"""\na = "a” # hi"');
+    expect(parseToml(normalizedAscii)).toEqual({
+      x: 'say "hi"\nsecond',
+      a: "a” # hi",
+    });
+
+    const withAsciiAndSmartSibling =
+      'x = "““say "hi"\nsecond”””\na = "say “hi”"';
+    const normalizedSibling = normalizeTomlText(withAsciiAndSmartSibling);
+    expect(normalizedSibling).toBe(
+      'x = """say "hi"\nsecond"""\na = "say “hi”"',
+    );
+    expect(parseToml(normalizedSibling)).toEqual({
+      x: 'say "hi"\nsecond',
+      a: "say “hi”",
+    });
   });
 });
