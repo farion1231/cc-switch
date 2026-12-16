@@ -4263,6 +4263,7 @@
     "enabledApps": "활성화된 앱",
     "modelConfig": "모델 설정",
     "model": "모델",
+    "apiProtocol": "API 프로토콜",
     "sync": "앱과 동기화",
     "synced": "모든 앱에 동기화됨",
     "syncError": "동기화 실패",

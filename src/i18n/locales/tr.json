@@ -4176,6 +4176,7 @@
     "enabledApps": "Etkin Uygulamalar",
     "modelConfig": "Model Yapılandırması",
     "model": "Model",
+    "apiProtocol": "API protokolü",
     "sync": "Uygulamalara Eşitleme",
     "synced": "Tüm uygulamalarla eşitle edildi",
     "syncError": "Eşitleme başarısız oldu",

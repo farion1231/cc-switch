@@ -36,7 +36,7 @@ import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets
 import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
 import type { AuthCenterTarget } from "@/lib/api";
 import type { AppMode } from "@/types/proxy";
-import { appHas } from "@/config/appSpecs";
+import { APP_SPECS, appHas } from "@/config/appSpecs";
 
 interface AddProviderDialogProps {
   open: boolean;
@@ -66,13 +66,9 @@ export function AddProviderDialog({
   onOpenAuthCenter,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
-  // 统一供应商只能同步到 `UniversalProviderApps` 中的应用
+  // 统一供应商只能同步到 `AppSpec.universal` 为 true 的应用
   const showUniversalTab =
-    appId === "claude" ||
-    appId === "codex" ||
-    appId === "gemini" ||
-    appId === "openclaw" ||
-    appId === "pi";
+    APP_SPECS[appId as keyof typeof APP_SPECS]?.universal === true;
   // 两步：先选预设，再填写（每次打开都从第 1 步开始）
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);

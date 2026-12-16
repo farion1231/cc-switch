@@ -363,6 +363,8 @@ pub struct AppSpec {
     pub route_mode: bool,
     /// 支持 Stack 模式（`mode::stack`）
     pub stack: bool,
+    /// 能接收统一供应商（`UniversalTarget` 注册表）。新增应用时要同时在注册表中加入。
+    pub universal: bool,
 }
 
 impl AppType {
@@ -375,6 +377,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                universal: true,
             },
             AppType::ClaudeDesktop => AppSpec {
                 id: "claude-desktop",
@@ -382,6 +385,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: true,
                 stack: true,
+                universal: false,
             },
             AppType::Codex => AppSpec {
                 id: "codex",
@@ -389,6 +393,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                universal: true,
             },
             AppType::Gemini => AppSpec {
                 id: "gemini",
@@ -396,6 +401,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                universal: true,
             },
             AppType::GrokBuild => AppSpec {
                 id: "grokbuild",
@@ -403,6 +409,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                universal: false,
             },
             AppType::OpenCode => AppSpec {
                 id: "opencode",
@@ -410,6 +417,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::OpenClaw => AppSpec {
                 id: "openclaw",
@@ -417,6 +425,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: true,
             },
             AppType::Hermes => AppSpec {
                 id: "hermes",
@@ -424,6 +433,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::Pi => AppSpec {
                 id: "pi",
@@ -431,6 +441,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: true,
             },
             AppType::Mcode => AppSpec {
                 id: "mcode",
@@ -438,6 +449,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::Kimi => AppSpec {
                 id: "kimi",
@@ -445,6 +457,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::Dsh => AppSpec {
                 id: "dsh",
@@ -452,6 +465,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::Agy => AppSpec {
                 id: "agy",
@@ -459,6 +473,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                universal: false,
             },
             AppType::Omp => AppSpec {
                 id: "omp",
@@ -466,6 +481,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::Copilot => AppSpec {
                 id: "copilot",
@@ -473,6 +489,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::WorkBuddy => AppSpec {
                 id: "workbuddy",
@@ -480,6 +497,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::Codebuddy => AppSpec {
                 id: "codebuddy",
@@ -487,6 +505,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             AppType::ZCode => AppSpec {
                 id: "zcode",
@@ -494,6 +513,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
             // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
             // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。
@@ -503,6 +523,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                universal: false,
             },
         }
     }

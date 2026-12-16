@@ -1624,6 +1624,22 @@ pub fn universal_targets() -> &'static [&'static dyn UniversalTarget] {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn universal_targets_match_app_spec_flag() {
+        use crate::app_config::AppType;
+        let targets: Vec<AppType> = super::universal_targets()
+            .iter()
+            .map(|target| target.app())
+            .collect();
+        let flagged: Vec<AppType> = AppType::all()
+            .filter(|app| app.spec().universal)
+            .collect();
+        assert_eq!(
+            targets, flagged,
+            "universal_targets() 与 AppSpec::universal 不一致：新增应用时两处都要改"
+        );
+    }
+
+    #[test]
     fn universal_provider_keeps_legacy_json_shape() {
         use super::UniversalProvider;
         // 旧格式：固定三字段 apps 和 models；新结构读入后再写出，形状必须一致。
