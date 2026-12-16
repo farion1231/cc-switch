@@ -2294,7 +2294,8 @@ pub(super) fn plan_selected_tool_update_for_version(
     if wsl_distro_for_tool(tool).is_some() {
         return None;
     }
-    if installation_update_is_manual(tool, install) {
+    if installation_update_is_manual(tool, install) || is_unmanaged_external_source(&install.source)
+    {
         return None;
     }
     let launcher = Path::new(&install.path);
@@ -2517,17 +2518,6 @@ fn selected_tool_update_command_inner(
         return Some((
             script_source,
             selected_official_update_command(tool, launcher)?,
-        ));
-    }
-
-    #[cfg(target_os = "windows")]
-    if tool == "copilot" && is_copilot_windows_msi_install(launcher, real) {
-        return Some((
-            "msi",
-            format!(
-                "{} update",
-                win_quote_path_for_batch(windows_shell_compatible_path(launcher).to_str()?)
-            ),
         ));
     }
 
@@ -3122,7 +3112,7 @@ pub(super) fn is_version_manager_shim(path: &Path) -> bool {
 pub(super) fn is_unmanaged_external_source(source: &str) -> bool {
     matches!(
         source,
-        "winget" | "choco" | "nix" | "macports" | "desktop" | "pip"
+        "winget" | "choco" | "nix" | "macports" | "desktop" | "pip" | "msi"
     )
 }
 
@@ -3201,8 +3191,8 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
     }
-    // Only verified official native Copilot installations (Windows per-user MSI or
-    // signed macOS curl binary) use `copilot update`; unrecognized native binaries
+    // Only verified macOS curl Copilot installations use `copilot update` (Windows
+    // MSI installs are returned as Unmanaged above); unrecognized native binaries
     // stay Unmanaged and never fall back to a sibling npm.
     if tool == "copilot" && default.is_some_and(is_unmanaged_native_install) {
         return default
@@ -5949,6 +5939,9 @@ mod tests {
             ("opencode", "mise"),
             ("omp", "npm"),
             ("agy", "npm"),
+            ("copilot", "msi"),
+            ("claude", "msi"),
+            ("codex", "msi"),
         ];
         if cfg!(windows) {
             cases.push(("openclaw", "bun"));
@@ -5979,7 +5972,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     #[serial_test::serial]
-    fn windows_copilot_msi_updates_in_place_via_copilot_update() {
+    fn windows_copilot_msi_stays_unmanaged_without_update_plan() {
         let temp = tempfile::tempdir().unwrap();
         let _env = crate::test_support::EnvVars::new().set("LOCALAPPDATA", temp.path());
         let exe = temp.path().join("GitHubCopilotCLI").join("copilot.exe");
@@ -5997,12 +5990,13 @@ mod tests {
             is_path_default: true,
         };
         assert_eq!(inst.source, "msi");
-        let plan = plan_selected_tool_update("copilot", &inst).expect("copilot msi plan");
-        assert_eq!(plan.source, "msi");
-        assert!(plan.command.ends_with(" update"), "{}", plan.command);
+        assert!(plan_selected_tool_update("copilot", &inst).is_none());
+        assert!(
+            selected_tool_update_command("copilot", &exe, &inst.real, false, None, None).is_none()
+        );
         assert_eq!(
             resolve_update_command("copilot", &[inst]),
-            UpdateCommand::Anchored(plan.command)
+            UpdateCommand::Unmanaged
         );
     }
 
