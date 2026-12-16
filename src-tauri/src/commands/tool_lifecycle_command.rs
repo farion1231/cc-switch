@@ -2222,12 +2222,28 @@ pub(super) fn npm_prerelease_requires_manual_update(
     })
 }
 
+/// The launcher may be linked into a Node manager's bin directory even though
+/// the script lives inside an application with incomplete installer metadata.
+pub(super) fn is_unmanaged_app_script(real: &Path) -> bool {
+    let path = real.to_string_lossy();
+    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    if !normalized.contains(".app/contents/") || normalized.contains("/node_modules/") {
+        return false;
+    }
+    #[cfg(not(target_os = "windows"))]
+    if is_brew_managed_path(&path) {
+        return false;
+    }
+    !is_native_executable(real)
+}
+
 /// Shared eligibility for default and explicitly selected installation updates.
 fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool {
     install.source == "desktop"
         || desktop_managed_codex_cli(tool, &install.real)
         || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
         || desktop_managed_dsh_cli(tool, Path::new(&install.path), &install.real)
+        || is_unmanaged_app_script(&install.real)
         || npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),
@@ -2971,20 +2987,14 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     UpdateCommand::Static(static_fallback_command(tool))
 }
 
-/// 只认「真身不在 `node_modules` 里，且是原生可执行文件或 macOS `.app` 应用包内的启动器」。
-/// npm 全局包的真身都在 `node_modules/<pkg>/` 下（多为 JS 入口，个别包把原生二进制放在包内）；
-/// asdf / nodenv 的 shim、Windows npm 的 `.cmd` 是文本脚本且不在 `.app` 包内，都不算——
-/// 它们背后可能正是 npm 全局包，拒绝会误伤，保持旧的静态命令。
-/// 而桌面应用放在 `*.app/Contents/...` 下的 shell 启动脚本（如 Electron 桌面端自带 CLI）
-/// 绝不归 npm 管，若只检查原生二进制魔数会漏网并退回裸 `npm i -g`。
+/// 未托管的应用包脚本已在生成升级计划前排除。这里仅识别 npm 包之外的原生程序。
 fn is_unmanaged_native_install(inst: &ToolInstallation) -> bool {
     let real = inst
         .real
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
-    !real.contains("/node_modules/")
-        && (is_native_executable(&inst.real) || real.contains(".app/contents/"))
+    !real.contains("/node_modules/") && is_native_executable(&inst.real)
 }
 
 /// 按文件头识别原生可执行文件：ELF、Mach-O（单架构 / universal）、Windows PE。
@@ -4215,23 +4225,31 @@ mod tests {
         std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
         std::fs::write(&bundled, "#!/bin/sh\necho dsh\n").unwrap();
 
-        let bundled_install = ToolInstallation {
-            path: "/usr/local/bin/dsh".to_string(),
-            version: Some("0.2.2-rc.5".to_string()),
-            runnable: true,
-            error: None,
-            exited_with_error: false,
-            source: "system".to_string(),
-            is_path_default: true,
-            real: bundled,
-        };
-        assert_eq!(
-            resolve_update_command("dsh", &[bundled_install]),
-            UpdateCommand::Unmanaged
-        );
+        for path in [
+            "/usr/local/bin/dsh",
+            "/opt/homebrew/bin/dsh",
+            "/home/user/.nvm/versions/node/v22/bin/dsh",
+        ] {
+            let install = ToolInstallation {
+                path: path.to_owned(),
+                version: Some("0.2.2-rc.5".to_string()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "system".to_string(),
+                is_path_default: true,
+                real: bundled.clone(),
+            };
+            assert!(plan_selected_tool_update("dsh", &install).is_none());
+            assert_eq!(
+                resolve_update_command("dsh", &[install]),
+                UpdateCommand::Unmanaged,
+                "{path}"
+            );
+        }
 
-        // 普通目录里的 shell shim（如 asdf/nodenv）不受 .app 规则误伤，仍可走静态兜底。
-        let shim = dir.path().join("shims/dsh");
+        // A recognized version-manager shim can still use the static fallback.
+        let shim = dir.path().join(".asdf/shims/dsh");
         std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
         std::fs::write(&shim, "#!/bin/sh\nexec node dsh.js\n").unwrap();
         let shim_install = ToolInstallation {

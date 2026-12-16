@@ -1587,7 +1587,7 @@ describe("AppsPage DeepSeek Harness Desktop bundled CLI", () => {
     outdated.add("dsh");
   });
 
-  function listWithDesktopDsh(standaloneIsDefault = false) {
+  function listWithDesktopDsh(standaloneIsDefault = false, isWsl = false) {
     mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
       tools.map((tool) => ({
         tool,
@@ -1595,7 +1595,9 @@ describe("AppsPage DeepSeek Harness Desktop bundled CLI", () => {
           tool === "dsh"
             ? [
                 {
-                  path: "/usr/local/bin/dsh",
+                  path: isWsl
+                    ? "C:\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd"
+                    : "/usr/local/bin/dsh",
                   source: "desktop",
                   is_path_default: !standaloneIsDefault,
                 },
@@ -1616,10 +1618,41 @@ describe("AppsPage DeepSeek Harness Desktop bundled CLI", () => {
                   is_path_default: true,
                 },
               ],
-        is_wsl: false,
+        is_wsl: isWsl && tool === "dsh",
       })),
     );
   }
+
+  it("keeps WSL dsh updatable when Windows also has the Desktop CLI", async () => {
+    outdated.clear();
+    outdated.add("dsh");
+    listWithDesktopDsh(false, true);
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "dsh"
+          ? { ...tool, env_type: "wsl", wsl_distro: "Ubuntu-22.04" }
+          : tool,
+      ),
+    );
+    await renderApps();
+    const { useToolUpdatesAvailable } = await import(
+      "@/components/apps/useToolManagement"
+    );
+    const { result } = renderHook(() => useToolUpdatesAvailable());
+    expect(card("DeepSeek Harness").getByText(/Ubuntu-22.04/)).toBeVisible();
+    expect(updateButton("DeepSeek Harness")).toBeEnabled();
+    expect(result.current).toBe(true);
+    fireEvent.click(updateAllButton());
+    await waitFor(() =>
+      expect(mocks.probeToolInstallations).toHaveBeenCalledWith(
+        ["dsh"],
+        false,
+        undefined,
+        true,
+      ),
+    );
+  });
 
   it("does not offer a separate upgrade for the CLI bundled with DeepSeek Harness Desktop", async () => {
     listWithDesktopDsh();

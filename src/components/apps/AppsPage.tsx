@@ -1328,8 +1328,7 @@ function ToolRow({
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
   const desktopManaged =
     usingBundled ||
-    isDesktopManagedTool(tool, tools.overviews) ||
-    Boolean(info?.desktop_managed) ||
+    isDesktopManagedTool(tool, tools.overviews, info) ||
     defaultInstall?.source === "desktop";
   const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
   const isOutdated =

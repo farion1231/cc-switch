@@ -2253,6 +2253,22 @@ mod tests {
     }
 
     #[test]
+    fn rejects_uninstall_of_dsh_desktop_bundled_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let resources = dir.path().join("DeepSeek Harness/resources");
+        let cli = resources.join("runtime/cli");
+        let bin = cli.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(resources.join("app")).unwrap();
+        std::fs::write(cli.join("command-manager.js"), "// manager\n").unwrap();
+        let dsh_bin = bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::write(&dsh_bin, "fixture").unwrap();
+        let inst = installation(&dsh_bin);
+        let error = plan_for_install("dsh", &inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+    }
+
+    #[test]
     fn verified_pnpm_and_bun_installs_use_native_manager_uninstall() {
         let temp = tempfile::tempdir().unwrap();
         let pnpm_home = temp.path().join("pnpm");
@@ -2394,21 +2410,5 @@ mod tests {
             "{}",
             pnpm11_plan.command
         );
-    }
-
-    #[test]
-    fn rejects_uninstall_of_dsh_desktop_bundled_cli() {
-        let dir = tempfile::tempdir().unwrap();
-        let resources = dir.path().join("DeepSeek Harness/resources");
-        let cli = resources.join("runtime/cli");
-        let bin = cli.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(resources.join("app")).unwrap();
-        std::fs::write(cli.join("command-manager.js"), "// manager\n").unwrap();
-        let dsh_bin = bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
-        std::fs::write(&dsh_bin, "fixture").unwrap();
-        let inst = installation(&dsh_bin);
-        let error = plan_for_install("dsh", &inst).unwrap_err();
-        assert_eq!(error, "This CLI is managed by the desktop application.");
     }
 }

@@ -578,8 +578,14 @@ const DESKTOP_BUNDLED_CLI_TOOLS = new Set<string>(["opencode", "dsh"]);
 export function isDesktopManagedTool(
   toolName: string,
   reports: Partial<Record<ToolName, ToolInstallationOverview>> | null,
+  info: ToolVersion | undefined,
 ): boolean {
-  const installs = reports?.[toolName as ToolName]?.installs ?? [];
+  // 安装概览只枚举宿主机路径。WSL 的独立 CLI 不归 Windows 桌面版管理。
+  if (info?.env_type === "wsl") return false;
+  if (info?.desktop_managed) return true;
+  const overview = reports?.[toolName as ToolName];
+  if (!overview || overview.is_wsl) return false;
+  const installs = overview.installs;
   const defaultInstall =
     installs.find((install) => install.is_path_default) ?? installs[0];
   return defaultInstall?.source === "desktop";
@@ -625,6 +631,7 @@ async function runBackgroundToolCheck(): Promise<void> {
           // 免得侧栏为一个这里升不了的版本亮圆点。只定位、不跑命令，结果页面打开时直接复用。
           for (const tool of committed) {
             if (
+              tool.env_type !== "wsl" &&
               DESKTOP_BUNDLED_CLI_TOOLS.has(tool.name) &&
               isUpdateAvailable(tool.version, tool.latest_version)
             ) {
@@ -683,9 +690,9 @@ export function useToolUpdatesAvailable(
     toolVersionsCache?.data.some(
       (tool) =>
         !isOtherQoderEdition(tool.name as ToolName, qoderTool) &&
-        !isDesktopManagedTool(tool.name, overviews) &&
-        !tool.desktop_managed &&
-        !installReports?.[tool.name as ToolName]?.unmanaged &&
+        !isDesktopManagedTool(tool.name, overviews, tool) &&
+        (tool.env_type === "wsl" ||
+          !installReports?.[tool.name as ToolName]?.unmanaged) &&
         isUpdateAvailable(tool.version, tool.latest_version),
     ) ?? false
   );
@@ -868,11 +875,10 @@ export function useToolManagement(
       );
     const canUpdatePrimary =
       !prereleaseBlockedPrimary &&
-      !isDesktopManagedTool(tool, overviews) &&
+      !isDesktopManagedTool(tool, overviews, info) &&
       !nodeBlockedPrimary &&
       !info?.update_blocked_by_node &&
-      !info?.desktop_managed &&
-      !installReports?.[tool]?.unmanaged &&
+      (info?.env_type === "wsl" || !installReports?.[tool]?.unmanaged) &&
       !info?.manual_update_only &&
       isUpdateAvailable(info?.version, info?.latest_version);
     const primaryCovered = previews.some(({ installs, update_plan }) =>

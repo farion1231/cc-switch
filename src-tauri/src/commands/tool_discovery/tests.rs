@@ -1975,6 +1975,57 @@ fn run_windows_tool_version_command_accepts_canonicalized_cmd_path() {
 }
 
 #[test]
+fn dsh_desktop_sidecar_needs_the_desktop_bundle_layout() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // macOS: /usr/local/bin/dsh 软链指向 DeepSeek Harness.app 内的启动脚本
+    let mac_resources = dir.path().join("DeepSeek Harness.app/Contents/Resources");
+    let mac_cli = mac_resources.join("runtime/cli");
+    let mac_bin = mac_cli.join("bin");
+    std::fs::create_dir_all(&mac_bin).unwrap();
+    let mac_real = mac_bin.join("dsh");
+    std::fs::write(&mac_real, "#!/bin/sh\n").unwrap();
+    std::fs::write(mac_cli.join("command-manager.js"), "// manager\n").unwrap();
+    std::fs::write(mac_resources.join("app.asar"), b"").unwrap();
+    let mac_launcher = dir.path().join("usr/local/bin/dsh");
+    assert_eq!(
+        infer_install_source_for_tool("dsh", &mac_launcher, &mac_real),
+        "desktop"
+    );
+    assert_ne!(
+        infer_install_source_for_tool("codex", &mac_launcher, &mac_real),
+        "desktop"
+    );
+
+    // Windows: <install>/resources/runtime/cli/bin/dsh.cmd（无软链）
+    let win_resources = dir.path().join("DeepSeek Harness/resources");
+    let win_cli = win_resources.join("runtime/cli");
+    let win_bin = win_cli.join("bin");
+    std::fs::create_dir_all(&win_bin).unwrap();
+    let win_sidecar = win_bin.join("dsh.cmd");
+    std::fs::write(&win_sidecar, "@echo off\r\n").unwrap();
+    std::fs::write(win_cli.join("command-manager.js"), "// manager\n").unwrap();
+    std::fs::create_dir_all(win_resources.join("app")).unwrap();
+    assert_eq!(
+        infer_install_source_for_tool("dsh", &win_sidecar, &win_sidecar),
+        "desktop"
+    );
+
+    // 缺少 command-manager.js 或 app.asar / app 目录不算 Desktop 自带
+    std::fs::remove_file(mac_cli.join("command-manager.js")).unwrap();
+    assert_eq!(
+        infer_install_source_for_tool("dsh", &mac_launcher, &mac_real),
+        "system"
+    );
+    std::fs::write(mac_cli.join("command-manager.js"), "// manager\n").unwrap();
+    std::fs::remove_file(mac_resources.join("app.asar")).unwrap();
+    assert_eq!(
+        infer_install_source_for_tool("dsh", &mac_launcher, &mac_real),
+        "system"
+    );
+}
+
+#[test]
 fn opencode_desktop_sidecar_needs_the_gui_layout() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("opencode.exe"), b"").unwrap();
@@ -2537,55 +2588,4 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     )
     .unwrap();
     assert!(pnpm_global_package("claude", &other_shim, &other_shim).is_none());
-}
-
-#[test]
-fn dsh_desktop_sidecar_needs_the_desktop_bundle_layout() {
-    let dir = tempfile::tempdir().unwrap();
-
-    // macOS: /usr/local/bin/dsh 软链指向 DeepSeek Harness.app 内的启动脚本
-    let mac_resources = dir.path().join("DeepSeek Harness.app/Contents/Resources");
-    let mac_cli = mac_resources.join("runtime/cli");
-    let mac_bin = mac_cli.join("bin");
-    std::fs::create_dir_all(&mac_bin).unwrap();
-    let mac_real = mac_bin.join("dsh");
-    std::fs::write(&mac_real, "#!/bin/sh\n").unwrap();
-    std::fs::write(mac_cli.join("command-manager.js"), "// manager\n").unwrap();
-    std::fs::write(mac_resources.join("app.asar"), b"").unwrap();
-    let mac_launcher = dir.path().join("usr/local/bin/dsh");
-    assert_eq!(
-        infer_install_source_for_tool("dsh", &mac_launcher, &mac_real),
-        "desktop"
-    );
-    assert_ne!(
-        infer_install_source_for_tool("codex", &mac_launcher, &mac_real),
-        "desktop"
-    );
-
-    // Windows: <install>/resources/runtime/cli/bin/dsh.cmd（无软链）
-    let win_resources = dir.path().join("DeepSeek Harness/resources");
-    let win_cli = win_resources.join("runtime/cli");
-    let win_bin = win_cli.join("bin");
-    std::fs::create_dir_all(&win_bin).unwrap();
-    let win_sidecar = win_bin.join("dsh.cmd");
-    std::fs::write(&win_sidecar, "@echo off\r\n").unwrap();
-    std::fs::write(win_cli.join("command-manager.js"), "// manager\n").unwrap();
-    std::fs::create_dir_all(win_resources.join("app")).unwrap();
-    assert_eq!(
-        infer_install_source_for_tool("dsh", &win_sidecar, &win_sidecar),
-        "desktop"
-    );
-
-    // 缺少 command-manager.js 或 app.asar / app 目录不算 Desktop 自带
-    std::fs::remove_file(mac_cli.join("command-manager.js")).unwrap();
-    assert_eq!(
-        infer_install_source_for_tool("dsh", &mac_launcher, &mac_real),
-        "system"
-    );
-    std::fs::write(mac_cli.join("command-manager.js"), "// manager\n").unwrap();
-    std::fs::remove_file(mac_resources.join("app.asar")).unwrap();
-    assert_eq!(
-        infer_install_source_for_tool("dsh", &mac_launcher, &mac_real),
-        "system"
-    );
 }

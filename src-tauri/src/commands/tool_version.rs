@@ -325,10 +325,10 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    if desktop_managed_codex_cli(tool, real)
-        || desktop_managed_agy_cli(tool, launcher, real)
-        || desktop_managed_dsh_cli(tool, launcher, real)
-    {
+    if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
+        return None;
+    }
+    if desktop_managed_dsh_cli(tool, launcher, real) || is_unmanaged_app_script(real) {
         return None;
     }
     if verified_volta_manager(launcher).is_some() {
