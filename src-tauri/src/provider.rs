@@ -1982,6 +1982,14 @@ impl UniversalTarget for DshUniversalTarget {
     }
 
     fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // A missing profile file reads as empty text, so writing would create a bare profile
+        // that never gets the factory layer. Refuse until every target exists (the seed creates
+        // them); the database row is already saved, so a later sync writes it.
+        if crate::dsh_config::target_paths().iter().any(|path| !path.exists()) {
+            return Err(AppError::Message(
+                "DeepSeek Harness 的配置还没有初始化，统一供应商未写入。请先打开一次 DeepSeek Harness，再重新同步。".into(),
+            ));
+        }
         // Upsert across every DSH profile (create = false). The commit closure is a no-op:
         // the sync layer saves the database row itself.
         crate::dsh_config::save_and_commit(

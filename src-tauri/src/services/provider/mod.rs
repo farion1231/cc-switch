@@ -5587,6 +5587,54 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_dsh_before_profiles_are_seeded_writes_nothing_and_recovers() {
+        with_test_home(|state, home| {
+            let dsh_home = home.join("dsh-home");
+            let _dsh = EnvVars::new().set("DSH_HOME", &dsh_home);
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Dsh, true);
+            state.db.save_universal_provider(&universal).unwrap();
+
+            // Sync reports the unseeded profiles as a live failure, not a silent bare write.
+            let error = ProviderService::sync_universal_to_apps(state, "gw")
+                .expect_err("unseeded Dsh profiles must be reported");
+            assert!(error.to_string().contains("dsh"), "{error}");
+            assert!(!dsh_home.join("profiles").exists(), "no profile was created");
+            // The database row is still saved, so the next sync after seeding can write it.
+            assert!(state
+                .db
+                .get_provider_by_id("universal-dsh-gw", &AppType::Dsh)
+                .unwrap()
+                .is_some());
+
+            // Seed from an existing managed provider, as the app does; empty seeds are a no-op.
+            let seed = IndexMap::from([(
+                "seed-dsh".to_string(),
+                json!({
+                    "name": "Seed",
+                    "kind": "custom",
+                    "enabled": true,
+                    "api": "openai-completions",
+                    "options": { "baseURL": "https://seed.example/v1", "apiKey": "seed-key" },
+                    "models": { "seed-model": { "name": "seed-model" } },
+                }),
+            )]);
+            crate::dsh_config::initialize_profiles(&seed, &IndexMap::new()).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            assert!(crate::dsh_config::get_providers()
+                .unwrap()
+                .contains_key("universal-dsh-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(
