@@ -296,29 +296,80 @@ fn home_search_paths_use_native_separators() {
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
     let home = crate::config::get_home_dir();
-    let paths = build_tool_search_paths("claude");
+    let has_path = |paths: &[PathBuf], expected: &Path| {
+        paths
+            .iter()
+            .any(|path| path.as_os_str() == expected.as_os_str())
+    };
+
+    let claude_paths = build_tool_search_paths("claude");
     for expected in [
         home.join(".local").join("bin"),
         home.join(".npm-global").join("bin"),
         home.join(".bun").join("bin"),
-        home.join(".vite-plus").join("bin"),
-        #[cfg(not(target_os = "windows"))]
-        home.join(".nix-profile").join("bin"),
         home.join("n").join("bin"),
         home.join(".volta").join("bin"),
     ] {
         assert!(
-            paths
-                .iter()
-                .any(|path| path.as_os_str() == expected.as_os_str()),
+            has_path(&claude_paths, &expected),
             "missing {}",
             expected.display()
         );
     }
-    let copilot_paths = build_tool_search_paths("copilot");
-    assert!(copilot_paths
-        .iter()
-        .any(|path| path.as_os_str() == home.join(".bun").join("bin").as_os_str()));
+    assert!(!has_path(
+        &claude_paths,
+        &home.join(".vite-plus").join("bin")
+    ));
+    assert!(!has_path(
+        &claude_paths,
+        &home.join(".nix-profile").join("bin")
+    ));
+
+    let opencode_paths = build_tool_search_paths("opencode");
+    assert!(has_path(
+        &opencode_paths,
+        &home.join(".vite-plus").join("bin")
+    ));
+    assert!(has_path(&opencode_paths, &home.join(".bun").join("bin")));
+    assert!(!has_path(
+        &opencode_paths,
+        &home.join(".nix-profile").join("bin")
+    ));
+
+    for undocumented_tool in ["mcode", "agy"] {
+        let paths = build_tool_search_paths(undocumented_tool);
+        assert!(!has_path(&paths, &home.join(".bun").join("bin")));
+        assert!(!has_path(&paths, &home.join(".vite-plus").join("bin")));
+        assert!(!has_path(&paths, &home.join(".nix-profile").join("bin")));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    for nix_tool in ["hermes", "openclaw", "omp"] {
+        let paths = build_tool_search_paths(nix_tool);
+        assert!(
+            has_path(&paths, &home.join(".nix-profile").join("bin")),
+            "missing .nix-profile/bin for {nix_tool}"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let openclaw_paths = build_tool_search_paths("openclaw");
+        assert!(!has_path(&openclaw_paths, &home.join(".bun").join("bin")));
+        if let Some(local) = dirs::data_local_dir() {
+            let winget_links = local.join("Microsoft").join("WinGet").join("Links");
+            assert!(has_path(&claude_paths, &winget_links));
+            assert!(has_path(&opencode_paths, &winget_links));
+            assert!(!has_path(&build_tool_search_paths("mcode"), &winget_links));
+        }
+        let program_data = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        let choco_bin = program_data.join("chocolatey").join("bin");
+        assert!(has_path(&opencode_paths, &choco_bin));
+        assert!(!has_path(&claude_paths, &choco_bin));
+        assert!(!has_path(&build_tool_search_paths("mcode"), &choco_bin));
+    }
 }
 
 #[test]

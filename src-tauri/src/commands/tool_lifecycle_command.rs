@@ -1990,7 +1990,9 @@ pub(super) fn anchored_command_from_paths(
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path, real_target);
     if is_brew_managed_path(real_target) {
-        return package_command;
+        return tool_documents_install_channel(tool, "homebrew", current_install_platform())
+            .then_some(package_command)
+            .flatten();
     }
     let skip_official_claude_update = tool == "claude"
         && (matches!(infer_install_source(Path::new(bin_path)), "pnpm" | "bun")
@@ -2031,7 +2033,9 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     // kimi 旧版本的 `kimi_legacy_update_command` 绕过 `anchored_command_from_paths` 直接
     // 调本函数，所以 scoop 分支在这里也要认一次（上层已短路，重复调用只是两次 is_file）。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return tool_documents_install_channel(tool, "scoop", "windows")
+            .then(|| scoop_update_command(bin_path, &app))
+            .flatten();
     }
     // omp 的 npm 包只能由 bun 运行，这里的 npm / Volta / pnpm 都装不出能跑的 omp。
     if tool == "omp" {
@@ -2108,7 +2112,9 @@ pub(super) fn anchored_command_from_paths(
     //    `update` 本质是 npm i -g），也不落到 sibling npm 另装一份（#7650）。
     //    `.shim` 认出来但 `scoop.cmd` 不在 → None → 上层走 Unmanaged 提示，仍不回 npm。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return tool_documents_install_channel(tool, "scoop", "windows")
+            .then(|| scoop_update_command(bin_path, &app))
+            .flatten();
     }
     if tool == "omp" && is_omp_standalone_install(Path::new(bin_path), Path::new(real_target)) {
         return omp_native_update_command(bin_path, &crate::config::get_home_dir());
@@ -2215,6 +2221,10 @@ pub(super) fn npm_prerelease_requires_manual_update(
     real: &Path,
     version: Option<&str>,
 ) -> bool {
+    let source = infer_install_source_for_install(tool, launcher, real);
+    if !tool_documents_install_channel(tool, source, current_install_platform()) {
+        return false;
+    }
     global_node_package_manifest(tool, launcher, real).is_some_and(|manifest| {
         version
             .or_else(|| manifest.get("version").and_then(serde_json::Value::as_str))
@@ -2274,6 +2284,9 @@ pub(super) fn plan_selected_tool_update_for_version(
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
     let (source, command) = if let Some(manager) = verified_volta_manager(launcher) {
+        if !tool_documents_install_channel(tool, "volta", current_install_platform()) {
+            return None;
+        }
         (
             "volta",
             volta_owned_update_command(tool, &manager, install.version.as_deref())?,
@@ -2299,7 +2312,37 @@ pub(super) fn plan_selected_tool_update_for_version(
     })
 }
 
-fn selected_tool_update_command(
+pub(super) fn selected_tool_update_command(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    repair_codex: bool,
+    target_version: Option<&str>,
+    local_version: Option<&str>,
+) -> Option<(&'static str, String)> {
+    let (source, command) = selected_tool_update_command_inner(
+        tool,
+        launcher,
+        real,
+        repair_codex,
+        target_version,
+        local_version,
+    )?;
+    let documented_channel = match source {
+        "curl" | "powershell" => {
+            if cfg!(target_os = "windows") {
+                "powershell"
+            } else {
+                "curl"
+            }
+        }
+        other => other,
+    };
+    tool_documents_install_channel(tool, documented_channel, current_install_platform())
+        .then_some((source, command))
+}
+
+fn selected_tool_update_command_inner(
     tool: &str,
     launcher: &Path,
     real: &Path,
@@ -2309,6 +2352,9 @@ fn selected_tool_update_command(
 ) -> Option<(&'static str, String)> {
     #[cfg(target_os = "windows")]
     if let Some(app) = scoop_shim_app(launcher.to_str()?) {
+        if !tool_documents_install_channel(tool, "scoop", "windows") {
+            return None;
+        }
         return Some(("scoop", scoop_update_command(launcher.to_str()?, &app)?));
     }
     #[cfg(not(target_os = "windows"))]
@@ -3013,7 +3059,7 @@ fn render_volta_update_command(package: &str, manager: &Path, root: &Path) -> Op
     }
 }
 
-fn is_local_node_modules_bin(path: &Path) -> bool {
+pub(super) fn is_local_node_modules_bin(path: &Path) -> bool {
     let Some(bin_dir) = path.parent() else {
         return false;
     };
@@ -3030,7 +3076,7 @@ fn is_local_node_modules_bin(path: &Path) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case("node_modules"))
 }
 
-fn is_version_manager_shim(path: &Path) -> bool {
+pub(super) fn is_version_manager_shim(path: &Path) -> bool {
     let normalized = path
         .to_string_lossy()
         .replace('\\', "/")
@@ -3038,11 +3084,33 @@ fn is_version_manager_shim(path: &Path) -> bool {
     normalized.contains("/.asdf/shims/") || normalized.contains("/.nodenv/shims/")
 }
 
-fn is_unmanaged_external_source(source: &str) -> bool {
-    matches!(source, "winget" | "choco" | "nix" | "macports" | "desktop")
+pub(super) fn is_unmanaged_external_source(source: &str) -> bool {
+    matches!(
+        source,
+        "winget" | "choco" | "nix" | "macports" | "desktop" | "pip"
+    )
+}
+
+pub(super) fn is_standalone_mise_install(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    source: &str,
+) -> bool {
+    if source != "mise" {
+        return false;
+    }
+    let real_in_node_modules = real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+        .contains("/node_modules/");
+    !real_in_node_modules
+        && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_none()
 }
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
+    let platform = current_install_platform();
     let default = default_install(installs);
     if default.is_some_and(|install| installation_update_is_manual(tool, install)) {
         return UpdateCommand::Unmanaged;
@@ -3058,12 +3126,21 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     // package, never the formula that supplied the manager/template.
     if default.is_some_and(|install| {
         is_unmanaged_external_source(&install.source)
+            || is_standalone_mise_install(
+                tool,
+                Path::new(&install.path),
+                &install.real,
+                &install.source,
+            )
             || is_local_node_modules_bin(Path::new(&install.path))
     }) {
         return UpdateCommand::Unmanaged;
     }
     if let Some(install) = default {
         if let Some(manager) = verified_volta_manager(Path::new(&install.path)) {
+            if !tool_documents_install_channel(tool, "volta", platform) {
+                return UpdateCommand::Unmanaged;
+            }
             return volta_owned_update_command(tool, &manager, install.version.as_deref())
                 .map(UpdateCommand::Anchored)
                 .unwrap_or(UpdateCommand::Unmanaged);
@@ -3073,12 +3150,18 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     if let Some(install) =
         default.filter(|install| install.real.to_str().is_some_and(is_brew_managed_path))
     {
+        if !tool_documents_install_channel(tool, "homebrew", platform) {
+            return UpdateCommand::Unmanaged;
+        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
     }
     #[cfg(target_os = "windows")]
     if let Some(install) = default.filter(|install| scoop_shim_app(&install.path).is_some()) {
+        if !tool_documents_install_channel(tool, "scoop", "windows") {
+            return UpdateCommand::Unmanaged;
+        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
@@ -3094,6 +3177,11 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     if let Some(install) = default.filter(|install| {
         tool == "pi" || matches!(install.source.as_str(), "pnpm" | "bun" | "yarn" | "vite")
     }) {
+        if matches!(install.source.as_str(), "pnpm" | "bun" | "yarn" | "vite")
+            && !tool_documents_install_channel(tool, &install.source, platform)
+        {
+            return UpdateCommand::Unmanaged;
+        }
         if let Some(plan) = plan_selected_tool_update(tool, install) {
             return UpdateCommand::Anchored(plan.command);
         }
@@ -3113,9 +3201,59 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
         )
         .is_some()
     }) {
+        if !tool_documents_install_channel(tool, "npm", platform) {
+            return UpdateCommand::Unmanaged;
+        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
+    }
+    if let Some(install) = default {
+        if matches!(install.source.as_str(), "curl" | "powershell")
+            && !tool_documents_install_channel(
+                tool,
+                if cfg!(target_os = "windows") {
+                    "powershell"
+                } else {
+                    "curl"
+                },
+                platform,
+            )
+        {
+            return UpdateCommand::Unmanaged;
+        }
+        let in_node_modules = install
+            .real
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/node_modules/");
+        if matches!(
+            install.source.as_str(),
+            "npm" | "scoop" | "homebrew" | "volta" | "nvm" | "fnm" | "mise"
+        ) && !tool_documents_install_channel(tool, "npm", platform)
+        {
+            return UpdateCommand::Unmanaged;
+        }
+        #[cfg(target_os = "windows")]
+        if install.source == "scoop"
+            && sibling_bin_with_ext(&install.path, "npm", &["cmd", "exe"]).is_none()
+        {
+            return UpdateCommand::Unmanaged;
+        }
+        #[cfg(not(target_os = "windows"))]
+        if install.source == "scoop" {
+            return UpdateCommand::Unmanaged;
+        }
+        if matches!(install.source.as_str(), "homebrew" | "volta") && !in_node_modules {
+            return UpdateCommand::Unmanaged;
+        }
+        if install.source == "system"
+            && !is_version_manager_shim(Path::new(&install.path))
+            && !in_node_modules
+        {
+            return UpdateCommand::Unmanaged;
+        }
     }
     if let Some(command) = installs_anchored_command(tool, installs) {
         return UpdateCommand::Anchored(command);
@@ -3130,7 +3268,9 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
             .replace('\\', "/")
             .to_ascii_lowercase()
             .contains("/node_modules/");
-        if !is_version_manager_shim(Path::new(&install.path)) && !in_node_modules {
+        if (!is_version_manager_shim(Path::new(&install.path)) && !in_node_modules)
+            || !tool_documents_install_channel(tool, "npm", platform)
+        {
             return UpdateCommand::Unmanaged;
         }
     }
@@ -5005,11 +5145,12 @@ mod tests {
         }
 
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
-        /// （claude → claude-code、omp → oh-my-pi），不能从命令名猜；有 official_update
-        /// 的工具（claude / omp）不得先跑自更新——它们的自更新本质是 npm i -g。
+        /// （claude → claude-code、opencode → opencode），不能从命令名猜；有 official_update
+        /// 的工具（claude / opencode）不得先跑自更新——它们的自更新本质是 npm i -g。
+        /// CCS 未提及 scoop 渠道的工具（如 omp / gemini）保持 Unmanaged。
         #[test]
         fn scoop_channel_updates_through_scoop_not_npm() {
-            for (tool, app) in [("claude", "claude-code"), ("omp", "oh-my-pi")] {
+            for (tool, app) in [("claude", "claude-code"), ("opencode", "opencode")] {
                 let (_dir, bin, scoop) = setup_scoop_shim(app, tool, true);
                 let expected = format!("{} update {app}", win_quote_path_for_batch(&scoop));
                 assert_eq!(
@@ -5023,20 +5164,38 @@ mod tests {
                     "{tool}"
                 );
             }
+
+            for (tool, app) in [("omp", "oh-my-pi"), ("gemini", "gemini-cli")] {
+                let (_dir, bin, _scoop) = setup_scoop_shim(app, tool, true);
+                assert_eq!(
+                    anchored_command_from_paths(tool, &bin, &bin),
+                    None,
+                    "{tool}"
+                );
+                assert_eq!(
+                    resolve_update_command(tool, &[tool_install(&bin)]),
+                    UpdateCommand::Unmanaged,
+                    "{tool}"
+                );
+                assert!(plan_selected_tool_update(tool, &tool_install(&bin)).is_none());
+            }
         }
 
         #[test]
         fn scoop_selected_plan_updates_through_scoop_and_blocks_missing_cli() {
-            let (_dir, bin, scoop) = setup_scoop_shim("oh-my-pi", "omp", true);
-            let plan = plan_selected_tool_update("omp", &tool_install(&bin)).unwrap();
+            let (_dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            let plan = plan_selected_tool_update("claude", &tool_install(&bin)).unwrap();
             assert_eq!(plan.source, "scoop");
             assert_eq!(
                 plan.command,
-                format!("{} update oh-my-pi", win_quote_path_for_batch(&scoop))
+                format!("{} update claude-code", win_quote_path_for_batch(&scoop))
             );
 
-            let (_dir, missing_bin, _scoop) = setup_scoop_shim("oh-my-pi", "omp", false);
-            assert!(plan_selected_tool_update("omp", &tool_install(&missing_bin)).is_none());
+            let (_dir, missing_bin, _scoop) = setup_scoop_shim("claude-code", "claude", false);
+            assert!(plan_selected_tool_update("claude", &tool_install(&missing_bin)).is_none());
+
+            let (_dir, omp_bin, _scoop) = setup_scoop_shim("oh-my-pi", "omp", true);
+            assert!(plan_selected_tool_update("omp", &tool_install(&omp_bin)).is_none());
         }
 
         /// codex 没有 official_update：修前会直接落到 sibling npm（#7650 的回潮）。
@@ -5693,5 +5852,91 @@ mod tests {
             selected_tool_update_command("qoder", &qoder, &qoder, false, None, None).unwrap();
         assert_eq!(source, if cfg!(windows) { "powershell" } else { "curl" });
         assert!(cmd.contains("update"), "{cmd}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn undocumented_channels_stay_unmanaged_and_have_no_plan() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::test_support::TempUserHome::new();
+
+        // Real Bun layout with mcode (mcode only documents npm & powershell/curl, not bun).
+        let bun_root = home.path().join(".bun");
+        let bun_bin = bun_root.join("bin");
+        let bun_global = bun_root.join("install/global");
+        std::fs::create_dir_all(&bun_bin).unwrap();
+        std::fs::create_dir_all(bun_global.join("node_modules/@minimax-ai/code")).unwrap();
+        std::fs::write(
+            bun_bin.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
+            b"MZ\x90\x00",
+        )
+        .unwrap();
+        let mcode_bun = bun_bin.join(if cfg!(windows) { "mcode.exe" } else { "mcode" });
+        let mcode_real = bun_global.join("node_modules/@minimax-ai/code/cli.js");
+        std::fs::write(&mcode_bun, b"MZ\x90\x00").unwrap();
+        std::fs::write(&mcode_real, "").unwrap();
+        std::fs::write(
+            bun_global.join("node_modules/@minimax-ai/code/package.json"),
+            r#"{"name":"@minimax-ai/code","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mcode_inst = ToolInstallation {
+            path: mcode_bun.to_string_lossy().into_owned(),
+            real: mcode_real,
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "bun".into(),
+            is_path_default: true,
+        };
+        assert_eq!(
+            resolve_update_command("mcode", std::slice::from_ref(&mcode_inst)),
+            UpdateCommand::Unmanaged
+        );
+        assert!(plan_selected_tool_update("mcode", &mcode_inst).is_none());
+
+        // Undocumented channel combinations across tools
+        let dummy = temp.path().join("bin/tool");
+        std::fs::create_dir_all(dummy.parent().unwrap()).unwrap();
+        std::fs::write(&dummy, "#!/bin/sh\n").unwrap();
+        let mut cases = vec![
+            ("mcode", "pnpm"),
+            ("mcode", "yarn"),
+            ("dsh", "yarn"),
+            ("copilot", "vite"),
+            ("omp", "scoop"),
+            ("claude", "winget"),
+            ("opencode", "choco"),
+            ("gemini", "macports"),
+            ("hermes", "nix"),
+            ("opencode", "mise"),
+            ("omp", "npm"),
+            ("agy", "npm"),
+        ];
+        if cfg!(windows) {
+            cases.push(("openclaw", "bun"));
+        }
+        for (tool, source) in cases {
+            let inst = ToolInstallation {
+                path: dummy.to_string_lossy().into_owned(),
+                real: dummy.clone(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: source.into(),
+                is_path_default: true,
+            };
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged,
+                "expected Unmanaged for {tool} via {source}"
+            );
+            assert!(
+                plan_selected_tool_update(tool, &inst).is_none(),
+                "expected no plan for {tool} via {source}"
+            );
+        }
     }
 }

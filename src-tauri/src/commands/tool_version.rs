@@ -231,13 +231,37 @@ pub(super) async fn get_single_tool_version_impl(
         }
     }
     let local = local_version.as_deref();
-    let manual_update_only = location.as_ref().is_some_and(|(launcher, real)| {
-        npm_prerelease_requires_manual_update(tool, launcher, real, local)
-    }) || (tool == "opencode"
-        && opencode_manual_update_for_version(&env_type, local, || {
-            opencode_install_path(&env_type, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag)
-        }));
-    let latest_version = if desktop_managed || local.is_none() {
+    let (manual_update_only, update_check_supported) = if wsl_distro.is_some() {
+        let manual = tool == "opencode"
+            && opencode_manual_update_for_version(&env_type, local, || {
+                opencode_install_path(&env_type, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag)
+            });
+        (manual, true)
+    } else if let Some((launcher, real)) = location.clone() {
+        let tool_owned = tool.to_owned();
+        let env_owned = env_type.clone();
+        let local_owned = local_version.clone();
+        tokio::task::spawn_blocking(move || {
+            let local_ref = local_owned.as_deref();
+            let source = infer_install_source_for_install(&tool_owned, &launcher, &real);
+            let manual =
+                npm_prerelease_requires_manual_update(&tool_owned, &launcher, &real, local_ref)
+                    || (tool_owned == "opencode"
+                        && opencode_manual_update_for_version(&env_owned, local_ref, || {
+                            Some((launcher.clone(), real.clone()))
+                        })
+                        && (tool_documents_install_channel("opencode", source, &env_owned)
+                            || (env_owned == "linux" && source == "system")));
+            let supported =
+                installation_supports_update_check(&tool_owned, &launcher, &real, local_ref);
+            (manual, supported)
+        })
+        .await
+        .unwrap_or((false, false))
+    } else {
+        (false, false)
+    };
+    let latest_version = if desktop_managed || local.is_none() || !update_check_supported {
         None
     } else if let Some((launcher, real)) = &location {
         latest_version_for_installation(&client, tool, launcher, real, local).await
@@ -316,6 +340,114 @@ async fn wsl_latest_version(
     }
 }
 
+pub(super) fn installation_supports_update_check(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    local: Option<&str>,
+) -> bool {
+    if desktop_managed_codex_cli(tool, real)
+        || desktop_managed_agy_cli(tool, launcher, real)
+        || is_local_node_modules_bin(launcher)
+    {
+        return false;
+    }
+    let platform = current_install_platform();
+    let source = infer_install_source_for_install(tool, launcher, real);
+    if source == "desktop" {
+        return false;
+    }
+    if tool == "opencode"
+        && npm_package_for_version("opencode", local) == Some(OPENCODE_V2_NPM_PACKAGE)
+        && opencode_update_is_manual(platform, Some((launcher, real)))
+    {
+        return tool_documents_install_channel(tool, source, platform)
+            || (platform == "linux" && source == "system");
+    }
+    if npm_prerelease_requires_manual_update(tool, launcher, real, local) {
+        return tool_documents_install_channel(tool, source, platform);
+    }
+    if is_unmanaged_external_source(source)
+        || is_standalone_mise_install(tool, launcher, real, source)
+    {
+        return false;
+    }
+    match source {
+        "volta" => {
+            tool_documents_install_channel(tool, "volta", platform)
+                && verified_volta_manager(launcher).is_some()
+                && volta_package_for_version(tool, local).is_some()
+        }
+        #[cfg(not(target_os = "windows"))]
+        "homebrew" => {
+            tool_documents_install_channel(tool, "homebrew", platform)
+                && real.to_str().is_some_and(is_brew_managed_path)
+                && homebrew_installation(real).is_some()
+        }
+        #[cfg(target_os = "windows")]
+        "homebrew" => false,
+        #[cfg(target_os = "windows")]
+        "scoop" => {
+            tool_documents_install_channel(tool, "scoop", "windows")
+                && launcher.to_str().and_then(scoop_shim_app).is_some()
+                && launcher
+                    .to_str()
+                    .and_then(|p| sibling_bin_with_ext(p, "scoop", &["cmd", "exe"]))
+                    .is_some()
+        }
+        #[cfg(not(target_os = "windows"))]
+        "scoop" => false,
+        "pnpm" => {
+            tool_documents_install_channel(tool, "pnpm", platform)
+                && pnpm_global_package(tool, launcher, real)
+                    .is_some_and(|(home, _, _)| selected_pnpm_executable(&home, launcher).is_some())
+        }
+        "bun" => {
+            tool_documents_install_channel(tool, "bun", platform)
+                && ((bun_global_package(tool, launcher, real).is_some()
+                    && selected_manager_executable(launcher, "bun").is_some())
+                    || (tool == "omp"
+                        && (selected_manager_executable(launcher, "bun").is_some()
+                            || is_omp_standalone_install(launcher, real))))
+        }
+        "yarn" => {
+            tool_documents_install_channel(tool, "yarn", platform)
+                && yarn_global_package(tool, launcher, real).is_some()
+                && selected_manager_executable(launcher, "yarn").is_some()
+        }
+        "vite" => {
+            tool_documents_install_channel(tool, "vite", platform)
+                && vite_global_package(tool, launcher, real).is_some_and(|(vp_bin, _, _, _)| {
+                    render_vite_global_command(&vp_bin, "").is_some()
+                })
+        }
+        "npm" => {
+            tool_documents_install_channel(tool, "npm", platform)
+                && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some()
+                && (tool == "openclaw" || selected_npm_executable(launcher).is_some())
+        }
+        "curl" | "powershell" => {
+            let channel = if cfg!(target_os = "windows") {
+                "powershell"
+            } else {
+                "curl"
+            };
+            tool_documents_install_channel(tool, channel, platform)
+                && selected_tool_update_command(tool, launcher, real, false, None, local).is_some()
+        }
+        "nvm" | "fnm" | "system" => {
+            let real_in_node_modules = real
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase()
+                .contains("/node_modules/");
+            tool_documents_install_channel(tool, "npm", platform)
+                && (is_version_manager_shim(launcher) || real_in_node_modules)
+        }
+        _ => false,
+    }
+}
+
 pub(super) async fn latest_version_for_installation(
     client: &reqwest::Client,
     tool: &str,
@@ -323,6 +455,9 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
+    if !installation_supports_update_check(tool, launcher, real, local) {
+        return None;
+    }
     if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
         return None;
     }
@@ -1915,5 +2050,187 @@ mod tests {
         assert!(!should_fallback_to_macos_codex_desktop(
             "claude", None, false
         ));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn installation_supports_update_check_skips_undocumented_and_unmanaged_channels() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::test_support::TempUserHome::new();
+
+        // External unmanaged package managers
+        for (tool, rel) in [
+            ("claude", "Microsoft/WinGet/Links/claude.exe"),
+            ("opencode", "chocolatey/bin/opencode.exe"),
+            ("gemini", "opt/local/bin/gemini"),
+            ("hermes", ".nix-profile/bin/hermes"),
+            (
+                "opencode",
+                ".local/share/mise/installs/opencode/2.4.0/bin/opencode",
+            ),
+        ] {
+            let p = temp.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"MZ\x90\x00").unwrap();
+            assert!(
+                !installation_supports_update_check(tool, &p, &p, Some("1.0.0")),
+                "expected unmanaged update check skip for {tool} at {rel}"
+            );
+        }
+
+        // Unrecognized system binary / custom script & local node_modules/.bin
+        let custom = temp.path().join("custom/tools/gemini");
+        std::fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        std::fs::write(&custom, "#!/bin/sh\n").unwrap();
+        assert!(!installation_supports_update_check(
+            "gemini",
+            &custom,
+            &custom,
+            Some("0.13.0")
+        ));
+
+        let local_bin = temp.path().join("proj/node_modules/.bin/copilot");
+        std::fs::create_dir_all(local_bin.parent().unwrap()).unwrap();
+        std::fs::write(&local_bin, "#!/bin/sh\n").unwrap();
+        assert!(!installation_supports_update_check(
+            "copilot",
+            &local_bin,
+            &local_bin,
+            Some("1.0.0")
+        ));
+
+        // Documented vs undocumented Bun / Yarn / custom npm prefix
+        let bun_root = home.path().join(".bun");
+        let bun_bin = bun_root.join("bin");
+        let bun_global = bun_root.join("install/global");
+        std::fs::create_dir_all(&bun_bin).unwrap();
+        std::fs::create_dir_all(bun_global.join("node_modules/@minimax-ai/code")).unwrap();
+        std::fs::write(
+            bun_bin.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
+            b"MZ\x90\x00",
+        )
+        .unwrap();
+        let mcode_bun = bun_bin.join(if cfg!(windows) { "mcode.exe" } else { "mcode" });
+        let mcode_bun_real = bun_global.join("node_modules/@minimax-ai/code/cli.js");
+        std::fs::write(&mcode_bun, b"MZ\x90\x00").unwrap();
+        std::fs::write(&mcode_bun_real, "").unwrap();
+        std::fs::write(
+            bun_global.join("node_modules/@minimax-ai/code/package.json"),
+            r#"{"name":"@minimax-ai/code","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        assert!(!installation_supports_update_check(
+            "mcode",
+            &mcode_bun,
+            &mcode_bun_real,
+            Some("1.0.0")
+        ));
+
+        // Custom npm prefix for documented tool (copilot) with sibling npm
+        let npm_prefix = temp.path().join("custom-npm");
+        let (npm_bin, npm_modules, npm_cmd) = if cfg!(windows) {
+            (
+                npm_prefix.clone(),
+                npm_prefix.join("node_modules/@github/copilot"),
+                npm_prefix.join("npm.cmd"),
+            )
+        } else {
+            (
+                npm_prefix.join("bin"),
+                npm_prefix.join("lib/node_modules/@github/copilot"),
+                npm_prefix.join("bin/npm"),
+            )
+        };
+        std::fs::create_dir_all(&npm_bin).unwrap();
+        std::fs::create_dir_all(&npm_modules).unwrap();
+        std::fs::write(&npm_cmd, "").unwrap();
+        let copilot_launcher = npm_bin.join(if cfg!(windows) {
+            "copilot.cmd"
+        } else {
+            "copilot"
+        });
+        let copilot_real = npm_modules.join("index.js");
+        std::fs::write(&copilot_real, "// copilot").unwrap();
+        std::fs::write(
+            &copilot_launcher,
+            "@echo off\r\n\"%~dp0\\node_modules\\@github\\copilot\\index.js\" %*\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            npm_modules.join("package.json"),
+            r#"{"name":"@github/copilot","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        assert!(installation_supports_update_check(
+            "copilot",
+            &copilot_launcher,
+            &npm_modules.canonicalize().unwrap().join("index.js"),
+            Some("1.0.0")
+        ));
+
+        // Official documented hermes script installation
+        let hermes = home
+            .path()
+            .join(".hermes/hermes-agent/venv")
+            .join(if cfg!(windows) {
+                "Scripts/hermes.exe"
+            } else {
+                "bin/hermes"
+            });
+        std::fs::create_dir_all(hermes.parent().unwrap()).unwrap();
+        std::fs::write(&hermes, "hermes").unwrap();
+        assert!(installation_supports_update_check(
+            "hermes",
+            &hermes,
+            &hermes,
+            Some("0.20.0")
+        ));
+
+        #[cfg(target_os = "windows")]
+        {
+            // Documented Windows opencode vs undocumented custom-path Windows opencode
+            let custom_oc = temp.path().join("custom/opencode.exe");
+            std::fs::create_dir_all(custom_oc.parent().unwrap()).unwrap();
+            std::fs::write(&custom_oc, b"MZ\x90\x00").unwrap();
+            assert!(!installation_supports_update_check(
+                "opencode",
+                &custom_oc,
+                &custom_oc,
+                Some("2.3.1")
+            ));
+
+            // Scoop documented (claude) vs undocumented (omp)
+            let shims = temp.path().join("scoop/shims");
+            std::fs::create_dir_all(&shims).unwrap();
+            std::fs::write(shims.join("scoop.cmd"), "").unwrap();
+
+            let claude_scoop = shims.join("claude.exe");
+            std::fs::write(&claude_scoop, b"MZ\x90\x00").unwrap();
+            std::fs::write(
+                shims.join("claude.shim"),
+                "path = C:\\Users\\me\\scoop\\apps\\claude-code\\current\\claude.exe\n",
+            )
+            .unwrap();
+            assert!(installation_supports_update_check(
+                "claude",
+                &claude_scoop,
+                &claude_scoop,
+                Some("2.1.0")
+            ));
+
+            let omp_scoop = shims.join("omp.exe");
+            std::fs::write(&omp_scoop, b"MZ\x90\x00").unwrap();
+            std::fs::write(
+                shims.join("omp.shim"),
+                "path = C:\\Users\\me\\scoop\\apps\\oh-my-pi\\current\\omp.exe\n",
+            )
+            .unwrap();
+            assert!(!installation_supports_update_check(
+                "omp",
+                &omp_scoop,
+                &omp_scoop,
+                Some("14.0.0")
+            ));
+        }
     }
 }

@@ -139,19 +139,12 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
         push_unique_path(paths, local_pnpm);
         push_unique_path(paths, local_data.join("Volta").join("bin"));
         push_unique_path(paths, local_data.join("Yarn").join("bin"));
-        push_unique_path(
-            paths,
-            local_data.join("Microsoft").join("WinGet").join("Links"),
-        );
     }
-
-    push_env_child_dir(paths, std::env::var_os("ChocolateyInstall"), "bin");
 
     let program_data = std::env::var_os("ProgramData")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"));
     push_unique_path(paths, program_data.join("scoop").join("shims"));
-    push_unique_path(paths, program_data.join("chocolatey").join("bin"));
 }
 
 /// OpenCode install.sh 路径优先级（见 https://github.com/anomalyco/opencode README）:
@@ -507,6 +500,7 @@ fn is_launchable_file(path: &Path) -> bool {
 
 pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     let home = crate::config::get_home_dir();
+    let platform = current_install_platform();
 
     // 常见的安装路径（原生安装优先）
     // Preserve search priority without scanning all previous paths for every insertion.
@@ -517,7 +511,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
     #[cfg(not(target_os = "windows"))]
-    if !home.as_os_str().is_empty() {
+    if tool_documents_install_channel(tool, "nix", platform) && !home.as_os_str().is_empty() {
         push_unique_path(&mut search_paths, home.join(".nix-profile").join("bin"));
     }
     if tool == "grok" {
@@ -544,19 +538,23 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             crate::qoder_config::data_dir(edition).join("bin"),
         );
     }
-    if let Some(bun_install) =
-        manager_directory_env("BUN_INSTALL").filter(|path| path.is_absolute())
-    {
-        push_unique_path(&mut search_paths, bun_install.join("bin"));
+    if tool_documents_install_channel(tool, "bun", platform) {
+        if let Some(bun_install) =
+            manager_directory_env("BUN_INSTALL").filter(|path| path.is_absolute())
+        {
+            push_unique_path(&mut search_paths, bun_install.join("bin"));
+        }
+        if !home.as_os_str().is_empty() {
+            push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
+        }
     }
-    if !home.as_os_str().is_empty() {
-        push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
-    }
-    if let Some(vp_home) = manager_directory_env("VP_HOME").filter(|path| path.is_absolute()) {
-        push_unique_path(&mut search_paths, vp_home.join("bin"));
-    }
-    if !home.as_os_str().is_empty() {
-        push_unique_path(&mut search_paths, home.join(".vite-plus").join("bin"));
+    if tool_documents_install_channel(tool, "vite", platform) {
+        if let Some(vp_home) = manager_directory_env("VP_HOME").filter(|path| path.is_absolute()) {
+            push_unique_path(&mut search_paths, vp_home.join("bin"));
+        }
+        if !home.as_os_str().is_empty() {
+            push_unique_path(&mut search_paths, home.join(".vite-plus").join("bin"));
+        }
     }
     if tool == "pi" {
         if let Some(agent_dir) = std::env::var_os("PI_CODING_AGENT_DIR")
@@ -738,6 +736,28 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             std::path::PathBuf::from("C:\\Program Files\\nodejs"),
         );
         extend_windows_cli_manager_search_paths(&mut search_paths, &home);
+        if tool_documents_install_channel(tool, "winget", "windows") {
+            if let Some(local_data) = dirs::data_local_dir() {
+                push_unique_path(
+                    &mut search_paths,
+                    local_data.join("Microsoft").join("WinGet").join("Links"),
+                );
+            }
+        }
+        if tool_documents_install_channel(tool, "choco", "windows") {
+            push_env_child_dir(
+                &mut search_paths,
+                std::env::var_os("ChocolateyInstall"),
+                "bin",
+            );
+            let program_data = std::env::var_os("ProgramData")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"));
+            push_unique_path(
+                &mut search_paths,
+                program_data.join("chocolatey").join("bin"),
+            );
+        }
     }
 
     let fnm_base = home.join(".local").join("state").join("fnm_multishells");
