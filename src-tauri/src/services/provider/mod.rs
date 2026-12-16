@@ -5793,6 +5793,38 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_workbuddy_entries_and_removes_when_disabled() {
+        with_test_home(|state, home| {
+            let data_dir = home.join("workbuddy-data");
+            let _env = EnvVars::new().set("WORKBUDDY_CONFIG_DIR", &data_dir);
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::WorkBuddy, true);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::workbuddy_config::get_providers().unwrap();
+            assert!(
+                providers.contains_key("universal-workbuddy-gw"),
+                "workbuddy entry written: {providers:?}"
+            );
+
+            universal.apps.set_enabled(&AppType::WorkBuddy, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            assert!(!crate::workbuddy_config::get_providers()
+                .unwrap()
+                .contains_key("universal-workbuddy-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(

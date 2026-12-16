@@ -1170,6 +1170,55 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 WorkBuddy 的子供应商（models.json 的模型条目，同一供应商的条目共用 url / apiKey）。
+    /// WorkBuddy 只接 OpenAI chat-completions，地址要写到 `/chat/completions`。
+    pub fn to_workbuddy_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::WorkBuddy) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::WorkBuddy)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let model = cfg
+            .model
+            .clone()
+            .unwrap_or_else(|| "gpt-4o".to_string());
+        let base = self.base_url.trim().trim_end_matches('/');
+        let url = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else {
+            format!("{base}/chat/completions")
+        };
+
+        let settings_config = serde_json::json!({
+            "url": url,
+            "apiKey": self.api_key,
+            "api": api,
+            "models": [{ "id": model, "name": model }],
+        });
+
+        Some(Provider {
+            id: format!("universal-workbuddy-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 ZCode 的子供应商（provider_config.json 的一条个人供应商规则）。协议映射到 ZCode 的
     /// `kind`：`openai-compatible` / `openai` / `anthropic`，与 `openai-completions` /
     /// `openai-responses` / `anthropic-messages` 一一对应。
@@ -2273,6 +2322,38 @@ impl UniversalTarget for ZCodeUniversalTarget {
 }
 
 static ZCODE_TARGET: ZCodeUniversalTarget = ZCodeUniversalTarget;
+struct WorkBuddyUniversalTarget;
+
+impl UniversalTarget for WorkBuddyUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::WorkBuddy
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_workbuddy_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // WorkBuddy's models.json only takes chat-completions entries.
+        if child.settings_config.get("api").and_then(Value::as_str) != Some("openai-completions") {
+            return Err(AppError::InvalidInput(
+                "WorkBuddy 只支持 openai-completions 协议，统一供应商未写入".into(),
+            ));
+        }
+        crate::workbuddy_config::set_provider(&child.id, &child.settings_config)
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::workbuddy_config::remove_provider(child_id)
+    }
+}
+
+static WORKBUDDY_TARGET: WorkBuddyUniversalTarget = WorkBuddyUniversalTarget;
+
 
 
 
@@ -2284,7 +2365,7 @@ static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 13] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 14] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
@@ -2296,6 +2377,7 @@ static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 13] = [
     &KIMI_TARGET,
     &DSH_TARGET,
     &OMP_TARGET,
+    &WORKBUDDY_TARGET,
     &ZCODE_TARGET,
     &QODER_TARGET,
 ];
