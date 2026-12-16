@@ -288,6 +288,42 @@ pub(crate) fn add_provider(id: &str, config: Value) -> Result<(), AppError> {
     write_entry(&config_path(), &settings_path(), id, Some(config), true)
 }
 
+/// Field that records which universal provider wrote a model entry.
+pub(crate) const OWNER_FIELD: &str = "ccSwitchProviderId";
+
+/// Write a universal provider's model. Only an entry this owner wrote is replaced; a model
+/// with the same id that the user or another provider wrote is refused, never overwritten.
+pub(crate) fn set_owned_provider(owner: &str, model_id: &str, mut config: Value) -> Result<(), AppError> {
+    if let Some(existing) = get_providers()?.get(model_id) {
+        if existing.get(OWNER_FIELD).and_then(Value::as_str) != Some(owner) {
+            return Err(AppError::InvalidInput(format!(
+                "CodeBuddy 已有模型 '{model_id}'（不是由这个统一供应商写入的），统一供应商未覆盖它"
+            )));
+        }
+    }
+    config
+        .as_object_mut()
+        .ok_or_else(|| AppError::InvalidInput("CodeBuddy model configuration must be a JSON object".into()))?
+        .insert(OWNER_FIELD.into(), json!(owner));
+    set_provider(model_id, config)
+}
+
+/// Remove the model entries that this owner wrote.
+pub(crate) fn remove_owned_providers(owner: &str) -> Result<(), AppError> {
+    if !config_path().exists() {
+        return Ok(());
+    }
+    let owned: Vec<String> = get_providers()?
+        .into_iter()
+        .filter(|(_, entry)| entry.get(OWNER_FIELD).and_then(Value::as_str) == Some(owner))
+        .map(|(id, _)| id)
+        .collect();
+    for id in owned {
+        remove_provider(&id)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
     if !config_path().exists() {
         return Ok(());

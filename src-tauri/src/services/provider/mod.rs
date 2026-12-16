@@ -5825,6 +5825,67 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_codebuddy_keeps_user_models_and_refuses_name_clashes() {
+        with_test_home(|state, home| {
+            let data_dir = home.join("codebuddy-data");
+            let _env = EnvVars::new().set("CODEBUDDY_CONFIG_DIR", &data_dir);
+            let user = json!({
+                "url": "https://user.example/v1/chat/completions",
+                "apiKey": "user-key",
+                "api": "openai-completions",
+            });
+            crate::codebuddy_config::set_provider("user-model", user).unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Codebuddy, true);
+            universal.models.set_typed(
+                &AppType::Codebuddy,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("openai-completions".into()),
+                    model: Some("gpt-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let models = crate::codebuddy_config::get_providers().unwrap();
+            assert!(models.contains_key("user-model"), "user model kept");
+            let entry = models.get("gpt-x").expect("codebuddy model written");
+            assert_eq!(entry["url"], json!("https://gw.example/v1/chat/completions"));
+            assert_eq!(entry["ccSwitchProviderId"], json!("universal-codebuddy-gw"));
+
+            // A same-named model the user wrote is refused, and the user's entry is untouched.
+            let clash = crate::codebuddy_config::set_owned_provider(
+                "universal-codebuddy-other",
+                "user-model",
+                json!({"url": "https://gw.example/v1/chat/completions", "apiKey": "k", "api": "openai-completions"}),
+            );
+            assert!(clash.is_err());
+            assert_eq!(
+                crate::codebuddy_config::get_providers().unwrap()["user-model"]["apiKey"],
+                json!("user-key")
+            );
+
+            universal.apps.set_enabled(&AppType::Codebuddy, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            let models = crate::codebuddy_config::get_providers().unwrap();
+            assert!(models.contains_key("user-model"));
+            assert!(!models.contains_key("gpt-x"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(

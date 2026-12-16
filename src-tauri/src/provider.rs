@@ -1170,6 +1170,53 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 CodeBuddy 的子供应商（models.json 的一个模型条目）。CodeBuddy 的模型 id 就是模型名，
+    /// 所以这里把模型名放在 `id` 里；只接 OpenAI chat-completions，地址写到 `/chat/completions`。
+    pub fn to_codebuddy_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::Codebuddy) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::Codebuddy)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let model = cfg.model.clone().unwrap_or_else(|| "gpt-4o".to_string());
+        let base = self.base_url.trim().trim_end_matches('/');
+        let url = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else {
+            format!("{base}/chat/completions")
+        };
+
+        let settings_config = serde_json::json!({
+            "id": model,
+            "name": model,
+            "url": url,
+            "apiKey": self.api_key,
+            "api": api,
+        });
+
+        Some(Provider {
+            id: format!("universal-codebuddy-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 WorkBuddy 的子供应商（models.json 的模型条目，同一供应商的条目共用 url / apiKey）。
     /// WorkBuddy 只接 OpenAI chat-completions，地址要写到 `/chat/completions`。
     pub fn to_workbuddy_provider(&self) -> Option<Provider> {
@@ -2353,6 +2400,47 @@ impl UniversalTarget for WorkBuddyUniversalTarget {
 }
 
 static WORKBUDDY_TARGET: WorkBuddyUniversalTarget = WorkBuddyUniversalTarget;
+struct CodebuddyUniversalTarget;
+
+impl UniversalTarget for CodebuddyUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Codebuddy
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_codebuddy_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        if child.settings_config.get("api").and_then(Value::as_str) != Some("openai-completions") {
+            return Err(AppError::InvalidInput(
+                "CodeBuddy 只支持 openai-completions 协议，统一供应商未写入".into(),
+            ));
+        }
+        let model_id = child
+            .settings_config
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| AppError::InvalidInput("CodeBuddy model ID is missing".into()))?
+            .to_string();
+        crate::codebuddy_config::set_owned_provider(
+            &child.id,
+            &model_id,
+            child.settings_config.clone(),
+        )
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::codebuddy_config::remove_owned_providers(child_id)
+    }
+}
+
+static CODEBUDDY_TARGET: CodebuddyUniversalTarget = CodebuddyUniversalTarget;
+
 
 
 
@@ -2365,7 +2453,7 @@ static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 14] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 15] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
@@ -2378,6 +2466,7 @@ static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 14] = [
     &DSH_TARGET,
     &OMP_TARGET,
     &WORKBUDDY_TARGET,
+    &CODEBUDDY_TARGET,
     &ZCODE_TARGET,
     &QODER_TARGET,
 ];

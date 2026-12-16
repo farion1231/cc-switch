@@ -64,6 +64,7 @@ export function UniversalProviderFormModal({
   const [qoderEnabled, setQoderEnabled] = useState(false);
   const [zcodeEnabled, setZcodeEnabled] = useState(false);
   const [workbuddyEnabled, setWorkbuddyEnabled] = useState(false);
+  const [codebuddyEnabled, setCodebuddyEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -99,6 +100,7 @@ export function UniversalProviderFormModal({
       setQoderEnabled(editingProvider.apps.qoder ?? false);
       setZcodeEnabled(editingProvider.apps.zcode ?? false);
       setWorkbuddyEnabled(editingProvider.apps.workbuddy ?? false);
+      setCodebuddyEnabled(editingProvider.apps.codebuddy ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -129,6 +131,7 @@ export function UniversalProviderFormModal({
       setQoderEnabled(defaultPreset.defaultApps.qoder ?? false);
       setZcodeEnabled(defaultPreset.defaultApps.zcode ?? false);
       setWorkbuddyEnabled(defaultPreset.defaultApps.workbuddy ?? false);
+      setCodebuddyEnabled(defaultPreset.defaultApps.codebuddy ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -153,6 +156,7 @@ export function UniversalProviderFormModal({
         setQoderEnabled(preset.defaultApps.qoder ?? false);
         setZcodeEnabled(preset.defaultApps.zcode ?? false);
         setWorkbuddyEnabled(preset.defaultApps.workbuddy ?? false);
+        setCodebuddyEnabled(preset.defaultApps.codebuddy ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -176,6 +180,7 @@ export function UniversalProviderFormModal({
         | "dsh"
         | "zcode"
         | "workbuddy"
+        | "codebuddy"
         | "qoder",
       field: string,
       value: string,
@@ -277,6 +282,7 @@ requires_openai_auth = true`;
             qoder: qoderEnabled,
             zcode: zcodeEnabled,
             workbuddy: workbuddyEnabled,
+            codebuddy: codebuddyEnabled,
             pi: piEnabled,
           },
           models,
@@ -305,6 +311,7 @@ requires_openai_auth = true`;
         qoder: qoderEnabled,
         zcode: zcodeEnabled,
         workbuddy: workbuddyEnabled,
+        codebuddy: codebuddyEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -335,6 +342,7 @@ requires_openai_auth = true`;
     qoderEnabled,
     zcodeEnabled,
     workbuddyEnabled,
+    codebuddyEnabled,
     models,
     selectedPreset,
     onSave,
@@ -369,6 +377,7 @@ requires_openai_auth = true`;
             qoder: qoderEnabled,
             zcode: zcodeEnabled,
             workbuddy: workbuddyEnabled,
+            codebuddy: codebuddyEnabled,
             pi: piEnabled,
           },
           models,
@@ -397,6 +406,7 @@ requires_openai_auth = true`;
         qoder: qoderEnabled,
         zcode: zcodeEnabled,
         workbuddy: workbuddyEnabled,
+        codebuddy: codebuddyEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -426,6 +436,7 @@ requires_openai_auth = true`;
     qoderEnabled,
     zcodeEnabled,
     workbuddyEnabled,
+    codebuddyEnabled,
     models,
     selectedPreset,
   ]);
@@ -731,6 +742,15 @@ requires_openai_auth = true`;
               <Switch
                 checked={workbuddyEnabled}
                 onCheckedChange={setWorkbuddyEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">CodeBuddy</span>
+              </div>
+              <Switch
+                checked={codebuddyEnabled}
+                onCheckedChange={setCodebuddyEnabled}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
@@ -1141,6 +1161,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.workbuddy?.model || ""}
                     onChange={(e) => updateModel("workbuddy", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* CodeBuddy 模型（累加式应用：协议与模型） */}
+          {codebuddyEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">CodeBuddy</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.codebuddy?.api || ""}
+                    onChange={(e) => updateModel("codebuddy", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.codebuddy?.model || ""}
+                    onChange={(e) => updateModel("codebuddy", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>
