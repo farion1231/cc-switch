@@ -3944,11 +3944,18 @@ mod tests {
         let real = root.path().join("Caskroom/antigravity-cli/1.0/bin/agy");
         let launcher = root.path().join("bin/agy");
         let (source, command) =
-            selected_tool_update_command("agy", &launcher, &real, false, None, None).unwrap();
+            selected_tool_update_command_inner("agy", &launcher, &real, false, None, None).unwrap();
         assert_eq!(source, "homebrew");
         assert!(command.contains(" upgrade --cask --greedy 'antigravity-cli'"));
         assert!(command.starts_with(&shell_single_quote(brew.to_str().unwrap())));
         assert!(!command.contains("agy update"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            selected_tool_update_command("agy", &launcher, &real, false, None, None),
+            Some((source, command))
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert!(selected_tool_update_command("agy", &launcher, &real, false, None, None).is_none());
     }
 
     #[cfg(unix)]
