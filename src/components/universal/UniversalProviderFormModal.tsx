@@ -55,6 +55,7 @@ export function UniversalProviderFormModal({
   const [geminiEnabled, setGeminiEnabled] = useState(true);
   const [openclawEnabled, setOpenclawEnabled] = useState(false);
   const [piEnabled, setPiEnabled] = useState(false);
+  const [opencodeEnabled, setOpencodeEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -81,6 +82,7 @@ export function UniversalProviderFormModal({
       setGeminiEnabled(editingProvider.apps.gemini);
       setOpenclawEnabled(editingProvider.apps.openclaw ?? false);
       setPiEnabled(editingProvider.apps.pi ?? false);
+      setOpencodeEnabled(editingProvider.apps.opencode ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -102,6 +104,7 @@ export function UniversalProviderFormModal({
       setGeminiEnabled(defaultPreset.defaultApps.gemini);
       setOpenclawEnabled(defaultPreset.defaultApps.openclaw ?? false);
       setPiEnabled(defaultPreset.defaultApps.pi ?? false);
+      setOpencodeEnabled(defaultPreset.defaultApps.opencode ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -117,6 +120,7 @@ export function UniversalProviderFormModal({
         setGeminiEnabled(preset.defaultApps.gemini);
         setOpenclawEnabled(preset.defaultApps.openclaw ?? false);
         setPiEnabled(preset.defaultApps.pi ?? false);
+        setOpencodeEnabled(preset.defaultApps.opencode ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -126,7 +130,7 @@ export function UniversalProviderFormModal({
   // 更新模型配置
   const updateModel = useCallback(
     (
-      app: "claude" | "codex" | "gemini" | "openclaw" | "pi",
+      app: "claude" | "codex" | "gemini" | "openclaw" | "pi" | "opencode",
       field: string,
       value: string,
     ) => {
@@ -218,6 +222,7 @@ requires_openai_auth = true`;
             codex: codexEnabled,
             gemini: geminiEnabled,
             openclaw: openclawEnabled,
+            opencode: opencodeEnabled,
             pi: piEnabled,
           },
           models,
@@ -237,6 +242,7 @@ requires_openai_auth = true`;
         codex: codexEnabled,
         gemini: geminiEnabled,
         openclaw: openclawEnabled,
+        opencode: opencodeEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -258,6 +264,7 @@ requires_openai_auth = true`;
     geminiEnabled,
     openclawEnabled,
     piEnabled,
+    opencodeEnabled,
     models,
     selectedPreset,
     onSave,
@@ -283,6 +290,7 @@ requires_openai_auth = true`;
             codex: codexEnabled,
             gemini: geminiEnabled,
             openclaw: openclawEnabled,
+            opencode: opencodeEnabled,
             pi: piEnabled,
           },
           models,
@@ -302,6 +310,7 @@ requires_openai_auth = true`;
         codex: codexEnabled,
         gemini: geminiEnabled,
         openclaw: openclawEnabled,
+        opencode: opencodeEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -322,6 +331,7 @@ requires_openai_auth = true`;
     geminiEnabled,
     openclawEnabled,
     piEnabled,
+    opencodeEnabled,
     models,
     selectedPreset,
   ]);
@@ -550,6 +560,15 @@ requires_openai_auth = true`;
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
+                <span className="font-medium">OpenCode</span>
+              </div>
+              <Switch
+                checked={opencodeEnabled}
+                onCheckedChange={setOpencodeEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
                 <span className="font-medium">Pi</span>
               </div>
               <Switch checked={piEnabled} onCheckedChange={setPiEnabled} />
@@ -695,6 +714,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.openclaw?.model || ""}
                     onChange={(e) => updateModel("openclaw", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* OpenCode 模型（累加式应用：协议与模型） */}
+          {opencodeEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">OpenCode</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.opencode?.api || ""}
+                    onChange={(e) => updateModel("opencode", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.opencode?.model || ""}
+                    onChange={(e) => updateModel("opencode", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>

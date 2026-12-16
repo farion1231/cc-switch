@@ -952,6 +952,7 @@ export interface UniversalProviderApps {
   gemini: boolean;
   openclaw?: boolean;
   pi?: boolean;
+  opencode?: boolean;
 }
 
 // 累加式应用（OpenClaw、Pi）的模型配置
@@ -988,6 +989,7 @@ export interface UniversalProviderModels {
   gemini?: GeminiModelConfig;
   openclaw?: AdditiveModelConfig;
   pi?: AdditiveModelConfig;
+  opencode?: AdditiveModelConfig;
 }
 
 // 统一供应商（跨应用共享配置）

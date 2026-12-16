@@ -9,7 +9,7 @@ import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import type { ProviderFormValues } from "@/components/providers/forms/ProviderForm";
-import { APP_IDS } from "@/config/appSpecs";
+import { APP_IDS, APP_SPECS } from "@/config/appSpecs";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
 import { providersApi } from "@/lib/api";
 import type { ProviderEditorView } from "@/lib/api/providers";
@@ -563,8 +563,7 @@ context_window = 500000
     );
   });
 
-  // 统一供应商只能投影到 Claude Code / Codex / Gemini（后端 `UniversalProviderApps`），
-  // 其他应用（包括以后新增的）都不能把入口交给表单。
+  // 统一供应商的应用由 `AppSpec.universal` 决定（与后端注册表一致），其他应用都不能把入口交给表单。
   it.each(APP_IDS)(
     "只有能接收统一供应商的应用才拿到统一预设入口：%s",
     async (appId) => {
@@ -577,9 +576,7 @@ context_window = 500000
         />,
       );
       await screen.findByRole("button", { name: "common.add" });
-      const expected = ["claude", "codex", "gemini", "openclaw", "pi"].includes(appId)
-        ? "function"
-        : "undefined";
+      const expected = APP_SPECS[appId].universal ? "function" : "undefined";
       expect(universalProps.onUniversalPresetSelect).toBeTypeOf(expected);
       expect(universalProps.onManageUniversalProviders).toBeTypeOf(expected);
     },

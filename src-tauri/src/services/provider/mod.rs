@@ -5375,6 +5375,50 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_opencode_and_removes_when_disabled() {
+        with_test_home(|state, _home| {
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::OpenCode, true);
+            universal.models.set_typed(
+                &AppType::OpenCode,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("anthropic-messages".into()),
+                    model: Some("claude-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::opencode_config::get_providers().unwrap();
+            let entry = providers
+                .get("universal-opencode-gw")
+                .expect("opencode live entry");
+            assert_eq!(entry["npm"], json!("@ai-sdk/anthropic"));
+            assert_eq!(entry["options"]["baseURL"], json!("https://gw.example/v1"));
+            assert_eq!(entry["options"]["apiKey"], json!("gw-key"));
+            assert!(entry["models"].get("claude-x").is_some());
+
+            universal.apps.set_enabled(&AppType::OpenCode, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            assert!(crate::opencode_config::get_providers()
+                .unwrap()
+                .get("universal-opencode-gw")
+                .is_none());
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_to_openclaw_keeps_existing_default_model() {
         with_test_home(|state, _home| {
             crate::openclaw_config::set_default_model(

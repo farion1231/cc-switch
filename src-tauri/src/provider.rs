@@ -1170,6 +1170,58 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 OpenCode 的子供应商。OpenCode 用 npm 包名表示协议：
+    /// `openai-completions` -> `@ai-sdk/openai-compatible`，`anthropic-messages` -> `@ai-sdk/anthropic`，
+    /// `openai-responses` -> `@ai-sdk/openai`。
+    pub fn to_opencode_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::OpenCode) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::OpenCode)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let npm = match api.as_str() {
+            "anthropic-messages" => "@ai-sdk/anthropic",
+            "openai-responses" => "@ai-sdk/openai",
+            _ => "@ai-sdk/openai-compatible",
+        };
+        let model = cfg.model.clone().unwrap_or_else(|| {
+            if api == "anthropic-messages" {
+                "claude-sonnet-4-20250514".to_string()
+            } else {
+                "gpt-4o".to_string()
+            }
+        });
+
+        let settings_config = serde_json::json!({
+            "npm": npm,
+            "name": self.name,
+            "options": { "baseURL": self.base_url, "apiKey": self.api_key },
+            "models": { model.clone(): { "name": model } },
+        });
+
+        Some(Provider {
+            id: format!("universal-opencode-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成累加式应用（OpenClaw、Pi）的子供应商。两者的配置结构相同：
     /// `baseUrl`、`apiKey`、`api`、`models`；Pi 另需要 `name` 和模型能力字段。
     pub fn to_additive_provider(&self, app: &AppType) -> Option<Provider> {
@@ -1605,14 +1657,40 @@ impl UniversalTarget for PiUniversalTarget {
     }
 }
 
+struct OpenCodeUniversalTarget;
+
+impl UniversalTarget for OpenCodeUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::OpenCode
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_opencode_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        crate::opencode_config::set_provider(&child.id, child.settings_config.clone())
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::opencode_config::remove_provider(child_id)
+    }
+}
+
+static OPENCODE_TARGET: OpenCodeUniversalTarget = OpenCodeUniversalTarget;
 static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 5] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 6] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
+    &OPENCODE_TARGET,
     &OPENCLAW_TARGET,
     &PI_TARGET,
 ];
