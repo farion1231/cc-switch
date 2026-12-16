@@ -44,11 +44,14 @@ const scanTomlQuotes = (text: string, lenient: boolean): string => {
       continue;
     }
 
-    // 开启字符串：判断是否为三引号（多行字符串）
+    // 开启字符串：判断是否为三引号（多行字符串）。
+    // 严格模式下，若以单个 ASCII 引号开头且紧跟弯引号（如 `"“"`、`"“”"`），
+    // 属于合法单行字符串的内容而非三引号定界符；`""“`（IME 逐字归一化后）仍视为多行。
     const multiline =
       i + 2 < n &&
       quoteFamily(text[i + 1]) === family &&
-      quoteFamily(text[i + 2]) === family;
+      quoteFamily(text[i + 2]) === family &&
+      (lenient || ch !== family || text[i + 1] === family);
     const openLen = multiline ? 3 : 1;
     const openedBySmart = text.slice(i, i + openLen) !== family.repeat(openLen);
     const bodyStart = i + openLen;
@@ -129,7 +132,7 @@ const parsesAsToml = (text: string): boolean => {
  * 也当作闭合符）能解析时才用宽松结果，所以合法文档里的字符串内容绝不会被改写。
  */
 export const normalizeTomlText = (text: string): string => {
-  if (!text || !/[“”„‟＂‘’＇]/.test(text)) return text;
+  if (!text || !/[“”„‟＂‘’＇]/.test(text) || parsesAsToml(text)) return text;
 
   const strict = scanTomlQuotes(text, false);
   if (parsesAsToml(strict)) return strict;
