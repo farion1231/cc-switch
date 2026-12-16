@@ -61,6 +61,7 @@ export function UniversalProviderFormModal({
   const [mcodeEnabled, setMcodeEnabled] = useState(false);
   const [dshEnabled, setDshEnabled] = useState(false);
   const [kimiEnabled, setKimiEnabled] = useState(false);
+  const [qoderEnabled, setQoderEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -93,6 +94,7 @@ export function UniversalProviderFormModal({
       setMcodeEnabled(editingProvider.apps.mcode ?? false);
       setDshEnabled(editingProvider.apps.dsh ?? false);
       setKimiEnabled(editingProvider.apps.kimi ?? false);
+      setQoderEnabled(editingProvider.apps.qoder ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -120,6 +122,7 @@ export function UniversalProviderFormModal({
       setMcodeEnabled(defaultPreset.defaultApps.mcode ?? false);
       setDshEnabled(defaultPreset.defaultApps.dsh ?? false);
       setKimiEnabled(defaultPreset.defaultApps.kimi ?? false);
+      setQoderEnabled(defaultPreset.defaultApps.qoder ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -141,6 +144,7 @@ export function UniversalProviderFormModal({
         setMcodeEnabled(preset.defaultApps.mcode ?? false);
         setDshEnabled(preset.defaultApps.dsh ?? false);
         setKimiEnabled(preset.defaultApps.kimi ?? false);
+        setQoderEnabled(preset.defaultApps.qoder ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -161,7 +165,8 @@ export function UniversalProviderFormModal({
         | "omp"
         | "mcode"
         | "kimi"
-        | "dsh",
+        | "dsh"
+        | "qoder",
       field: string,
       value: string,
     ) => {
@@ -259,6 +264,7 @@ requires_openai_auth = true`;
             mcode: mcodeEnabled,
             dsh: dshEnabled,
             kimi: kimiEnabled,
+            qoder: qoderEnabled,
             pi: piEnabled,
           },
           models,
@@ -284,6 +290,7 @@ requires_openai_auth = true`;
         mcode: mcodeEnabled,
         dsh: dshEnabled,
         kimi: kimiEnabled,
+        qoder: qoderEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -311,6 +318,7 @@ requires_openai_auth = true`;
     mcodeEnabled,
     dshEnabled,
     kimiEnabled,
+    qoderEnabled,
     models,
     selectedPreset,
     onSave,
@@ -342,6 +350,7 @@ requires_openai_auth = true`;
             mcode: mcodeEnabled,
             dsh: dshEnabled,
             kimi: kimiEnabled,
+            qoder: qoderEnabled,
             pi: piEnabled,
           },
           models,
@@ -367,6 +376,7 @@ requires_openai_auth = true`;
         mcode: mcodeEnabled,
         dsh: dshEnabled,
         kimi: kimiEnabled,
+        qoder: qoderEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -393,6 +403,7 @@ requires_openai_auth = true`;
     mcodeEnabled,
     dshEnabled,
     kimiEnabled,
+    qoderEnabled,
     models,
     selectedPreset,
   ]);
@@ -671,6 +682,15 @@ requires_openai_auth = true`;
               <Switch
                 checked={kimiEnabled}
                 onCheckedChange={setKimiEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">Qoder</span>
+              </div>
+              <Switch
+                checked={qoderEnabled}
+                onCheckedChange={setQoderEnabled}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
@@ -994,6 +1014,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.kimi?.model || ""}
                     onChange={(e) => updateModel("kimi", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Qoder 模型（累加式应用：协议与模型） */}
+          {qoderEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">Qoder</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.qoder?.api || ""}
+                    onChange={(e) => updateModel("qoder", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.qoder?.model || ""}
+                    onChange={(e) => updateModel("qoder", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>

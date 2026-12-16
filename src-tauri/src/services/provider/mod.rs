@@ -5687,6 +5687,64 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_qoder_provider_and_keeps_user_providers() {
+        with_test_home(|state, _home| {
+            let edition = crate::qoder_config::current_edition();
+            let user = json!({
+                "type": "openai-compatible",
+                "protocol": "openai",
+                "authType": "bearer",
+                "baseUrl": "https://user.example/v1",
+                "apiKey": "user-key",
+                "models": [{ "model": "own-model", "name": "own-model" }],
+            });
+            crate::qoder_models::change_and_commit(
+                edition,
+                |document| crate::qoder_models::put_provider_in(document, "user-qoder", user),
+                || Ok(()),
+            )
+            .unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Qoder, true);
+            universal.models.set_typed(
+                &AppType::Qoder,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("openai-responses".into()),
+                    model: Some("gpt-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::qoder_models::providers(edition).unwrap();
+            assert!(providers.contains_key("user-qoder"), "user provider kept");
+            let entry = providers
+                .get("universal-qoder-gw")
+                .expect("qoder live entry");
+            assert_eq!(entry["protocol"], json!("openai-responses"));
+            assert_eq!(entry["baseUrl"], json!("https://gw.example/v1"));
+
+            universal.apps.set_enabled(&AppType::Qoder, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            let providers = crate::qoder_models::providers(edition).unwrap();
+            assert!(providers.contains_key("user-qoder"));
+            assert!(!providers.contains_key("universal-qoder-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(

@@ -958,6 +958,7 @@ export interface UniversalProviderApps {
   mcode?: boolean;
   dsh?: boolean;
   kimi?: boolean;
+  qoder?: boolean;
 }
 
 // 累加式应用（OpenClaw、Pi）的模型配置
@@ -1000,6 +1001,7 @@ export interface UniversalProviderModels {
   mcode?: AdditiveModelConfig;
   dsh?: AdditiveModelConfig;
   kimi?: AdditiveModelConfig;
+  qoder?: AdditiveModelConfig;
 }
 
 // 统一供应商（跨应用共享配置）

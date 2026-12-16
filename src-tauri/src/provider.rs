@@ -1170,6 +1170,60 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 Qoder 的子供应商（settings.json 的 `providers` 下的一项）。协议映射到 Qoder 的
+    /// `protocol`：`openai-completions` -> `openai`，`openai-responses` -> `openai-responses`，
+    /// `anthropic-messages` -> `anthropic`。
+    pub fn to_qoder_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::Qoder) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::Qoder)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let protocol = match api.as_str() {
+            "anthropic-messages" => "anthropic",
+            "openai-responses" => "openai-responses",
+            _ => "openai",
+        };
+        let model = cfg.model.clone().unwrap_or_else(|| {
+            if api == "anthropic-messages" {
+                "claude-sonnet-4-20250514".to_string()
+            } else {
+                "gpt-4o".to_string()
+            }
+        });
+
+        let settings_config = serde_json::json!({
+            "type": "openai-compatible",
+            "protocol": protocol,
+            "authType": "bearer",
+            "baseUrl": self.base_url,
+            "apiKey": self.api_key,
+            "models": [{ "model": model, "name": model }],
+        });
+
+        Some(Provider {
+            id: format!("universal-qoder-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 Kimi Code 的子供应商（config.toml 的一个 provider 与一个指向它的 model）。
     /// 协议映射到 Kimi 的 provider type：`openai-completions` -> `openai`，
     /// `openai-responses` -> `openai_responses`，`anthropic-messages` -> `anthropic`。
@@ -2094,6 +2148,48 @@ impl UniversalTarget for KimiUniversalTarget {
 }
 
 static KIMI_TARGET: KimiUniversalTarget = KimiUniversalTarget;
+struct QoderUniversalTarget;
+
+impl UniversalTarget for QoderUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Qoder
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_qoder_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // put_provider_in only re-points Qoder's default when the default model belonged to
+        // this same provider id, so other providers and the default are left alone.
+        let edition = crate::qoder_config::current_edition();
+        let id = child.id.clone();
+        let config = child.settings_config.clone();
+        crate::qoder_models::change_and_commit(
+            edition,
+            |document| crate::qoder_models::put_provider_in(document, &id, config),
+            || Ok(()),
+        )
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        // Qoder refuses to remove the provider that holds its default model; that error
+        // surfaces as a sync failure, the same as Mcode.
+        let edition = crate::qoder_config::current_edition();
+        crate::qoder_models::change_and_commit(
+            edition,
+            |document| crate::qoder_models::remove_provider_in(document, child_id),
+            || Ok(()),
+        )
+    }
+}
+
+static QODER_TARGET: QoderUniversalTarget = QoderUniversalTarget;
+
 
 
 
@@ -2103,7 +2199,7 @@ static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 11] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 12] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
@@ -2115,6 +2211,7 @@ static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 11] = [
     &KIMI_TARGET,
     &DSH_TARGET,
     &OMP_TARGET,
+    &QODER_TARGET,
 ];
 
 pub fn universal_targets() -> &'static [&'static dyn UniversalTarget] {
