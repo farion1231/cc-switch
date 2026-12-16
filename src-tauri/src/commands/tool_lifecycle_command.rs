@@ -1701,6 +1701,22 @@ fn anchored_official_update_command(tool: &str, bin_path: &str) -> Option<String
         .map(|args| format!("{} {args}", win_quote_path_for_batch(bin_path)))
 }
 
+#[cfg(not(target_os = "windows"))]
+fn selected_official_update_command(tool: &str, launcher: &Path) -> Option<String> {
+    let args = tool_spec(tool).official_update_args?;
+    Some(format!("{} {args}", shell_single_quote(launcher.to_str()?)))
+}
+
+#[cfg(target_os = "windows")]
+fn selected_official_update_command(tool: &str, launcher: &Path) -> Option<String> {
+    let args = tool_spec(tool).official_update_args?;
+    let compatible = windows_shell_compatible_path(launcher);
+    Some(format!(
+        "{} {args}",
+        win_quote_path_for_batch(compatible.to_str()?)
+    ))
+}
+
 /// Grok Build 原生安装的升级命令 = `<bin 绝对> update || <官方 installer>`。
 ///
 /// **为什么唯独 native Grok 的 self-update 需要 fallback**（claude native / hermes 都没有）：
@@ -2388,10 +2404,7 @@ fn selected_tool_update_command_inner(
     }
 
     if tool == "pi" && is_pi_managed_install(launcher.to_str()?) {
-        return Some((
-            "curl",
-            anchored_official_update_command(tool, launcher.to_str()?)?,
-        ));
+        return Some(("curl", selected_official_update_command(tool, launcher)?));
     }
 
     if tool == "codex" {
@@ -2417,7 +2430,7 @@ fn selected_tool_update_command_inner(
     if tool == "claude" && is_standard_curl_install(tool, real) {
         return Some((
             "powershell",
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
     }
 
@@ -2432,11 +2445,10 @@ fn selected_tool_update_command_inner(
         let command = grok_native_update_command(format!(
             "{}{}",
             npm_scripts_env_prefix("@xai-official/grok"),
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
         #[cfg(target_os = "windows")]
-        let command =
-            grok_native_update_command(anchored_official_update_command(tool, launcher.to_str()?)?);
+        let command = grok_native_update_command(selected_official_update_command(tool, launcher)?);
         return Some((script_source, command));
     }
 
@@ -2448,6 +2460,10 @@ fn selected_tool_update_command_inner(
             .find_map(|entry| mcode_receipt_install_root(entry, McodeLayout::NATIVE))
             .or_else(|| mcode_script_install_root(launcher_str, real_str, McodeLayout::NATIVE))
         {
+            #[cfg(target_os = "windows")]
+            let root = windows_shell_compatible_path(Path::new(&root))
+                .to_string_lossy()
+                .into_owned();
             return Some((script_source, mcode_installer_update_command(&root)));
         }
     }
@@ -2455,14 +2471,14 @@ fn selected_tool_update_command_inner(
     if tool == "hermes" && additional_script_install(tool, launcher, real) {
         return Some((
             script_source,
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
     }
 
     if tool == "agy" && additional_script_install(tool, launcher, real) {
         return Some((
             script_source,
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
     }
 
@@ -2472,14 +2488,14 @@ fn selected_tool_update_command_inner(
     {
         return Some((
             script_source,
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
     }
 
     if tool == "codebuddy" && additional_script_install(tool, launcher, real) {
         return Some((
             script_source,
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
     }
 
@@ -2493,14 +2509,14 @@ fn selected_tool_update_command_inner(
         }
         return Some((
             script_source,
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
     }
 
     if tool == "openclaw" && additional_script_install(tool, launcher, real) {
         return Some((
             script_source,
-            anchored_official_update_command(tool, launcher.to_str()?)?,
+            selected_official_update_command(tool, launcher)?,
         ));
     }
 
@@ -4151,10 +4167,7 @@ mod tests {
         let real = real.canonicalize().unwrap();
         assert!(npm_global_package("omp", &launcher, &real, false).is_some());
         assert!(!is_omp_standalone_install(&launcher, &real));
-        let (source, command) =
-            selected_tool_update_command("omp", &launcher, &real, false, None, None).unwrap();
-        assert_eq!(source, "npm");
-        assert!(command.contains("@oh-my-pi/pi-coding-agent@latest"));
+        assert!(selected_tool_update_command("omp", &launcher, &real, false, None, None).is_none());
         let project_link = root.path().join("project/node_modules/.bin/omp");
         std::fs::create_dir_all(project_link.parent().unwrap()).unwrap();
         symlink(&real, &project_link).unwrap();
@@ -5991,5 +6004,68 @@ mod tests {
             resolve_update_command("copilot", &[inst]),
             UpdateCommand::Anchored(plan.command)
         );
+    }
+
+    #[test]
+    fn selected_official_update_command_quotes_special_chars_and_strips_verbatim_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        #[cfg(not(target_os = "windows"))]
+        {
+            let openclaw = temp.path().join("dir(v2)$x/.openclaw/bin/openclaw");
+            std::fs::create_dir_all(openclaw.parent().unwrap()).unwrap();
+            std::fs::write(&openclaw, "#!/bin/sh\n").unwrap();
+            let (source, cmd) =
+                selected_tool_update_command("openclaw", &openclaw, &openclaw, false, None, None)
+                    .unwrap();
+            assert_eq!(source, "curl");
+            assert_eq!(
+                cmd,
+                format!(
+                    "{} update --yes",
+                    shell_single_quote(openclaw.to_str().unwrap())
+                )
+            );
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let openclaw = temp.path().join(".openclaw/bin/openclaw.cmd");
+            std::fs::create_dir_all(openclaw.parent().unwrap()).unwrap();
+            std::fs::write(&openclaw, "@echo off\r\n").unwrap();
+            let canonical_openclaw = openclaw.canonicalize().unwrap();
+            let canonical_real = canonical_openclaw.clone();
+            let (source, cmd) = selected_tool_update_command(
+                "openclaw",
+                &canonical_openclaw,
+                &canonical_real,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(source, "powershell");
+            assert!(!cmd.contains(r"\\?\"), "verbatim prefix leaked: {cmd}");
+            assert!(cmd.ends_with(" update --yes"), "{cmd}");
+
+            let mcode_root = temp.path().join(".minimax-code");
+            let mcode_launcher = mcode_root.join("mcode.cmd");
+            std::fs::create_dir_all(&mcode_root).unwrap();
+            std::fs::write(&mcode_launcher, "@echo off\r\n").unwrap();
+            let canonical_mcode = mcode_launcher.canonicalize().unwrap();
+            let clean_root = windows_shell_compatible_path(canonical_mcode.parent().unwrap());
+            let (source, cmd) = selected_tool_update_command(
+                "mcode",
+                &canonical_mcode,
+                &canonical_mcode,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(source, "powershell");
+            assert_eq!(
+                cmd,
+                mcode_installer_update_command(&clean_root.to_string_lossy())
+            );
+        }
     }
 }

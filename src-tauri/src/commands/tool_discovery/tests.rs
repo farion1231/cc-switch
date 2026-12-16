@@ -2713,24 +2713,6 @@ fn custom_npm_prefix_and_external_managers_classify_consistently() {
         "nix"
     );
 
-    // Grok 0.2.112+ native binary stored in ~/.grok/bin/grok-<version>
-    #[cfg(unix)]
-    {
-        let grok_home = temp.path().join("grok-home");
-        let grok_bin = grok_home.join(".grok/bin");
-        std::fs::create_dir_all(&grok_bin).unwrap();
-        let grok_target = grok_bin.join("grok-0.2.112");
-        let grok_link = grok_bin.join("grok");
-        std::fs::write(&grok_target, b"\x7fELF").unwrap();
-        std::os::unix::fs::symlink(&grok_target, &grok_link).unwrap();
-        assert!(additional_script_install_at(
-            "grok",
-            &grok_link,
-            &grok_target.canonicalize().unwrap(),
-            &grok_home
-        ));
-    }
-
     // Copilot Windows per-user MSI layout verification
     let msi_local = temp.path().join("localappdata");
     let msi_exe = msi_local.join("GitHubCopilotCLI/copilot.exe");
@@ -2751,6 +2733,9 @@ fn custom_npm_prefix_and_external_managers_classify_consistently() {
     std::fs::write(&other_exe, b"MZ\x90\x00").unwrap();
     assert!(!is_copilot_windows_msi_install_at(
         &other_exe, &other_exe, &msi_local
+    ));
+    assert!(!is_copilot_windows_msi_install_at(
+        &msi_exe, &other_exe, &msi_local
     ));
 }
 

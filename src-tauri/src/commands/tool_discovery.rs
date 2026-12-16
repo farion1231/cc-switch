@@ -665,7 +665,19 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         // drop the user PATH (#6061), so add them explicitly here. Placed ahead
         // of the npm directory so a native install wins over a stale npm shim
         // (#4701).
-        if let Some(local_data) = dirs::data_local_dir() {
+        let local_data_dirs: Vec<PathBuf> = {
+            let mut dirs_set = IndexSet::new();
+            if let Some(local_app_data) =
+                manager_directory_env("LOCALAPPDATA").filter(|path| !path.as_os_str().is_empty())
+            {
+                push_unique_path(&mut dirs_set, local_app_data);
+            }
+            if let Some(local_data) = dirs::data_local_dir() {
+                push_unique_path(&mut dirs_set, local_data);
+            }
+            dirs_set.into_iter().collect()
+        };
+        for local_data in &local_data_dirs {
             if tool == "codex" {
                 // OpenAI Codex Installer.exe / .msi standalone install location
                 // (#6061, #6047).
@@ -721,7 +733,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             }
         }
         if tool == "hermes" {
-            if let Some(local_data) = dirs::data_local_dir() {
+            for local_data in &local_data_dirs {
                 let programs_python = local_data.join("Programs").join("Python");
                 if programs_python.exists() {
                     if let Ok(entries) = std::fs::read_dir(&programs_python) {
@@ -741,7 +753,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         );
         extend_windows_cli_manager_search_paths(&mut search_paths, &home);
         if tool_documents_install_channel(tool, "winget", "windows") {
-            if let Some(local_data) = dirs::data_local_dir() {
+            for local_data in &local_data_dirs {
                 push_unique_path(
                     &mut search_paths,
                     local_data.join("Microsoft").join("WinGet").join("Links"),
@@ -2054,10 +2066,11 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
         "grok" => {
             #[cfg(not(target_os = "windows"))]
             {
-                let under_grok_dir = [home.join(".grok/downloads"), home.join(".grok/bin")]
-                    .into_iter()
-                    .filter_map(|dir| dir.canonicalize().ok())
-                    .any(|root| real.starts_with(root));
+                let under_grok_dir = home
+                    .join(".grok/downloads")
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|root| real.starts_with(root));
                 launcher.file_name().is_some_and(|name| name == "grok")
                     && launcher.canonicalize().ok().as_deref() == Some(real)
                     && under_grok_dir
@@ -2136,27 +2149,24 @@ pub(super) fn is_copilot_windows_msi_install(launcher: &Path, real: &Path) -> bo
 
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn is_copilot_windows_msi_install_at(
-    launcher: &Path,
+    _launcher: &Path,
     real: &Path,
     local_data: &Path,
 ) -> bool {
     if !is_native_executable(real) {
         return false;
     }
+    let expected = local_data.join("GitHubCopilotCLI").join("copilot.exe");
+    if !std::fs::symlink_metadata(&expected).is_ok_and(|meta| meta.file_type().is_file()) {
+        return false;
+    }
     let normalize = |path: &Path| {
         let s = path.to_string_lossy().replace('\\', "/");
         s.strip_prefix("//?/").unwrap_or(&s).to_ascii_lowercase()
     };
-    let expected = local_data.join("GitHubCopilotCLI").join("copilot.exe");
-    let expected_real = std::fs::canonicalize(&expected).unwrap_or_else(|_| expected.clone());
-    let expected_norm = normalize(&expected);
-    let expected_real_norm = normalize(&expected_real);
-    let launcher_norm = normalize(launcher);
-    let real_norm = normalize(real);
-    launcher_norm == expected_norm
-        || launcher_norm == expected_real_norm
-        || real_norm == expected_norm
-        || real_norm == expected_real_norm
+    let expected_real = std::fs::canonicalize(&expected).unwrap_or(expected);
+    let real_resolved = std::fs::canonicalize(real).unwrap_or_else(|_| real.to_path_buf());
+    normalize(&real_resolved) == normalize(&expected_real)
 }
 
 /// Resolved files establish bundle and Homebrew ownership. Keep the launcher
