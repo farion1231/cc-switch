@@ -5311,6 +5311,15 @@
       "onlyApp": "{{app}}에서 활성화된 항목만 표시",
       "showAll": "모든 스킬 표시"
     },
+    "selection": {
+      "title": "스킬 선택",
+      "help": "스킬을 클릭해 선택합니다. {{modifier}}+클릭으로 개별 선택을 전환하고 Shift+클릭으로 범위를 확장합니다. 체크박스에 포커스가 있을 때 방향키, Home, End로 이동하고 Shift로 범위 확장, Space로 선택 전환, {{modifier}}+A로 표시된 스킬 모두 선택, Esc로 선택 해제할 수 있습니다.",
+      "selectedWithHidden": "{{count}}개 선택됨 (필터로 {{hidden}}개 숨겨짐)",
+      "clear": "선택 해제",
+      "copyName": "이름 복사",
+      "control": "Ctrl",
+      "command": "Command"
+    },
     "selectAria": "{{name}} 선택",
     "selectAllAria": "표시된 항목 모두 선택",
     "rowFail": "{{app}}에서 활성화 실패: {{error}}",

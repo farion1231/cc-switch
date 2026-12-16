@@ -5311,6 +5311,15 @@
       "onlyApp": "只看在 {{app}} 启用的",
       "showAll": "显示全部 Skill"
     },
+    "selection": {
+      "title": "选择技能",
+      "help": "点击技能即可选中。{{modifier}}+点击可切换单项，Shift+点击可扩展范围。焦点在复选框时，用方向键、Home 或 End 移动，按住 Shift 扩展范围，空格切换选中状态，{{modifier}}+A 全选当前结果，Esc 清除选择。",
+      "selectedWithHidden": "已选中 {{count}} 项（{{hidden}} 项被筛选隐藏）",
+      "clear": "清除选择",
+      "copyName": "复制名称",
+      "control": "Ctrl",
+      "command": "Command"
+    },
     "selectAria": "选择 {{name}}",
     "selectAllAria": "全选当前列表",
     "rowFail": "在 {{app}} 启用失败：{{error}}",

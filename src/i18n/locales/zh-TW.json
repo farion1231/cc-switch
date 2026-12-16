@@ -5311,6 +5311,15 @@
       "onlyApp": "只看在 {{app}} 啟用的",
       "showAll": "顯示全部 Skill"
     },
+    "selection": {
+      "title": "選取技能",
+      "help": "點擊技能即可選取。{{modifier}}+點擊可切換單項，Shift+點擊可擴大範圍。焦點在核取方塊時，用方向鍵、Home 或 End 移動，按住 Shift 擴大範圍，空白鍵切換選取，{{modifier}}+A 全選顯示項目，Esc 清除選取。",
+      "selectedWithHidden": "已選取 {{count}} 項（{{hidden}} 項被篩選隱藏）",
+      "clear": "清除選取",
+      "copyName": "複製名稱",
+      "control": "Ctrl",
+      "command": "Command"
+    },
     "selectAria": "選擇 {{name}}",
     "selectAllAria": "全選目前清單",
     "rowFail": "在 {{app}} 啟用失敗：{{error}}",

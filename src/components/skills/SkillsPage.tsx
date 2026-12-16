@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import {
@@ -474,6 +474,14 @@ export function SkillsPage({
 
   // 列表虚拟化：几个仓库加起来上千行，只渲染可视区域和前后各几行（每行固定 56）
   const listScrollRef = useRef<HTMLDivElement>(null);
+  const resultQuery = isSkillsSh ? skillsShQuery : normalizedQuery;
+  const repoFilterKey = isSkillsSh
+    ? ""
+    : enabledRepos.map(repoFailureKey).sort().join("\n");
+  useLayoutEffect(() => {
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+  }, [resultQuery, statusFilter, repoFilterKey]);
+
   const rowVirtualizer = useVirtualizer({
     count: visibleRows.length,
     getScrollElement: () => listScrollRef.current,
@@ -787,7 +795,7 @@ export function SkillsPage({
         <div className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface">
           <div
             ref={listScrollRef}
-            className="min-h-0 overflow-auto scroll-stable"
+            className="min-h-0 overflow-auto scroll-stable [overflow-anchor:none]"
           >
             {loadingList ? (
               <div className="flex items-center justify-center gap-2 py-16 text-body text-fg-2">

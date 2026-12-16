@@ -5311,6 +5311,15 @@
       "onlyApp": "{{app}} で有効なものだけ表示",
       "showAll": "すべての Skill を表示"
     },
+    "selection": {
+      "title": "スキルの選択",
+      "help": "クリックでスキルを選択します。{{modifier}}+クリックで個別に切り替え、Shift+クリックで範囲を広げます。チェックボックスにフォーカスした状態では、矢印キー・Home・End で移動、Shift で範囲選択、Space で切り替え、{{modifier}}+A で表示中のすべてを選択、Esc で解除できます。",
+      "selectedWithHidden": "{{count}} 件を選択中（フィルターで {{hidden}} 件非表示）",
+      "clear": "選択を解除",
+      "copyName": "名前をコピー",
+      "control": "Ctrl",
+      "command": "Command"
+    },
     "selectAria": "{{name}} を選択",
     "selectAllAria": "表示中をすべて選択",
     "rowFail": "{{app}} での有効化に失敗：{{error}}",

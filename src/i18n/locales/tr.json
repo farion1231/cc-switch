@@ -5224,6 +5224,15 @@
       "onlyApp": "Yalnızca {{app}}'de etkin olanları göster",
       "showAll": "Tüm Becerileri Göster"
     },
+    "selection": {
+      "title": "Beceri seçimi",
+      "help": "Bir beceriyi seçmek için tıklayın. {{modifier}}+tıklama tek bir seçimi değiştirir, Shift+tıklama aralığı genişletir. Onay kutusu odaktayken ok tuşları, Home veya End ile gezinin, Shift ile aralığı genişletin, Boşluk ile seçimi değiştirin, {{modifier}}+A ile görünenlerin tümünü seçin veya Esc ile seçimi temizleyin.",
+      "selectedWithHidden": "{{count}} seçildi ({{hidden}} tanesi filtrelerle gizlendi)",
+      "clear": "Seçimi temizle",
+      "copyName": "Adı kopyala",
+      "control": "Ctrl",
+      "command": "Command"
+    },
     "selectAria": "{{name}}'yi seçin",
     "selectAllAria": "Gösterilenlerin tümünü seç",
     "rowFail": "{{app}}'de etkinleştirme başarısız oldu: {{error}}",

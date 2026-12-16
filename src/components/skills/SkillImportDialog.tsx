@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -78,6 +78,10 @@ export function SkillImportDialog({
   );
 
   const listScrollRef = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+  }, [normalized]);
+
   const rowVirtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => listScrollRef.current,
@@ -89,13 +93,8 @@ export function SkillImportDialog({
   const virtualItems = rowVirtualizer.getVirtualItems();
   const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
   const paddingBottom =
-    virtualItems.length > 0
-      ? Math.max(
-          0,
-          rowVirtualizer.getTotalSize() -
-            virtualItems[virtualItems.length - 1].end,
-        )
-      : 0;
+    rowVirtualizer.getTotalSize() -
+    (virtualItems[virtualItems.length - 1]?.end ?? 0);
 
   const toggle = (directory: string, checked: boolean) =>
     setSelected((prev) => {
@@ -183,61 +182,66 @@ export function SkillImportDialog({
 
       <ul
         ref={listScrollRef}
-        className="m-0 max-h-[212px] min-h-0 list-none overflow-y-auto rounded-panel border border-border p-0"
+        aria-label={t("skillsPage.import.title")}
+        className="m-0 max-h-[212px] min-h-0 list-none overflow-y-auto rounded-panel border border-border p-0 [overflow-anchor:none]"
       >
-        <div style={{ paddingTop, paddingBottom }}>
-          {virtualItems.map((item) => {
-            const index = item.index;
-            const skill = visible[index];
-            if (!skill) return null;
-            const id = `sk-imp-${index}`;
-            const showDir =
-              skill.directory.toLowerCase() !== skill.name.toLowerCase();
-            return (
-              <li
-                key={skill.directory}
-                aria-posinset={index + 1}
-                aria-setsize={visible.length}
-                className={cn(
-                  "flex items-center gap-2.5 py-2 pe-3 ps-3.5",
-                  index > 0 && "border-t border-border",
-                )}
-              >
-                <input
-                  id={id}
-                  type="checkbox"
-                  className={CHECKBOX_CLASS}
-                  checked={selected.has(skill.directory)}
-                  onChange={(event) =>
-                    toggle(skill.directory, event.target.checked)
-                  }
-                />
-                <label htmlFor={id} className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-body font-medium">
-                      {skill.name}
+        {paddingTop > 0 && (
+          <li aria-hidden="true" style={{ height: paddingTop }} />
+        )}
+        {virtualItems.map((item) => {
+          const index = item.index;
+          const skill = visible[index];
+          if (!skill) return null;
+          const id = `sk-imp-${index}`;
+          const showDir =
+            skill.directory.toLowerCase() !== skill.name.toLowerCase();
+          return (
+            <li
+              key={skill.directory}
+              aria-posinset={index + 1}
+              aria-setsize={visible.length}
+              className={cn(
+                "flex h-14 items-center gap-2.5 pe-3 ps-3.5",
+                index > 0 && "border-t border-border",
+              )}
+            >
+              <input
+                id={id}
+                type="checkbox"
+                className={CHECKBOX_CLASS}
+                checked={selected.has(skill.directory)}
+                onChange={(event) =>
+                  toggle(skill.directory, event.target.checked)
+                }
+              />
+              <label htmlFor={id} className="flex min-w-0 flex-1 flex-col">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-body font-medium">
+                    {skill.name}
+                  </span>
+                  {showDir && (
+                    <span className="truncate font-mono text-caption text-fg-3">
+                      {skill.directory}
                     </span>
-                    {showDir && (
-                      <span className="truncate font-mono text-caption text-fg-3">
-                        {skill.directory}
-                      </span>
-                    )}
-                  </span>
-                  <span
-                    className="truncate text-caption text-fg-2"
-                    title={skill.path}
-                  >
-                    {t("skillsPage.import.foundIn", {
-                      places: skill.foundIn
-                        .map(foundLabel)
-                        .join(t("mcpPage.listSeparator")),
-                    })}
-                  </span>
-                </label>
-              </li>
-            );
-          })}
-        </div>
+                  )}
+                </span>
+                <span
+                  className="truncate text-caption text-fg-2"
+                  title={skill.path}
+                >
+                  {t("skillsPage.import.foundIn", {
+                    places: skill.foundIn
+                      .map(foundLabel)
+                      .join(t("mcpPage.listSeparator")),
+                  })}
+                </span>
+              </label>
+            </li>
+          );
+        })}
+        {paddingBottom > 0 && (
+          <li aria-hidden="true" style={{ height: paddingBottom }} />
+        )}
       </ul>
 
       <section className="flex shrink-0 flex-col gap-2">
@@ -288,6 +292,7 @@ export function SkillImportDialog({
         <Button
           type="button"
           variant="solid"
+          className="text-black"
           size="regular"
           disabled={selected.size === 0 || isImporting}
           onClick={submit}

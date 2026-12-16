@@ -5311,6 +5311,15 @@
       "onlyApp": "Nur in {{app}} aktivierte anzeigen",
       "showAll": "Alle Skills anzeigen"
     },
+    "selection": {
+      "title": "Skills auswählen",
+      "help": "Klicke auf einen Skill, um ihn auszuwählen. {{modifier}}+Klick ändert die Auswahl eines Skills, Umschalt+Klick erweitert den Bereich. Bei fokussiertem Kontrollkästchen kannst du mit den Pfeiltasten, Pos1 oder Ende navigieren, mit Umschalt die Auswahl erweitern, mit der Leertaste umschalten, mit {{modifier}}+A alle sichtbaren Skills auswählen und mit Esc die Auswahl aufheben.",
+      "selectedWithHidden": "{{count}} ausgewählt ({{hidden}} durch Filter ausgeblendet)",
+      "clear": "Auswahl aufheben",
+      "copyName": "Namen kopieren",
+      "control": "Strg",
+      "command": "Cmd"
+    },
     "selectAria": "{{name}} auswählen",
     "selectAllAria": "Alle angezeigten auswählen",
     "rowFail": "Aktivieren in {{app}} fehlgeschlagen: {{error}}",

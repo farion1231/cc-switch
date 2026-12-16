@@ -1,11 +1,17 @@
 import React, {
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  useVirtualizer,
+  type Range,
+} from "@tanstack/react-virtual";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useTranslation } from "react-i18next";
 import {
@@ -92,6 +98,7 @@ import { SkillRestoreDialog } from "./SkillRestoreDialog";
 import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
+import { useInstalledSkillSelection } from "./useInstalledSkillSelection";
 import { describeRepoFailures } from "./repoFailures";
 import { repoWebUrl } from "./repoUrl";
 import type { ZipSkippedSkill } from "@/lib/api/skills";
@@ -104,6 +111,9 @@ const NAME_MIN_WIDTH = 240;
 const APP_COLUMN_WIDTH = 36;
 /** 已安装列表每行固定高度（h-14），虚拟化按此估算 */
 const INSTALLED_ROW_HEIGHT = 56;
+const INSTALLED_HEADER_HEIGHT = 44;
+const SELECTION_CHECKBOX_CLASS =
+  "[--action-fg:black] forced-colors:appearance-auto forced-colors:before:hidden";
 const matrixMinWidth = (appCount: number) =>
   8 + 24 + 8 + NAME_MIN_WIDTH + appCount * APP_COLUMN_WIDTH + 40 + 8;
 
@@ -190,7 +200,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sourceFilter, setSourceFilter] = useState("all");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const searchId = useId();
+  const selectionHelpId = useId();
+  const isMac = /Mac/i.test(navigator.platform);
   const [fails, setFails] = useState<Record<string, WriteFailure>>({});
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -418,6 +430,20 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     updatesMap,
     searchHaystackById,
   ]);
+  const {
+    selected,
+    setSelected,
+    indexById: filteredIndexById,
+    pick: handleRowPick,
+    setVisibleSelection,
+    clear: clearSelection,
+    resetRange,
+  } = useInstalledSkillSelection(
+    filteredSkills,
+    normalizedQuery,
+    statusFilter,
+    sourceFilter,
+  );
 
   // 按 skill.id 分组失败记录，未出错的行拿到稳定 undefined，不会因其他行出错而重渲染
   const failsBySkillId = useMemo(() => {
@@ -497,14 +523,115 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
   // 列表虚拟化：千级 Skill 同页滚动，只挂载可视区域和前后各 8 行（每行固定 56px）
   const listScrollRef = useRef<HTMLDivElement>(null);
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
+  const pendingCheckboxFocus = useRef<string | null>(null);
+  const focusedIndex =
+    focusedRowId === null ? undefined : filteredIndexById.get(focusedRowId);
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      // Keep the focused control mounted when scrolling with a mouse or trackpad.
+      if (focusedIndex === undefined || indexes.includes(focusedIndex)) {
+        return indexes;
+      }
+      return [...indexes, focusedIndex].sort((a, b) => a - b);
+    },
+    [focusedIndex],
+  );
+  const getRowKey = useCallback(
+    (index: number) => filteredSkills[index]?.id ?? index,
+    [filteredSkills],
+  );
   const rowVirtualizer = useVirtualizer({
     count: filteredSkills.length,
     getScrollElement: () => listScrollRef.current,
     estimateSize: () => INSTALLED_ROW_HEIGHT,
-    getItemKey: (index) => filteredSkills[index]?.id ?? index,
+    getItemKey: getRowKey,
     overscan: 8,
+    paddingStart: INSTALLED_HEADER_HEIGHT,
+    scrollPaddingStart: INSTALLED_HEADER_HEIGHT,
+    rangeExtractor,
     initialRect: { width: 1000, height: 600 },
   });
+
+  useLayoutEffect(() => {
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+  }, [normalizedQuery, statusFilter, sourceFilter]);
+
+  const handleRowFocus = useCallback((id: string, focused: boolean) => {
+    setFocusedRowId((current) =>
+      focused ? id : current === id ? null : current,
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    const id = pendingCheckboxFocus.current;
+    if (id === null || focusedIndex === undefined) return;
+    pendingCheckboxFocus.current = null;
+    rowVirtualizer.scrollToIndex?.(focusedIndex);
+    document.getElementById(`sk-pick-${id}`)?.focus({ preventScroll: true });
+  }, [focusedIndex, rowVirtualizer]);
+
+  useLayoutEffect(() => {
+    if (focusedRowId === null || focusedIndex !== undefined) return;
+    pendingCheckboxFocus.current = null;
+    setFocusedRowId(null);
+    if (view === "installed" && document.activeElement === document.body) {
+      document.getElementById(searchId)?.focus();
+    }
+  }, [focusedIndex, focusedRowId, searchId, view]);
+
+  const handleCheckboxKey = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+    skillId: string,
+    checked: boolean,
+  ) => {
+    if (event.altKey || event.defaultPrevented) return;
+    const index = filteredIndexById.get(skillId);
+    if (index === undefined) return;
+
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      setVisibleSelection(true);
+      return;
+    }
+    if (event.key === "Escape" && selected.size > 0) {
+      event.preventDefault();
+      clearSelection();
+      return;
+    }
+    if (event.shiftKey && event.key === " ") {
+      event.preventDefault();
+      handleRowPick(skillId, !checked, "range");
+      return;
+    }
+
+    const destinations: Record<string, number> = {
+      ArrowUp: Math.max(0, index - 1),
+      ArrowDown: Math.min(filteredSkills.length - 1, index + 1),
+      Home: 0,
+      End: filteredSkills.length - 1,
+    };
+    if (!Object.prototype.hasOwnProperty.call(destinations, event.key)) return;
+    event.preventDefault();
+    const nextId = filteredSkills[destinations[event.key]].id;
+    if (event.shiftKey) handleRowPick(nextId, true, "range", skillId);
+    else resetRange();
+
+    if (nextId === focusedRowId) {
+      rowVirtualizer.scrollToIndex?.(index);
+      return;
+    }
+    pendingCheckboxFocus.current = nextId;
+    setFocusedRowId(nextId);
+  };
+  const checkboxKeyRef = useRef(handleCheckboxKey);
+  checkboxKeyRef.current = handleCheckboxKey;
+  const onCheckboxKey = useCallback(
+    (...args: Parameters<typeof handleCheckboxKey>) =>
+      checkboxKeyRef.current(...args),
+    [],
+  );
 
   // 已经不在列表里的勾选自动丢掉（只在已安装集合变化时清理，避免每次勾选都重扫全表）
   useEffect(() => {
@@ -1092,16 +1219,6 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     openDirectory,
   };
 
-  const handleRowPick = useCallback((id: string, checked: boolean) => {
-    setSelected((prev) => {
-      if (checked ? prev.has(id) : !prev.has(id)) return prev;
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-
   const handleRowCell = useCallback((skill: InstalledSkill, app: AppId) => {
     const { fails: currentFails, writeOne: write } = rowActionsRef.current;
     const failure = currentFails[failKey(skill.id, app)];
@@ -1221,7 +1338,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                 type="button"
                 variant="solid"
                 size="regular"
-                className="pe-2.5"
+                className="pe-2.5 text-black"
                 disabled={controlsDisabled}
               >
                 <Plus className="h-4 w-4" strokeWidth={2} />
@@ -1389,29 +1506,35 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     const allVisibleSelected =
       filteredSkills.length > 0 && nVisibleSelected === filteredSkills.length;
     const virtualItems = rowVirtualizer.getVirtualItems();
-    const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
+    const paddingTop =
+      (virtualItems[0]?.start ?? INSTALLED_HEADER_HEIGHT) -
+      INSTALLED_HEADER_HEIGHT;
     const paddingBottom =
-      virtualItems.length > 0
-        ? Math.max(
-            0,
-            rowVirtualizer.getTotalSize() -
-              virtualItems[virtualItems.length - 1].end,
-          )
-        : 0;
+      rowVirtualizer.getTotalSize() -
+      (virtualItems[virtualItems.length - 1]?.end ?? INSTALLED_HEADER_HEIGHT);
     const localSourceLabel = t("skillsPage.source.local");
+    const selectionHelp = t("skillsPage.selection.help", {
+      modifier: t(
+        isMac ? "skillsPage.selection.command" : "skillsPage.selection.control",
+      ),
+    });
     return (
       <div
         ref={listScrollRef}
         data-testid="skills-matrix"
-        className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
+        className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface [overflow-anchor:none]"
       >
         <MatrixColumnHighlight>
           {/* 应用列多、窗口窄时整张表横向滚动；名称一栏钉在左边，不跟着被挤掉 */}
           <div style={{ minWidth: matrixMinWidth(appIds.length) }}>
-            <div className="sticky top-0 z-20 flex h-11 items-center border-b border-border bg-subtle pe-2">
+            <div
+              className="sticky top-0 z-20 flex items-center border-b border-border bg-subtle pe-2"
+              style={{ height: INSTALLED_HEADER_HEIGHT }}
+            >
               <div className="sticky left-0 z-10 flex min-w-0 flex-1 items-center self-stretch bg-subtle ps-2">
                 <span className="flex w-6 shrink-0 justify-center">
                   <Checkbox
+                    className={SELECTION_CHECKBOX_CLASS}
                     aria-label={t("skillsPage.selectAllAria")}
                     disabled={filteredSkills.length === 0}
                     checked={
@@ -1421,21 +1544,20 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                           ? "indeterminate"
                           : false
                     }
-                    onCheckedChange={() =>
-                      // 只管当前筛选出来的这些行；半选时点一下补齐
-                      setSelected((prev) => {
-                        const next = new Set(prev);
-                        for (const skill of filteredSkills) {
-                          if (allVisibleSelected) next.delete(skill.id);
-                          else next.add(skill.id);
-                        }
-                        return next;
-                      })
-                    }
+                    onCheckedChange={setVisibleSelection}
                   />
                 </span>
-                <span className="ms-2 min-w-0 flex-1 truncate text-caption font-semibold text-fg-2">
+                <span className="ms-2 min-w-0 truncate text-caption font-semibold text-fg-2">
                   {t("mcpPage.columnName")}
+                </span>
+                <HelpTip
+                  className="ms-1"
+                  title={t("skillsPage.selection.title")}
+                >
+                  {selectionHelp}
+                </HelpTip>
+                <span id={selectionHelpId} hidden>
+                  {selectionHelp}
                 </span>
               </div>
               <div className="flex shrink-0">
@@ -1536,18 +1658,23 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
             ) : (
               <ul
                 aria-label={t("skillsPage.listLabel")}
+                aria-describedby={selectionHelpId}
                 className="m-0 list-none p-0"
                 style={{ paddingTop, paddingBottom }}
               >
-                {virtualItems.map((item) => {
+                {virtualItems.map((item, virtualIndex) => {
                   const index = item.index;
                   const skill = filteredSkills[index];
                   if (!skill) return null;
+                  // The focused row can be pinned outside the viewport. Keep
+                  // that gap in flow so the sticky name column still works.
+                  const previous = virtualItems[virtualIndex - 1];
                   return (
                     <InstalledRow
                       key={skill.id}
                       skill={skill}
                       first={index === 0}
+                      gap={previous ? item.start - previous.end : 0}
                       posInSet={index + 1}
                       setSize={filteredSkills.length}
                       appIds={appIds}
@@ -1567,6 +1694,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                           : localSourceLabel
                       }
                       onPick={handleRowPick}
+                      onRowFocus={handleRowFocus}
+                      onCheckboxKey={onCheckboxKey}
                       onCell={handleRowCell}
                       onOpenSource={handleRowOpenDocs}
                       onFixSync={handleRowFixSync}
@@ -1658,6 +1787,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
           {showInstalledToolbar && (
             <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2">
               <MatrixSearch
+                inputId={searchId}
                 className="w-[320px] min-w-[180px] shrink"
                 value={searchQuery}
                 onValueChange={setSearchQuery}
@@ -1742,6 +1872,20 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     })}
               </span>
               <div className="flex-1" />
+              <span
+                role="status"
+                className={cn(
+                  "shrink-0 whitespace-nowrap text-body font-medium tabular-nums",
+                  (!selectionActive || updateProgress) && "sr-only",
+                )}
+              >
+                {selected.size > nVisibleSelected
+                  ? t("skillsPage.selection.selectedWithHidden", {
+                      count: selected.size,
+                      hidden: selected.size - nVisibleSelected,
+                    })
+                  : t("skillsPage.bulk.selected", { count: selected.size })}
+              </span>
               {updateProgress ? (
                 <Button
                   type="button"
@@ -1761,9 +1905,6 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                 </Button>
               ) : selectionActive ? (
                 <div className="flex shrink-0 flex-wrap items-center gap-0.5">
-                  <span className="shrink-0 whitespace-nowrap pe-2 text-body font-medium tabular-nums">
-                    {t("skillsPage.bulk.selected", { count: selected.size })}
-                  </span>
                   <AppMenuButton
                     label={t("skillsPage.bulk.enableTo")}
                     ariaLabel={t("skillsPage.bulk.enableToAria", {
@@ -1818,9 +1959,12 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     variant="quiet"
                     size="compact"
                     className="shrink-0 px-2 text-fg-2"
-                    onClick={() => setSelected(new Set())}
+                    onClick={() => {
+                      clearSelection();
+                      document.getElementById(searchId)?.focus();
+                    }}
                   >
-                    {t("common.cancel")}
+                    {t("skillsPage.selection.clear")}
                   </Button>
                 </div>
               ) : nUpdates > 0 && !isCheckingUpdates ? (
@@ -2050,6 +2194,7 @@ UnifiedSkillsPanel.displayName = "UnifiedSkillsPanel";
 interface InstalledRowProps {
   skill: InstalledSkill;
   first: boolean;
+  gap: number;
   posInSet: number;
   setSize: number;
   appIds: AppId[];
@@ -2062,7 +2207,13 @@ interface InstalledRowProps {
   rowFails?: Partial<Record<AppId, WriteFailure>>;
   disabled: boolean;
   sourceText: string;
-  onPick: (id: string, checked: boolean) => void;
+  onPick: ReturnType<typeof useInstalledSkillSelection>["pick"];
+  onRowFocus: (id: string, focused: boolean) => void;
+  onCheckboxKey: (
+    event: React.KeyboardEvent<HTMLInputElement>,
+    id: string,
+    checked: boolean,
+  ) => void;
   onCell: (skill: InstalledSkill, app: AppId) => void;
   onOpenSource: (skill: InstalledSkill) => void;
   onFixSync: () => void;
@@ -2076,6 +2227,7 @@ interface InstalledRowProps {
 const InstalledRow = React.memo(function InstalledRow({
   skill,
   first,
+  gap,
   posInSet,
   setSize,
   appIds,
@@ -2088,6 +2240,8 @@ const InstalledRow = React.memo(function InstalledRow({
   disabled,
   sourceText,
   onPick,
+  onRowFocus,
+  onCheckboxKey,
   onCell,
   onOpenSource,
   onFixSync,
@@ -2102,6 +2256,8 @@ const InstalledRow = React.memo(function InstalledRow({
   const failedApp = rowFails ? appIds.find((app) => rowFails[app]) : undefined;
   const failure = failedApp && rowFails ? rowFails[failedApp] : undefined;
   const failId = `sk-fail-${skill.id}`;
+  const checkboxId = `sk-pick-${skill.id}`;
+  const checkboxRef = useRef<HTMLInputElement>(null);
   const hasRepo = Boolean(skill.repoOwner && skill.repoName);
 
   return (
@@ -2110,13 +2266,40 @@ const InstalledRow = React.memo(function InstalledRow({
       tabIndex={-1}
       aria-posinset={posInSet}
       aria-setsize={setSize}
+      style={gap > 0 ? { marginTop: gap } : undefined}
       className={cn(
-        "group relative flex h-14 items-center pe-2 outline-none transition-colors duration-150 hover:bg-subtle",
+        "group relative flex h-14 cursor-pointer items-center pe-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        checked ? "bg-selected" : "hover:bg-subtle",
         !first && "border-t border-border",
         // 黄色垫在内容下面的一层，靠它的透明度闪
         highlighted &&
           "isolate before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-warning-soft before:opacity-0 before:content-[''] before:animate-row-flash motion-reduce:before:animate-row-fade",
       )}
+      onFocus={(event) => {
+        if (event.currentTarget.contains(event.target))
+          onRowFocus(skill.id, true);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          onRowFocus(skill.id, false);
+        }
+      }}
+      onClick={(event) => {
+        const target = event.target;
+        if (
+          event.defaultPrevented ||
+          !(target instanceof Element) ||
+          !event.currentTarget.contains(target) ||
+          target.closest("button, input, a")
+        )
+          return;
+
+        checkboxRef.current?.focus({ preventScroll: true });
+        if (event.shiftKey) onPick(skill.id, !checked, "range");
+        else if (event.ctrlKey || event.metaKey)
+          onPick(skill.id, !checked, "toggle");
+        else onPick(skill.id, true, "replace");
+      }}
       onAnimationEnd={(event) => {
         if (highlighted && event.target === event.currentTarget) {
           onHighlightDone();
@@ -2127,30 +2310,40 @@ const InstalledRow = React.memo(function InstalledRow({
           底色会挡住行上的闪烁层，所以这里自己再垫一层同步闪 */}
       <div
         className={cn(
-          "sticky left-0 z-[1] flex min-w-0 flex-1 items-center self-stretch bg-surface ps-2 transition-colors duration-150 group-hover:bg-subtle",
+          "sticky left-0 z-[1] flex min-w-0 flex-1 items-center self-stretch ps-2 transition-colors duration-150",
+          checked ? "bg-selected" : "bg-surface group-hover:bg-subtle",
           highlighted &&
             "isolate before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-warning-soft before:opacity-0 before:content-[''] before:animate-row-flash motion-reduce:before:animate-row-fade",
         )}
       >
         <span className="flex w-6 shrink-0 justify-center">
           <input
+            id={checkboxId}
+            ref={checkboxRef}
             type="checkbox"
             // 勾选框一直显示，不等悬停（批量操作入口要看得见）
-            className="ui-checkbox"
+            className={cn("ui-checkbox", SELECTION_CHECKBOX_CLASS)}
             aria-label={t("skillsPage.selectAria", { name: skill.name })}
+            aria-keyshortcuts="ArrowUp ArrowDown Home End Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End Shift+Space Control+A Meta+A Escape"
             checked={checked}
-            onChange={(event) => onPick(skill.id, event.target.checked)}
+            onChange={(event) => {
+              const extend =
+                event.nativeEvent instanceof MouseEvent &&
+                event.nativeEvent.shiftKey;
+              onPick(
+                skill.id,
+                event.target.checked,
+                extend ? "range" : "toggle",
+              );
+            }}
+            onKeyDown={(event) => onCheckboxKey(event, skill.id, checked)}
           />
         </span>
         <div className="ms-2 flex min-w-0 flex-1 flex-col pe-3">
           <div className="flex min-w-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onCopyName(skill)}
-              className="min-w-0 cursor-copy truncate text-start text-body font-medium hover:text-fg-1 hover:underline hover:underline-offset-[3px]"
-            >
+            <span className="min-w-0 select-none truncate text-start text-body font-medium">
               {skill.name}
-            </button>
+            </span>
             {hasRepo ? (
               <button
                 type="button"
@@ -2260,6 +2453,9 @@ const InstalledRow = React.memo(function InstalledRow({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-[180px]">
+            <DropdownMenuItem onSelect={() => onCopyName(skill)}>
+              {t("skillsPage.selection.copyName")}
+            </DropdownMenuItem>
             {(skill.readmeUrl || hasRepo) && (
               <DropdownMenuItem onSelect={() => onOpenDocs(skill)}>
                 {t("mcpPage.openDocs")}

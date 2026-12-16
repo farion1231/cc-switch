@@ -5311,6 +5311,15 @@
       "onlyApp": "Show only ones enabled in {{app}}",
       "showAll": "Show all Skills"
     },
+    "selection": {
+      "title": "Selecting skills",
+      "help": "Click a skill to select it. {{modifier}}+click toggles one, and Shift+click extends the range. With a checkbox focused, use the arrow keys, Home or End to move, Shift to extend, Space to toggle, {{modifier}}+A to select all shown, and Esc to clear.",
+      "selectedWithHidden": "{{count}} selected ({{hidden}} hidden by filters)",
+      "clear": "Clear selection",
+      "copyName": "Copy name",
+      "control": "Ctrl",
+      "command": "Command"
+    },
     "selectAria": "Select {{name}}",
     "selectAllAria": "Select all shown",
     "rowFail": "Enabling in {{app}} failed: {{error}}",
