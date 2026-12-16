@@ -32,6 +32,7 @@ import _grooroute from "./grooroute.jpg";
 import _hermes from "./hermes.png";
 import _huoshan from "./huoshan.png";
 import _ikuncode from "./ikuncode.jpg";
+import _joycode from "./joycode.png";
 import _modelflare from "./modelflare.jpg";
 import _nekocode from "./nekocode-icon.png";
 import _openmodel from "./openmodel.jpg";
@@ -196,6 +197,7 @@ export const iconUrls: Record<string, string> = {
   hermes: _hermes,
   huoshan: _huoshan,
   ikuncode: _ikuncode,
+  joycode: _joycode,
   modelflare: _modelflare,
   nekocode: _nekocode,
   openmodel: _openmodel,

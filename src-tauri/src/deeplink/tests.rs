@@ -230,7 +230,16 @@ fn parse_rejects_malformed_and_unsupported_deeplinks() {
 
 #[test]
 fn parse_provider_deeplink_requires_model_for_model_mandatory_apps() {
-    for app in ["pi", "mcode", "kimi", "dsh", "omp", "workbuddy", "zcode"] {
+    for app in [
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh",
+        "omp",
+        "workbuddy",
+        "zcode",
+        "joycode",
+    ] {
         let request = parse_deeplink_url(&provider_link(app, None))
             .unwrap_or_else(|err| panic!("{app} link should parse: {err}"));
         assert_eq!(request.app.as_deref(), Some(app));
@@ -266,7 +275,12 @@ fn parse_mcp_deeplink_and_apps_stay_in_sync_for_all_mcp_clients() {
         checked += 1;
     }
     let expected_mcp_count = AppType::all()
-        .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
+        .filter(|app| {
+            !matches!(
+                app,
+                AppType::OpenClaw | AppType::ClaudeDesktop | AppType::JoyCode
+            )
+        })
         .count();
     assert_eq!(checked, expected_mcp_count);
 
@@ -1125,6 +1139,9 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
         ("zcode", "kind", Some("openai_chat"), "openai-compatible"),
         ("zcode", "kind", Some("openai_responses"), "openai"),
         ("zcode", "kind", None, "openai-compatible"),
+        ("joycode", "protocol", Some("anthropic"), "anthropic"),
+        ("joycode", "protocol", Some("openai_chat"), "openai_chat"),
+        ("joycode", "protocol", Some("openai_responses"), "responses"),
     ] {
         let provider = build_from_link(app, format);
         assert_eq!(

@@ -83,6 +83,7 @@ describe("useDirectorySettings", () => {
       if (app === "workbuddy") return "/remote/workbuddy";
       if (app === "codebuddy") return "/remote/codebuddy";
       if (app === "zcode") return "/remote/zcode";
+      if (app === "joycode") return "/remote/joycode";
       if (app === "qoder") return "/remote/qoder";
       return "/remote/hermes";
     });
@@ -119,6 +120,7 @@ describe("useDirectorySettings", () => {
       workbuddy: "/remote/workbuddy",
       codebuddy: "/remote/codebuddy",
       zcode: "/remote/zcode",
+      joycode: "/remote/joycode",
       qoder: "/remote/qoder",
     });
   });
@@ -142,6 +144,7 @@ describe("useDirectorySettings", () => {
     ["workbuddy", "workbuddyConfigDir"],
     ["codebuddy", "codebuddyConfigDir"],
     ["zcode", "zcodeConfigDir"],
+    ["joycode", "joycodeConfigDir"],
     ["qoder", "qoderCnConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
@@ -402,6 +405,7 @@ describe("useDirectorySettings", () => {
     ["workbuddy", "workbuddyConfigDir", "/home/mock/.workbuddy"],
     ["codebuddy", "codebuddyConfigDir", "/home/mock/.codebuddy"],
     ["zcode", "zcodeConfigDir", "/home/mock/.zcode"],
+    ["joycode", "joycodeConfigDir", "/home/mock/.joycode"],
     ["qoder", "qoderCnConfigDir", "/home/mock/.qoder-cn"],
   ] as const)(
     "resets the %s directory to its default under home",

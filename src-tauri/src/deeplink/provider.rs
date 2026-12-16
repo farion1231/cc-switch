@@ -106,7 +106,9 @@ pub fn import_provider_from_deeplink(
     // Build provider configuration based on app type
     let mut provider = build_provider_from_request(&app_type, &merged_request)?;
 
-    provider.id = if matches!(app_type, AppType::Copilot) {
+    provider.id = if app_type == AppType::JoyCode {
+        uuid::Uuid::new_v4().to_string()
+    } else if matches!(app_type, AppType::Copilot) {
         copilot_link_provider_id(state, &name)?
     } else if matches!(
         app_type,
@@ -303,6 +305,9 @@ impl ApiFormat {
             (AppType::Copilot, OpenAiChat) => Some("completions"),
             (AppType::Copilot, OpenAiResponses) => Some("responses"),
             (AppType::WorkBuddy, OpenAiChat) => Some("openai-completions"),
+            (AppType::JoyCode, Anthropic) => Some("anthropic"),
+            (AppType::JoyCode, OpenAiChat) => Some("openai_chat"),
+            (AppType::JoyCode, OpenAiResponses) => Some("responses"),
             // ZCode 卡片的 `kind` 是 CC Switch 自己的取值（anthropic / openai-compatible /
             // openai），写盘时再由 zcode_config 换成 ZCode 原生的 api.type。
             (AppType::ZCode, Anthropic) => Some("anthropic"),
@@ -445,6 +450,20 @@ pub(crate) fn build_provider_from_request(
         AppType::Gemini => build_gemini_settings(request),
         AppType::GrokBuild => build_grokbuild_settings(request)?,
         AppType::OpenCode => build_opencode_settings(request, api_format),
+        AppType::JoyCode => {
+            let protocol = native_protocol(app_type, api_format);
+            let endpoint = match protocol {
+                "responses" => "responses",
+                "anthropic" => "messages",
+                _ => "chat/completions",
+            };
+            json!({
+                "protocol": protocol,
+                "requestUrl": format!("{}/{}", get_primary_endpoint(request).trim_end_matches('/'), endpoint),
+                "apiKey": request.api_key.as_deref().unwrap_or_default(),
+                "models": [required_link_model(app_type, request)?],
+            })
+        }
         AppType::ZCode => build_zcode_settings(request, api_format)?,
         AppType::OpenClaw => build_additive_app_settings(request, api_format),
         AppType::Hermes => build_hermes_settings(request, api_format),

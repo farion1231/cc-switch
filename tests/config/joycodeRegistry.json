@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "providers": {
+    "cc-switch-sample": {
+      "name": "Sample",
+      "base_url": "https://api.example.test",
+      "api_key": "fixture-key"
+    }
+  },
+  "models": [
+    {
+      "id": "custom/cc-switch-sample/alpha",
+      "model": "alpha",
+      "label": "alpha",
+      "provider": "cc-switch-sample",
+      "protocol": "responses",
+      "endpoint": "v1/responses",
+      "enabled": true,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ]
+      }
+    },
+    {
+      "id": "custom/cc-switch-sample/beta",
+      "model": "beta",
+      "label": "beta",
+      "provider": "cc-switch-sample",
+      "protocol": "responses",
+      "endpoint": "v1/responses",
+      "enabled": true,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ]
+      }
+    }
+  ]
+}

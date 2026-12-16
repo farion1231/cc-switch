@@ -142,11 +142,11 @@ export const settingsApi = {
     return await invoke("get_config_status", { app: appId, workbuddyEdition });
   },
 
-  /** 只查应用本体在不在，不看配置文件。 */
+  /** 只查应用本体在不在，不看配置文件；Linux 返回 null，表示没有可靠的检测方式 */
   async isDesktopAppInstalled(
-    appId: "workbuddy" | "zcode",
+    appId: "workbuddy" | "zcode" | "joycode",
     workbuddyEdition?: WorkBuddyEdition,
-  ): Promise<boolean> {
+  ): Promise<boolean | null> {
     return await invoke("is_desktop_app_installed", {
       app: appId,
       workbuddyEdition,
