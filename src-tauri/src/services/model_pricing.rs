@@ -238,6 +238,11 @@ fn load_or_create_file_unlocked() -> Result<ModelPricingFile, AppError> {
     Ok(file)
 }
 
+/// 写入一条模型定价，返回是否真的改动了**价格**。
+///
+/// `display_name` 每次同步都会跟着 models.dev 的文案变，所以它不参与变更判定：
+/// 否则每次自动同步都会把「改名」当成「改价」，让所有历史用量行白做一遍
+/// 清零＋重算。返回 0 表示价格四项都没变，调用方据此跳过重算。
 fn upsert_pricing(
     transaction: &Transaction<'_>,
     entry: &ModelPricingInfo,
@@ -254,8 +259,7 @@ fn upsert_pricing(
                 output_cost_per_million = excluded.output_cost_per_million,
                 cache_read_cost_per_million = excluded.cache_read_cost_per_million,
                 cache_creation_cost_per_million = excluded.cache_creation_cost_per_million
-            WHERE display_name <> excluded.display_name
-               OR input_cost_per_million <> excluded.input_cost_per_million
+            WHERE input_cost_per_million <> excluded.input_cost_per_million
                OR output_cost_per_million <> excluded.output_cost_per_million
                OR cache_read_cost_per_million <> excluded.cache_read_cost_per_million
                OR cache_creation_cost_per_million <> excluded.cache_creation_cost_per_million",
@@ -471,7 +475,7 @@ fn update_model_pricing_batch_inner(
         .collect::<Vec<_>>();
 
     sync_local_model_pricing(db)?;
-    let changed = {
+    let (changed, repriced_model_ids) = {
         let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
         let mut file = load_or_create_file_unlocked()?;
         let mut file_models = file
@@ -493,19 +497,31 @@ fn update_model_pricing_batch_inner(
         let mut conn = lock_conn!(db.conn);
         let transaction = conn.transaction()?;
         let mut changed = 0;
+        let mut repriced_model_ids = Vec::new();
         for entry in &entries {
-            changed += upsert_pricing(&transaction, entry)?;
+            let updated = upsert_pricing(&transaction, entry)?;
+            if updated > 0 {
+                repriced_model_ids.push(entry.model_id.clone());
+            }
+            changed += updated;
         }
         crate::mcode_config::write_and_commit(
             &model_pricing_file_path(),
             || write_file_unlocked(&file),
             || transaction.commit().map_err(AppError::from),
         )?;
-        changed
+        (changed, repriced_model_ids)
     };
 
     if changed > 0 {
         if backfill_all {
+            // models.dev 批量同步改价后，历史行可能仍带着启动回填按旧价固化的
+            // 成本；零成本回填碰不到它们，必须先清零再按新价补回。
+            for model_id in &repriced_model_ids {
+                if let Err(error) = db.reprice_usage_costs_for_model(model_id) {
+                    log::warn!("模型改价后重算历史用量成本失败 (model_id={model_id}): {error}");
+                }
+            }
             if let Err(error) = db.backfill_missing_usage_costs() {
                 log::warn!("批量更新模型定价后回填历史用量成本失败: {error}");
             }
@@ -959,5 +975,255 @@ mod tests {
 
         let err = decode_models_dev_body(Some("gzip"), compressed).expect_err("too large");
         assert!(err.contains("Failed to decompress models.dev response"));
+    }
+
+    // ---- 改价重算 ------------------------------------------------------------
+    //
+    // 这批测试锁住「models.dev 同步改价后历史行按新价重算」的行为：
+    // 启动回填按旧价固化的成本，必须在改价后清零重算，否则永久停留在旧价。
+
+    /// 插入一条零成本用量行，交给回填按当时的定价算成本。
+    fn insert_usage_row(
+        conn: &rusqlite::Connection,
+        request_id: &str,
+        model: &str,
+        data_source: &str,
+    ) -> usize {
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_cost_usd, output_cost_usd, cache_read_cost_usd,
+                cache_creation_cost_usd, total_cost_usd, latency_ms,
+                status_code, created_at, data_source
+            ) VALUES (
+                ?1, 'test-provider', 'claude', ?2, ?2,
+                1000000, 1000000, 500000, 250000, '0', '0', '0', '0', '0', 100, 200, 1, ?3
+            )",
+            params![request_id, model, data_source],
+        )
+        .expect("insert usage row")
+    }
+
+    fn usage_costs(conn: &rusqlite::Connection, request_id: &str) -> String {
+        conn.query_row(
+            "SELECT input_cost_usd, output_cost_usd, cache_read_cost_usd,
+                    cache_creation_cost_usd, total_cost_usd
+             FROM proxy_request_logs WHERE request_id = ?1",
+            params![request_id],
+            |row| {
+                Ok(format!(
+                    "{},{},{},{},{}",
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?
+                ))
+            },
+        )
+        .expect("query usage costs")
+    }
+
+    /// v2 定价：v1 的每一项都不同，确保重算真的换了价而不是碰巧相同。
+    fn repriced_pricing() -> ModelPricingInfo {
+        ModelPricingInfo {
+            model_id: "custom-model".to_string(),
+            display_name: "Custom Model".to_string(),
+            input_cost_per_million: "4".to_string(),
+            output_cost_per_million: "8".to_string(),
+            cache_read_cost_per_million: "0.2".to_string(),
+            cache_creation_cost_per_million: "3".to_string(),
+        }
+    }
+
+    // sample_pricing() = 1.25/5/0.1/1.5 百万价 × (1M,1M,0.5M,0.25M) tokens
+    const V1_COSTS: &str = "1.250000,5.000000,0.050000,0.375000,6.675000";
+    // repriced_pricing() = 4/8/0.2/3
+    const V2_COSTS: &str = "4.000000,8.000000,0.100000,0.750000,12.850000";
+
+    #[test]
+    #[serial]
+    fn batch_reprice_recalculates_history_rows_at_new_price() {
+        with_test_home(|db, _path| {
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                insert_usage_row(&conn, "reprice-target", "custom-model", "proxy");
+            }
+            // 启动回填语义：先按旧价把零成本行固化成成本。
+            update_model_pricing(db, sample_pricing()).expect("seed v1 pricing");
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                assert_eq!(usage_costs(&conn, "reprice-target"), V1_COSTS);
+            }
+
+            // models.dev 批量同步改价：历史行必须按新价重算。
+            assert_eq!(
+                update_model_pricing_batch(db, vec![repriced_pricing()]).expect("batch reprice"),
+                1
+            );
+            let conn = db.conn.lock().expect("lock test database");
+            assert_eq!(usage_costs(&conn, "reprice-target"), V2_COSTS);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn batch_reprice_leaves_unchanged_models_untouched() {
+        with_test_home(|db, _path| {
+            let steady = ModelPricingInfo {
+                model_id: "steady-model".to_string(),
+                display_name: "Steady Model".to_string(),
+                input_cost_per_million: "1.25".to_string(),
+                output_cost_per_million: "5".to_string(),
+                cache_read_cost_per_million: "0.1".to_string(),
+                cache_creation_cost_per_million: "1.5".to_string(),
+            };
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                insert_usage_row(&conn, "reprice-target", "custom-model", "proxy");
+                insert_usage_row(&conn, "steady-row", "steady-model", "proxy");
+            }
+            update_model_pricing_batch(db, vec![sample_pricing(), steady.clone()])
+                .expect("seed batch v1");
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                assert_eq!(usage_costs(&conn, "reprice-target"), V1_COSTS);
+                assert_eq!(usage_costs(&conn, "steady-row"), V1_COSTS);
+            }
+
+            // steady 的价格原样重发：upsert 判定未变化，不得触发重算。
+            update_model_pricing_batch(db, vec![repriced_pricing(), steady])
+                .expect("batch with unchanged steady");
+            let conn = db.conn.lock().expect("lock test database");
+            assert_eq!(usage_costs(&conn, "reprice-target"), V2_COSTS);
+            assert_eq!(usage_costs(&conn, "steady-row"), V1_COSTS);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn display_name_only_change_does_not_trigger_reprice() {
+        with_test_home(|db, _path| {
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                insert_usage_row(&conn, "rename-target", "custom-model", "proxy");
+            }
+            update_model_pricing(db, sample_pricing()).expect("seed v1 pricing");
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                assert_eq!(usage_costs(&conn, "rename-target"), V1_COSTS);
+            }
+
+            // models.dev 只改了展示名：价格没变，历史成本必须原样保留。
+            let mut renamed = sample_pricing();
+            renamed.display_name = "Custom Model (renamed)".to_string();
+            assert_eq!(
+                update_model_pricing_batch(db, vec![renamed]).expect("batch rename"),
+                0
+            );
+            let conn = db.conn.lock().expect("lock test database");
+            assert_eq!(usage_costs(&conn, "rename-target"), V1_COSTS);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn manual_single_price_edit_keeps_existing_costs() {
+        with_test_home(|db, _path| {
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                insert_usage_row(&conn, "manual-target", "custom-model", "proxy");
+            }
+            update_model_pricing(db, sample_pricing()).expect("seed v1 pricing");
+
+            // 手动单条改价行为不变：只补零成本行，已有成本分毫不动。
+            update_model_pricing(db, repriced_pricing()).expect("manual reprice");
+            let conn = db.conn.lock().expect("lock test database");
+            assert_eq!(usage_costs(&conn, "manual-target"), V1_COSTS);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn deleting_pricing_does_not_touch_existing_costs() {
+        with_test_home(|db, _path| {
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                insert_usage_row(&conn, "delete-target", "custom-model", "proxy");
+            }
+            update_model_pricing(db, sample_pricing()).expect("seed v1 pricing");
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                assert_eq!(usage_costs(&conn, "delete-target"), V1_COSTS);
+            }
+
+            delete_model_pricing(db, "custom-model").expect("delete pricing");
+            let conn = db.conn.lock().expect("lock test database");
+            assert_eq!(usage_costs(&conn, "delete-target"), V1_COSTS);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn batch_reprice_preserves_provider_reported_costs() {
+        // 会话导入器可能写入上游自带费用，改价重算不能把它们清零后用本地
+        // 定价覆盖。覆盖范围见 usage_stats::PROVIDER_REPORTED_COST_SOURCES。
+        with_test_home(|db, _path| {
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                // 普通代理行：本地计价 → 参与重算。
+                insert_usage_row(&conn, "proxy-target", "custom-model", "proxy");
+                // 五个可能带上游账单的会话来源，逐一验证被跳过。
+                for (request_id, data_source) in [
+                    ("pi-reported", "pi_session"),
+                    ("grok-reported", "grok_session"),
+                    ("omp-reported", "omp_session"),
+                    ("opencode-reported", "opencode_session"),
+                    ("mcode-reported", "mcode_session"),
+                ] {
+                    conn.execute(
+                        "INSERT INTO proxy_request_logs (
+                            request_id, provider_id, app_type, model, request_model,
+                            input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                            input_cost_usd, output_cost_usd, cache_read_cost_usd,
+                            cache_creation_cost_usd, total_cost_usd, latency_ms,
+                            status_code, created_at, data_source
+                        ) VALUES (
+                            ?1, 'reported-provider', 'pi', ?2, ?2,
+                            1000000, 1000000, 500000, 250000,
+                            '0.50', '2.00', '0.10', '0.75', '3.35', 100, 200, 1, ?3
+                        )",
+                        params![request_id, "custom-model", data_source],
+                    )
+                    .expect("insert provider-reported row");
+                }
+            }
+
+            // 旧价回填：普通代理行被填成 v1。
+            update_model_pricing(db, sample_pricing()).expect("seed v1 pricing");
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                assert_eq!(usage_costs(&conn, "proxy-target"), V1_COSTS);
+            }
+
+            // 批量改价：代理行换成 v2，上游账单行原样保留。
+            update_model_pricing_batch(db, vec![repriced_pricing()]).expect("batch reprice");
+            let conn = db.conn.lock().expect("lock test database");
+            assert_eq!(usage_costs(&conn, "proxy-target"), V2_COSTS);
+            for request_id in [
+                "pi-reported",
+                "grok-reported",
+                "omp-reported",
+                "opencode-reported",
+                "mcode-reported",
+            ] {
+                assert_eq!(
+                    usage_costs(&conn, request_id),
+                    "0.50,2.00,0.10,0.75,3.35",
+                    "{request_id} must keep its provider-reported costs"
+                );
+            }
+        });
     }
 }
