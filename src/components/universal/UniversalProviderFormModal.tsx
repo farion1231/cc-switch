@@ -60,6 +60,7 @@ export function UniversalProviderFormModal({
   const [ompEnabled, setOmpEnabled] = useState(false);
   const [mcodeEnabled, setMcodeEnabled] = useState(false);
   const [dshEnabled, setDshEnabled] = useState(false);
+  const [kimiEnabled, setKimiEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -91,6 +92,7 @@ export function UniversalProviderFormModal({
       setOmpEnabled(editingProvider.apps.omp ?? false);
       setMcodeEnabled(editingProvider.apps.mcode ?? false);
       setDshEnabled(editingProvider.apps.dsh ?? false);
+      setKimiEnabled(editingProvider.apps.kimi ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -117,6 +119,7 @@ export function UniversalProviderFormModal({
       setOmpEnabled(defaultPreset.defaultApps.omp ?? false);
       setMcodeEnabled(defaultPreset.defaultApps.mcode ?? false);
       setDshEnabled(defaultPreset.defaultApps.dsh ?? false);
+      setKimiEnabled(defaultPreset.defaultApps.kimi ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -137,6 +140,7 @@ export function UniversalProviderFormModal({
         setOmpEnabled(preset.defaultApps.omp ?? false);
         setMcodeEnabled(preset.defaultApps.mcode ?? false);
         setDshEnabled(preset.defaultApps.dsh ?? false);
+        setKimiEnabled(preset.defaultApps.kimi ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -156,6 +160,7 @@ export function UniversalProviderFormModal({
         | "hermes"
         | "omp"
         | "mcode"
+        | "kimi"
         | "dsh",
       field: string,
       value: string,
@@ -253,6 +258,7 @@ requires_openai_auth = true`;
             omp: ompEnabled,
             mcode: mcodeEnabled,
             dsh: dshEnabled,
+            kimi: kimiEnabled,
             pi: piEnabled,
           },
           models,
@@ -277,6 +283,7 @@ requires_openai_auth = true`;
         omp: ompEnabled,
         mcode: mcodeEnabled,
         dsh: dshEnabled,
+        kimi: kimiEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -303,6 +310,7 @@ requires_openai_auth = true`;
     ompEnabled,
     mcodeEnabled,
     dshEnabled,
+    kimiEnabled,
     models,
     selectedPreset,
     onSave,
@@ -333,6 +341,7 @@ requires_openai_auth = true`;
             omp: ompEnabled,
             mcode: mcodeEnabled,
             dsh: dshEnabled,
+            kimi: kimiEnabled,
             pi: piEnabled,
           },
           models,
@@ -357,6 +366,7 @@ requires_openai_auth = true`;
         omp: ompEnabled,
         mcode: mcodeEnabled,
         dsh: dshEnabled,
+        kimi: kimiEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -382,6 +392,7 @@ requires_openai_auth = true`;
     ompEnabled,
     mcodeEnabled,
     dshEnabled,
+    kimiEnabled,
     models,
     selectedPreset,
   ]);
@@ -651,6 +662,15 @@ requires_openai_auth = true`;
               <Switch
                 checked={dshEnabled}
                 onCheckedChange={setDshEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">Kimi Code</span>
+              </div>
+              <Switch
+                checked={kimiEnabled}
+                onCheckedChange={setKimiEnabled}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
@@ -945,6 +965,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.dsh?.model || ""}
                     onChange={(e) => updateModel("dsh", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Kimi Code 模型（累加式应用：协议与模型） */}
+          {kimiEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">Kimi Code</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.kimi?.api || ""}
+                    onChange={(e) => updateModel("kimi", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.kimi?.model || ""}
+                    onChange={(e) => updateModel("kimi", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>

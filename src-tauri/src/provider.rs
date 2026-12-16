@@ -1170,6 +1170,68 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 Kimi Code 的子供应商（config.toml 的一个 provider 与一个指向它的 model）。
+    /// 协议映射到 Kimi 的 provider type：`openai-completions` -> `openai`，
+    /// `openai-responses` -> `openai_responses`，`anthropic-messages` -> `anthropic`。
+    pub fn to_kimi_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::Kimi) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::Kimi)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let kimi_type = match api.as_str() {
+            "anthropic-messages" => "anthropic",
+            "openai-responses" => "openai_responses",
+            _ => "openai",
+        };
+        let model = cfg.model.clone().unwrap_or_else(|| {
+            if api == "anthropic-messages" {
+                "claude-sonnet-4-20250514".to_string()
+            } else {
+                "gpt-4o".to_string()
+            }
+        });
+        let id = format!("universal-kimi-{}", self.id);
+
+        // Kimi keys each model by its own name and requires the provider to match.
+        let settings_config = serde_json::json!({
+            "provider": {
+                "type": kimi_type,
+                "base_url": self.base_url,
+                "api_key": self.api_key,
+            },
+            "models": {
+                id.clone(): {
+                    "provider": id,
+                    "model": model,
+                    "max_context_size": cfg.context_window.unwrap_or(128_000),
+                },
+            },
+        });
+
+        Some(Provider {
+            id,
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 DeepSeek Harness（Dsh）的子供应商。协议直接用 `api` 值，默认 `openai-completions`。
     pub fn to_dsh_provider(&self) -> Option<Provider> {
         if !self.apps.is_enabled(&AppType::Dsh) {
@@ -2006,6 +2068,33 @@ impl UniversalTarget for DshUniversalTarget {
 }
 
 static DSH_TARGET: DshUniversalTarget = DshUniversalTarget;
+struct KimiUniversalTarget;
+
+impl UniversalTarget for KimiUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Kimi
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_kimi_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // Upsert the provider and its model. Kimi's own model selection is untouched.
+        crate::kimi_config::set_provider(&child.id, child.settings_config.clone())
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::kimi_config::save_and_commit(child_id, None, false, || Ok(()))
+    }
+}
+
+static KIMI_TARGET: KimiUniversalTarget = KimiUniversalTarget;
+
 
 
 
@@ -2014,7 +2103,7 @@ static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 10] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 11] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
@@ -2023,6 +2112,7 @@ static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 10] = [
     &HERMES_TARGET,
     &PI_TARGET,
     &MCODE_TARGET,
+    &KIMI_TARGET,
     &DSH_TARGET,
     &OMP_TARGET,
 ];

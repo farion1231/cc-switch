@@ -5635,6 +5635,58 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_kimi_provider_and_keeps_user_providers() {
+        with_test_home(|state, home| {
+            let kimi_home = home.join("kimi-home");
+            let _kimi = EnvVars::new().set("KIMI_CODE_HOME", &kimi_home);
+            let user = json!({
+                "provider": { "type": "openai", "base_url": "https://user.example/v1", "api_key": "user-key" },
+                "models": {
+                    "user-model": { "provider": "user-kimi", "model": "own-model", "max_context_size": 1000 }
+                },
+            });
+            crate::kimi_config::set_provider("user-kimi", user).unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Kimi, true);
+            universal.models.set_typed(
+                &AppType::Kimi,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("anthropic-messages".into()),
+                    model: Some("claude-x".into()),
+                    context_window: Some(200_000),
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let providers = crate::kimi_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-kimi"), "user provider kept");
+            let entry = providers
+                .get("universal-kimi-gw")
+                .expect("kimi live entry");
+            assert_eq!(entry["provider"]["type"], json!("anthropic"));
+            assert_eq!(entry["provider"]["base_url"], json!("https://gw.example/v1"));
+
+            universal.apps.set_enabled(&AppType::Kimi, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            let providers = crate::kimi_config::get_providers().unwrap();
+            assert!(providers.contains_key("user-kimi"));
+            assert!(!providers.contains_key("universal-kimi-gw"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(
