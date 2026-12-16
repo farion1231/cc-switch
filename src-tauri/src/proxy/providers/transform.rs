@@ -352,13 +352,8 @@ pub fn anthropic_to_openai_with_reasoning_content(
             .map(|t| {
                 let mut function = json!({
                     "name": t.get("name").and_then(|n| n.as_str()).unwrap_or(""),
+                    "description": tool_description(t),
                 });
-                // 缺失的 description 省略而非输出 null：hosted 工具（web_search 等）
-                // 与未填描述的自定义/MCP 工具都不带该字段，严格上游收到 null 会
-                // 拒绝整个请求（400 "expected string, received null"）。
-                if let Some(description) = t.get("description").filter(|d| !d.is_null()) {
-                    function["description"] = description.clone();
-                }
                 function["parameters"] =
                     clean_schema(t.get("input_schema").cloned().unwrap_or(json!({})));
                 json!({"type": "function", "function": function})
@@ -657,6 +652,15 @@ fn convert_message_to_openai(
     // 其他情况直接透传
     result.push(json!({"role": role, "content": content}));
     Ok(result)
+}
+
+/// OpenCode Zen Go 要求工具描述非空。只用 trim 判空，原文里的空格和换行会影响提示词缓存。
+pub(super) fn tool_description(tool: &Value) -> &str {
+    tool.get("description")
+        .and_then(Value::as_str)
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| tool.get("name").and_then(Value::as_str))
+        .unwrap_or_default()
 }
 
 /// 清理工具参数的 JSON schema，并为根 schema 补齐 OpenAI 要求的 object 类型。
@@ -1398,31 +1402,36 @@ mod tests {
     }
 
     #[test]
-    fn test_anthropic_to_openai_omits_missing_tool_description() {
+    fn test_anthropic_to_openai_uses_tool_name_only_for_blank_descriptions() {
         let input = json!({
             "model": "claude-opus-5",
             "max_tokens": 50,
             "messages": [{"role": "user", "content": "hi"}],
             "tools": [
-                {"name": "Bash", "description": "Run a bash command",
+                {"name": "Bash", "description": "  Run a bash command  \n",
                  "input_schema": {"type": "object"}},
                 {"name": "NoDesc",
                  "input_schema": {"type": "object"}},
-                {"type": "web_search_20250305", "name": "web_search", "max_uses": 8}
+                {"type": "web_search_20250305", "name": "web_search", "max_uses": 8},
+                {"name": "NullDesc", "description": null, "input_schema": {"type": "object"}},
+                {"name": "EmptyDesc", "description": "", "input_schema": {"type": "object"}},
+                {"name": "BlankDesc", "description": " \n\t", "input_schema": {"type": "object"}}
             ]
         });
 
         let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 3);
+        assert_eq!(tools.len(), 6);
         // 带 description 的工具原样保留
         assert_eq!(
             tools[0]["function"]["description"],
-            json!("Run a bash command")
+            json!("  Run a bash command  \n")
         );
-        // 缺 description 的自定义工具与 hosted 工具：省略字段，而不是序列化成 null
-        assert!(tools[1]["function"].get("description").is_none());
-        assert!(tools[2]["function"].get("description").is_none());
+        assert_eq!(tools[1]["function"]["description"], json!("NoDesc"));
+        assert_eq!(tools[2]["function"]["description"], json!("web_search"));
+        assert_eq!(tools[3]["function"]["description"], json!("NullDesc"));
+        assert_eq!(tools[4]["function"]["description"], json!("EmptyDesc"));
+        assert_eq!(tools[5]["function"]["description"], json!("BlankDesc"));
         assert!(tools[1]["function"].get("parameters").is_some());
     }
 

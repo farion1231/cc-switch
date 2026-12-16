@@ -1922,12 +1922,8 @@ pub fn anthropic_to_responses(
                     // 显式 false 保留客户端 schema 的可选语义。
                     "strict": false,
                     "name": tool.get("name").and_then(Value::as_str).unwrap_or(""),
+                    "description": super::transform::tool_description(tool),
                 });
-                // 同 transform.rs：缺失的 description 省略而非输出 null，
-                // 否则严格上游会拒绝整个请求。
-                if let Some(description) = tool.get("description").filter(|d| !d.is_null()) {
-                    response_tool["description"] = description.clone();
-                }
                 response_tool["parameters"] = super::transform::clean_schema(
                     tool.get("input_schema").cloned().unwrap_or(json!({})),
                 );

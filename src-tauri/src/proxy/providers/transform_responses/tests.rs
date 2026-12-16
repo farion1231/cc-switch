@@ -576,25 +576,31 @@ fn test_anthropic_to_responses_marks_function_tools_not_strict() {
 }
 
 #[test]
-fn test_anthropic_to_responses_omits_missing_tool_description() {
+fn test_anthropic_to_responses_uses_tool_name_only_for_blank_descriptions() {
     let input = json!({
         "model": "gpt-4o",
         "max_tokens": 1024,
         "messages": [{"role": "user", "content": "hi"}],
         "tools": [
             {"name": "NoDesc", "input_schema": {"type": "object"}},
-            {"name": "Described", "description": "Has one",
-             "input_schema": {"type": "object"}}
+            {"name": "Described", "description": "  Has one  \n",
+             "input_schema": {"type": "object"}},
+            {"name": "NullDesc", "description": null, "input_schema": {"type": "object"}},
+            {"name": "EmptyDesc", "description": "", "input_schema": {"type": "object"}},
+            {"name": "BlankDesc", "description": " \n\t", "input_schema": {"type": "object"}}
         ]
     });
 
     let result = anthropic_to_responses(input, None, false, false).unwrap();
     let tools = result["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
-    // 缺 description：省略字段而不是序列化成 null（严格上游会 400）
-    assert!(tools[0].get("description").is_none());
+    assert_eq!(tools.len(), 5);
+    assert_eq!(tools[0]["description"], json!("NoDesc"));
+    assert_eq!(tools[0]["strict"], json!(false));
     assert!(tools[0].get("parameters").is_some());
-    assert_eq!(tools[1]["description"], json!("Has one"));
+    assert_eq!(tools[1]["description"], json!("  Has one  \n"));
+    assert_eq!(tools[2]["description"], json!("NullDesc"));
+    assert_eq!(tools[3]["description"], json!("EmptyDesc"));
+    assert_eq!(tools[4]["description"], json!("BlankDesc"));
 }
 
 #[test]
