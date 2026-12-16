@@ -808,10 +808,8 @@ pub(super) fn tool_documents_install_channel(tool: &str, channel: &str, platform
             .any(|method| app_has_direct_installer(tool, method, platform)),
         "yarn" | "bun" | "curl" => app_has_direct_installer(tool, channel, platform),
         "homebrew" => {
-            matches!(platform, "macos" | "linux")
-                && (app_has_direct_installer(tool, "homebrew", "macos")
-                    || app_has_direct_installer(tool, "homebrew", "linux")
-                    || tool == "copilot")
+            app_has_direct_installer(tool, "homebrew", platform)
+                || (platform == "linux" && tool == "copilot")
         }
         "powershell" => {
             app_has_direct_installer(tool, "powershell", platform)
@@ -4174,6 +4172,7 @@ mod tests {
             ("hermes", "nix", "macos", true),
             ("hermes", "npm", "macos", false),
             ("agy", "homebrew", "macos", true),
+            ("agy", "homebrew", "linux", false),
             ("agy", "npm", "windows", false),
             ("omp", "scoop", "windows", false),
             ("omp", "nix", "linux", true),
@@ -4185,6 +4184,7 @@ mod tests {
             ("copilot", "msi", "windows", true),
             ("copilot", "msi", "macos", false),
             ("claude", "msi", "windows", false),
+            ("copilot", "homebrew", "macos", true),
             ("copilot", "homebrew", "linux", true),
             ("copilot", "homebrew", "windows", false),
         ] {

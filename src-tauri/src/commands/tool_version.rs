@@ -244,14 +244,20 @@ pub(super) async fn get_single_tool_version_impl(
         tokio::task::spawn_blocking(move || {
             let local_ref = local_owned.as_deref();
             let source = infer_install_source_for_install(&tool_owned, &launcher, &real);
-            let manual =
-                npm_prerelease_requires_manual_update(&tool_owned, &launcher, &real, local_ref)
-                    || (tool_owned == "opencode"
-                        && opencode_manual_update_for_version(&env_owned, local_ref, || {
-                            Some((launcher.clone(), real.clone()))
-                        })
-                        && (tool_documents_install_channel("opencode", source, &env_owned)
-                            || (env_owned == "linux" && source == "system")));
+            let unmanaged_external = is_unmanaged_external_source(source)
+                || is_standalone_mise_install(&tool_owned, &launcher, &real, source);
+            let manual = !unmanaged_external
+                && (npm_prerelease_requires_manual_update(
+                    &tool_owned,
+                    &launcher,
+                    &real,
+                    local_ref,
+                ) || (tool_owned == "opencode"
+                    && opencode_manual_update_for_version(&env_owned, local_ref, || {
+                        Some((launcher.clone(), real.clone()))
+                    })
+                    && (tool_documents_install_channel("opencode", source, &env_owned)
+                        || (env_owned == "linux" && source == "system"))));
             let supported =
                 installation_supports_update_check(&tool_owned, &launcher, &real, local_ref);
             (manual, supported)
@@ -354,7 +360,9 @@ pub(super) fn installation_supports_update_check(
     }
     let platform = current_install_platform();
     let source = infer_install_source_for_install(tool, launcher, real);
-    if source == "desktop" {
+    if is_unmanaged_external_source(source)
+        || is_standalone_mise_install(tool, launcher, real, source)
+    {
         return false;
     }
     if tool == "opencode"
@@ -366,11 +374,6 @@ pub(super) fn installation_supports_update_check(
     }
     if npm_prerelease_requires_manual_update(tool, launcher, real, local) {
         return tool_documents_install_channel(tool, source, platform);
-    }
-    if is_unmanaged_external_source(source)
-        || is_standalone_mise_install(tool, launcher, real, source)
-    {
-        return false;
     }
     match source {
         "volta" => {
@@ -455,7 +458,18 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    if !installation_supports_update_check(tool, launcher, real, local) {
+    let supported = {
+        let tool = tool.to_owned();
+        let launcher = launcher.to_path_buf();
+        let real = real.to_path_buf();
+        let local = local.map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            installation_supports_update_check(&tool, &launcher, &real, local.as_deref())
+        })
+        .await
+        .unwrap_or(false)
+    };
+    if !supported {
         return None;
     }
     if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
@@ -2059,22 +2073,24 @@ mod tests {
         let home = crate::test_support::TempUserHome::new();
 
         // External unmanaged package managers
-        for (tool, rel) in [
-            ("claude", "Microsoft/WinGet/Links/claude.exe"),
-            ("opencode", "chocolatey/bin/opencode.exe"),
-            ("gemini", "opt/local/bin/gemini"),
-            ("hermes", ".nix-profile/bin/hermes"),
+        for (tool, rel, version) in [
+            ("claude", "Microsoft/WinGet/Links/claude.exe", "1.0.0"),
+            ("opencode", "Microsoft/WinGet/Links/opencode.exe", "2.4.0"),
+            ("opencode", "chocolatey/bin/opencode.exe", "2.4.0"),
+            ("gemini", "opt/local/bin/gemini", "1.0.0"),
+            ("hermes", ".nix-profile/bin/hermes", "1.0.0"),
             (
                 "opencode",
                 ".local/share/mise/installs/opencode/2.4.0/bin/opencode",
+                "2.4.0",
             ),
         ] {
             let p = temp.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, b"MZ\x90\x00").unwrap();
             assert!(
-                !installation_supports_update_check(tool, &p, &p, Some("1.0.0")),
-                "expected unmanaged update check skip for {tool} at {rel}"
+                !installation_supports_update_check(tool, &p, &p, Some(version)),
+                "expected unmanaged update check skip for {tool}@{version} at {rel}"
             );
         }
 
