@@ -363,7 +363,7 @@ export function isSpeedEligible(log: OutputTokensPerSecondInput): boolean {
   );
 }
 
-/** 单条速度（tok/s）= 输出 token ÷ ((耗时 − 首字) / 1000)；不满足条件返回 null。 */
+/** 单条速度（tok/s）= 输出 token ÷ (生成窗口 / 1000)；生成窗口优先取后端记录的 durationMs，否则用耗时 − 首字；不满足条件返回 null。 */
 export function getOutputTokensPerSecond(
   log: OutputTokensPerSecondInput,
 ): number | null {

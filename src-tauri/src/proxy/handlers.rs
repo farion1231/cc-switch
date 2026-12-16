@@ -1981,7 +1981,7 @@ async fn handle_codex_chat_to_responses_transform(
             let start_time = ctx.start_time;
             let session_id = ctx.session_id.clone();
 
-            Some(SseUsageCollector::new_for_converted_stream(
+            let collector = SseUsageCollector::new_for_converted_stream(
                 start_time,
                 Some(codex_stream_usage_event_filter),
                 move |events, first_token_ms, duration_ms| {
@@ -2033,7 +2033,8 @@ async fn handle_codex_chat_to_responses_transform(
                         .await;
                     });
                 },
-            ))
+            );
+            Some(collector.with_hidden_reasoning_tracking())
         } else {
             None
         };
@@ -2672,7 +2673,7 @@ fn build_codex_converted_sse_response(
         let start_time = ctx.start_time;
         let session_id = ctx.session_id.clone();
 
-        Some(SseUsageCollector::new_for_converted_stream(
+        let collector = SseUsageCollector::new_for_converted_stream(
             start_time,
             Some(codex_stream_usage_event_filter),
             move |events, first_token_ms, duration_ms| {
@@ -2718,7 +2719,8 @@ fn build_codex_converted_sse_response(
                     .await;
                 });
             },
-        ))
+        );
+        Some(collector.with_hidden_reasoning_tracking())
     } else {
         None
     };

@@ -50,6 +50,8 @@ struct ZCodeUsageRow {
     reasoning_tokens: i64,
     cache_read_tokens: i64,
     cache_creation_tokens: i64,
+    /// 整次请求总耗时（与 latency_ms 同值）。写入 proxy_request_logs.duration_ms：
+    /// zcode_session 行下它是总耗时，和 proxy 行的「隐藏推理速度窗口覆盖」不同义。
     duration_ms: Option<i64>,
     time_to_first_token_ms: Option<i64>,
     status: String,
@@ -522,6 +524,8 @@ fn insert_zcode_usage_on_conn(
                 cache_read_cost,
                 cache_creation_cost,
                 total_cost,
+                // latency_ms 与 duration_ms 在 zcode_session 下都是整次请求总耗时；
+                // proxy 行的 duration_ms 才是隐藏推理速度窗口覆盖（读侧按 data_source 区分）。
                 row.duration_ms.unwrap_or(0),
                 row.time_to_first_token_ms,
                 row.duration_ms,

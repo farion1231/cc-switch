@@ -165,6 +165,10 @@ pub const SPEED_MAX_TPS: i64 = 10_000;
 /// 速度分母（生成窗口，毫秒）。隐藏推理流（Codex/Responses 的思考帧没下发、
 /// 输出 token 却含 reasoning tokens）由写入侧把完整生成时长记进 `duration_ms`，
 /// 有正数时优先使用；其余行沿用 `latency_ms - first_token_ms`。
+///
+/// 注意 `duration_ms` 跨来源双语义：proxy 行是上述速度窗口覆盖（其余 proxy 行 NULL），
+/// zcode_session 等会话导入行是整次请求总耗时；速度查询用 `data_source = 'proxy'`
+/// 隔离，不会把会话行的总耗时当作速度覆盖。
 fn speed_generation_ms_sql(alias: &str) -> String {
     format!(
         "(CASE WHEN {alias}.duration_ms IS NOT NULL AND {alias}.duration_ms > 0 \
@@ -406,6 +410,8 @@ pub struct RequestLogDetail {
     pub is_streaming: bool,
     pub latency_ms: u64,
     pub first_token_ms: Option<u64>,
+    /// 双语义列：proxy 行是隐藏推理流的速度生成窗口覆盖（其他 proxy 行 NULL）；
+    /// zcode_session 等会话导入行是整次请求总耗时。速度计算仅对 proxy 行采用本列。
     pub duration_ms: Option<u64>,
     pub status_code: u16,
     pub error_message: Option<String>,
