@@ -60,6 +60,9 @@ export interface DeepLinkImportRequest {
   directory?: string;
   branch?: string;
 
+  // 后端合并配置时计算的预览标记，不是链接参数。
+  readonly codexApiKeyModelDiscovery?: boolean;
+
   // Config file fields
   config?: string;
   configFormat?: string;

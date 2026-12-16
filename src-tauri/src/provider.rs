@@ -678,6 +678,13 @@ pub struct ProviderMeta {
     /// Codex OAuth FAST mode: inject `service_tier = "priority"` for ChatGPT Codex requests.
     #[serde(rename = "codexFastMode", skip_serializing_if = "Option::is_none")]
     pub codex_fast_mode: Option<bool>,
+    /// Deep-link request to seed API-key model discovery on direct activation.
+    /// Existing global feature values remain user-owned.
+    #[serde(
+        rename = "codexApiKeyModelDiscovery",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub codex_api_key_model_discovery: Option<bool>,
     /// Codex Responses -> Chat Completions reasoning capability metadata.
     #[serde(rename = "codexChatReasoning", skip_serializing_if = "Option::is_none")]
     pub codex_chat_reasoning: Option<CodexChatReasoningConfig>,

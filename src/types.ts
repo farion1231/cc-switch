@@ -227,6 +227,8 @@ export interface ProviderMeta {
   // Session-based prompt-cache routing for Codex Responses -> Chat conversions.
   // auto enables only for known-compatible upstreams; enabled/disabled are user overrides.
   promptCacheRouting?: PromptCacheRoutingMode;
+  // Deep-link enablement request: seed only a missing feature key on direct Codex activation.
+  codexApiKeyModelDiscovery?: boolean;
   // Codex OAuth FAST mode: injects service_tier="priority" on ChatGPT Codex requests
   codexFastMode?: boolean;
   // Codex Responses -> Chat Completions reasoning capability metadata
