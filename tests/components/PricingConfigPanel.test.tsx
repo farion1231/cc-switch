@@ -44,6 +44,7 @@ const ROWS: ModelPricing[] = [
 
 vi.mock("@/lib/query/usage", () => ({
   useModelPricing: () => ({ data: ROWS, isLoading: false, error: null }),
+  usePricingSyncConfig: () => ({ data: undefined }),
   useDeleteModelPricing: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 

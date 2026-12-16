@@ -2,13 +2,26 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
+import {
+  modelInfoDevQueryOptions,
+  type ModelInfoDevCatalog,
+} from "@/lib/modelInfoDev";
 import { modelsDevQueryOptions, type ModelsDevResponse } from "@/lib/modelsDev";
+import {
+  MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+  pricingSyncConfigQueryOptions,
+} from "@/lib/modelsDevAutoSync";
 import {
   resolveModelMetadata,
   type ModelMetadataSource,
   type PresetModelSource,
   type ResolvedModelMetadata,
 } from "@/lib/modelMetadata";
+import {
+  normalizeModelCatalogSource,
+  type ModelCatalogSource,
+  type ModelsDevSyncState,
+} from "@/types/usage";
 import { useLatestRef } from "./useLatestRef";
 
 const FILLED_TOAST_ID = "model-metadata-filled";
@@ -17,14 +30,15 @@ const FILLED_TOAST_ID = "model-metadata-filled";
  * 表单从拉取列表里选中模型后，调 `fill(modelId, apply)` 补这一行空着的参数。
  *
  * `apply(metadata)` 把参数补进当时仍是这个模型的那一行并提交，返回是否真的改动
- * 了字段。它会被调用最多两次：当场一次（同地址预设 + 已缓存的 models.dev），
- * models.dev 数据晚到时再一次，所以调用方先提交「改模型 ID」，`apply` 读最新的
+ * 了字段。它会被调用最多两次：当场一次（同地址预设 + 已缓存的目录数据），
+ * 远程目录数据晚到时再一次，所以调用方先提交「改模型 ID」，`apply` 读最新的
  * 行、确认模型没被用户改掉、只补空字段。有改动时由这里提示用户核对；同一轮里
  * 补了几个模型（批量添加、两次先后到达）只合并成一条提示。从选择弹窗加入的模型
  * 传 `silent`：弹窗里已经显示过这些参数，不再提示。
  *
- * `prefetch` 为真（已经拉过模型列表）时提前下载 models.dev，和价格导入共用同
- * 一份查询缓存；离线或下载失败时只用预设里的值，不打扰用户。
+ * `prefetch` 为真（已经拉过模型列表）时只预取当前选定的数据源（models.dev 或
+ * modelinfo.dev 二选一），和价格导入共用同一份查询缓存；离线或下载失败时只用
+ * 预设里的值，不打扰用户。
  */
 export function useModelMetadataFill({
   baseUrl,
@@ -37,10 +51,41 @@ export function useModelMetadataFill({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // 只下载不订阅：表单不读这份数据，数据到了也不必重渲染。
+
+  const resolveActiveSource =
+    useCallback(async (): Promise<ModelCatalogSource> => {
+      const cached = queryClient.getQueryData<ModelsDevSyncState>(
+        MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+      );
+      if (cached) {
+        return normalizeModelCatalogSource(cached.config.source);
+      }
+      try {
+        const fetched = await queryClient.fetchQuery(
+          pricingSyncConfigQueryOptions,
+        );
+        return normalizeModelCatalogSource(fetched.config.source);
+      } catch {
+        return "models.dev";
+      }
+    }, [queryClient]);
+
+  // 只下载当前数据源不订阅：表单不读这份数据，数据到了也不必重渲染。
   useEffect(() => {
-    if (prefetch) void queryClient.prefetchQuery(modelsDevQueryOptions);
-  }, [prefetch, queryClient]);
+    if (!prefetch) return;
+    let active = true;
+    void resolveActiveSource().then((source) => {
+      if (!active) return;
+      if (source === "modelinfo.dev") {
+        void queryClient.prefetchQuery(modelInfoDevQueryOptions);
+      } else {
+        void queryClient.prefetchQuery(modelsDevQueryOptions);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [prefetch, queryClient, resolveActiveSource]);
 
   const baseUrlRef = useLatestRef(baseUrl);
   const presetsRef = useLatestRef(presets);
@@ -61,19 +106,24 @@ export function useModelMetadataFill({
       batch.timer = setTimeout(() => {
         const models = [...batch.models];
         const fromPreset = batch.sources.has("preset");
-        const fromModelsDev = batch.sources.has("models-dev");
+        const remoteSource = batch.sources.has("modelinfo-dev")
+          ? "modelinfo.dev"
+          : batch.sources.has("models-dev")
+            ? "models.dev"
+            : null;
         batch.models.clear();
         batch.sources.clear();
         const source =
-          fromPreset && fromModelsDev
+          fromPreset && remoteSource
             ? t("providerForm.modelMetadataSourceBoth", {
-                defaultValue: "预设和 models.dev",
+                source: remoteSource,
+                defaultValue: `预设和 ${remoteSource}`,
               })
             : fromPreset
               ? t("providerForm.modelMetadataSourcePreset", {
                   defaultValue: "预设",
                 })
-              : "models.dev";
+              : (remoteSource ?? "models.dev");
         toast.info(
           models.length === 1
             ? t("providerForm.modelMetadataFilled", {
@@ -105,11 +155,15 @@ export function useModelMetadataFill({
         silent?: boolean;
       },
     ): void => {
-      const resolve = (modelsDev?: ModelsDevResponse) =>
+      const resolve = (catalog?: {
+        modelsDev?: ModelsDevResponse;
+        modelInfoDev?: ModelInfoDevCatalog;
+      }) =>
         resolveModelMetadata(modelId, {
           baseUrl: options?.baseUrl || baseUrlRef.current,
           presets: presetsRef.current(),
-          modelsDev,
+          modelsDev: catalog?.modelsDev,
+          modelInfoDev: catalog?.modelInfoDev,
         });
       const run = (metadata: ResolvedModelMetadata | null) => {
         if (metadata && apply(metadata) && !options?.silent) {
@@ -117,16 +171,43 @@ export function useModelMetadataFill({
         }
       };
 
-      const cached = queryClient.getQueryData(modelsDevQueryOptions.queryKey);
-      run(resolve(cached));
-      if (cached) return;
-      queryClient
-        .fetchQuery(modelsDevQueryOptions)
-        .then((data) => run(resolve(data)))
+      const cachedConfig = queryClient.getQueryData<ModelsDevSyncState>(
+        MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+      );
+      const cachedSource = normalizeModelCatalogSource(
+        cachedConfig?.config.source,
+      );
+      const cachedModelsDev =
+        cachedSource === "models.dev"
+          ? queryClient.getQueryData(modelsDevQueryOptions.queryKey)
+          : undefined;
+      const cachedModelInfoDev =
+        cachedSource === "modelinfo.dev"
+          ? queryClient.getQueryData(modelInfoDevQueryOptions.queryKey)
+          : undefined;
+
+      run(
+        resolve({
+          modelsDev: cachedModelsDev,
+          modelInfoDev: cachedModelInfoDev,
+        }),
+      );
+      if (cachedConfig && (cachedModelsDev || cachedModelInfoDev)) return;
+
+      void resolveActiveSource()
+        .then((source) =>
+          source === "modelinfo.dev"
+            ? queryClient
+                .fetchQuery(modelInfoDevQueryOptions)
+                .then((modelInfoDev) => run(resolve({ modelInfoDev })))
+            : queryClient
+                .fetchQuery(modelsDevQueryOptions)
+                .then((modelsDev) => run(resolve({ modelsDev }))),
+        )
         .catch(() => {
-          // 离线或 models.dev 不可用：保持预设值补过的样子。
+          // 离线或数据源不可用：保持预设值补过的样子。
         });
     },
-    [baseUrlRef, notify, presetsRef, queryClient],
+    [baseUrlRef, notify, presetsRef, queryClient, resolveActiveSource],
   );
 }

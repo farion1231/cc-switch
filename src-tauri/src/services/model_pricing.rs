@@ -39,9 +39,20 @@ pub struct ModelPricingInfo {
     pub cache_creation_cost_per_million: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ModelCatalogSource {
+    #[default]
+    #[serde(rename = "models.dev")]
+    ModelsDev,
+    #[serde(rename = "modelinfo.dev")]
+    ModelInfoDev,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelsDevSyncConfig {
+    #[serde(default)]
+    pub source: ModelCatalogSource,
     #[serde(default = "default_true")]
     pub auto_sync_enabled: bool,
     #[serde(default = "default_true")]
@@ -59,6 +70,7 @@ pub struct ModelsDevSyncConfig {
 impl Default for ModelsDevSyncConfig {
     fn default() -> Self {
         Self {
+            source: ModelCatalogSource::ModelsDev,
             auto_sync_enabled: true,
             include_common_models: true,
             selected_model_keys: Vec::new(),
@@ -354,15 +366,74 @@ pub fn record_models_dev_sync_result(
 }
 
 const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
+const MODELINFO_DEV_MODELS_URL: &str = "https://modelinfo.dev/v1/models";
+const MODELINFO_DEV_VENDORS_URL: &str = "https://modelinfo.dev/v1/vendors";
 /// 整次请求（含读完响应体）的上限。gzip 后约 600KB，但跨境链路或代理慢时 15s 读不完，
 /// 读到一半超时 reqwest 只报「error decoding response body」（#9262），所以放宽到 60s。
 const MODELS_DEV_FETCH_TIMEOUT_SECS: u64 = 60;
-/// 响应大小上限：models.dev api.json 实际几 MB，超限视为异常响应
+/// 响应大小上限：目录 JSON 实际几 MB，超限视为异常响应
 const MODELS_DEV_MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
-/// 校验 models.dev 响应大小是否超限
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfoDevPayload {
+    pub models: String,
+    pub vendors: Option<String>,
+}
+
+/// 校验目录响应大小是否超限
 fn is_models_dev_response_too_large(len: usize) -> bool {
     len > MODELS_DEV_MAX_RESPONSE_BYTES
+}
+
+/// 拉取远程模型目录 JSON（走全局代理客户端，显式声明 gzip，并限制响应体积）。
+async fn fetch_catalog_json(url: &str, source_label: &str) -> Result<String, String> {
+    let client = crate::proxy::http_client::get();
+    let mut response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+        .timeout(Duration::from_secs(MODELS_DEV_FETCH_TIMEOUT_SECS))
+        .send()
+        .await
+        .map_err(|error| {
+            format!(
+                "Request to {source_label} failed: {}",
+                crate::proxy::error::describe_reqwest_error(error)
+            )
+        })?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("{source_label} returned HTTP {status}"));
+    }
+
+    let encoding = crate::proxy::content_encoding::get_content_encoding(response.headers());
+
+    if let Some(len) = response.content_length() {
+        if is_models_dev_response_too_large(len as usize) {
+            return Err(format!(
+                "{source_label} response too large: {len} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})"
+            ));
+        }
+    }
+
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        format!(
+            "Failed to read {source_label} response: {}",
+            crate::proxy::error::describe_reqwest_error(error)
+        )
+    })? {
+        if append_models_dev_chunk(&mut buf, &chunk).is_err() {
+            return Err(format!(
+                "{source_label} response too large: {} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})",
+                buf.len()
+            ));
+        }
+    }
+
+    let body = decode_models_dev_body(encoding.as_deref(), buf, source_label)?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// 拉取 models.dev 数据（api.json），定价同步与表单的模型参数补全共用。
@@ -372,58 +443,35 @@ fn is_models_dev_response_too_large(len: usize) -> bool {
 /// 原样传输，代理环境下很容易在读响应体时超时。
 /// 返回解压后的 JSON 字符串，由前端解析为 ModelsDevResponse。
 pub async fn fetch_models_dev() -> Result<String, String> {
-    let client = crate::proxy::http_client::get();
-    let mut response = client
-        .get(MODELS_DEV_API_URL)
-        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
-        .timeout(Duration::from_secs(MODELS_DEV_FETCH_TIMEOUT_SECS))
-        .send()
-        .await
-        .map_err(|error| {
-            format!(
-                "Request to models.dev failed: {}",
-                crate::proxy::error::describe_reqwest_error(error)
-            )
-        })?;
-
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("models.dev returned HTTP {status}"));
-    }
-
-    let encoding = crate::proxy::content_encoding::get_content_encoding(response.headers());
-
-    if let Some(len) = response.content_length() {
-        if is_models_dev_response_too_large(len as usize) {
-            return Err(format!(
-                "models.dev response too large: {len} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})"
-            ));
-        }
-    }
-
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        format!(
-            "Failed to read models.dev response: {}",
-            crate::proxy::error::describe_reqwest_error(error)
-        )
-    })? {
-        if append_models_dev_chunk(&mut buf, &chunk).is_err() {
-            return Err(format!(
-                "models.dev response too large: {} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})",
-                buf.len()
-            ));
-        }
-    }
-
-    let body = decode_models_dev_body(encoding.as_deref(), buf)?;
-    Ok(String::from_utf8_lossy(&body).into_owned())
+    fetch_catalog_json(MODELS_DEV_API_URL, "models.dev").await
 }
 
-/// 按响应声明的 content-encoding 解压 models.dev 响应体，解压输出同样受
+/// 拉取 modelinfo.dev 数据（/v1/models 与 /v1/vendors）。
+/// `/v1/vendors` 仅用于厂商显示名映射，失败时降级为 None，不影响 `/v1/models` 使用。
+pub async fn fetch_modelinfo_dev() -> Result<ModelInfoDevPayload, String> {
+    let (models_res, vendors_res) = tokio::join!(
+        fetch_catalog_json(MODELINFO_DEV_MODELS_URL, "modelinfo.dev"),
+        fetch_catalog_json(MODELINFO_DEV_VENDORS_URL, "modelinfo.dev"),
+    );
+    let models = models_res?;
+    let vendors = match vendors_res {
+        Ok(raw) => Some(raw),
+        Err(error) => {
+            log::warn!("拉取 modelinfo.dev /v1/vendors 失败，将回退使用 owned_by: {error}");
+            None
+        }
+    };
+    Ok(ModelInfoDevPayload { models, vendors })
+}
+
+/// 按响应声明的 content-encoding 解压目录响应体，解压输出同样受
 /// `MODELS_DEV_MAX_RESPONSE_BYTES` 约束。请求只声明了 gzip，出现不支持的
 /// 编码时直接报错，不能把压缩字节当 JSON 交给前端。
-fn decode_models_dev_body(encoding: Option<&str>, body: Vec<u8>) -> Result<Vec<u8>, String> {
+fn decode_models_dev_body(
+    encoding: Option<&str>,
+    body: Vec<u8>,
+    source_label: &str,
+) -> Result<Vec<u8>, String> {
     let Some(encoding) = encoding else {
         return Ok(body);
     };
@@ -433,8 +481,8 @@ fn decode_models_dev_body(encoding: Option<&str>, body: Vec<u8>) -> Result<Vec<u
         MODELS_DEV_MAX_RESPONSE_BYTES,
     ) {
         Ok(decompressed) => decompressed
-            .ok_or_else(|| format!("Unsupported models.dev content-encoding: {encoding}")),
-        Err(error) => Err(format!("Failed to decompress models.dev response: {error}")),
+            .ok_or_else(|| format!("Unsupported {source_label} content-encoding: {encoding}")),
+        Err(error) => Err(format!("Failed to decompress {source_label} response: {error}")),
     }
 }
 
@@ -659,6 +707,25 @@ mod tests {
 
             let state = get_models_dev_sync_state(db).expect("sync state");
             assert!(!state.config.auto_sync_enabled);
+            assert_eq!(state.config.source, ModelCatalogSource::ModelsDev);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn persists_model_catalog_source_selection() {
+        with_test_home(|db, path| {
+            let config = ModelsDevSyncConfig {
+                source: ModelCatalogSource::ModelInfoDev,
+                ..ModelsDevSyncConfig::default()
+            };
+            save_models_dev_sync_config(db, config).expect("save source");
+
+            let state = get_models_dev_sync_state(db).expect("reload source");
+            assert_eq!(state.config.source, ModelCatalogSource::ModelInfoDev);
+
+            let content = fs::read_to_string(path).expect("read pricing file");
+            assert!(content.contains(r#""source": "modelinfo.dev""#));
         });
     }
 
@@ -871,6 +938,7 @@ mod tests {
     fn recording_sync_result_preserves_user_selection_and_switches() {
         with_test_home(|db, _path| {
             let config = ModelsDevSyncConfig {
+                source: ModelCatalogSource::ModelInfoDev,
                 auto_sync_enabled: false,
                 include_common_models: false,
                 selected_model_keys: vec!["relay/custom-model".to_string()],
@@ -882,6 +950,7 @@ mod tests {
 
             record_models_dev_sync_result(db, Some(456), None).expect("record success");
             let state = get_models_dev_sync_state(db).expect("read sync state");
+            assert_eq!(state.config.source, config.source);
             assert_eq!(state.config.auto_sync_enabled, config.auto_sync_enabled);
             assert_eq!(
                 state.config.include_common_models,
@@ -927,7 +996,7 @@ mod tests {
     #[test]
     fn models_dev_decode_passes_through_plain_body() {
         let body = br#"{"schema_version":1}"#.to_vec();
-        let decoded = decode_models_dev_body(None, body.clone()).expect("pass through");
+        let decoded = decode_models_dev_body(None, body.clone(), "models.dev").expect("pass through");
         assert_eq!(decoded, body);
     }
 
@@ -938,14 +1007,16 @@ mod tests {
         std::io::Write::write_all(&mut encoder, payload).expect("gzip encode");
         let compressed = encoder.finish().expect("finish gzip");
 
-        let decoded = decode_models_dev_body(Some("gzip"), compressed).expect("gunzip");
+        let decoded =
+            decode_models_dev_body(Some("gzip"), compressed, "models.dev").expect("gunzip");
         assert_eq!(decoded, payload);
     }
 
     #[test]
     fn models_dev_decode_rejects_unsupported_encoding() {
         // 不能把压缩字节当 JSON 透传给前端
-        let err = decode_models_dev_body(Some("snappy"), vec![0, 1, 2]).expect_err("reject");
+        let err = decode_models_dev_body(Some("snappy"), vec![0, 1, 2], "models.dev")
+            .expect_err("reject");
         assert!(err.contains("Unsupported models.dev content-encoding"));
     }
 
@@ -957,7 +1028,8 @@ mod tests {
         std::io::Write::write_all(&mut encoder, &payload).expect("gzip encode");
         let compressed = encoder.finish().expect("finish gzip");
 
-        let err = decode_models_dev_body(Some("gzip"), compressed).expect_err("too large");
+        let err = decode_models_dev_body(Some("gzip"), compressed, "models.dev")
+            .expect_err("too large");
         assert!(err.contains("Failed to decompress models.dev response"));
     }
 }

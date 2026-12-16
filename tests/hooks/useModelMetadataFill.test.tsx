@@ -140,4 +140,67 @@ describe("useModelMetadataFill", () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(toastInfo).not.toHaveBeenCalled();
   });
+
+  it("fetches only modelinfo.dev when the active catalog source is modelinfo.dev", async () => {
+    let calledModelsDev = false;
+    let calledModelInfoDev = false;
+    server.use(
+      http.post("http://tauri.local/get_models_dev_sync_config", () =>
+        HttpResponse.json({
+          configPath: "/x",
+          config: {
+            source: "modelinfo.dev",
+            autoSyncEnabled: true,
+            includeCommonModels: true,
+            selectedModelKeys: [],
+            excludedCommonModelKeys: [],
+            lastSyncAt: null,
+            lastSyncError: null,
+          },
+        }),
+      ),
+      http.post("http://tauri.local/fetch_models_dev", () => {
+        calledModelsDev = true;
+        return HttpResponse.error();
+      }),
+      http.post("http://tauri.local/fetch_modelinfo_dev", () => {
+        calledModelInfoDev = true;
+        return HttpResponse.json({
+          models: JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "model-x",
+                owned_by: "example",
+                limits: { context: 1000000, output: 64000 },
+                info: { status: "active" },
+              },
+            ],
+          }),
+          vendors: null,
+        });
+      }),
+    );
+
+    toastInfo.mockClear();
+    const { result } = renderFill();
+    const apply = vi.fn(() => true);
+
+    result.current("model-x", apply);
+
+    await waitFor(() =>
+      expect(apply).toHaveBeenLastCalledWith({
+        contextWindow: 500000,
+        maxOutputTokens: 64000,
+        sources: ["preset", "modelinfo-dev"],
+      }),
+    );
+    await waitFor(() => expect(toastInfo).toHaveBeenCalledTimes(1));
+    expect(toastInfo).toHaveBeenCalledWith(
+      "已补全 model-x 的上下文等参数（来源：预设和 modelinfo.dev），请核对",
+      { id: "model-metadata-filled" },
+    );
+    expect(calledModelInfoDev).toBe(true);
+    expect(calledModelsDev).toBe(false);
+  });
 });

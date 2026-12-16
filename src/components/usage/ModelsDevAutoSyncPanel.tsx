@@ -44,10 +44,13 @@ import { settingsApi } from "@/lib/api/settings";
 import { usageApi } from "@/lib/api/usage";
 import {
   MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+  pricingSyncConfigQueryOptions,
   syncModelsDevPricing,
 } from "@/lib/modelsDevAutoSync";
+import { isModelInfoKey, modelInfoDevQueryOptions } from "@/lib/modelInfoDev";
 import { modelsDevQueryOptions } from "@/lib/modelsDev";
 import {
+  flattenModelInfoModels,
   flattenModels,
   formatPrice,
   getCommonModelKeys,
@@ -55,7 +58,12 @@ import {
 } from "@/lib/modelsDevPricing";
 import { usageKeys } from "@/lib/query/usage";
 import { formatRelativeTime } from "./format";
-import type { ModelsDevSyncConfig, ModelsDevSyncState } from "@/types/usage";
+import {
+  MODEL_CATALOG_SOURCES,
+  normalizeModelCatalogSource,
+  type ModelsDevSyncConfig,
+  type ModelsDevSyncState,
+} from "@/types/usage";
 import { isTextEditableTarget } from "@/utils/domUtils";
 
 const DEFAULT_VISIBLE_ROWS = 80;
@@ -69,25 +77,57 @@ interface AutoSyncDialogProps {
 
 function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
   const { t } = useTranslation();
+  const source = normalizeModelCatalogSource(state.config.source);
+  const matchesActiveSource = (key: string) =>
+    source === "modelinfo.dev" ? isModelInfoKey(key) : !isModelInfoKey(key);
+
   const [search, setSearch] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
   const [includeCommonModels, setIncludeCommonModels] = useState(
     state.config.includeCommonModels,
   );
   const [selectedModelKeys, setSelectedModelKeys] = useState(
-    () => new Set(state.config.selectedModelKeys),
+    () => new Set(state.config.selectedModelKeys.filter(matchesActiveSource)),
   );
   const [excludedCommonModelKeys, setExcludedCommonModelKeys] = useState(
-    () => new Set(state.config.excludedCommonModelKeys),
+    () =>
+      new Set(state.config.excludedCommonModelKeys.filter(matchesActiveSource)),
   );
   const [isSaving, setIsSaving] = useState(false);
 
-  const { data, isLoading, error, refetch } = useQuery({
+  const modelsDevQuery = useQuery({
     ...modelsDevQueryOptions,
+    enabled: source === "models.dev",
     retry: 1,
   });
-  const entries = useMemo(() => (data ? flattenModels(data) : []), [data]);
-  const commonModelKeys = useMemo(() => getCommonModelKeys(entries), [entries]);
+  const modelInfoDevQuery = useQuery({
+    ...modelInfoDevQueryOptions,
+    enabled: source === "modelinfo.dev",
+    retry: 1,
+  });
+  const isLoading =
+    source === "modelinfo.dev"
+      ? modelInfoDevQuery.isLoading
+      : modelsDevQuery.isLoading;
+  const error =
+    source === "modelinfo.dev" ? modelInfoDevQuery.error : modelsDevQuery.error;
+  const refetch =
+    source === "modelinfo.dev"
+      ? modelInfoDevQuery.refetch
+      : modelsDevQuery.refetch;
+
+  const entries = useMemo(() => {
+    if (source === "modelinfo.dev") {
+      return modelInfoDevQuery.data
+        ? flattenModelInfoModels(modelInfoDevQuery.data)
+        : [];
+    }
+    return modelsDevQuery.data ? flattenModels(modelsDevQuery.data) : [];
+  }, [modelInfoDevQuery.data, modelsDevQuery.data, source]);
+  const commonModelKeys = useMemo(
+    () => getCommonModelKeys(entries, source),
+    [entries, source],
+  );
 
   const effectiveSelectedKeys = useMemo(() => {
     const selected = new Set(selectedModelKeys);
@@ -187,11 +227,22 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
   const save = async () => {
     setIsSaving(true);
     try {
+      const preservedSelected = state.config.selectedModelKeys.filter(
+        (key) => !matchesActiveSource(key),
+      );
+      const preservedExcluded = state.config.excludedCommonModelKeys.filter(
+        (key) => !matchesActiveSource(key),
+      );
       const config: ModelsDevSyncConfig = {
         ...state.config,
+        source,
         includeCommonModels,
-        selectedModelKeys: Array.from(selectedModelKeys).sort(),
-        excludedCommonModelKeys: Array.from(excludedCommonModelKeys).sort(),
+        selectedModelKeys: Array.from(
+          new Set([...preservedSelected, ...selectedModelKeys]),
+        ).sort(),
+        excludedCommonModelKeys: Array.from(
+          new Set([...preservedExcluded, ...excludedCommonModelKeys]),
+        ).sort(),
       };
       await usageApi.saveModelsDevSyncConfig(config);
       onSaved({ ...state, config });
@@ -256,7 +307,7 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
           ) : error ? (
             <Notice
               tone="danger"
-              title={`${t("usage.modelsDevLoadError")}: ${String(error)}`}
+              title={`${t("usage.modelsDevLoadError", { source })}: ${String(error)}`}
               actions={
                 <Button
                   variant="neutral"
@@ -456,11 +507,9 @@ export function ModelsDevAutoSyncPanel() {
   const [isReloading, setIsReloading] = useState(false);
   const [showEnableConfirm, setShowEnableConfirm] = useState(false);
 
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
-    queryFn: usageApi.getModelsDevSyncConfig,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const { data, isLoading, error, refetch } = useQuery(
+    pricingSyncConfigQueryOptions,
+  );
 
   const updateCachedState = (state: ModelsDevSyncState) => {
     queryClient.setQueryData(MODELS_DEV_SYNC_CONFIG_QUERY_KEY, state);
@@ -565,6 +614,7 @@ export function ModelsDevAutoSyncPanel() {
     );
   }
 
+  const source = normalizeModelCatalogSource(data.config.source);
   const enabled = data.config.autoSyncEnabled;
   const lastSync = data.config.lastSyncAt
     ? t("usage.pricing.lastSync", {
@@ -574,6 +624,17 @@ export function ModelsDevAutoSyncPanel() {
   const lastSyncTitle = data.config.lastSyncAt
     ? new Date(data.config.lastSyncAt).toLocaleString(i18n.resolvedLanguage)
     : undefined;
+
+  const handleSourceChange = (nextValue: string) => {
+    const nextSource = normalizeModelCatalogSource(nextValue);
+    if (nextSource === source) return;
+    void saveConfig({
+      ...data.config,
+      source: nextSource,
+      lastSyncAt: null,
+      lastSyncError: null,
+    });
+  };
 
   const handleAutoSyncChange = (autoSyncEnabled: boolean) => {
     if (autoSyncEnabled) {
@@ -596,13 +657,16 @@ export function ModelsDevAutoSyncPanel() {
             <div className="flex min-w-0 items-center gap-0.5">
               <span className="truncate text-body font-semibold text-fg-1">
                 {t("usage.pricing.modelsDevTitle", {
+                  source,
                   status: enabled
                     ? t("usage.modelsDevAutoSync.enabled")
                     : t("usage.modelsDevAutoSync.disabled"),
                 })}
               </span>
-              <HelpTip title={t("usage.pricing.modelsDevHelpTitle")}>
-                {t("usage.pricing.modelsDevHelp")}
+              <HelpTip
+                title={t("usage.pricing.modelsDevHelpTitle", { source })}
+              >
+                {t("usage.pricing.modelsDevHelp", { source })}
               </HelpTip>
             </div>
             <span
@@ -615,11 +679,30 @@ export function ModelsDevAutoSyncPanel() {
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Select
+              value={source}
+              onValueChange={handleSourceChange}
+              disabled={isSaving || isSyncing}
+            >
+              <SelectTrigger
+                className="h-7 w-[124px] text-caption"
+                aria-label={t("usage.pricing.sourceLabel")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MODEL_CATALOG_SOURCES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {item}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Switch
               checked={enabled}
               disabled={isSaving}
               onCheckedChange={handleAutoSyncChange}
-              aria-label={t("usage.modelsDevAutoSync.title")}
+              aria-label={t("usage.modelsDevAutoSync.title", { source })}
             />
             <Button
               type="button"
@@ -712,7 +795,7 @@ export function ModelsDevAutoSyncPanel() {
       <ConfirmDialog
         isOpen={showEnableConfirm}
         title={t("usage.modelsDevAutoSync.enableConfirmTitle")}
-        message={t("usage.modelsDevAutoSync.enableConfirmMessage")}
+        message={t("usage.modelsDevAutoSync.enableConfirmMessage", { source })}
         confirmText={t("usage.modelsDevAutoSync.enableConfirmAction")}
         variant="destructive"
         onConfirm={() => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { normalizeModelsDevModelId } from "@/lib/modelsDev";
 import {
+  flattenModelInfoModels,
   flattenModels,
   formatPrice,
   getCommonModelKeys,
@@ -322,5 +323,167 @@ describe("flattenModels", () => {
       displayName: "GPT-5 Official",
       inputCostPerMillion: "1",
     });
+  });
+});
+
+describe("flattenModelInfoModels", () => {
+  it("extracts USD 1M_tokens pricing, maps vendor names, and filters retired/non-text models", () => {
+    const entries = flattenModelInfoModels({
+      vendors: {
+        openai: { id: "openai", name: "OpenAI" },
+        zhipu: { id: "zhipu", name: "Zhipu AI" },
+      },
+      models: [
+        {
+          id: "gpt-5",
+          owned_by: "openai",
+          name: "GPT-5",
+          api: { types: ["chat", "responses"] },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          info: { status: "active", release_date: "2026-08-01" },
+          prices: [
+            {
+              currency: "USD",
+              unit: "1M_tokens",
+              input: 1.25,
+              output: 10,
+              cache_read: 0.125,
+              cache_write: null,
+            },
+          ],
+        },
+        {
+          id: "glm-5",
+          owned_by: "zhipu",
+          name: "GLM-5",
+          api: { types: ["chat"] },
+          modalities: { input: ["text"], output: ["text"] },
+          info: { status: "active", release_date: "2026-02-12" },
+          prices: [
+            { currency: "CNY", unit: "1M_tokens", input: 4, output: 18 },
+            {
+              currency: "USD",
+              unit: "1M_tokens",
+              input: 1,
+              output: 3.2,
+              cache_read: 0.2,
+            },
+          ],
+        },
+        {
+          id: "cny-only-model",
+          owned_by: "zhipu",
+          api: { types: ["chat"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-09-01" },
+          prices: [{ currency: "CNY", unit: "1M_tokens", input: 2, output: 6 }],
+        },
+        {
+          id: "retired-model",
+          owned_by: "openai",
+          api: { types: ["chat"] },
+          modalities: { output: ["text"] },
+          info: { status: "retired", release_date: "2025-01-01" },
+          prices: [{ currency: "USD", unit: "1M_tokens", input: 1, output: 2 }],
+        },
+        {
+          id: "glm-ocr",
+          owned_by: "zhipu",
+          api: { types: ["ocr"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-09-01" },
+          prices: [
+            { currency: "USD", unit: "1M_tokens", input: 0.1, output: 0.2 },
+          ],
+        },
+        {
+          id: "per-request-model",
+          owned_by: "google",
+          api: { types: ["generate"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-09-01" },
+          prices: [{ currency: "USD", unit: "request", input: 0.1 }],
+        },
+      ],
+    });
+
+    expect(entries.map((entry) => entry.key)).toEqual([
+      "modelinfo:openai/gpt-5",
+      "modelinfo:zhipu/glm-5",
+    ]);
+    expect(entries[0]).toMatchObject({
+      providerId: "openai",
+      providerName: "OpenAI",
+      normalizedId: "gpt-5",
+      input: 1.25,
+      output: 10,
+      cacheRead: 0.125,
+      cacheWrite: 0,
+    });
+    expect(entries[1]).toMatchObject({
+      providerId: "zhipu",
+      providerName: "Zhipu AI",
+      input: 1,
+      output: 3.2,
+    });
+  });
+
+  it("uses modelinfo.dev vendor mapping for common model families", () => {
+    const entries = flattenModelInfoModels({
+      vendors: {},
+      models: [
+        {
+          id: "longcat-2.0",
+          owned_by: "meituan",
+          api: { types: ["chat"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-05-01" },
+          prices: [
+            { currency: "USD", unit: "1M_tokens", input: 0.75, output: 2.95 },
+          ],
+        },
+        {
+          id: "kimi-k3",
+          owned_by: "moonshot",
+          api: { types: ["chat"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-05-01" },
+          prices: [
+            { currency: "USD", unit: "1M_tokens", input: 3, output: 15 },
+          ],
+        },
+        {
+          id: "minimax-m4",
+          owned_by: "minimax",
+          api: { types: ["chat"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-05-01" },
+          prices: [
+            { currency: "USD", unit: "1M_tokens", input: 0.8, output: 3.1 },
+          ],
+        },
+        {
+          id: "glm-5.4",
+          owned_by: "zhipu",
+          api: { types: ["chat"] },
+          modalities: { output: ["text"] },
+          info: { status: "active", release_date: "2026-05-01" },
+          prices: [
+            { currency: "USD", unit: "1M_tokens", input: 1.4, output: 4.4 },
+          ],
+        },
+      ],
+    });
+
+    const common = getCommonModelKeys(entries, "modelinfo.dev");
+    expect(common).toEqual(
+      new Set([
+        "modelinfo:meituan/longcat-2.0",
+        "modelinfo:moonshot/kimi-k3",
+        "modelinfo:minimax/minimax-m4",
+        "modelinfo:zhipu/glm-5.4",
+      ]),
+    );
+    expect(getCommonModelKeys(entries, "models.dev").size).toBe(0);
   });
 });

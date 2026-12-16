@@ -199,4 +199,90 @@ describe("syncModelsDevPricing", () => {
     await expect(syncModelsDevPricing()).rejects.toThrow("offline");
     expect(recordModelsDevSyncResult).toHaveBeenCalledWith(null, "offline");
   });
+
+  it("fetches and imports only modelinfo.dev when source is modelinfo.dev", async () => {
+    const modelInfoState = {
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev" as const,
+        selectedModelKeys: ["modelinfo:relay/custom-info"],
+      },
+    };
+    getModelsDevSyncConfig.mockResolvedValue(modelInfoState);
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "fetch_modelinfo_dev") {
+        throw new Error(`Unexpected command: ${command}`);
+      }
+      return {
+        vendors: JSON.stringify({
+          object: "list",
+          data: [{ id: "zhipu", name: "Zhipu AI" }],
+        }),
+        models: JSON.stringify({
+          object: "list",
+          data: [
+            {
+              id: "glm-5",
+              owned_by: "zhipu",
+              name: "GLM-5",
+              api: { types: ["chat"] },
+              modalities: { output: ["text"] },
+              info: { status: "active", release_date: "2026-02-12" },
+              prices: [
+                { currency: "USD", unit: "1M_tokens", input: 1, output: 3.2 },
+              ],
+            },
+            {
+              id: "custom-info",
+              owned_by: "relay",
+              name: "Custom Info",
+              api: { types: ["chat"] },
+              modalities: { output: ["text"] },
+              info: { status: "active", release_date: "2026-01-01" },
+              prices: [
+                { currency: "USD", unit: "1M_tokens", input: 0.4, output: 0.8 },
+              ],
+            },
+          ],
+        }),
+      };
+    });
+
+    const result = await syncModelsDevPricing();
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("fetch_modelinfo_dev");
+    expect(updateModelPricingBatch).toHaveBeenCalledWith([
+      expect.objectContaining({ modelId: "glm-5", inputCostPerMillion: "1" }),
+      expect.objectContaining({
+        modelId: "custom-info",
+        inputCostPerMillion: "0.4",
+      }),
+    ]);
+    expect(result).toMatchObject({ skipped: false, selected: 2, imported: 2 });
+  });
+
+  it("aborts startup sync if the user switches source while downloading", async () => {
+    getModelsDevSyncConfig.mockResolvedValueOnce(state).mockResolvedValueOnce({
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev",
+        lastSyncAt: 999,
+      },
+    });
+
+    const result = await syncModelsDevPricing();
+
+    expect(result).toEqual({
+      skipped: true,
+      selected: 0,
+      imported: 0,
+      changed: 0,
+      syncedAt: 999,
+    });
+    expect(updateModelPricingBatch).not.toHaveBeenCalled();
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
+  });
 });

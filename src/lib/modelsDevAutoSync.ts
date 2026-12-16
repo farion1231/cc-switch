@@ -1,11 +1,19 @@
+import { queryOptions } from "@tanstack/react-query";
 import { usageApi } from "@/lib/api/usage";
+import { fetchModelInfoDev } from "@/lib/modelInfoDev";
 import { fetchModelsDev } from "@/lib/modelsDev";
 import {
+  flattenModelInfoModels,
   flattenModels,
   resolveModelsDevSelection,
   toModelPricing,
 } from "@/lib/modelsDevPricing";
-import type { ModelsDevSyncState } from "@/types/usage";
+import {
+  DEFAULT_MODEL_CATALOG_SOURCE,
+  normalizeModelCatalogSource,
+  type ModelCatalogSource,
+  type ModelsDevSyncState,
+} from "@/types/usage";
 
 export interface ModelsDevSyncResult {
   skipped: boolean;
@@ -18,7 +26,18 @@ export interface ModelsDevSyncResult {
 export const MODELS_DEV_SYNC_CONFIG_QUERY_KEY = [
   "models-dev-sync-config",
 ] as const;
+export const pricingSyncConfigQueryOptions = queryOptions({
+  queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+  queryFn: usageApi.getModelsDevSyncConfig,
+  staleTime: Number.POSITIVE_INFINITY,
+});
 export const MODELS_DEV_STARTUP_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+let lastAttemptedSyncSource: ModelCatalogSource = DEFAULT_MODEL_CATALOG_SOURCE;
+
+export function getLastPricingSyncSource(): ModelCatalogSource {
+  return lastAttemptedSyncSource;
+}
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -27,7 +46,13 @@ export async function syncModelsDevPricing(
   state?: ModelsDevSyncState,
   force = false,
 ): Promise<ModelsDevSyncResult> {
+  lastAttemptedSyncSource = DEFAULT_MODEL_CATALOG_SOURCE;
   const initialState = state ?? (await usageApi.getModelsDevSyncConfig());
+  const requestedSource = normalizeModelCatalogSource(
+    initialState.config.source,
+  );
+  lastAttemptedSyncSource = requestedSource;
+
   const recentlySynced =
     initialState.config.lastSyncAt !== null &&
     Date.now() - initialState.config.lastSyncAt <
@@ -43,9 +68,16 @@ export async function syncModelsDevPricing(
   }
 
   try {
-    const data = await fetchModelsDev();
+    const entries =
+      requestedSource === "modelinfo.dev"
+        ? flattenModelInfoModels(await fetchModelInfoDev())
+        : flattenModels(await fetchModelsDev());
     const latestState = await usageApi.getModelsDevSyncConfig();
-    if (!force && !latestState.config.autoSyncEnabled) {
+    const latestSource = normalizeModelCatalogSource(latestState.config.source);
+    if (
+      latestSource !== requestedSource ||
+      (!force && !latestState.config.autoSyncEnabled)
+    ) {
       return {
         skipped: true,
         selected: 0,
@@ -55,8 +87,9 @@ export async function syncModelsDevPricing(
       };
     }
     const selectedEntries = resolveModelsDevSelection(
-      flattenModels(data),
+      entries,
       latestState.config,
+      requestedSource,
     );
     const pricing = toModelPricing(selectedEntries);
     const changed = pricing.length
@@ -76,7 +109,7 @@ export async function syncModelsDevPricing(
       await usageApi.recordModelsDevSyncResult(null, errorMessage(error));
     } catch (saveError) {
       console.warn(
-        "[models.dev] Failed to persist automatic sync error",
+        `[${requestedSource}] Failed to persist automatic sync error`,
         saveError,
       );
     }

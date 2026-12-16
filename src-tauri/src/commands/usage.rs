@@ -312,6 +312,13 @@ pub async fn fetch_models_dev() -> Result<String, String> {
     crate::services::model_pricing::fetch_models_dev().await
 }
 
+/// 拉取 modelinfo.dev 数据（/v1/models 与 /v1/vendors），走后端代理感知 HTTP 客户端
+#[tauri::command]
+pub async fn fetch_modelinfo_dev(
+) -> Result<crate::services::model_pricing::ModelInfoDevPayload, String> {
+    crate::services::model_pricing::fetch_modelinfo_dev().await
+}
+
 #[tauri::command]
 pub async fn delete_model_pricing(
     state: State<'_, AppState>,
