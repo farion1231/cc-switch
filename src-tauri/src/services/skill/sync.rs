@@ -2,6 +2,39 @@
 
 use super::*;
 
+pub(super) struct AppSkillDirSnapshot {
+    app_dir: Option<PathBuf>,
+    exact: HashSet<String>,
+    lower: HashSet<String>,
+}
+
+impl AppSkillDirSnapshot {
+    pub(super) fn empty() -> Self {
+        Self {
+            app_dir: None,
+            exact: HashSet::new(),
+            lower: HashSet::new(),
+        }
+    }
+
+    pub(super) fn contains(&self, directory: &str) -> bool {
+        let Some(app_dir) = self.app_dir.as_ref() else {
+            return false;
+        };
+        let Ok(directory) = SkillService::require_valid_directory(directory) else {
+            return false;
+        };
+        if self.exact.contains(&directory) {
+            return true;
+        }
+        // 兼容大小写不敏感文件系统（macOS APFS / Windows NTFS）：仅在大小写折叠命中时补一次精确检查
+        if self.lower.contains(&directory.to_ascii_lowercase()) {
+            return app_dir.join(directory).is_dir();
+        }
+        false
+    }
+}
+
 impl SkillService {
     // ========== 文件同步方法 ==========
 
@@ -106,6 +139,36 @@ impl SkillService {
             return false;
         };
         app_dir.join(directory).is_dir()
+    }
+
+    /// 一次性扫描应用 skills 目录下的所有子目录名，供 `get_all_installed` 批量判断
+    /// Pi / Oh My Pi 的启用状态，避免为每个已安装 Skill 重复解析目录并逐个 `stat`。
+    pub(super) fn snapshot_app_skill_dirs(app: &AppType) -> AppSkillDirSnapshot {
+        let Ok(app_dir) = Self::get_app_skills_dir(app) else {
+            return AppSkillDirSnapshot::empty();
+        };
+        let Ok(entries) = fs::read_dir(&app_dir) else {
+            return AppSkillDirSnapshot::empty();
+        };
+        let mut exact = HashSet::new();
+        let mut lower = HashSet::new();
+        for entry in entries.flatten() {
+            let is_dir = entry
+                .file_type()
+                .map(|ft| ft.is_dir() || (ft.is_symlink() && entry.path().is_dir()))
+                .unwrap_or(false);
+            if !is_dir {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            lower.insert(name.to_ascii_lowercase());
+            exact.insert(name);
+        }
+        AppSkillDirSnapshot {
+            app_dir: Some(app_dir),
+            exact,
+            lower,
+        }
     }
 
     pub(super) fn preflight_install_destination(

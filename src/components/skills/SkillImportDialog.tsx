@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -64,13 +65,37 @@ export function SkillImportDialog({
   };
 
   const normalized = query.trim().toLowerCase();
-  const visible = skills.filter(
-    (skill) =>
-      !normalized ||
-      [skill.name, skill.directory, ...skill.foundIn.map(foundLabel)].some(
-        (value) => value.toLowerCase().includes(normalized),
+  const visible = useMemo(
+    () =>
+      skills.filter(
+        (skill) =>
+          !normalized ||
+          [skill.name, skill.directory, ...skill.foundIn.map(foundLabel)].some(
+            (value) => value.toLowerCase().includes(normalized),
+          ),
       ),
+    [skills, normalized, t],
   );
+
+  const listScrollRef = useRef<HTMLUListElement>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: () => 56,
+    getItemKey: (index) => visible[index]?.directory ?? index,
+    overscan: 8,
+    initialRect: { width: 520, height: 212 },
+  });
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
+  const paddingBottom =
+    virtualItems.length > 0
+      ? Math.max(
+          0,
+          rowVirtualizer.getTotalSize() -
+            virtualItems[virtualItems.length - 1].end,
+        )
+      : 0;
 
   const toggle = (directory: string, checked: boolean) =>
     setSelected((prev) => {
@@ -156,53 +181,63 @@ export function SkillImportDialog({
         </Button>
       </div>
 
-      <ul className="m-0 max-h-[212px] min-h-0 list-none overflow-y-auto rounded-panel border border-border p-0">
-        {visible.map((skill, index) => {
-          const id = `sk-imp-${index}`;
-          const showDir =
-            skill.directory.toLowerCase() !== skill.name.toLowerCase();
-          return (
-            <li
-              key={skill.directory}
-              className={cn(
-                "flex items-center gap-2.5 py-2 pe-3 ps-3.5",
-                index > 0 && "border-t border-border",
-              )}
-            >
-              <input
-                id={id}
-                type="checkbox"
-                className={CHECKBOX_CLASS}
-                checked={selected.has(skill.directory)}
-                onChange={(event) =>
-                  toggle(skill.directory, event.target.checked)
-                }
-              />
-              <label htmlFor={id} className="flex min-w-0 flex-1 flex-col">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-body font-medium">
-                    {skill.name}
-                  </span>
-                  {showDir && (
-                    <span className="truncate font-mono text-caption text-fg-3">
-                      {skill.directory}
+      <ul
+        ref={listScrollRef}
+        className="m-0 max-h-[212px] min-h-0 list-none overflow-y-auto rounded-panel border border-border p-0"
+      >
+        <div style={{ paddingTop, paddingBottom }}>
+          {virtualItems.map((item) => {
+            const index = item.index;
+            const skill = visible[index];
+            if (!skill) return null;
+            const id = `sk-imp-${index}`;
+            const showDir =
+              skill.directory.toLowerCase() !== skill.name.toLowerCase();
+            return (
+              <li
+                key={skill.directory}
+                aria-posinset={index + 1}
+                aria-setsize={visible.length}
+                className={cn(
+                  "flex items-center gap-2.5 py-2 pe-3 ps-3.5",
+                  index > 0 && "border-t border-border",
+                )}
+              >
+                <input
+                  id={id}
+                  type="checkbox"
+                  className={CHECKBOX_CLASS}
+                  checked={selected.has(skill.directory)}
+                  onChange={(event) =>
+                    toggle(skill.directory, event.target.checked)
+                  }
+                />
+                <label htmlFor={id} className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-body font-medium">
+                      {skill.name}
                     </span>
-                  )}
-                </span>
-                <span
-                  className="truncate text-caption text-fg-2"
-                  title={skill.path}
-                >
-                  {t("skillsPage.import.foundIn", {
-                    places: skill.foundIn
-                      .map(foundLabel)
-                      .join(t("mcpPage.listSeparator")),
-                  })}
-                </span>
-              </label>
-            </li>
-          );
-        })}
+                    {showDir && (
+                      <span className="truncate font-mono text-caption text-fg-3">
+                        {skill.directory}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className="truncate text-caption text-fg-2"
+                    title={skill.path}
+                  >
+                    {t("skillsPage.import.foundIn", {
+                      places: skill.foundIn
+                        .map(foundLabel)
+                        .join(t("mcpPage.listSeparator")),
+                    })}
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </div>
       </ul>
 
       <section className="flex shrink-0 flex-col gap-2">
