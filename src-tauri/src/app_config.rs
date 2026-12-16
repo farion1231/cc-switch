@@ -433,7 +433,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
-                universal: false,
+                universal: true,
             },
             AppType::Pi => AppSpec {
                 id: "pi",

@@ -56,6 +56,7 @@ export function UniversalProviderFormModal({
   const [openclawEnabled, setOpenclawEnabled] = useState(false);
   const [piEnabled, setPiEnabled] = useState(false);
   const [opencodeEnabled, setOpencodeEnabled] = useState(false);
+  const [hermesEnabled, setHermesEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -83,6 +84,7 @@ export function UniversalProviderFormModal({
       setOpenclawEnabled(editingProvider.apps.openclaw ?? false);
       setPiEnabled(editingProvider.apps.pi ?? false);
       setOpencodeEnabled(editingProvider.apps.opencode ?? false);
+      setHermesEnabled(editingProvider.apps.hermes ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -105,6 +107,7 @@ export function UniversalProviderFormModal({
       setOpenclawEnabled(defaultPreset.defaultApps.openclaw ?? false);
       setPiEnabled(defaultPreset.defaultApps.pi ?? false);
       setOpencodeEnabled(defaultPreset.defaultApps.opencode ?? false);
+      setHermesEnabled(defaultPreset.defaultApps.hermes ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -121,6 +124,7 @@ export function UniversalProviderFormModal({
         setOpenclawEnabled(preset.defaultApps.openclaw ?? false);
         setPiEnabled(preset.defaultApps.pi ?? false);
         setOpencodeEnabled(preset.defaultApps.opencode ?? false);
+        setHermesEnabled(preset.defaultApps.hermes ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -130,7 +134,7 @@ export function UniversalProviderFormModal({
   // 更新模型配置
   const updateModel = useCallback(
     (
-      app: "claude" | "codex" | "gemini" | "openclaw" | "pi" | "opencode",
+      app: "claude" | "codex" | "gemini" | "openclaw" | "pi" | "opencode" | "hermes",
       field: string,
       value: string,
     ) => {
@@ -223,6 +227,7 @@ requires_openai_auth = true`;
             gemini: geminiEnabled,
             openclaw: openclawEnabled,
             opencode: opencodeEnabled,
+            hermes: hermesEnabled,
             pi: piEnabled,
           },
           models,
@@ -243,6 +248,7 @@ requires_openai_auth = true`;
         gemini: geminiEnabled,
         openclaw: openclawEnabled,
         opencode: opencodeEnabled,
+        hermes: hermesEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -265,6 +271,7 @@ requires_openai_auth = true`;
     openclawEnabled,
     piEnabled,
     opencodeEnabled,
+    hermesEnabled,
     models,
     selectedPreset,
     onSave,
@@ -291,6 +298,7 @@ requires_openai_auth = true`;
             gemini: geminiEnabled,
             openclaw: openclawEnabled,
             opencode: opencodeEnabled,
+            hermes: hermesEnabled,
             pi: piEnabled,
           },
           models,
@@ -311,6 +319,7 @@ requires_openai_auth = true`;
         gemini: geminiEnabled,
         openclaw: openclawEnabled,
         opencode: opencodeEnabled,
+        hermes: hermesEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -332,6 +341,7 @@ requires_openai_auth = true`;
     openclawEnabled,
     piEnabled,
     opencodeEnabled,
+    hermesEnabled,
     models,
     selectedPreset,
   ]);
@@ -569,6 +579,15 @@ requires_openai_auth = true`;
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
+                <span className="font-medium">Hermes</span>
+              </div>
+              <Switch
+                checked={hermesEnabled}
+                onCheckedChange={setHermesEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
                 <span className="font-medium">Pi</span>
               </div>
               <Switch checked={piEnabled} onCheckedChange={setPiEnabled} />
@@ -743,6 +762,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.opencode?.model || ""}
                     onChange={(e) => updateModel("opencode", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Hermes 模型（累加式应用：协议与模型） */}
+          {hermesEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">Hermes</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.hermes?.api || ""}
+                    onChange={(e) => updateModel("hermes", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.hermes?.model || ""}
+                    onChange={(e) => updateModel("hermes", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>

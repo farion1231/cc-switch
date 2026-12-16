@@ -1170,6 +1170,59 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 Hermes 的子供应商（`custom_providers` 的一项）。协议映射到 Hermes 的 `api_mode`：
+    /// `openai-completions` -> `chat_completions`，`anthropic-messages` -> `anthropic_messages`，
+    /// `openai-responses` -> `codex_responses`。
+    pub fn to_hermes_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::Hermes) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::Hermes)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let api_mode = match api.as_str() {
+            "anthropic-messages" => "anthropic_messages",
+            "openai-responses" => "codex_responses",
+            _ => "chat_completions",
+        };
+        let model = cfg.model.clone().unwrap_or_else(|| {
+            if api == "anthropic-messages" {
+                "claude-sonnet-4-20250514".to_string()
+            } else {
+                "gpt-4o".to_string()
+            }
+        });
+
+        let settings_config = serde_json::json!({
+            "name": format!("universal-hermes-{}", self.id),
+            "base_url": self.base_url,
+            "api_key": self.api_key,
+            "api_mode": api_mode,
+            "models": [{ "id": model, "name": model }],
+        });
+
+        Some(Provider {
+            id: format!("universal-hermes-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 OpenCode 的子供应商。OpenCode 用 npm 包名表示协议：
     /// `openai-completions` -> `@ai-sdk/openai-compatible`，`anthropic-messages` -> `@ai-sdk/anthropic`，
     /// `openai-responses` -> `@ai-sdk/openai`。
@@ -1682,16 +1735,44 @@ impl UniversalTarget for OpenCodeUniversalTarget {
 }
 
 static OPENCODE_TARGET: OpenCodeUniversalTarget = OpenCodeUniversalTarget;
+struct HermesUniversalTarget;
+
+impl UniversalTarget for HermesUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::Hermes
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_hermes_provider()
+    }
+
+    fn is_additive(&self) -> bool {
+        true
+    }
+
+    fn write_live(&self, child: &Provider) -> Result<(), AppError> {
+        // Writes only this custom_providers entry; the global `model:` is not touched.
+        crate::hermes_config::set_provider(&child.id, child.settings_config.clone()).map(|_| ())
+    }
+
+    fn remove_live(&self, child_id: &str) -> Result<(), AppError> {
+        crate::hermes_config::remove_provider(child_id).map(|_| ())
+    }
+}
+
+static HERMES_TARGET: HermesUniversalTarget = HermesUniversalTarget;
+
 static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 6] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 7] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
     &OPENCODE_TARGET,
     &OPENCLAW_TARGET,
+    &HERMES_TARGET,
     &PI_TARGET,
 ];
 

@@ -5375,6 +5375,58 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_writes_hermes_entry_and_keeps_global_model() {
+        with_test_home(|state, home| {
+            let hermes_dir = home.join(".hermes");
+            std::fs::create_dir_all(&hermes_dir).unwrap();
+            std::fs::write(
+                hermes_dir.join("config.yaml"),
+                "model:\n  default: own-model\n  provider: user-provider\n",
+            )
+            .unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::Hermes, true);
+            universal.models.set_typed(
+                &AppType::Hermes,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("openai-responses".into()),
+                    model: Some("gpt-x".into()),
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            let entry = crate::hermes_config::get_provider("universal-hermes-gw")
+                .unwrap()
+                .expect("hermes live entry");
+            assert_eq!(entry["api_mode"], json!("codex_responses"));
+            assert_eq!(entry["base_url"], json!("https://gw.example/v1"));
+
+            let model = crate::hermes_config::get_model_config().unwrap().unwrap();
+            assert_eq!(model.default.as_deref(), Some("own-model"));
+            assert_eq!(model.provider.as_deref(), Some("user-provider"));
+
+            universal.apps.set_enabled(&AppType::Hermes, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            assert!(crate::hermes_config::get_provider("universal-hermes-gw")
+                .unwrap()
+                .is_none());
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(
