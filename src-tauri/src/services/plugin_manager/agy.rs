@@ -80,6 +80,7 @@ struct AgyManifest {
     version: Option<String>,
     description: Option<String>,
     category: Option<String>,
+    repository: Option<String>,
 }
 
 fn read_manifest_file(path: &Path) -> Option<AgyManifest> {
@@ -98,6 +99,7 @@ fn read_manifest_file(path: &Path) -> Option<AgyManifest> {
         description: str_field(&value, "description")
             .or_else(|| str_field(&interface, "shortDescription")),
         category: str_field(&value, "category").or_else(|| str_field(&interface, "category")),
+        repository: super::declared_repository(&value),
     })
 }
 
@@ -170,7 +172,10 @@ pub(super) fn parse_installed(value: &Value, wsl_root: Option<&Path>) -> Vec<Plu
                         installed_id: None,
                         catalog_id,
                         install_path,
-                        updated_at: None,
+                        updated_at: str_field(item, "updatedAt"),
+                        repository: super::declared_repository(item).or(manifest.repository),
+                        monthly_downloads: None,
+                        weekly_downloads: None,
                         id,
                     })
                 })
@@ -220,7 +225,10 @@ pub(super) fn parse_catalog_document(value: &Value, default_marketplace: &str) -
                         installable: true,
                         catalog_id: None,
                         install_path: None,
-                        updated_at: None,
+                        updated_at: str_field(item, "updatedAt"),
+                        repository: super::declared_repository(item),
+                        monthly_downloads: None,
+                        weekly_downloads: None,
                     })
                 })
                 .collect()

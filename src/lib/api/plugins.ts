@@ -138,6 +138,9 @@ export interface PluginEntry {
   catalogId?: string | null;
   installPath?: string | null;
   updatedAt?: string | null;
+  repository?: string | null;
+  monthlyDownloads?: number | null;
+  weeklyDownloads?: number | null;
 }
 
 export interface PluginMarketplace {

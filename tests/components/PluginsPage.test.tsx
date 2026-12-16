@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -342,6 +349,10 @@ describe("plugin list helpers", () => {
 describe("PluginsPage", () => {
   beforeEach(() => {
     resetPluginWriteState();
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("cc-switch-cache:plugins:"))
+        localStorage.removeItem(key);
+    }
     m.listInstalled.mockReset().mockResolvedValue([plugin()]);
     m.listCatalog.mockReset().mockResolvedValue([catalogItem(), superpowers]);
     m.listMarketplaces.mockReset().mockResolvedValue([]);
@@ -428,25 +439,33 @@ describe("PluginsPage", () => {
       plugin({ id: "b@official", name: "b" }),
     ]);
     renderPage();
-    const switches = await screen.findAllByRole("switch", {
-      name: "pluginsPage.enableAria",
-    });
-    await waitFor(() => expect(claudeListCalls()).toBe(1));
+    const list = await screen.findByTestId("plugins-installed");
+    const switches = () =>
+      within(list).getAllByRole("switch", { name: "pluginsPage.enableAria" });
+    await waitFor(() => expect(switches()).toHaveLength(2));
+    expect(claudeListCalls()).toBe(1);
     const first = deferred<{ changed: boolean }>();
     const second = deferred<{ changed: boolean }>();
     m.setEnabled
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
 
-    await userEvent.click(switches[0]);
-    await userEvent.click(switches[1]);
+    await act(async () => {
+      fireEvent.click(switches()[0]);
+      fireEvent.click(switches()[1]);
+    });
+    expect(m.setEnabled.mock.calls).toEqual([
+      ["claude", "frontend-design@official", false],
+      ["claude", "b@official", false],
+    ]);
+    const readsDuringWrites = claudeListCalls();
     await act(async () => first.resolve({ changed: true }));
     // 第二个还在跑：不对账，也不把它的乐观状态盖掉
-    expect(claudeListCalls()).toBe(1);
-    expect(switches[1]).toHaveAttribute("data-state", "unchecked");
+    expect(claudeListCalls()).toBe(readsDuringWrites);
+    expect(switches()[1]).toHaveAttribute("data-state", "unchecked");
 
     await act(async () => second.resolve({ changed: true }));
-    await waitFor(() => expect(claudeListCalls()).toBe(2));
+    await waitFor(() => expect(claudeListCalls()).toBe(readsDuringWrites + 1));
   });
 
   it("keeps project-scope plugins read-only", async () => {
@@ -614,9 +633,15 @@ describe("PluginsPage", () => {
     const pending = deferred<{ changed: boolean }>();
     m.uninstall.mockReturnValue(pending.promise);
     renderPage();
-    await screen.findByText("frontend-design");
+    const allPlugins = await screen.findByTestId("plugins-installed");
+    const row = (
+      await within(allPlugins).findByText("frontend-design")
+    ).closest("div.flex.items-center.gap-3");
+    expect(row).not.toBeNull();
     await userEvent.click(
-      screen.getByRole("button", { name: "pluginsPage.moreActions" }),
+      within(row as HTMLElement).getByRole("button", {
+        name: "pluginsPage.moreActions",
+      }),
     );
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "pluginsPage.uninstall" }),
@@ -1617,7 +1642,7 @@ describe("PluginsPage", () => {
 
       renderPage({ apps: ["claude", "codex"] });
       const list = await screen.findByTestId("plugins-installed");
-      expect(list.children).toHaveLength(4);
+      await waitFor(() => expect(list.children).toHaveLength(4));
       expect(within(list).getByText("/work/alpha-app")).toHaveAttribute(
         "title",
         "/work/alpha-app",
@@ -1721,7 +1746,7 @@ describe("PluginsPage", () => {
 
     renderPage({ apps: ["claude"] });
     const list = await screen.findByTestId("plugins-installed");
-    expect(list.children).toHaveLength(4);
+    await waitFor(() => expect(list.children).toHaveLength(4));
 
     const togglePending = deferred<{ changed: boolean }>();
     m.setEnabled.mockReturnValue(togglePending.promise);

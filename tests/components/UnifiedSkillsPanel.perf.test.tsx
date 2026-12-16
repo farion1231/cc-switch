@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { renderWithQueryClient as render } from "../utils/testQueryClient";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import UnifiedSkillsPanel from "@/components/skills/UnifiedSkillsPanel";
@@ -50,6 +51,8 @@ vi.mock("@/hooks/useSkills", () => ({
     isError: false,
     refetch: vi.fn(),
   }),
+  useMissingSkills: () => ({ data: [] }),
+  useRemoveMissingSkills: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRefreshLocalSkillMetadata: () => ({}),
   useSkillBackups: () => ({
     data: [],
@@ -73,6 +76,7 @@ vi.mock("@/hooks/useSkills", () => ({
     isFetching: false,
     dataUpdatedAt: 0,
   }),
+  useCheckSelectedSkillUpdates: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateSkill: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useResyncSkillsToApps: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useIsResyncingSkills: () => false,
