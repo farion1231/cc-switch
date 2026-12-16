@@ -118,7 +118,7 @@ export const APP_SPECS = {
     routeMode: true,
     stack: false,
     additive: false,
-    universal: false,
+    universal: true,
     skills: true,
     mcp: true,
     prompts: true,

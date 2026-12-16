@@ -409,7 +409,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
-                universal: false,
+                universal: true,
             },
             AppType::OpenCode => AppSpec {
                 id: "opencode",

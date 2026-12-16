@@ -5886,6 +5886,66 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_grokbuild_stores_valid_child_and_skips_other_protocols() {
+        with_test_home(|state, _home| {
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::GrokBuild, true);
+            universal.models.set_typed(
+                &AppType::GrokBuild,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("openai-responses".into()),
+                    model: Some("grok-x".into()),
+                    context_window: Some(200_000),
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            // The stored child is a switch-style provider: it passes Grok's own validator and is
+            // only projected to config.toml when it becomes the current provider.
+            let child = state
+                .db
+                .get_provider_by_id("universal-grokbuild-gw", &AppType::GrokBuild)
+                .unwrap()
+                .expect("grok child stored");
+            let config = child.settings_config["config"].as_str().unwrap();
+            crate::grok_config::validate_config_toml(config).unwrap();
+
+            universal.apps.set_enabled(&AppType::GrokBuild, false);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+            assert!(state
+                .db
+                .get_provider_by_id("universal-grokbuild-gw", &AppType::GrokBuild)
+                .unwrap()
+                .is_none());
+
+            // Other protocols have no Grok api_backend, so no child is produced.
+            universal.apps.set_enabled(&AppType::GrokBuild, true);
+            universal.models.set_typed(
+                &AppType::GrokBuild,
+                &crate::provider::AdditiveModelConfig {
+                    api: Some("anthropic-messages".into()),
+                    model: None,
+                    context_window: None,
+                    max_tokens: None,
+                },
+            )
+            .unwrap();
+            assert!(universal.to_grok_provider().is_none());
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_writes_opencode_and_removes_when_disabled() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(

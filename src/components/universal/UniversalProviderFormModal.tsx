@@ -65,6 +65,7 @@ export function UniversalProviderFormModal({
   const [zcodeEnabled, setZcodeEnabled] = useState(false);
   const [workbuddyEnabled, setWorkbuddyEnabled] = useState(false);
   const [codebuddyEnabled, setCodebuddyEnabled] = useState(false);
+  const [grokbuildEnabled, setGrokbuildEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -101,6 +102,7 @@ export function UniversalProviderFormModal({
       setZcodeEnabled(editingProvider.apps.zcode ?? false);
       setWorkbuddyEnabled(editingProvider.apps.workbuddy ?? false);
       setCodebuddyEnabled(editingProvider.apps.codebuddy ?? false);
+      setGrokbuildEnabled(editingProvider.apps.grokbuild ?? false);
       setModels(editingProvider.models || {});
 
       // 尝试匹配预设
@@ -132,6 +134,7 @@ export function UniversalProviderFormModal({
       setZcodeEnabled(defaultPreset.defaultApps.zcode ?? false);
       setWorkbuddyEnabled(defaultPreset.defaultApps.workbuddy ?? false);
       setCodebuddyEnabled(defaultPreset.defaultApps.codebuddy ?? false);
+      setGrokbuildEnabled(defaultPreset.defaultApps.grokbuild ?? false);
       setModels(deepClone(defaultPreset.defaultModels));
     }
   }, [editingProvider, initialPreset, isOpen]);
@@ -157,6 +160,7 @@ export function UniversalProviderFormModal({
         setZcodeEnabled(preset.defaultApps.zcode ?? false);
         setWorkbuddyEnabled(preset.defaultApps.workbuddy ?? false);
         setCodebuddyEnabled(preset.defaultApps.codebuddy ?? false);
+        setGrokbuildEnabled(preset.defaultApps.grokbuild ?? false);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -181,6 +185,7 @@ export function UniversalProviderFormModal({
         | "zcode"
         | "workbuddy"
         | "codebuddy"
+        | "grokbuild"
         | "qoder",
       field: string,
       value: string,
@@ -283,6 +288,7 @@ requires_openai_auth = true`;
             zcode: zcodeEnabled,
             workbuddy: workbuddyEnabled,
             codebuddy: codebuddyEnabled,
+            grokbuild: grokbuildEnabled,
             pi: piEnabled,
           },
           models,
@@ -312,6 +318,7 @@ requires_openai_auth = true`;
         zcode: zcodeEnabled,
         workbuddy: workbuddyEnabled,
         codebuddy: codebuddyEnabled,
+        grokbuild: grokbuildEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -343,6 +350,7 @@ requires_openai_auth = true`;
     zcodeEnabled,
     workbuddyEnabled,
     codebuddyEnabled,
+    grokbuildEnabled,
     models,
     selectedPreset,
     onSave,
@@ -378,6 +386,7 @@ requires_openai_auth = true`;
             zcode: zcodeEnabled,
             workbuddy: workbuddyEnabled,
             codebuddy: codebuddyEnabled,
+            grokbuild: grokbuildEnabled,
             pi: piEnabled,
           },
           models,
@@ -407,6 +416,7 @@ requires_openai_auth = true`;
         zcode: zcodeEnabled,
         workbuddy: workbuddyEnabled,
         codebuddy: codebuddyEnabled,
+        grokbuild: grokbuildEnabled,
         pi: piEnabled,
       };
       provider.models = models;
@@ -437,6 +447,7 @@ requires_openai_auth = true`;
     zcodeEnabled,
     workbuddyEnabled,
     codebuddyEnabled,
+    grokbuildEnabled,
     models,
     selectedPreset,
   ]);
@@ -751,6 +762,15 @@ requires_openai_auth = true`;
               <Switch
                 checked={codebuddyEnabled}
                 onCheckedChange={setCodebuddyEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">Grok Build</span>
+              </div>
+              <Switch
+                checked={grokbuildEnabled}
+                onCheckedChange={setGrokbuildEnabled}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
@@ -1190,6 +1210,35 @@ requires_openai_auth = true`;
                   <Input
                     value={models.codebuddy?.model || ""}
                     onChange={(e) => updateModel("codebuddy", "model", e.target.value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Grok Build 模型（累加式应用：协议与模型） */}
+          {grokbuildEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">Grok Build</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.apiProtocol", { defaultValue: "协议" })}
+                  </Label>
+                  <Input
+                    value={models.grokbuild?.api || ""}
+                    onChange={(e) => updateModel("grokbuild", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.grokbuild?.model || ""}
+                    onChange={(e) => updateModel("grokbuild", "model", e.target.value)}
                     placeholder="gpt-4o"
                   />
                 </div>

@@ -1170,6 +1170,56 @@ requires_openai_auth = true"#
     }
 
     /// 生成 Gemini 供应商配置
+    /// 生成 Grok Build 的子供应商（switch 式：只有当前启用时才写入 config.toml）。Grok 的 `api_backend`
+    /// 只确认支持 `responses`，所以只有 `openai-responses` 协议会生成子供应商；其他协议返回 None。
+    pub fn to_grok_provider(&self) -> Option<Provider> {
+        if !self.apps.is_enabled(&AppType::GrokBuild) {
+            return None;
+        }
+
+        let cfg = self
+            .models
+            .get_typed::<AdditiveModelConfig>(&AppType::GrokBuild)
+            .unwrap_or_default();
+        let api = cfg
+            .api
+            .clone()
+            .unwrap_or_else(|| "openai-responses".to_string());
+        if api != "openai-responses" {
+            return None;
+        }
+        let model = cfg.model.clone().unwrap_or_else(|| "grok-4.7".to_string());
+        let context_window = cfg
+            .context_window
+            .filter(|value| *value > 0)
+            .unwrap_or(crate::grok_config::DEFAULT_CONTEXT_WINDOW as u64);
+        let profile = format!("universal-grokbuild-{}", self.id);
+        let base = self.base_url.trim().trim_end_matches('/');
+
+        // Same layout grok_config::validate_config_toml requires: [models].default plus
+        // [model."<profile>"] with the connection fields.
+        let config = format!(
+            "[models]\ndefault = {profile:?}\n\n[model.{profile:?}]\nmodel = {model:?}\nbase_url = {base:?}\nname = {name:?}\napi_key = {key:?}\napi_backend = \"responses\"\ncontext_window = {context_window}\n",
+            name = self.name,
+            key = self.api_key,
+        );
+
+        Some(Provider {
+            id: profile,
+            name: self.name.clone(),
+            settings_config: serde_json::json!({ "config": config }),
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
     /// 生成 CodeBuddy 的子供应商（models.json 的一个模型条目）。CodeBuddy 的模型 id 就是模型名，
     /// 所以这里把模型名放在 `id` 里；只接 OpenAI chat-completions，地址写到 `/chat/completions`。
     pub fn to_codebuddy_provider(&self) -> Option<Provider> {
@@ -2440,6 +2490,20 @@ impl UniversalTarget for CodebuddyUniversalTarget {
 }
 
 static CODEBUDDY_TARGET: CodebuddyUniversalTarget = CodebuddyUniversalTarget;
+struct GrokBuildUniversalTarget;
+
+impl UniversalTarget for GrokBuildUniversalTarget {
+    fn app(&self) -> AppType {
+        AppType::GrokBuild
+    }
+
+    fn build(&self, universal: &UniversalProvider) -> Option<Provider> {
+        universal.to_grok_provider()
+    }
+}
+
+static GROKBUILD_TARGET: GrokBuildUniversalTarget = GrokBuildUniversalTarget;
+
 
 
 
@@ -2453,10 +2517,11 @@ static OPENCLAW_TARGET: OpenClawUniversalTarget = OpenClawUniversalTarget;
 static PI_TARGET: PiUniversalTarget = PiUniversalTarget;
 
 /// 所有接收统一供应商的应用。同步、删除都按这个顺序遍历。
-static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 15] = [
+static UNIVERSAL_TARGETS: [&dyn UniversalTarget; 16] = [
     &CLAUDE_TARGET,
     &CODEX_TARGET,
     &GEMINI_TARGET,
+    &GROKBUILD_TARGET,
     &OPENCODE_TARGET,
     &OPENCLAW_TARGET,
     &HERMES_TARGET,

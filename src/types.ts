@@ -962,6 +962,7 @@ export interface UniversalProviderApps {
   zcode?: boolean;
   workbuddy?: boolean;
   codebuddy?: boolean;
+  grokbuild?: boolean;
 }
 
 // 累加式应用（OpenClaw、Pi）的模型配置
@@ -1008,6 +1009,7 @@ export interface UniversalProviderModels {
   zcode?: AdditiveModelConfig;
   workbuddy?: AdditiveModelConfig;
   codebuddy?: AdditiveModelConfig;
+  grokbuild?: AdditiveModelConfig;
 }
 
 // 统一供应商（跨应用共享配置）

@@ -37,7 +37,7 @@
     "localProxy": true,
     "routeMode": true,
     "stack": false,
-    "universal": false
+    "universal": true
   },
   {
     "id": "opencode",
