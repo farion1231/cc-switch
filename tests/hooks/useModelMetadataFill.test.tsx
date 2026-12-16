@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { modelsDevQueryOptions } from "@/lib/modelsDev";
+import { MODELS_DEV_SYNC_CONFIG_QUERY_KEY } from "@/lib/modelsDevAutoSync";
 import type { PresetModelSource } from "@/lib/modelMetadata";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -23,8 +24,7 @@ const presets = (): PresetModelSource[] => [
   },
 ];
 
-const renderFill = () => {
-  const client = createTestQueryClient();
+const renderFill = (client = createTestQueryClient()) => {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -72,6 +72,50 @@ describe("useModelMetadataFill", () => {
         sources: ["preset", "models-dev"],
       }),
     );
+  });
+
+  it("ignores metadata that arrives after a catalog switch", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = vi.fn();
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", async () => {
+        started();
+        await gate;
+        return HttpResponse.json(
+          JSON.stringify({
+            example: {
+              api: "https://api.example.com/v1",
+              models: {
+                "model-x": { limit: { context: 1000000, output: 64000 } },
+              },
+            },
+          }),
+        );
+      }),
+    );
+    const client = createTestQueryClient();
+    client.setQueryData(MODELS_DEV_SYNC_CONFIG_QUERY_KEY, {
+      config: { source: "models.dev" },
+    });
+    const { result } = renderFill(client);
+    const apply = vi.fn(() => true);
+    result.current("model-x", apply, { silent: true });
+    await waitFor(() => expect(started).toHaveBeenCalled());
+    client.setQueryData(MODELS_DEV_SYNC_CONFIG_QUERY_KEY, {
+      config: { source: "modelinfo.dev" },
+    });
+    release();
+    await waitFor(() =>
+      expect(client.getQueryData(modelsDevQueryOptions.queryKey)).toBeDefined(),
+    );
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith({
+      contextWindow: 500000,
+      sources: ["preset"],
+    });
   });
 
   it("looks a row up by its own address when it overrides the form's", () => {

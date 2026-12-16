@@ -52,30 +52,33 @@ export function useModelMetadataFill({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
-  const resolveActiveSource =
-    useCallback(async (): Promise<ModelCatalogSource> => {
-      const cached = queryClient.getQueryData<ModelsDevSyncState>(
-        MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
-      );
-      if (cached) {
-        return normalizeModelCatalogSource(cached.config.source);
-      }
-      try {
-        const fetched = await queryClient.fetchQuery(
-          pricingSyncConfigQueryOptions,
-        );
-        return normalizeModelCatalogSource(fetched.config.source);
-      } catch {
-        return "models.dev";
-      }
-    }, [queryClient]);
+  const cachedCatalogSource = useCallback(() => {
+    const state = queryClient.getQueryData<ModelsDevSyncState>(
+      MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+    );
+    return state ? normalizeModelCatalogSource(state.config.source) : undefined;
+  }, [queryClient]);
+
+  const resolveActiveSource = useCallback(async (): Promise<
+    ModelCatalogSource | undefined
+  > => {
+    const cached = cachedCatalogSource();
+    if (cached) return cached;
+    try {
+      await queryClient.fetchQuery(pricingSyncConfigQueryOptions);
+      return cachedCatalogSource();
+    } catch {
+      // 读取配置失败时只使用预设，不能假定用户选了默认目录。
+      return undefined;
+    }
+  }, [cachedCatalogSource, queryClient]);
 
   // 只下载当前数据源不订阅：表单不读这份数据，数据到了也不必重渲染。
   useEffect(() => {
     if (!prefetch) return;
     let active = true;
     void resolveActiveSource().then((source) => {
-      if (!active) return;
+      if (!active || !source || source !== cachedCatalogSource()) return;
       if (source === "modelinfo.dev") {
         void queryClient.prefetchQuery(modelInfoDevQueryOptions);
       } else {
@@ -85,7 +88,7 @@ export function useModelMetadataFill({
     return () => {
       active = false;
     };
-  }, [prefetch, queryClient, resolveActiveSource]);
+  }, [cachedCatalogSource, prefetch, queryClient, resolveActiveSource]);
 
   const baseUrlRef = useLatestRef(baseUrl);
   const presetsRef = useLatestRef(presets);
@@ -171,12 +174,7 @@ export function useModelMetadataFill({
         }
       };
 
-      const cachedConfig = queryClient.getQueryData<ModelsDevSyncState>(
-        MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
-      );
-      const cachedSource = cachedConfig
-        ? normalizeModelCatalogSource(cachedConfig.config.source)
-        : undefined;
+      const cachedSource = cachedCatalogSource();
       const cachedModelsDev =
         cachedSource === "models.dev"
           ? queryClient.getQueryData(modelsDevQueryOptions.queryKey)
@@ -192,22 +190,37 @@ export function useModelMetadataFill({
           modelInfoDev: cachedModelInfoDev,
         }),
       );
-      if (cachedConfig && (cachedModelsDev || cachedModelInfoDev)) return;
+      if (cachedModelsDev || cachedModelInfoDev) return;
 
       void resolveActiveSource()
-        .then((source) =>
-          source === "modelinfo.dev"
-            ? queryClient
-                .fetchQuery(modelInfoDevQueryOptions)
-                .then((modelInfoDev) => run(resolve({ modelInfoDev })))
-            : queryClient
-                .fetchQuery(modelsDevQueryOptions)
-                .then((modelsDev) => run(resolve({ modelsDev }))),
-        )
+        .then(async (source) => {
+          if (!source || source !== cachedCatalogSource()) return;
+          const catalog =
+            source === "modelinfo.dev"
+              ? {
+                  modelInfoDev: await queryClient.fetchQuery(
+                    modelInfoDevQueryOptions,
+                  ),
+                }
+              : {
+                  modelsDev: await queryClient.fetchQuery(
+                    modelsDevQueryOptions,
+                  ),
+                };
+          // 下载期间用户可能已切到另一家目录。旧数据可以缓存，不能填入表单。
+          if (source === cachedCatalogSource()) run(resolve(catalog));
+        })
         .catch(() => {
           // 离线或数据源不可用：保持预设值补过的样子。
         });
     },
-    [baseUrlRef, notify, presetsRef, queryClient, resolveActiveSource],
+    [
+      baseUrlRef,
+      cachedCatalogSource,
+      notify,
+      presetsRef,
+      queryClient,
+      resolveActiveSource,
+    ],
   );
 }

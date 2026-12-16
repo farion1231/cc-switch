@@ -42,6 +42,10 @@ export function getLastPricingSyncSource(): ModelCatalogSource {
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+function skippedSync(syncedAt: number | null): ModelsDevSyncResult {
+  return { skipped: true, selected: 0, imported: 0, changed: 0, syncedAt };
+}
+
 export async function syncModelsDevPricing(
   state?: ModelsDevSyncState,
   force = false,
@@ -58,13 +62,7 @@ export async function syncModelsDevPricing(
     Date.now() - initialState.config.lastSyncAt <
       MODELS_DEV_STARTUP_SYNC_INTERVAL_MS;
   if (!force && (!initialState.config.autoSyncEnabled || recentlySynced)) {
-    return {
-      skipped: true,
-      selected: 0,
-      imported: 0,
-      changed: 0,
-      syncedAt: initialState.config.lastSyncAt,
-    };
+    return skippedSync(initialState.config.lastSyncAt);
   }
 
   try {
@@ -78,13 +76,7 @@ export async function syncModelsDevPricing(
       latestSource !== requestedSource ||
       (!force && !latestState.config.autoSyncEnabled)
     ) {
-      return {
-        skipped: true,
-        selected: 0,
-        imported: 0,
-        changed: 0,
-        syncedAt: latestState.config.lastSyncAt,
-      };
+      return skippedSync(latestState.config.lastSyncAt);
     }
     const selectedEntries = resolveModelsDevSelection(
       entries,
@@ -92,11 +84,17 @@ export async function syncModelsDevPricing(
       requestedSource,
     );
     const pricing = toModelPricing(selectedEntries);
-    const changed = pricing.length
-      ? await usageApi.updateModelPricingBatch(pricing)
-      : 0;
     const syncedAt = Date.now();
-    await usageApi.recordModelsDevSyncResult(syncedAt, null);
+    const changed = await usageApi.recordModelsDevSyncResult(
+      requestedSource,
+      force,
+      {
+        status: "success",
+        syncedAt,
+        entries: pricing,
+      },
+    );
+    if (changed === null) return skippedSync(null);
     return {
       skipped: false,
       selected: selectedEntries.length,
@@ -112,16 +110,18 @@ export async function syncModelsDevPricing(
       latestState &&
       normalizeModelCatalogSource(latestState.config.source) !== requestedSource
     ) {
-      return {
-        skipped: true,
-        selected: 0,
-        imported: 0,
-        changed: 0,
-        syncedAt: latestState.config.lastSyncAt,
-      };
+      return skippedSync(latestState.config.lastSyncAt);
     }
     try {
-      await usageApi.recordModelsDevSyncResult(null, errorMessage(error));
+      const recorded = await usageApi.recordModelsDevSyncResult(
+        requestedSource,
+        force,
+        {
+          status: "failure",
+          error: errorMessage(error),
+        },
+      );
+      if (recorded === null) return skippedSync(null);
     } catch (saveError) {
       console.warn(
         `[${requestedSource}] Failed to persist automatic sync error`,

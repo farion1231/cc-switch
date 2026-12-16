@@ -357,23 +357,62 @@ pub fn save_models_dev_sync_config(
     write_file_unlocked(&file)
 }
 
-/// Persist only the outcome of a models.dev sync. Keeping this separate from
-/// `save_models_dev_sync_config` prevents a slow startup fetch from restoring
-/// stale switches or model selections that the user changed in the meantime.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ModelsDevSyncResult {
+    Success {
+        synced_at: i64,
+        entries: Vec<ModelPricingInfo>,
+    },
+    Failure {
+        error: String,
+    },
+}
+
+/// Compare the requested catalog under the same lock used to save the prices
+/// and sync state. None means this request became obsolete, even on failure.
 pub fn record_models_dev_sync_result(
     db: &Database,
-    synced_at: Option<i64>,
-    error: Option<String>,
-) -> Result<(), AppError> {
+    expected_source: ModelCatalogSource,
+    force: bool,
+    result: ModelsDevSyncResult,
+) -> Result<Option<usize>, AppError> {
     sync_local_model_pricing(db)?;
-    let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
-    let mut file = load_or_create_file_unlocked()?;
-    if let Some(synced_at) = synced_at {
-        file.models_dev_sync.last_sync_at = Some(synced_at);
+    let changed = {
+        let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
+        let mut file = load_or_create_file_unlocked()?;
+        let config = &mut file.models_dev_sync;
+        if config.source != expected_source || (!force && !config.auto_sync_enabled) {
+            return Ok(None);
+        }
+        let entries = match result {
+            ModelsDevSyncResult::Success { synced_at, entries } => {
+                config.last_sync_at = Some(synced_at);
+                config.last_sync_error = None;
+                normalize_pricing_batch(entries)?
+            }
+            ModelsDevSyncResult::Failure { error } => {
+                config.last_sync_error = Some(error);
+                Vec::new()
+            }
+        };
+        file.models_dev_sync = normalize_sync_config(file.models_dev_sync);
+        if entries.is_empty() {
+            write_file_unlocked(&file)?;
+            return Ok(Some(0));
+        }
+        persist_pricing_batch_unlocked(db, file, &entries)?
+    };
+    if changed > 0 {
+        if let Err(error) = db.backfill_missing_usage_costs() {
+            log::warn!("批量更新模型定价后回填历史用量成本失败: {error}");
+        }
     }
-    file.models_dev_sync.last_sync_error = error;
-    file.models_dev_sync = normalize_sync_config(file.models_dev_sync);
-    write_file_unlocked(&file)
+    Ok(Some(changed))
 }
 
 const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
@@ -512,84 +551,68 @@ fn append_models_dev_chunk(buf: &mut Vec<u8>, chunk: &[u8]) -> Result<(), ()> {
     Ok(())
 }
 
-fn update_model_pricing_batch_inner(
-    db: &Database,
+fn normalize_pricing_batch(
     entries: Vec<ModelPricingInfo>,
-    backfill_all: bool,
-) -> Result<usize, AppError> {
-    if entries.is_empty() {
-        return Ok(0);
-    }
+) -> Result<Vec<ModelPricingInfo>, AppError> {
     let mut normalized = BTreeMap::new();
     for entry in entries {
         let entry = normalize_pricing(entry)?;
         normalized.insert(entry.model_id.clone(), entry);
     }
-    let entries = normalized.into_values().collect::<Vec<_>>();
-    let model_ids = entries
+    Ok(normalized.into_values().collect())
+}
+
+// The caller holds file_lock through both the file write and the SQL commit.
+fn persist_pricing_batch_unlocked(
+    db: &Database,
+    mut file: ModelPricingFile,
+    entries: &[ModelPricingInfo],
+) -> Result<usize, AppError> {
+    let mut file_models = file
+        .models
+        .into_iter()
+        .map(|entry| (entry.model_id.clone(), entry))
+        .collect::<BTreeMap<_, _>>();
+    let updated_ids = entries
         .iter()
         .map(|entry| entry.model_id.clone())
-        .collect::<Vec<_>>();
-
-    sync_local_model_pricing(db)?;
-    let changed = {
-        let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
-        let mut file = load_or_create_file_unlocked()?;
-        let mut file_models = file
-            .models
-            .into_iter()
-            .map(|entry| (entry.model_id.clone(), entry))
-            .collect::<BTreeMap<_, _>>();
-        let updated_ids = entries
-            .iter()
-            .map(|entry| entry.model_id.clone())
-            .collect::<BTreeSet<_>>();
-        for entry in &entries {
-            file_models.insert(entry.model_id.clone(), entry.clone());
-        }
-        file.models = file_models.into_values().collect();
-        file.deleted_model_ids
-            .retain(|model_id| !updated_ids.contains(model_id));
-
-        let mut conn = lock_conn!(db.conn);
-        let transaction = conn.transaction()?;
-        let mut changed = 0;
-        for entry in &entries {
-            changed += upsert_pricing(&transaction, entry)?;
-        }
-        crate::mcode_config::write_and_commit(
-            &model_pricing_file_path(),
-            || write_file_unlocked(&file),
-            || transaction.commit().map_err(AppError::from),
-        )?;
-        changed
-    };
-
-    if changed > 0 {
-        if backfill_all {
-            if let Err(error) = db.backfill_missing_usage_costs() {
-                log::warn!("批量更新模型定价后回填历史用量成本失败: {error}");
-            }
-        } else {
-            for model_id in model_ids {
-                if let Err(error) = db.backfill_missing_usage_costs_for_model(&model_id) {
-                    log::warn!("模型定价更新后回填历史用量成本失败 (model_id={model_id}): {error}");
-                }
-            }
-        }
+        .collect::<BTreeSet<_>>();
+    for entry in entries {
+        file_models.insert(entry.model_id.clone(), entry.clone());
     }
+    file.models = file_models.into_values().collect();
+    file.deleted_model_ids
+        .retain(|model_id| !updated_ids.contains(model_id));
+
+    let mut conn = lock_conn!(db.conn);
+    let transaction = conn.transaction()?;
+    let mut changed = 0;
+    for entry in entries {
+        changed += upsert_pricing(&transaction, entry)?;
+    }
+    crate::mcode_config::write_and_commit(
+        &model_pricing_file_path(),
+        || write_file_unlocked(&file),
+        || transaction.commit().map_err(AppError::from),
+    )?;
     Ok(changed)
 }
 
 pub fn update_model_pricing(db: &Database, entry: ModelPricingInfo) -> Result<usize, AppError> {
-    update_model_pricing_batch_inner(db, vec![entry], false)
-}
-
-pub fn update_model_pricing_batch(
-    db: &Database,
-    entries: Vec<ModelPricingInfo>,
-) -> Result<usize, AppError> {
-    update_model_pricing_batch_inner(db, entries, true)
+    let entry = normalize_pricing(entry)?;
+    sync_local_model_pricing(db)?;
+    let changed = {
+        let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
+        let file = load_or_create_file_unlocked()?;
+        persist_pricing_batch_unlocked(db, file, std::slice::from_ref(&entry))?
+    };
+    if changed > 0 {
+        let model_id = entry.model_id;
+        if let Err(error) = db.backfill_missing_usage_costs_for_model(&model_id) {
+            log::warn!("模型定价更新后回填历史用量成本失败 (model_id={model_id}): {error}");
+        }
+    }
+    Ok(changed)
 }
 
 pub fn delete_model_pricing(db: &Database, model_id: &str) -> Result<(), AppError> {
@@ -672,6 +695,21 @@ mod tests {
                 .commit_hook(Some(move || fs::read(&checked_path).unwrap() != expected));
             let mut changed = sample_pricing();
             changed.input_cost_per_million = "9".into();
+            let success: ModelsDevSyncResult = serde_json::from_value(serde_json::json!({
+                "status": "success",
+                "syncedAt": 456,
+                "entries": [changed.clone()],
+            }))
+            .unwrap();
+            assert!(record_models_dev_sync_result(
+                db,
+                ModelCatalogSource::ModelsDev,
+                false,
+                success
+            )
+            .is_err());
+            // The failed batch must roll back the success timestamp along with the prices.
+            assert_eq!(fs::read(path).unwrap(), original);
             assert!(update_model_pricing(db, changed).is_err());
             assert_eq!(fs::read(path).unwrap(), original);
             assert!(delete_model_pricing(db, "custom-model").is_err());
@@ -811,7 +849,15 @@ mod tests {
             update_model_pricing(db, manual).expect("save manual pricing");
 
             let synced = sample_pricing();
-            update_model_pricing_batch(db, vec![synced.clone()]).expect("sync models.dev pricing");
+            let success = ModelsDevSyncResult::Success {
+                synced_at: 123,
+                entries: vec![synced.clone()],
+            };
+            assert_eq!(
+                record_models_dev_sync_result(db, ModelCatalogSource::ModelsDev, false, success)
+                    .expect("sync models.dev pricing"),
+                Some(1)
+            );
 
             let conn = db.conn.lock().expect("lock test database");
             let input: String = conn
@@ -840,8 +886,17 @@ mod tests {
     fn batch_update_and_delete_are_persisted_to_local_file() {
         with_test_home(|db, path| {
             assert_eq!(
-                update_model_pricing_batch(db, vec![sample_pricing()]).expect("batch update"),
-                1
+                record_models_dev_sync_result(
+                    db,
+                    ModelCatalogSource::ModelsDev,
+                    false,
+                    ModelsDevSyncResult::Success {
+                        synced_at: 123,
+                        entries: vec![sample_pricing()],
+                    }
+                )
+                .expect("batch update"),
+                Some(1)
             );
             let content = fs::read_to_string(path).expect("read pricing file");
             let file: ModelPricingFile = serde_json::from_str(&content).expect("parse file");
@@ -981,7 +1036,20 @@ mod tests {
             };
             save_models_dev_sync_config(db, config.clone()).expect("save sync config");
 
-            record_models_dev_sync_result(db, Some(456), None).expect("record success");
+            let success = || ModelsDevSyncResult::Success {
+                synced_at: 456,
+                entries: Vec::new(),
+            };
+            assert_eq!(
+                record_models_dev_sync_result(db, config.source, false, success()).unwrap(),
+                None
+            );
+            assert_eq!(get_models_dev_sync_state(db).unwrap().config, config);
+            assert_eq!(
+                record_models_dev_sync_result(db, config.source, true, success())
+                    .expect("record success"),
+                Some(0)
+            );
             let state = get_models_dev_sync_state(db).expect("read sync state");
             assert_eq!(state.config.source, config.source);
             assert_eq!(state.config.auto_sync_enabled, config.auto_sync_enabled);
@@ -997,11 +1065,62 @@ mod tests {
             assert_eq!(state.config.last_sync_at, Some(456));
             assert_eq!(state.config.last_sync_error, None);
 
-            record_models_dev_sync_result(db, None, Some("offline".to_string()))
+            let failure = ModelsDevSyncResult::Failure {
+                error: "offline".into(),
+            };
+            record_models_dev_sync_result(db, config.source, true, failure)
                 .expect("record failure");
             let state = get_models_dev_sync_state(db).expect("read failure state");
             assert_eq!(state.config.last_sync_at, Some(456));
             assert_eq!(state.config.last_sync_error.as_deref(), Some("offline"));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn switched_catalog_rejects_prices_and_outcomes_from_the_previous_source() {
+        with_test_home(|db, path| {
+            let config = ModelsDevSyncConfig {
+                source: ModelCatalogSource::ModelInfoDev,
+                ..Default::default()
+            };
+            save_models_dev_sync_config(db, config.clone()).unwrap();
+            let original = fs::read(path).unwrap();
+            let success = || ModelsDevSyncResult::Success {
+                synced_at: 456,
+                entries: vec![sample_pricing()],
+            };
+            let failure = ModelsDevSyncResult::Failure {
+                error: "offline".into(),
+            };
+            for result in [success(), failure] {
+                assert_eq!(
+                    record_models_dev_sync_result(db, ModelCatalogSource::ModelsDev, true, result)
+                        .unwrap(),
+                    None,
+                );
+                assert_eq!(fs::read(path).unwrap(), original);
+            }
+            let count = || {
+                db.conn
+                    .lock()
+                    .unwrap()
+                    .query_row(
+                        "SELECT count(*) FROM model_pricing WHERE model_id = 'custom-model'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(count(), 0);
+            assert_eq!(
+                record_models_dev_sync_result(db, config.source, false, success()).unwrap(),
+                Some(1)
+            );
+            assert_eq!(count(), 1);
+            let file: ModelPricingFile = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(file.models, vec![sample_pricing()]);
+            assert_eq!(file.models_dev_sync.last_sync_at, Some(456));
         });
     }
 

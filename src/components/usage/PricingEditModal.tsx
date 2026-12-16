@@ -9,7 +9,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useUpdateModelPricing } from "@/lib/query/usage";
 import {
-  DEFAULT_MODEL_CATALOG_SOURCE,
   isNonNegativeDecimalString,
   type ModelCatalogSource,
   type ModelPricing,
@@ -30,7 +29,7 @@ export function PricingEditModal({
   open,
   model,
   isNew = false,
-  source = DEFAULT_MODEL_CATALOG_SOURCE,
+  source,
   onClose,
 }: PricingEditModalProps) {
   const { t } = useTranslation();
@@ -120,7 +119,7 @@ export function PricingEditModal({
         </Button>
       }
     >
-      {isNew && (
+      {isNew && source && (
         <div className="mb-6 flex items-center gap-2 rounded-panel border border-border bg-subtle px-3 py-2.5">
           <Button
             type="button"
@@ -261,7 +260,7 @@ export function PricingEditModal({
         </div>
       </form>
 
-      {isNew && isPickerOpen && (
+      {isNew && source && isPickerOpen && (
         <ModelsDevPickerDialog
           open={isPickerOpen}
           source={source}

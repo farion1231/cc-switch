@@ -167,7 +167,7 @@ function FetchedModelPickerBody({
   const selectedCount = allIds.filter((id) => draft.has(id)).length;
 
   // 先读取当前启用的目录数据源，再按需只请求所选中的那一家（models.dev 或 modelinfo.dev 二选一）。
-  const { data: syncState, isFetched: isSyncConfigFetched } = useQuery({
+  const { data: syncState } = useQuery({
     ...pricingSyncConfigQueryOptions,
     enabled: !!metadataSource,
     retry: false,
@@ -176,8 +176,7 @@ function FetchedModelPickerBody({
   const catalogSource = normalizeModelCatalogSource(
     activeSyncState?.config.source,
   );
-  const catalogEnabled =
-    !!metadataSource && (activeSyncState !== undefined || isSyncConfigFetched);
+  const catalogEnabled = activeSyncState !== undefined;
 
   const { data: modelsDev } = useQuery({
     ...modelsDevQueryOptions,

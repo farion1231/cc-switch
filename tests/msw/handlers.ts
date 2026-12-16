@@ -56,6 +56,9 @@ export const handlers = [
       vendors: JSON.stringify({ object: "list", data: [] }),
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/record_models_dev_sync_result`, () =>
+    success(0),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_models_dev_sync_config`, () =>
     success({
       configPath: "C:/Users/test/.cc-switch/model-pricing.json",

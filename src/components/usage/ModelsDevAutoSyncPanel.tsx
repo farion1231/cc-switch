@@ -498,7 +498,11 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
  * 定价页签第一行（v7 S6）：models.dev 同步状态 + 选择模型 + 立即同步；
  * 开关、本地定价文件（打开目录 / 重新加载）收进右侧和 ⋯ 菜单。
  */
-export function ModelsDevAutoSyncPanel() {
+export function ModelsDevAutoSyncPanel({
+  onSourceSavingChange,
+}: {
+  onSourceSavingChange?: (saving: boolean) => void;
+}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -537,6 +541,7 @@ export function ModelsDevAutoSyncPanel() {
         refetch(),
         queryClient.invalidateQueries({ queryKey: usageKeys.all }),
       ]);
+      if (result.skipped) return;
       toast.success(
         t("usage.modelsDevAutoSync.syncSuccess", {
           imported: result.imported,
@@ -628,12 +633,13 @@ export function ModelsDevAutoSyncPanel() {
   const handleSourceChange = (nextValue: string) => {
     const nextSource = normalizeModelCatalogSource(nextValue);
     if (nextSource === source) return;
+    onSourceSavingChange?.(true);
     void saveConfig({
       ...data.config,
       source: nextSource,
       lastSyncAt: null,
       lastSyncError: null,
-    });
+    }).finally(() => onSourceSavingChange?.(false));
   };
 
   const handleAutoSyncChange = (autoSyncEnabled: boolean) => {
