@@ -5375,6 +5375,43 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_to_openclaw_keeps_existing_default_model() {
+        with_test_home(|state, _home| {
+            crate::openclaw_config::set_default_model(
+                &crate::openclaw_config::OpenClawDefaultModel {
+                    primary: "user-provider/own-model".into(),
+                    fallbacks: vec!["user-provider/backup".into()],
+                    extra: Default::default(),
+                },
+            )
+            .unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "gw".into(),
+                "Gateway".into(),
+                "newapi".into(),
+                "https://gw.example/v1".into(),
+                "gw-key".into(),
+            );
+            universal.apps.set_enabled(&AppType::OpenClaw, true);
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "gw").unwrap();
+
+            // 同步不应改变用户已设置的默认模型与回退列表
+            let default = crate::openclaw_config::get_default_model()
+                .unwrap()
+                .expect("default model kept");
+            assert_eq!(default.primary, "user-provider/own-model");
+            assert_eq!(default.fallbacks, vec!["user-provider/backup".to_string()]);
+            // 子供应商仍然写入
+            assert!(crate::openclaw_config::get_provider("universal-openclaw-gw")
+                .unwrap()
+                .is_some());
+        });
+    }
+
+    #[test]
+    #[serial]
     fn universal_provider_icon_is_validated_on_save_and_sync() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(
