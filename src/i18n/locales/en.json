@@ -4263,6 +4263,7 @@
     "enabledApps": "Enabled Apps",
     "modelConfig": "Model Configuration",
     "model": "Model",
+    "apiProtocol": "API protocol",
     "sync": "Sync to Apps",
     "synced": "Synced to all apps",
     "syncError": "Sync failed",

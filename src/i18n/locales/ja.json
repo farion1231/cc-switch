@@ -4263,6 +4263,7 @@
     "enabledApps": "有効なアプリ",
     "modelConfig": "モデル設定",
     "model": "モデル",
+    "apiProtocol": "API プロトコル",
     "sync": "アプリに同期",
     "synced": "すべてのアプリに同期しました",
     "syncError": "同期に失敗しました",

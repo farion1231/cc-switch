@@ -4263,6 +4263,7 @@
     "enabledApps": "啟用的應用程式",
     "modelConfig": "模型設定",
     "model": "模型",
+    "apiProtocol": "API 協議",
     "sync": "同步至應用程式",
     "synced": "已同步至所有應用程式",
     "syncError": "同步失敗",
