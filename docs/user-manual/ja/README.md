@@ -55,7 +55,7 @@
 | [1.2-installation.md](./1-getting-started/1.2-installation.md) | Windows/macOS/Linux インストールガイド |
 | [1.3-interface.md](./1-getting-started/1.3-interface.md) | サイドバーのレイアウト、接続モードのタブ、プロバイダーカードの説明 |
 | [1.4-quickstart.md](./1-getting-started/1.4-quickstart.md) | 5 分でできるクイックスタートチュートリアル |
-| [1.5-settings.md](./1-getting-started/1.5-settings.md) | 設定の 6 グループ：一般、アプリ設定、ローカルルーティング、ネットワーク（SOCKS5 プロキシを含む）、データ、情報 |
+| [1.5-settings.md](./1-getting-started/1.5-settings.md) | 設定の 6 グループ：一般、アプリ設定、ローカルルーティング、ネットワーク、データ、情報 |
 
 ### 2. プロバイダー管理
 
