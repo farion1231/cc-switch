@@ -274,11 +274,16 @@ const CLAUDE_STACK_ANY_MEMBER_SWITCHES: &[&str] = &[
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
     "CLAUDE_CODE_DISABLE_ARTIFACT",
     "CLAUDE_CODE_AUTO_MODE_SERVER",
+    // Claude Code 2.1.304 起默认开，不写等于开：要关的那家写的 "false" 必须传出去。
+    "ENABLE_TOOL_SEARCH",
 ];
 
-/// 打开某个功能的兼容开关：每一家都开了才开，有一家没开就去掉。
+/// 上面这些里写成「关」才是关掉功能的；其余是 `DISABLE_*`，写成「开」才是关掉。
+const CLAUDE_STACK_OFF_WHEN_FALSE: &[&str] =
+    &["CLAUDE_CODE_AUTO_MODE_SERVER", "ENABLE_TOOL_SEARCH"];
+
+/// 打开某个功能的兼容开关（经网关时默认关）：每一家都开了才开，有一家没开就去掉。
 const CLAUDE_STACK_ALL_MEMBER_SWITCHES: &[&str] = &[
-    "ENABLE_TOOL_SEARCH",
     "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
 ];
@@ -297,10 +302,10 @@ fn env_switch_on(value: &Value) -> Option<bool> {
     }
 }
 
-/// 这一家要的是关掉功能的那一边：`CLAUDE_CODE_AUTO_MODE_SERVER` 设成关，其余开关设成开。
+/// 这一家要的是关掉功能的那一边（见 [`CLAUDE_STACK_OFF_WHEN_FALSE`]）。
 fn asks_to_turn_off(key: &str, value: &Value) -> bool {
     let on = env_switch_on(value);
-    if key == "CLAUDE_CODE_AUTO_MODE_SERVER" {
+    if CLAUDE_STACK_OFF_WHEN_FALSE.contains(&key) {
         on == Some(false)
     } else {
         on == Some(true)
