@@ -156,6 +156,7 @@ interface DiscoverRow {
   description: string;
   repoOwner: string;
   repoName: string;
+  searchHaystack?: string;
   installs?: number;
   skill: DiscoverableSkill;
 }
@@ -379,6 +380,14 @@ export function SkillsPage({
         description: skill.description,
         repoOwner: skill.repoOwner,
         repoName: skill.repoName,
+        searchHaystack: [
+          skill.name,
+          skill.directory,
+          skill.description,
+          `${skill.repoOwner}/${skill.repoName}`,
+        ]
+          .join("\u0000")
+          .toLowerCase(),
         skill,
       })),
     [discoverable],
@@ -391,11 +400,15 @@ export function SkillsPage({
     for (const row of repoRows) {
       const id =
         `${row.skill.repoHost || GITHUB_HOST}/${row.repoOwner}/${row.repoName}:${row.name}`.toLowerCase();
-      groups.set(id, [...(groups.get(id) ?? []), row.key]);
+      const bucket = groups.get(id);
+      if (bucket) bucket.push(row.key);
+      else groups.set(id, [row.key]);
     }
     const result = new Set<string>();
     for (const keys of groups.values()) {
-      if (keys.length > 1) keys.forEach((key) => result.add(key));
+      if (keys.length > 1) {
+        for (const key of keys) result.add(key);
+      }
     }
     return result;
   }, [repoRows]);
@@ -441,22 +454,23 @@ export function SkillsPage({
   };
 
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleRows = isSkillsSh
-    ? skillsShRows
-    : repoRows.filter((row) => {
-        if (
-          statusFilter === "uninstalled" &&
-          statusOf(row).kind !== "available"
-        )
-          return false;
-        if (!normalizedQuery) return true;
-        return [
-          row.name,
-          row.directory,
-          row.description,
-          `${row.repoOwner}/${row.repoName}`,
-        ].some((value) => value?.toLowerCase().includes(normalizedQuery));
-      });
+  const visibleRows = useMemo(() => {
+    if (isSkillsSh) return skillsShRows;
+    return repoRows.filter((row) => {
+      if (statusFilter === "uninstalled" && statusOf(row).kind !== "available")
+        return false;
+      if (!normalizedQuery) return true;
+      return (row.searchHaystack ?? "").includes(normalizedQuery);
+    });
+  }, [
+    isSkillsSh,
+    skillsShRows,
+    repoRows,
+    statusFilter,
+    normalizedQuery,
+    installedByKey,
+    installedByDir,
+  ]);
 
   // 列表虚拟化：几个仓库加起来上千行，只渲染可视区域和前后各几行（每行固定 56）
   const listScrollRef = useRef<HTMLDivElement>(null);

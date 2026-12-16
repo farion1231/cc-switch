@@ -50,6 +50,31 @@ vi.mock("sonner", () => ({
   },
 }));
 
+// jsdom 没有布局，虚拟列表量不出可视高度：全部渲染（与 SkillsPageInstall.test.tsx 一致）
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: ({
+    count,
+    estimateSize,
+  }: {
+    count: number;
+    estimateSize?: (index: number) => number;
+  }) => {
+    const size = estimateSize ? estimateSize(0) : 56;
+    return {
+      getTotalSize: () => count * size,
+      getVirtualItems: () =>
+        Array.from({ length: count }, (_, index) => ({
+          index,
+          key: index,
+          start: index * size,
+          end: (index + 1) * size,
+          size,
+        })),
+      scrollToIndex: vi.fn(),
+    };
+  },
+}));
+
 vi.mock("@/components/mcp/useVisibleAppIds", () => ({
   useVisibleAppIds: (ids: string[]) =>
     ids.filter((id) => m.visibleApps.includes(id)),

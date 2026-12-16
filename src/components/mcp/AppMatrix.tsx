@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { AlertTriangle, BookOpen, Check } from "lucide-react";
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/popover";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { SearchField } from "@/components/ui/search-field";
+import { isKeyboardModality } from "@/lib/inputModality";
 import { cn } from "@/lib/utils";
 
 /**
@@ -50,20 +52,84 @@ const MatrixColumnSetterContext = React.createContext<
 >(() => {});
 const MatrixActiveColumnContext = React.createContext<AppId | null>(null);
 
+interface CellTooltipState {
+  label: string;
+  rect: DOMRect;
+}
+
+type CellTooltipSetter = (anchor: HTMLElement | null, label?: string) => void;
+
+const MatrixCellTooltipSetterContext = React.createContext<CellTooltipSetter>(
+  () => {},
+);
+
+const MatrixCellTooltipLayer = React.memo(function MatrixCellTooltipLayer({
+  tip,
+}: {
+  tip: CellTooltipState | null;
+}) {
+  if (!tip || typeof document === "undefined") return null;
+  const sideOffset = 6;
+  const padding = 8;
+  const estimatedHeight = 28;
+  const showAbove =
+    tip.rect.bottom + sideOffset + estimatedHeight + padding >
+      window.innerHeight && tip.rect.top - sideOffset - estimatedHeight > 0;
+  const top = showAbove
+    ? tip.rect.top - sideOffset
+    : tip.rect.bottom + sideOffset;
+  const centerX = Math.max(
+    padding + 40,
+    Math.min(
+      window.innerWidth - padding - 40,
+      tip.rect.left + tip.rect.width / 2,
+    ),
+  );
+  return createPortal(
+    <div
+      role="tooltip"
+      style={{
+        position: "fixed",
+        left: centerX,
+        top,
+        transform: showAbove ? "translate(-50%, -100%)" : "translate(-50%, 0)",
+      }}
+      className="pointer-events-none z-[130] max-w-[280px] select-none truncate rounded-full bg-inverse px-3 py-1.5 text-caption font-medium text-inverse-fg shadow-v7-md"
+    >
+      {tip.label}
+    </div>,
+    document.body,
+  );
+});
+
 export function MatrixColumnHighlight({
   children,
 }: {
   children: React.ReactNode;
 }) {
   const [active, setActive] = React.useState<AppId | null>(null);
+  const [cellTip, setCellTip] = React.useState<CellTooltipState | null>(null);
+  const activeAnchorRef = React.useRef<HTMLElement | null>(null);
   const setColumn = React.useCallback((app: AppId, on: boolean) => {
     setActive((prev) => (on ? app : prev === app ? null : prev));
   }, []);
+  const setTooltip = React.useCallback<CellTooltipSetter>((anchor, label) => {
+    if (anchor && label) {
+      activeAnchorRef.current = anchor;
+      setCellTip({ label, rect: anchor.getBoundingClientRect() });
+    } else if (!anchor || activeAnchorRef.current === anchor) {
+      activeAnchorRef.current = null;
+      setCellTip((prev) => (prev === null ? null : null));
+    }
+  }, []);
   return (
     <MatrixColumnSetterContext.Provider value={setColumn}>
-      <MatrixActiveColumnContext.Provider value={active}>
-        {children}
-      </MatrixActiveColumnContext.Provider>
+      <MatrixCellTooltipSetterContext.Provider value={setTooltip}>
+        <MatrixActiveColumnContext.Provider value={active}>
+          {children}
+          <MatrixCellTooltipLayer tip={cellTip} />
+        </MatrixActiveColumnContext.Provider>
+      </MatrixCellTooltipSetterContext.Provider>
     </MatrixColumnSetterContext.Provider>
   );
 }
@@ -108,60 +174,87 @@ interface MatrixCellProps {
 /**
  * 勾选框：开、关、写入失败三种状态是同一个 16px 圆角方框、同一个 28px 点击区，
  * 只换填充和里面的符号（关 = 淡描边空框，开 = 操作色实心 + 勾，失败 = 警告描边 + ⚠）。
+ *
+ * 使用 MatrixColumnHighlight 提供的单一共享浮层提示，避免每个单元格各挂一套 Radix
+ * TooltipProvider / Tooltip（千行 × 多列时可达上万个 Provider 实例）。
  */
-export function MatrixCell({
+export const MatrixCell = React.memo(function MatrixCell({
   state,
   app,
   label,
   onClick,
   disabled,
 }: MatrixCellProps) {
-  const tracking = useColumnTracking(app);
+  const setColumn = React.useContext(MatrixColumnSetterContext);
+  const setTooltip = React.useContext(MatrixCellTooltipSetterContext);
+
+  const handleMouseEnter = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (app) setColumn(app, true);
+    setTooltip(event.currentTarget, label);
+  };
+  const handleMouseLeave = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (app) setColumn(app, false);
+    setTooltip(event.currentTarget);
+  };
+  const handleFocus = (event: React.FocusEvent<HTMLButtonElement>) => {
+    if (isKeyboardModality() || isKeyboardFocus(event.currentTarget)) {
+      if (app) setColumn(app, true);
+      setTooltip(event.currentTarget, label);
+    }
+  };
+  const handleBlur = (event: React.FocusEvent<HTMLButtonElement>) => {
+    if (app) setColumn(app, false);
+    setTooltip(event.currentTarget);
+  };
+
   return (
-    <span className="flex w-9 shrink-0 justify-center" {...tracking}>
-      <HoverTip content={label}>
-        <button
-          type="button"
-          aria-pressed={state === "on"}
-          aria-label={label}
-          disabled={disabled}
-          data-state={state}
-          onClick={(event) => {
-            event.stopPropagation();
-            onClick();
-          }}
-          className="group/cell flex h-7 w-7 items-center justify-center rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
+    <span className="flex w-9 shrink-0 justify-center">
+      <button
+        type="button"
+        aria-pressed={state === "on"}
+        aria-label={label}
+        disabled={disabled}
+        data-state={state}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        onClick={(event) => {
+          event.stopPropagation();
+          setTooltip(null);
+          onClick();
+        }}
+        className="group/cell flex h-7 w-7 items-center justify-center rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            // 和 ui-checkbox 同一个外观：1.5px 描边、白底；开 = 主题色底 + 勾（勾从中心放大出来）
+            "flex h-4 w-4 items-center justify-center rounded-[4px] border-[1.5px] transition-colors duration-150",
+            state === "on" &&
+              "border-action bg-action text-action-fg group-hover/cell:border-action-hover group-hover/cell:bg-action-hover",
+            state === "off" &&
+              "border-border-strong bg-surface group-hover/cell:border-fg-3",
+            state === "fail" &&
+              "border-warning bg-warning-soft text-warning-text",
+          )}
         >
-          <span
-            aria-hidden="true"
-            className={cn(
-              // 和 ui-checkbox 同一个外观：1.5px 描边、白底；开 = 主题色底 + 勾（勾从中心放大出来）
-              "flex h-4 w-4 items-center justify-center rounded-[4px] border-[1.5px] transition-colors duration-150",
-              state === "on" &&
-                "border-action bg-action text-action-fg group-hover/cell:border-action-hover group-hover/cell:bg-action-hover",
-              state === "off" &&
-                "border-border-strong bg-surface group-hover/cell:border-fg-3",
-              state === "fail" &&
-                "border-warning bg-warning-soft text-warning-text",
-            )}
-          >
-            {state === "fail" ? (
-              <AlertTriangle className="h-3 w-3" strokeWidth={2.25} />
-            ) : (
-              <Check
-                className={cn(
-                  "h-3 w-3 transition-transform [transition-duration:120ms] ease-out motion-reduce:transition-none",
-                  state === "on" ? "scale-100" : "scale-0",
-                )}
-                strokeWidth={3}
-              />
-            )}
-          </span>
-        </button>
-      </HoverTip>
+          {state === "fail" ? (
+            <AlertTriangle className="h-3 w-3" strokeWidth={2.25} />
+          ) : (
+            <Check
+              className={cn(
+                "h-3 w-3 transition-transform [transition-duration:120ms] ease-out motion-reduce:transition-none",
+                state === "on" ? "scale-100" : "scale-0",
+              )}
+              strokeWidth={3}
+            />
+          )}
+        </span>
+      </button>
     </span>
   );
-}
+});
 
 // ─── 列头 + 批量弹层 ─────────────────────────────────────────────────────
 const OMP_DISCOVERY_DOCS_URL =

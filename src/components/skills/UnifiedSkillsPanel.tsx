@@ -5,6 +5,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useTranslation } from "react-i18next";
 import {
@@ -101,6 +102,8 @@ const BACKUP_DIR = "~/.cc-switch/skill-backups";
 // 表格最小宽度 = 勾选框 + 名称栏保底 + 每个应用一列（MatrixCell 的 w-9）+ 行尾「⋯」（w-10）+ 左右内边距
 const NAME_MIN_WIDTH = 240;
 const APP_COLUMN_WIDTH = 36;
+/** 已安装列表每行固定高度（h-14），虚拟化按此估算 */
+const INSTALLED_ROW_HEIGHT = 56;
 const matrixMinWidth = (appCount: number) =>
   8 + 24 + 8 + NAME_MIN_WIDTH + appCount * APP_COLUMN_WIDTH + 40 + 8;
 
@@ -306,13 +309,19 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const names = (apps: AppId[]) =>
     apps.map((app) => APP_DISPLAY_NAME[app]).join(listSeparator);
   const noun = t("skillsPage.noun");
-  const installedSkills = skills ?? [];
+  const installedSkills = useMemo(() => skills ?? [], [skills]);
+
+  const installedById = useMemo(() => {
+    const map = new Map<string, InstalledSkill>();
+    for (const skill of installedSkills) map.set(skill.id, skill);
+    return map;
+  }, [installedSkills]);
 
   // ─── 更新 ───────────────────────────────────────────────────────────
   const applicableSkillUpdates = useMemo(() => {
-    const installedIds = new Set(installedSkills.map((skill) => skill.id));
-    return (skillUpdates ?? []).filter((update) => installedIds.has(update.id));
-  }, [skillUpdates, installedSkills]);
+    if (!skillUpdates?.length) return [];
+    return skillUpdates.filter((update) => installedById.has(update.id));
+  }, [skillUpdates, installedById]);
 
   const updatesMap = useMemo(() => {
     const map: Record<string, SkillUpdateInfo> = {};
@@ -358,14 +367,39 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     });
   }, [installedSkills]);
 
-  const enabledCount = (skill: InstalledSkill) =>
-    APP_IDS_WITH.skills.filter((app) => skill.apps[app]).length;
+  const searchHaystackById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const skill of installedSkills) {
+      const repo =
+        skill.repoOwner && skill.repoName
+          ? `${skill.repoOwner}/${skill.repoName}`
+          : "";
+      map.set(
+        skill.id,
+        [
+          skill.name,
+          skill.id,
+          skill.description ?? "",
+          skill.directory,
+          skill.repoOwner ?? "",
+          skill.repoName ?? "",
+          repo,
+        ]
+          .join("\u0000")
+          .toLocaleLowerCase(),
+      );
+    }
+    return map;
+  }, [installedSkills]);
+
+  const hasAnyEnabledApp = (skill: InstalledSkill) =>
+    APP_IDS_WITH.skills.some((app) => Boolean(skill.apps[app]));
 
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredSkills = useMemo(() => {
     return installedSkills.filter((skill) => {
       if (statusFilter === "updates" && !updatesMap[skill.id]) return false;
-      if (statusFilter === "none" && enabledCount(skill) > 0) return false;
+      if (statusFilter === "none" && hasAnyEnabledApp(skill)) return false;
       if (statusFilter.startsWith("app:")) {
         const app = statusFilter.slice(4) as AppId;
         if (!skill.apps[app]) return false;
@@ -374,17 +408,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         return false;
       }
       if (!normalizedQuery) return true;
-      return [
-        skill.name,
-        skill.id,
-        skill.description,
-        skill.directory,
-        skill.repoOwner,
-        skill.repoName,
-        skill.repoOwner && skill.repoName
-          ? `${skill.repoOwner}/${skill.repoName}`
-          : undefined,
-      ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery));
+      return (searchHaystackById.get(skill.id) ?? "").includes(normalizedQuery);
     });
   }, [
     installedSkills,
@@ -392,7 +416,26 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     sourceFilter,
     normalizedQuery,
     updatesMap,
+    searchHaystackById,
   ]);
+
+  // 按 skill.id 分组失败记录，未出错的行拿到稳定 undefined，不会因其他行出错而重渲染
+  const failsBySkillId = useMemo(() => {
+    const map = new Map<string, Partial<Record<AppId, WriteFailure>>>();
+    for (const [key, failure] of Object.entries(fails)) {
+      const sep = key.indexOf("\u0000");
+      if (sep < 0) continue;
+      const skillId = key.slice(0, sep);
+      const app = key.slice(sep + 1) as AppId;
+      let rowMap = map.get(skillId);
+      if (!rowMap) {
+        rowMap = {};
+        map.set(skillId, rowMap);
+      }
+      rowMap[app] = failure;
+    }
+    return map;
+  }, [fails]);
 
   // 「可更新」筛选下把最后一个也更新完：回到全部，免得停在空表上
   const nApplicableUpdates = applicableSkillUpdates.length;
@@ -409,27 +452,94 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   }, [nApplicableUpdates, statusFilter]);
 
   const filtersActive = statusFilter !== "all" || sourceFilter !== "all";
-  const scope = resolveBulkScope(
-    installedSkills,
-    filteredSkills,
-    normalizedQuery ? "search" : filtersActive ? "filter" : null,
+  const scope = useMemo(
+    () =>
+      resolveBulkScope(
+        installedSkills,
+        filteredSkills,
+        normalizedQuery ? "search" : filtersActive ? "filter" : null,
+      ),
+    [installedSkills, filteredSkills, normalizedQuery, filtersActive],
   );
 
-  // 已经不在列表里的勾选自动丢掉
-  useEffect(() => {
-    if (selected.size === 0) return;
-    const ids = new Set(installedSkills.map((skill) => skill.id));
-    const next = new Set([...selected].filter((id) => ids.has(id)));
-    if (next.size !== selected.size) setSelected(next);
-  }, [installedSkills, selected]);
+  // 单遍统计每个应用列在全集与当前作用域下的启用数与失败数，避免每列各扫一遍全表
+  const installedCountByApp = useMemo(() => {
+    const counts: Partial<Record<AppId, number>> = {};
+    for (const skill of installedSkills) {
+      for (const app of appIds) {
+        if (skill.apps[app]) counts[app] = (counts[app] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [installedSkills, appIds]);
 
-  // 从「发现」跳回来时定位到那一行
+  const scopeStatsByApp = useMemo(() => {
+    const enabled: Partial<Record<AppId, number>> = {};
+    const failed: Partial<Record<AppId, number>> = {};
+    for (const skill of scope.rows) {
+      const rowFails = failsBySkillId.get(skill.id);
+      for (const app of appIds) {
+        if (skill.apps[app]) enabled[app] = (enabled[app] ?? 0) + 1;
+        if (rowFails?.[app]) failed[app] = (failed[app] ?? 0) + 1;
+      }
+    }
+    return { enabled, failed };
+  }, [scope.rows, appIds, failsBySkillId]);
+
+  const nVisibleSelected = useMemo(() => {
+    if (selected.size === 0) return 0;
+    let count = 0;
+    for (const skill of filteredSkills) {
+      if (selected.has(skill.id)) count += 1;
+    }
+    return count;
+  }, [filteredSkills, selected]);
+
+  // 列表虚拟化：千级 Skill 同页滚动，只挂载可视区域和前后各 8 行（每行固定 56px）
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: filteredSkills.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: () => INSTALLED_ROW_HEIGHT,
+    getItemKey: (index) => filteredSkills[index]?.id ?? index,
+    overscan: 8,
+    initialRect: { width: 1000, height: 600 },
+  });
+
+  // 已经不在列表里的勾选自动丢掉（只在已安装集合变化时清理，避免每次勾选都重扫全表）
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (installedById.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [installedById]);
+
+  // 从「发现」跳回来时定位到那一行（虚拟列表需先滚动到位再聚焦）
   useEffect(() => {
     if (!highlightId || view !== "installed") return;
-    const row = document.getElementById(`sk-row-${highlightId}`);
-    row?.scrollIntoView?.({ block: "center" });
-    row?.focus?.({ preventScroll: true });
-  }, [highlightId, view]);
+    const idx = filteredSkills.findIndex((skill) => skill.id === highlightId);
+    if (idx >= 0) {
+      rowVirtualizer.scrollToIndex?.(idx, { align: "center" });
+    }
+    const focusRow = () => {
+      const row = document.getElementById(`sk-row-${highlightId}`);
+      row?.scrollIntoView?.({ block: "center" });
+      row?.focus?.({ preventScroll: true });
+      return Boolean(row);
+    };
+    if (!focusRow()) {
+      const raf = requestAnimationFrame(() => {
+        focusRow();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [highlightId, view, filteredSkills, rowVirtualizer]);
 
   // 在「仓库 / skills.sh」段按 Escape 回到「已安装」
   useEffect(() => {
@@ -591,7 +701,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     let backupPath: string | undefined;
     try {
       for (const id of ids) {
-        const skill = installedSkills.find((item) => item.id === id);
+        const skill = installedById.get(id);
         try {
           const result = await uninstallMutation.mutateAsync(id);
           if (skill) done.push(skill);
@@ -648,7 +758,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
           const result = await updateSkillMutation.mutateAsync(id);
           updated.push(result.name);
         } catch (error) {
-          const name = installedSkills.find((skill) => skill.id === id)?.name;
+          const name = installedById.get(id)?.name;
           toast.error(t("skills.updateFailed"), {
             description: `${name ?? id}: ${String(error)}`,
           });
@@ -962,6 +1072,63 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     setHighlightId(skillId);
   };
 
+  // 稳定的行回调：通过 ref 访问可变闭包，确保 React.memo(InstalledRow) 在勾选或切换单格时不重渲染其余行
+  const rowActionsRef = useRef({
+    fails,
+    interactionBlocked,
+    writeOne,
+    updateIds,
+    openDocs,
+    copyName,
+    openDirectory,
+  });
+  rowActionsRef.current = {
+    fails,
+    interactionBlocked,
+    writeOne,
+    updateIds,
+    openDocs,
+    copyName,
+    openDirectory,
+  };
+
+  const handleRowPick = useCallback((id: string, checked: boolean) => {
+    setSelected((prev) => {
+      if (checked ? prev.has(id) : !prev.has(id)) return prev;
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const handleRowCell = useCallback((skill: InstalledSkill, app: AppId) => {
+    const { fails: currentFails, writeOne: write } = rowActionsRef.current;
+    const failure = currentFails[failKey(skill.id, app)];
+    void write(skill.id, app, failure ? failure.desired : !skill.apps[app]);
+  }, []);
+
+  const handleRowHighlightDone = useCallback(() => setHighlightId(null), []);
+  const handleRowFixSync = useCallback(() => setStorageOpen(true), []);
+  const handleRowOpenDocs = useCallback((skill: InstalledSkill) => {
+    void rowActionsRef.current.openDocs(skill);
+  }, []);
+  const handleRowUpdate = useCallback((id: string) => {
+    void rowActionsRef.current.updateIds([id]);
+  }, []);
+  const handleRowCopyName = useCallback((skill: InstalledSkill) => {
+    void rowActionsRef.current.copyName(skill);
+  }, []);
+  const handleRowOpenDir = useCallback((skill: InstalledSkill) => {
+    void rowActionsRef.current.openDirectory(skill);
+  }, []);
+  const handleRowUninstall = useCallback((id: string) => {
+    if (writeLockRef.current || rowActionsRef.current.interactionBlocked) {
+      return;
+    }
+    setConfirm({ kind: "uninstall", ids: [id] });
+  }, []);
+
   // ─── 渲染：页头 ─────────────────────────────────────────────────────
   const nInstalled = installedSkills.length;
   const nUpdates = applicableSkillUpdates.length;
@@ -1219,13 +1386,22 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       );
     }
 
-    const nVisibleSelected = filteredSkills.filter((skill) =>
-      selected.has(skill.id),
-    ).length;
     const allVisibleSelected =
       filteredSkills.length > 0 && nVisibleSelected === filteredSkills.length;
+    const virtualItems = rowVirtualizer.getVirtualItems();
+    const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
+    const paddingBottom =
+      virtualItems.length > 0
+        ? Math.max(
+            0,
+            rowVirtualizer.getTotalSize() -
+              virtualItems[virtualItems.length - 1].end,
+          )
+        : 0;
+    const localSourceLabel = t("skillsPage.source.local");
     return (
       <div
+        ref={listScrollRef}
         data-testid="skills-matrix"
         className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
       >
@@ -1265,26 +1441,16 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               <div className="flex shrink-0">
                 {appIds.map((app) => {
                   const isPi = app === "pi";
-                  const onInScope = scope.rows.filter(
-                    (skill) => skill.apps[app],
-                  ).length;
                   const appFilter: StatusFilter = `app:${app}`;
                   return (
                     <MatrixColumnHeader
                       key={app}
                       app={app}
-                      enabledCount={
-                        installedSkills.filter((skill) => skill.apps[app])
-                          .length
-                      }
+                      enabledCount={installedCountByApp[app] ?? 0}
                       totalCount={nInstalled}
                       scopeTotal={scope.rows.length}
-                      scopeEnabled={onInScope}
-                      scopeFailed={
-                        scope.rows.filter(
-                          (skill) => fails[failKey(skill.id, app)],
-                        ).length
-                      }
+                      scopeEnabled={scopeStatsByApp.enabled[app] ?? 0}
+                      scopeFailed={scopeStatsByApp.failed[app] ?? 0}
                       scopeKind={scope.kind}
                       noun={noun}
                       disabled={controlsDisabled}
@@ -1371,56 +1537,47 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               <ul
                 aria-label={t("skillsPage.listLabel")}
                 className="m-0 list-none p-0"
+                style={{ paddingTop, paddingBottom }}
               >
-                {filteredSkills.map((skill, index) => (
-                  <InstalledRow
-                    key={skill.id}
-                    skill={skill}
-                    first={index === 0}
-                    appIds={appIds}
-                    checked={selected.has(skill.id)}
-                    hasUpdate={Boolean(updatesMap[skill.id])}
-                    isUpdating={
-                      updateSkillMutation.isPending &&
-                      updateSkillMutation.variables === skill.id
-                    }
-                    highlighted={highlightId === skill.id}
-                    onHighlightDone={() => setHighlightId(null)}
-                    fails={fails}
-                    disabled={controlsDisabled}
-                    sourceText={
-                      skill.repoOwner && skill.repoName
-                        ? `${skill.repoOwner}/${skill.repoName}`
-                        : t("skillsPage.source.local")
-                    }
-                    onPick={(checked) =>
-                      setSelected((prev) => {
-                        const next = new Set(prev);
-                        if (checked) next.add(skill.id);
-                        else next.delete(skill.id);
-                        return next;
-                      })
-                    }
-                    onCell={(app) => {
-                      const failure = fails[failKey(skill.id, app)];
-                      void writeOne(
-                        skill.id,
-                        app,
-                        failure ? failure.desired : !skill.apps[app],
-                      );
-                    }}
-                    onOpenSource={() => void openDocs(skill)}
-                    onFixSync={() => setStorageOpen(true)}
-                    onUpdate={() => void updateIds([skill.id])}
-                    onOpenDocs={() => void openDocs(skill)}
-                    onCopyName={() => void copyName(skill)}
-                    onOpenDir={() => void openDirectory(skill)}
-                    onUninstall={() => {
-                      if (writeLockRef.current || interactionBlocked) return;
-                      setConfirm({ kind: "uninstall", ids: [skill.id] });
-                    }}
-                  />
-                ))}
+                {virtualItems.map((item) => {
+                  const index = item.index;
+                  const skill = filteredSkills[index];
+                  if (!skill) return null;
+                  return (
+                    <InstalledRow
+                      key={skill.id}
+                      skill={skill}
+                      first={index === 0}
+                      posInSet={index + 1}
+                      setSize={filteredSkills.length}
+                      appIds={appIds}
+                      checked={selected.has(skill.id)}
+                      hasUpdate={Boolean(updatesMap[skill.id])}
+                      isUpdating={
+                        updateSkillMutation.isPending &&
+                        updateSkillMutation.variables === skill.id
+                      }
+                      highlighted={highlightId === skill.id}
+                      onHighlightDone={handleRowHighlightDone}
+                      rowFails={failsBySkillId.get(skill.id)}
+                      disabled={controlsDisabled}
+                      sourceText={
+                        skill.repoOwner && skill.repoName
+                          ? `${skill.repoOwner}/${skill.repoName}`
+                          : localSourceLabel
+                      }
+                      onPick={handleRowPick}
+                      onCell={handleRowCell}
+                      onOpenSource={handleRowOpenDocs}
+                      onFixSync={handleRowFixSync}
+                      onUpdate={handleRowUpdate}
+                      onOpenDocs={handleRowOpenDocs}
+                      onCopyName={handleRowCopyName}
+                      onOpenDir={handleRowOpenDir}
+                      onUninstall={handleRowUninstall}
+                    />
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -1793,9 +1950,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
             className="max-h-60 divide-y divide-border overflow-y-auto rounded-control border border-border"
           >
             {applicableSkillUpdates.map((update) => {
-              const skill = installedSkills.find(
-                (item) => item.id === update.id,
-              );
+              const skill = installedById.get(update.id);
               const repo =
                 skill?.repoOwner && skill.repoName
                   ? `${skill.repoOwner}/${skill.repoName}`
@@ -1895,6 +2050,8 @@ UnifiedSkillsPanel.displayName = "UnifiedSkillsPanel";
 interface InstalledRowProps {
   skill: InstalledSkill;
   first: boolean;
+  posInSet: number;
+  setSize: number;
   appIds: AppId[];
   checked: boolean;
   hasUpdate: boolean;
@@ -1902,30 +2059,32 @@ interface InstalledRowProps {
   highlighted: boolean;
   /** 闪烁结束后清掉，下次跳到同一行还能再闪 */
   onHighlightDone: () => void;
-  fails: Record<string, WriteFailure>;
+  rowFails?: Partial<Record<AppId, WriteFailure>>;
   disabled: boolean;
   sourceText: string;
-  onPick: (checked: boolean) => void;
-  onCell: (app: AppId) => void;
-  onOpenSource: () => void;
+  onPick: (id: string, checked: boolean) => void;
+  onCell: (skill: InstalledSkill, app: AppId) => void;
+  onOpenSource: (skill: InstalledSkill) => void;
   onFixSync: () => void;
-  onUpdate: () => void;
-  onOpenDocs: () => void;
-  onCopyName: () => void;
-  onOpenDir: () => void;
-  onUninstall: () => void;
+  onUpdate: (id: string) => void;
+  onOpenDocs: (skill: InstalledSkill) => void;
+  onCopyName: (skill: InstalledSkill) => void;
+  onOpenDir: (skill: InstalledSkill) => void;
+  onUninstall: (id: string) => void;
 }
 
-function InstalledRow({
+const InstalledRow = React.memo(function InstalledRow({
   skill,
   first,
+  posInSet,
+  setSize,
   appIds,
   checked,
   hasUpdate,
   isUpdating,
   highlighted,
   onHighlightDone,
-  fails,
+  rowFails,
   disabled,
   sourceText,
   onPick,
@@ -1940,8 +2099,8 @@ function InstalledRow({
 }: InstalledRowProps) {
   const { t } = useTranslation();
   const enabled = APP_IDS_WITH.skills.some((app) => skill.apps[app]);
-  const failedApp = appIds.find((app) => fails[failKey(skill.id, app)]);
-  const failure = failedApp ? fails[failKey(skill.id, failedApp)] : undefined;
+  const failedApp = rowFails ? appIds.find((app) => rowFails[app]) : undefined;
+  const failure = failedApp && rowFails ? rowFails[failedApp] : undefined;
   const failId = `sk-fail-${skill.id}`;
   const hasRepo = Boolean(skill.repoOwner && skill.repoName);
 
@@ -1949,6 +2108,8 @@ function InstalledRow({
     <li
       id={`sk-row-${skill.id}`}
       tabIndex={-1}
+      aria-posinset={posInSet}
+      aria-setsize={setSize}
       className={cn(
         "group relative flex h-14 items-center pe-2 outline-none transition-colors duration-150 hover:bg-subtle",
         !first && "border-t border-border",
@@ -1978,14 +2139,14 @@ function InstalledRow({
             className="ui-checkbox"
             aria-label={t("skillsPage.selectAria", { name: skill.name })}
             checked={checked}
-            onChange={(event) => onPick(event.target.checked)}
+            onChange={(event) => onPick(skill.id, event.target.checked)}
           />
         </span>
         <div className="ms-2 flex min-w-0 flex-1 flex-col pe-3">
           <div className="flex min-w-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={onCopyName}
+              onClick={() => onCopyName(skill)}
               className="min-w-0 cursor-copy truncate text-start text-body font-medium hover:text-fg-1 hover:underline hover:underline-offset-[3px]"
             >
               {skill.name}
@@ -1993,7 +2154,7 @@ function InstalledRow({
             {hasRepo ? (
               <button
                 type="button"
-                onClick={onOpenSource}
+                onClick={() => onOpenSource(skill)}
                 title={sourceText}
                 className="min-w-0 shrink truncate font-mono text-caption text-fg-3 hover:text-fg-1 hover:underline hover:underline-offset-[3px]"
               >
@@ -2013,7 +2174,7 @@ function InstalledRow({
                     name: skill.name,
                   })}
                   disabled={disabled || isUpdating}
-                  onClick={onUpdate}
+                  onClick={() => onUpdate(skill.id)}
                   className="inline-flex h-[18px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-transparent bg-warning-soft px-1.5 text-badge font-medium text-warning-text transition-colors duration-150 hover:border-warning focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isUpdating ? (
@@ -2065,7 +2226,7 @@ function InstalledRow({
       </div>
       <div className="flex shrink-0">
         {appIds.map((app) => {
-          const fail = fails[failKey(skill.id, app)];
+          const fail = rowFails?.[app];
           const on = Boolean(skill.apps[app]);
           const state = fail ? "fail" : on ? "on" : "off";
           return (
@@ -2078,7 +2239,7 @@ function InstalledRow({
                 name: skill.name,
                 app: APP_DISPLAY_NAME[app],
               })}
-              onClick={() => onCell(app)}
+              onClick={() => onCell(skill, app)}
             />
           );
         })}
@@ -2086,35 +2247,31 @@ function InstalledRow({
       {/* 行尾「⋯」：更新已经是第一行的「可更新」徽标，这里放打开文档、打开目录和单个卸载 */}
       <div className="flex w-10 shrink-0 justify-end">
         <DropdownMenu>
-          <HoverTip content={t("common.more")}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="quiet"
-                size="icon-compact"
-                aria-label={t("skillsPage.rowMoreAria", { name: skill.name })}
-                disabled={disabled}
-              >
-                <MoreHorizontal
-                  className="h-[15px] w-[15px]"
-                  strokeWidth={1.5}
-                />
-              </Button>
-            </DropdownMenuTrigger>
-          </HoverTip>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="quiet"
+              size="icon-compact"
+              title={t("common.more")}
+              aria-label={t("skillsPage.rowMoreAria", { name: skill.name })}
+              disabled={disabled}
+            >
+              <MoreHorizontal className="h-[15px] w-[15px]" strokeWidth={1.5} />
+            </Button>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-[180px]">
             {(skill.readmeUrl || hasRepo) && (
-              <DropdownMenuItem onSelect={onOpenDocs}>
+              <DropdownMenuItem onSelect={() => onOpenDocs(skill)}>
                 {t("mcpPage.openDocs")}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onSelect={onOpenDir}>
+            <DropdownMenuItem onSelect={() => onOpenDir(skill)}>
               {t("skillsPage.openDir")}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               className="text-danger-text focus:text-danger-text"
-              onSelect={onUninstall}
+              onSelect={() => onUninstall(skill.id)}
             >
               {t("skillsPage.uninstallEllipsis")}
             </DropdownMenuItem>
@@ -2123,7 +2280,7 @@ function InstalledRow({
       </div>
     </li>
   );
-}
+});
 
 // ─── 统一筛选菜单（合并状态与来源，平时保持工具栏安静） ──────────────────
 interface FilterOption {

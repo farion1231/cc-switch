@@ -919,9 +919,11 @@ impl SkillService {
     /// 获取所有已安装的 Skills
     pub fn get_all_installed(db: &Arc<Database>) -> Result<Vec<InstalledSkill>> {
         let mut skills = db.get_all_installed_skills()?;
+        let pi_dirs = Self::snapshot_app_skill_dirs(&AppType::Pi);
+        let omp_dirs = Self::snapshot_app_skill_dirs(&AppType::Omp);
         for skill in skills.values_mut() {
-            skill.apps.pi = Self::skill_exists_in_app(&skill.directory, &AppType::Pi);
-            skill.apps.omp = Self::skill_exists_in_app(&skill.directory, &AppType::Omp);
+            skill.apps.pi = pi_dirs.contains(&skill.directory);
+            skill.apps.omp = omp_dirs.contains(&skill.directory);
         }
         Ok(skills.into_values().collect())
     }
@@ -1659,12 +1661,14 @@ impl SkillService {
     ///
     /// 扫描各应用目录，找出未被 CC Switch 管理的 Skills
     pub fn scan_unmanaged(db: &Arc<Database>) -> Result<Vec<UnmanagedSkill>> {
-        let _state_guard = skill_state_read_guard();
-        let managed_skills = db.get_all_installed_skills()?;
-        let managed_dirs: HashSet<String> = managed_skills
-            .values()
-            .map(|s| s.directory.clone())
-            .collect();
+        // 仅在快照已管理列表时短暂持读锁；磁盘扫描本身不占锁，避免阻塞并发的 toggle_app 写锁。
+        let managed_dirs: HashSet<String> = {
+            let _state_guard = skill_state_read_guard();
+            db.get_all_installed_skills()?
+                .into_values()
+                .map(|s| s.directory)
+                .collect()
+        };
 
         // 收集所有待扫描的目录及其来源标签
         let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
@@ -1688,12 +1692,12 @@ impl SkillService {
                 Err(_) => continue,
             };
             for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
                 let dir_name = entry.file_name().to_string_lossy().to_string();
                 if dir_name.starts_with('.') || managed_dirs.contains(&dir_name) {
+                    continue;
+                }
+                let path = entry.path();
+                if !path.is_dir() {
                     continue;
                 }
 
