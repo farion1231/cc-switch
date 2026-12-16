@@ -1173,6 +1173,7 @@
     "oneClickInstallHint": "アプリを選ぶと、このプラットフォームで利用できるインストール方法を確認できます。",
     "installDocsOpenFailed": "公式ダウンロードページを開けませんでした。",
     "localEnvCheck": "ローカル環境チェック",
+    "updatingTools": "更新中…",
     "updateAllTools": "すべて更新（{{count}}）",
     "currentVersion": "現在のバージョン",
     "latestVersion": "最新バージョン",
@@ -1180,6 +1181,7 @@
     "toolInstall": "インストール",
     "toolUninstall": "アンインストール",
     "toolUninstallConfirmTitle": "{{tool}} をアンインストールしますか？",
+    "toolUninstallTargetHint": "アンインストールするアプリとインストール先を確認してください。設定とセッションデータは保持され、ほかのインストールには影響しません。",
     "toolUninstallConfirmHint": "削除するインストールを選んでください。設定とセッションデータは保持され、ほかのインストールには影響しません。",
     "toolUninstallPreparing": "インストールを確認しています…",
     "toolUninstallManualRequired": "自動でアンインストールできません。このアプリを手動でアンインストールしてください。",
@@ -4669,6 +4671,7 @@
     "toolQueued": "順番待ち中（前のアプリの完了待ち）",
     "toolElapsed": "経過 {{time}}",
     "wslFlag": "フラグ",
+    "availableUpdates": "更新可能な件数 {{count}}",
     "otherInstalls": "ほかに {{count}} 件のインストール",
     "installsFound": "{{count}} 件のインストールを検出"
   },

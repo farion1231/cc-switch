@@ -749,6 +749,12 @@ export function useToolManagement(
     lastCheckedAt,
     desktopCodex && !installReports?.codex,
   );
+  // Both Qoder editions share a row, so even one copy of each needs per-path updates.
+  const bothQoderEditions = (["qoder", "qodercn"] as const).every(
+    (name) =>
+      toolVersionByName.get(name)?.env_type !== "wsl" &&
+      (installReports?.[name]?.installs ?? toolDiagnostics[name])?.length,
+  );
   const installationInputs = TOOL_NAMES.map((tool) => {
     const info = toolVersionByName.get(tool);
     const report = installReports?.[tool];
@@ -764,7 +770,8 @@ export function useToolManagement(
       !usesWsl &&
       (detectedInstalls?.filter(({ source }) => source !== "desktop").length ??
         0) >
-        (info?.desktop_installation ||
+        ((bothQoderEditions && (tool === "qoder" || tool === "qodercn")) ||
+        info?.desktop_installation ||
         info?.desktop_managed ||
         detectedInstalls?.some(({ source }) => source === "desktop")
           ? 0
@@ -794,7 +801,8 @@ export function useToolManagement(
         enabled:
           !usesWsl &&
           (Boolean(expanded[tool]) ||
-            (!isOtherQoderEdition(tool, qoderTool) && checkIndependentUpdates)),
+            ((bothQoderEditions || !isOtherQoderEdition(tool, qoderTool)) &&
+              checkIndependentUpdates)),
         staleTime: 30_000,
         retry: false,
       }),
@@ -871,7 +879,9 @@ export function useToolManagement(
       isUpdateAvailable(info?.version, info?.latest_version);
     const primaryCovered = previews.some(({ installs, update_plan }) =>
       installs.some(
-        (copy) => copy.is_path_default && copy.path === update_plan?.path,
+        (copy) =>
+          (copy.is_path_default || copy.path === primary?.path) &&
+          copy.path === update_plan?.path,
       ),
     );
     const updateCount =
@@ -1907,6 +1917,7 @@ export function useToolManagement(
         installMethod?: InstallMethod;
         selectedPreviews?: ToolUpgradePreview[];
         defaultTools?: ToolName[];
+        expectedDefault?: ToolInstallation;
       },
     ) => {
       const toolNames = requestedTools.filter(
@@ -1996,7 +2007,7 @@ export function useToolManagement(
                 (toolManagementState.installReports?.[tool]?.installs.length ??
                   0) > 1,
             );
-            if (hasMultipleCopies) {
+            if (options?.expectedDefault || hasMultipleCopies) {
               toast.warning(t("settings.toolDiagnoseFailed"), {
                 description: extractErrorMessage(error) || undefined,
                 closeButton: true,
@@ -2005,6 +2016,27 @@ export function useToolManagement(
               toolsToRelease = [];
               await executeRun(toolNames, action, wslOverrides);
             }
+            return;
+          }
+        }
+        const expected = options?.expectedDefault;
+        if (expected) {
+          const report = reports.find(({ tool }) => tool === toolNames[0]);
+          const current =
+            report?.installs.find((copy) => copy.is_path_default) ??
+            (report?.installs.length === 1 ? report.installs[0] : undefined);
+          if (
+            (!report?.update_plan && !report?.confirmation_token) ||
+            !current?.runnable ||
+            current.path !== expected.path ||
+            current.source !== expected.source ||
+            (expected.real_path && current.real_path !== expected.real_path) ||
+            (report?.update_plan && report.update_plan.path !== expected.path)
+          ) {
+            toast.warning(t("settings.toolDiagnoseFailed"), {
+              description: expected.path,
+              closeButton: true,
+            });
             return;
           }
         }
@@ -2107,7 +2139,7 @@ export function useToolManagement(
             action,
             wslOverrides,
             undefined,
-            [],
+            expected ? eligibleReports : [],
             undefined,
             updatePlans,
           );

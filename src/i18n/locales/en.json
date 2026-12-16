@@ -1173,6 +1173,7 @@
     "oneClickInstallHint": "Choose an app to see how to install it on your platform.",
     "installDocsOpenFailed": "Could not open the official download page.",
     "localEnvCheck": "Local environment check",
+    "updatingTools": "Updating…",
     "updateAllTools": "Update All ({{count}})",
     "currentVersion": "Current Version",
     "latestVersion": "Latest Version",
@@ -1180,6 +1181,7 @@
     "toolInstall": "Install",
     "toolUninstall": "Uninstall",
     "toolUninstallConfirmTitle": "Uninstall {{tool}}?",
+    "toolUninstallTargetHint": "Confirm the app and installation path before uninstalling. Configuration and session data are kept, and other installations are not affected.",
     "toolUninstallConfirmHint": "Choose the installation to remove. Configuration and session data are kept, and other installations are not affected.",
     "toolUninstallPreparing": "Checking the installation…",
     "toolUninstallManualRequired": "Cannot uninstall automatically. Please uninstall this app manually.",
@@ -4669,6 +4671,7 @@
     "toolQueued": "Queued, waiting for another app to finish",
     "toolElapsed": "{{time}} elapsed",
     "wslFlag": "Flag",
+    "availableUpdates": "Updates available: {{count}}",
     "otherInstalls": "{{count}} more install(s)",
     "installsFound": "{{count}} installs found"
   },

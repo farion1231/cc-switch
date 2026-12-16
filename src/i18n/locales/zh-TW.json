@@ -1173,6 +1173,7 @@
     "oneClickInstallHint": "選擇應用程式，查看適用於目前平台的安裝方式。",
     "installDocsOpenFailed": "無法開啟官方下載頁面。",
     "localEnvCheck": "本地環境檢查",
+    "updatingTools": "正在升級…",
     "updateAllTools": "全部更新（{{count}}）",
     "currentVersion": "目前版本",
     "latestVersion": "最新版本",
@@ -1180,6 +1181,7 @@
     "toolInstall": "安裝",
     "toolUninstall": "解除安裝",
     "toolUninstallConfirmTitle": "解除安裝 {{tool}}？",
+    "toolUninstallTargetHint": "請確認要解除安裝的應用程式和安裝位置。設定和工作階段資料會保留，其他安裝不受影響。",
     "toolUninstallConfirmHint": "選擇要解除安裝的那處安裝。設定和工作階段資料會保留，其他安裝不受影響。",
     "toolUninstallPreparing": "正在檢查安裝…",
     "toolUninstallManualRequired": "無法自動解除安裝，請手動解除安裝此應用程式。",
@@ -4669,6 +4671,7 @@
     "toolQueued": "排隊中，等前一個應用完成",
     "toolElapsed": "已用 {{time}}",
     "wslFlag": "旗標",
+    "availableUpdates": "{{count}} 個可用更新",
     "otherInstalls": "另有 {{count}} 處安裝",
     "installsFound": "偵測到 {{count}} 處安裝"
   },

@@ -1173,6 +1173,7 @@
     "oneClickInstallHint": "앱을 선택하면 현재 플랫폼에서 사용할 수 있는 설치 방법이 표시됩니다.",
     "installDocsOpenFailed": "공식 다운로드 페이지를 열 수 없습니다.",
     "localEnvCheck": "로컬 환경 확인",
+    "updatingTools": "업데이트 중…",
     "updateAllTools": "모두 업데이트({{count}})",
     "currentVersion": "현재 버전",
     "latestVersion": "최신 버전",
@@ -1180,6 +1181,7 @@
     "toolInstall": "설치",
     "toolUninstall": "제거",
     "toolUninstallConfirmTitle": "{{tool}}을(를) 제거하시겠습니까?",
+    "toolUninstallTargetHint": "제거할 앱과 설치 경로를 확인하세요. 설정 및 세션 데이터는 유지되며 다른 설치에는 영향을 주지 않습니다.",
     "toolUninstallConfirmHint": "제거할 설치 항목을 선택하세요. 설정 및 세션 데이터는 유지되며 다른 설치에는 영향을 주지 않습니다.",
     "toolUninstallPreparing": "설치 확인 중…",
     "toolUninstallManualRequired": "자동으로 제거할 수 없습니다. 이 앱을 수동으로 제거해 주세요.",
@@ -4669,6 +4671,7 @@
     "toolQueued": "대기 중, 다른 앱의 작업이 끝나기를 기다리는 중입니다",
     "toolElapsed": "{{time}} 경과",
     "wslFlag": "플래그",
+    "availableUpdates": "업데이트 가능 {{count}}개",
     "otherInstalls": "추가 설치 {{count}}개",
     "installsFound": "설치 항목 {{count}}개를 찾았습니다."
   },

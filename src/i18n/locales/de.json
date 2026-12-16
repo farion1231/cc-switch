@@ -1173,6 +1173,7 @@
     "oneClickInstallHint": "Wähle eine App, um die Installationsmöglichkeiten für deine Plattform anzuzeigen.",
     "installDocsOpenFailed": "Die offizielle Downloadseite konnte nicht geöffnet werden.",
     "localEnvCheck": "Prüfung der lokalen Umgebung",
+    "updatingTools": "Aktualisierung läuft…",
     "updateAllTools": "Alle aktualisieren ({{count}})",
     "currentVersion": "Aktuelle Version",
     "latestVersion": "Neueste Version",
@@ -1180,6 +1181,7 @@
     "toolInstall": "Installieren",
     "toolUninstall": "Deinstallieren",
     "toolUninstallConfirmTitle": "{{tool}} deinstallieren?",
+    "toolUninstallTargetHint": "Prüfen Sie vor der Deinstallation die App und den Installationspfad. Konfigurations- und Sitzungsdaten bleiben erhalten, andere Installationen sind nicht betroffen.",
     "toolUninstallConfirmHint": "Wählen Sie die zu entfernende Installation. Konfigurations- und Sitzungsdaten bleiben erhalten, andere Installationen sind nicht betroffen.",
     "toolUninstallPreparing": "Installation wird geprüft …",
     "toolUninstallManualRequired": "Automatische Deinstallation nicht möglich. Bitte deinstallieren Sie diese App manuell.",
@@ -4669,6 +4671,7 @@
     "toolQueued": "In der Warteschlange, wartet auf eine andere App",
     "toolElapsed": "{{time}} vergangen",
     "wslFlag": "Flag",
+    "availableUpdates": "Verfügbare Updates: {{count}}",
     "otherInstalls": "{{count}} weitere Installation(en)",
     "installsFound": "{{count}} Installationen gefunden"
   },

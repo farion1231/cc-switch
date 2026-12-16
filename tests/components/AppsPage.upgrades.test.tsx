@@ -12,6 +12,7 @@ import type { ToolInstallationReport } from "@/lib/api/settings";
 import { emitTauriEvent } from "../msw/tauriMocks";
 import {
   mocks,
+  manageButton,
   openInstallCommands,
   deferred,
   report,
@@ -153,6 +154,22 @@ describe("AppsPage concurrent CLI upgrades", () => {
       );
       await renderApps();
       await waitFor(() => expect(updateAllButton()).toBeEnabled());
+      if (mode === "ok" && !blocked && !fail) {
+        fireEvent.click(manageButton("Kimi Code"));
+        expect(
+          card("Kimi Code").getAllByRole("button", {
+            name: "settings.toolUpdate",
+          }),
+        ).toHaveLength(2);
+      }
+      if (mode === "prerelease") {
+        fireEvent.click(manageButton("Kimi Code"));
+        expect(
+          card("Kimi Code").getAllByRole("button", {
+            name: "settings.toolUpdate",
+          }),
+        ).toHaveLength(1);
+      }
       fireEvent.click(updateAllButton());
       const dialog = await screen.findByRole("dialog");
       fireEvent.click(
@@ -616,7 +633,9 @@ describe("AppsPage concurrent CLI upgrades", () => {
     view.unmount();
     await act(async () => runs.get("codex")!.resolve());
     await renderApps();
-    const updateAll = updateAllButton();
+    const updateAll = screen.getByRole("button", {
+      name: "settings.updatingTools",
+    });
     expect(updateAll).toBeDisabled();
     expect(updateAll).toHaveAttribute("aria-busy", "true");
     expect(isReady("Codex")).toBe(true);
@@ -629,6 +648,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(updateAll).toHaveAttribute("aria-busy", "true");
     await act(async () => runs.get("claude")!.resolve());
     expect(isReady("Claude Code")).toBe(true);
+    expect(updateAll).not.toBeInTheDocument();
     // 全部升级完、没有可升级的了：按钮收起
     expect(
       screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
@@ -1138,7 +1158,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         ).toBeGreaterThan(0);
         expect(
           card("Codex").getByRole("button", {
-            name: "appPage.moreActions",
+            name: "appsPage.manageInstallations",
           }),
         ).toBeInTheDocument();
         expect(

@@ -1173,6 +1173,7 @@
     "oneClickInstallHint": "Выберите приложение, чтобы узнать, как установить его на вашей платформе.",
     "installDocsOpenFailed": "Не удалось открыть официальную страницу загрузки.",
     "localEnvCheck": "Проверка локальной среды",
+    "updatingTools": "Обновление…",
     "updateAllTools": "Обновить все ({{count}})",
     "currentVersion": "Текущая версия",
     "latestVersion": "Последняя версия",
@@ -1180,6 +1181,7 @@
     "toolInstall": "Установить",
     "toolUninstall": "Удалить",
     "toolUninstallConfirmTitle": "Удалить {{tool}}?",
+    "toolUninstallTargetHint": "Проверьте приложение и путь установки перед удалением. Конфигурация и данные сессий сохранятся, другие установки не затрагиваются.",
     "toolUninstallConfirmHint": "Выберите установку для удаления. Конфигурация и данные сессий сохранятся, другие установки не затрагиваются.",
     "toolUninstallPreparing": "Проверка установки…",
     "toolUninstallManualRequired": "Автоматическое удаление невозможно. Удалите это приложение вручную.",
@@ -4667,6 +4669,7 @@
     "toolQueued": "В очереди, ждёт завершения другого приложения",
     "toolElapsed": "Прошло {{time}}",
     "wslFlag": "Флаг",
+    "availableUpdates": "Доступно обновлений: {{count}}",
     "otherInstalls": "Других установок: {{count}}",
     "installsFound": "Найдено установок: {{count}}"
   },

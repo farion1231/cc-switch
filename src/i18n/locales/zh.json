@@ -1173,6 +1173,7 @@
     "oneClickInstallHint": "选择应用，查看适用于当前平台的安装方式。",
     "installDocsOpenFailed": "无法打开官方下载页面。",
     "localEnvCheck": "本地环境检查",
+    "updatingTools": "正在升级…",
     "updateAllTools": "全部升级（{{count}}）",
     "currentVersion": "当前版本",
     "latestVersion": "最新版本",
@@ -1180,6 +1181,7 @@
     "toolInstall": "安装",
     "toolUninstall": "卸载",
     "toolUninstallConfirmTitle": "卸载 {{tool}}？",
+    "toolUninstallTargetHint": "请确认要卸载的应用和安装位置。配置和会话数据会保留，其他安装不受影响。",
     "toolUninstallConfirmHint": "选择要卸载的那处安装。配置和会话数据会保留，其他安装不受影响。",
     "toolUninstallPreparing": "正在检查安装…",
     "toolUninstallManualRequired": "无法自动卸载，请手动卸载此应用。",
@@ -4669,6 +4671,7 @@
     "toolQueued": "排队中，等前一个应用完成",
     "toolElapsed": "已用 {{time}}",
     "wslFlag": "标志",
+    "availableUpdates": "{{count}} 个可用更新",
     "otherInstalls": "另有 {{count}} 处安装",
     "installsFound": "检测到 {{count}} 处安装"
   },

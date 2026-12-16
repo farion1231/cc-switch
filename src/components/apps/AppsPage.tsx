@@ -9,7 +9,12 @@ import {
   type CSSProperties,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   closestCenter,
   DndContext,
@@ -41,7 +46,6 @@ import {
   Loader2,
   MoreHorizontal,
   RefreshCw,
-  Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
@@ -62,7 +66,10 @@ import {
 } from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { toast } from "@/lib/toast";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translateToolUninstallError,
+} from "@/utils/errorUtils";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
 import {
   workbuddyAppName,
@@ -180,10 +187,10 @@ type DragHandle = {
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
 
-// 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
+// 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值。
 // 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px] items-center gap-x-4";
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -433,9 +440,14 @@ export function AppsPage() {
     tool: ToolName;
     qoderTool?: "qoder" | "qodercn";
   } | null>(null);
+  const openManualUninstall = (tool: ToolName) =>
+    setUninstallCommandsFor({
+      tool,
+      qoderTool: tool === "qoder" || tool === "qodercn" ? tool : undefined,
+    });
   const [pendingUninstall, setPendingUninstall] = useState<{
     tool: ToolName;
-    path?: string;
+    path: string;
   } | null>(null);
   // 「诊断安装冲突」（和升级后的自动补诊）有结果的行自动展开，否则点了诊断看起来没反应
   const diagnosedTools = Object.keys(tools.toolDiagnostics) as ToolName[];
@@ -589,7 +601,6 @@ export function AppsPage() {
       </div>
       <div />
       <div />
-      <div />
     </div>
   );
 
@@ -701,6 +712,7 @@ export function AppsPage() {
         onInstall={(manualUpdate) =>
           setInstallCommandsFor({ tool: row.tool, manualUpdate })
         }
+        onManualUninstall={openManualUninstall}
         onUninstall={(tool, path) => setPendingUninstall({ tool, path })}
         expanded={expanded[row.tool] ?? false}
         onToggleExpanded={() =>
@@ -766,7 +778,9 @@ export function AppsPage() {
                 ) : (
                   <ArrowUpCircle className="h-3.5 w-3.5" />
                 )}
-                {t("settings.updateAllTools", { count: updatableCount })}
+                {tools.batchAction === "update"
+                  ? t("settings.updatingTools")
+                  : t("settings.updateAllTools", { count: updatableCount })}
               </Button>
             )}
             <Button
@@ -894,7 +908,6 @@ export function AppsPage() {
                 {t("appsPage.visibleHelp")}
               </HelpTip>
             </span>
-            <span />
           </div>
 
           {sections.map((section, index) => (
@@ -1007,22 +1020,20 @@ export function AppsPage() {
           onManualUninstall={() => {
             const { tool } = pendingUninstall;
             setPendingUninstall(null);
-            setUninstallCommandsFor({
-              tool,
-              qoderTool:
-                tool === "qoder" || tool === "qodercn" ? tool : undefined,
-            });
+            openManualUninstall(tool);
           }}
         />
       )}
 
-      <ToolUpgradeConfirmDialog
-        isOpen={tools.pendingUpgrade !== null}
-        plans={tools.pendingUpgrade?.plans ?? []}
-        displayName={toolDisplayName}
-        onConfirm={tools.handleConfirmUpgrade}
-        onCancel={tools.handleCancelUpgrade}
-      />
+      {tools.pendingUpgrade && (
+        <ToolUpgradeConfirmDialog
+          isOpen
+          plans={tools.pendingUpgrade.plans}
+          displayName={toolDisplayName}
+          onConfirm={tools.handleConfirmUpgrade}
+          onCancel={tools.handleCancelUpgrade}
+        />
+      )}
     </>
   );
 }
@@ -1035,7 +1046,6 @@ function AppRow({
   version,
   action,
   visibility,
-  menu,
   footer,
   subRow,
 }: {
@@ -1046,7 +1056,6 @@ function AppRow({
   version?: React.ReactNode;
   action?: React.ReactNode;
   visibility: React.ReactNode;
-  menu?: React.ReactNode;
   footer?: React.ReactNode;
   subRow?: React.ReactNode;
 }) {
@@ -1100,7 +1109,6 @@ function AppRow({
           {action}
         </div>
         <div className="flex justify-end">{visibility}</div>
-        <div className="flex justify-end">{menu}</div>
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
       {subRow}
@@ -1116,11 +1124,28 @@ function Pill({ children }: { children: React.ReactNode }) {
   );
 }
 
+// A secondary-only update response can omit the default installation.
+function installationCopies({
+  usesWsl,
+  detectedInstalls,
+  updates,
+}: ReturnType<typeof useToolManagement>["installationsByTool"][ToolName]) {
+  if (usesWsl) return [];
+  const copies = updates.data?.map(({ installation }) => installation);
+  if (!copies?.length) return detectedInstalls ?? [];
+  const primary = detectedInstalls?.find((copy) => copy.is_path_default);
+  return primary &&
+    !copies.some((copy) => copy.is_path_default || copy.path === primary.path)
+    ? [primary, ...copies]
+    : copies;
+}
+
 function ToolRow({
   tool,
   tools,
   onInstall,
   onUninstall,
+  onManualUninstall,
   expanded,
   onToggleExpanded,
   visibility,
@@ -1129,7 +1154,8 @@ function ToolRow({
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
   onInstall: (manualUpdate: boolean) => void;
-  onUninstall: (tool: ToolName, path?: string) => void;
+  onManualUninstall: (tool: ToolName) => void;
+  onUninstall: (tool: ToolName, path: string) => void;
   expanded: boolean;
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
@@ -1179,33 +1205,22 @@ function ToolRow({
   });
   const nativeReport = usesWsl ? undefined : report;
   const desktop = info?.desktop_installation;
-  const {
-    detectedInstalls,
-    checkIndependentUpdates,
-    updates: installationUpdates,
-  } = tools.installationsByTool[tool];
+  const { detectedInstalls, updates: installationUpdates } =
+    tools.installationsByTool[tool];
   const reportedInstalls = usesWsl
     ? undefined
     : (nativeReport?.installs ?? detectedInstalls);
   const defaultInstall =
     reportedInstalls?.find((install) => install.is_path_default) ??
     reportedInstalls?.[0];
-  const inspected =
-    !usesWsl && installationUpdates.data?.length
-      ? installationUpdates.data.map((row) => row.installation)
-      : (detectedInstalls ?? []);
+  const inspected = installationCopies(tools.installationsByTool[tool]);
   const installs = desktop
     ? inspected.filter((install) => install.source !== "desktop")
     : inspected;
   const otherEdition =
     tool === "qoder" ? "qodercn" : tool === "qodercn" ? "qoder" : undefined;
   const otherGroup = otherEdition && tools.installationsByTool[otherEdition];
-  const otherCopies = otherGroup?.usesWsl
-    ? []
-    : otherGroup?.updates.data?.length
-      ? otherGroup.updates.data.map(({ installation }) => installation)
-      : (otherGroup?.detectedInstalls ?? []);
-  const canInspect = Boolean(desktop || installs.length || otherCopies.length);
+  const otherCopies = otherGroup ? installationCopies(otherGroup) : [];
 
   const detailsByPath = new Map(
     installationUpdates.data?.map((entry) => [entry.installation.path, entry]),
@@ -1292,7 +1307,10 @@ function ToolRow({
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
+  const canInspect = Boolean(
+    rows.length || otherCopies.length || (installed && !desktopManaged),
+  );
+  const multiple = rows.length + otherCopies.length > 1;
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1343,9 +1361,66 @@ function ToolRow({
       : selectedIsNonDefault
         ? null
         : nodeGap;
-  const primaryOutdated = selectedIsNonDefault
-    ? Boolean(primaryUpdatePlan)
-    : Boolean(primaryUpdatePlan) || isOutdated;
+  const installationGroups = [
+    {
+      owner: tool,
+      copies: rows,
+      details: detailsByPath,
+    },
+  ].filter(({ copies }) => copies.length || installed);
+  if (otherEdition && otherGroup && otherCopies.length) {
+    installationGroups.push({
+      owner: otherEdition,
+      copies: otherCopies,
+      details: new Map(
+        otherGroup.updates.data?.map((entry) => [
+          entry.installation.path,
+          entry,
+        ]),
+      ),
+    });
+  }
+  const updateByPath = multiple || desktopManaged;
+  const pathUpdateCount = updateByPath
+    ? installationGroups.reduce(
+        (total, { copies, details }) =>
+          total +
+          copies.filter((copy) =>
+            availableInstallationUpdate(details.get(copy.path)),
+          ).length,
+        0,
+      )
+    : 0;
+  // Only preview while expanded. The confirmation dialog rechecks the chosen path.
+  const previews = useQueries({
+    queries: (expanded && canInspect ? installationGroups : []).map(
+      ({ owner, copies }) => ({
+        queryKey: [
+          "tool-uninstall-preview",
+          owner,
+          tools.lastCheckedAt,
+          tools.toolVersionByName.get(owner)?.env_type,
+          tools.toolVersionByName.get(owner)?.wsl_distro,
+          tools.wslShellByTool[owner],
+          copies.map((copy) => [copy.path, copy.real_path, copy.version]),
+        ],
+        queryFn: () =>
+          settingsApi.prepareToolUninstall(owner, tools.wslShellByTool),
+        enabled:
+          !tools.busyTools.has(owner) &&
+          (!copies.length ||
+            copies.some(
+              (copy) => copy.source !== "desktop" && copy.source !== "official",
+            )),
+        retry: false,
+        gcTime: 0,
+      }),
+    ),
+  });
+  const primaryOutdated =
+    Boolean(primaryUpdatePlan) ||
+    (!selectedIsNonDefault &&
+      (multiple ? tools.updatableDefaultToolNames.includes(tool) : isOutdated));
   const primaryBroken =
     broken ||
     (!usesWsl &&
@@ -1395,35 +1470,51 @@ function ToolRow({
       ? `${t(ENV_BADGE_CONFIG.wsl.labelKey)}${info.wsl_distro ? ` · ${info.wsl_distro}` : ""}`
       : null;
 
-  const actionButton = action ? (
-    <Button
-      variant="neutral"
-      size="compact"
-      onClick={
-        action === "install" || action === "manual-update"
-          ? () => onInstall(action === "manual-update")
-          : action === "update" && primaryUpdatePlan
-            ? () =>
-                tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
-            : () => void tools.handleRunToolAction([tool], action)
-      }
-      disabled={isVersionLoading || isBusy}
-      aria-busy={isBusy}
-    >
-      {isBusy && busyAction !== "uninstall" ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : action === "install" ? (
-        <Download className="h-3.5 w-3.5" />
-      ) : (
-        <ArrowUpCircle className="h-3.5 w-3.5" />
-      )}
-      {action === "install"
-        ? t("settings.toolInstall")
-        : action === "manual-update"
-          ? t("appsPage.manualUpdateGuide")
-          : t("settings.toolUpdate")}
-    </Button>
-  ) : null;
+  // Native self-updaters may only support the default command.
+  const defaultUpdatePath =
+    multiple &&
+    action === "update" &&
+    !isBusy &&
+    !primaryUpdatePlan &&
+    (primaryInstall?.is_path_default || rows.length === 1)
+      ? primaryInstall?.path
+      : undefined;
+  const updateCount = pathUpdateCount + Number(Boolean(defaultUpdatePath));
+  const actionButton =
+    action &&
+    !(
+      multiple &&
+      action === "update" &&
+      (isBusy || primaryUpdatePlan || defaultUpdatePath)
+    ) ? (
+      <Button
+        variant="neutral"
+        size="compact"
+        onClick={
+          action === "install" || action === "manual-update"
+            ? () => onInstall(action === "manual-update")
+            : action === "update" && primaryUpdatePlan
+              ? () =>
+                  tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
+              : () => void tools.handleRunToolAction([tool], action)
+        }
+        disabled={isVersionLoading || isBusy}
+        aria-busy={isBusy}
+      >
+        {isBusy && busyAction !== "uninstall" ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : action === "install" ? (
+          <Download className="h-3.5 w-3.5" />
+        ) : (
+          <ArrowUpCircle className="h-3.5 w-3.5" />
+        )}
+        {action === "install"
+          ? t("settings.toolInstall")
+          : action === "manual-update"
+            ? t("appsPage.manualUpdateGuide")
+            : t("settings.toolUpdate")}
+      </Button>
+    ) : null;
 
   const selectedChannel = usingBundled
     ? "Official"
@@ -1596,7 +1687,7 @@ function ToolRow({
       <div className="font-mono text-body font-medium tabular-nums text-fg-1">
         {displayVersion}
       </div>
-      {displayLatestVersion && (
+      {displayLatestVersion && (manualUpdate || updateCount === 0) && (
         <div className="text-caption text-fg-2">
           {t("appsPage.newVersion", { version: displayLatestVersion })}
         </div>
@@ -1697,13 +1788,15 @@ function ToolRow({
       <ToolErrorMessage message={info.error} />
     ) : null;
 
-  const loadingDetails = expanded && installationUpdates.isFetching;
+  const loadingDetails =
+    expanded &&
+    (installationUpdates.isFetching || previews.some((p) => p.isFetching));
   const shownPath = usesWsl
     ? undefined
     : usingBundled && desktop
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
-  const otherInstalls = Math.max(0, rows.length - 1);
+  const otherInstalls = Math.max(0, rows.length + otherCopies.length - 1);
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1728,23 +1821,6 @@ function ToolRow({
       <span role="status" className="truncate text-warning-text">
         {selectionIssue}
       </span>
-      {canInspect && (
-        <button
-          type="button"
-          onClick={onToggleExpanded}
-          aria-expanded={expanded}
-          aria-controls={expanded ? installationPanelId : undefined}
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
-        >
-          {t("appsPage.manageInstallations")}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
-      )}
     </>
   ) : shownPath ? (
     <>
@@ -1760,12 +1836,6 @@ function ToolRow({
           className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
         >
           {t("appsPage.otherInstalls", { count: otherInstalls })}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
         </button>
       )}
       {selectionIssue && (
@@ -1780,27 +1850,6 @@ function ToolRow({
     </>
   ) : null;
 
-  const installationGroups = [
-    {
-      owner: tool,
-      copies: rows,
-      details: detailsByPath,
-      independent: checkIndependentUpdates,
-    },
-  ];
-  if (otherEdition && otherGroup && otherCopies.length) {
-    installationGroups.push({
-      owner: otherEdition,
-      copies: otherCopies,
-      details: new Map(
-        otherGroup.updates.data?.map((entry) => [
-          entry.installation.path,
-          entry,
-        ]),
-      ),
-      independent: otherGroup.checkIndependentUpdates,
-    });
-  }
   const showCliTerminalNote = Boolean(
     policy?.supported &&
       (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
@@ -1812,7 +1861,7 @@ function ToolRow({
         aria-label={t("appsPage.inspectInstallations")}
         className="overflow-hidden rounded-control border border-border"
       >
-        {(rows.length > 1 ||
+        {(multiple ||
           selectionMessage ||
           versionSelector ||
           showCliTerminalNote ||
@@ -1849,9 +1898,56 @@ function ToolRow({
             )}
           </div>
         )}
-        {installationGroups
-          .filter(({ copies }) => copies.length)
-          .map(({ owner, copies, details, independent }) => (
+        {installationGroups.map(({ owner, copies, details }, index) => {
+          const preview = previews[index];
+          const ownerInfo = tools.toolVersionByName.get(owner);
+          const candidates =
+            preview.isSuccess && !preview.isFetching
+              ? preview.data.filter(({ plan }) =>
+                  ownerInfo?.env_type === "wsl"
+                    ? Boolean(plan?.wsl_distro) &&
+                      plan?.wsl_distro === ownerInfo.wsl_distro
+                    : !plan?.wsl_distro,
+                )
+              : [];
+          // WSL and version-only results have no native installation rows.
+          const visibleCopies = copies.length
+            ? [
+                ...copies,
+                ...candidates.filter(
+                  ({ path, plan }) =>
+                    plan?.tool === owner &&
+                    plan.path === path &&
+                    !copies.some((copy) => copy.path === path),
+                ),
+              ]
+            : candidates;
+          const previewError = preview.isError
+            ? extractErrorMessage(preview.error)
+            : "";
+          const manualReason =
+            translateToolUninstallError(previewError, t) ||
+            previewError ||
+            t("settings.toolUninstallManualRequired");
+          const manualLink = (
+            <Button
+              size="compact"
+              variant="quiet"
+              onClick={() => onManualUninstall(owner)}
+            >
+              {t("settings.manualUninstallCommands")}
+            </Button>
+          );
+          if (!visibleCopies.length)
+            return (
+              <p key={owner} className="p-3 text-caption text-fg-2">
+                {preview.isFetching
+                  ? t("settings.toolUninstallPreparing")
+                  : manualReason}
+                {!preview.isFetching && manualLink}
+              </p>
+            );
+          return (
             <div key={owner}>
               {otherEdition && (
                 <h4 className="px-3 pt-2 text-caption font-medium text-fg-2">
@@ -1863,14 +1959,29 @@ function ToolRow({
                 </h4>
               )}
               <ul className="divide-y divide-border bg-surface">
-                {copies.map((install) => {
+                {visibleCopies.map((install) => {
+                  const candidate = candidates.find(
+                    (copy) => copy.path === install.path,
+                  );
+                  const canRemove =
+                    candidate?.plan?.tool === owner &&
+                    candidate.plan.path === install.path;
+                  const unavailable =
+                    !canRemove && !preview.isFetching && !preview.isPending
+                      ? candidate?.unavailable_reason || manualReason
+                      : undefined;
                   const detail = details.get(install.path);
                   const disabled = owner === tool && isCliDisabled(install);
-                  const updatePlan = independent
+                  const updatePlan = updateByPath
                     ? availableInstallationUpdate(detail)
                     : undefined;
                   const copyVersion =
                     install.version ?? detail?.package_version;
+                  const useDefaultUpdate =
+                    owner === tool && defaultUpdatePath === install.path;
+                  const latestVersion = useDefaultUpdate
+                    ? displayLatestVersion
+                    : detail?.latest_version;
                   const isPreferred =
                     owner === tool &&
                     explicitSelection &&
@@ -1918,18 +2029,21 @@ function ToolRow({
                         <p className="break-all whitespace-normal font-mono text-caption text-fg-2">
                           {install.path}
                         </p>
-                        {independent &&
-                          detail?.latest_version &&
-                          isUpdateAvailable(
-                            copyVersion,
-                            detail.latest_version,
-                          ) && (
+                        {updateByPath &&
+                          latestVersion &&
+                          isUpdateAvailable(copyVersion, latestVersion) && (
                             <p className="text-caption text-fg-2">
                               {t("appsPage.newVersion", {
-                                version: detail.latest_version,
+                                version: latestVersion,
                               })}
                             </p>
                           )}
+                        {unavailable && !managedDesktop && (
+                          <p className="break-words text-caption text-fg-2">
+                            {translateToolUninstallError(unavailable, t) ||
+                              unavailable}
+                          </p>
+                        )}
                         {install.error && !install.runnable && (
                           <ToolErrorMessage message={install.error} />
                         )}
@@ -1945,17 +2059,26 @@ function ToolRow({
                       </div>
                       {!managedDesktop && (
                         <div className="ms-auto flex min-h-7 shrink-0 items-center gap-1">
-                          {updatePlan && (
+                          {(updatePlan || useDefaultUpdate) && (
                             <Button
                               size="compact"
                               variant="quiet"
-                              disabled={tools.busyTools.has(owner)}
+                              disabled={
+                                tools.busyTools.has(owner) ||
+                                (useDefaultUpdate && isVersionLoading)
+                              }
                               onClick={() =>
-                                tools.handleSelectInstallUpdate(
-                                  owner,
-                                  copies,
-                                  updatePlan,
-                                )
+                                updatePlan
+                                  ? tools.handleSelectInstallUpdate(
+                                      owner,
+                                      copies,
+                                      updatePlan,
+                                    )
+                                  : void tools.handleRunToolAction(
+                                      [owner],
+                                      "update",
+                                      { expectedDefault: install },
+                                    )
                               }
                             >
                               {t("settings.toolUpdate")}
@@ -1976,15 +2099,18 @@ function ToolRow({
                               {t("appsPage.cliEnable")}
                             </Button>
                           )}
-                          <Button
-                            size="compact"
-                            variant="quiet"
-                            disabled={tools.busyTools.has(owner)}
-                            className="text-danger-text"
-                            onClick={() => onUninstall(owner, install.path)}
-                          >
-                            {t("settings.toolUninstall")}
-                          </Button>
+                          {unavailable && manualLink}
+                          {canRemove && (
+                            <Button
+                              size="compact"
+                              variant="quiet"
+                              disabled={tools.busyTools.has(owner)}
+                              className="text-danger-text"
+                              onClick={() => onUninstall(owner, install.path)}
+                            >
+                              {t("settings.toolUninstall")}
+                            </Button>
+                          )}
                         </div>
                       )}
                     </li>
@@ -1992,7 +2118,8 @@ function ToolRow({
                 })}
               </ul>
             </div>
-          ))}
+          );
+        })}
       </section>
     ) : null;
 
@@ -2026,67 +2153,60 @@ function ToolRow({
         </>
       }
       meta={rowMeta}
-      version={version}
+      version={
+        <>
+          {version}
+          {updateCount > 0 && (
+            <div className="text-caption text-fg-2">
+              {t("appsPage.availableUpdates", { count: updateCount })}
+            </div>
+          )}
+        </>
+      }
       action={
-        repairPlan && !actionButton ? (
-          <Button
-            size="compact"
-            variant="neutral"
-            disabled={isBusy}
-            onClick={() =>
-              tools.handleSelectInstallUpdate(tool, rows, repairPlan)
-            }
-          >
-            {t("appsPage.repairInstallation")}
-          </Button>
-        ) : (
-          actionButton
-        )
+        <>
+          {repairPlan && !actionButton ? (
+            <Button
+              size="compact"
+              variant="neutral"
+              disabled={isBusy}
+              onClick={() =>
+                tools.handleSelectInstallUpdate(tool, rows, repairPlan)
+              }
+            >
+              {t("appsPage.repairInstallation")}
+            </Button>
+          ) : (
+            actionButton
+          )}
+          {(canInspect || busyAction === "uninstall") && (
+            <Button
+              variant="neutral"
+              size="compact"
+              onClick={onToggleExpanded}
+              aria-expanded={expanded}
+              aria-controls={expanded ? installationPanelId : undefined}
+              disabled={isVersionLoading || isBusy}
+              aria-busy={
+                busyAction === "uninstall" || loadingDetails || undefined
+              }
+            >
+              {t("appsPage.manageInstallations")}
+              {busyAction === "uninstall" || loadingDetails ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ChevronDown
+                  className={cn(
+                    "h-3.5 w-3.5 transition-transform",
+                    expanded && "rotate-180",
+                  )}
+                />
+              )}
+            </Button>
+          )}
+        </>
       }
       visibility={visibility}
-      menu={
-        (canInspect || canUninstall || busyAction === "uninstall") && (
-          <DropdownMenu>
-            <HoverTip content={t("common.more")}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="quiet"
-                  size="icon-compact"
-                  aria-label={t("appPage.moreActions", {
-                    name: toolDisplayName(tool),
-                  })}
-                  disabled={isVersionLoading || isBusy}
-                  aria-busy={
-                    busyAction === "uninstall" || loadingDetails || undefined
-                  }
-                >
-                  {busyAction === "uninstall" || loadingDetails ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-            </HoverTip>
-            <DropdownMenuContent align="end" className="min-w-[160px]">
-              {canInspect && (
-                <DropdownMenuItem onSelect={onToggleExpanded}>
-                  {t("appsPage.manageInstallations")}
-                </DropdownMenuItem>
-              )}
-              {(canUninstall || busyAction === "uninstall") && (
-                <DropdownMenuItem
-                  onSelect={() => onUninstall(tool)}
-                  className="text-danger-text focus:text-danger-text"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("settings.toolUninstall")}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )
-      }
       footer={footer}
       subRow={subRow}
     />

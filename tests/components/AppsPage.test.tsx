@@ -151,22 +151,22 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await loading;
     expect(updateButton("Codex")).toBeEnabled();
   });
-  it("offers uninstall for installed tools and keeps missing tools installable", async () => {
+  it("offers management for installed tools and keeps missing tools installable", async () => {
     missing.add("codex");
     await renderApps();
     expect(
       card("Claude Code").getByRole("button", {
-        name: "appPage.moreActions",
+        name: "appsPage.manageInstallations",
       }),
     ).toBeEnabled();
     expect(
       card("OpenCode").getByRole("button", {
-        name: "appPage.moreActions",
+        name: "appsPage.manageInstallations",
       }),
     ).toBeEnabled();
     expect(
       card("Codex").queryByRole("button", {
-        name: "appPage.moreActions",
+        name: "appsPage.manageInstallations",
       }),
     ).toBeNull();
     expect(
@@ -616,7 +616,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await renderApps();
     expect(
       card("CodeBuddy CLI").queryByRole("button", {
-        name: "appPage.moreActions",
+        name: "appsPage.manageInstallations",
       }),
     ).toBeNull();
     fireEvent.click(

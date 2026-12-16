@@ -120,7 +120,9 @@ export function ToolUninstallConfirmDialog({
             })}
           </DialogTitle>
           <DialogDescription>
-            {t("settings.toolUninstallConfirmHint")}
+            {targetPath
+              ? t("settings.toolUninstallTargetHint")
+              : t("settings.toolUninstallConfirmHint")}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 space-y-3 overflow-y-auto px-6">

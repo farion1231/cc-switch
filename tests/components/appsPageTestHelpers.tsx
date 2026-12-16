@@ -194,16 +194,18 @@ export function rowApps(region: string) {
   );
 }
 
-/** 行尾「⋯」菜单（卸载在里面）。 */
-export function rowMenu(name: string) {
-  return card(name).getByRole("button", { name: "appPage.moreActions" });
+export function manageButton(name: string) {
+  return card(name).getByRole("button", {
+    name: "appsPage.manageInstallations",
+  });
 }
 
 export async function openUninstall(name: string) {
   const user = userEvent.setup();
-  await user.click(rowMenu(name));
+  const manage = manageButton(name);
+  if (manage.getAttribute("aria-expanded") !== "true") await user.click(manage);
   await user.click(
-    await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
+    await card(name).findByRole("button", { name: "settings.toolUninstall" }),
   );
 }
 
