@@ -300,6 +300,10 @@ fn home_search_paths_use_native_separators() {
     for expected in [
         home.join(".local").join("bin"),
         home.join(".npm-global").join("bin"),
+        home.join(".bun").join("bin"),
+        home.join(".vite-plus").join("bin"),
+        #[cfg(not(target_os = "windows"))]
+        home.join(".nix-profile").join("bin"),
         home.join("n").join("bin"),
         home.join(".volta").join("bin"),
     ] {
@@ -311,6 +315,10 @@ fn home_search_paths_use_native_separators() {
             expected.display()
         );
     }
+    let copilot_paths = build_tool_search_paths("copilot");
+    assert!(copilot_paths
+        .iter()
+        .any(|path| path.as_os_str() == home.join(".bun").join("bin").as_os_str()));
 }
 
 #[test]
@@ -2537,4 +2545,131 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     )
     .unwrap();
     assert!(pnpm_global_package("claude", &other_shim, &other_shim).is_none());
+}
+
+#[test]
+fn custom_npm_prefix_and_external_managers_classify_consistently() {
+    let temp = tempfile::tempdir().unwrap();
+
+    // Custom npm prefix (e.g. F:\codex_workspace\tools\copilot) without a sibling npm
+    // must classify as "npm", including Windows mixed-case NODE_MODULES shims.
+    let custom_root = temp.path().join("tools").join("copilot");
+    let custom_bin = if cfg!(windows) {
+        custom_root.clone()
+    } else {
+        custom_root.join("bin")
+    };
+    let pkg_dir = if cfg!(windows) {
+        custom_root.join("node_modules/@github/copilot")
+    } else {
+        custom_root.join("lib/node_modules/@github/copilot")
+    };
+    std::fs::create_dir_all(&custom_bin).unwrap();
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(
+        pkg_dir.join("package.json"),
+        r#"{"name":"@github/copilot","version":"1.0.123"}"#,
+    )
+    .unwrap();
+    let entry_js = pkg_dir.join("index.js");
+    std::fs::write(&entry_js, "console.log('copilot')").unwrap();
+    let launcher = custom_bin.join(if cfg!(windows) {
+        "copilot.cmd"
+    } else {
+        "copilot"
+    });
+    std::fs::write(
+        &launcher,
+        "@\"%~dp0\\NODE_MODULES\\@github\\copilot\\index.js\" %*\r\n",
+    )
+    .unwrap();
+    let real = if cfg!(windows) {
+        launcher.canonicalize().unwrap()
+    } else {
+        entry_js.canonicalize().unwrap()
+    };
+    assert_eq!(
+        infer_install_source_for_install("copilot", &launcher, &real),
+        "npm"
+    );
+
+    // Scoop-managed Node global npm package (no .shim) classifies as "npm", not "scoop".
+    let scoop_node_bin = temp.path().join("scoop/apps/nodejs24/current/bin");
+    let scoop_pkg_dir = scoop_node_bin.join(if cfg!(windows) {
+        "node_modules/@deepseek-ai/dsh"
+    } else {
+        "../lib/node_modules/@deepseek-ai/dsh"
+    });
+    std::fs::create_dir_all(&scoop_node_bin).unwrap();
+    std::fs::create_dir_all(&scoop_pkg_dir).unwrap();
+    std::fs::write(
+        scoop_pkg_dir.join("package.json"),
+        r#"{"name":"@deepseek-ai/dsh","version":"0.3.0"}"#,
+    )
+    .unwrap();
+    let scoop_dsh_entry = scoop_pkg_dir.join("cli.js");
+    std::fs::write(&scoop_dsh_entry, "console.log('dsh')").unwrap();
+    let scoop_dsh_launcher = scoop_node_bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+    std::fs::write(
+        &scoop_dsh_launcher,
+        "@\"%~dp0\\node_modules\\@deepseek-ai\\dsh\\cli.js\" %*\r\n",
+    )
+    .unwrap();
+    let scoop_dsh_real = if cfg!(windows) {
+        scoop_dsh_launcher.canonicalize().unwrap()
+    } else {
+        scoop_dsh_entry.canonicalize().unwrap()
+    };
+    assert_eq!(
+        infer_install_source_for_install("dsh", &scoop_dsh_launcher, &scoop_dsh_real),
+        "npm"
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        let scoop_shims = temp.path().join("scoop/shims");
+        std::fs::create_dir_all(&scoop_shims).unwrap();
+        let scoop_exe = scoop_shims.join("copilot.exe");
+        std::fs::write(&scoop_exe, b"MZ\x90\x00").unwrap();
+        std::fs::write(
+            scoop_shims.join("copilot.shim"),
+            "path = \"D:\\scoop\\apps\\copilot-cli\\current\\copilot.exe\"\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            infer_install_source_for_install("copilot", &scoop_exe, &scoop_exe),
+            "scoop"
+        );
+    }
+
+    assert_eq!(
+        infer_install_source(Path::new(r"C:\ProgramData\chocolatey\bin\opencode.exe")),
+        "choco"
+    );
+    assert_eq!(
+        infer_install_source(Path::new("/nix/store/abc-gemini/bin/gemini")),
+        "nix"
+    );
+    assert_eq!(
+        infer_install_source(Path::new("/home/me/.nix-profile/bin/gemini")),
+        "nix"
+    );
+
+    // Grok 0.2.112+ native binary stored in ~/.grok/bin/grok-<version>
+    #[cfg(unix)]
+    {
+        let grok_home = temp.path().join("grok-home");
+        let grok_bin = grok_home.join(".grok/bin");
+        std::fs::create_dir_all(&grok_bin).unwrap();
+        let grok_target = grok_bin.join("grok-0.2.112");
+        let grok_link = grok_bin.join("grok");
+        std::fs::write(&grok_target, b"\x7fELF").unwrap();
+        std::os::unix::fs::symlink(&grok_target, &grok_link).unwrap();
+        assert!(additional_script_install_at(
+            "grok",
+            &grok_link,
+            &grok_target.canonicalize().unwrap(),
+            &grok_home
+        ));
+    }
 }
