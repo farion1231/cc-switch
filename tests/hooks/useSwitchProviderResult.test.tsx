@@ -303,9 +303,23 @@ describe("provider switch result transport", () => {
       default_account_id: "a",
       accounts: [],
     });
-    const resetSpy = vi
-      .spyOn(client, "resetQueries")
-      .mockRejectedValueOnce(new Error("reset failed"));
+    const originalInvalidate = client.invalidateQueries.bind(client);
+    let rejectedQuotaInvalidation = false;
+    const invalidateSpy = vi
+      .spyOn(client, "invalidateQueries")
+      .mockImplementation((filters, options) => {
+        const key = filters?.queryKey;
+        if (
+          !rejectedQuotaInvalidation &&
+          Array.isArray(key) &&
+          key.length === subscriptionKeys.quota("agy").length &&
+          key.every((part, idx) => part === subscriptionKeys.quota("agy")[idx])
+        ) {
+          rejectedQuotaInvalidation = true;
+          return Promise.reject(new Error("quota invalidate failed"));
+        }
+        return originalInvalidate(filters, options);
+      });
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -319,7 +333,10 @@ describe("provider switch result transport", () => {
       await Promise.resolve();
     });
 
-    expect(resetSpy).toHaveBeenCalled();
+    expect(rejectedQuotaInvalidation).toBe(true);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: subscriptionKeys.quota("agy"),
+    });
     client.clear();
   });
 });

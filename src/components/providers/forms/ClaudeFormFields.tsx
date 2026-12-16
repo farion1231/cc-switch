@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -26,6 +33,7 @@ import {
   Loader2,
   Wand2,
 } from "lucide-react";
+import { REQUIRED_LABEL } from "./BasicFormFields";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import {
   ApiKeySection,
@@ -204,6 +212,12 @@ interface ClaudeFormFieldsProps {
   /** Stack 布局的模型列表（第一行是这家的默认模型）。 */
   stackModelRows?: ClaudeStackModelRow[];
   onStackModelRowsChange?: (rows: ClaudeStackModelRow[]) => void;
+  actionsRef?: Ref<ClaudeFormFieldsActions>;
+}
+
+export interface ClaudeFormFieldsActions {
+  /** 展开「高级选项」：保存时里面有格式错误，先让用户看到 */
+  expandAdvanced: () => void;
 }
 
 /** 清空列表的 state 更新：已经是空的就原样返回，React 不会因此重渲染 */
@@ -285,6 +299,7 @@ export function ClaudeFormFields({
   directModeFormatNotice,
   stackModelRows = [],
   onStackModelRowsChange,
+  actionsRef,
 }: ClaudeFormFieldsProps) {
   const { t } = useTranslation();
   const hasRequestOverrides = Boolean(
@@ -326,6 +341,17 @@ export function ClaudeFormFields({
       !!customUserAgent ||
       !!billingMultiplier ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // Copilot 可用模型列表
@@ -846,13 +872,16 @@ export function ClaudeFormFields({
           <div className="space-y-4">
             {templateValueEntries.map(([key, config]) => (
               <div key={key} className="space-y-2">
-                <FormLabel htmlFor={`template-${key}`}>
+                <FormLabel
+                  htmlFor={`template-${key}`}
+                  className={REQUIRED_LABEL}
+                >
                   {config.label}
                 </FormLabel>
                 <ImeSafeInput
                   id={`template-${key}`}
                   type="text"
-                  required
+                  aria-required
                   value={
                     templateValues[key]?.editorValue ??
                     config.editorValue ??

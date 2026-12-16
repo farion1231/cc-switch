@@ -2,13 +2,16 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
 import { settingsApi, type AppId } from "@/lib/api";
-import type { ToolInstallationOverview } from "@/lib/api/settings";
+import type {
+  ToolInstallationOverview,
+  ToolInstallationReport,
+} from "@/lib/api/settings";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
-import { workbuddyEdition } from "@/config/workbuddy";
+import { workbuddyEdition, type WorkBuddyEdition } from "@/config/workbuddy";
 import { writeLocalCache } from "@/lib/localCache";
 import type { Settings } from "@/types";
 import {
@@ -24,12 +27,37 @@ import {
  * WorkBuddy、ZCode 没有命令可探。「接入」看配置文件在不在；「装没装」认应用本体或配置文件：
  * 装了没打开过时还没有配置文件，装在别处（或 Linux 上）时查不到应用本体。
  */
-export async function getDesktopAppStatus(app: "workbuddy" | "zcode") {
-  const [config, appFound] = await Promise.all([
-    settingsApi.getConfigStatus(app),
-    settingsApi.isDesktopAppInstalled(app),
+export async function getDesktopAppStatus(
+  app: "workbuddy" | "zcode",
+  edition?: WorkBuddyEdition,
+) {
+  const [config, detected, official] = await Promise.all([
+    settingsApi.getConfigStatus(app, edition),
+    settingsApi.isDesktopAppInstalled(app, edition),
+    edition
+      ? (settingsApi.getOfficialWorkbuddyInstallation?.(edition) ?? null)
+      : null,
   ]);
-  return { connected: config.exists, installed: config.exists || appFound };
+  const appFound = detected || !!official;
+  return {
+    connected: config.exists,
+    installed: config.exists || appFound,
+    appFound,
+    official,
+  };
+}
+
+// 列表分组可以参考配置，下载入口和已安装标记只看当前版本的应用本体。
+export function useWorkbuddyStatus(
+  edition: WorkBuddyEdition,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["config-status", "workbuddy", edition],
+    queryFn: () => getDesktopAppStatus("workbuddy", edition),
+    staleTime: 30_000,
+    enabled,
+  });
 }
 
 const INSTALLED_APPS_CACHE_KEY = "installed-apps";
@@ -82,12 +110,22 @@ const CLI_TOOL_BY_APP = Object.fromEntries(
 
 /** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
 export function isToolPresent(
-  info: { version?: string | null; installed_but_broken?: boolean } | undefined,
-  report: ToolInstallationOverview | undefined,
+  info:
+    | {
+        version?: string | null;
+        installed_but_broken?: boolean;
+        desktop_installation?: unknown;
+      }
+    | undefined,
+  report:
+    | Pick<ToolInstallationOverview, "installs">
+    | Pick<ToolInstallationReport, "installs">
+    | undefined,
 ): boolean {
   return Boolean(
     info?.version ||
       info?.installed_but_broken ||
+      info?.desktop_installation ||
       (report?.installs?.length ?? 0) > 0,
   );
 }
@@ -119,11 +157,46 @@ export function writeInstalledAppsCache(
   installedAppsListeners.forEach((listener) => listener());
 }
 
+export function resolveCliInstalledStatus(
+  tool: ToolName,
+  ctx: {
+    toolVersionByName: ReadonlyMap<string, ToolVersion>;
+    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    installReports: Partial<
+      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+    > | null;
+  },
+): boolean | null {
+  const info = ctx.toolVersionByName.get(tool);
+  const overview = ctx.overviews?.[tool];
+  const report = ctx.installReports?.[tool];
+  const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
+  if (overview && !overview.is_wsl) {
+    return (
+      Boolean(overview.desktop_installed) ||
+      overview.installs.length > 0 ||
+      isToolPresent(info, report)
+    );
+  }
+  if (report && !overview?.is_wsl && !reportIsWsl) {
+    return report.installs.length > 0 || isToolPresent(info, report);
+  }
+  if (!info) {
+    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
+    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
+    return null;
+  }
+  return isToolPresent(info, report);
+}
+
 function resolveAppInstalledStatus(
   app: AppId,
   ctx: {
     toolVersionByName: ReadonlyMap<string, ToolVersion>;
-    installReports: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    installReports: Partial<
+      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+    > | null;
     qoderTool: ToolName;
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
@@ -139,18 +212,15 @@ function resolveAppInstalledStatus(
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
   if (!tool) return null;
 
-  const info = ctx.toolVersionByName.get(tool);
-  const report = ctx.installReports?.[tool];
-  let cliInstalled: boolean | null;
-  if (report && !report.is_wsl) {
-    cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
-  } else if (!info) {
-    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
-    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
-    cliInstalled = null;
-  } else {
-    cliInstalled = isToolPresent(info, report);
+  if (app === "qoder") {
+    const otherQoderTool: ToolName =
+      ctx.qoderTool === "qoder" ? "qodercn" : "qoder";
+    if (resolveCliInstalledStatus(otherQoderTool, ctx) === true) {
+      return true;
+    }
   }
+
+  const cliInstalled = resolveCliInstalledStatus(tool, ctx);
 
   if (tool === "agy") {
     if (cliInstalled === true) return true;
@@ -181,7 +251,8 @@ export function useAppDisplayOrder(
   options?: { workbuddyStatusEnabled?: boolean },
 ): AppDisplayOrderResult {
   const inTauri = typeof isTauri === "function" && isTauri();
-  const { installReports, toolVersionsCache } = useToolInstallState();
+  const { installReports, overviews, toolVersionsCache } =
+    useToolInstallState();
 
   useEffect(() => {
     if (inTauri) {
@@ -208,12 +279,7 @@ export function useAppDisplayOrder(
   const workbuddyStatusEnabled = inTauri && workbuddyAllowed;
 
   const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "workbuddy", wbEdition],
-      queryFn: () => getDesktopAppStatus("workbuddy"),
-      staleTime: 30_000,
-      enabled: workbuddyStatusEnabled,
-    });
+    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
 
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
@@ -221,6 +287,18 @@ export function useAppDisplayOrder(
     staleTime: 30_000,
     enabled: inTauri,
   });
+
+  const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
+    {
+      queryKey: ["official-claude-desktop-installation"],
+      queryFn: () =>
+        typeof settingsApi?.getOfficialClaudeDesktopInstallation === "function"
+          ? settingsApi.getOfficialClaudeDesktopInstallation()
+          : Promise.resolve(null),
+      staleTime: 30_000,
+      enabled: inTauri,
+    },
+  );
 
   const { data: agyDesktopStatus, isPending: isAgyDesktopStatusPending } =
     useQuery({
@@ -251,19 +329,17 @@ export function useAppDisplayOrder(
     [toolVersionsCache],
   );
 
-  const desktopInstalled =
-    desktopStatus !== undefined
+  const desktopInstalled = officialClaude
+    ? true
+    : desktopStatus !== undefined && officialClaude !== undefined
       ? Boolean(desktopStatus.installed)
-      : !inTauri || isDesktopStatusPending
+      : !inTauri || isDesktopStatusPending || isOfficialClaudePending
         ? null
         : false;
   const workbuddyInstalled = !workbuddyAllowed
     ? null
-    : workbuddyStatus !== undefined
-      ? Boolean(workbuddyStatus.installed)
-      : !inTauri || isWorkbuddyStatusPending
-        ? null
-        : false;
+    : (workbuddyStatus?.installed ??
+      (!inTauri || isWorkbuddyStatusPending ? null : false));
   const zcodeInstalled =
     zcodeStatus !== undefined
       ? Boolean(zcodeStatus.installed)
@@ -282,6 +358,7 @@ export function useAppDisplayOrder(
     for (const app of baseOrder) {
       map[app] = resolveAppInstalledStatus(app, {
         toolVersionByName,
+        overviews,
         installReports,
         qoderTool,
         desktopInstalled,
@@ -296,6 +373,7 @@ export function useAppDisplayOrder(
     baseOrder,
     desktopInstalled,
     installReports,
+    overviews,
     qoderTool,
     toolVersionByName,
     workbuddyInstalled,

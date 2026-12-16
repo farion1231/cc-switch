@@ -6355,6 +6355,16 @@ fn fake_models_sharing(
     keychain: Arc<std::sync::Mutex<CodexKeychainLogin>>,
     on_fetch: Option<Box<dyn Fn() + Send + Sync>>,
 ) -> FakeModels {
+    fake_codex(None, responses, keychain, on_fetch)
+}
+
+/// 同 [`fake_models_sharing`]，另给出本机 Codex 自带的列表（`None`：读不到）。
+fn fake_codex(
+    bundled: Option<Vec<Value>>,
+    responses: Vec<Fetch>,
+    keychain: Arc<std::sync::Mutex<CodexKeychainLogin>>,
+    on_fetch: Option<Box<dyn Fn() + Send + Sync>>,
+) -> FakeModels {
     let calls: Calls = Arc::default();
     let now = Arc::new(std::sync::Mutex::new(NOW));
     let responses = Arc::new(std::sync::Mutex::new(responses));
@@ -6362,7 +6372,7 @@ fn fake_models_sharing(
     Fake {
         version: Some("0.158.0".to_string()),
         responses: responses.clone(),
-        bundled: None,
+        bundled,
         keychain,
         keychain_reads: keychain_reads.clone(),
         now: now.clone(),
@@ -6804,7 +6814,8 @@ async fn codex_the_login_comes_from_where_codex_keeps_it() {
     set_codex_member(&state, "deepseek", false).await;
     drop(fake);
 
-    // 登录超过 8 天没刷新：不拉取，提示里说清是登录过期，而不是笼统的「读取不到」。
+    // 登录超过 8 天没刷新：不拉取。alice 上面取过列表，照用她的缓存，自带列表取不到时
+    // 聚合的模型也照常发布（#10522）。
     let mut stale = chatgpt("ws", "alice");
     stale["last_refresh"] = serde_json::json!("2026-01-01T00:00:00Z");
     seed_codex("", Some(&stale));
@@ -6812,6 +6823,21 @@ async fn codex_the_login_comes_from_where_codex_keeps_it() {
     enter(&state, &AppType::Codex, true).await.expect("enter");
     set_codex_member(&state, "deepseek", true).await;
     assert!(fake.calls.lock().unwrap().is_empty());
+    assert!(codex_doc().get("model_catalog_json").is_some());
+    assert_eq!(stack_views(&state, &AppType::Codex).unwrap().notice, None);
+    exit(&state, &AppType::Codex).await.expect("exit");
+    set_codex_member(&state, "deepseek", false).await;
+    drop(fake);
+
+    // 没取过列表的账号：不拉取，提示里说清是登录过期，而不是笼统的「读取不到」。
+    let mut stale = chatgpt("ws", "carol");
+    stale["last_refresh"] = serde_json::json!("2026-01-01T00:00:00Z");
+    seed_codex("", Some(&stale));
+    let fake = fake_models(vec![official_list(&[])], CodexKeychainLogin::Missing, None);
+    enter(&state, &AppType::Codex, true).await.expect("enter");
+    set_codex_member(&state, "deepseek", true).await;
+    assert!(fake.calls.lock().unwrap().is_empty());
+    assert!(codex_doc().get("model_catalog_json").is_none());
     let view = stack_views(&state, &AppType::Codex).unwrap();
     assert_eq!(view.notice, Some("officialModelsUnavailable"));
     assert_eq!(view.notice_reasons, vec!["loginStale", "noCli"]);
@@ -7007,4 +7033,137 @@ async fn codex_adding_a_keyless_first_provider_is_refused() {
         .unwrap()
         .is_none());
     assert_eq!(codex_text(), before);
+}
+
+// ---- 第三方卡片的 GPT 行：本机 Codex 升级后重写目录（#10608） ----
+
+/// 换上「本机 Codex 自带的列表」（`None`：读不到）。
+fn install_codex(bundled: Option<&[(&str, i64)]>) -> FakeModels {
+    fake_codex(
+        bundled.map(native_models),
+        Vec::new(),
+        Arc::new(std::sync::Mutex::new(CodexKeychainLogin::Missing)),
+        None,
+    )
+}
+
+/// CC Switch 启动后的第一次检查，升级 Codex 后的那次也一样。
+async fn recheck_codex(state: &AppState) {
+    official_models::reload_bundled().await;
+    check_codex_official_models(state).await;
+}
+
+const OLD_CODEX: &[(&str, i64)] = &[("gpt-5.5", 12)];
+const NEW_CODEX: &[(&str, i64)] = &[("gpt-6.3-astra", 1), ("gpt-5.5", 12)];
+
+fn codex_gpt_relay(id: &str) -> Provider {
+    codex_native(
+        id,
+        &format!("https://{id}.example/v1"),
+        "",
+        Some(json!({ "models": [{ "model": "gpt-6.3-astra" }] })),
+    )
+}
+
+/// 目录里的第一行是不是照搬官方条目（通用模板没有 `comp_hash`）。
+fn mirrors_official() -> bool {
+    codex_catalog()["models"][0]["comp_hash"] == "3000"
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_direct_catalog_follows_an_upgraded_codex() {
+    let _home = Home::new();
+    seed_codex("", None);
+    let state = state_with(
+        AppType::Codex,
+        &[codex_gpt_relay("relay"), codex_gpt_relay("other")],
+        "other",
+    )
+    .await;
+    let fake = install_codex(Some(OLD_CODEX));
+    crate::codex_config::replace_codex_bundled_models(native_models(OLD_CODEX));
+    ProviderService::switch(&state, AppType::Codex, "relay").expect("direct relay");
+    assert!(
+        !mirrors_official(),
+        "this Codex does not know the model yet"
+    );
+
+    // 用户在 Codex 里换了模型；列表没变时什么都不写。
+    let config = codex_text().replace("gpt-relay", "picked-in-codex");
+    assert!(config.contains("picked-in-codex"));
+    fs::write(codex_config_path(), &config).unwrap();
+    let before = fs::read(crate::codex_config::get_codex_model_catalog_path()).unwrap();
+    recheck_codex(&state).await;
+    assert_eq!(
+        fs::read(crate::codex_config::get_codex_model_catalog_path()).unwrap(),
+        before
+    );
+    drop(fake);
+
+    // 读不到列表：保留原来的，不退回更差的目录。
+    let fake = install_codex(None);
+    recheck_codex(&state).await;
+    assert_eq!(
+        fs::read(crate::codex_config::get_codex_model_catalog_path()).unwrap(),
+        before
+    );
+    drop(fake);
+
+    // Codex 升级了：不用重启 CC Switch、不用重新切换，只换目录文件。
+    let _fake = install_codex(Some(NEW_CODEX));
+    recheck_codex(&state).await;
+    assert!(mirrors_official());
+    assert_eq!(codex_text(), config, "config.toml is left alone");
+}
+
+/// CC Switch 没开的时候 Codex 升级了：直连启动不写客户端文件，第一次检查补上。
+#[tokio::test]
+#[serial]
+async fn codex_direct_catalog_is_checked_after_startup() {
+    let _home = Home::new();
+    seed_codex("", None);
+    let state = state_with(
+        AppType::Codex,
+        &[codex_gpt_relay("relay"), codex_gpt_relay("other")],
+        "other",
+    )
+    .await;
+    // 这个线程还没读到过列表：和刚启动的进程一样，切换写的是通用模板。
+    let _fake = install_codex(Some(NEW_CODEX));
+    ProviderService::switch(&state, AppType::Codex, "relay").expect("direct relay");
+    startup(&state).await;
+    assert!(!mirrors_official());
+    recheck_codex(&state).await;
+    assert!(mirrors_official());
+
+    // 用户把目录指针换成自己的文件：不再碰 CC Switch 的目录。
+    let own = codex_text().replace("cc-switch-model-catalog.json", "my-catalog.json");
+    fs::write(codex_config_path(), &own).unwrap();
+    let before = fs::read(crate::codex_config::get_codex_model_catalog_path()).unwrap();
+    crate::codex_config::replace_codex_bundled_models(native_models(OLD_CODEX));
+    recheck_codex(&state).await;
+    assert_eq!(
+        fs::read(crate::codex_config::get_codex_model_catalog_path()).unwrap(),
+        before
+    );
+    assert_eq!(codex_text(), own);
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_proxy_catalog_follows_an_upgraded_codex() {
+    let _home = Home::new();
+    seed_codex("", None);
+    let state = state_with(AppType::Codex, &[codex_gpt_relay("relay")], "relay").await;
+    let fake = install_codex(Some(OLD_CODEX));
+    crate::codex_config::replace_codex_bundled_models(native_models(OLD_CODEX));
+    enter(&state, &AppType::Codex, false).await.expect("enter");
+    assert!(!mirrors_official());
+    drop(fake);
+
+    let _fake = install_codex(Some(NEW_CODEX));
+    recheck_codex(&state).await;
+    assert!(mirrors_official());
+    assert!(mode(&AppType::Codex).attached);
 }

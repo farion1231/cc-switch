@@ -1619,18 +1619,15 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
             continue;
         }
 
-        let name = settings_config
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| id.clone());
-
         if existing_ids.contains(&id) {
             match state.db.get_provider_by_id(&id, &AppType::ZCode) {
                 Ok(Some(existing)) => {
                     // 字段级合并：只覆盖 ZCode 原生配置里真正存在的字段，
                     // 保留用户在 CC Switch 里改过的其余内容（如 notes、category）。
                     let merged = merge_zcode_settings(&existing.settings_config, &settings_config);
+                    let name = zcode_renamed_in_live(&existing.settings_config, &settings_config)
+                        .unwrap_or(&existing.name)
+                        .to_owned();
                     if existing.settings_config != merged || existing.name != name {
                         let mut provider = existing;
                         provider.name = name;
@@ -1653,6 +1650,9 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
             continue;
         }
 
+        let name = zcode_display_name(&settings_config)
+            .unwrap_or(&id)
+            .to_owned();
         let mut provider = Provider::with_id(id.clone(), name, settings_config, None);
         provider.meta = Some(crate::provider::ProviderMeta {
             live_config_managed: Some(true),
@@ -1669,6 +1669,21 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
     }
 
     Ok(imported + updated)
+}
+
+/// ZCode 里显示的名称（规则的 `providerName`）。可以不填，和 CC Switch 的卡片名是两回事。
+fn zcode_display_name(settings: &Value) -> Option<&str> {
+    settings
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// 用户在 ZCode 里改过的新名称。没填，或者还是上次写进去的那个，都返回 None：
+/// 这时卡片名归 CC Switch，不能拿标识或旧名称盖掉。
+fn zcode_renamed_in_live<'a>(current: &Value, live: &'a Value) -> Option<&'a str> {
+    zcode_display_name(live).filter(|name| zcode_display_name(current) != Some(*name))
 }
 
 /// 把 live 里的字段合并进已有配置：live 有的一律以 live 为准，

@@ -107,6 +107,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import { discardUnsavedChanges, hasUnsavedChanges } from "@/lib/unsavedChanges";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
+import { AuthSectionsControl } from "@/components/settings/auth/AuthSectionsControl";
 import {
   checkToolUpdatesInBackground,
   useToolUpdatesAvailable,
@@ -138,6 +139,7 @@ import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -345,7 +347,9 @@ function App() {
   // 「启动时检查应用更新」（默认关）：打开了才在后台查一次，查到新版本侧栏「应用」上出现圆点
   const checkToolUpdatesOnStartup =
     settingsData?.checkToolUpdatesOnStartup ?? false;
-  const toolUpdatesAvailable = useToolUpdatesAvailable();
+  const toolUpdatesAvailable = useToolUpdatesAvailable(
+    qoderToolId(qoderEdition(settingsData, i18n.language)),
+  );
   const startupToolCheckDoneRef = useRef(false);
   useEffect(() => {
     if (!checkToolUpdatesOnStartup || startupToolCheckDoneRef.current) return;
@@ -1064,7 +1068,7 @@ function App() {
     if (managementBusyRef.current || !confirmLeave(navigate)) navigate();
   });
 
-  // 侧栏、⌘K 进用量统计看全部应用；只有应用页 ⋯ 进来时带应用筛选
+  // 侧栏、⌘K 进用量统计、会话看全部应用；只有应用页 ⋯ 进来时带应用筛选
   const openPageFromNav = (page: GlobalPage | "settings") => {
     // 「设置」上的绿点说的是 CC Switch 有新版本，点进去直接到「关于」里的更新按钮
     if (page === "settings" && hasUpdate) {
@@ -1072,12 +1076,15 @@ function App() {
       return;
     }
     if (page === "usage") setUsageAppFilter("all");
+    if (page === "sessions") setSessionsAppFilter("all");
     openPage(page);
   };
 
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
   const [usageAppFilter, setUsageAppFilter] = useState<AppTypeFilter>("all");
+  // 会话页的初始应用筛选：重启恢复到会话页时也是「全部应用」
+  const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1499,7 +1506,12 @@ function App() {
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[180px]">
-        <DropdownMenuItem onSelect={() => openPage("sessions")}>
+        <DropdownMenuItem
+          onSelect={() => {
+            setSessionsAppFilter(sharedFeatureApp);
+            openPage("sessions");
+          }}
+        >
           {t("appPage.viewSessions")}
         </DropdownMenuItem>
         {activeUsageApp && (
@@ -1859,9 +1871,18 @@ function App() {
                 </>
               }
               actions={
-                <span data-tour="auth-refresh" className="inline-flex">
-                  <RefreshAllQuotaButton />
-                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  <AuthSectionsControl
+                    onHideSection={(target) => {
+                      setAuthScrollTarget((prev) =>
+                        prev === target ? null : prev,
+                      );
+                    }}
+                  />
+                  <span data-tour="auth-refresh" className="inline-flex">
+                    <RefreshAllQuotaButton />
+                  </span>
+                </div>
               }
             />
             <div
@@ -1919,8 +1940,7 @@ function App() {
         // 页头（含 ⋯ 菜单）由会话页自己画：菜单里的操作都在页面状态里
         return (
           <SessionManagerPage
-            key={sharedFeatureApp}
-            appId={sharedFeatureApp}
+            appId={sessionsAppFilter}
             fromApp={activeApp}
             onOpenTerminalSettings={() => openSettings("general")}
           />

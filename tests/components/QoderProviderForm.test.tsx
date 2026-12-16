@@ -10,6 +10,7 @@ import type { QoderProvider } from "@/lib/api/qoder";
 import { getSettings } from "../msw/state";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -81,9 +82,9 @@ function setup(props: Partial<ProviderFormProps> = {}) {
 
 const saveButton = () => screen.getByRole("button", { name: "Save" });
 const nativeEditor = () =>
-  screen.getByLabelText(
-    "providerForm.nativeConfig.title",
-  ) as HTMLTextAreaElement;
+  screen.getByRole("textbox", {
+    name: "providerForm.nativeConfig.title",
+  }) as HTMLTextAreaElement;
 const modelIds = () =>
   screen
     .getAllByLabelText("opencode.modelId")
@@ -92,20 +93,23 @@ const modelIds = () =>
 /** A complete custom provider, so only the field under test decides validity. */
 async function fillCustomProvider(key: string) {
   const user = userEvent.setup();
-  fireEvent.change(screen.getByLabelText("opencode.providerKey"), {
-    target: { value: key },
-  });
-  fireEvent.change(screen.getByLabelText("provider.name"), {
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "opencode.providerKey" }),
+    {
+      target: { value: key },
+    },
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "provider.name" }), {
     target: { value: "My API" },
   });
-  fireEvent.change(screen.getByLabelText("opencode.baseUrl"), {
+  fireEvent.change(screen.getByRole("textbox", { name: "opencode.baseUrl" }), {
     target: { value: "https://example.test/v1" },
   });
   fireEvent.change(screen.getByLabelText("API Key"), {
     target: { value: "example-key" },
   });
   await user.click(screen.getByRole("button", { name: "opencode.addModel" }));
-  fireEvent.change(screen.getByLabelText("opencode.modelId"), {
+  fireEvent.change(screen.getByRole("textbox", { name: "opencode.modelId" }), {
     target: { value: "vendor/model-a" },
   });
   return user;
@@ -150,21 +154,25 @@ describe("QoderProviderForm", () => {
         screen.getByRole("button", { name: "providerPreset.custom" }),
       );
       expect(onAccountLoginChange).toHaveBeenLastCalledWith(false);
-      expect(saveButton()).toBeDisabled();
+      expect(saveButton()).toBeInTheDocument();
     },
   );
 
   it("creates a custom provider whose default model falls back to the first model", async () => {
     const { onSubmit, onAccountLoginChange } = setup();
     expect(onAccountLoginChange).toHaveBeenLastCalledWith(false);
-    expect(saveButton()).toBeDisabled();
+    await expectSaveBlocked(
+      saveButton(),
+      onSubmit,
+      "qoder-provider-key",
+      "opencode.providerKeyRequired",
+    );
     const user = await fillCustomProvider("my-api");
     await user.click(screen.getByRole("button", { name: "opencode.addModel" }));
     fireEvent.change(screen.getAllByLabelText("opencode.modelId")[1], {
       target: { value: " vendor/model-b " },
     });
     expect(screen.getByText("qoder.providerDefaultModel")).toBeInTheDocument();
-    expect(saveButton()).toBeEnabled();
     await user.click(saveButton());
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     const saved = onSubmit.mock.calls[0][0];
@@ -198,23 +206,26 @@ describe("QoderProviderForm", () => {
     ["the official card prefix", "qoder-official-mine"],
     ["the reserved app name", "qoder"],
     ["a leading dot", ".hidden"],
-  ])("keeps save disabled for an id with %s", async (_, key) => {
+  ])("blocks saving an id with %s", async (_, key) => {
     const { onSubmit } = setup();
     await fillCustomProvider(key);
     expect(screen.getByLabelText("opencode.providerKey")).toHaveValue(key);
-    // 规则说明一直在，ID 不合规时标红
-    expect(screen.getByText("qoder.invalidProviderId")).toHaveClass(
-      "text-destructive",
+    // 规则说明一直在，ID 不合规时输入当下就标红
+    const rule = () => document.getElementById("qoder-provider-key-error");
+    expect(rule()).toHaveTextContent("qoder.invalidProviderId");
+    await expectSaveBlocked(
+      saveButton(),
+      onSubmit,
+      "qoder-provider-key",
+      "qoder.invalidProviderId",
     );
-    expect(saveButton()).toBeDisabled();
     fireEvent.change(screen.getByLabelText("opencode.providerKey"), {
       target: { value: "my-api" },
     });
-    expect(screen.getByText("qoder.invalidProviderId")).not.toHaveClass(
-      "text-destructive",
-    );
-    expect(saveButton()).toBeEnabled();
-    expect(onSubmit).not.toHaveBeenCalled();
+    expect(rule()).toBeNull();
+    expect(screen.getByText("qoder.invalidProviderId")).toBeInTheDocument();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
   });
 
   it("drops characters Qoder does not accept in provider ids", async () => {
@@ -223,7 +234,6 @@ describe("QoderProviderForm", () => {
     expect(screen.getByLabelText("opencode.providerKey")).toHaveValue(
       "myapiv2",
     );
-    expect(saveButton()).toBeEnabled();
   });
 
   it("flags an id that another Qoder card already uses", async () => {
@@ -239,38 +249,76 @@ describe("QoderProviderForm", () => {
     expect(
       await screen.findByText("opencode.providerKeyDuplicate"),
     ).toBeInTheDocument();
-    expect(saveButton()).toBeDisabled();
+    await expectSaveBlocked(
+      saveButton(),
+      onSubmit,
+      "qoder-provider-key",
+      "opencode.providerKeyDuplicate",
+    );
     fireEvent.change(screen.getByLabelText("opencode.providerKey"), {
       target: { value: "my-api-2" },
     });
-    expect(saveButton()).toBeEnabled();
-    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
   });
 
   it("rejects duplicate model ids and non-positive token limits", async () => {
-    setup();
+    const { onSubmit } = setup();
     const user = await fillCustomProvider("my-api");
-    expect(saveButton()).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "opencode.addModel" }));
-    fireEvent.change(screen.getAllByLabelText("opencode.modelId")[1], {
-      target: { value: "vendor/model-a" },
-    });
-    expect(saveButton()).toBeDisabled();
+    fireEvent.change(
+      screen.getAllByRole("textbox", { name: "opencode.modelId" })[1],
+      {
+        target: { value: "vendor/model-a" },
+      },
+    );
+    await expectSaveBlocked(
+      saveButton(),
+      onSubmit,
+      "qoder-model-1",
+      "providerForm.validation.modelIdDuplicate",
+    );
     await user.click(
       screen.getAllByRole("button", { name: "common.delete" })[1],
     );
-    expect(saveButton()).toBeEnabled();
+    // 输入框填不出负数，配置编辑框可以：折叠着也会展开并跳过去
+    const editor = nativeEditor();
+    const valid = editor.value;
+    const broken = JSON.parse(valid);
+    broken.models[0].contextWindow = -1;
+    fireEvent.change(editor, {
+      target: { value: JSON.stringify(broken) },
+    });
+    await expectSaveBlocked(
+      saveButton(),
+      onSubmit,
+      "qoder-contextWindow-0",
+      "provider.form.agy.limitInvalid",
+    );
+    fireEvent.change(editor, { target: { value: valid } });
     await user.click(
       screen.getByRole("button", { name: "opencode.toggleModelDetails" }),
     );
-    fireEvent.change(screen.getByLabelText("qoder.contextWindow"), {
+    await user.click(
+      screen.getByRole("button", { name: "opencode.toggleModelDetails" }),
+    );
+    const contextWindow = screen.getByRole("textbox", {
+      name: "providerForm.tokenLimits.contextWindow",
+    });
+    // 0 进不了输入框：框里留空（＝不填），保存不受影响
+    fireEvent.change(contextWindow, {
       target: { value: "0" },
     });
-    expect(saveButton()).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("qoder.contextWindow"), {
+    expect(contextWindow).toHaveValue("");
+    fireEvent.change(contextWindow, {
       target: { value: "128000" },
     });
-    expect(saveButton()).toBeEnabled();
+    await user.click(saveButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(onSubmit.mock.calls[0][0].settingsConfig).models[0]
+        .contextWindow,
+    ).toBe(128000);
   });
 
   it("edits an official account card through its basic fields only", async () => {
@@ -351,8 +399,8 @@ describe("QoderProviderForm", () => {
     });
   });
 
-  it("turns a provider that only names its model into a model row", () => {
-    setup({
+  it("turns a provider that only names its model into a model row", async () => {
+    const { onSubmit } = setup({
       providerId: "legacy",
       initialData: {
         name: "Legacy",
@@ -364,7 +412,8 @@ describe("QoderProviderForm", () => {
       },
     });
     expect(modelIds()).toEqual(["solo-model"]);
-    expect(saveButton()).toBeEnabled();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
   });
 
   it("updates the form fields from the settings.json editor", () => {
@@ -410,15 +459,14 @@ describe("QoderProviderForm", () => {
     async (_, value, message) => {
       const { onSubmit } = setup();
       await fillCustomProvider("my-api");
-      expect(saveButton()).toBeEnabled();
       const valid = nativeEditor().value;
       fireEvent.change(nativeEditor(), { target: { value } });
       expect(screen.getByRole("alert")).toHaveTextContent(message);
-      expect(saveButton()).toBeDisabled();
+      await expectSaveBlocked(saveButton(), onSubmit, "qoder-settings-config");
       fireEvent.change(nativeEditor(), { target: { value: valid } });
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(saveButton()).toBeEnabled();
-      expect(onSubmit).not.toHaveBeenCalled();
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     },
   );
 

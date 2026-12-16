@@ -6,8 +6,10 @@ import { UsageDisplaySection } from "@/components/usage/UsageDisplaySection";
 import type { FetchedExchangeRates, UsageDisplaySettings } from "@/types";
 
 const fetchExchangeRatesMock = vi.hoisted(() => vi.fn());
+const openExternalMock = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 vi.mock("@/lib/api", () => ({
+  settingsApi: { openExternal: openExternalMock },
   usageApi: { fetchExchangeRates: fetchExchangeRatesMock },
 }));
 
@@ -33,6 +35,7 @@ describe("UsageDisplaySection", () => {
     // 默认让取汇率的请求一直挂着：不相干的用例不需要异步保存
     fetchExchangeRatesMock.mockReset();
     fetchExchangeRatesMock.mockReturnValue(new Promise(() => {}));
+    openExternalMock.mockReset().mockResolvedValue(undefined);
   });
 
   it("offers every display currency and hides the rate while showing USD", async () => {
@@ -402,5 +405,30 @@ describe("UsageDisplaySection", () => {
       trendChartType: "area",
     });
     expect(trigger).toHaveTextContent("usage.display.trendChartTypes.area");
+  });
+
+  it("opens the exchange rate provider attribution link via settingsApi.openExternal", async () => {
+    const user = userEvent.setup();
+    render(
+      <UsageDisplaySection
+        value={{
+          currency: "CNY",
+          rateSource: "auto",
+          rateProvider: "er-api",
+          rateFetchedAt: Date.now(),
+        }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const link = screen.getByRole("link", {
+      name: "usage.display.rateAttribution",
+    });
+    expect(link).not.toHaveAttribute("target");
+    await user.click(link);
+
+    expect(openExternalMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^https?:\/\//),
+    );
   });
 });

@@ -154,6 +154,54 @@ mod switching {
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
     }
 
+    /// #10539: the first third-party card becomes current and turns the gateway on, which keeps
+    /// agy from signing in to Google. A native-login official card must be there to go back.
+    #[test]
+    #[serial]
+    fn first_third_party_card_keeps_a_native_login_card_to_return_to() {
+        let _home = TestHome::new();
+        let (_dir, _login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let relay = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},"config":{}}),
+            None,
+        );
+        save_from_editor(&state, &manager, relay, None).unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert_eq!(
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .map(|card| card.id),
+            Some("relay".into())
+        );
+
+        let providers = state.db.get_all_providers(&AppType::Agy).unwrap();
+        let native = providers
+            .values()
+            .find(|card| card.category.as_deref() == Some("official"))
+            .expect("native-login official card")
+            .clone();
+        assert!(native
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.auth_binding.as_ref())
+            .is_none());
+
+        crate::services::provider::agy_direct::switch(&state, Some(&manager), &native.id).unwrap();
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // Saving the third-party card again does not add another one.
+        let relay = state
+            .db
+            .get_provider_by_id("relay", &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        save_from_editor(&state, &manager, relay, None).unwrap();
+        assert_eq!(state.db.get_all_providers(&AppType::Agy).unwrap().len(), 2);
+    }
+
     #[test]
     #[serial]
     fn switching_accounts_enables_the_matching_direct_provider() {
@@ -1890,6 +1938,53 @@ mod acp {
     }
 
     #[tokio::test]
+    async fn drain_stdout_detects_split_plan_prompt_without_newline_and_ignores_normal_eof() {
+        use std::time::Duration;
+
+        use tokio::io::AsyncWriteExt;
+
+        use crate::services::agy_account::acp_login::{
+            drain_output_with_plan_detection, wait_for_plan_prompt,
+        };
+
+        // 1. 跨 chunk 切分的无换行多 Plan 提示可被识别并触发通知，且继续排空剩余输出。
+        let (mut writer, reader) = tokio::io::duplex(256);
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let drain_task = tokio::spawn(drain_output_with_plan_detection(reader, true, Some(tx)));
+
+        writer
+            .write_all(b"Multiple plans found.\nEnter pl")
+            .await
+            .unwrap();
+        writer
+            .write_all(b"an number (1-2, or q to cancel): ")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), wait_for_plan_prompt(rx))
+            .await
+            .expect("split plan prompt must notify promptly");
+        drop(writer);
+        drain_task.await.unwrap();
+
+        // 2. 正常输出在没有多 Plan 提示时关闭 EOF，wait_for_plan_prompt 不得误触发。
+        let (mut writer, reader) = tokio::io::duplex(256);
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let drain_task = tokio::spawn(drain_output_with_plan_detection(reader, true, Some(tx)));
+        writer
+            .write_all(b"Signed in successfully.\n")
+            .await
+            .unwrap();
+        drop(writer);
+        drain_task.await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), wait_for_plan_prompt(rx))
+                .await
+                .is_err(),
+            "normal EOF must keep wait_for_plan_prompt pending"
+        );
+    }
+
+    #[tokio::test]
     async fn acp_login_stashes_uncollected_login_without_importing_and_clears_stash_on_finalize() {
         use super::*;
 
@@ -2221,6 +2316,35 @@ exit 1
             let msg = err.to_string();
             assert!(!msg.contains("SECRET_EARLY_OUT"));
             assert!(!msg.contains("SECRET_EARLY_ERR"));
+        }
+
+        /// #10539: with a gateway card in use agy exits without a sign-in link; say so instead
+        /// of "check your agy version".
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn early_exit_with_gateway_in_use_points_to_the_official_card() {
+            let _home = crate::test_support::TestHome::new();
+            let config = crate::agy_config::gateway_config_path();
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            std::fs::write(
+                &config,
+                r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture"}}"#,
+            )
+            .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let bin = mock_agy(dir.path(), "echo 'Already authenticated.'\nexit 0", true);
+            let login = Arc::new(MemoryLogin::default());
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            let err = match manager.start_login_acp(&bin).await {
+                Ok(_) => panic!("expected early exit to fail"),
+                Err(err) => err,
+            };
+            assert!(matches!(
+                err,
+                AppError::Localized { key, .. } if key == "agy.account.acp_gateway_in_use"
+            ));
+            assert!(!err.to_string().contains("fixture"));
         }
 
         #[tokio::test]
@@ -2983,6 +3107,217 @@ exit 0
                 leftover_tmps.is_empty(),
                 "failed rename must clean up temp file"
             );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn resolves_cli_login_no_browser_before_acp_login_and_completes_unified_login() {
+            use crate::services::agy_account::acp_login::{
+                resolve_in_app_login_mode, InAppLoginMode,
+            };
+
+            let dir = tempfile::tempdir().unwrap();
+            let paste_out = dir.path().join("unified-pasted.txt");
+            let unified_bin = write_script(
+                dir.path(),
+                "agy-unified",
+                &format!(
+                    r#"
+if [ "$1" = "login" ] && [ "$2" = "--help" ]; then
+  echo '  --no-browser  Print the sign-in URL and paste the authorization code'
+  exit 0
+fi
+if [ "$1" = "acp" ] && [ "$2" = "--help" ]; then
+  echo '  --login  Log in with Google interactively'
+  exit 0
+fi
+if [ "$1" = "acp" ] && [ "$2" = "--login" ]; then
+  echo "Error: unified Google session is active; run 'agy login' to sign in again" >&2
+  exit 1
+fi
+if [ "$1" = "login" ] && [ "$2" = "--no-browser" ]; then
+  echo 'Open this URL in a browser to sign in with Google:'
+  echo ''
+  printf '  %s\n' '{VALID_URL}'
+  echo ''
+  echo 'Paste the authorization code (or full callback URL) and press Enter:'
+  IFS= read -r line
+  printf '%s' "$line" > '{}'
+  exit 0
+fi
+exit 2
+"#,
+                    paste_out.display()
+                ),
+            );
+            let legacy_bin = mock_agy_named(dir.path(), "agy-legacy-acp", "exit 0", true);
+            let old_bin = mock_agy_named(dir.path(), "agy-old", "exit 0", false);
+
+            assert_eq!(
+                resolve_in_app_login_mode(&unified_bin).await,
+                Some(InAppLoginMode::CliLoginNoBrowser)
+            );
+            assert_eq!(
+                resolve_in_app_login_mode(&legacy_bin).await,
+                Some(InAppLoginMode::AcpLogin)
+            );
+            assert_eq!(resolve_in_app_login_mode(&old_bin).await, None);
+
+            let flag_file = dir.path().join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
+            std::fs::write(&flag_file, b"").unwrap();
+            let fallback_file = dir.path().join(keychain::STANDALONE_TOKEN_FILENAME);
+            let legacy_kc = Arc::new(MemoryLogin::default());
+            let unified_kc = Arc::new(MemoryLogin::default());
+
+            let stale_legacy = json!({
+                "token": {"access_token": "old", "refresh_token": "r-stale-legacy"},
+                "auth_method": "consumer",
+                "id_token_email": "legacy@example.com"
+            });
+            let unified_alice = json!({
+                "token": {"access_token": "a1", "refresh_token": "r-unified-alice"},
+                "auth_method": "consumer",
+                "unified": true,
+                "id_token_email": "alice@example.com"
+            });
+            let unified_bob = json!({
+                "token": {"access_token": "b1", "refresh_token": "r-unified-bob"},
+                "auth_method": "consumer",
+                "unified": true,
+                "id_token_email": "bob@example.com"
+            });
+            set_live(&legacy_kc, &stale_legacy);
+            set_live(&unified_kc, &unified_alice);
+
+            let login = Arc::new(keychain::AgyLogin::with_keychains(
+                fallback_file,
+                legacy_kc.clone(),
+                unified_kc.clone(),
+            ));
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            // 1. status() / import_current() 应看到 unified 账号，忽略旧槽位残留的 legacy@example.com。
+            let status = manager.status().await.unwrap();
+            assert_eq!(
+                status.uncollected_login.as_deref(),
+                Some("alice@example.com")
+            );
+            let imported = manager.import_current().await.unwrap();
+            assert_eq!(imported.email.as_deref(), Some("alice@example.com"));
+
+            // 2. 应用内登录走 `agy login --no-browser`，成功收录第二个 unified 账号。
+            let start = manager
+                .start_login_in_app(&unified_bin, InAppLoginMode::CliLoginNoBrowser)
+                .await
+                .unwrap();
+            assert_eq!(start.auth_url.as_deref(), Some(VALID_URL));
+            let callback =
+                "https://antigravity.google/oauth-callback?state=state-abc-123&code=unified-code";
+            set_live(&unified_kc, &unified_bob);
+            manager
+                .submit_paste(&start.flow_id, callback)
+                .await
+                .unwrap();
+            let second = wait_poll(&manager, &start.flow_id)
+                .await
+                .unwrap()
+                .expect("second unified account");
+            assert_eq!(second.email.as_deref(), Some("bob@example.com"));
+            assert_eq!(std::fs::read_to_string(&paste_out).unwrap(), callback);
+
+            // 3. 在两个 unified 账号之间切换只改 unified 槽位，保持标记文件存在，不碰旧槽位。
+            manager.switch_to(&imported.id).await.unwrap();
+            assert!(flag_file.exists());
+            assert_eq!(
+                keychain::decode(&unified_kc.value.lock().unwrap().clone().unwrap()).unwrap(),
+                unified_alice
+            );
+            assert_eq!(
+                keychain::decode(&legacy_kc.value.lock().unwrap().clone().unwrap()).unwrap(),
+                stale_legacy
+            );
+
+            // 4. 在 unified 模式下支持直接切回旧版非 unified 账号（移除标记文件并清理 unified 槽位），
+            //    且能再次切回 unified 账号（重建标记文件并写入 unified 槽位）。
+            {
+                let mut store = manager.store.lock().await;
+                let claims = identity::IdentityClaims {
+                    sub: Some("legacy-sub".to_string()),
+                    email: Some("legacy@example.com".to_string()),
+                    name: None,
+                };
+                upsert(&mut store, stale_legacy.clone(), &claims);
+                manager.persist(&store).unwrap();
+            }
+            manager.switch_to("legacy-sub").await.unwrap();
+            assert!(!flag_file.exists());
+            assert!(unified_kc.value.lock().unwrap().is_none());
+            assert_eq!(
+                keychain::decode(&legacy_kc.value.lock().unwrap().clone().unwrap()).unwrap(),
+                stale_legacy
+            );
+
+            manager.switch_to(&imported.id).await.unwrap();
+            assert!(flag_file.exists());
+            assert_eq!(
+                keychain::decode(&unified_kc.value.lock().unwrap().clone().unwrap()).unwrap(),
+                unified_alice
+            );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn cli_login_no_browser_detects_multi_plan_prompt_without_newline_and_aborts_promptly(
+        ) {
+            use crate::services::agy_account::acp_login::InAppLoginMode;
+
+            let dir = tempfile::tempdir().unwrap();
+            let bin = write_script(
+                dir.path(),
+                "agy-multi-plan",
+                &format!(
+                    r#"
+if [ "$1" = "login" ] && [ "$2" = "--no-browser" ]; then
+  printf '  %s\n' '{VALID_URL}'
+  IFS= read -r _line
+  printf '  1. Personal\n  2. Workspace\nEnter plan number (1-2, or q to cancel): '
+  IFS= read -r _plan || true
+  exit 0
+fi
+exit 2
+"#
+                ),
+            );
+
+            let fallback_file = dir.path().join(keychain::STANDALONE_TOKEN_FILENAME);
+            let legacy_kc = Arc::new(MemoryLogin::default());
+            let unified_kc = Arc::new(MemoryLogin::default());
+            let login = Arc::new(keychain::AgyLogin::with_keychains(
+                fallback_file,
+                legacy_kc,
+                unified_kc,
+            ));
+            let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+            let start = manager
+                .start_login_in_app(&bin, InAppLoginMode::CliLoginNoBrowser)
+                .await
+                .unwrap();
+            manager
+                .submit_paste(
+                    &start.flow_id,
+                    "https://antigravity.google/oauth-callback?state=state-abc-123&code=code-1",
+                )
+                .await
+                .unwrap();
+
+            let err =
+                tokio::time::timeout(Duration::from_secs(5), wait_poll(&manager, &start.flow_id))
+                    .await
+                    .expect("multi-plan prompt must abort without waiting for login timeout")
+                    .unwrap_err();
+            assert!(matches!(err, AppError::Message(_)));
+            assert!(err.to_string().contains("agy login"));
         }
     }
 }

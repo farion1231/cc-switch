@@ -231,7 +231,7 @@ describe("CodexFormFields help tips", () => {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
     // Anthropic 格式的高级区自动展开：后果提示仍在页面上，说明在字段名后的「?」里。
-    for (const name of ["上游格式", "认证字段", "最大输出 tokens"]) {
+    for (const name of ["上游格式", "认证字段", "最大输出 Token"]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
     expect(

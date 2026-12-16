@@ -18,6 +18,8 @@ struct GenerationReference {
     // Protobuf omits the scalar when the generation index is zero.
     #[prost(uint64, tag = "3")]
     index: u64,
+    #[prost(string, tag = "4")]
+    source_session: String,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -162,6 +164,62 @@ fn database_fingerprint(path: &Path) -> String {
     format!("{db_mtime}:{db_len}:{wal_mtime}:{wal_len}")
 }
 
+fn is_foreign_step(session: &str, source_session: &str) -> bool {
+    uuid::Uuid::parse_str(source_session)
+        .ok()
+        .is_some_and(|origin| uuid::Uuid::parse_str(session).ok() != Some(origin))
+}
+
+pub(super) fn foreign_steps_for_transcript(
+    transcript: &Path,
+    session: &str,
+    steps: &[u64],
+) -> Result<HashSet<u64>, String> {
+    if steps.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let Some(path) = native_database_path(transcript)? else {
+        return Ok(HashSet::new());
+    };
+    read_foreign_steps(&path, session, steps)
+}
+
+fn read_foreign_steps(path: &Path, session: &str, steps: &[u64]) -> Result<HashSet<u64>, String> {
+    let mut db = crate::agy_sqlite::open_read_only(path)?;
+    read_foreign_steps_conn(db.conn_mut(), session, steps).map_err(|error| error.to_string())
+}
+
+fn read_foreign_steps_conn(
+    conn: &mut Connection,
+    session: &str,
+    steps: &[u64],
+) -> rusqlite::Result<HashSet<u64>> {
+    let tx = conn.transaction()?;
+    let mut step_query =
+        match tx.prepare("SELECT metadata FROM steps WHERE idx=?1 AND step_type=15") {
+            Err(error) if is_schema_gap(&error) => return Ok(HashSet::new()),
+            query => query?,
+        };
+    let mut foreign = HashSet::new();
+    for &step in steps {
+        let Ok(index) = i64::try_from(step) else {
+            continue;
+        };
+        let metadata: Option<Vec<u8>> = step_query
+            .query_row([index], |row| row.get(0))
+            .optional()?
+            .flatten();
+        if metadata
+            .and_then(|bytes| StepMetadata::decode(bytes.as_slice()).ok())
+            .and_then(|metadata| metadata.generation)
+            .is_some_and(|reference| is_foreign_step(session, &reference.source_session))
+        {
+            foreign.insert(step);
+        }
+    }
+    Ok(foreign)
+}
+
 pub(super) fn generations_for_transcript(
     transcript: &Path,
     steps: &[u64],
@@ -261,15 +319,7 @@ struct UsageStepMetadata {
     #[prost(message, optional, tag = "9")]
     usage: Option<StepUsage>,
     #[prost(message, optional, tag = "20")]
-    generation: Option<UsageGenerationReference>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-struct UsageGenerationReference {
-    #[prost(uint64, tag = "3")]
-    index: u64,
-    #[prost(string, tag = "4")]
-    source_session: String,
+    generation: Option<GenerationReference>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -361,10 +411,8 @@ fn read_missing_usage(
         }
         // A fork can replay a step whose usage belongs to the original session.
         let generation = if let Some(reference) = metadata.generation {
-            if let Ok(origin) = uuid::Uuid::parse_str(&reference.source_session) {
-                if uuid::Uuid::parse_str(session).ok() != Some(origin) {
-                    continue;
-                }
+            if is_foreign_step(session, &reference.source_session) {
+                continue;
             }
             match tx.prepare_cached("SELECT data FROM gen_metadata WHERE idx=?1") {
                 Err(error) if is_schema_gap(&error) => Generation::default(),
@@ -424,7 +472,7 @@ pub(super) fn set_test_step_usage(
             thinking: 2,
             response_output: Some(5),
         }),
-        generation: Some(UsageGenerationReference {
+        generation: Some(GenerationReference {
             index: generation,
             source_session: source_session.to_owned(),
         }),
@@ -446,7 +494,10 @@ pub(super) fn write_test_database(path: &Path, entries: &[(i64, u64, &str)]) -> 
     .unwrap();
     for &(step, generation, model) in entries {
         let metadata = StepMetadata {
-            generation: Some(GenerationReference { index: generation }),
+            generation: Some(GenerationReference {
+                index: generation,
+                source_session: String::new(),
+            }),
         };
         let data = GenerationMetadata {
             response: Some(ResponseMetadata {

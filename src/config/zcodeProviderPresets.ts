@@ -1,5 +1,6 @@
 import type { ProviderCategory, ZCodeProviderConfig } from "../types";
 import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
+import type { PresetFamilyFields } from "./presetFamilies";
 
 /**
  * ZCode provider "kind" options (config.json provider.<id>.kind).
@@ -11,7 +12,7 @@ export const zcodeProviderKinds = [
   { value: "openai", label: "OpenAI" },
 ] as const;
 
-export interface ZCodeProviderPreset {
+export interface ZCodeProviderPreset extends PresetFamilyFields {
   name: string;
   websiteUrl: string;
   apiKeyUrl?: string;
@@ -163,10 +164,47 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
   },
   {
     name: "MiniMax",
-    websiteUrl: "https://platform.minimaxi.com",
-    apiKeyUrl: "https://platform.minimaxi.com/subscribe/coding-plan",
+    family: "minimax",
+    planKey: "tokenPlan",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
     settingsConfig: {
       name: "MiniMax",
+      kind: "anthropic",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.minimax.cn/anthropic",
+        apiKey: "",
+      },
+      models: {
+        "MiniMax-M4": { name: "MiniMax M4" },
+        "MiniMax-M3.1-Flash": { name: "MiniMax M3.1 Flash" },
+        "DeepSeek-Flash": { name: "DeepSeek Flash" },
+      },
+    },
+    category: "cn_official",
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      name: "MiniMax Pay-as-you-go",
       kind: "anthropic",
       enabled: true,
       source: "custom",

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
+import { copyText } from "@/lib/clipboard";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
 import type { ProviderEditorSave, SwitchResult } from "@/lib/api/providers";
@@ -197,7 +198,7 @@ export const useAddProviderMutation = (appId: AppId) => {
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
       } else if (appId === "agy") {
-        await invalidateAgyLoginCaches(queryClient);
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
       } else if (
         appId === "claude" &&
         (variables.category === "official" ||
@@ -284,7 +285,7 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
       } else if (appId === "agy") {
-        await invalidateAgyLoginCaches(queryClient);
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
       } else if (appId === "kimi" || appId === "qoder") {
         // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
@@ -468,7 +469,7 @@ export const useSwitchProviderMutation = (appId: AppId) => {
           action: {
             label: t("common.copy", { defaultValue: "复制" }),
             onClick: () => {
-              navigator.clipboard?.writeText(detail).catch(() => undefined);
+              void copyText(detail).catch(() => undefined);
             },
           },
         },

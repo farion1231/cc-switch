@@ -15,6 +15,8 @@ const m = vi.hoisted(() => ({
   resync: vi.fn(),
   migrate: vi.fn(),
   openDir: vi.fn(),
+  setSettingsCache: vi.fn(),
+  invalidateSettings: vi.fn(),
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   toastError: vi.fn(),
@@ -50,6 +52,14 @@ vi.mock("@/lib/api/skills", () => ({
   },
 }));
 
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQueryClient: () => ({
+    setQueryData: m.setSettingsCache,
+    invalidateQueries: m.invalidateSettings,
+  }),
+}));
+
 const renderDialog = () =>
   render(<SkillsStorageSheet open onOpenChange={vi.fn()} />);
 
@@ -62,7 +72,13 @@ describe("SkillsStorageSheet", () => {
   beforeEach(() => {
     m.settings = { skillStorageLocation: "cc_switch", skillSyncMethod: "auto" };
     m.installed = [];
+    m.updateSettings.mockReset();
+    m.autoSaveSettings.mockReset();
     m.autoSaveSettings.mockResolvedValue(undefined);
+    m.migrate.mockReset();
+    m.setSettingsCache.mockReset();
+    m.invalidateSettings.mockReset();
+    m.invalidateSettings.mockResolvedValue(undefined);
   });
 
   it.each(["auto", "symlink", "copy"] as const)(
@@ -162,6 +178,26 @@ describe("SkillsStorageSheet", () => {
       expect(m.updateSettings).toHaveBeenCalledWith({
         skillStorageLocation: "unified",
       }),
+    );
+    expect(m.setSettingsCache).toHaveBeenCalledTimes(1);
+    expect(m.setSettingsCache.mock.calls[0][0]).toEqual(["settings"]);
+    const updateSettingsCache = m.setSettingsCache.mock.calls[0][1] as (
+      current: typeof m.settings,
+    ) => typeof m.settings;
+    expect(
+      updateSettingsCache({
+        skillStorageLocation: "cc_switch",
+        skillSyncMethod: "auto",
+      }),
+    ).toEqual({ skillStorageLocation: "unified", skillSyncMethod: "auto" });
+    expect(m.invalidateSettings).toHaveBeenCalledWith({
+      queryKey: ["settings"],
+    });
+    expect(m.setSettingsCache.mock.invocationCallOrder[0]).toBeLessThan(
+      m.invalidateSettings.mock.invocationCallOrder[0],
+    );
+    expect(m.invalidateSettings.mock.invocationCallOrder[0]).toBeLessThan(
+      m.updateSettings.mock.invocationCallOrder[0],
     );
     expect(m.toastSuccess).toHaveBeenCalledWith(
       "skills.storageSheet.moveDone",

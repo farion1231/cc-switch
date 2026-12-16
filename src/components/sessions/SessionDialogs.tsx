@@ -194,7 +194,7 @@ interface SessionSourcesDialogProps {
   onClose: () => void;
 }
 
-/** 「会话记录在哪里」：列出 9 个来源的默认位置。 */
+/** 「会话记录在哪里」：列出 18 个来源的默认位置。 */
 export function SessionSourcesDialog({
   open,
   onClose,
@@ -205,10 +205,10 @@ export function SessionSourcesDialog({
       {open && (
         <DialogContent
           zIndex="alert"
-          className={`${dialogClass} max-w-[520px]`}
+          className={`${dialogClass} max-w-[560px]`}
           onInteractOutside={() => onClose()}
         >
-          <div className="flex flex-col gap-1.5">
+          <div className="flex shrink-0 flex-col gap-1.5">
             <DialogTitle className="text-title text-fg-1">
               {t("sessionManager.whereTitle", {
                 defaultValue: "会话记录在哪里",
@@ -221,16 +221,16 @@ export function SessionSourcesDialog({
               })}
             </DialogDescription>
           </div>
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          <ul className="m-0 flex min-h-0 flex-auto list-none flex-col gap-2 overflow-y-auto scroll-stable overscroll-contain p-0 pr-1">
             {SESSION_APP_IDS.map((app) => (
               <li key={app} className="flex items-start gap-2.5 text-body">
                 <span className="flex h-5 w-4 shrink-0 items-center">
                   <AppGlyph app={app} size={14} badgeClassName="bg-surface" />
                 </span>
-                <span className="w-[104px] shrink-0 font-medium text-fg-1">
+                <span className="w-[120px] shrink-0 whitespace-nowrap font-medium text-fg-1">
                   {APP_DISPLAY_NAME[app]}
                 </span>
-                <span className="flex min-w-0 flex-wrap gap-x-3">
+                <span className="flex min-w-0 flex-1 flex-wrap gap-x-3">
                   {SESSION_SOURCE_PATHS[app].map((path) => (
                     <code
                       key={path}
@@ -243,12 +243,12 @@ export function SessionSourcesDialog({
               </li>
             ))}
           </ul>
-          <p className="m-0 text-caption text-fg-2">
+          <p className="m-0 shrink-0 text-caption text-fg-2">
             {t("sessionManager.whereNote", {
               defaultValue: "在设置里改过配置目录的应用，按改过的目录读取。",
             })}
           </p>
-          <div className="flex justify-end">
+          <div className="flex shrink-0 justify-end">
             <Button
               variant="neutral"
               size="regular"

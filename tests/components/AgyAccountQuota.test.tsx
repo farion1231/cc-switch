@@ -5,6 +5,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -14,12 +15,14 @@ import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgyAccountQuota } from "@/components/settings/auth/AccountQuota";
 import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
+import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
 import {
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
   syncAgyLoginOnWindowFocus,
   useAgyAccountQuota,
+  useSubscriptionQuota,
 } from "@/lib/query/subscription";
 import type {
   AgyAccountQuota as AgyAccountQuotaResult,
@@ -28,6 +31,7 @@ import type {
 import zh from "@/i18n/locales/zh.json";
 
 const mocks = vi.hoisted(() => ({
+  getQuota: vi.fn(),
   getAgyAccountQuota: vi.fn(),
   getAgyAccountLastQuota: vi.fn(),
   getSettings: vi.fn(),
@@ -49,6 +53,7 @@ vi.mock("@/lib/toast", () => ({
 
 vi.mock("@/lib/api/subscription", () => ({
   subscriptionApi: {
+    getQuota: mocks.getQuota,
     getAgyAccountQuota: mocks.getAgyAccountQuota,
     getAgyAccountLastQuota: mocks.getAgyAccountLastQuota,
   },
@@ -127,6 +132,7 @@ function wrapperFor(client: QueryClient) {
 
 describe("AgyAccountQuota", () => {
   beforeEach(() => {
+    mocks.getQuota.mockReset();
     mocks.getAgyAccountQuota.mockReset();
     mocks.getAgyAccountLastQuota.mockReset().mockResolvedValue(null);
     mocks.getSettings.mockReset();
@@ -1121,6 +1127,32 @@ describe("AgyAccountQuota", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("explains why a manual refresh only returns the snapshot when Enterprise Gateway is in use", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+    mocks.getAgyAccountQuota.mockResolvedValue({
+      ...makeQuota(),
+      gatewayInUse: true,
+    });
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    );
+    await waitFor(() =>
+      expect(mocks.toastInfo).toHaveBeenCalledWith(
+        zh.authCenter.agy.quotaRefreshGatewayInUse,
+        { duration: 5000 },
+      ),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(screen.getByText("剩余 70%")).toBeInTheDocument();
+  });
+
   it("shows stored local snapshot as a placeholder while auto-refreshing the current account in auto mode", async () => {
     mocks.getSettings.mockResolvedValue({});
     mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
@@ -1692,5 +1724,167 @@ describe("AgyAccountQuota", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(zh.quota.failed)).toBeInTheDocument();
     expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it("forces the manual unbound quota refresh even while the initial fetch is pending", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getQuota
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue(makeQuota());
+
+    const client = newClient();
+    const { result } = renderHook(() => useSubscriptionQuota("agy", true), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledWith("agy"));
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(2, "agy", { force: true });
+
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: ["subscription", "quota", "agy"],
+      });
+    });
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(3, "agy");
+  });
+
+  it("refetches an old unbound snapshot even when IPC returned it just now", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getQuota.mockResolvedValue(makeQuota({ queriedAt: Date.now() }));
+
+    const client = newClient();
+    client.setQueryData(["subscription", "quota", "agy"], makeQuota());
+    render(<SubscriptionQuotaFooter appId="agy" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledWith("agy"));
+  });
+
+  it("passes card autoQueryInterval maxAgeSecs for unbound agy card and force=true on manual refresh", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getQuota.mockResolvedValue(makeQuota());
+
+    render(
+      <SubscriptionQuotaFooter appId="agy" isCurrent autoQueryInterval={1} />,
+      {
+        wrapper: wrapperFor(newClient()),
+      },
+    );
+
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(1, "agy", {
+      maxAgeSecs: 60,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledTimes(2));
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(2, "agy", { force: true });
+  });
+
+  it("passes card autoQueryInterval maxAgeSecs for bound AgyAccountQuotaFooter and force=true on manual refresh", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+
+    render(
+      <AgyAccountQuotaFooter accountId="a" isCurrent autoQueryInterval={1} />,
+      { wrapper: wrapperFor(newClient()) },
+    );
+
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(1, "a", false, 60);
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2),
+    );
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "a", true);
+  });
+
+  it("shrinks staleTime for live-cached bound snapshot when card interval is shorter", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValue(
+      makeQuota({ queriedAt: Date.now() }),
+    );
+
+    const client = newClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    client.setQueryData(
+      ["agy_oauth", "quota", "a"],
+      makeQuota({ queriedAt: Date.now() - 3 * 60 * 1000 }),
+    );
+
+    render(
+      <AgyAccountQuotaFooter accountId="a" isCurrent autoQueryInterval={1} />,
+      { wrapper: wrapperFor(client) },
+    );
+
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false, 60),
+    );
+  });
+
+  it("preserves staleTime for historical snapshots on non-current or gatewayInUse bound accounts", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const client = newClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    client.setQueryData(["agy_oauth", "quota", "a"], {
+      ...makeQuota(),
+      gatewayInUse: true,
+    });
+    client.setQueryData(
+      ["agy_oauth", "quota", "b"],
+      makeQuota({ queriedAt: Date.now() - 2 * 60 * 1000 }),
+    );
+
+    render(
+      <>
+        <AgyAccountQuotaFooter accountId="a" isCurrent />
+        <AgyAccountQuotaFooter
+          accountId="b"
+          isCurrent={false}
+          autoQueryInterval={1}
+        />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(0);
   });
 });

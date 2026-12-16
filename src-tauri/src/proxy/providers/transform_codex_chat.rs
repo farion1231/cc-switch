@@ -20,10 +20,10 @@ use crate::proxy::{
         short_sha256_hex,
     },
     tool_media::{
-        chat_file_from_input_file, flush_pending_chat_tool_media, plan_chat_tool_output_media,
-        plan_chat_tool_output_media_with_marker, queue_chat_tool_output_media,
-        strip_and_clamp_media_from_tool_value, ToolMediaScope, TOOL_RESULT_MEDIA_ATTACHED_MARKER,
-        TOOL_RESULT_MEDIA_MOVED_MARKER,
+        chat_file_from_input_file, chat_input_audio_from_part, flush_pending_chat_tool_media,
+        plan_chat_tool_output_media, plan_chat_tool_output_media_with_marker,
+        queue_chat_tool_output_media, strip_and_clamp_media_from_tool_value, ToolMediaScope,
+        TOOL_RESULT_MEDIA_ATTACHED_MARKER, TOOL_RESULT_MEDIA_MOVED_MARKER,
     },
 };
 use serde_json::{json, Value};
@@ -949,7 +949,7 @@ fn append_responses_input_as_chat_messages(
             }));
         }
         Value::Array(items) => {
-            for item in items {
+            for item in defer_user_messages_inside_tool_calls(items) {
                 // 非工具结果条目即回合边界：先输出暂存的孤儿结果，让 Chat 序列
                 // 里 role=tool 消息保持连续；夹在并行工具结果中间直接输出会形成
                 // `tool, user, tool`。
@@ -1440,6 +1440,82 @@ fn is_tool_result_item(item: &Value) -> bool {
         item.get("type").and_then(Value::as_str),
         Some("function_call_output" | "custom_tool_call_output" | "tool_search_output")
     )
+}
+
+/// 转成 Chat 后是普通 user 消息的条目。压缩条目也会变成 user，但它是历史边界，不算在内。
+fn is_user_message_item(item: &Value) -> bool {
+    let is_message = match item.get("type").and_then(Value::as_str) {
+        Some("message") | None => item.get("role").is_some() || item.get("content").is_some(),
+        Some("input_text" | "input_image" | "input_file" | "input_audio") => true,
+        _ => false,
+    };
+    let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
+    is_message && responses_role_to_chat_role(role) == "user"
+}
+
+/// 把夹在工具调用和它的结果之间的 user 消息挪到这批结果后面，返回条目的处理顺序。
+///
+/// Codex 会在工具还没返回时插入 user 消息（如清空 goal 时的 `<codex_internal_context>`），
+/// 历史里它就记在 function_call 和 function_call_output 之间。原样转成 Chat 是
+/// `assistant(tool_calls), user, tool`，严格上游（DeepSeek 等）此后每轮都 400（#10599）。
+///
+/// 只等历史里真有结果的调用：没等到结果的不算，免得把后面回合的消息一起往后拖。结果没
+/// 回来之前模型不会开始新的回合，所以中间若有 assistant 条目，也属于发出调用的那次回复。
+/// 没有这种夹法时顺序不变，转换结果逐字节不变；改写只看历史本身，每轮结果相同，不影响
+/// 前缀缓存。
+fn defer_user_messages_inside_tool_calls(items: &[Value]) -> Vec<&Value> {
+    // 取值与各 `responses_*_to_chat_tool_call` 一致：调用缺 call_id 时回退 id。
+    fn call_id(item: &Value) -> Option<&str> {
+        let id = match item.get("type").and_then(Value::as_str)? {
+            "function_call" | "custom_tool_call" | "tool_search_call" => {
+                item.get("call_id").or_else(|| item.get("id"))
+            }
+            _ if is_tool_result_item(item) => item.get("call_id"),
+            _ => None,
+        };
+        id.and_then(Value::as_str).filter(|id| !id.is_empty())
+    }
+
+    // 从后往前配对：id 被重复使用时，结果只归离它最近的那次调用。
+    let mut later_results = HashSet::new();
+    let mut answered_later = vec![false; items.len()];
+    for (answered, item) in answered_later.iter_mut().zip(items).rev() {
+        let Some(id) = call_id(item) else { continue };
+        if is_tool_result_item(item) {
+            later_results.insert(id);
+        } else {
+            *answered = later_results.remove(id);
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(items.len());
+    let mut deferred = Vec::new();
+    let mut unanswered = HashSet::new();
+    for (item, answered) in items.iter().zip(answered_later) {
+        if is_tool_result_item(item) {
+            if let Some(id) = call_id(item) {
+                unanswered.remove(id);
+            }
+        } else {
+            // 等到第一个非结果条目再放回，紧跟着的孤儿结果仍和这批结果连在一起。
+            if unanswered.is_empty() {
+                ordered.append(&mut deferred);
+            } else if is_user_message_item(item)
+                || (!deferred.is_empty() && hoisted_system_message(item).is_some())
+            {
+                // user 后面的 developer 通知跟着它一起挪：单独留下会紧贴调用，命令状态
+                // 快照就会被并进首条 system，前缀缓存从头断开（#10394）。
+                deferred.push(item);
+                continue;
+            }
+            if answered {
+                unanswered.extend(call_id(item));
+            }
+        }
+        ordered.push(item);
+    }
+    ordered.append(&mut deferred);
+    ordered
 }
 
 fn is_hoistable_system_message(msg: &Value) -> bool {
@@ -1961,10 +2037,10 @@ fn responses_content_to_chat_content(_role: &str, content: &Value) -> Value {
                 }
             }
             "input_audio" => {
-                if let Some(input_audio) = part.get("input_audio") {
+                if let Some(input_audio) = chat_input_audio_from_part(part) {
                     chat_parts.push(json!({
                         "type": "input_audio",
-                        "input_audio": input_audio.clone()
+                        "input_audio": input_audio
                     }));
                     has_non_text_part = true;
                 }
@@ -1997,33 +2073,30 @@ fn responses_input_file_to_chat_file(part: &Value) -> Option<Value> {
 /// private-extension carrier). The xAI Responses passthrough already promotes
 /// the same carriers (`promote_additional_tools`); the Chat and Anthropic
 /// converters go through this registry so they keep the carried tools too.
+///
+/// Only direct `input[]` items are scanned: the carriers live at the top
+/// level of the request input, and a structured tool output that merely
+/// contains this shape must not inject tools (#6159's direct-item scan).
 fn collect_input_declared_tools(
-    value: &Value,
+    input: &Value,
     seen_identities: &mut HashSet<(Option<String>, String)>,
     out: &mut Vec<PendingCodexTool>,
 ) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                collect_input_declared_tools(item, seen_identities, out);
-            }
-        }
-        Value::Object(obj) => {
-            if matches!(
-                obj.get("type").and_then(|v| v.as_str()),
-                Some("tool_search_output" | "additional_tools")
-            ) {
-                if let Some(tools) = obj.get("tools").and_then(|v| v.as_array()) {
-                    for tool in tools {
-                        collect_response_tool(tool, seen_identities, out);
-                    }
+    let Some(items) = input.as_array() else {
+        return;
+    };
+    for item in items {
+        let declares_tools = matches!(
+            item.get("type").and_then(|v| v.as_str()),
+            Some("tool_search_output" | "additional_tools")
+        );
+        if declares_tools {
+            if let Some(tools) = item.get("tools").and_then(|v| v.as_array()) {
+                for tool in tools {
+                    collect_response_tool(tool, seen_identities, out);
                 }
             }
-            for value in obj.values() {
-                collect_input_declared_tools(value, seen_identities, out);
-            }
         }
-        _ => {}
     }
 }
 

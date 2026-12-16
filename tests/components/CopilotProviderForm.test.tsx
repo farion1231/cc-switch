@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CopilotProviderForm } from "@/components/providers/forms/CopilotProviderForm";
 import type { ProviderCategory } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 const fetchModels = vi.hoisted(() => vi.fn());
 
@@ -188,7 +189,12 @@ describe("CopilotProviderForm", () => {
     const ids = screen.getAllByRole("textbox", { name: "opencode.modelId" });
     expect(ids).toHaveLength(2);
     // 空的模型 ID 不能保存
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      ids[1].id,
+      "providerForm.validation.modelIdRequired",
+    );
     fireEvent.change(ids[1], { target: { value: "deepseek-v4-pro" } });
     fireEvent.change(
       screen.getAllByRole("textbox", { name: "opencode.modelName" })[1],
@@ -201,36 +207,84 @@ describe("CopilotProviderForm", () => {
     ]);
   });
 
-  it("accepts a token limit of 0 and rejects limits above u32", async () => {
+  it("keeps a token limit of 0 from the file and rejects limits above u32", async () => {
     const submit = setup({
       ...byok,
-      models: [{ id: "m", maxOutputTokens: 4294967296 }],
+      models: [
+        { id: "m", maxOutputTokens: 4294967296 },
+        { id: "z", maxOutputTokens: 0 },
+      ],
     });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.click(
-      screen.getByRole("button", { name: "opencode.toggleModelDetails" }),
+    // 出错的上限收在折叠区里：点保存会展开并跳过去
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const output = await screen.findByLabelText(
+      "providerForm.tokenLimits.maxOutputTokens",
     );
-    fireEvent.change(
-      screen.getByRole("spinbutton", { name: "copilot.form.maxOutputTokens" }),
-      { target: { value: "0" } },
-    );
+    await waitFor(() => expect(output).toHaveFocus());
+    expect(submit).not.toHaveBeenCalled();
+    expect(output).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("copilot.form.tokenLimitTooLarge"),
+    ).toBeInTheDocument();
+    fireEvent.change(output, { target: { value: "65536" } });
+    expect(output).not.toHaveAttribute("aria-invalid");
     const values = await save(submit);
+    // 文件里原有的 0 合乎 Copilot 的规则，没动过就原样保存
     expect(JSON.parse(values.settingsConfig).models).toEqual([
-      { id: "m", maxOutputTokens: 0 },
+      { id: "m", maxOutputTokens: 65536 },
+      { id: "z", maxOutputTokens: 0 },
     ]);
   });
 
-  it("blocks saving without models", () => {
-    setup({ ...byok, models: [] });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  it("blocks saving without models", async () => {
+    const submit = setup({ ...byok, models: [] });
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      "copilot-add-model",
+      "opencode.modelsRequired",
+    );
   });
 
-  it("blocks duplicate model ids", () => {
-    setup({ ...byok, models: [{ id: "a" }, { id: "a" }] });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "copilot.form.duplicateModelId",
+  it("blocks duplicate model ids", async () => {
+    const submit = setup({ ...byok, models: [{ id: "a" }, { id: "a" }] });
+    // 重复在输入时就提示，标在后一行
+    expect(
+      screen.getByText("providerForm.validation.modelIdDuplicate"),
+    ).toBeInTheDocument();
+    const ids = screen.getAllByRole("textbox", { name: "opencode.modelId" });
+    expect(ids[0]).not.toHaveAttribute("aria-invalid");
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      ids[1].id,
+      "providerForm.validation.modelIdDuplicate",
     );
+  });
+
+  it("asks before saving without an API key, and saves on confirm", async () => {
+    const keyless = { ...byok, provider: { ...byok.provider, apiKey: "" } };
+    const submit = setup(keyless);
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    expect(
+      await screen.findByText(/providerForm\.validation\.apiKeyRequired/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/providerForm\.validation\.apiKeyRequired/),
+      ).not.toBeInTheDocument(),
+    );
+    expect(submit).not.toHaveBeenCalled();
+
+    fireEvent.click(save);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
+    );
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   });
 
   it("applies edits from the providers.json editor and rejects other providers", async () => {
@@ -247,12 +301,21 @@ describe("CopilotProviderForm", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "providerForm.nativeConfig.scope",
     );
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      "copilot-settings-config",
+    );
     fireEvent.change(editor, {
       target: {
         value: JSON.stringify({
           providers: [
-            { name: "relay", type: "anthropic", baseUrl: "https://a.example" },
+            {
+              name: "relay",
+              type: "anthropic",
+              baseUrl: "https://a.example",
+              apiKey: "k",
+            },
           ],
           models: [{ id: "claude-x", provider: "relay", wireModel: "c-x" }],
         }),
@@ -260,13 +323,17 @@ describe("CopilotProviderForm", () => {
     });
     const values = await save(submit);
     expect(JSON.parse(values.settingsConfig)).toEqual({
-      provider: { type: "anthropic", baseUrl: "https://a.example" },
+      provider: {
+        type: "anthropic",
+        baseUrl: "https://a.example",
+        apiKey: "k",
+      },
       models: [{ id: "claude-x", wireModel: "c-x" }],
     });
   });
 
-  it("rejects wrongly typed fields in the providers.json editor without crashing", () => {
-    setup(byok);
+  it("rejects wrongly typed fields in the providers.json editor without crashing", async () => {
+    const submit = setup(byok);
     const editor = screen.getByTestId("copilot-settings-config");
     for (const value of [
       {
@@ -291,7 +358,11 @@ describe("CopilotProviderForm", () => {
         "providerForm.nativeConfig.schema",
       );
     }
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      "copilot-settings-config",
+    );
   });
 
   it("official cards keep only the model and preserve bound Auth Center account without a login-method picker", async () => {
