@@ -27,6 +27,7 @@ import {
   manageButton,
   mountApps,
   updateAllButton,
+  mockInventoryFrom,
 } from "./appsPageTestHelpers";
 import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
@@ -125,6 +126,41 @@ describe("AppsPage installation channels", () => {
     expect(row.queryByText(removed.path)).toBeNull();
   });
 
+  it.each([true, false])(
+    "drops a removed PATH default after refresh (off-PATH copy remains: %s)",
+    async (keepSecondary) => {
+      outdated.clear();
+      outdated.add("kimi");
+      const primary = candidate(null, { path: "/old/kimi", source: "curl" });
+      const npm = candidate(null, {
+        path: "/npm/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      mockToolInstallations("kimi", [primary, npm]);
+      mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+        tool === "kimi" && keepSecondary ? [{ installation: npm }] : [],
+      );
+      mocks.prepareToolUninstall.mockResolvedValue(keepSecondary ? [npm] : []);
+      await renderApps();
+      fireEvent.click(manageButton("Kimi Code"));
+      const row = card("Kimi Code");
+      await waitFor(() =>
+        expect(row.queryAllByText(primary.path)).toHaveLength(0),
+      );
+      const details = within(row.getByRole("region"));
+      if (keepSecondary) expect(details.getByText(npm.path)).toBeVisible();
+      else expect(details.queryByText(npm.path)).toBeNull();
+      expect(
+        row.queryByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeNull();
+      expect(row.queryByText("appsPage.availableUpdates")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+      ).toBeNull();
+    },
+  );
+
   describe("coexisting Qoder editions", () => {
     function setupEditions() {
       outdated.clear();
@@ -142,6 +178,9 @@ describe("AppsPage installation channels", () => {
                 name === "qodercn" ? [cn] : name === "qoder" ? [global] : [],
             }),
           ),
+      );
+      mockInventoryFrom(
+        mocks.getToolInstallationReports.getMockImplementation()!,
       );
       mocks.prepareToolUninstall.mockImplementation(async (tool) =>
         tool === "qoder" ? [global] : [cn],
@@ -296,6 +335,7 @@ describe("AppsPage installation channels", () => {
         async (name: string) =>
           name === tool
             ? [
+                ...(reportedDesktop ? [{ installation: desktop }] : []),
                 {
                   installation: standalone,
                   latest_version: "2.0.0",
@@ -854,9 +894,11 @@ describe("AppsPage installation channels", () => {
               ? [
                   {
                     path: "/opt/homebrew/bin/codex",
-                    version: null,
-                    runnable: false,
-                    error: "Missing optional dependency",
+                    version: desktopInstalled ? null : "1.0.0",
+                    runnable: !desktopInstalled,
+                    error: desktopInstalled
+                      ? "Missing optional dependency"
+                      : null,
                     source: "npm",
                     is_path_default: true,
                   },
@@ -865,6 +907,7 @@ describe("AppsPage installation channels", () => {
         }),
       ),
     );
+    mockInventoryFrom(mocks.probeToolInstallations.getMockImplementation()!);
 
     await renderApps();
     expect(card("Codex").getAllByText("Official").length).toBeGreaterThan(0);
@@ -1839,6 +1882,9 @@ describe("AppsPage installation channels", () => {
     mocks.getToolInstallationReports.mockImplementation(
       async (tools: string[]) =>
         tools.map((tool) => report(tool, { installs: [platforms[tool]] })),
+    );
+    mockInventoryFrom(
+      mocks.getToolInstallationReports.getMockImplementation()!,
     );
     mocks.prepareToolUninstall.mockImplementation(async (tool: string) => [
       candidate({ ...uninstallPlan(tool), path: platforms[tool].path }),

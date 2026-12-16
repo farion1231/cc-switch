@@ -1124,22 +1124,6 @@ function Pill({ children }: { children: React.ReactNode }) {
   );
 }
 
-// A secondary-only update response can omit the default installation.
-function installationCopies({
-  usesWsl,
-  detectedInstalls,
-  updates,
-}: ReturnType<typeof useToolManagement>["installationsByTool"][ToolName]) {
-  if (usesWsl) return [];
-  const copies = updates.data?.map(({ installation }) => installation);
-  if (!copies?.length) return detectedInstalls ?? [];
-  const primary = detectedInstalls?.find((copy) => copy.is_path_default);
-  return primary &&
-    !copies.some((copy) => copy.is_path_default || copy.path === primary.path)
-    ? [primary, ...copies]
-    : copies;
-}
-
 function ToolRow({
   tool,
   tools,
@@ -1205,22 +1189,20 @@ function ToolRow({
   });
   const nativeReport = usesWsl ? undefined : report;
   const desktop = info?.desktop_installation;
-  const { detectedInstalls, updates: installationUpdates } =
-    tools.installationsByTool[tool];
-  const reportedInstalls = usesWsl
-    ? undefined
-    : (nativeReport?.installs ?? detectedInstalls);
+  const {
+    copies: inspected,
+    defaultRemoved,
+    updates: installationUpdates,
+  } = tools.installationsByTool[tool];
   const defaultInstall =
-    reportedInstalls?.find((install) => install.is_path_default) ??
-    reportedInstalls?.[0];
-  const inspected = installationCopies(tools.installationsByTool[tool]);
+    inspected.find((install) => install.is_path_default) ?? inspected[0];
   const installs = desktop
     ? inspected.filter((install) => install.source !== "desktop")
     : inspected;
   const otherEdition =
     tool === "qoder" ? "qodercn" : tool === "qodercn" ? "qoder" : undefined;
   const otherGroup = otherEdition && tools.installationsByTool[otherEdition];
-  const otherCopies = otherGroup ? installationCopies(otherGroup) : [];
+  const otherCopies = otherGroup?.copies ?? [];
 
   const detailsByPath = new Map(
     installationUpdates.data?.map((entry) => [entry.installation.path, entry]),
@@ -1293,7 +1275,8 @@ function ToolRow({
     isDesktopManagedTool(tool, tools.overviews) ||
     Boolean(info?.desktop_managed) ||
     defaultInstall?.source === "desktop";
-  const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
+  const hasNewVersion =
+    !defaultRemoved && isUpdateAvailable(info?.version, info?.latest_version);
   const isOutdated =
     !desktopManaged && !nativeReport?.unmanaged && hasNewVersion;
   const copyNodeGap = installationUpdates.data?.find(

@@ -111,10 +111,25 @@ export function report(
   };
 }
 
+// Keep unfiltered installation refreshes consistent with the test inventory.
+export function mockInventoryFrom(
+  reports: (tools: string[]) => Promise<ToolInstallationReport[]>,
+) {
+  mocks.getToolInstallationUpdates.mockImplementation(async (tool: string) => {
+    const inventory = (await reports([tool])).find(
+      (entry) => entry.tool === tool,
+    );
+    return inventory?.installs.map((installation) => ({ installation })) ?? [];
+  });
+}
+
 export function mockToolInstallations(
   tool: string,
   installs: ToolInstallationReport["installs"],
 ) {
+  mocks.getToolInstallationUpdates.mockImplementation(async (name) =>
+    name === tool ? installs.map((installation) => ({ installation })) : [],
+  );
   mocks.getToolInstallationReports.mockImplementation(async (tools: string[]) =>
     tools.map((name) =>
       report(name, { installs: name === tool ? installs : [] }),

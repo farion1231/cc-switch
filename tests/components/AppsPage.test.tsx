@@ -22,6 +22,7 @@ import {
   mountApps,
   renderApps,
   updateAllButton,
+  mockInventoryFrom,
 } from "./appsPageTestHelpers";
 import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
@@ -686,6 +687,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
           : report(tool),
       ),
     );
+    mockInventoryFrom(mocks.probeToolInstallations.getMockImplementation()!);
     await renderApps();
     expect(screen.queryByText("/opt/homebrew/bin/claude")).toBeNull();
 

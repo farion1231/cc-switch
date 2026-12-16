@@ -24,6 +24,7 @@ import {
   updateButton,
   rowApps,
   renderApps,
+  mockInventoryFrom,
 } from "./appsPageTestHelpers";
 import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
@@ -256,6 +257,9 @@ describe("AppsPage uninstall flows", () => {
                 : [],
           }),
         ),
+    );
+    mockInventoryFrom(
+      mocks.getToolInstallationReports.getMockImplementation()!,
     );
     const user = userEvent.setup();
     await renderApps();
@@ -659,6 +663,7 @@ describe("AppsPage uninstall flows", () => {
         }),
       );
     mocks.getToolInstallationReports.mockImplementation(reports);
+    mockInventoryFrom(reports);
     mocks.probeToolInstallations.mockImplementation(reports);
     mocks.prepareToolUninstall.mockResolvedValue([npm]);
     await renderApps();
@@ -692,20 +697,18 @@ describe("AppsPage uninstall flows", () => {
 
   it("refreshes the remaining installation after uninstall instead of reporting a broken install", async () => {
     await renderApps();
+    const remainingCopy = candidate(null, {
+      path: "C:/remaining/claude.exe",
+      version: "2.0.0",
+    });
     mocks.probeToolInstallations.mockResolvedValueOnce([
-      report("claude", {
-        installs: [
-          {
-            path: "C:/remaining/claude.exe",
-            version: "2.0.0",
-            runnable: true,
-            error: null,
-            source: "system",
-            is_path_default: true,
-          },
-        ],
-      }),
+      report("claude", { installs: [remainingCopy] }),
     ]);
+    mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+      tool === "claude" && upgraded.has(tool)
+        ? [{ installation: remainingCopy }]
+        : [],
+    );
     await openUninstall("Claude Code");
     fireEvent.click(
       await within(screen.getByRole("dialog")).findByRole("button", {

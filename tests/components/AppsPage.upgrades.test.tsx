@@ -27,6 +27,7 @@ import {
   updateButton,
   renderApps,
   updateAllButton,
+  mockInventoryFrom,
 } from "./appsPageTestHelpers";
 import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
@@ -97,7 +98,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
                           : undefined,
                       },
                     ]
-                  : []),
+                  : [{ installation: primary }]),
               ]
             : [],
       );
@@ -1066,6 +1067,9 @@ describe("AppsPage concurrent CLI upgrades", () => {
             is_conflict: true,
           }),
         ]);
+        mockInventoryFrom(
+          mocks.probeToolInstallations.getMockImplementation()!,
+        );
         await renderApps();
         if (withDesktop) {
           const user = userEvent.setup();

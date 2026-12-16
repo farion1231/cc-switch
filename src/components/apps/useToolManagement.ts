@@ -808,17 +808,26 @@ export function useToolManagement(
       }),
     ),
   });
+  const inventories = installationInputs.map((input, index) => {
+    const updates = installationUpdates[index];
+    // An unfiltered refresh enumerates all installations, even those without plans.
+    const copies = input.usesWsl
+      ? []
+      : (updates.data?.map(({ installation }) => installation) ??
+        input.detectedInstalls ??
+        []);
+    const previousDefault = input.detectedInstalls?.find(
+      (copy) => copy.is_path_default,
+    );
+    const defaultRemoved = Boolean(
+      previousDefault &&
+        !copies.some((copy) => copy.path === previousDefault.path),
+    );
+    return { ...input, updates, copies, defaultRemoved };
+  });
   const installationsByTool = Object.fromEntries(
-    installationInputs.map((input, index) => [
-      input.tool,
-      { ...input, updates: installationUpdates[index] },
-    ]),
-  ) as Record<
-    ToolName,
-    (typeof installationInputs)[number] & {
-      updates: (typeof installationUpdates)[number];
-    }
-  >;
+    inventories.map((entry) => [entry.tool, entry]),
+  ) as Record<ToolName, (typeof inventories)[number]>;
   const batchEntries = TOOL_NAMES.flatMap((tool) => {
     const info = toolVersionByName.get(tool);
     if (
@@ -848,10 +857,10 @@ export function useToolManagement(
       ({ installation, update_blocked_by_node }) =>
         installation.is_path_default && update_blocked_by_node,
     );
-    const { report, detectedInstalls } = installationsByTool[tool];
+    const { report, copies, defaultRemoved } = installationsByTool[tool];
     const primary =
-      detectedInstalls?.find((copy) => copy.is_path_default) ??
-      (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
+      copies.find((copy) => copy.is_path_default) ??
+      (copies.length === 1 ? copies[0] : undefined);
     const npmDefault =
       isNodePackageManagerSource(report?.update_plan?.source) ||
       isNodePackageManagerSource(primary?.source) ||
@@ -869,6 +878,7 @@ export function useToolManagement(
           isPrereleaseVersion(latest_version),
       );
     const canUpdatePrimary =
+      !defaultRemoved &&
       !prereleaseBlockedPrimary &&
       !isDesktopManagedTool(tool, overviews) &&
       !nodeBlockedPrimary &&
