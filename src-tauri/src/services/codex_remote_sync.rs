@@ -393,11 +393,9 @@ fn run_ssh_script(ssh_target: &str, script: &str) -> Result<SshOutput, String> {
     let target = validate_ssh_target(ssh_target)?;
     // On Windows/Unix, allow tests to override `ssh` via PATH when `ssh` exists in PATH,
     // preferring PATH over the System32 fallback so mocked `ssh` scripts work in unit tests.
-    let bin = if command_in_path("ssh") {
-        PathBuf::from("ssh")
-    } else {
-        ssh_binary()
-    };
+    // Use the resolved path (not the bare name): on Windows `Command::new("ssh")` only
+    // appends `.exe`, so a `ssh.cmd` shim found first in PATH would be skipped.
+    let bin = find_in_path("ssh").unwrap_or_else(ssh_binary);
 
     let mut cmd = Command::new(bin);
     cmd.args([
@@ -487,20 +485,20 @@ fn run_ssh_script(ssh_target: &str, script: &str) -> Result<SshOutput, String> {
     })
 }
 
-fn command_in_path(name: &str) -> bool {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path_var).any(|dir| {
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_var).find_map(|dir| {
         #[cfg(windows)]
         {
-            dir.join(format!("{name}.exe")).is_file()
-                || dir.join(format!("{name}.cmd")).is_file()
-                || dir.join(format!("{name}.bat")).is_file()
+            ["exe", "cmd", "bat"]
+                .iter()
+                .map(|ext| dir.join(format!("{name}.{ext}")))
+                .find(|candidate| candidate.is_file())
         }
         #[cfg(not(windows))]
         {
-            dir.join(name).is_file()
+            let candidate = dir.join(name);
+            candidate.is_file().then_some(candidate)
         }
     })
 }
@@ -1239,7 +1237,9 @@ fn spawn_sync_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use crate::test_support::EnvVars;
+    #[cfg(windows)]
     use serial_test::serial;
 
     #[test]

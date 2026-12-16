@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 /// What to relaunch after closing the running Codex Desktop app.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelaunchTarget {
     /// Microsoft Store package AUMID (launched via `explorer.exe shell:AppsFolder\<aumid>`).
@@ -16,6 +17,7 @@ pub enum RelaunchTarget {
 
 /// Extract a Microsoft Store `PackageFamilyName!App` AUMID from an executable path inside
 /// `WindowsApps\<Name>_<Version>_<Arch>_<ResourceId>__<PublisherId>\...`.
+#[cfg(any(windows, test))]
 pub(crate) fn store_aumid_from_path(path: &str) -> Option<String> {
     let normalized = path.replace('/', "\\");
     let marker = "\\windowsapps\\";
@@ -36,6 +38,7 @@ pub(crate) fn store_aumid_from_path(path: &str) -> Option<String> {
 
 /// Decide whether a process executable path belongs to the Codex Desktop UI process
 /// (excluding CLI workers under `\resources\`, sandboxes, and unrelated apps).
+#[cfg(any(windows, test))]
 pub(crate) fn is_codex_desktop_exe(path: &str) -> bool {
     let normalized = path.replace('/', "\\");
     let lower = normalized.to_ascii_lowercase();
