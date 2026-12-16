@@ -435,6 +435,18 @@ pub fn no_redirect_for_url(url: &str) -> Result<Client, String> {
     }
 }
 
+/// 按指定代理地址和超时构建一次性客户端（设置页“测试连接”使用），
+/// 代理校验与 `socks5` 远程解析语义和全局客户端保持一致。
+pub(crate) fn temporary_client_with_proxy(
+    proxy_url: &str,
+    timeout: Duration,
+) -> Result<Client, String> {
+    build_client_from(
+        base_builder().timeout(timeout).connect_timeout(timeout),
+        Some(proxy_url),
+    )
+}
+
 /// 构建 HTTP 客户端
 fn build_client(proxy_url: Option<&str>) -> Result<Client, String> {
     build_client_from(base_builder(), proxy_url)
@@ -459,10 +471,17 @@ fn build_client_from(
             ));
         }
 
-        let proxy = reqwest::Proxy::all(url)
+        // socks5 语义下 reqwest 在本地解析目标域名，只把 IP 字面量交给代理；
+        // http(s):// 的 CONNECT 与 socks5h:// 都把域名交给代理。同一代理端口因 scheme
+        // 不同会走出两种分流结果，因此统一按远程解析发出（保存的 URL 保持原样）。
+        let effective = with_remote_dns(parsed);
+        let proxy = reqwest::Proxy::all(effective.as_str())
             .map_err(|e| format!("Invalid proxy URL '{}': {}", mask_url(url), e))?;
         builder = builder.proxy(proxy);
-        log::debug!("[GlobalProxy] Proxy configured: {}", mask_url(url));
+        log::debug!(
+            "[GlobalProxy] Proxy configured: {}",
+            mask_url(effective.as_str())
+        );
     } else {
         // 未设置全局代理时，让 reqwest 自动检测系统代理（环境变量）
         // 若系统代理指向本机，禁用系统代理避免自环
@@ -479,6 +498,16 @@ fn build_client_from(
     builder
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))
+}
+
+/// 把 `socks5://` 改写为 `socks5h://`（目标域名交给代理解析），其余 scheme 原样返回。
+///
+/// 只影响交给 reqwest 的地址，不改变保存的原始代理配置。
+fn with_remote_dns(mut proxy: url::Url) -> url::Url {
+    if proxy.scheme() == "socks5" {
+        let _ = proxy.set_scheme("socks5h");
+    }
+    proxy
 }
 
 fn system_proxy_points_to_loopback() -> bool {
@@ -730,6 +759,45 @@ mod tests {
             .await
             .expect("direct client should reach the local server");
         assert_eq!(resp.status().as_u16(), 200);
+    }
+
+    #[test]
+    fn test_with_remote_dns_rewrites_socks5() {
+        let url = url::Url::parse("socks5://127.0.0.1:1080").unwrap();
+        assert_eq!(with_remote_dns(url).as_str(), "socks5h://127.0.0.1:1080");
+
+        // 凭据等其他部分保持不变
+        let url = url::Url::parse("socks5://user:pass@proxy.example.com:1080").unwrap();
+        assert_eq!(
+            with_remote_dns(url).as_str(),
+            "socks5h://user:pass@proxy.example.com:1080"
+        );
+    }
+
+    #[test]
+    fn test_with_remote_dns_keeps_other_schemes() {
+        for raw in [
+            "socks5h://127.0.0.1:1080",
+            "http://127.0.0.1:7890",
+            "https://proxy.example.com:443",
+        ] {
+            let url = url::Url::parse(raw).unwrap();
+            assert_eq!(with_remote_dns(url), url::Url::parse(raw).unwrap());
+        }
+    }
+
+    #[test]
+    fn test_temporary_client_with_proxy_accepts_socks5() {
+        temporary_client_with_proxy("socks5://user:pass@127.0.0.1:7897", Duration::from_secs(1))
+            .expect("socks5 proxy should be accepted");
+        let error =
+            temporary_client_with_proxy("ftp://user:secret@127.0.0.1:7897", Duration::from_secs(1))
+                .expect_err("unsupported scheme should be rejected");
+        assert!(error.contains("Invalid proxy scheme"), "{error}");
+        assert!(
+            !error.contains("secret"),
+            "credentials should be masked: {error}"
+        );
     }
 
     #[test]
