@@ -1657,12 +1657,8 @@ wire_api = "responses"
 
 #[test]
 fn deepseek_host_native_catalog_mirrors_official_entries() {
-    // DeepSeek publishes an official Codex models.json (freeform
-    // apply_patch + GPT-5 harness + low/high/max reasoning levels). For a
-    // deepseek.com native provider the generated catalog must mirror it
-    // verbatim instead of the stripped neutral template — the harness
-    // tells the model to use apply_patch, so stripping the tool while
-    // keeping the harness would be self-inconsistent.
+    // The DeepSeek native provider carries the bundled harness and tool
+    // declarations into the generated catalog.
     let settings = json!({
         "modelCatalog": {
             "models": [
@@ -1694,9 +1690,11 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         flash
             .get("base_instructions")
             .and_then(|v| v.as_str())
-            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-5")),
-        "official GPT-5 harness must survive verbatim"
+            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-6")),
+        "the official Flash harness must survive catalog generation"
     );
+    assert_eq!(flash["tool_mode"], json!("code_mode_only"));
+    assert_eq!(flash["minimal_client_version"], json!("0.164.0"));
     let efforts: Vec<&str> = flash["supported_reasoning_levels"]
         .as_array()
         .expect("official reasoning levels array")
@@ -1723,8 +1721,10 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         Some(&json!(["text", "image"]))
     );
     assert!(
-        flash.get("model_messages").is_some(),
-        "official entries are mirrored verbatim, incl. model_messages"
+        flash["model_messages"]["instructions_template"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-6")),
+        "the updated Flash instructions template must survive catalog generation"
     );
     // No explicit contextWindow on the row: the official 1m window must
     // survive instead of being clobbered by the 128k default.
