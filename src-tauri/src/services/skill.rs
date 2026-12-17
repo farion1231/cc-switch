@@ -30,6 +30,7 @@ mod download;
 mod repo;
 mod skills_sh;
 mod sync;
+use sync::SwapMode;
 mod update;
 mod zip_install;
 
@@ -1209,7 +1210,16 @@ impl SkillService {
                     let ssot_dir = Self::get_ssot_dir()?;
                     let source = ssot_dir.join(&directory);
                     let mut managed_destinations = Vec::new();
-                    for app in AppType::all().filter(Self::is_sync_managed_app) {
+                    for app in [
+                        AppType::Mcode,
+                        AppType::Agy,
+                        AppType::Kimi,
+                        AppType::Dsh,
+                        AppType::Copilot,
+                        AppType::WorkBuddy,
+                        AppType::Codebuddy,
+                        AppType::Qoder,
+                    ] {
                         if skill.apps.is_enabled_for(&app) {
                             let destination = Self::get_distinct_app_skills_dir(&ssot_dir, &app)?
                                 .join(&directory);
@@ -1304,21 +1314,21 @@ impl SkillService {
                         }
                     }
 
-                    // 清理旧版应用可能遗留的已停用副本，避免重复处理已核验的应用。
-                    for app in AppType::all().filter(Self::is_sync_managed_app) {
-                        if skill.apps.is_enabled_for(&app)
-                            || matches!(
-                                app,
-                                AppType::WorkBuddy
-                                    | AppType::Codebuddy
-                                    | AppType::Mcode
-                                    | AppType::Agy
-                                    | AppType::Kimi
-                                    | AppType::Dsh
-                                    | AppType::Copilot
-                                    | AppType::Qoder
-                            )
-                        {
+                    // 其他应用沿用既有的逐项容错行为。
+                    for app in AppType::all() {
+                        if matches!(
+                            app,
+                            AppType::Pi
+                                | AppType::WorkBuddy
+                                | AppType::Codebuddy
+                                | AppType::Mcode
+                                | AppType::Agy
+                                | AppType::Kimi
+                                | AppType::Dsh
+                                | AppType::Omp
+                                | AppType::Copilot
+                                | AppType::Qoder
+                        ) {
                             continue;
                         }
                         let _ =
@@ -1426,11 +1436,60 @@ impl SkillService {
             let src = old_dir.join(&directory);
             let dst = new_dir.join(&directory);
 
-            if !src.exists() {
+            if !src.exists() && !dst.exists() {
                 result.skipped_count += 1;
                 continue;
             }
-            if dst.exists() {
+            if !src.exists() || dst.exists() {
+                // 跳过搬移文件时，仍要记录原来指向旧主副本的链接，切换存储后才能改指新目录。
+                if !pi_uses_old_ssot {
+                    let pi_destination = pi_dir.join(&directory);
+                    if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                        Self::inspect_pi_skill_destination(
+                            &src,
+                            &pi_destination,
+                            &directory,
+                            &AppType::Pi,
+                        )
+                    {
+                        pi_deployments.push((directory.clone(), deployment));
+                    }
+                }
+                for app in [
+                    AppType::Mcode,
+                    AppType::Agy,
+                    AppType::Kimi,
+                    AppType::Dsh,
+                    AppType::Copilot,
+                    AppType::WorkBuddy,
+                    AppType::Codebuddy,
+                    AppType::Qoder,
+                ] {
+                    if skill.apps.is_enabled_for(&app) {
+                        let destination = Self::get_app_skills_dir(&app)?.join(&directory);
+                        if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                            Self::inspect_pi_skill_destination(&src, &destination, &directory, &app)
+                        {
+                            app_deployments.push((directory.clone(), destination, deployment, app));
+                        }
+                    }
+                }
+                let omp_destination = Self::get_app_skills_dir(&AppType::Omp)?.join(&directory);
+                if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                    Self::inspect_pi_skill_destination(
+                        &src,
+                        &omp_destination,
+                        &directory,
+                        &AppType::Omp,
+                    )
+                {
+                    app_deployments.push((
+                        directory.clone(),
+                        omp_destination,
+                        deployment,
+                        AppType::Omp,
+                    ));
+                }
                 result.skipped_count += 1;
                 continue;
             }
@@ -1445,7 +1504,16 @@ impl SkillService {
                     .ok()
                     .flatten()
             };
-            for app in AppType::all().filter(Self::is_sync_managed_app) {
+            for app in [
+                AppType::Mcode,
+                AppType::Agy,
+                AppType::Kimi,
+                AppType::Dsh,
+                AppType::Copilot,
+                AppType::WorkBuddy,
+                AppType::Codebuddy,
+                AppType::Qoder,
+            ] {
                 if skill.apps.is_enabled_for(&app) {
                     let destination = Self::get_app_skills_dir(&app)?.join(&directory);
                     if let Some(deployment) =

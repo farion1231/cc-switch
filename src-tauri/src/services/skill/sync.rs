@@ -2,6 +2,14 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum SwapMode<'a> {
+    /// 校验既有目标与预期一致（或预期不存在）后再交换，捕获暂存期间的外部编辑。
+    Verified(Option<&'a PiSkillDeployment>),
+    /// 不校验归属：暂存移走原条目再移入新条目，交换失败时恢复原条目。
+    ReplaceUnverified,
+}
+
 impl SkillService {
     // ========== 文件同步方法 ==========
 
@@ -108,6 +116,23 @@ impl SkillService {
         app_dir.join(directory).is_dir()
     }
 
+    /// 这些应用的 skills 目录可能包含用户脱离 CC Switch 独立安装的同名 Skill，
+    /// 安装预检、同步、删除前需校验目标归属（与 main 既有校验范围一致）。
+    pub(super) fn requires_destination_ownership_check(app: &AppType) -> bool {
+        matches!(
+            app,
+            AppType::Pi
+                | AppType::Mcode
+                | AppType::Agy
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Omp
+                | AppType::Copilot
+                | AppType::WorkBuddy
+                | AppType::Codebuddy
+        )
+    }
+
     pub(super) fn preflight_install_destination(
         source: &Path,
         directory: &str,
@@ -115,6 +140,9 @@ impl SkillService {
     ) -> Result<()> {
         let ssot_dir = Self::get_ssot_dir()?;
         let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
+        if !Self::requires_destination_ownership_check(app) {
+            return Ok(());
+        }
         let destination = app_dir.join(directory);
         if destination.exists() || Self::is_symlink(&destination) {
             Self::ensure_pi_skill_destination_matches(source, &destination, directory, app)?;
@@ -240,7 +268,7 @@ impl SkillService {
             source,
             destination,
             directory,
-            Some(deployment),
+            SwapMode::Verified(Some(deployment)),
             method,
             None,
         )?;
@@ -304,13 +332,21 @@ impl SkillService {
 
         let dest = app_dir.join(&directory);
 
-        // 所有应用的真实目录都可能被用户单独编辑，手动重同步也必须核验。
-        let deployment = Self::inspect_pi_skill_destination(&source, &dest, &directory, app)?;
+        let deployment = if Self::requires_destination_ownership_check(app) {
+            Self::inspect_pi_skill_destination(&source, &dest, &directory, app)?
+        } else {
+            None
+        };
+        let swap = if Self::requires_destination_ownership_check(app) {
+            SwapMode::Verified(deployment.as_ref())
+        } else {
+            SwapMode::ReplaceUnverified
+        };
         Self::deploy_skill(
             &source,
             &dest,
             &directory,
-            deployment.as_ref(),
+            swap,
             Self::effective_sync_method(app, &dest),
             None,
         )?;
@@ -356,7 +392,7 @@ impl SkillService {
         source: &Path,
         dest: &Path,
         directory: &str,
-        expected: Option<&PiSkillDeployment>,
+        swap_mode: SwapMode<'_>,
         method: SyncMethod,
         recovery: Option<&SkillCopyRecovery>,
     ) -> Result<Option<PathBuf>> {
@@ -374,9 +410,15 @@ impl SkillService {
                 .tempdir_in(parent)?
         };
         let new = staging.path().join("new");
+        let keep_existing_copy = match swap_mode {
+            SwapMode::Verified(expected) => {
+                matches!(expected, Some(PiSkillDeployment::Copy { .. }))
+            }
+            SwapMode::ReplaceUnverified => dest.exists() && !Self::is_symlink(dest),
+        };
         let copy = match method {
             SyncMethod::Copy => true,
-            SyncMethod::Auto if matches!(expected, Some(PiSkillDeployment::Copy { .. })) => true,
+            SyncMethod::Auto if keep_existing_copy => true,
             _ => match Self::create_symlink(source, &new) {
                 Ok(()) => false,
                 Err(err) if method == SyncMethod::Auto => {
@@ -402,7 +444,7 @@ impl SkillService {
                 return Err(anyhow!("Skill 主副本已发生变化，请重新同步后再确认"));
             }
         }
-        let backup = Self::swap_skill_deployment(staging, dest, expected, recovery.is_some())?;
+        let backup = Self::swap_skill_deployment(staging, dest, swap_mode, recovery.is_some())?;
         if let Some(hash) = copied_hash {
             Self::record_copy_hash(dest, &hash);
         } else {
@@ -439,37 +481,63 @@ impl SkillService {
     pub(super) fn swap_skill_deployment(
         staging: tempfile::TempDir,
         dest: &Path,
-        expected: Option<&PiSkillDeployment>,
+        swap_mode: SwapMode<'_>,
         keep_previous: bool,
     ) -> Result<Option<PathBuf>> {
         let previous = staging.path().join("old");
-        if expected.is_some() {
-            fs::rename(dest, &previous)?;
-        }
-        let result = (|| -> Result<()> {
-            if let Some(deployment) = expected {
-                Self::verify_previous_deployment(dest, &previous, deployment)?;
+        match swap_mode {
+            SwapMode::Verified(expected) => {
+                if expected.is_some() {
+                    fs::rename(dest, &previous)?;
+                }
+                let result = (|| -> Result<()> {
+                    if let Some(deployment) = expected {
+                        Self::verify_previous_deployment(dest, &previous, deployment)?;
+                    }
+                    if dest.try_exists()? || Self::is_symlink(dest) {
+                        return Err(anyhow!(
+                            "Skill 目标已被重新创建，拒绝覆盖: {}",
+                            dest.display()
+                        ));
+                    }
+                    fs::rename(staging.path().join("new"), dest)?;
+                    Ok(())
+                })();
+                if let Err(err) = result {
+                    if expected.is_some()
+                        && (dest.exists()
+                            || Self::is_symlink(dest)
+                            || fs::rename(&previous, dest).is_err())
+                    {
+                        let saved = staging.keep().join("old");
+                        return Err(anyhow!(
+                            "{err}; 无法恢复原目录，已保留在 {}",
+                            saved.display()
+                        ));
+                    }
+                    return Err(err);
+                }
             }
-            if dest.try_exists()? || Self::is_symlink(dest) {
-                return Err(anyhow!(
-                    "Skill 目标已被重新创建，拒绝覆盖: {}",
-                    dest.display()
-                ));
+            SwapMode::ReplaceUnverified => {
+                let existed = dest.try_exists()? || Self::is_symlink(dest);
+                if existed {
+                    fs::rename(dest, &previous)?;
+                }
+                if let Err(err) = fs::rename(staging.path().join("new"), dest) {
+                    if existed
+                        && (dest.exists()
+                            || Self::is_symlink(dest)
+                            || fs::rename(&previous, dest).is_err())
+                    {
+                        let saved = staging.keep().join("old");
+                        return Err(anyhow!(
+                            "{err}; 无法恢复原目录，已保留在 {}",
+                            saved.display()
+                        ));
+                    }
+                    return Err(err.into());
+                }
             }
-            fs::rename(staging.path().join("new"), dest)?;
-            Ok(())
-        })();
-        if let Err(err) = result {
-            if expected.is_some()
-                && (dest.exists() || Self::is_symlink(dest) || fs::rename(&previous, dest).is_err())
-            {
-                let saved = staging.keep().join("old");
-                return Err(anyhow!(
-                    "{err}; 无法恢复原目录，已保留在 {}",
-                    saved.display()
-                ));
-            }
-            return Err(err);
         }
         Ok(keep_previous.then(|| staging.keep().join("old")))
     }
@@ -532,8 +600,10 @@ impl SkillService {
         }
 
         if skill_path.exists() || Self::is_symlink(&skill_path) {
-            let source = ssot_dir.join(&directory);
-            Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
+            if Self::requires_destination_ownership_check(app) {
+                let source = ssot_dir.join(&directory);
+                Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
+            }
             Self::remove_path(&skill_path)?;
             Self::clear_copy_hash(&skill_path);
             log::debug!("Skill {directory} 已从 {app:?} 删除");
@@ -553,6 +623,7 @@ impl SkillService {
         skill: &InstalledSkill,
     ) -> Option<SkillCopyRecovery> {
         if !Self::is_sync_managed_app(app)
+            || !Self::requires_destination_ownership_check(app)
             || !skill.apps.is_enabled_for(app)
             || skill.repo_owner.is_some()
         {
@@ -600,9 +671,9 @@ impl SkillService {
             &ssot.join(&directory),
             &dest,
             &directory,
-            Some(&PiSkillDeployment::Copy {
+            SwapMode::Verified(Some(&PiSkillDeployment::Copy {
                 expected_hash: recovery.destination_hash.clone(),
-            }),
+            })),
             Self::effective_sync_method(app, &dest),
             Some(recovery),
         )?
@@ -698,14 +769,8 @@ impl SkillService {
 
                 if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
                     if !skill.apps.is_enabled_for(app) {
-                        if let Err(err) = Self::remove_verified_pi_destination(
-                            &ssot_dir.join(&skill.directory),
-                            &path,
-                            &skill.directory,
-                            app,
-                        ) {
-                            log::warn!("保留未通过校验的 {:?} Skill {dir_name}: {err}", app);
-                        }
+                        Self::remove_path(&path)?;
+                        Self::clear_copy_hash(&path);
                     }
                     continue;
                 }
@@ -782,14 +847,15 @@ impl SkillService {
             };
             let dest = app_dir.join(&directory);
             if !Self::is_symlink(&dest) {
-                if dest.is_dir() && !copy_state.contains_key(&Self::copy_state_key(&dest)) {
+                if dest.is_dir() {
                     let source = ssot_dir.join(&directory);
-                    if let (Ok(dest_hash), Ok(source_hash)) = (
-                        Self::compute_pi_deployment_hash(&dest),
-                        Self::copy_source_hash(&source),
-                    ) {
-                        if dest_hash == source_hash {
-                            baseline.push((dest, dest_hash));
+                    if let Ok(source_hash) = Self::copy_source_hash(&source) {
+                        let key = Self::copy_state_key(&dest);
+                        if copy_state.get(&key).map(String::as_str) != Some(source_hash.as_str())
+                            && Self::compute_pi_deployment_hash(&dest)
+                                .is_ok_and(|dest_hash| dest_hash == source_hash)
+                        {
+                            baseline.push((dest, source_hash));
                         }
                     }
                 }

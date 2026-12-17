@@ -170,12 +170,16 @@ impl SkillService {
         }
     }
 
-    pub(super) fn record_existing_copy_baselines(
+    fn collect_existing_copy_baselines_for_skill(
         ssot_dir: &Path,
         ssot_skill_dir: &Path,
         skill: &InstalledSkill,
+        copy_state: &BTreeMap<String, String>,
+        out: &mut Vec<(PathBuf, String)>,
     ) {
-        let copy_state = Self::load_copy_state_snapshot();
+        if !ssot_skill_dir.is_dir() {
+            return;
+        }
         let mut candidates = Vec::new();
         for app in AppType::all() {
             if !Self::is_sync_managed_app(&app) || !skill.apps.is_enabled_for(&app) {
@@ -185,10 +189,7 @@ impl SkillService {
                 continue;
             };
             let dest = app_dir.join(&skill.directory);
-            if !Self::is_symlink(&dest)
-                && dest.is_dir()
-                && !copy_state.contains_key(&Self::copy_state_key(&dest))
-            {
+            if !Self::is_symlink(&dest) && dest.is_dir() {
                 candidates.push(dest);
             }
         }
@@ -198,13 +199,58 @@ impl SkillService {
         let Ok(ssot_deploy_hash) = Self::copy_source_hash(ssot_skill_dir) else {
             return;
         };
-        let verified: Vec<(PathBuf, String)> = candidates
-            .into_iter()
-            .filter(|dest| {
-                Self::compute_pi_deployment_hash(dest).is_ok_and(|hash| hash == ssot_deploy_hash)
-            })
-            .map(|dest| (dest, ssot_deploy_hash.clone()))
-            .collect();
+        for dest in candidates {
+            let key = Self::copy_state_key(&dest);
+            if copy_state.get(&key).map(String::as_str) == Some(ssot_deploy_hash.as_str()) {
+                continue;
+            }
+            if Self::compute_pi_deployment_hash(&dest).is_ok_and(|hash| hash == ssot_deploy_hash) {
+                out.push((dest, ssot_deploy_hash.clone()));
+            }
+        }
+    }
+
+    pub(super) fn record_existing_copy_baselines(
+        ssot_dir: &Path,
+        ssot_skill_dir: &Path,
+        skill: &InstalledSkill,
+    ) {
+        let copy_state = Self::load_copy_state_snapshot();
+        let mut verified = Vec::new();
+        Self::collect_existing_copy_baselines_for_skill(
+            ssot_dir,
+            ssot_skill_dir,
+            skill,
+            &copy_state,
+            &mut verified,
+        );
+        Self::record_copy_hashes(&verified);
+    }
+
+    /// 云同步替换 SSOT 前为所有已安装的 Skill（含仓库 Skill）补录 Copy 基线，
+    /// 避免主副本先被远端快照覆盖后，旧版应用副本因缺少历史记录而被当成冲突。
+    pub(crate) fn record_existing_copy_baselines_for_db(db: &crate::database::Database) {
+        let Ok(ssot_dir) = Self::get_ssot_dir() else {
+            return;
+        };
+        let Ok(skills) = db.get_all_installed_skills() else {
+            return;
+        };
+        let copy_state = Self::load_copy_state_snapshot();
+        let mut verified = Vec::new();
+        for skill in skills.values() {
+            let Ok(directory) = Self::require_valid_directory(&skill.directory) else {
+                continue;
+            };
+            let ssot_skill_dir = ssot_dir.join(&directory);
+            Self::collect_existing_copy_baselines_for_skill(
+                &ssot_dir,
+                &ssot_skill_dir,
+                skill,
+                &copy_state,
+                &mut verified,
+            );
+        }
         Self::record_copy_hashes(&verified);
     }
 }

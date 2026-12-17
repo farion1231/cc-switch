@@ -141,12 +141,16 @@ impl SkillService {
         let directory = Self::require_valid_directory(&skill.directory)?;
 
         let ssot_path = Self::get_ssot_dir()?.join(&directory);
+        let mut fallback: Option<PathBuf> = None;
         if ssot_path.is_dir()
             && !excluded_paths
                 .iter()
                 .any(|path| Self::paths_overlap(&ssot_path, path))
         {
-            return Ok(Some(ssot_path));
+            if ssot_path.join("SKILL.md").is_file() {
+                return Ok(Some(ssot_path));
+            }
+            fallback = Some(ssot_path);
         }
 
         for app in AppType::all() {
@@ -159,6 +163,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::Qoder
             ) && !skill.apps.is_enabled_for(&app)
             {
                 continue;
@@ -173,11 +178,16 @@ impl SkillService {
                     .iter()
                     .any(|path| Self::paths_overlap(&candidate, path))
             {
-                return Ok(Some(candidate));
+                if candidate.join("SKILL.md").is_file() {
+                    return Ok(Some(candidate));
+                }
+                if fallback.is_none() {
+                    fallback = Some(candidate);
+                }
             }
         }
 
-        Ok(None)
+        Ok(fallback)
     }
 
     pub(super) fn sanitize_backup_segment(segment: &str) -> String {
