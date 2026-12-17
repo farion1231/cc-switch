@@ -267,8 +267,17 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
     let backup_root = migration_backup_root(OFFICIAL_UNIFY_MIGRATION_NAME);
     let migrated_jsonl_files =
         migrate_codex_jsonl_files(&codex_dir, &source_provider_ids, &backup_root)?;
-    let migrated_state_rows =
-        migrate_codex_state_dbs(&codex_dir, &source_provider_ids, &backup_root)?;
+    // 官方 OpenAI 会话迁入共享 custom 桶时，线程级的 `model` 仍是 gpt-* 模型名，
+    // 切换后的第三方供应商（如 DeepSeek）不认识这些名字，续聊会报
+    // "supported API model names are ... but you passed gpt-...". 迁桶的同时把线程级
+    // `model` 置空，让 Codex 回落到当前供应商的默认模型。
+    let migrated_state_rows = migrate_codex_state_dbs_to(
+        &codex_dir,
+        &source_provider_ids,
+        CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
+        &backup_root,
+        true,
+    )?;
     // 备份代际记录来源目录，restore 据此只取当前目录的账本。
     write_backup_generation_meta(&backup_root, &codex_dir_key)?;
 
@@ -438,6 +447,7 @@ pub fn maybe_migrate_codex_legacy_official_history_to_openai_bucket(
         &source_provider_ids,
         OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID,
         &backup_root,
+        false,
     )?;
 
     crate::settings::mark_codex_legacy_official_history_bucket_migrated(
@@ -1323,6 +1333,7 @@ fn migrate_codex_state_dbs(
         source_provider_ids,
         CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
         backup_root,
+        false,
     )
 }
 
@@ -1331,6 +1342,7 @@ fn migrate_codex_state_dbs_to(
     source_provider_ids: &BTreeSet<String>,
     target_provider_id: &str,
     backup_root: &Path,
+    clear_model: bool,
 ) -> Result<usize, AppError> {
     let config_text = read_codex_config_text().unwrap_or_default();
     let mut migrated = 0;
@@ -1344,6 +1356,7 @@ fn migrate_codex_state_dbs_to(
             source_provider_ids,
             target_provider_id,
             backup_root,
+            clear_model,
         )?;
     }
     Ok(migrated)
@@ -1362,6 +1375,7 @@ fn migrate_codex_state_db_provider_bucket(
         source_provider_ids,
         CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
         backup_root,
+        false,
     )
 }
 
@@ -1371,6 +1385,7 @@ fn migrate_codex_state_db_provider_bucket_to(
     source_provider_ids: &BTreeSet<String>,
     target_provider_id: &str,
     backup_root: &Path,
+    clear_model: bool,
 ) -> Result<usize, AppError> {
     if !db_path.exists() || source_provider_ids.is_empty() {
         return Ok(0);
@@ -1403,8 +1418,15 @@ fn migrate_codex_state_db_provider_bucket_to(
 
     backup_codex_state_db(db_path, codex_dir, backup_root, &conn)?;
 
-    let update_sql =
-        format!("UPDATE threads SET model_provider = ? WHERE model_provider IN ({placeholders})");
+    // 旧版 Codex state DB 可能没有 `model` 列；只有列存在时才清模型，否则只迁 provider。
+    let has_model_column = Database::has_column(&conn, "threads", "model")?;
+    let update_sql = if clear_model && has_model_column {
+        format!(
+            "UPDATE threads SET model_provider = ?, model = NULL WHERE model_provider IN ({placeholders})"
+        )
+    } else {
+        format!("UPDATE threads SET model_provider = ? WHERE model_provider IN ({placeholders})")
+    };
     let mut values = Vec::with_capacity(source_provider_ids.len() + 1);
     values.push(target_provider_id.to_string());
     values.extend(source_provider_ids.iter().cloned());
@@ -1964,6 +1986,67 @@ base_url = "https://proxy.example/v1"
         assert_eq!(count_provider("custom"), 2);
         assert_eq!(count_provider("openai"), 0);
         assert_eq!(count_provider("my-private-relay"), 1);
+    }
+
+    #[test]
+    fn official_unify_migration_clears_thread_model_override() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempdir().expect("tempdir");
+        let codex_dir = dir.path().join(".codex");
+        let backup_root = dir.path().join("backup");
+        fs::create_dir_all(&codex_dir).expect("create codex dir");
+
+        let source_provider_ids = source_ids(&[OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID]);
+        let state_db_path = codex_dir.join(CODEX_STATE_DB_FILENAME);
+        let conn = Connection::open(&state_db_path).expect("open state db");
+        conn.execute_batch(
+            "CREATE TABLE threads (
+                id TEXT PRIMARY KEY,
+                model_provider TEXT NOT NULL,
+                model TEXT
+            );
+            INSERT INTO threads (id, model_provider, model) VALUES
+                ('openai-thread', 'openai', 'gpt-6.2-sol'),
+                ('custom-thread', 'custom', 'deepseek-flash');",
+        )
+        .expect("seed state db");
+        drop(conn);
+
+        let migrated = migrate_codex_state_db_provider_bucket_to(
+            &state_db_path,
+            &codex_dir,
+            &source_provider_ids,
+            CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
+            &backup_root,
+            true,
+        )
+        .expect("migrate state db with model clearing");
+        assert_eq!(migrated, 1);
+
+        let conn = Connection::open(&state_db_path).expect("reopen state db");
+        let model = |thread_id: &str| -> Option<String> {
+            conn.query_row(
+                "SELECT model FROM threads WHERE id = ?1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .expect("read model")
+        };
+        let provider = |thread_id: &str| -> String {
+            conn.query_row(
+                "SELECT model_provider FROM threads WHERE id = ?1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .expect("read provider")
+        };
+        assert_eq!(provider("openai-thread"), "custom");
+        assert_eq!(model("openai-thread"), None);
+        // 已经在 custom 桶里的第三方线程不受影响。
+        assert_eq!(provider("custom-thread"), "custom");
+        assert_eq!(model("custom-thread"), Some("deepseek-flash".to_string()));
     }
 
     #[test]
