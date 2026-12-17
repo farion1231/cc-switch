@@ -12,7 +12,7 @@
 
 use super::codex_compaction;
 use super::transform_codex_chat::{
-    build_codex_tool_context_from_request, is_command_sessions_snapshot,
+    build_codex_tool_context_from_request, is_in_place_developer_notice,
     response_message_item_id_indexed, response_tool_call_item_from_chat_name,
     response_tool_call_item_id_from_chat_name, CodexToolContext,
 };
@@ -264,8 +264,9 @@ pub fn responses_request_to_anthropic(
 
     // instructions and historical system/developer messages → Anthropic system.
     // Anthropic messages only accept user/assistant roles; degrading these items to
-    // user silently changes instruction precedence. Command session snapshots are the
-    // exception: they stay in the history (see `place_command_sessions_snapshot`).
+    // user silently changes instruction precedence. Command session snapshots (#10394)
+    // and current time reminders (#10649) are the exceptions: they stay in the history
+    // (see `place_in_place_developer_notice`).
     let mut system_parts = Vec::new();
     if let Some(instructions) = body.get("instructions").and_then(|v| v.as_str()) {
         if is_meaningful_text(instructions) {
@@ -532,7 +533,7 @@ fn map_tool_choice_to_anthropic(tool_choice: &Value, tool_context: &CodexToolCon
 /// - function_call → assistant's tool_use block (merged with the preceding assistant text into the same message)
 /// - function_call_output → user's tool_result block (consecutive ones merged into the same user message)
 /// - Anthropic-origin reasoning.encrypted_content → restored signed thinking block
-/// - system/developer message → appended to `system_parts`, except command session snapshots
+/// - system/developer message → appended to `system_parts`, except in-place developer notices (#10394, #10649)
 fn convert_input_to_messages(
     items: &[Value],
     tool_context: &CodexToolContext,
@@ -546,7 +547,7 @@ fn convert_input_to_messages(
             Some("system" | "developer")
         ) {
             let texts = responses_system_text(item);
-            if !place_command_sessions_snapshot(&mut messages, &texts) {
+            if !place_in_place_developer_notice(&mut messages, &texts) {
                 system_parts.extend(texts);
             }
         }
@@ -1216,20 +1217,20 @@ fn push_tool_result_block(messages: &mut Vec<Value>, block: Value) {
     }));
 }
 
-/// Keeps a Codex command session snapshot where it appeared and reports whether it
-/// was placed. Codex appends one every time a background command starts or ends;
-/// hoisting it into `system` rewrites the request head and invalidates the cached
-/// history behind it (#10394).
+/// Keeps a Codex in-place developer notice (command session snapshot #10394 or
+/// current time reminder #10649) where it appeared and reports whether it was
+/// placed. Hoisting periodic notices into `system` rewrites the request head and
+/// invalidates the cached history behind it.
 ///
 /// After a tool result it goes inside that result, not next to it: both are first
 /// sent in the same request, and the turn keeps its plain tool-result shape.
-/// Otherwise it becomes user text. A snapshot before any message, or between a tool
+/// Otherwise it becomes user text. A notice before any message, or between a tool
 /// call and its result, is left to the caller.
-fn place_command_sessions_snapshot(messages: &mut Vec<Value>, texts: &[String]) -> bool {
+fn place_in_place_developer_notice(messages: &mut Vec<Value>, texts: &[String]) -> bool {
     let [text] = texts else {
         return false;
     };
-    if !is_command_sessions_snapshot(text) {
+    if !is_in_place_developer_notice(text) {
         return false;
     }
     let Some(last) = messages.last_mut() else {
@@ -1864,6 +1865,113 @@ mod tests {
         assert_eq!(
             result["system"],
             format!("base\n\n{RUNNING}\n\n{RUNNING}\n\nPermissions: read-only")
+        );
+        assert_eq!(
+            result["messages"][2]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c1","content":"ok"}])
+        );
+    }
+
+    #[test]
+    fn test_request_current_time_reminders_keep_the_sent_prefix() {
+        // #10649: each entry is what one request adds to the history.
+        const T0: &str =
+            "<current_time_reminder>It is 2026-01-01 00:00:00 UTC.</current_time_reminder>";
+        const T1: &str =
+            "<current_time_reminder>It is 2026-01-01 00:05:00 UTC.</current_time_reminder>";
+        const T2: &str =
+            "<current_time_reminder>It is 2026-01-01 00:10:00 UTC.</current_time_reminder>";
+        const T3: &str =
+            "<current_time_reminder>It is 2026-01-01 00:15:00 UTC.</current_time_reminder>";
+        let message = |role: &str, text: &str| json!({"type":"message","role":role,"content":[{"type":"input_text","text":text}]});
+        let call = |id: &str| json!({"type":"function_call","call_id":id,"name":"exec_command","arguments":"{}"});
+        let output = |id: &str, output: Value| json!({"type":"function_call_output","call_id":id,"output":output});
+        let steps = [
+            vec![
+                message("developer", "Permissions"),
+                message("user", "build"),
+                message("developer", T0),
+            ],
+            vec![
+                call("c1"),
+                output("c1", json!("ok")),
+                message("developer", T1),
+            ],
+            vec![
+                call("c2"),
+                output("c2", json!([{"type":"input_text","text":"ok"}])),
+                message("developer", T2),
+            ],
+            vec![
+                call("c3"),
+                output("c3", json!("ok")),
+                message("user", "hurry"),
+                message("developer", T3),
+            ],
+        ];
+
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model":"claude","instructions":"base","input":input});
+            let result = responses_request_to_anthropic(body, 4096).unwrap();
+            assert_eq!(result["system"], "base\n\nPermissions");
+            let messages = result["messages"].as_array().unwrap().clone();
+            assert_eq!(&messages[..previous.len()], &previous[..]);
+            previous = messages;
+        }
+
+        assert_eq!(
+            previous[0]["content"],
+            json!([
+                {"type":"text","text":"build"},
+                {"type":"text","text":T0}
+            ])
+        );
+        assert_eq!(
+            previous[2]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c1","content":format!("ok\n\n{T1}")}])
+        );
+        assert_eq!(
+            previous[4]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c2","content":[
+                {"type":"text","text":"ok"},
+                {"type":"text","text":T2}
+            ]}])
+        );
+        assert_eq!(
+            previous[6]["content"],
+            json!([
+                {"type":"tool_result","tool_use_id":"c3","content":"ok"},
+                {"type":"text","text":"hurry"},
+                {"type":"text","text":T3}
+            ])
+        );
+    }
+
+    #[test]
+    fn test_request_current_time_reminder_merged_with_instructions_stays_in_system() {
+        const T0: &str =
+            "<current_time_reminder>It is 2026-01-01 00:00:00 UTC.</current_time_reminder>";
+        let result = responses_request_to_anthropic(
+            json!({"model":"claude","instructions":"base","input":[
+                {"type":"message","role":"user","content":[{"type":"input_text","text":"build"}]},
+                {"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{}"},
+                // Between a call and its result: must not split the pair.
+                {"type":"message","role":"developer","content":[{"type":"input_text","text":T0}]},
+                {"type":"function_call_output","call_id":"c1","output":"ok"},
+                {"type":"message","role":"developer","content":[
+                    {"type":"input_text","text":T0},
+                    {"type":"input_text","text":"Permissions: read-only"}
+                ]}
+            ]}),
+            4096,
+        )
+        .unwrap();
+        assert_eq!(
+            result["system"],
+            format!("base\n\n{T0}\n\n{T0}\n\nPermissions: read-only")
         );
         assert_eq!(
             result["messages"][2]["content"],

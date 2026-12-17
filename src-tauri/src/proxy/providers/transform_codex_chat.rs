@@ -795,8 +795,7 @@ fn zen_effort_rank(effort: &str) -> Option<u8> {
 /// - 其余中途 system（夹在工具调用循环里，如图片缩放提示）仍拼进首条：原位插 user
 ///   会把一次工具循环拆成两个回合，影响 DeepSeek / Kimi 等的推理连续性。
 ///
-/// Codex 的命令状态快照例外，见 `place_command_sessions_snapshot`。
-/// Codex 的时间提示例外同理，见 `place_current_time_reminder`（#10649）。
+/// Codex 的命令状态快照（#10394）与时间提示（#10649）例外，见 `place_in_place_developer_notice`。
 fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
     // 每条消息之后第一条非 system 消息是否为 user。
     let mut followed_by_user = vec![false; messages.len()];
@@ -818,10 +817,7 @@ fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
                 .get("content")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if !text.trim().is_empty()
-                && !place_command_sessions_snapshot(&mut rest, text)
-                && !place_current_time_reminder(&mut rest, text)
-            {
+            if !text.trim().is_empty() && !place_in_place_developer_notice(&mut rest, text) {
                 if seen_non_system && followed_by_user {
                     rest.push(json!({"role": "user", "content": text}));
                 } else {
@@ -845,17 +841,26 @@ fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
     out
 }
 
+fn is_whole_xml_tag_block(text: &str, open: &str, close: &str, tag_end: &str) -> bool {
+    text.trim()
+        .strip_prefix(open)
+        .and_then(|rest| rest.strip_suffix(close))
+        .is_some_and(|body| !body.contains(tag_end))
+}
+
 /// 整段文字是否恰好是一个 Codex 命令状态快照。
 ///
 /// Codex 0.174.0 起，后台命令的状态每变一次（开始运行、结束）就在历史末尾追加一条
 /// developer 消息 `<command_sessions>…</command_sessions>`，多数夹在工具循环里。它只有
 /// 会话编号和固定的状态文字，不是指令，降成工具结果或 user 不影响优先级。要求整段匹配：
 /// 和权限等指令合在一条消息里时不能跟着降级。
-pub(super) fn is_command_sessions_snapshot(text: &str) -> bool {
-    text.trim()
-        .strip_prefix("<command_sessions>")
-        .and_then(|rest| rest.strip_suffix("</command_sessions>"))
-        .is_some_and(|body| !body.contains("command_sessions>"))
+fn is_command_sessions_snapshot(text: &str) -> bool {
+    is_whole_xml_tag_block(
+        text,
+        "<command_sessions>",
+        "</command_sessions>",
+        "command_sessions>",
+    )
 }
 
 /// 整段文字是否恰好是一条 Codex 时间提示（`<current_time_reminder>…</current_time_reminder>`）。
@@ -864,47 +869,28 @@ pub(super) fn is_command_sessions_snapshot(text: &str) -> bool {
 /// 改动已发过的前缀，上游前缀缓存从第一条消息断开（#10649）。要求整段匹配：
 /// 和其他指令合在一条消息里时不能跟着降级。
 fn is_current_time_reminder(text: &str) -> bool {
-    text.trim()
-        .strip_prefix("<current_time_reminder>")
-        .and_then(|rest| rest.strip_suffix("</current_time_reminder>"))
-        .is_some_and(|body| !body.contains("current_time_reminder"))
+    is_whole_xml_tag_block(
+        text,
+        "<current_time_reminder>",
+        "</current_time_reminder>",
+        "current_time_reminder>",
+    )
 }
 
-/// 把命令状态快照留在它出现的位置，返回是否已放好；拼进首条 system 会让上游前缀缓存
-/// 从头断开，长会话里一条后台命令就要整段重算两次（#10394）。
+/// 整段文字是否恰好是应留在历史原位的 Codex developer 提示（命令状态快照 #10394 或时间提示 #10649）。
+pub(super) fn is_in_place_developer_notice(text: &str) -> bool {
+    is_command_sessions_snapshot(text) || is_current_time_reminder(text)
+}
+
+/// 把命令状态快照（#10394）或时间提示（#10649）留在它出现的位置，返回是否已放好；
+/// 拼进首条 system 会让上游前缀缓存从头断开。
 ///
 /// 前一条是工具结果时接在它末尾：两者在同一次请求里首次发出，已发过的前缀不变，也不会
 /// 把工具循环拆成两个回合。否则原位作为 user 消息。只看前一条、不看后一条，之后追加
 /// 什么都不会让它换位置。前面没有对话，或紧跟在还没有结果的工具调用后面（插消息会隔开
 /// 调用与结果）时不处理。
-fn place_command_sessions_snapshot(messages: &mut Vec<Value>, text: &str) -> bool {
-    if !is_command_sessions_snapshot(text) {
-        return false;
-    }
-    let Some(previous) = messages.last_mut() else {
-        return false;
-    };
-    if previous.get("role").and_then(Value::as_str) == Some("tool") {
-        let Some(Value::String(content)) = previous.get_mut("content") else {
-            return false;
-        };
-        content.push_str("\n\n");
-        content.push_str(text);
-        return true;
-    }
-    if previous.get("tool_calls").is_some() {
-        return false;
-    }
-    messages.push(json!({"role": "user", "content": text}));
-    true
-}
-
-/// 把时间提示留在它出现的位置，返回是否已放好；拼进首条 system 会让上游前缀缓存
-/// 从头断开（#10649）。前一条是工具结果时接在它末尾（与命令状态快照同款），
-/// 否则原位作为 user 消息。前面没有对话，或紧跟在还没有结果的工具调用后面时
-/// 不处理（拼进首条 system，与既有行为一致）。
-fn place_current_time_reminder(messages: &mut Vec<Value>, text: &str) -> bool {
-    if !is_current_time_reminder(text) {
+fn place_in_place_developer_notice(messages: &mut Vec<Value>, text: &str) -> bool {
+    if !is_in_place_developer_notice(text) {
         return false;
     }
     let Some(previous) = messages.last_mut() else {

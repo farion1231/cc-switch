@@ -2850,11 +2850,17 @@ fn current_time_reminder_never_separates_a_tool_call_from_its_result() {
 #[test]
 fn current_time_reminder_is_matched_as_a_whole_message() {
     assert!(is_current_time_reminder(TIME_REMINDER_T0));
+    assert!(is_current_time_reminder(
+        "<current_time_reminder>current_time_reminder: 2026-01-01</current_time_reminder>"
+    ));
     assert!(!is_current_time_reminder(&format!(
         "{TIME_REMINDER_T0}\nPermissions: read-only"
     )));
     assert!(!is_current_time_reminder(&format!(
         "{TIME_REMINDER_T0}\n{TIME_REMINDER_T1}"
+    )));
+    assert!(!is_current_time_reminder(&format!(
+        "{TIME_REMINDER_T0}\nPermissions: read-only\n{TIME_REMINDER_T1}"
     )));
     assert!(!is_current_time_reminder(
         "<current_time_reminder>\nIt is 2026-01-01 00:00:00 UTC."
@@ -2871,6 +2877,49 @@ fn current_time_reminder_is_matched_as_a_whole_message() {
     ]);
     assert_eq!(out[0]["content"], format!("S1\n\n{mixed}"));
     assert_eq!(out[3]["content"], "ok");
+}
+
+#[test]
+fn turn_one_current_time_reminder_after_user_preserves_prefix() {
+    // Issue #10649 offline repro shape: Turn 1 ends with a standalone reminder after user.
+    let message = |role: &str, text: &str| json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]});
+    let call = |id: &str| json!({"type": "function_call", "call_id": id, "name": "exec_command", "arguments": "{}"});
+    let output = |id: &str| json!({"type": "function_call_output", "call_id": id, "output": "ok"});
+
+    let turn_1 = json!({
+        "model": "deepseek-v4",
+        "instructions": "base",
+        "input": [
+            message("user", "task"),
+            message("developer", TIME_REMINDER_T0),
+        ]
+    });
+    let turn_2 = json!({
+        "model": "deepseek-v4",
+        "instructions": "base",
+        "input": [
+            message("user", "task"),
+            message("developer", TIME_REMINDER_T0),
+            call("c1"),
+            output("c1"),
+            message("developer", TIME_REMINDER_T1),
+        ]
+    });
+
+    let res_1 = responses_to_chat_completions_with_reasoning(turn_1, None, true).unwrap();
+    let res_2 = responses_to_chat_completions_with_reasoning(turn_2, None, true).unwrap();
+    let msg_1 = res_1["messages"].as_array().unwrap();
+    let msg_2 = res_2["messages"].as_array().unwrap();
+
+    assert_eq!(msg_1[0]["content"], "base");
+    assert_eq!(msg_2[0]["content"], "base");
+    assert_eq!(&msg_2[..msg_1.len()], msg_1.as_slice());
+    assert_eq!(
+        msg_2[2],
+        json!({"role": "user", "content": TIME_REMINDER_T0})
+    );
+    assert_eq!(msg_2[4]["role"], "tool");
+    assert_eq!(msg_2[4]["content"], format!("ok\n\n{TIME_REMINDER_T1}"));
 }
 
 #[test]
