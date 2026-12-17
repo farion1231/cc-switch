@@ -107,6 +107,7 @@ describe("syncPiNativeDefaultAfterSave", () => {
       "pi.form.defaultModelSyncFailed",
       {
         description: "pi.form.defaultModelSyncFailedHint",
+        closeButton: true,
       },
     );
   });
