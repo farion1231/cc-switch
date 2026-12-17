@@ -1212,8 +1212,8 @@ pub fn run() {
             {
                 #[cfg(target_os = "linux")]
                 {
-                    // Use Tauri's path API to get correct path (includes app identifier)
-                    // tauri-plugin-deep-link writes to: ~/.local/share/com.ccswitch.desktop/applications/cc-switch-handler.desktop
+                    // Use Tauri's path API: on Linux data_dir() is $XDG_DATA_HOME or ~/.local/share
+                    // tauri-plugin-deep-link writes to: ~/.local/share/applications/cc-switch-handler.desktop
                     // Only register if .desktop file doesn't exist to avoid overwriting user customizations
                     let should_register = app
                         .path()
