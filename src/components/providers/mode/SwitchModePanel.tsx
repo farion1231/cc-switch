@@ -166,8 +166,8 @@ export function SwitchModePanel({
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
-  // 关掉的是哪一份（staleRevision）。面板按应用卸载，所以记在组件外面，切走再回来还在。
-  // 目录或登录变了才重新显示；模式或供应商变了但还是这一份，保持关闭。
+  // 关掉的是哪一代（staleRevision）。面板按应用卸载，所以记在组件外面。
+  // 只切换应用、目录和登录都没换代，保持关闭。切走再切回会换代，重新显示。
   const [staleDismissed, setStaleDismissed] = useState<string | null>(
     readDismissedCodexStaleRevision,
   );

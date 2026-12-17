@@ -431,6 +431,78 @@ describe("SwitchModePanel — Stack mode", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows a dismissed Codex stale notice again after a config round trip and restart", async () => {
+    let mode: AppMode = "direct";
+    let revision = "direct-1";
+    let stale = true;
+    let acknowledged = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_app_mode`, () =>
+        HttpResponse.json({
+          mode,
+          attached: mode !== "direct",
+          routeProviderId: "route",
+          directProviderId: "route",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
+        HttpResponse.json({ running: true }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: mode === "stack",
+          members: [],
+          ...(stale
+            ? {
+                staleClients: { daemon: true, others: false },
+                staleRevision: revision,
+              }
+            : {}),
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/acknowledge_codex_stale_clients`, () => {
+        acknowledged += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+    const { queryClient } = renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    expect(
+      screen.queryByText("proxy.stackMode.codexStale.title"),
+    ).not.toBeInTheDocument();
+
+    // 进路由：目录换代，提示又出现。按提示重启之后自己消失，不再点一次 X。
+    mode = "route";
+    revision = "route-1";
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    stale = false;
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument(),
+    );
+
+    // 回到直连：守护进程还拿着路由的目录，是新的一代，提示和重启按钮都要回来。
+    mode = "direct";
+    revision = "direct-2";
+    stale = true;
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.restart",
+      }),
+    ).toBeInTheDocument();
+    expect(acknowledged).toBe(0);
+  });
+
   it("clears the Codex stale notice when the still visible window regains focus", async () => {
     let stale = true;
     mockMode("stack", "route");

@@ -1645,9 +1645,10 @@ pub async fn stack_view_with_clients(state: &AppState, app: &AppType) -> Result<
     if matches!(app, AppType::Codex) {
         let check_catalog = view.notice != Some("routeOwnsCatalog");
         (view.stale_clients, view.stale_revision) = codex_direct::off_runtime(move || {
-            let stale =
-                codex_client_catalog::stale_clients(&DeviceStore::for_device(), check_catalog);
-            let revision = stale.map(|_| codex_client_catalog::revision());
+            let store = DeviceStore::for_device();
+            let stale = codex_client_catalog::stale_clients(&store, check_catalog);
+            // `stale_clients` 先记下这一代，revision 再读它的开始时间。
+            let revision = stale.map(|_| codex_client_catalog::revision(&store));
             (stale, revision)
         })
         .await
