@@ -126,15 +126,18 @@ pub async fn agy_account_quota(
     max_age_secs: Option<u64>,
     state: tauri::State<'_, AgyAccountState>,
 ) -> Result<AgyAccountQuota, String> {
-    let result = agy_quota_with_gateway(
+    let outcome = agy_quota_with_gateway_outcome(
         &state.0,
         Some(&account_id),
         effective_interactive_reuse(max_age_secs),
         force.unwrap_or(false),
     )
     .await?;
-    remember_account_quota(&app, &app_state, account_id, &result.quota);
-    Ok(result)
+    // 仅实时查询结果才更新共享缓存与广播事件；只读本地快照不广播伪缓存事件。
+    if outcome.live {
+        remember_account_quota(&app, &app_state, account_id, &outcome.result.quota);
+    }
+    Ok(outcome.result)
 }
 
 /// 只读本地保存的上次额度快照，不读钥匙串、不启动 `agy`。
@@ -240,9 +243,9 @@ pub(crate) async fn agy_quota(
     reuse: Duration,
     force: bool,
 ) -> Result<SubscriptionQuota, String> {
-    agy_quota_with_gateway(manager, account_id, reuse, force)
+    agy_quota_with_gateway_outcome(manager, account_id, reuse, force)
         .await
-        .map(|result| result.quota)
+        .map(|outcome| outcome.result.quota)
 }
 
 async fn snapshot_quota(
@@ -261,15 +264,32 @@ async fn snapshot_quota(
     }
 }
 
+struct AgyQuotaOutcome {
+    result: AgyAccountQuota,
+    live: bool,
+}
+
+#[cfg(test)]
 async fn agy_quota_with_gateway(
     manager: &AgyAccountManager,
     account_id: Option<&str>,
     reuse: Duration,
     force: bool,
 ) -> Result<AgyAccountQuota, String> {
+    agy_quota_with_gateway_outcome(manager, account_id, reuse, force)
+        .await
+        .map(|outcome| outcome.result)
+}
+
+async fn agy_quota_with_gateway_outcome(
+    manager: &AgyAccountManager,
+    account_id: Option<&str>,
+    reuse: Duration,
+    force: bool,
+) -> Result<AgyQuotaOutcome, String> {
     // 不能切号的平台查的是 agy 自己的 `/usage`，不分账号；也走同一份缓存（登录快照为 Unreadable）。
     let account_id = account_id.filter(|_| crate::services::agy_account::keychain::supported());
-    agy_quota_with_cache(
+    agy_quota_with_cache_outcome(
         &LAST_LIVE_QUERY,
         manager,
         account_id,
@@ -281,6 +301,7 @@ async fn agy_quota_with_gateway(
     .await
 }
 
+#[cfg(test)]
 async fn agy_quota_with_cache<G, GFut, F, Fut>(
     cache: &Mutex<Option<LiveQuery>>,
     manager: &AgyAccountManager,
@@ -290,6 +311,34 @@ async fn agy_quota_with_cache<G, GFut, F, Fut>(
     is_gateway_in_use: G,
     fetch: F,
 ) -> Result<AgyAccountQuota, String>
+where
+    G: Fn() -> GFut,
+    GFut: Future<Output = bool>,
+    F: FnOnce(bool) -> Fut,
+    Fut: Future<Output = Result<SubscriptionQuota, String>>,
+{
+    agy_quota_with_cache_outcome(
+        cache,
+        manager,
+        account_id,
+        reuse,
+        force,
+        is_gateway_in_use,
+        fetch,
+    )
+    .await
+    .map(|outcome| outcome.result)
+}
+
+async fn agy_quota_with_cache_outcome<G, GFut, F, Fut>(
+    cache: &Mutex<Option<LiveQuery>>,
+    manager: &AgyAccountManager,
+    account_id: Option<&str>,
+    reuse: Duration,
+    force: bool,
+    is_gateway_in_use: G,
+    fetch: F,
+) -> Result<AgyQuotaOutcome, String>
 where
     G: Fn() -> GFut,
     GFut: Future<Output = bool>,
@@ -311,7 +360,10 @@ where
         LiveQueryResult::Snapshot {
             current,
             gateway_in_use,
-        } => Ok(snapshot_quota(manager, account_id, current.as_deref(), gateway_in_use).await),
+        } => Ok(AgyQuotaOutcome {
+            result: snapshot_quota(manager, account_id, current.as_deref(), gateway_in_use).await,
+            live: false,
+        }),
         LiveQueryResult::Live {
             quota,
             account_id: live_account_id,
@@ -323,9 +375,12 @@ where
                     manager.record_quota(id, &quota).await;
                 }
             }
-            Ok(AgyAccountQuota {
-                quota,
-                gateway_in_use: false,
+            Ok(AgyQuotaOutcome {
+                result: AgyAccountQuota {
+                    quota,
+                    gateway_in_use: false,
+                },
+                live: true,
             })
         }
     }
@@ -2022,5 +2077,64 @@ mod tests {
         assert_eq!(quota.tiers[0].utilization, 65.0);
         assert_eq!(calls.load(Ordering::SeqCst), 4);
         assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn agy_quota_outcome_marks_only_live_queries_for_cache_broadcast() {
+        let store_dir = tempfile::tempdir().unwrap();
+        let (manager, _login) =
+            seed_manager(store_dir.path(), &[("alice", "r1"), ("bob", "r2")], "alice").await;
+        manager.record_quota("bob", &ok_quota(40.0)).await;
+        manager.record_quota("alice", &ok_quota(30.0)).await;
+
+        let cache = Mutex::new(None);
+
+        // 1. 非当前账号只读本地快照：live = false，不广播伪缓存事件
+        let non_current = agy_quota_with_cache_outcome(
+            &cache,
+            &manager,
+            Some("bob"),
+            QUOTA_REUSE_INTERACTIVE,
+            false,
+            || async { false },
+            |_| async { panic!("non-current account must not invoke live fetch") },
+        )
+        .await
+        .unwrap();
+        assert!(!non_current.live);
+        assert!(non_current.result.quota.success);
+        assert!(!non_current.result.gateway_in_use);
+
+        // 2. 网关在用时即便是当前号也只读本地快照：live = false
+        let gateway = agy_quota_with_cache_outcome(
+            &cache,
+            &manager,
+            Some("alice"),
+            QUOTA_REUSE_INTERACTIVE,
+            false,
+            || async { true },
+            |_| async { panic!("gateway-in-use must not invoke live fetch") },
+        )
+        .await
+        .unwrap();
+        assert!(!gateway.live);
+        assert!(gateway.result.quota.success);
+        assert!(gateway.result.gateway_in_use);
+
+        // 3. 当前号且无网关实时查询：live = true
+        let live = agy_quota_with_cache_outcome(
+            &cache,
+            &manager,
+            Some("alice"),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { false },
+            |_| async { Ok(ok_quota(25.0)) },
+        )
+        .await
+        .unwrap();
+        assert!(live.live);
+        assert!(live.result.quota.success);
+        assert!(!live.result.gateway_in_use);
     }
 }

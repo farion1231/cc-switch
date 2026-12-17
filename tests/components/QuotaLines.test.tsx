@@ -291,4 +291,123 @@ describe("reset countdown on the card", () => {
     });
     expect(refreshButton).toHaveClass("me-1", "pe-1");
   });
+
+  it("keeps DropdownQuotaColumn and SplitQuotaColumn interactive without onRefresh and shows snapshot timestamp in the breakdown popover when showUpdatedAt is set", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const queriedAt = Date.parse("2026-10-04T08:00:00Z");
+
+    const { rerender } = render(
+      <QuotaLines
+        lines={[
+          { ...lines[0], short: "Gemini 80%" },
+          {
+            key: "seven_day",
+            left: 60,
+            tone: "normal",
+            text: "Claude 60%",
+            short: "Claude 60%",
+          },
+        ]}
+        queriedAt={queriedAt}
+        showUpdatedAt
+        refreshHint="Switch to this account to refresh"
+        breakdown={{
+          title: "All tiers",
+          openLabel: "Open all tiers",
+          items: [{ key: "a", label: "5h", value: "80%", tone: "normal" }],
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "quota.clickToRefresh" }),
+    ).not.toBeInTheDocument();
+    // 卡片列保留原生两行，不把更新时间戳插进卡片行内
+    expect(screen.getByText(/5 小时剩余/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude/)).toBeInTheDocument();
+    expect(screen.queryByText("quota.updatedAt")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open all tiers" }));
+    const dialog = screen.getByRole("dialog", { name: "All tiers" });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("quota.updatedAt");
+
+    rerender(
+      <QuotaLines
+        lines={[
+          lines[0],
+          {
+            key: "expiry",
+            left: Infinity,
+            tone: "warning",
+            text: "200 expiring",
+            breakdown: {
+              title: "Expiries",
+              openLabel: "Open expiries",
+              items: [
+                { key: "d1", label: "Nov 1", value: "200", tone: "warning" },
+              ],
+            },
+          },
+        ]}
+        refreshHint="Open app to refresh"
+      />,
+    );
+
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open expiries" }));
+    expect(
+      screen.getByRole("dialog", { name: "Expiries" }),
+    ).toBeInTheDocument();
+  });
+
+  it("omits row-end reset countdown when hideReset is true while keeping it in tooltip and breakdown", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const queriedAt = Date.parse("2026-10-04T09:30:00Z");
+    const resetsAt = "2026-10-04T13:00:00Z";
+
+    const { container } = render(
+      <QuotaLines
+        lines={[
+          { ...lines[0], resetsAt },
+          {
+            key: "third_party_five_hour",
+            left: 85,
+            tone: "normal",
+            text: "Claude 5 小时 85%",
+            resetsAt,
+          },
+        ]}
+        queriedAt={queriedAt}
+        showUpdatedAt
+        hideReset
+        breakdown={{
+          title: "All tiers",
+          openLabel: "Open all tiers",
+          items: [
+            { key: "a", label: "5h", value: "82%", tone: "normal", resetsAt },
+          ],
+        }}
+      />,
+    );
+
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(container.querySelectorAll("span.font-mono").length).toBe(0);
+    expect(screen.getByText(/5 小时剩余/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude 5 小时/)).toBeInTheDocument();
+
+    const trigger = screen.getByRole("button", { name: "Open all tiers" });
+    expect(container.firstElementChild).toHaveAttribute(
+      "title",
+      expect.stringContaining("subscription.resetsIn"),
+    );
+
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "All tiers" });
+    expect(dialog).toHaveTextContent("subscription.resetsIn");
+    expect(dialog).toHaveTextContent("quota.updatedAt");
+  });
 });

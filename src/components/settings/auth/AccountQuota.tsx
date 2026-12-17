@@ -40,6 +40,11 @@ import {
   quotaFailureReason,
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
+import {
+  agyReadOnlyCopy,
+  agyRefreshFailureReason,
+  type AgyReadOnlyReason,
+} from "@/components/AgyAccountQuotaFooter";
 import type {
   AgyAccountQuota as AgyAccountQuotaResult,
   SubscriptionQuota,
@@ -48,6 +53,7 @@ import type { CodebuddyQuota } from "@/lib/api/auth";
 import { useCopilotQuota } from "@/lib/query/copilot";
 import { copilotQuotaRows } from "@/components/CopilotQuotaFooter";
 import {
+  agyAuthStatusQuery,
   useAgyAccountLastQuota,
   useAgyAccountQuota,
   useCodebuddyAccountQuota,
@@ -63,6 +69,8 @@ import {
   creditExpiryLine,
   workbuddyCreditsLine,
   workbuddyExpiryLine,
+  workbuddyRefreshDisabledHint,
+  type WorkBuddyUnrefreshableReason,
 } from "@/components/providers/workbuddyQuota";
 
 export interface AccountQuotaRow {
@@ -516,46 +524,33 @@ export function KimiAccountQuota({
 }
 
 /**
- * Antigravity 账号的剩余额度：只有 agy 当前登着的号能经 `/usage` 实时刷新；
+ * Antigravity 账号的剩余额度：只有 agy 当前登着的号且未启用第三方网关时能经 `/usage` 实时刷新；
  * 当前号与非当前号都纯本地只读磁盘保存的 `last_quota` 快照（不读钥匙串、不起 agy）：
- * 当前号在无本次实时结果、加载中或实时刷新失败时保留历史快照并保持右侧 ↻ 可点
+ * 当前可刷新号在无本次实时结果、加载中或实时刷新失败时保留历史快照并保持右侧 ↻ 可点
  * （手动点刷新失败时弹 toast 说明原因，仅无历史快照时才在额度列直接报错或显示待刷新）；
- * 非当前号右侧 ↻ 置灰禁用，从没查到过时提示切过去才能查。
+ * 非当前号或第三方网关启用时右侧 ↻ 置灰禁用并悬停说明原因，无快照时显示低调灰字占位。
  */
 export function AgyAccountQuota({
   accountId,
   login,
   isCurrent,
+  gatewayInUse = false,
 }: {
   accountId: string;
   login: string;
   isCurrent: boolean;
+  gatewayInUse?: boolean;
 }) {
-  if (!isCurrent) {
-    return <NonCurrentAgyAccountQuota accountId={accountId} login={login} />;
+  if (!isCurrent || gatewayInUse) {
+    return (
+      <ReadOnlyAgyAccountQuota
+        accountId={accountId}
+        login={login}
+        reason={isCurrent && gatewayInUse ? "gateway_in_use" : "not_current"}
+      />
+    );
   }
   return <CurrentAgyAccountQuota accountId={accountId} login={login} />;
-}
-
-function agyRefreshFailureReason(
-  t: TFunction,
-  quota: AgyAccountQuotaResult | undefined,
-): string | null {
-  if (!quota) return null;
-  if (quota.credentialStatus === "not_found") {
-    return quota.gatewayInUse
-      ? null
-      : t("authCenter.agy.quotaNotFound", {
-          defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-        });
-  }
-  if (quota.credentialStatus === "parse_error") {
-    return quota.error || t("subscription.queryFailed");
-  }
-  if (!quota.success) {
-    return quotaFailureReason(t, quota);
-  }
-  return null;
 }
 
 function CurrentAgyAccountQuota({
@@ -584,6 +579,16 @@ function CurrentAgyAccountQuota({
   } = useAgyAccountQuota(accountId, { enabled: true, autoQuery: false });
   const { data: lastQuota, isLoading: lastQuotaLoading } =
     useAgyAccountLastQuota(accountId);
+
+  // 竞态下后端返回 gatewayInUse: true 时，立刻同步账号状态切到禁用态，不再弹 5 秒 toast 或隐藏整列
+  const gatewayRace = Boolean(quota?.gatewayInUse);
+  useEffect(() => {
+    if (gatewayRace) {
+      void queryClient.invalidateQueries({
+        queryKey: agyAuthStatusQuery.queryKey,
+      });
+    }
+  }, [gatewayRace, queryClient]);
 
   const liveSuccess = quota?.success ? quota : undefined;
   const liveRowsState = subscriptionQuotaState(
@@ -625,11 +630,35 @@ function CurrentAgyAccountQuota({
     liveSuccess?.queriedAt != null &&
     snapshot.queriedAt > liveSuccess.queriedAt;
 
-  // 优先级：1. 本次实时成功结果与磁盘 last_quota 快照中较新的一份（托盘或未绑号卡片
+  // 优先级：1. 竞态检测到网关在用时切为只读快照/占位 + 禁用 ↻；
+  // 2. 本次实时成功结果与磁盘 last_quota 快照中较新的一份（托盘或未绑号卡片
   // 更新磁盘后不退回较旧的前端 live 缓存；手动模式回显、自动模式占位、刷新失败/not_found
-  // 时保留旧进度条与真实时间不被覆盖）；2. 无快照时退回原有加载/报错/待刷新状态。
+  // 时保留旧进度条与真实时间不被覆盖）；3. 无快照时退回原有加载/报错/待刷新状态。
   let state: AccountQuotaState;
   let queriedAt: number | null;
+  if (gatewayRace) {
+    const gatewayCopy = agyReadOnlyCopy(t, "gateway_in_use");
+    const effectiveRows =
+      liveRowsState && !preferSnapshotOverLive ? liveRowsState : snapshotState;
+    const effectiveTime =
+      liveRowsState && !preferSnapshotOverLive
+        ? (liveSuccess?.queriedAt ?? null)
+        : (snapshot?.queriedAt ?? null);
+    return (
+      <AccountQuotaColumn
+        login={login}
+        state={
+          effectiveRows ??
+          (lastQuotaLoading ? null : { kind: "note", text: gatewayCopy.note })
+        }
+        queriedAt={effectiveRows ? effectiveTime : null}
+        loading={false}
+        onRefresh={() => {}}
+        refreshDisabled
+        refreshHint={gatewayCopy.hint}
+      />
+    );
+  }
   if (liveRowsState && !preferSnapshotOverLive) {
     state = liveRowsState;
     queriedAt = liveSuccess?.queriedAt ?? null;
@@ -640,18 +669,15 @@ function CurrentAgyAccountQuota({
     state = null;
     queriedAt = null;
   } else if (quota?.credentialStatus === "not_found") {
-    // 当前账号拿到 not_found 且无历史快照时不能把额度列隐藏，否则 ↻ 重试按钮会一起消失（重试期间保持 loading 避免闪烁）；
-    // 但 Enterprise Gateway 在用且无本地快照时，点重试也查不到，照旧隐藏整列。
-    state = quota.gatewayInUse
-      ? null
-      : loading
-        ? { kind: "loading" }
-        : {
-            kind: "failed",
-            reason: t("authCenter.agy.quotaNotFound", {
-              defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-            }),
-          };
+    // 当前账号拿到 not_found 且无历史快照时不能把额度列隐藏，否则 ↻ 重试按钮会一起消失（重试期间保持 loading 避免闪烁）
+    state = loading
+      ? { kind: "loading" }
+      : {
+          kind: "failed",
+          reason: t("authCenter.agy.quotaNotFound", {
+            defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
+          }),
+        };
     queriedAt = quota.queriedAt ?? null;
   } else {
     state = subscriptionQuotaState(t, quota, loading, i18n.language, display);
@@ -687,15 +713,11 @@ function CurrentAgyAccountQuota({
     if (!settledError && !settledData) return;
     if (settledError && isCancelledError(result.error)) return;
 
-    // 网关在用时后端不起 agy，只读回上次的快照：照原样会「闪一下」毫无反应，这里说明原因
+    // 竞态下网关刚被启用：同步账号状态切到禁用态，不再弹 5 秒 toast
     if (settledData && result.data?.gatewayInUse) {
-      toast.info(
-        t("authCenter.agy.quotaRefreshGatewayInUse", {
-          defaultValue:
-            "Antigravity 现在用的是第三方网关，官方额度要切回官方卡后才能刷新。这里显示的是上次查到的。",
-        }),
-        { duration: 5000 },
-      );
+      void queryClient.invalidateQueries({
+        queryKey: agyAuthStatusQuery.queryKey,
+      });
       return;
     }
 
@@ -743,12 +765,14 @@ function CurrentAgyAccountQuota({
   );
 }
 
-function NonCurrentAgyAccountQuota({
+function ReadOnlyAgyAccountQuota({
   accountId,
   login,
+  reason,
 }: {
   accountId: string;
   login: string;
+  reason: AgyReadOnlyReason;
 }) {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
@@ -761,26 +785,16 @@ function NonCurrentAgyAccountQuota({
     i18n.language,
     display,
   );
+  const copy = agyReadOnlyCopy(t, reason);
   return (
     <AccountQuotaColumn
       login={login}
-      state={
-        !state && !isPending
-          ? {
-              kind: "note",
-              text: t("authCenter.agy.quotaNotCurrent", {
-                defaultValue: "切到这个号后才能查额度",
-              }),
-            }
-          : state
-      }
+      state={!state && !isPending ? { kind: "note", text: copy.note } : state}
       queriedAt={state ? (snapshot?.queriedAt ?? null) : null}
       loading={false}
       onRefresh={() => {}}
       refreshDisabled
-      refreshHint={t("authCenter.agy.quotaRefreshDisabledHint", {
-        defaultValue: "切到这个号后才能查最新额度",
-      })}
+      refreshHint={copy.hint}
     />
   );
 }
@@ -979,24 +993,18 @@ export function workbuddyQuotaState(
       ],
     };
   }
-  if (quota.unavailable === "not_running" && quota.current) {
-    const caption = t("workbuddy.quota.openToQuery");
+  if (quota.unavailable === "not_current") {
     return {
-      kind: "rows",
-      rows: [
-        {
-          label: t("workbuddy.quota.credits"),
-          line: {
-            key: "workbuddy_not_running",
-            left: Infinity,
-            tone: "muted",
-            text: caption,
-            caption,
-            value: "",
-            detail: t("workbuddy.quota.onlyWhileRunning"),
-          },
-        },
-      ],
+      kind: "note",
+      text: t("workbuddy.quota.notCurrent", {
+        defaultValue: "切到这个号后才能查额度",
+      }),
+    };
+  }
+  if (quota.unavailable === "not_running" && quota.current) {
+    return {
+      kind: "note",
+      text: t("workbuddy.quota.openToQuery"),
     };
   }
   if (quota.unavailable === "failed") {
@@ -1008,19 +1016,29 @@ export function workbuddyQuotaState(
   return null;
 }
 
-/** WorkBuddy 账号的套餐与积分（workbuddy_account_quota(accountId)）：只有当前号能经运行中的 WorkBuddy 刷新 */
+/** WorkBuddy 账号的套餐与积分：仅当前号且 WorkBuddy 运行中时可实时刷新，其余只读本地快照并禁用 ↻ */
 export function WorkBuddyAccountQuota({
   accountId,
   login,
+  isCurrent,
+  isRunning,
   planInLabel = true,
 }: {
   accountId: string;
   login: string;
+  /** 当前账号标记（授权中心由分组直接传入） */
+  isCurrent?: boolean;
+  /** WorkBuddy 是否正在运行（授权中心由分组直接传入） */
+  isRunning?: boolean;
   /** 额度行标签用套餐名；授权中心把套餐放在账号第二行，这里就只写「积分」 */
   planInLabel?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
+  const query = useWorkBuddyAccountQuota(accountId, {
+    isCurrent,
+    isRunning,
+  });
   const {
     data: quota,
     isFetching: loading,
@@ -1028,9 +1046,18 @@ export function WorkBuddyAccountQuota({
     error,
     refresh,
     manualIdle,
-  } = useWorkBuddyAccountQuota(accountId);
+  } = query;
+  const inferredReason: WorkBuddyUnrefreshableReason | null =
+    query.unavailableReason ??
+    (quota?.unavailable === "not_current" ||
+    quota?.unavailable === "not_running"
+      ? quota.unavailable
+      : null);
+  const canLiveRefresh =
+    query.canLiveRefresh ??
+    (inferredReason === null && (quota?.current ?? true));
   const state: AccountQuotaState =
-    !quota && isError
+    !quota && isError && canLiveRefresh
       ? {
           kind: "failed",
           reason:
@@ -1039,19 +1066,26 @@ export function WorkBuddyAccountQuota({
       : workbuddyQuotaState(
           t,
           quota,
-          loading,
+          canLiveRefresh ? loading : false,
           i18n.language,
           display,
           planInLabel,
         );
+  const refreshHint = inferredReason
+    ? workbuddyRefreshDisabledHint(t, inferredReason)
+    : undefined;
   return (
     <AccountQuotaColumn
       login={login}
       state={state}
       queriedAt={quota?.snapshot?.queriedAt ?? null}
-      loading={loading}
-      onRefresh={() => void refresh()}
-      idle={manualIdle}
+      loading={canLiveRefresh ? loading : false}
+      onRefresh={() => {
+        if (canLiveRefresh) void refresh();
+      }}
+      idle={canLiveRefresh ? manualIdle : false}
+      refreshDisabled={!canLiveRefresh}
+      refreshHint={canLiveRefresh ? undefined : refreshHint}
     />
   );
 }

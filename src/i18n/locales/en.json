@@ -1442,6 +1442,9 @@
       "staleNotSignedIn": "WorkBuddy isn't signed in; showing the last result",
       "staleFailed": "This check failed; showing the last result",
       "openToQuery": "Open WorkBuddy to check",
+      "notCurrent": "Switch to this account to check its quota",
+      "refreshNotCurrentHint": "Switch to this account to check its latest quota",
+      "refreshNotRunningHint": "Open WorkBuddy to check the latest quota",
       "onlyWhileRunning": "Quota can only be checked through WorkBuddy while it is running",
       "unavailable": "Quota is unavailable right now",
       "expiry": "Expires",
@@ -5559,9 +5562,9 @@
       "reopenTerminal": "Reopen terminal",
       "openDesktop": "Open Antigravity",
       "quotaNotCurrent": "Switch to this account to check its quota",
-      "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
-      "quotaRefreshGatewayInUse": "Antigravity is currently using a third-party gateway, so the official quota can only be refreshed after switching back to the official card. Showing the last result.",
+      "quotaGatewayInUse": "Switch back to an official card to check quota",
       "quotaRefreshDisabledHint": "Switch to this account to check its latest quota",
+      "quotaRefreshGatewayDisabledHint": "Using a third-party gateway; switch back to an official card to check the latest quota",
       "quotaNotFound": "agy was not found or the sign-in state changed. Try again."
     },
     "codebuddy": {

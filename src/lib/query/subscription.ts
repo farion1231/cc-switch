@@ -80,9 +80,12 @@ export async function invalidateAgyQuotaCaches(
     );
     if (currentAccountId) {
       tasks.push(
-        queryClient.invalidateQueries({
-          queryKey: ["agy_oauth", "quota", currentAccountId],
-        }),
+        queryClient.invalidateQueries(
+          {
+            queryKey: ["agy_oauth", "quota", currentAccountId],
+          },
+          { cancelRefetch: false },
+        ),
       );
     }
   }
@@ -106,7 +109,9 @@ export async function invalidateAgyLoginCaches(
   );
   const currentAccountId =
     statusState && !statusState.isInvalidated
-      ? (statusState.data?.default_account_id ?? null)
+      ? statusState.data?.gateway_in_use
+        ? null
+        : (statusState.data?.default_account_id ?? null)
       : undefined;
   const quotaInvalidation = invalidateAgyQuotaCaches(
     queryClient,
@@ -150,10 +155,14 @@ export async function syncAgyLoginOnWindowFocus(queryClient: QueryClient) {
       nextState &&
       !nextState.isInvalidated &&
       nextState.data !== undefined &&
-      previous.default_account_id !== nextState.data.default_account_id
+      (previous.default_account_id !== nextState.data.default_account_id ||
+        Boolean(previous.gateway_in_use) !==
+          Boolean(nextState.data.gateway_in_use))
     ) {
       shouldInvalidateQuotas = true;
-      nextAccountId = nextState.data.default_account_id ?? null;
+      nextAccountId = nextState.data.gateway_in_use
+        ? null
+        : (nextState.data.default_account_id ?? null);
     }
   })().finally(() => {
     if (inFlightAgyFocusStatusSync.get(queryClient) === statusSync) {

@@ -4,6 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
+import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
+import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
+import type { Provider } from "@/types";
 
 import type { WorkBuddyEdition } from "@/config/workbuddy";
 
@@ -16,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   openApp: vi.fn(),
   setDefault: vi.fn(),
   quota: vi.fn(),
+  lastQuota: vi.fn(),
+  authGetStatus: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   toastWarning: vi.fn(),
@@ -49,7 +54,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
       workbuddyAccountPrepareNewLogin: mocks.prepareNewLogin,
       workbuddyAccountOpenApp: mocks.openApp,
       authSetDefaultAccount: mocks.setDefault,
+      authGetStatus: mocks.authGetStatus,
       workbuddyAccountQuota: mocks.quota,
+      workbuddyAccountLastQuota: mocks.lastQuota,
     },
   };
 });
@@ -111,6 +118,13 @@ describe("WorkBuddyAccountSection", () => {
     mocks.edition = "cn";
     mocks.liveState.mockImplementation(async () => live());
     mocks.openApp.mockResolvedValue(undefined);
+    mocks.lastQuota.mockResolvedValue(null);
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "u-1",
+      accounts: [],
+    });
     mocks.quota.mockResolvedValue({
       snapshot: null,
       current: false,
@@ -119,32 +133,22 @@ describe("WorkBuddyAccountSection", () => {
     });
   });
 
-  it("shows each account's plan and credits, and says when it is the last result", async () => {
+  it("shows local snapshots and disables refresh when WorkBuddy is not running or account is non-current", async () => {
     const auth = baseAuth();
     auth.accounts = [account("u-1"), account("u-2")];
     auth.defaultAccountId = "u-1";
     mocks.useManagedAuth.mockReturnValue(auth);
-    mocks.quota.mockImplementation(async (id: string) =>
+    mocks.lastQuota.mockImplementation(async (id: string) =>
       id === "u-1"
         ? {
-            snapshot: {
-              planName: "体验版",
-              isPaid: false,
-              total: 1500,
-              remaining: 750,
-              used: 750,
-              queriedAt: Date.now() - 60_000,
-            },
-            current: true,
-            unavailable: "not_running",
-            error: null,
+            planName: "体验版",
+            isPaid: false,
+            total: 1500,
+            remaining: 750,
+            used: 750,
+            queriedAt: Date.now() - 60_000,
           }
-        : {
-            snapshot: null,
-            current: false,
-            unavailable: "not_current",
-            error: null,
-          },
+        : null,
     );
     renderWithClient(<WorkBuddyAccountSection />);
 
@@ -156,22 +160,166 @@ describe("WorkBuddyAccountSection", () => {
     expect(meter.closest("[title]")?.getAttribute("title")).toContain(
       "workbuddy.quota.staleNotRunning",
     );
-    // 没查到过的非当前账号不显示额度
+    // 没查到过的非当前账号显示低调灰字占位且不发实时查询
     expect(screen.getAllByRole("meter")).toHaveLength(1);
-    expect(mocks.quota).toHaveBeenCalledWith("u-1", false);
-    expect(mocks.quota).toHaveBeenCalledWith("u-2", false);
+    expect(
+      await screen.findByText("切到这个号后才能查额度"),
+    ).toBeInTheDocument();
+    expect(mocks.quota).not.toHaveBeenCalled();
 
-    // ↻ 跳过缓存；WorkBuddy 没在运行、只拿回上次结果时说明原因，不然看着像点了没反应
+    // 不可实时刷新时 ↻ 置灰禁用，点击不发 WBIPC、不弹 toast
+    const u1Refresh = screen.getByRole("button", { name: "刷新 u-1 的额度" });
+    const u2Refresh = screen.getByRole("button", { name: "刷新 u-2 的额度" });
+    expect(u1Refresh).toHaveAttribute("aria-disabled", "true");
+    expect(u2Refresh).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(u1Refresh);
+    await userEvent.click(u2Refresh);
+    expect(mocks.quota).not.toHaveBeenCalled();
     expect(mocks.toastInfo).not.toHaveBeenCalled();
-    await userEvent.click(
-      screen.getByRole("button", { name: "刷新 u-1 的额度" }),
+  });
+
+  it("refreshes only the current WorkBuddy account while running, and skips non-current or stopped accounts in Refresh All", async () => {
+    const auth = baseAuth();
+    auth.accounts = [account("u-1"), account("u-2")];
+    auth.defaultAccountId = "u-1";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.liveState.mockResolvedValue(live({ running: true }));
+    mocks.quota.mockResolvedValue({
+      snapshot: {
+        planName: "Pro",
+        isPaid: true,
+        total: 1500,
+        remaining: 1200,
+        used: 300,
+        queriedAt: Date.now(),
+      },
+      current: true,
+      unavailable: null,
+      error: null,
+    });
+    renderWithClient(
+      <>
+        <RefreshAllQuotaButton />
+        <WorkBuddyAccountSection />
+      </>,
     );
+
+    expect(
+      await screen.findByRole("meter", {
+        name: "workbuddy.quota.credits: 1,200",
+      }),
+    ).toBeInTheDocument();
+    expect(mocks.quota).toHaveBeenCalledTimes(1);
+    expect(mocks.quota).toHaveBeenCalledWith("u-1", false);
+
+    const u1Refresh = screen.getByRole("button", { name: "刷新 u-1 的额度" });
+    const u2Refresh = screen.getByRole("button", { name: "刷新 u-2 的额度" });
+    expect(u1Refresh).toHaveAttribute("aria-disabled", "false");
+    expect(u2Refresh).toHaveAttribute("aria-disabled", "true");
+
+    mocks.quota.mockClear();
+    await userEvent.click(u1Refresh);
     await waitFor(() => expect(mocks.quota).toHaveBeenCalledWith("u-1", true));
-    await waitFor(() =>
-      expect(mocks.toastInfo).toHaveBeenCalledWith(
-        "workbuddy.quota.staleNotRunning",
-      ),
+
+    // 页头「全部刷新」只刷新当前且运行中的 u-1，跳过非当前号 u-2
+    mocks.quota.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "全部刷新" }));
+    await waitFor(() => expect(mocks.quota).toHaveBeenCalledWith("u-1", true));
+    expect(mocks.quota).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips WorkBuddy in Refresh All when the client is not running", async () => {
+    const auth = baseAuth();
+    auth.accounts = [account("u-1")];
+    auth.defaultAccountId = "u-1";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.liveState.mockResolvedValue(live({ running: false }));
+    mocks.lastQuota.mockResolvedValue({
+      planName: "体验版",
+      isPaid: false,
+      total: 1500,
+      remaining: 750,
+      used: 750,
+      queriedAt: Date.now() - 60_000,
+    });
+    renderWithClient(
+      <>
+        <RefreshAllQuotaButton />
+        <WorkBuddyAccountSection />
+      </>,
     );
+
+    await screen.findByRole("meter", {
+      name: "workbuddy.quota.credits: 750",
+    });
+    await userEvent.click(screen.getByRole("button", { name: "全部刷新" }));
+    expect(mocks.quota).not.toHaveBeenCalled();
+  });
+
+  it("shows read-only snapshot without refresh button on WorkBuddyQuotaFooter when non-current or stopped, while keeping expiry breakdown clickable", async () => {
+    const now = Date.now();
+    mocks.liveState.mockResolvedValue(live({ running: false }));
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "u-1",
+      accounts: [],
+    });
+    mocks.lastQuota.mockImplementation(async (id: string) =>
+      id === "u-1"
+        ? {
+            planName: "Pro",
+            isPaid: true,
+            total: 1500,
+            remaining: 600,
+            used: 900,
+            queriedAt: now - 3600_000,
+            expiries: [
+              { credits: 200, expiresAt: now + 2 * 86_400_000 },
+              { credits: 400, expiresAt: now + 20 * 86_400_000 },
+            ],
+          }
+        : null,
+    );
+    const makeProvider = (id: string): Provider => ({
+      id: `p-${id}`,
+      name: `WorkBuddy ${id}`,
+      settingsConfig: {},
+      category: "official",
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "workbuddy_account",
+          accountId: id,
+        },
+      },
+    });
+
+    renderWithClient(
+      <>
+        <WorkBuddyQuotaFooter provider={makeProvider("u-1")} />
+        <WorkBuddyQuotaFooter provider={makeProvider("u-2")} />
+      </>,
+    );
+
+    expect(
+      await screen.findByText("workbuddy.quota.leftOf"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("切到这个号后才能查额度"),
+    ).toBeInTheDocument();
+    expect(mocks.quota).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+
+    // 不可实时刷新时仍保留多日期到期明细下拉弹窗
+    await userEvent.click(
+      screen.getByRole("button", { name: "workbuddy.quota.expiryShowAll" }),
+    );
+    expect(
+      await screen.findByRole("dialog", {
+        name: "workbuddy.quota.expiryTitle",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("marks the account WorkBuddy uses", async () => {
@@ -599,5 +747,118 @@ describe("WorkBuddyAccountSection", () => {
     expect(
       await screen.findByText("未检测到 WorkBuddy AI 客户端"),
     ).toBeInTheDocument();
+  });
+
+  it("does not spuriously invalidate fresh cached quota on initial mount when WorkBuddy is already running", async () => {
+    const auth = baseAuth();
+    auth.accounts = [account("u-1")];
+    auth.defaultAccountId = "u-1";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.liveState.mockResolvedValue(live({ running: true }));
+    const now = Date.now();
+    const freshSnapshot = {
+      planName: "Pro",
+      isPaid: true,
+      total: 1500,
+      remaining: 1100,
+      used: 400,
+      queriedAt: now - 5_000,
+    };
+    mocks.lastQuota.mockResolvedValue(freshSnapshot);
+
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    client.setQueryData(
+      ["workbuddy-account-quota", "u-1"],
+      {
+        snapshot: freshSnapshot,
+        current: true,
+        unavailable: null,
+        error: null,
+      },
+      { updatedAt: now - 5_000 },
+    );
+
+    render(
+      <QueryClientProvider client={client}>
+        <WorkBuddyAccountSection />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("WorkBuddy 正在运行")).toBeInTheDocument();
+    expect(
+      screen.getByRole("meter", { name: "workbuddy.quota.credits: 1,100" }),
+    ).toBeInTheDocument();
+    expect(mocks.quota).not.toHaveBeenCalled();
+  });
+
+  it("switches WorkBuddyQuotaFooter to read-only without fake checkmark on not_signed_in race", async () => {
+    const now = Date.now();
+    const snapshot = {
+      planName: "Pro",
+      isPaid: true,
+      total: 1500,
+      remaining: 900,
+      used: 600,
+      queriedAt: now - 60_000,
+    };
+    mocks.liveState.mockResolvedValue(live({ running: true }));
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "u-1",
+      accounts: [],
+    });
+    mocks.lastQuota.mockResolvedValue(snapshot);
+    let resolveQuota!: (value: unknown) => void;
+    mocks.quota.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveQuota = resolve;
+        }),
+    );
+
+    const provider: Provider = {
+      id: "p-u1",
+      name: "WorkBuddy u-1",
+      settingsConfig: {},
+      category: "official",
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "workbuddy_account",
+          accountId: "u-1",
+        },
+      },
+    };
+
+    renderWithClient(<WorkBuddyQuotaFooter provider={provider} />);
+
+    // 初始先回显本地快照并挂载可刷新按钮，随后后端返回 not_signed_in 竞态
+    await waitFor(() =>
+      expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("workbuddy.quota.leftOf")).toBeInTheDocument();
+
+    resolveQuota({
+      snapshot,
+      current: false,
+      unavailable: "not_signed_in",
+      error: null,
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("quota-refresh-icon"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("workbuddy.quota.leftOf")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("quota-refresh-succeeded"),
+    ).not.toBeInTheDocument();
   });
 });

@@ -1,11 +1,25 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { authApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
-import type { WorkBuddyCreditExpiry, WorkBuddyQuota } from "@/lib/api/auth";
+import type {
+  WorkBuddyCreditExpiry,
+  WorkBuddyQuota,
+  WorkBuddyQuotaSnapshot,
+} from "@/lib/api/auth";
+import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import { isManualIdle, useQuotaPolicy } from "@/lib/query/quotaPolicy";
+import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  WORKBUDDY_LIVE_KEY,
+  WORKBUDDY_STATUS_KEY,
+  workbuddyAccountIdEdition,
+  workbuddyLiveKey,
+  workbuddyStatusKey,
+} from "./workbuddyOfficial";
 import {
   buildCreditExpiryLine,
   buildCreditExpiryOrStaleLine,
@@ -18,6 +32,9 @@ import {
 } from "@/components/quota/quotaRules";
 
 export const WORKBUDDY_QUOTA_KEY = ["workbuddy-account-quota"] as const;
+export const WORKBUDDY_LAST_QUOTA_KEY = [
+  "workbuddy-account-last-quota",
+] as const;
 
 const REFETCH_INTERVAL = 5 * 60 * 1000;
 
@@ -28,45 +45,308 @@ export function markWorkBuddyQuotaForceRefresh() {
   workbuddyForceRefreshEpoch += 1;
 }
 
+/** 从 WorkBuddy live 额度结果或纯本地快照中提取套餐名。 */
+export function pickWorkBuddyQuotaPlan(
+  data: unknown,
+): string | null | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const carrier = data as {
+    snapshot?: { planName?: string | null } | null;
+    planName?: string | null;
+  };
+  return carrier.snapshot ? carrier.snapshot.planName : carrier.planName;
+}
+
+export type WorkBuddyUnrefreshableReason = "not_current" | "not_running";
+
+export interface UseWorkBuddyAccountQuotaOptions {
+  autoRefresh?: boolean;
+  /** 已知是否为当前账号（授权中心可直接传入） */
+  isCurrent?: boolean;
+  /** 已知 WorkBuddy 是否在运行（授权中心可直接传入） */
+  isRunning?: boolean;
+  /** 卡片场景自动订阅共享的 workbuddyStatusKey / workbuddyLiveKey 判定是否可实时刷新 */
+  resolveLiveState?: boolean;
+}
+
+function pickNewerSnapshot(
+  a: WorkBuddyQuotaSnapshot | null | undefined,
+  b: WorkBuddyQuotaSnapshot | null | undefined,
+): WorkBuddyQuotaSnapshot | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return b.queriedAt > a.queriedAt ? b : a;
+}
+
 /**
- * WorkBuddy 账号的套餐与积分。卡片、表单和授权中心共用一份缓存；后端 5 分钟内走缓存，
- * `refresh()` 与授权中心「全部刷新」跳过缓存重查。只有 WorkBuddy 正在运行时当前账号才查得到新的；
- * 查不到新的（没运行、不是当前号…）时后端立刻回上次结果，界面看着像没反应，所以弹一句原因。
+ * 只读本地账号表保存的 WorkBuddy 上次额度快照（不探进程、不连 WBIPC），
+ * 供授权中心与卡片回显历史快照（含手动模式、非当前号或未运行时）。
+ */
+export function useWorkBuddyAccountLastQuota(
+  accountId: string | null,
+  enabled = true,
+) {
+  return useQuery<WorkBuddyQuotaSnapshot | null>({
+    queryKey: [...WORKBUDDY_LAST_QUOTA_KEY, accountId],
+    queryFn: () =>
+      typeof authApi.workbuddyAccountLastQuota === "function"
+        ? authApi.workbuddyAccountLastQuota(accountId!)
+        : Promise.resolve(null),
+    enabled: Boolean(accountId) && enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
+/** 不可实时刷新时的悬停提示文案（授权中心禁用 ↻ 与卡片悬停共用）。 */
+export function workbuddyRefreshDisabledHint(
+  t: TFunction,
+  reason: WorkBuddyUnrefreshableReason,
+): string {
+  return reason === "not_current"
+    ? t("workbuddy.quota.refreshNotCurrentHint", {
+        defaultValue: "切到这个号后才能查最新额度",
+      })
+    : t("workbuddy.quota.refreshNotRunningHint", {
+        defaultValue: "打开 WorkBuddy 后才能查最新额度",
+      });
+}
+
+/**
+ * WorkBuddy 账号的套餐与积分（与 Antigravity 共用同一套单活账号查额度规范）：
+ * - 始终纯本地读取 `last_quota` 回显已有历史快照（含手动模式、非当前号或未运行时）；
+ * - 仅当前登录号且 WorkBuddy 运行中时才允许实时查询 `workbuddy_account_quota` 与点击刷新；
+ * - 非当前号或未运行时禁用刷新、不发 WBIPC、不弹 toast。
  */
 export function useWorkBuddyAccountQuota(
   accountId: string | null,
-  options: { autoRefresh?: boolean } = {},
+  options: UseWorkBuddyAccountQuotaOptions = {},
 ) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const force = useRef(false);
   const seenForceEpoch = useRef(workbuddyForceRefreshEpoch);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
-  const query = useQuery({
+
+  const resolveLive = options.resolveLiveState === true;
+  const selectedEdition = useWorkBuddyEdition();
+  const boundEdition = accountId ? workbuddyAccountIdEdition(accountId) : null;
+  const otherEdition = Boolean(
+    resolveLive &&
+      boundEdition &&
+      selectedEdition &&
+      boundEdition !== selectedEdition,
+  );
+  const liveStateEnabled =
+    resolveLive &&
+    Boolean(accountId) &&
+    Boolean(selectedEdition) &&
+    !otherEdition;
+
+  const statusQuery = useQuery({
+    queryKey: workbuddyStatusKey(selectedEdition),
+    queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
+    enabled: liveStateEnabled,
+    staleTime: 30_000,
+  });
+  const liveStateQuery = useQuery({
+    queryKey: workbuddyLiveKey(selectedEdition),
+    queryFn: authApi.workbuddyAccountLiveState,
+    enabled: liveStateEnabled,
+    refetchInterval: liveStateEnabled ? 5_000 : false,
+  });
+
+  const resolvedCurrent = resolveLive
+    ? otherEdition
+      ? false
+      : statusQuery.data !== undefined
+        ? statusQuery.data.default_account_id === accountId
+        : undefined
+    : options.isCurrent;
+  const resolvedRunning = resolveLive
+    ? otherEdition
+      ? false
+      : liveStateQuery.data !== undefined
+        ? liveStateQuery.data.running
+        : undefined
+    : options.isRunning;
+
+  let canLiveRefresh: boolean;
+  let liveStatePending = false;
+  let unavailableReason: WorkBuddyUnrefreshableReason | null = null;
+  if (resolvedCurrent === false) {
+    canLiveRefresh = false;
+    unavailableReason = "not_current";
+  } else if (resolvedRunning === false) {
+    canLiveRefresh = false;
+    unavailableReason = "not_running";
+  } else if (resolvedCurrent === true && resolvedRunning === true) {
+    canLiveRefresh = true;
+  } else if (
+    !resolveLive &&
+    options.isCurrent === undefined &&
+    options.isRunning === undefined
+  ) {
+    canLiveRefresh = true;
+  } else {
+    canLiveRefresh = false;
+    liveStatePending = true;
+  }
+
+  const lastQuotaQuery = useWorkBuddyAccountLastQuota(accountId);
+  const query = useQuery<WorkBuddyQuota>({
     queryKey: [...WORKBUDDY_QUOTA_KEY, accountId],
-    queryFn: () => {
+    queryFn: async ({ signal }) => {
       const skipCache =
         force.current || seenForceEpoch.current !== workbuddyForceRefreshEpoch;
       force.current = false;
       seenForceEpoch.current = workbuddyForceRefreshEpoch;
-      return authApi.workbuddyAccountQuota(accountId!, skipCache);
+      const quota = await authApi.workbuddyAccountQuota(accountId!, skipCache);
+      if (quota.snapshot && !signal.aborted) {
+        const currentStored =
+          queryClient.getQueryData<WorkBuddyQuotaSnapshot | null>([
+            ...WORKBUDDY_LAST_QUOTA_KEY,
+            accountId,
+          ]);
+        if (
+          !currentStored ||
+          quota.snapshot.queriedAt >= currentStored.queriedAt
+        ) {
+          await queryClient.cancelQueries({
+            queryKey: [...WORKBUDDY_LAST_QUOTA_KEY, accountId],
+          });
+          if (!signal.aborted) {
+            queryClient.setQueryData<WorkBuddyQuotaSnapshot | null>(
+              [...WORKBUDDY_LAST_QUOTA_KEY, accountId],
+              (previous) =>
+                previous && previous.queriedAt > quota.snapshot!.queriedAt
+                  ? previous
+                  : quota.snapshot!,
+            );
+          }
+        }
+      }
+      return quota;
     },
-    enabled: autoAllowed && Boolean(accountId),
-    staleTime: REFETCH_INTERVAL,
+    enabled: autoAllowed && Boolean(accountId) && canLiveRefresh,
+    staleTime: ({ state }) => (state.data?.unavailable ? 0 : REFETCH_INTERVAL),
     refetchInterval:
-      autoAllowed && options.autoRefresh ? REFETCH_INTERVAL : false,
+      autoAllowed && canLiveRefresh && options.autoRefresh
+        ? REFETCH_INTERVAL
+        : false,
     refetchOnWindowFocus: false,
     retry: false,
+    meta: { refreshable: canLiveRefresh },
   });
+
+  const raceReason: WorkBuddyUnrefreshableReason | null = !canLiveRefresh
+    ? null
+    : query.data?.unavailable === "not_current" ||
+        query.data?.unavailable === "not_signed_in"
+      ? "not_current"
+      : query.data?.unavailable === "not_running"
+        ? "not_running"
+        : null;
+  useEffect(() => {
+    if (!raceReason) return;
+    void queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY });
+    void queryClient.invalidateQueries({ queryKey: WORKBUDDY_STATUS_KEY });
+  }, [raceReason, queryClient]);
+
+  const effectiveUnavailableReason = unavailableReason ?? raceReason;
+  const effectiveCanLiveRefresh =
+    canLiveRefresh && effectiveUnavailableReason === null;
+
+  const bestSnapshot = pickNewerSnapshot(
+    query.data?.snapshot,
+    lastQuotaQuery.data,
+  );
+
+  let data: WorkBuddyQuota | undefined;
+  if (!effectiveCanLiveRefresh) {
+    if (liveStatePending) {
+      data = bestSnapshot
+        ? {
+            snapshot: bestSnapshot,
+            current: resolvedCurrent === true,
+            unavailable: null,
+            error: null,
+          }
+        : undefined;
+    } else if (lastQuotaQuery.isPending && !bestSnapshot) {
+      data = undefined;
+    } else {
+      data = {
+        snapshot: bestSnapshot,
+        current: resolvedCurrent === true,
+        unavailable: effectiveUnavailableReason,
+        error: null,
+      };
+    }
+  } else if (bestSnapshot) {
+    data = {
+      snapshot: bestSnapshot,
+      current: true,
+      unavailable: null,
+      error: null,
+    };
+  } else if (query.data) {
+    data = query.data;
+  } else {
+    data = undefined;
+  }
+
   const refresh = async () => {
+    if (!effectiveCanLiveRefresh) return undefined;
     force.current = true;
     const result = await query.refetch();
     const quota = result.data;
-    const note = quota?.snapshot ? workbuddyStaleNote(t, quota) : undefined;
-    if (note) toast.info(note);
+    if (
+      quota?.unavailable === "not_running" ||
+      quota?.unavailable === "not_current" ||
+      quota?.unavailable === "not_signed_in"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY });
+      void queryClient.invalidateQueries({ queryKey: WORKBUDDY_STATUS_KEY });
+      return result;
+    }
+    const failed = result.isError || quota?.unavailable === "failed";
+    if (failed) {
+      const stored = queryClient.getQueryData<WorkBuddyQuotaSnapshot | null>([
+        ...WORKBUDDY_LAST_QUOTA_KEY,
+        accountId,
+      ]);
+      const hasSnapshot = Boolean(stored ?? quota?.snapshot);
+      const reason = result.isError
+        ? extractErrorMessage(result.error) || t("workbuddy.quota.unavailable")
+        : quota?.error || t("workbuddy.quota.unavailable");
+      if (hasSnapshot) {
+        toast.error(t("quota.failed", { defaultValue: "额度查询失败" }), {
+          description: reason,
+        });
+        return { ...result, isError: true };
+      }
+    }
     return result;
   };
-  return { ...query, refresh, manualIdle: isManualIdle(policy, query) };
+
+  const manualIdle =
+    effectiveCanLiveRefresh &&
+    !bestSnapshot &&
+    !lastQuotaQuery.isPending &&
+    isManualIdle(policy, query);
+
+  return {
+    ...query,
+    data,
+    isFetching: effectiveCanLiveRefresh ? query.isFetching : false,
+    refresh,
+    manualIdle,
+    canLiveRefresh: effectiveCanLiveRefresh,
+    unavailableReason: effectiveUnavailableReason,
+  };
 }
 
 /** 积分数：一万以上用紧凑写法（「12.3万」「12.3K」） */
@@ -268,6 +548,18 @@ export function workbuddyCardLines(
       );
     }
     return lines;
+  }
+  if (quota.unavailable === "not_current") {
+    return [
+      {
+        key: "workbuddy_not_current",
+        left: Infinity,
+        tone: "muted",
+        text: t("workbuddy.quota.notCurrent", {
+          defaultValue: "切到这个号后才能查额度",
+        }),
+      },
+    ];
   }
   if (quota.unavailable === "not_running" && quota.current) {
     return [
