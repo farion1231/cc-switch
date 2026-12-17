@@ -295,6 +295,18 @@ fn take_scheduled() -> Vec<Sweep> {
         .collect()
 }
 
+/// 删墓碑失败（目标文件被客户端、杀软拦住：Windows 上原子替换报 os error 1175）后
+/// 退避再试的间隔。文件被拴住多半是暂时的，隔几秒基本就过去了；还不行就留着记录和
+/// pending，退出或下次启动时接着删。
+///
+/// 单测里不起后台线程，这个常量只在非测试构建里用（测试自己传间隔）。
+#[cfg_attr(test, allow(dead_code))]
+const TOMBSTONE_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
+
 fn schedule(sweep: Sweep) {
     let id = NEXT_SWEEP.fetch_add(1, Ordering::SeqCst);
     #[cfg(not(test))]
@@ -315,9 +327,12 @@ fn schedule(sweep: Sweep) {
                     };
                     queue.remove(index).1
                 };
-                if let Err(error) = sweep_tombstones(&sweep) {
-                    // 删不掉也无害：Claude Code 读到空串等于没设；记录还在，退出或下次启动时再删
-                    log::warn!("[Claude] 删除切换留下的空值失败，稍后再删: {error}");
+                if let Err(error) = sweep_with_retries(&sweep, &TOMBSTONE_RETRY_DELAYS) {
+                    // 删不掉也无害：Claude Code 读到空串等于没设；记录和 pending 还在，退出或下次启动时再删
+                    log::warn!(
+                        "[Claude] 删除切换留下的空值失败，试了 {} 次，稍后再删: {error}",
+                        TOMBSTONE_RETRY_DELAYS.len() + 1
+                    );
                 }
             });
         if let Err(error) = spawned {
@@ -325,6 +340,33 @@ fn schedule(sweep: Sweep) {
             log::warn!("[Claude] 无法安排删除切换留下的空值，退出或下次启动时再删: {error}");
         }
     }
+}
+
+/// 至少试一次，失败就按 `delays` 退避再试。返回最后一次的错误：调用方（启动、退出）
+/// 看到记录和 pending 还在，下次接着删。
+fn retry_after<T>(
+    delays: &[Duration],
+    mut attempt: impl FnMut() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    match attempt() {
+        Ok(value) => Ok(value),
+        Err(first) => {
+            let mut last = first;
+            for delay in delays {
+                std::thread::sleep(*delay);
+                match attempt() {
+                    Ok(value) => return Ok(value),
+                    Err(error) => last = error,
+                }
+            }
+            Err(last)
+        }
+    }
+}
+
+/// 删除一次，失败（文件被占用）就退避重试，全部失败时返回最后一次的错误。
+fn sweep_with_retries(sweep: &Sweep, delays: &[Duration]) -> Result<(), AppError> {
+    retry_after(delays, || sweep_tombstones(sweep))
 }
 
 /// 不等有效期，把安排下的删除都做完，之后读到的就是落定的 `settings.json`。
@@ -397,8 +439,12 @@ fn sweep_tombstones(sweep: &Sweep) -> Result<(), AppError> {
     {
         return Ok(());
     }
-    if crate::mode::state::pending(&sweep.store, app())?.is_some() {
-        return Ok(());
+    if let Some(pending) = crate::mode::state::pending(&sweep.store, app())? {
+        // 别的操作留下的 pending 补完要靠数据库，这里没有：让开。上一次删除自己失败留下
+        // 的 pending 就靠这次前滚（目标为空），不能拦。
+        if pending.op != op::SWEEP {
+            return Ok(());
+        }
     }
     let keys = read_marker(&sweep.store).map_or_else(|| sweep.keys.clone(), |marker| marker.keys);
     if sweep.file.path.exists() {
@@ -410,7 +456,7 @@ fn sweep_tombstones(sweep: &Sweep) -> Result<(), AppError> {
         crate::mode::operation::run(
             &sweep.store,
             &guard,
-            op::APPLY,
+            op::SWEEP,
             &changes,
             PendingTarget::default(),
             &|_| Ok(()),
@@ -658,6 +704,93 @@ mod tests {
         let started = Instant::now();
         finish_tombstones_before_exit();
         assert!(started.elapsed() < TOMBSTONE_MIN_VISIBLE);
+        assert_eq!(read_live()["env"], json!({ "API_TIMEOUT_MS": "300000" }));
+        assert!(marker().is_none());
+    }
+
+    /// Windows 上独占打开 `settings.json`（别的进程读、写、删都不共享）：这时原子写读不了，
+    /// 和客户端正读着文件、杀软正在扫描时的失败一样。
+    #[cfg(windows)]
+    fn lock_live_exclusively() -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(get_claude_settings_path())
+            .expect("lock settings.json")
+    }
+
+    #[test]
+    fn retry_after_keeps_trying_until_an_attempt_succeeds() {
+        let mut attempts = 0;
+        let value = retry_after(&[Duration::ZERO; 2], || {
+            attempts += 1;
+            if attempts < 3 {
+                return Err(AppError::Config("locked".into()));
+            }
+            Ok(attempts)
+        })
+        .expect("third attempt succeeds");
+        assert_eq!((attempts, value), (3, 3));
+    }
+
+    #[test]
+    fn retry_after_reports_the_last_error_once_the_delays_are_used_up() {
+        let mut attempts = 0;
+        let error = retry_after(&[Duration::ZERO; 2], || {
+            attempts += 1;
+            Err::<(), _>(AppError::Config(format!("locked {attempts}")))
+        })
+        .expect_err("every attempt failed");
+        assert_eq!(attempts, 3);
+        assert!(error.to_string().contains("locked 3"), "{error}");
+    }
+
+    /// 删除自己失败留下的 pending 不能拦住下一轮：下一轮要补完上一次，再删干净。
+    #[test]
+    #[serial]
+    fn a_sweep_that_failed_mid_publish_is_finished_by_the_next_attempt() {
+        let _home = test_home();
+        let db = Database::memory().unwrap();
+        write_live(&custom_live());
+        switch_to(&db, Some(&custom()), &official()).expect("switch");
+        let sweep = take_scheduled().remove(0);
+
+        crate::mode::operation::failpoint::crash_at(Some("published:0"));
+        let failed = sweep_with_retries(&sweep, &[]);
+        crate::mode::operation::failpoint::crash_at(None);
+        assert!(failed.is_err(), "injected crash after publishing");
+        assert!(marker().is_some(), "record stays for the next attempt");
+
+        sweep_with_retries(&sweep, &[]).expect("the next attempt finishes the sweep");
+        assert_eq!(read_live()["env"], json!({ "API_TIMEOUT_MS": "300000" }));
+        assert!(marker().is_none());
+    }
+
+    /// 文件被占用时不再只试一次：退避的几次里解锁了，这一轮就把空值删干净（#10625）。
+    #[cfg(windows)]
+    #[test]
+    #[serial]
+    fn a_locked_settings_file_is_swept_by_a_later_attempt() {
+        let _home = test_home();
+        let db = Database::memory().unwrap();
+        write_live(&custom_live());
+        switch_to(&db, Some(&custom()), &official()).expect("switch");
+        let sweep = take_scheduled().remove(0);
+
+        let locked = lock_live_exclusively();
+        assert!(
+            sweep_with_retries(&sweep, &[]).is_err(),
+            "a locked settings.json cannot be written"
+        );
+        let unlock = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            drop(locked);
+        });
+        sweep_with_retries(&sweep, &[Duration::from_millis(200); 6])
+            .expect("retry after the lock is gone");
+        unlock.join().unwrap();
+
         assert_eq!(read_live()["env"], json!({ "API_TIMEOUT_MS": "300000" }));
         assert!(marker().is_none());
     }

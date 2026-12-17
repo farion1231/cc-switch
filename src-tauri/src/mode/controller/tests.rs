@@ -113,6 +113,43 @@ fn stack_keeps_a_feature_on_only_when_every_member_turns_it_on() {
     );
 }
 
+/// 聚合重写（Stack 模式）不丢路由那家声明的窗口和独有开关：窗口取非 1M 模型里最小的那个，
+/// 各家写的一样时就是那个值（#10625）。
+#[test]
+fn stack_keeps_the_window_and_switches_the_route_declares() {
+    let route = stack_member(
+        "basalt",
+        json!({
+            "ANTHROPIC_MODEL": "basalt-large",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
+            "CLAUDE_CODE_EXTRA_BODY": "{\"x\":1}",
+            "API_TIMEOUT_MS": "300000"
+        }),
+    );
+    let peer = stack_member(
+        "peer",
+        json!({
+            "ANTHROPIC_MODEL": "peer-large",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144"
+        }),
+    );
+    let exclusive = stack_exclusive(&route, &[&peer]);
+    assert_env_str(&exclusive, "CLAUDE_CODE_MAX_CONTEXT_TOKENS", Some("262144"));
+    // 请求体附加只跟默认那家。
+    assert_env_str(&exclusive, "CLAUDE_CODE_EXTRA_BODY", Some("{\"x\":1}"));
+
+    // 有成员没配窗口（Claude Code 按 200K 算）时取那个最小的；等于默认值时就不写键。
+    let unset = stack_member("unset", json!({ "ANTHROPIC_MODEL": "m" }));
+    assert_env_str(
+        &stack_exclusive(&route, &[&peer, &unset]),
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+        None,
+    );
+
+    // 其他 env 键归用户和客户端（与 live 里的一样）：聚合契约不写，也不会切走时删。
+    assert_env_str(&exclusive, "API_TIMEOUT_MS", None);
+}
+
 /// Tool Search 默认开，不写等于开：有一家写了 "false" 就要写 "false"，不能删键（#9442）。
 #[test]
 fn stack_turns_off_tool_search_when_any_member_does() {

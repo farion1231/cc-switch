@@ -219,6 +219,9 @@ pub mod op {
     pub const STACK: &str = "stack";
     /// Codex 改用 CC Switch 生成的模型目录（用户在 Stack 提示上点的）：一律重写客户端。
     pub const CATALOG: &str = "catalog";
+    /// 删掉切换留下的空值（见 `services::provider::claude_direct`）。删不掉时留下的
+    /// pending 下一次删除自己补完：别的操作补完要靠数据库，删除不碰状态。
+    pub const SWEEP: &str = "sweep";
 }
 
 /// 一次操作的写前意图。
