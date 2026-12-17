@@ -4725,10 +4725,10 @@ requires_openai_auth = true`,
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "opencode_go",
-      "https://opencode.ai/zen/go/v1",
+      "https://opencode.ai/inference/go/openai/v1",
       "glm-5.3",
     ),
-    endpointCandidates: ["https://opencode.ai/zen/go/v1"],
+    endpointCandidates: ["https://opencode.ai/inference/go/openai/v1"],
     apiFormat: "openai_chat",
     // OpenCode Zen 网关：统一接受顶层 reasoning_effort（其自家客户端同款参数），
     // 但合法档位逐模型（见各条目 reasoningLevels，镜像 models.dev；opencode

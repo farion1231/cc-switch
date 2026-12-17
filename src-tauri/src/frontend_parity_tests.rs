@@ -28,6 +28,9 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://ark.cn-beijing.volces.com/api/coding",
     "https://ark.cn-beijing.volces.com/api/v3",
     "https://opencode.ai/zen/go/v1",
+    // 官方 2026-10 起展示的当前 OpenAI-compatible 端点（预设默认值已切过来；
+    // 旧 /zen/go/v1 仍在线，识别必须继续命中）。
+    "https://opencode.ai/inference/go/openai/v1",
     "https://opencode.ai/inference/go/anthropic",
     "https://opencode.ai/zen/v1",
     "https://api.commandcode.ai/provider",

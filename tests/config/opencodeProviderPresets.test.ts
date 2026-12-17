@@ -6,6 +6,9 @@ import {
 } from "@/config/opencodeProviderPresets";
 import { openclawProviderPresets } from "@/config/openclawProviderPresets";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
+import { piProviderPresets } from "@/config/piProviderPresets";
+import { detectCodingPlanProvider } from "@/config/codingPlanProviders";
+import { extractCodexBaseUrl } from "@/utils/codexConfigUtils";
 import {
   groupPresetRows,
   presetVersionLayout,
@@ -133,6 +136,37 @@ describe("AWS Bedrock OpenCode Provider Presets", () => {
     for (const model of Object.values(forCoding!.settingsConfig.models)) {
       expect(model.modalities).toBeUndefined();
     }
+  });
+});
+
+describe("OpenCode Go default Base URL", () => {
+  const goBaseUrl = "https://opencode.ai/inference/go/openai/v1";
+
+  it("opencode preset points at the current OpenAI-compatible endpoint", () => {
+    const preset = opencodeProviderPresets.find(
+      (p) => p.name === "OpenCode Go",
+    );
+    expect(preset).toBeDefined();
+    expect(preset!.settingsConfig.options?.baseURL).toBe(goBaseUrl);
+  });
+
+  it("pi preset points at the current OpenAI-compatible endpoint", () => {
+    const preset = piProviderPresets.find((p) => p.name === "OpenCode Go");
+    expect(preset).toBeDefined();
+    expect(preset!.settingsConfig.baseUrl).toBe(goBaseUrl);
+  });
+
+  it("codex preset and its speed-test candidate point at the current endpoint", () => {
+    const preset = codexProviderPresets.find((p) => p.name === "OpenCode Go");
+    expect(preset).toBeDefined();
+    expect(extractCodexBaseUrl(preset!.config)).toBe(goBaseUrl);
+    expect(preset!.endpointCandidates).toEqual([goBaseUrl]);
+  });
+
+  it("the legacy zen/go URL still detects as OpenCode Go", () => {
+    expect(detectCodingPlanProvider("https://opencode.ai/zen/go/v1")).toBe(
+      "opencode_go",
+    );
   });
 });
 
