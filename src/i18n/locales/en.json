@@ -4265,6 +4265,7 @@
   "universalProvider": {
     "duplicate": "Duplicate",
     "duplicatedAndSynced": "Universal provider duplicated and synced",
+    "duplicatedButSyncFailed": "Universal provider duplicated, but sync failed",
     "duplicateError": "Failed to duplicate universal provider",
     "title": "Universal Provider",
     "description": "Universal providers manage Claude, Codex, and Gemini configurations simultaneously. Changes are automatically synced to all enabled apps.",

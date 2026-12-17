@@ -4265,6 +4265,7 @@
   "universalProvider": {
     "duplicate": "複製",
     "duplicatedAndSynced": "通用供應商已複製並同步",
+    "duplicatedButSyncFailed": "通用供應商已複製，但同步失敗",
     "duplicateError": "複製通用供應商失敗",
     "title": "通用供應商",
     "description": "通用供應商可以同時管理 Claude、Codex 和 Gemini 的設定。修改後會自動同步至所有啟用的應用程式。",
