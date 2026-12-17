@@ -1367,7 +1367,7 @@ describe("AppsPage installation channels", () => {
       agy: [3, 2, 2],
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
-      copilot: [7, 7, 6],
+      copilot: [7, 7, 7],
       qoder: [6, 6, qoderWindowsCount],
       qodercn: [5, 5, qoderWindowsCount],
       workbuddy: [0, 0, 0],
