@@ -4264,6 +4264,7 @@
   "universalProvider": {
     "duplicate": "Duplizieren",
     "duplicatedAndSynced": "Universalanbieter dupliziert und synchronisiert",
+    "duplicatedButSyncFailed": "Universalanbieter dupliziert, aber die Synchronisierung ist fehlgeschlagen",
     "duplicateError": "Universalanbieter konnte nicht dupliziert werden",
     "title": "Universalanbieter",
     "description": "Universalanbieter verwalten die Konfigurationen von Claude, Codex und Gemini gleichzeitig. Änderungen werden automatisch mit allen aktivierten Apps synchronisiert.",

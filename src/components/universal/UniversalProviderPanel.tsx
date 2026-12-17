@@ -177,13 +177,6 @@ export function UniversalProviderPanel() {
       };
       try {
         await universalProvidersApi.upsert(duplicated);
-        await universalProvidersApi.sync(duplicated.id);
-        toast.success(
-          t("universalProvider.duplicatedAndSynced", {
-            defaultValue: "统一供应商已复制并同步",
-          }),
-        );
-        loadProviders();
       } catch (error) {
         console.error("Failed to duplicate universal provider:", error);
         toast.error(
@@ -191,7 +184,26 @@ export function UniversalProviderPanel() {
             defaultValue: "复制统一供应商失败",
           }),
         );
+        return;
       }
+
+      // 副本已经存进去了：同步失败只提示，并刷新列表，免得用户以为没复制成功再点一次
+      try {
+        await universalProvidersApi.sync(duplicated.id);
+        toast.success(
+          t("universalProvider.duplicatedAndSynced", {
+            defaultValue: "统一供应商已复制并同步",
+          }),
+        );
+      } catch (error) {
+        console.error("Duplicated universal provider but sync failed:", error);
+        toast.warning(
+          t("universalProvider.duplicatedButSyncFailed", {
+            defaultValue: "统一供应商已复制，但同步失败",
+          }),
+        );
+      }
+      loadProviders();
     },
     [loadProviders, t],
   );

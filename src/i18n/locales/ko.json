@@ -4264,6 +4264,7 @@
   "universalProvider": {
     "duplicate": "복제",
     "duplicatedAndSynced": "범용 공급자가 복제되고 동기화되었습니다.",
+    "duplicatedButSyncFailed": "범용 공급자가 복제되었지만 동기화에 실패했습니다.",
     "duplicateError": "범용 공급자를 복제하지 못했습니다.",
     "title": "범용 공급자",
     "description": "범용 공급자는 Claude, Codex 및 Gemini 설정을 동시에 관리합니다. 변경 사항은 활성화된 모든 앱에 자동으로 동기화됩니다.",

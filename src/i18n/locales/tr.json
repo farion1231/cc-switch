@@ -4177,6 +4177,7 @@
   "universalProvider": {
     "duplicate": "Çoğalt",
     "duplicatedAndSynced": "Evrensel sağlayıcı kopyalandı ve eşitle edildi",
+    "duplicatedButSyncFailed": "Evrensel sağlayıcı kopyalandı ancak eşitleme başarısız oldu",
     "duplicateError": "Evrensel sağlayıcı kopyalanamadı",
     "title": "Evrensel Sağlayıcı",
     "description": "Evrensel sağlayıcılar Claude, Codex ve Gemini yapılandırmalarını aynı anda yönetir. Değişiklikler tüm etkin uygulamalarla otomatik olarak eşitle edilir.",
