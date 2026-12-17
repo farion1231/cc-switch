@@ -18,6 +18,7 @@ import type { Settings, SkillStorageLocation, SkillSyncMethod } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { isWindows } from "@/lib/platform";
 import { useSkillsResync } from "./useSkillsResync";
+import { SkillCopyRecoveryDialog } from "./SkillCopyRecoveryDialog";
 
 interface SkillsStorageSheetProps {
   open: boolean;
@@ -66,7 +67,11 @@ export function SkillsStorageSheet({
   });
   const { data: installedSkills } = useInstalledSkills();
   const { data: ccSwitchDirRaw } = useCcSwitchSkillsDir(open);
-  const { resync, isPending: resyncPending } = useSkillsResync();
+  const {
+    resync,
+    isPending: resyncPending,
+    recoveryDialog,
+  } = useSkillsResync();
 
   const location: SkillStorageLocation =
     settings?.skillStorageLocation ?? "cc_switch";
@@ -315,6 +320,8 @@ export function SkillsStorageSheet({
           </Button>
         </div>
       </V7Dialog>
+
+      <SkillCopyRecoveryDialog {...recoveryDialog} />
 
       <V7ConfirmDialog
         open={confirmMove}

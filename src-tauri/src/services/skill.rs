@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
@@ -298,6 +298,19 @@ pub struct ZipInstallResult {
 pub struct SkillSyncFailure {
     pub directory: String,
     pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<SkillCopyRecovery>,
+}
+
+/// 未建档副本的冲突快照。确认后重新解析路径并比对整份快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillCopyRecovery {
+    skill_id: String,
+    installed_at: i64,
+    destination: String,
+    source_hash: String,
+    destination_hash: String,
 }
 
 /// 「立即重新同步」里单个应用的结果
@@ -1512,7 +1525,7 @@ impl SkillService {
         let pi_dir = Self::get_app_skills_dir(&AppType::Pi)?;
         let pi_uses_old_ssot = Self::paths_alias(&old_dir, &pi_dir);
         let mut pi_deployments = Vec::new();
-        let mut mcode_deployments = Vec::new();
+        let mut app_deployments = Vec::new();
         let mut pi_native_sources = Vec::new();
         let mut result = MigrationResult {
             migrated_count: 0,
@@ -1573,7 +1586,7 @@ impl SkillService {
                             .ok()
                             .flatten()
                     {
-                        mcode_deployments.push((directory.clone(), destination, deployment, app));
+                        app_deployments.push((directory.clone(), destination, deployment, app));
                     }
                 }
             }
@@ -1588,7 +1601,7 @@ impl SkillService {
             .ok()
             .flatten()
             {
-                mcode_deployments.push((
+                app_deployments.push((
                     directory.clone(),
                     omp_destination,
                     deployment,
@@ -1625,7 +1638,7 @@ impl SkillService {
         // 3. 文件移动完成后才持久化设置
         crate::settings::set_skill_storage_location(target)?;
 
-        for (directory, destination, deployment, app) in mcode_deployments {
+        for (directory, destination, deployment, app) in app_deployments {
             let source = new_dir.join(&directory);
             if let Err(err) = Self::refresh_pi_skill_destination(
                 &source,
