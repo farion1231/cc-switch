@@ -2964,10 +2964,22 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
     }
 
     let mut candidates = Vec::new();
-    let mut queue = VecDeque::from([PricingCandidate {
-        model_id: cleaned,
+    // 冒号既可能是 OpenRouter 风格的变体后缀（`:free` / `:thinking`），也可能是
+    // 用户自定义的命名空间前缀（CLIProxyAPI 的 `cn:kimi-k3.1-pro`）。清洗只保留
+    // 冒号前的部分，会让后者被截成 `cn` 而永远查不到价。因此先尝试保留冒号的
+    // 完整 ID，再回退到清洗后的候选；FIFO 让更具体的 ID 先被精确匹配。
+    let normalized = normalize_model_id_for_pricing(model_id);
+    let mut queue = VecDeque::new();
+    if cleaned != normalized {
+        queue.push_back(PricingCandidate {
+            model_id: cleaned,
+            allow_prefix_match: true,
+        });
+    }
+    queue.push_front(PricingCandidate {
+        model_id: normalized,
         allow_prefix_match: true,
-    }]);
+    });
     // Some gateways shorten a vendor-named model behind the vendor namespace
     // (TokenPlus `minimax/m3.1-flash` for `minimax-m3.1-flash`). Cleaning drops the
     // namespace, so rejoin it as an exact-only fallback.
@@ -3072,13 +3084,23 @@ pub(crate) fn codex_pricing_model(model: &str) -> String {
     strip_model_date_suffix(&model).unwrap_or(model)
 }
 
+/// 去掉 `/` 命名空间与 `:` 变体后缀后的模型 ID（如 `openrouter/anthropic/claude-haiku-4.5:free`
+/// -> `claude-haiku-4.5`）。
 fn clean_model_id_for_pricing(model_id: &str) -> String {
+    let normalized = normalize_model_id_for_pricing(model_id);
+    normalized
+        .split(':')
+        .next()
+        .unwrap_or(&normalized)
+        .to_string()
+}
+
+/// 仅做与定价无关的格式归一化：去掉 `/` 命名空间、`@` 版本标记与 1M 上下文标记，
+/// 统一小写；保留冒号，供 `model_pricing_candidates` 作为更具体的候选优先尝试。
+fn normalize_model_id_for_pricing(model_id: &str) -> String {
     let normalized = model_id
         .rsplit_once('/')
         .map_or(model_id, |(_, r)| r)
-        .split(':')
-        .next()
-        .unwrap_or(model_id)
         .trim()
         .replace('@', "-")
         .to_ascii_lowercase();
