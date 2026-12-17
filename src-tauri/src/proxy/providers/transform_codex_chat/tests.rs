@@ -2774,6 +2774,154 @@ fn command_sessions_snapshot_never_separates_a_tool_call_from_its_result() {
     assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
 }
 
+const TIME_REMINDER_T0: &str =
+    "<current_time_reminder>It is 2026-01-01 00:00:00 UTC.</current_time_reminder>";
+const TIME_REMINDER_T1: &str =
+    "<current_time_reminder>It is 2026-01-01 00:05:00 UTC.</current_time_reminder>";
+const TIME_REMINDER_T2: &str =
+    "<current_time_reminder>It is 2026-01-01 00:10:00 UTC.</current_time_reminder>";
+
+#[test]
+fn current_time_reminders_never_rewrite_the_sent_prefix() {
+    // #10649: each entry is what one request adds to the history.
+    let message = |role: &str, text: &str| json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]});
+    let call = |id: &str| json!({"type": "function_call", "call_id": id, "name": "exec_command", "arguments": "{}"});
+    let output = |id: &str| json!({"type": "function_call_output", "call_id": id, "output": "ok"});
+    let steps = [
+        vec![
+            message("developer", "Permissions: read-only"),
+            message("user", "build"),
+        ],
+        vec![
+            call("c1"),
+            output("c1"),
+            message("developer", TIME_REMINDER_T0),
+        ],
+        vec![
+            call("c2"),
+            output("c2"),
+            message("developer", TIME_REMINDER_T1),
+        ],
+        vec![
+            message("user", "hurry"),
+            message("developer", TIME_REMINDER_T2),
+        ],
+    ];
+
+    for model in ["gemini-4-neon", "kimi-k3", "deepseek-v4", "MiniMax-M2.7"] {
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model": model, "instructions": "You are Codex.", "input": input});
+            let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
+            let messages = result["messages"].as_array().unwrap().clone();
+            assert_eq!(&messages[..previous.len()], &previous[..], "{model}");
+            assert_eq!(
+                messages[0]["content"], "You are Codex.\n\nPermissions: read-only",
+                "{model}"
+            );
+            previous = messages;
+        }
+
+        assert!(previous[1..].iter().all(|m| m["role"] != "system"));
+        assert_eq!(previous[3]["role"], "tool");
+        assert_eq!(previous[3]["content"], format!("ok\n\n{TIME_REMINDER_T0}"));
+        assert_eq!(previous[5]["role"], "tool");
+        assert_eq!(previous[5]["content"], format!("ok\n\n{TIME_REMINDER_T1}"));
+        let all = json!(previous).to_string();
+        assert_eq!(all.matches("<current_time_reminder>").count(), 3, "{model}");
+    }
+}
+
+#[test]
+fn current_time_reminder_never_separates_a_tool_call_from_its_result() {
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "system", "content": TIME_REMINDER_T0}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+    ]);
+    let roles: Vec<&str> = out.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
+}
+
+#[test]
+fn current_time_reminder_is_matched_as_a_whole_message() {
+    assert!(is_current_time_reminder(TIME_REMINDER_T0));
+    assert!(is_current_time_reminder(
+        "<current_time_reminder>current_time_reminder: 2026-01-01</current_time_reminder>"
+    ));
+    assert!(!is_current_time_reminder(&format!(
+        "{TIME_REMINDER_T0}\nPermissions: read-only"
+    )));
+    assert!(!is_current_time_reminder(&format!(
+        "{TIME_REMINDER_T0}\n{TIME_REMINDER_T1}"
+    )));
+    assert!(!is_current_time_reminder(&format!(
+        "{TIME_REMINDER_T0}\nPermissions: read-only\n{TIME_REMINDER_T1}"
+    )));
+    assert!(!is_current_time_reminder(
+        "<current_time_reminder>\nIt is 2026-01-01 00:00:00 UTC."
+    ));
+
+    // Merged with a real instruction, it keeps head-merge behavior as before.
+    let mixed = format!("{TIME_REMINDER_T0}\nPermissions: read-only");
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+        json!({"role": "system", "content": mixed}),
+    ]);
+    assert_eq!(out[0]["content"], format!("S1\n\n{mixed}"));
+    assert_eq!(out[3]["content"], "ok");
+}
+
+#[test]
+fn turn_one_current_time_reminder_after_user_preserves_prefix() {
+    // Issue #10649 offline repro shape: Turn 1 ends with a standalone reminder after user.
+    let message = |role: &str, text: &str| json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]});
+    let call = |id: &str| json!({"type": "function_call", "call_id": id, "name": "exec_command", "arguments": "{}"});
+    let output = |id: &str| json!({"type": "function_call_output", "call_id": id, "output": "ok"});
+
+    let turn_1 = json!({
+        "model": "deepseek-v4",
+        "instructions": "base",
+        "input": [
+            message("user", "task"),
+            message("developer", TIME_REMINDER_T0),
+        ]
+    });
+    let turn_2 = json!({
+        "model": "deepseek-v4",
+        "instructions": "base",
+        "input": [
+            message("user", "task"),
+            message("developer", TIME_REMINDER_T0),
+            call("c1"),
+            output("c1"),
+            message("developer", TIME_REMINDER_T1),
+        ]
+    });
+
+    let res_1 = responses_to_chat_completions_with_reasoning(turn_1, None, true).unwrap();
+    let res_2 = responses_to_chat_completions_with_reasoning(turn_2, None, true).unwrap();
+    let msg_1 = res_1["messages"].as_array().unwrap();
+    let msg_2 = res_2["messages"].as_array().unwrap();
+
+    assert_eq!(msg_1[0]["content"], "base");
+    assert_eq!(msg_2[0]["content"], "base");
+    assert_eq!(&msg_2[..msg_1.len()], msg_1.as_slice());
+    assert_eq!(
+        msg_2[2],
+        json!({"role": "user", "content": TIME_REMINDER_T0})
+    );
+    assert_eq!(msg_2[4]["role"], "tool");
+    assert_eq!(msg_2[4]["content"], format!("ok\n\n{TIME_REMINDER_T1}"));
+}
+
 #[test]
 fn responses_request_to_chat_passes_reasoning_content_back_to_assistant_message() {
     let input = json!({
