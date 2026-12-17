@@ -130,14 +130,10 @@
     "fullSettingsHint": "完整的 Claude Code settings.json 配置内容",
     "hideAttribution": "隐藏 AI 署名",
     "hideAttributionHelp": "Claude Code 生成的提交和 PR 不再带 Co-Authored-By 署名和会话链接。全局设置，对所有供应商生效。",
-    "enableToolSearch": "显式启用 Tool Search",
-    "enableToolSearchHelp": "勾选会为这张卡写入 ENABLE_TOOL_SEARCH=\"true\"，让 Claude Code 按需加载 MCP 工具。取消勾选会移除该项，恢复 Claude Code 的默认行为。要明确关闭，请在下方 JSON 的 env 中将 ENABLE_TOOL_SEARCH 设为 \"false\"。",
     "disableAutoUpgrade": "禁用自动升级",
     "disableAutoUpgradeHelp": "Claude Code 保持当前版本，不再自动更新，需要时手动运行 claude update。全局设置。",
-    "disableArtifact": "禁用 Artifact 工具",
-    "disableArtifactHelp": "不把 Artifact 工具发给模型。部分第三方网关会因它的 schema 对每个请求报 400。随供应商切换。",
     "disableAutoModeServer": "关闭 auto mode 服务端检查",
-    "disableAutoModeServerHelp": "网关不支持服务端检查，auto mode 每个会话会先停下提示一次「不符合条件」，回车后改用本机检查。勾选后直接用本机检查，不再提示。官方端点不要勾选。",
+    "disableAutoModeServerHelp": "网关不支持服务端检查，auto mode 每个会话会先停下提示一次「不符合条件」，回车后改用本机检查。勾选后直接用本机检查，不用再按回车。Claude Code 的本机检查将在 2027 年 2 月 16 日前停用，之后此项不再起作用。官方端点不要勾选。",
     "keyFieldsHint": "地址、Key、模型、上下文窗口和兼容开关随供应商切换；其余字段是 Claude Code 全局设置，保存后对所有供应商生效。",
     "inactiveFieldsHint": "这些是旧版存进卡里的设置，现在切换不会写出去。点一下加入上方，保存后对所有供应商生效。",
     "addToGlobalSettings": "加入全局设置"
@@ -2001,6 +1997,7 @@
       "fluxa": "FluxA 与百度智能云联合推出 AgenticPlan，让 AI Agent 能自主购买、管理和使用模型、API 与工具。内含百度千帆 TokenPlan，低至 6 折，可使用 DeepSeek V4、GLM 5.2、Kimi 等旗舰模型，并获赠 FluxA AgentMarket API 调用额度，解锁搜索、数据抓取、社交媒体、金融、加密、生图、视频等 13000+ 付费 API。",
       "88api": "88API 是由香港企业运营的一站式多模型 API 平台，通过统一接口接入文本、图片、语音和视频模型，支持国际主流付款方式，可提供发票，提供企业级稳定服务。通过专属链接注册可获取专属赠送额度！",
       "modelflare": "Modelflare 是稳定、低成本的 AI 模型网关，一个 Key 即可调用 GPT、Claude、Gemini、Grok 等主流模型。CC Switch 用户专享福利：首次充值使用优惠码 \"CCSWITCH\" 可享 9 折优惠！",
+      "modelgo": "首充最高赠 25 美元，享 5 折 DeepSeek V4.1 Flash 1214",
       "alltokens": "AllTokens 秉持「稳定为基，真实为本」，致力于让每一次 AI 调用都稳定、真实、值得托付：服务可靠、计费透明，一个平台接入 GPT、Claude、Gemini、Grok、DeepSeek、GLM、Kimi 等主流模型，按量计费、支持配额上限。注册即送 1 美元体验金！",
       "alltokens_si": "AllTokens SI 秉持「稳定为基，真实为本」，是专为企业打造的 AI Token 中转与团队协作平台：成员、密钥、用量与余额统一纳入企业控制台，以清晰的权限与额度配置，让团队协作有据可查、安心可控。",
       "openmodel": "OpenModel 为 Codex 和 Claude Code 提供客户端专属折扣，所支持的模型通过 Codex 调用最高优惠 90%、通过 Claude Code 调用最高优惠 60%。CC Switch 用户通过此链接注册并使用优惠码 \"cc-switch\"，即可享受首次充值九折优惠！",
@@ -2135,7 +2132,7 @@
     "modelMetadataFilledMany": "已补全 {{count}} 个模型的上下文等参数（来源：{{source}}），请核对",
     "gptContextWindowHint": "中转站的 GPT 多来自 ChatGPT 订阅，窗口只有 272K。窗口写大了不会提前压缩，等上游拒收时这一轮会失败；确认这家支持更大窗口再这样填。",
     "modelMetadataSourcePreset": "预设",
-    "modelMetadataSourceBoth": "预设和 models.dev",
+    "modelMetadataSourceBoth": "预设和 {{source}}",
     "modelPicker": {
       "title": "选择模型",
       "lead": "勾选的模型会加入列表，取消勾选会从列表中移除。",
@@ -2775,13 +2772,13 @@
     "editPricing": "编辑定价",
     "pricingAdded": "定价已添加",
     "pricingUpdated": "定价已更新",
-    "importFromModelsDev": "从 models.dev 导入",
-    "modelsDevHint": "无需手动填写，可从 models.dev 选择模型定价",
-    "modelsDevPickerTitle": "从 models.dev 导入定价",
+    "importFromModelsDev": "从 {{source}} 导入",
+    "modelsDevHint": "无需手动填写，可从 {{source}} 选择模型定价",
+    "modelsDevPickerTitle": "从 {{source}} 导入定价",
     "modelsDevPickerDesc": "选择要导入的模型（价格单位：USD / 百万 tokens），每次导入一个",
     "modelsDevSearchPlaceholder": "搜索模型或供应商（全量搜索）...",
     "modelsDevAllProviders": "全部供应商",
-    "modelsDevLoadError": "加载 models.dev 数据失败",
+    "modelsDevLoadError": "加载 {{source}} 数据失败",
     "modelsDevRetry": "重试",
     "modelsDevImportButton": "导入",
     "modelsDevImporting": "导入中...",
@@ -2790,12 +2787,12 @@
     "modelsDevTruncated": "仅显示前 {{shown}} 条，共 {{total}} 条结果，请缩小搜索范围",
     "modelsDevDefaultHint": "默认展示最新发布的 {{shown}} 个模型（共 {{total}} 个），输入关键字可全量搜索",
     "modelsDevAutoSync": {
-      "title": "自动同步 models.dev 定价",
+      "title": "自动同步 {{source}} 定价",
       "description": "开启后，CC Switch 会在启动时定期拉取所选模型的最新价格，并保存到本地定价文件。",
       "enabled": "已开启",
       "disabled": "已关闭",
       "enableConfirmTitle": "开启自动同步定价？",
-      "enableConfirmMessage": "开启后，CC Switch 会在启动时定期从 models.dev 更新所选模型的价格（最多每 6 小时一次）。同一模型 ID 的软件内置价格和手动设置价格都会被覆盖。",
+      "enableConfirmMessage": "开启后，CC Switch 会在启动时定期从 {{source}} 更新所选模型的价格（最多每 6 小时一次）。同一模型 ID 的软件内置价格和手动设置价格都会被覆盖。",
       "enableConfirmAction": "开启自动同步",
       "configure": "选择模型",
       "configureTitle": "选择自动同步定价的模型",
@@ -2991,8 +2988,9 @@
       "configurePricing": "配置模型定价"
     },
     "pricing": {
-      "modelsDevTitle": "models.dev 同步 · {{status}}",
-      "modelsDevHelpTitle": "models.dev 同步怎么工作",
+      "sourceLabel": "定价数据源",
+      "modelsDevTitle": "{{source}} 同步 · {{status}}",
+      "modelsDevHelpTitle": "{{source}} 同步怎么工作",
       "modelsDevHelp": "启动时拉取所选模型的最新价格，最多每 6 小时一次；可以自动包含常用模型。",
       "lastSync": "上次同步 {{time}}",
       "commonIncluded": "含常用模型",
@@ -3017,7 +3015,7 @@
     "nextMonth": "下个月",
     "settings": {
       "title": "用量设置",
-      "pricingSummary": "按模型设置每百万 Tokens 的价格，可从 models.dev 同步",
+      "pricingSummary": "按模型设置每百万 Tokens 的价格，可从 models.dev / modelinfo.dev 同步",
       "managePricing": "管理定价…"
     }
   },
@@ -4243,7 +4241,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "同步模型定价失败",
-      "description": "CC Switch 会定期从 models.dev 拉取模型价格，用来计算用量费用，这次没有成功：{{detail}}。不影响其他功能。"
+      "description": "CC Switch 会定期从 {{source}} 拉取模型价格，用来计算用量费用，这次没有成功：{{detail}}。不影响其他功能。"
     },
     "networkError": "连不上服务器",
     "mute": "不再提示",

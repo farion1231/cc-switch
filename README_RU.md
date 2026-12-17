@@ -90,6 +90,11 @@ Kimi K3.1 Pro — самая мощная на сегодня открытая �
 </tr>
 
 <tr>
+<td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
+<td>Благодарим ModelGo за спонсорство этого проекта! ModelGo — универсальная платформа-агрегатор ИИ-моделей. Один API-ключ открывает доступ к Claude, GPT, Gemini, DeepSeek и другим популярным моделям, а также к моделям для изображений, речи и видео. Платформа совместима с протоколами OpenAI и Anthropic и легко подключается к Claude Code, Codex, Cursor и другим инструментам. Доступность сервиса — 99,99%, техподдержка работает круглосуточно. Стоимость каждого вызова видна отдельно, есть наглядная панель мониторинга, управление бюджетом и лимитами расходов. 🎁 Зарегистрируйтесь по <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">этой ссылке</a> и получите скидку 50% на новейшую DeepSeek V4.1 Flash (версия 1214), а также бонус до $25 при первом пополнении!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Благодарим OpenModel за спонсорство этого проекта! OpenModel предлагает скидки для конкретных клиентов — до 90% для Codex и 60% для Claude Code на поддерживаемые модели, помогая разработчикам сократить расходы на API, не меняя привычный способ работы. Просто подключите свой API-ключ OpenModel и продолжайте пользоваться Codex или Claude Code как обычно — поддерживаемые клиенты определяются автоматически, а маршруты со скидкой применяются без дополнительных параметров и ручной маршрутизации. Вы также можете настроить поведение резервного переключения для каждого API-ключа, выбрав, продолжать ли по стандартной цене или остановиться, если маршрут со скидкой временно недоступен. Пользователи CC Switch могут зарегистрироваться по <a href="https://www.openmodel.ai?ref=cc-switch">этой ссылке</a> и использовать промокод <strong>"cc-switch"</strong>, чтобы получить скидку 10% на первое пополнение.</td>
 </tr>

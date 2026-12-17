@@ -301,7 +301,8 @@ static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
         .official_update("update"),
-    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot"),
+    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot")
+        .npm_prerelease(&["prerelease"]),
     // `codebuddy update` 无交互确认：按自身安装方式升级（npm 会用 `--prefix` 钉在正在运行的
     // 那份上，pnpm/bun 各用自己的命令，原生版走官方 installer），装完核对版本；失败或认不出
     // 安装方式（会提示手动 `npm install -g`）时 exit 1，由 `|| <npm fallback>` 兜底。
@@ -623,89 +624,94 @@ pub async fn get_tool_installation_updates(
                     .then(|| global_node_package_version(&selected, launcher, &install.real))
                     .flatten();
                 let plan = plan_selected_tool_update(&selected, &install);
-                (install, package_version, plan)
+                let can_check_latest = install.runnable
+                    && (plan.is_some()
+                        || tool_version::installation_supports_update_check(
+                            &selected,
+                            launcher,
+                            &install.real,
+                            install.version.as_deref(),
+                        ));
+                (install, package_version, plan, can_check_latest)
             })
             .collect::<Vec<_>>()
     })
     .await
     .map_err(|error| error.to_string())?;
     let client = crate::proxy::http_client::get();
-    Ok(futures::future::join_all(
-        installs
-            .into_iter()
-            .map(|(install, package_version, plan)| {
-                let client = &client;
-                let tool = &tool;
-                async move {
-                    let latest_version = if include_latest.unwrap_or(true)
-                        && (check_selected || plan.is_some())
-                        && install.runnable
+    Ok(futures::future::join_all(installs.into_iter().map(
+        |(install, package_version, plan, can_check_latest)| {
+            let client = &client;
+            let tool = &tool;
+            async move {
+                let latest_version = if include_latest.unwrap_or(true)
+                    && (check_selected || plan.is_some())
+                    && can_check_latest
+                {
+                    latest_version_for_installation(
+                        client,
+                        tool,
+                        Path::new(&install.path),
+                        &install.real,
+                        install.version.as_deref(),
+                    )
+                    .await
+                } else {
+                    None
+                };
+                // The npm-family plan installs @latest. A newer prerelease shown by
+                // discovery does not authorize that plan to install stable.
+                let plan = plan
+                    .and_then(|plan| {
+                        if is_node_package_manager_source(&plan.source) && latest_version.is_some()
+                        {
+                            plan_selected_tool_update_for_version(
+                                tool,
+                                &install,
+                                latest_version.as_deref(),
+                            )
+                        } else {
+                            Some(plan)
+                        }
+                    })
+                    .filter(|plan| {
+                        !is_node_package_manager_source(&plan.source)
+                            || !latest_version
+                                .as_deref()
+                                .is_some_and(tool_version::version_is_prerelease)
+                    });
+                let update_blocked_by_node = match (
+                    plan.as_ref(),
+                    install.version.as_deref(),
+                    latest_version.as_deref(),
+                ) {
+                    (Some(plan), Some(current), Some(target))
+                        if plan.source == "npm"
+                            && tool_version::compare_semver(current, target)
+                                == Some(std::cmp::Ordering::Less) =>
                     {
-                        latest_version_for_installation(
+                        tool_node_requirement::selected_npm_update_node_gap(
                             client,
                             tool,
-                            Path::new(&install.path),
-                            &install.real,
-                            install.version.as_deref(),
+                            PathBuf::from(&install.path),
+                            install.real.clone(),
+                            target,
                         )
                         .await
-                    } else {
-                        None
-                    };
-                    // The npm-family plan installs @latest. A newer prerelease shown by
-                    // discovery does not authorize that plan to install stable.
-                    let plan = plan
-                        .and_then(|plan| {
-                            if is_node_package_manager_source(&plan.source)
-                                && latest_version.is_some()
-                            {
-                                plan_selected_tool_update_for_version(
-                                    tool,
-                                    &install,
-                                    latest_version.as_deref(),
-                                )
-                            } else {
-                                Some(plan)
-                            }
-                        })
-                        .filter(|plan| {
-                            !is_node_package_manager_source(&plan.source)
-                                || !latest_version
-                                    .as_deref()
-                                    .is_some_and(tool_version::version_is_prerelease)
-                        });
-                    let update_blocked_by_node = match (
-                        plan.as_ref(),
-                        install.version.as_deref(),
-                        latest_version.as_deref(),
-                    ) {
-                        (Some(plan), Some(current), Some(target))
-                            if plan.source == "npm"
-                                && tool_version::compare_semver(current, target)
-                                    == Some(std::cmp::Ordering::Less) =>
-                        {
-                            tool_node_requirement::selected_npm_update_node_gap(
-                                client,
-                                tool,
-                                PathBuf::from(&install.path),
-                                install.real.clone(),
-                                target,
-                            )
-                            .await
-                        }
-                        _ => None,
-                    };
-                    ToolInstallationUpdate {
-                        real_path: install.real.clone(),
-                        installation: install,
-                        package_version,
-                        latest_version,
-                        update_blocked_by_node,
-                        plan,
                     }
+                    _ => None,
+                };
+                ToolInstallationUpdate {
+                    real_path: install.real.clone(),
+                    installation: install,
+                    package_version,
+                    latest_version,
+                    update_blocked_by_node,
+                    plan,
                 }
-            }),
-    )
+            }
+        },
+    ))
     .await)
 }
 
@@ -765,16 +771,73 @@ struct AppInstaller {
     command: String,
 }
 
+type InstallCatalogue = HashMap<String, HashMap<String, AppInstaller>>;
+
+static INSTALLERS: LazyLock<Result<InstallCatalogue, serde_json::Error>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../src/config/appInstallers.json")));
+
+pub(super) fn current_install_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+pub(super) fn app_has_direct_installer(tool: &str, method: &str, platform: &str) -> bool {
+    INSTALLERS
+        .as_ref()
+        .ok()
+        .and_then(|catalogue| catalogue.get(tool))
+        .and_then(|channels| channels.get(method))
+        .is_some_and(|installer| installer.platforms.iter().any(|target| target == platform))
+}
+
+/// Whether `tool` documents `channel` on `platform` in CC Switch's install catalog
+/// (`appInstallers.json` + `installCommands.ts`). Undocumented channels stay unmanaged
+/// and skip update checks/actions.
+pub(super) fn tool_documents_install_channel(tool: &str, channel: &str, platform: &str) -> bool {
+    match channel {
+        "npm" => ["npm", "npm-legacy", "npm-modern"]
+            .into_iter()
+            .any(|method| app_has_direct_installer(tool, method, platform)),
+        "volta" | "nvm" | "fnm" => tool_documents_install_channel(tool, "npm", platform),
+        "pnpm" => ["pnpm", "pnpm-build"]
+            .into_iter()
+            .any(|method| app_has_direct_installer(tool, method, platform)),
+        "yarn" | "bun" | "curl" => app_has_direct_installer(tool, channel, platform),
+        "homebrew" => {
+            app_has_direct_installer(tool, "homebrew", platform)
+                || (platform == "linux" && tool == "copilot")
+        }
+        "powershell" => {
+            app_has_direct_installer(tool, "powershell", platform)
+                || app_has_direct_installer(tool, "cmd", platform)
+        }
+        "scoop" => platform == "windows" && matches!(tool, "claude" | "codex" | "opencode"),
+        "winget" => {
+            platform == "windows"
+                && matches!(tool, "claude" | "codex" | "grok" | "opencode" | "copilot")
+        }
+        "choco" => platform == "windows" && tool == "opencode",
+        "vite" => tool == "opencode",
+        "mise" => tool == "opencode" || (matches!(platform, "macos" | "linux") && tool == "omp"),
+        "nix" => {
+            matches!(platform, "macos" | "linux") && matches!(tool, "openclaw" | "hermes" | "omp")
+        }
+        "macports" => platform == "macos" && tool == "gemini",
+        "msi" => platform == "windows" && tool == "copilot",
+        _ => false,
+    }
+}
+
 fn app_install_command(
     app: &str,
     method: InstallMethod,
     platform: &str,
 ) -> Result<&'static str, String> {
-    type InstallCatalogue = HashMap<String, HashMap<String, AppInstaller>>;
-    static INSTALLERS: LazyLock<Result<InstallCatalogue, serde_json::Error>> =
-        LazyLock::new(|| {
-            serde_json::from_str(include_str!("../../../src/config/appInstallers.json"))
-        });
     let method = match method {
         InstallMethod::Curl => "curl",
         InstallMethod::Homebrew => "homebrew",
@@ -4082,5 +4145,55 @@ mod tests {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[test]
+    fn tool_documents_install_channel_matches_official_catalog() {
+        for (tool, channel, platform, expected) in [
+            ("claude", "npm", "windows", true),
+            ("claude", "scoop", "windows", true),
+            ("claude", "winget", "windows", true),
+            ("claude", "choco", "windows", false),
+            ("codex", "scoop", "windows", true),
+            ("codex", "winget", "windows", true),
+            ("opencode", "vite", "macos", true),
+            ("opencode", "vite", "windows", true),
+            ("opencode", "choco", "windows", true),
+            ("opencode", "scoop", "windows", true),
+            ("opencode", "homebrew", "macos", true),
+            ("openclaw", "bun", "macos", true),
+            ("openclaw", "bun", "windows", false),
+            ("openclaw", "nix", "linux", true),
+            ("openclaw", "nix", "windows", false),
+            ("mcode", "npm", "windows", true),
+            ("mcode", "bun", "macos", false),
+            ("mcode", "pnpm", "windows", false),
+            ("dsh", "yarn", "macos", false),
+            ("dsh", "bun", "windows", true),
+            ("hermes", "nix", "macos", true),
+            ("hermes", "npm", "macos", false),
+            ("agy", "homebrew", "macos", true),
+            ("agy", "homebrew", "linux", false),
+            ("agy", "npm", "windows", false),
+            ("omp", "scoop", "windows", false),
+            ("omp", "nix", "linux", true),
+            ("omp", "mise", "macos", true),
+            ("omp", "mise", "windows", false),
+            ("gemini", "macports", "macos", true),
+            ("gemini", "macports", "linux", false),
+            ("copilot", "winget", "windows", true),
+            ("copilot", "msi", "windows", true),
+            ("copilot", "msi", "macos", false),
+            ("claude", "msi", "windows", false),
+            ("copilot", "homebrew", "macos", true),
+            ("copilot", "homebrew", "linux", true),
+            ("copilot", "homebrew", "windows", false),
+        ] {
+            assert_eq!(
+                tool_documents_install_channel(tool, channel, platform),
+                expected,
+                "{tool} {channel} {platform}"
+            );
+        }
     }
 }

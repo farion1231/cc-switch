@@ -33,6 +33,7 @@ import _hermes from "./hermes.png";
 import _huoshan from "./huoshan.png";
 import _ikuncode from "./ikuncode.jpg";
 import _modelflare from "./modelflare.jpg";
+import _modelgo from "./modelgo.svg?url";
 import _nekocode from "./nekocode-icon.png";
 import _openmodel from "./openmodel.jpg";
 import _ospreyai from "./ospreyai.png";
@@ -197,6 +198,7 @@ export const iconUrls: Record<string, string> = {
   huoshan: _huoshan,
   ikuncode: _ikuncode,
   modelflare: _modelflare,
+  modelgo: _modelgo,
   nekocode: _nekocode,
   openmodel: _openmodel,
   ospreyai: _ospreyai,

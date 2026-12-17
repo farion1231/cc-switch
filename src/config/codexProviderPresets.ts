@@ -699,6 +699,24 @@ requires_openai_auth = true`,
     icon: "runapi",
   },
   {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    // 文档 modelgo.ai/docs/agents/codex：base_url 带 /v1、wire_api=responses；
+    // gpt-6.2-sol 的模型页声明支持 Responses（2026-12-16），未用真 Key 验证
+    config: generateThirdPartyConfig(
+      "modelgo",
+      "https://api.modelgo.ai/v1",
+      "gpt-6.2-sol",
+    ),
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",

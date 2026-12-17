@@ -213,6 +213,34 @@ describe("新增对话框的草稿投影", () => {
     ).toEqual(models && ["low", "medium", "high", "xhigh"]);
   });
 
+  it("Chat 格式的预设：Antigravity 走 OpenAI 网关，Gemini CLI 不显示", async () => {
+    const bases: Base[] = [];
+    const onSubmit = vi.fn();
+    const { unmount } = renderForm("agy", bases, onSubmit);
+    await nextBase(bases, 0);
+
+    const seen = bases.length;
+    clickPreset("ModelGo");
+    await nextBase(bases, seen);
+    fireEvent.change(document.getElementById("apiKey")!, {
+      target: { value: "fixture-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    const settings = JSON.parse(onSubmit.mock.calls[0][0].settingsConfig);
+    expect(settings.env.GOOGLE_GEMINI_BASE_URL).toBe("https://api.modelgo.ai");
+    expect(settings.gateway.wireProtocol).toBe("openai");
+    expect(settings.gateway.defaultModel).toBe("gemini-4-hydrogen");
+    unmount();
+
+    const geminiBases: Base[] = [];
+    renderForm("gemini", geminiBases);
+    await nextBase(geminiBases, 0);
+    expect(screen.getAllByText("PackyCode")).not.toHaveLength(0);
+    expect(screen.queryByText("ModelGo")).not.toBeInTheDocument();
+  });
+
   it("Grok Build：选预设后显示投影内容，切到官方卡作废底", async () => {
     const bases: Base[] = [];
     renderForm("grokbuild", bases);

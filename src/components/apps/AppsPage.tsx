@@ -1385,8 +1385,7 @@ function ToolRow({
           : null
         : selectedIsNonDefault
           ? null
-          : (isOutdated || (manualUpdate && hasNewVersion)) &&
-              info?.latest_version
+          : hasNewVersion && info?.latest_version
             ? info.latest_version
             : null;
   const primaryNodeGap =
@@ -1402,10 +1401,17 @@ function ToolRow({
     broken ||
     (!usesWsl &&
       Boolean(primaryInstall && !primaryInstall.runnable && !desktopManaged));
+  const primaryUnmanaged = selectedIsNonDefault
+    ? Boolean(primaryDetail && !primaryDetail.plan)
+    : Boolean(nativeReport?.unmanaged) && !primaryUpdatePlan;
   const showManualUpdate =
-    manualUpdate &&
     installed &&
-    (hasNewVersion || (tool === "opencode" && !info?.latest_version));
+    !desktopManaged &&
+    !primaryNodeGap &&
+    ((manualUpdate &&
+      (Boolean(displayLatestVersion) ||
+        (tool === "opencode" && !info?.latest_version))) ||
+      (primaryUnmanaged && Boolean(displayLatestVersion)));
   const action:
     | Exclude<ToolLifecycleAction, "uninstall">
     | "manual-update"
@@ -1921,6 +1927,11 @@ function ToolRow({
                     : undefined;
                   const copyVersion =
                     install.version ?? detail?.package_version;
+                  const copyHasUpdate = Boolean(
+                    independent &&
+                      detail?.latest_version &&
+                      isUpdateAvailable(copyVersion, detail.latest_version),
+                  );
                   const isPreferred =
                     owner === tool &&
                     explicitSelection &&
@@ -2011,6 +2022,18 @@ function ToolRow({
                               {t("settings.toolUpdate")}
                             </Button>
                           )}
+                          {!updatePlan &&
+                            copyHasUpdate &&
+                            !detail?.update_blocked_by_node && (
+                              <Button
+                                size="compact"
+                                variant="quiet"
+                                disabled={tools.busyTools.has(owner)}
+                                onClick={() => onInstall(true)}
+                              >
+                                {t("appsPage.manualUpdateGuide")}
+                              </Button>
+                            )}
                           {policy?.supported && disabled && (
                             <Button
                               size="compact"

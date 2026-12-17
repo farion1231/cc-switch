@@ -9,7 +9,7 @@ use crate::app_config::AppType;
 use crate::database::Database;
 use crate::mode::current::{provider_for, Purpose};
 use crate::provider::{Provider, UniversalProvider};
-use crate::services::model_pricing::ModelPricingInfo;
+use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncResult};
 use crate::store::AppState;
 use crate::test_support::{self, EnvVars};
 
@@ -155,16 +155,31 @@ fn startup_database_commands_yield_during_session_sync_contention() {
         cache_creation_cost_per_million: "0".into(),
     };
     let sync = query!(get_models_dev_sync_config);
+    let source = sync.config.source;
     query!(save_models_dev_sync_config, sync.config);
-    assert_eq!(query!(update_model_pricing_batch, vec![pricing.clone()]), 1);
+    assert_eq!(
+        query!(
+            record_models_dev_sync_result,
+            source,
+            false,
+            ModelsDevSyncResult::Success {
+                synced_at: 1234,
+                entries: vec![pricing.clone()]
+            }
+        ),
+        Some(1)
+    );
     let prices = query!(get_model_pricing);
     assert!(prices
         .iter()
         .any(|entry| entry.model_id == pricing.model_id));
     query!(
         record_models_dev_sync_result,
-        Some(1234),
-        Some("offline".into())
+        source,
+        false,
+        ModelsDevSyncResult::Failure {
+            error: "offline".into()
+        }
     );
     let sync = query!(get_models_dev_sync_config);
     assert_eq!(sync.config.last_sync_at, Some(1234));
@@ -178,12 +193,17 @@ fn startup_database_commands_yield_during_session_sync_contention() {
         "invalid".into()
     ))
     .is_err());
-    let error = tauri::async_runtime::block_on(super::update_model_pricing_batch(
+    let error = tauri::async_runtime::block_on(super::record_models_dev_sync_result(
         app.state(),
-        vec![ModelPricingInfo {
-            model_id: String::new(),
-            ..pricing
-        }],
+        source,
+        false,
+        ModelsDevSyncResult::Success {
+            synced_at: 2345,
+            entries: vec![ModelPricingInfo {
+                model_id: String::new(),
+                ..pricing
+            }],
+        },
     ))
     .unwrap_err();
     assert!(matches!(

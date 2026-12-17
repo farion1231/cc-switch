@@ -5157,6 +5157,26 @@ mod bookkeeping {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn stalled_error_body_without_auto_deadline_keeps_status() {
+        let stalled = ProxyResponse::streamed(
+            StatusCode::SERVICE_UNAVAILABLE,
+            HeaderMap::new(),
+            futures::stream::pending::<Result<Bytes, std::io::Error>>(),
+        );
+        let err = tokio::time::timeout(Duration::from_secs(11), upstream_error(stalled, None))
+            .await
+            .expect("error details must not block failover")
+            .unwrap();
+        assert!(matches!(
+            err,
+            ProxyError::UpstreamError {
+                status: 503,
+                body: None
+            }
+        ));
+    }
+
     #[tokio::test]
     async fn upstream_error_respects_auto_deadline_on_stalled_body() {
         let stalled = ProxyResponse::streamed(
