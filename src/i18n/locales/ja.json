@@ -548,7 +548,7 @@
       "quotaPaceDisplayTray": "トレイのみ",
       "quotaPaceDisplayMain": "メイン画面のみ",
       "quotaPaceDisplayOff": "オフ",
-      "quotaPaceDisplayHelp": "周期に対する消費ペースのバッジ（余裕・標準・やや速い・急消費）とバー上の時間目安ラインを表示する場所を選びます。",
+      "quotaPaceDisplayHelp": "周期に対する消費ペースのバッジ（余裕・適正・速め・速すぎ）とバー上の時間目安ラインを表示する場所を選びます。",
       "sidebarAndHeader": "サイドバーとヘッダー",
       "visibleApps": "サイドバーに表示するアプリ",
       "goToApps": "「アプリ」を開く",

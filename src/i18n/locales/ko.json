@@ -548,7 +548,7 @@
       "quotaPaceDisplayTray": "트레이만",
       "quotaPaceDisplayMain": "앱만",
       "quotaPaceDisplayOff": "끄기",
-      "quotaPaceDisplayHelp": "주기 대비 소비 속도 배지(여유/보통/빠름/매우 빠름)와 진행 막대의 시간 기준선을 표시할 위치를 선택합니다.",
+      "quotaPaceDisplayHelp": "주기 대비 소비 속도 배지(여유/적정/빠름/과속)와 진행 막대의 시간 기준선을 표시할 위치를 선택합니다.",
       "sidebarAndHeader": "사이드바 및 헤더",
       "visibleApps": "사이드바에 표시되는 앱",
       "goToApps": "‘앱’ 페이지 열기",

@@ -548,7 +548,7 @@
       "quotaPaceDisplayTray": "Tray only",
       "quotaPaceDisplayMain": "App only",
       "quotaPaceDisplayOff": "Off",
-      "quotaPaceDisplayHelp": "Choose where to show pace badges (Roomy, On pace, Fast, Very fast) and time markers on quota bars.",
+      "quotaPaceDisplayHelp": "Choose where to show pace badges (Roomy, OK, Fast, Rapid) and time markers on quota bars.",
       "sidebarAndHeader": "Sidebar and header",
       "visibleApps": "Apps shown in the sidebar",
       "goToApps": "Open Apps",
