@@ -309,6 +309,7 @@ fn launch_ghostty(command: &str, cwd: Option<&str>) -> Result<(), String> {
 /// `--input=raw:<text>` instead feeds the resume command to the new surface
 /// as literal startup keystrokes, sidestepping the `-e`/login argv path
 /// entirely. This mirrors the fix from #1506.
+#[cfg(not(target_os = "windows"))]
 fn build_ghostty_args(command: &str, cwd: Option<&str>) -> Vec<String> {
     let input = ghostty_raw_input(command);
 
@@ -332,6 +333,7 @@ fn build_ghostty_args(command: &str, cwd: Option<&str>) -> Vec<String> {
 /// Encode `command` as a Ghostty `raw:` input value, escaping backslashes
 /// and newlines per Ghostty's Zig-string-literal input syntax, then append
 /// a trailing `\n` so the command runs as soon as the shell is ready.
+#[cfg(not(target_os = "windows"))]
 fn ghostty_raw_input(command: &str) -> String {
     let mut escaped = String::from("raw:");
     for ch in command.chars() {
