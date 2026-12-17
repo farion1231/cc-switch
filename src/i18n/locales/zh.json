@@ -396,6 +396,8 @@
     "modelModeLabel": "接入方式",
     "modelModeDirect": "直连",
     "modelModeProxy": "模型映射",
+    "disableAutoModeServer": "关闭 auto mode 服务端检查",
+    "disableAutoModeServerHelp": "开启后，CC Switch 会在 Claude Desktop profile 中写入 inferenceGatewayAutoModeServerChecks=false，让 Claude Desktop 改用内置检查，不再等待服务端检查。官方端点请不要开启。",
     "officialNotice": "Claude Desktop 官方供应商使用应用内置的 1P 登录，无需配置 API Key 和接口地址。",
     "mode": "模型处理方式",
     "modeDirect": "直连",

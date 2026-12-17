@@ -396,6 +396,8 @@
     "modelModeLabel": "Bağlantı Modu",
     "modelModeDirect": "Doğrudan",
     "modelModeProxy": "Model Eşleme",
+    "disableAutoModeServer": "Otomatik Mod Sunucu Kontrollerini Devre Dışı Bırak",
+    "disableAutoModeServerHelp": "Etkinleştirildiğinde CC Switch, Claude Desktop profilinede inferenceGatewayAutoModeServerChecks=false yazar. Claude Desktop, sunucu tarafı kontrolü beklemeden yerleşik kontrolü kullanır. Resmî uç noktalarda etkin bırakmayın.",
     "officialNotice": "Claude Desktop resmi sağlayıcıları yerleşik 1P oturum açma özelliğini kullanır. API anahtarı veya uç nokta URL'si gerekli değildir.",
     "mode": "Model kullanımı",
     "modeDirect": "Doğrudan",

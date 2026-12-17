@@ -610,6 +610,12 @@ pub struct ProviderMeta {
         skip_serializing_if = "HashMap::is_empty"
     )]
     pub claude_desktop_model_routes: HashMap<String, ClaudeDesktopModelRoute>,
+    /// Claude Desktop：控制服务端 Auto Mode 检查；Some(true) 写 false，Some(false) 写 true
+    #[serde(
+        rename = "claudeDesktopDisableAutoModeServer",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub claude_desktop_disable_auto_mode_server: Option<bool>,
     /// 用量查询脚本配置
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_script: Option<UsageScript>,
