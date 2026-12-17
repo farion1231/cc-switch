@@ -158,7 +158,7 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
         SOURCES[10],
         r#"{"mcpServers":{"omp-only":{"command":"node"}}}"#,
     );
-    write_source(SOURCES[11], "- id: dsh-only\n  name: '@deepseek-ai/dsh-mcp-client'\n  config: {serverName: dsh-only, transport: stdio, command: node}\n");
+    write_source(SOURCES[11], "- insert:\n  - id: dsh-only\n    name: '@deepseek-ai/dsh-mcp-manager/server'\n    config: {serverName: dsh-only, transport: stdio, command: node}\n  - id: dsh-legacy\n    name: '@deepseek-ai/dsh-mcp-client'\n    config: {serverName: dsh-legacy, transport: stdio, command: node}\n");
     write_source(
         SOURCES[12],
         r#"{"mcpServers":{"copilot-only":{"type":"local","command":"node","tools":["*"]}}}"#,
@@ -190,6 +190,7 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
                 "agy-only",
                 "codebuddy-only",
                 "copilot-only",
+                "dsh-legacy",
                 "dsh-only",
                 "kimi-only",
                 "mini-disabled",
@@ -228,9 +229,11 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
         assert_eq!(snapshots(ensure_test_home()), before);
     }
 
-    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 12);
+    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 13);
     let servers = state.db.get_all_mcp_servers().unwrap();
-    assert_eq!(servers.len(), 13);
+    assert_eq!(servers.len(), 14);
+    assert!(servers["dsh-only"].apps.dsh);
+    assert!(servers["dsh-legacy"].apps.dsh);
     assert!(servers["codebuddy-only"].apps.codebuddy);
     assert!(servers["zcode-only"].apps.zcode);
     assert_eq!(servers["managed"].name, "Keep my name");

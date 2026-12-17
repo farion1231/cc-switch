@@ -3,16 +3,30 @@ use crate::error::AppError;
 use crate::store::AppState;
 use serde_json::{json, Value};
 
-pub(crate) fn sync(id: &str, spec: Option<&Value>) -> Result<(), AppError> {
-    sync_and_commit(id, spec, || Ok(()))
+pub(crate) use crate::dsh_config::DshMcpChange as DshChange;
+
+pub(crate) fn sync(id: &str, change: DshChange<'_>) -> Result<(), AppError> {
+    sync_and_commit(id, change, || Ok(()))
 }
 
 pub(crate) fn sync_and_commit<T>(
     id: &str,
-    spec: Option<&Value>,
+    change: DshChange<'_>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    crate::dsh_config::sync_mcp_and_commit(id, spec, commit)
+    crate::dsh_config::sync_mcp_and_commit(id, change, commit)
+}
+
+pub(crate) fn remove_disabled_if_managed(id: &str, spec: &Value) -> Result<(), AppError> {
+    crate::dsh_config::remove_disabled_mcp_if_managed(id, spec)
+}
+
+pub(crate) fn is_disabled_managed(id: &str, spec: &Value) -> Result<bool, AppError> {
+    crate::dsh_config::is_disabled_managed_mcp(id, spec)
+}
+
+pub(crate) fn can_sync_spec(id: &str, spec: &Value) -> bool {
+    crate::dsh_config::validate_mcp_spec_for_sync(id, spec).is_ok()
 }
 
 pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
@@ -80,10 +94,12 @@ pub(crate) fn import(
         }
         let mut server = if let Some(server) = existing.shift_remove(id) {
             // Import never overwrites a different server's transport or managed state.
-            let fields = ["type", "command", "args", "env", "cwd", "url", "headers"];
-            if fields
-                .iter()
-                .any(|field| server.server.get(*field) != spec.get(*field))
+            let fields = ["command", "args", "env", "cwd", "url", "headers"];
+            if super::validation::spec_transport_type(&server.server)
+                != super::validation::spec_transport_type(&spec)
+                || fields
+                    .iter()
+                    .any(|field| server.server.get(*field) != spec.get(*field))
             {
                 continue;
             }

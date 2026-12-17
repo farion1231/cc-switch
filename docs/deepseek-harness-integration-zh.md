@@ -42,7 +42,7 @@ API Key 写入原生 `.credentials.yaml` 的 `refs`，profile 仅保存 `apiKeyE
 | 数据目录 | `$DSH_HOME`，未设置时为 `~/.dsh` |
 | 供应商、模型 | `profiles/{web,desktop}/cordis.patch.yml`，以及已有的 `headless`、`acp` 补丁中的 `llm-pi-ai` 插件 override |
 | API Key | `.credentials.yaml` 的 `refs`；保留其他 refs 与 records |
-| MCP | 同一组 profile 的 `insert` 列表中每个服务器一个 `@deepseek-ai/dsh-mcp-client` 插件条目 |
+| MCP | `web`/`desktop` profile（已安装版本 `>= 0.2.3-alpha.3`）使用 `@deepseek-ai/dsh-mcp-manager/server`，`env`/`headers` 明文凭据存入 `.credentials.yaml` 并以 `${credential:...}` 引用；`headless`/`acp` 及旧版/未识别版本保留 `@deepseek-ai/dsh-mcp-client`（兼容双格式读取） |
 | DeepSeek 账号（OAuth） | `.credentials.yaml` 的 `records["deepseek-account-platform/default"]`，Web 与 Desktop 共用 |
 | Skills | `skills/<目录>/SKILL.md` |
 | 全局提示词 | `AGENTS.md` |
@@ -64,7 +64,7 @@ Web 和 Desktop 共用 `$DSH_HOME/sessions`，会话里没有记录是哪一端�
 
 用量导入按字节游标增量读取：游标记下已处理到的文件位置，每次同步只读追加的那一段、只解压新增的 zstd 帧，不再整份重读重解压（长会话每次同步的代价与新增量成正比，而不是与会话总长度成正比）。未完成请求的 `step/start` 时间与游标一起保存到数据库，`assistant/message` 即使落在下轮同步或应用重启后，也能计算耗时和首字时间；旧版游标会重读一次以恢复上下文，并沿用去重账本。末尾写了一半的帧不会被跨过，游标停在最后一个完整帧，等下一轮补全；日志被重写或变短时从头重扫，去重账本保证不会重复入库。
 
-MCP 支持 stdio 和 Streamable HTTP，SSE 会提示改用 HTTP。新增使用 DSH 的 `insert` 补丁创建插件，读取、修改和移除支持同一插入列表中的多个插件；移除最后一个补丁时写回 `[]` 并保留文件头注释。修改保留原生超时、重连等扩展字段；更换传输类型时移除旧的启动或连接参数。发生数据库保存失败时恢复原生文件。
+MCP 支持 stdio 和 Streamable HTTP，SSE 会提示改用 HTTP。写入按各 profile 实际支持的格式分流：`web` 与 `desktop` 在确认对应 CLI / 桌面端版本不低于 `0.2.3-alpha.3` 时写入 `@deepseek-ai/dsh-mcp-manager/server`（使服务器直接进入 DSH「插件 → 连接器」和受管集群，并过滤 `server` 行 schema 禁止的 `config.enabled` 字段），旧版或未检测到版本时继续写入 `@deepseek-ai/dsh-mcp-client`（若原条目已是 `manager` 行则予以保留）；`headless` 与 `acp` 不挂载 `dsh-mcp-manager`，始终保留 `@deepseek-ai/dsh-mcp-client` 并写明文。发现与导入同时兼容两种格式；启动或同步时仅对已确认版本 `>= 0.2.3-alpha.3` 的 `web` / `desktop` profile 自动将由 CC Switch 管理的 `cc-switch-mcp-*` 客户端条目迁移为 `dsh-mcp-manager/server`，若任一目标 profile 存在不可改写节点或真实重复冲突则跳过该服务器；对于用户此前为绕过可见性问题手补的 `disabled: true` 同名 manager 镜像行，则在迁移或写入时自动合并清理。取消勾选（禁用 DSH 同步）时保留条目与 DSH 侧的扩展配置，仅设置行级 `disabled: true`（在 DSH 侧未作修改时，后续在 CC Switch 编辑该服务器也会同步更新这条禁用行）；在 CC Switch 删除服务器时移除对应条目并清理已不再被任何 profile、供应商或 home 级补丁引用的 CC Switch 凭据（若禁用条目已在 DSH 侧做过自定义修改，则保留不动）。`manager` 行会把 `env` 与 `headers` 中的非空值（含不满足 DSH `${credential:...}` 语法的模板如 `${env:...}`）存入 `.credentials.yaml` 的 `refs` 段：`Authorization: Bearer <token>` 与 DSH Connectors 一致存为 `MCP_<SERVER>_TOKEN` 并写为 `Bearer ${credential:...}`，其余写为 `MCP_<SERVER>_<ENV|HEADER>_<KEY>`（`${credential:...}` 引用）；`url`/`command`/`args`/`cwd`/`env`/`headers` 中已有的合规 `${credential:...}` 模板与空值保持原样；若 `headless` profile 使用了已存储的凭据引用，同样自动补回 `credentials` 插件启用行。新增使用 DSH 的 `insert` 补丁创建插件，读取、修改和移除支持同一插入列表中的多个插件；移除最后一个补丁时写回 `[]` 并保留文件头注释。修改保留原生超时、重连等扩展字段；更换传输类型时移除旧的启动或连接参数。发生数据库保存失败时恢复原生文件与凭据文件。
 
 Skills 复用现有应用同步、导入、更新和迁移机制，并沿用 Kimi 的副本归属保护：不会在普通重新同步或卸载未启用的技能时删除用户自行安装的同名目录。
 
