@@ -2181,7 +2181,6 @@ mod tests {
             ),
             ("opencode", "chocolatey/bin/opencode.exe", "2.4.0", "choco"),
             ("claude", "chocolatey/bin/claude.exe", "1.0.0", "choco"),
-            ("gemini", "opt/local/bin/gemini", "1.0.0", "macports"),
             ("hermes", ".nix-profile/bin/hermes", "1.0.0", "nix"),
             (
                 "opencode",
@@ -2206,6 +2205,17 @@ mod tests {
                 "unexpected update check support for {tool}@{version} via {source} on {platform}"
             );
         }
+
+        // A relative opt/local/bin path is not an active MacPorts /opt/local prefix.
+        let fake_macports = temp.path().join("opt/local/bin/gemini");
+        std::fs::create_dir_all(fake_macports.parent().unwrap()).unwrap();
+        std::fs::write(&fake_macports, b"MZ\x90\x00").unwrap();
+        assert!(!installation_supports_update_check(
+            "gemini",
+            &fake_macports,
+            &fake_macports,
+            Some("1.0.0")
+        ));
 
         // Unrecognized system binary / custom script & local node_modules/.bin
         let custom = temp.path().join("custom/tools/gemini");

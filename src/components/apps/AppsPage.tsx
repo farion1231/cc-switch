@@ -1350,9 +1350,8 @@ function ToolRow({
     (!usesWsl &&
       Boolean(primaryInstall && !primaryInstall.runnable && !desktopManaged));
   const primaryUnmanaged = selectedIsNonDefault
-    ? !primaryUpdatePlan
-    : (Boolean(nativeReport?.unmanaged) || Boolean(primaryDetail)) &&
-      !primaryUpdatePlan;
+    ? Boolean(primaryDetail && !primaryDetail.plan)
+    : Boolean(nativeReport?.unmanaged) && !primaryUpdatePlan;
   const showManualUpdate =
     installed &&
     !desktopManaged &&

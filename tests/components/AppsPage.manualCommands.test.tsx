@@ -1833,4 +1833,155 @@ describe("AppsPage install commands", () => {
       platform.mockRestore();
     }
   });
+
+  it("keeps update on managed tools and shows update guide for secondary unmanaged copies", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) => {
+          if (result.name === "codex") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "0.110.0",
+              latest_version: "0.111.0",
+              manual_update_only: false,
+            };
+          }
+          if (result.name === "copilot") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "1.0.128",
+              latest_version: "1.0.129",
+              manual_update_only: false,
+            };
+          }
+          return result;
+        }),
+      );
+      mockToolInstallations("codex", [
+        candidate(null, {
+          path: "C:/npm/codex.cmd",
+          source: "npm",
+          version: "0.110.0",
+        }),
+      ]);
+      mockToolInstallations("copilot", [
+        candidate(null, {
+          path: "C:/npm/copilot.cmd",
+          source: "npm",
+          version: "1.0.129",
+        }),
+        candidate(null, {
+          path: "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+          source: "msi",
+          version: "1.0.128",
+          is_path_default: false,
+        }),
+      ]);
+      mocks.getToolInstallationUpdates.mockImplementation(
+        async (tool: string) => {
+          if (tool === "codex") {
+            return [
+              {
+                installation: {
+                  path: "C:/npm/codex.cmd",
+                  real_path: "C:/npm/codex.cmd",
+                  source: "npm",
+                  version: "0.110.0",
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                  is_path_default: true,
+                },
+                real_path: "C:/npm/codex.cmd",
+                package_version: "0.110.0",
+                latest_version: null,
+                update_blocked_by_node: null,
+                plan: null,
+              },
+            ];
+          }
+          if (tool === "copilot") {
+            return [
+              {
+                installation: {
+                  path: "C:/npm/copilot.cmd",
+                  real_path: "C:/npm/copilot.cmd",
+                  source: "npm",
+                  version: "1.0.129",
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                  is_path_default: true,
+                },
+                real_path: "C:/npm/copilot.cmd",
+                package_version: "1.0.129",
+                latest_version: "1.0.129",
+                update_blocked_by_node: null,
+                plan: {
+                  tool: "copilot",
+                  source: "npm",
+                  command: "npm i -g @github/copilot@latest",
+                  path: "C:/npm/copilot.cmd",
+                  real_path: "C:/npm/copilot.cmd",
+                },
+              },
+              {
+                installation: {
+                  path: "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+                  real_path:
+                    "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+                  source: "msi",
+                  version: "1.0.128",
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                  is_path_default: false,
+                },
+                real_path:
+                  "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+                package_version: null,
+                latest_version: "1.0.129",
+                update_blocked_by_node: null,
+                plan: null,
+              },
+            ];
+          }
+          return [];
+        },
+      );
+
+      await renderApps();
+
+      const codexRow = card("Codex");
+      expect(
+        codexRow.getByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeEnabled();
+      expect(
+        codexRow.queryByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      ).toBeNull();
+
+      const copilotRow = card("GitHub Copilot CLI");
+      await userEvent.click(
+        copilotRow.getByRole("button", { name: "appsPage.otherInstalls" }),
+      );
+      const drawer = within(
+        copilotRow.getByRole("region", {
+          name: "appsPage.inspectInstallations",
+        }),
+      );
+      await userEvent.click(
+        drawer.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
+    } finally {
+      platform.mockRestore();
+    }
+  });
 });
