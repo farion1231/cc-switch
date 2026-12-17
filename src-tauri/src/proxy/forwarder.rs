@@ -23,7 +23,7 @@ use super::{
     opaque_state_rectifier::{
         carries_encrypted_agent_task, carries_opaque_state, detect_opaque_state_rejection,
         rectify_claude_responses_replay, rectify_opaque_state, unreadable_agent_task_error,
-        OpaqueStateRejection,
+        ClaudeReasoningReplayCache, OpaqueStateRejection,
     },
     provider_router::ProviderRouter,
     providers::{
@@ -172,6 +172,8 @@ pub struct RequestForwarder {
     current_providers: Arc<RwLock<std::collections::HashMap<String, (String, String)>>>,
     gemini_shadow: Arc<GeminiShadowStore>,
     codex_chat_history: Arc<CodexChatHistoryStore>,
+    /// Claude 会话里已被当前上游拒绝的推理签名，跨请求避免重复重试。
+    claude_reasoning_replay_cache: Arc<ClaudeReasoningReplayCache>,
     /// 故障转移切换管理器
     failover_manager: Arc<FailoverSwitchManager>,
     /// AppHandle，用于发射事件和更新托盘
@@ -356,6 +358,7 @@ impl RequestForwarder {
             current_providers,
             gemini_shadow,
             codex_chat_history,
+            claude_reasoning_replay_cache: Arc::new(ClaudeReasoningReplayCache::default()),
             failover_manager,
             app_handle,
             current_provider_id_at_start,
@@ -388,6 +391,41 @@ impl RequestForwarder {
     ) -> Self {
         self.copilot_auto_sessions = sessions;
         self
+    }
+
+    pub fn claude_reasoning_replay_cache(mut self, cache: Arc<ClaudeReasoningReplayCache>) -> Self {
+        self.claude_reasoning_replay_cache = cache;
+        self
+    }
+
+    /// Key a Claude/Claude Desktop reasoning replay correction to the client session,
+    /// provider configuration, upstream base URL and original (pre-mapping) model.
+    fn claude_reasoning_replay_key(
+        &self,
+        app_type: &AppType,
+        provider: &Provider,
+        base_url: &str,
+        request_model: Option<&str>,
+    ) -> Option<String> {
+        if !self.session_client_provided
+            || !matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+        {
+            return None;
+        }
+        let provider_json = serde_json::to_value(provider).ok()?;
+        let provider_fingerprint = super::json_canonical::canonical_json_string(&provider_json);
+        let mut hasher = Sha256::new();
+        for part in [
+            app_type.as_str(),
+            self.session_id.as_str(),
+            base_url,
+            request_model.unwrap_or_default(),
+            provider_fingerprint.as_str(),
+        ] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part.as_bytes());
+        }
+        Some(format!("{:x}", hasher.finalize()))
     }
 
     fn copilot_auto_timeout_budget(&self, streaming: bool) -> std::time::Duration {
@@ -1132,6 +1170,29 @@ impl RequestForwarder {
                         }
                         if rectified.applied {
                             let _ = std::mem::replace(&mut opaque_rectifier_retried, true);
+                            if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
+                                if let Ok(replay_base_url) = adapter.extract_base_url(provider) {
+                                    let rejected_body =
+                                        provider_body.get().map_err(replay_error)?;
+                                    if let Some(cache_key) = self.claude_reasoning_replay_key(
+                                        app_type,
+                                        provider,
+                                        &replay_base_url,
+                                        rejected_body.get("model").and_then(Value::as_str),
+                                    ) {
+                                        let remembered = self
+                                            .claude_reasoning_replay_cache
+                                            .remember_rejected(&cache_key, rejected_body);
+                                        if remembered > 0 {
+                                            log::info!(
+                                                "[{app_type_str}] [RECT-025] provider={} 记录 {} 个已确认被拒的推理签名，后续请求将提前整流",
+                                                provider.id,
+                                                remembered
+                                            );
+                                        }
+                                    }
+                                }
+                            }
                             log::info!(
                                 "[{app_type_str}] [RECT-020] 上游拒绝了请求里别家签发的状态，去掉 {} 个推理条目、{} 个加密片段、{} 个别家 id，换掉 {} 个压缩条目后对 provider={} 重试一次",
                                 rectified.removed_reasoning_items,
@@ -1944,6 +2005,27 @@ impl RequestForwarder {
             Some(api_format) => super::providers::claude_api_format_needs_transform(api_format),
             None => adapter.needs_transform(provider),
         };
+        if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
+            if let Some(cache_key) = self.claude_reasoning_replay_key(
+                app_type,
+                provider,
+                &base_url,
+                original_model.as_ref().and_then(Value::as_str),
+            ) {
+                let rectified = self
+                    .claude_reasoning_replay_cache
+                    .remove_rejected(&cache_key, &mut mapped_body);
+                if rectified.applied {
+                    privacy_dirty = true;
+                    log::info!(
+                        "[{}] [RECT-024] provider={} 此前已确认无法回放该会话的推理签名，提前移除 {} 个推理信封",
+                        app_type.as_str(),
+                        provider.id,
+                        rectified.removed_reasoning_items
+                    );
+                }
+            }
+        }
         // Codex → Anthropic: Claude Code emulation is off by default and only
         // enabled when the user explicitly turns it on in the UI, so requests can
         // pass a gateway's "Claude Code only" fingerprint check (User-Agent /

@@ -219,6 +219,7 @@ fn test_forwarder(
         current_providers: Arc::new(RwLock::new(HashMap::new())),
         gemini_shadow: Arc::new(GeminiShadowStore::new()),
         codex_chat_history: Arc::new(CodexChatHistoryStore::default()),
+        claude_reasoning_replay_cache: Arc::new(ClaudeReasoningReplayCache::default()),
         failover_manager: Arc::new(FailoverSwitchManager::new()),
         app_handle: None,
         current_provider_id_at_start: String::new(),
@@ -4557,6 +4558,112 @@ mod codex_stack {
         let upstream = scripted_upstream(vec![both.clone(), both]).await;
         assert!(send(&upstream).await.is_err());
         assert_eq!(upstream.seen.lock().await.len(), 2);
+    }
+
+    /// #9603：同一 Claude 会话后续轮次不再重复发送已确认被上游拒绝的旧推理签名，
+    /// 但保留同一上游此次新签发、可能仍然有效的推理。
+    #[tokio::test]
+    async fn claude_responses_replay_remembers_rejected_signatures_across_turns() {
+        use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+
+        let rejected = encode_openai_reasoning_item(&json!({
+            "type": "reasoning",
+            "id": "rs_old",
+            "summary": [],
+            "encrypted_content": "gAAAA-old"
+        }))
+        .unwrap();
+        let fresh = encode_openai_reasoning_item(&json!({
+            "type": "reasoning",
+            "id": "rs_new",
+            "summary": [],
+            "encrypted_content": "gAAAA-new"
+        }))
+        .unwrap();
+        let request = |thinking: Vec<Value>| {
+            let mut assistant_content = thinking;
+            assistant_content.push(json!({ "type": "text", "text": "a" }));
+            json!({
+                "model": "gpt-6.1-sol",
+                "max_tokens": 64,
+                "stream": false,
+                "messages": [
+                    { "role": "user", "content": "hi" },
+                    { "role": "assistant", "content": assistant_content },
+                    { "role": "user", "content": "again" }
+                ]
+            })
+        };
+
+        let upstream =
+            scripted_upstream(vec![blob_rejection(), response_ok(), response_ok()]).await;
+        let mut provider = test_provider_with_type(None);
+        provider.settings_config = json!({ "env": {
+            "ANTHROPIC_BASE_URL": upstream.base_url,
+            "ANTHROPIC_AUTH_TOKEN": "sk-third-party",
+        } });
+        provider.meta = Some(crate::provider::ProviderMeta {
+            api_format: Some("openai_responses".to_string()),
+            ..Default::default()
+        });
+        let cache = Arc::new(ClaudeReasoningReplayCache::default());
+        let send = |thinking: Vec<Value>| {
+            let provider = provider.clone();
+            let request = request(thinking);
+            let cache = cache.clone();
+            async move {
+                let mut forwarder = forwarder(false);
+                forwarder.session_id = "claude-session-9603".to_string();
+                forwarder.session_client_provided = true;
+                forwarder.claude_reasoning_replay_cache = cache;
+                forwarder
+                    .forward_with_retry(
+                        &AppType::Claude,
+                        http::Method::POST,
+                        "/v1/messages",
+                        wire_body(request),
+                        HeaderMap::new(),
+                        Extensions::new(),
+                        &[provider],
+                    )
+                    .await
+            }
+        };
+
+        // 第一轮带上旧签名：上游拒绝一次，整流后重试成功，并把该签名记入缓存。
+        send(vec![json!({
+            "type": "thinking",
+            "thinking": "",
+            "signature": rejected.clone()
+        })])
+        .await
+        .map_err(|error| error.error)
+        .expect("first turn retries without old reasoning");
+
+        // 第二轮同时带回旧签名和新签名：旧签名在请求前移除，新签名仍发送给上游，
+        // 因此不需要再次经历 400 + 重试。
+        send(vec![
+            json!({ "type": "thinking", "thinking": "", "signature": rejected }),
+            json!({ "type": "thinking", "thinking": "", "signature": fresh }),
+        ])
+        .await
+        .map_err(|error| error.error)
+        .expect("second turn completes on first upstream attempt");
+
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 3);
+        let reasoning_ids = |seen: &Seen| {
+            seen.body["input"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|item| item["type"] == "reasoning")
+                .filter_map(|item| item["id"].as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reasoning_ids(&seen[0]), vec!["rs_old".to_string()]);
+        assert!(reasoning_ids(&seen[1]).is_empty());
+        assert_eq!(reasoning_ids(&seen[2]), vec!["rs_new".to_string()]);
     }
 
     /// 其他 400、转换成 Chat 的上游都不触发。

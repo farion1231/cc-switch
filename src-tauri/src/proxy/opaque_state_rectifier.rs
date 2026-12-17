@@ -28,6 +28,10 @@ use super::providers::codex_compaction::{
 use super::providers::reasoning_bridge::openai_reasoning_item_from_anthropic_block;
 use super::types::RectifierConfig;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// ChatGPT 后端解不开函数输出里的加密片段时的原话（HTTP 502）。
 const ENCRYPTED_FUNCTION_OUTPUT_REJECTION: &str =
@@ -45,6 +49,97 @@ const UNREADABLE_AGENT_TASK_CODE: &str = "unreadable_encrypted_agent_task";
 
 /// 子 agent 读不到任务时返回给 Codex 的说明。
 const UNREADABLE_AGENT_TASK_MESSAGE: &str = "子 agent 的任务由主 agent 那家供应商加密，当前供应商解不开（主、子 agent 不在同一家）。可以在 CC Switch 设置 → 应用配置 → Codex 里打开「聚合模式下子 agent 用经典工具」后重启 Codex，或让子 agent 用和主 agent 同一家的模型。 (The sub-agent task was encrypted by the main agent's provider and this provider cannot read it. Turn on \"Classic sub-agent tools in aggregation\" under CC Switch Settings > App config > Codex and restart Codex, or give the sub-agent a model from the main agent's provider.)";
+
+const CLAUDE_REASONING_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const CLAUDE_REASONING_CACHE_CAPACITY: usize = 256;
+
+#[derive(Default)]
+struct ClaudeReasoningCacheEntry {
+    signatures: HashSet<[u8; 32]>,
+    last_used: Option<Instant>,
+    strip_all: bool,
+}
+
+/// Claude 会话中已经确认被当前上游拒绝的推理信封。
+///
+/// Claude Code 会把 Responses 推理条目保存成带 `ccswitch-openai-reasoning-v1:` 签名的
+/// thinking 块。上游一旦拒绝其中某个签名，客户端下一轮仍会把它发回来；只做单次请求
+/// 整流会每轮重新请求一次再重试。这里只记录被拒请求里实际出现的签名指纹，后续请求
+/// 只移除这些旧签名，不碰同一会话里后来新签发、可能仍然有效的推理。
+#[derive(Default)]
+pub struct ClaudeReasoningReplayCache {
+    entries: Mutex<HashMap<String, ClaudeReasoningCacheEntry>>,
+}
+
+impl ClaudeReasoningReplayCache {
+    /// 记住这一次被拒请求里的所有 bridge-owned 推理签名，返回新增数量。
+    pub fn remember_rejected(&self, key: &str, body: &Value) -> usize {
+        let hashes = bridge_reasoning_signature_hashes(body);
+        if hashes.is_empty() {
+            return 0;
+        }
+        let now = Instant::now();
+        let Ok(mut entries) = self.entries.lock() else {
+            return 0;
+        };
+        entries.retain(|_, entry| {
+            entry.last_used.is_some_and(|last_used| {
+                now.saturating_duration_since(last_used) <= CLAUDE_REASONING_CACHE_TTL
+            })
+        });
+        let existed = entries.contains_key(key);
+        if !entries.contains_key(key) && entries.len() >= CLAUDE_REASONING_CACHE_CAPACITY {
+            if let Some(oldest_key) = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
+            {
+                entries.remove(&oldest_key);
+            }
+        }
+        let entry = entries
+            .entry(key.to_string())
+            .or_insert_with(ClaudeReasoningCacheEntry::default);
+        let before = entry.signatures.len();
+        entry.signatures.extend(hashes);
+        let added = entry.signatures.len().saturating_sub(before);
+        if existed && added > 0 {
+            // 同一会话连新签发的推理也被拒时，不再逐条试错；后续直接复用整流后
+            // 已经证明可用的请求形态。
+            entry.strip_all = true;
+        }
+        entry.last_used = Some(now);
+        added
+    }
+
+    /// 从请求里移除此前被当前上游拒绝过的 bridge-owned 推理块。
+    pub fn remove_rejected(&self, key: &str, body: &mut Value) -> OpaqueStateRectifyResult {
+        let (strip_all, hashes) = {
+            let Ok(mut entries) = self.entries.lock() else {
+                return OpaqueStateRectifyResult::default();
+            };
+            let Some(entry) = entries.get_mut(key) else {
+                return OpaqueStateRectifyResult::default();
+            };
+            let now = Instant::now();
+            if entry.last_used.is_none_or(|last_used| {
+                now.saturating_duration_since(last_used) > CLAUDE_REASONING_CACHE_TTL
+            }) {
+                entries.remove(key);
+                return OpaqueStateRectifyResult::default();
+            }
+            entry.last_used = Some(now);
+            (entry.strip_all, entry.signatures.clone())
+        };
+        remove_claude_reasoning_blocks(body, |block| {
+            is_responses_reasoning_block(block)
+                && (strip_all
+                    || bridge_reasoning_signature(block)
+                        .map(reasoning_signature_hash)
+                        .is_some_and(|hash| hashes.contains(&hash)))
+        })
+    }
+}
 
 /// 上游拒绝了请求里的密文，重试前要去掉哪些状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,7 +550,64 @@ pub fn rectify_claude_responses_replay(
 }
 
 fn is_responses_reasoning_block(block: &Value) -> bool {
-    openai_reasoning_item_from_anthropic_block(block).is_some()
+    bridge_reasoning_signature(block).is_some()
+}
+
+fn bridge_reasoning_signature(block: &Value) -> Option<&str> {
+    openai_reasoning_item_from_anthropic_block(block)?;
+    match block.get("type").and_then(Value::as_str) {
+        Some("thinking") => block.get("signature").and_then(Value::as_str),
+        Some("redacted_thinking") => block.get("data").and_then(Value::as_str),
+        _ => None,
+    }
+}
+
+fn reasoning_signature_hash(signature: &str) -> [u8; 32] {
+    Sha256::digest(signature.as_bytes()).into()
+}
+
+fn bridge_reasoning_signature_hashes(body: &Value) -> HashSet<[u8; 32]> {
+    let mut hashes = HashSet::new();
+    let Some(messages) = body.get("messages").and_then(Value::as_array) else {
+        return hashes;
+    };
+    for message in messages {
+        let Some(content) = message.get("content").and_then(Value::as_array) else {
+            continue;
+        };
+        for block in content {
+            if let Some(signature) = bridge_reasoning_signature(block) {
+                hashes.insert(reasoning_signature_hash(signature));
+            }
+        }
+    }
+    hashes
+}
+
+fn remove_claude_reasoning_blocks(
+    body: &mut Value,
+    mut should_remove: impl FnMut(&Value) -> bool,
+) -> OpaqueStateRectifyResult {
+    let mut result = OpaqueStateRectifyResult::default();
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return result;
+    };
+    messages.retain_mut(|message| {
+        let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
+            return true;
+        };
+        let before = content.len();
+        content.retain(|block| {
+            if should_remove(block) {
+                result.removed_reasoning_items += 1;
+                return false;
+            }
+            true
+        });
+        !(before > 0 && content.is_empty())
+    });
+    result.applied = result.removed_reasoning_items > 0;
+    result
 }
 
 fn is_encrypted_part(part: &Value) -> bool {
@@ -1108,6 +1260,80 @@ mod tests {
         let before = plain.clone();
         assert!(!rectify_claude_responses_replay(&mut plain, ALL_STATE).applied);
         assert_eq!(plain, before);
+    }
+
+    #[test]
+    fn claude_reasoning_cache_removes_only_previously_rejected_envelopes() {
+        use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+        let rejected = encode_openai_reasoning_item(&json!({
+            "type": "reasoning", "id": "rs_old", "summary": [],
+            "encrypted_content": "gAAAA-old"
+        }))
+        .unwrap();
+        let fresh = encode_openai_reasoning_item(&json!({
+            "type": "reasoning", "id": "rs_new", "summary": [],
+            "encrypted_content": "gAAAA-new"
+        }))
+        .unwrap();
+        let rejected_again = encode_openai_reasoning_item(&json!({
+            "type": "reasoning", "id": "rs_again", "summary": [],
+            "encrypted_content": "gAAAA-again"
+        }))
+        .unwrap();
+        let initial = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": rejected.clone() },
+                { "type": "text", "text": "a" }
+            ] }
+        ] });
+        let cache = ClaudeReasoningReplayCache::default();
+        assert_eq!(cache.remember_rejected("session-a", &initial), 1);
+
+        let mut next = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": rejected },
+                { "type": "thinking", "thinking": "", "signature": fresh.clone() },
+                { "type": "thinking", "thinking": "plain", "signature": "anthropic-sig" },
+                { "type": "text", "text": "b" }
+            ] }
+        ] });
+        let other_session = cache.remove_rejected("session-b", &mut next);
+        assert!(!other_session.applied);
+
+        let result = cache.remove_rejected("session-a", &mut next);
+        assert!(result.applied);
+        assert_eq!(result.removed_reasoning_items, 1);
+        let blocks = next["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0]["signature"], fresh);
+        assert_eq!(blocks[1]["signature"], "anthropic-sig");
+
+        // Remembering the same request again does not grow the cache entry.
+        assert_eq!(cache.remember_rejected("session-a", &initial), 0);
+
+        // 同一会话后来连新签名也被拒：后续直接移除所有 bridge-owned 推理信封，
+        // 但普通 thinking 和正文仍保留，避免每轮继续试错。
+        let rejected_next = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": rejected_again.clone() },
+                { "type": "text", "text": "b" }
+            ] }
+        ] });
+        assert_eq!(cache.remember_rejected("session-a", &rejected_next), 1);
+        let mut third = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": rejected_again },
+                { "type": "thinking", "thinking": "", "signature": fresh.clone() },
+                { "type": "thinking", "thinking": "plain", "signature": "anthropic-sig" },
+                { "type": "text", "text": "c" }
+            ] }
+        ] });
+        let result = cache.remove_rejected("session-a", &mut third);
+        assert_eq!(result.removed_reasoning_items, 2);
+        let blocks = third["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["signature"], "anthropic-sig");
+        assert_eq!(blocks[1]["text"], "c");
     }
 
     #[test]
