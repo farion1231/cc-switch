@@ -134,4 +134,24 @@ export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
       supportsReasoning: true,
     },
   },
+  {
+    // https://openkodo.ai/docs/api
+    name: "OpenKodo",
+    providerKey: "deepseek-v4.1-flash-1214",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    category: "third_party",
+    icon: "openkodo",
+    settingsConfig: {
+      name: "DeepSeek V4.1 Flash",
+      vendor: "OpenKodo",
+      url: "https://api.openkodo.ai/v1/chat/completions",
+      apiKey: "",
+      maxInputTokens: 1000000,
+      maxOutputTokens: 65536,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+    },
+  },
 ];

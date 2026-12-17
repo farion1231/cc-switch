@@ -3190,6 +3190,27 @@ export const providerPresets: ProviderPreset[] = [
     icon: "commandcode",
   },
   {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 官方指南 openkodo.ai/guides/claude-code：base 用根地址，不带 /v1。
+    // Claude 型号要 Go（仅 Haiku）/ Pro 才有，Lite 调用会 403，故四档都用
+    // 每档套餐都含的 DeepSeek V4.1 Flash；Lite 真 Key 实测通过（2026-12-16）
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.openkodo.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash-1214[1m]",
+      },
+    },
+    category: "third_party",
+    endpointCandidates: ["https://api.openkodo.ai"],
+    icon: "openkodo",
+  },
+  {
     name: "模力方舟",
     websiteUrl: "https://moark.com",
     apiKeyUrl: "https://moark.com/dashboard/tokens",

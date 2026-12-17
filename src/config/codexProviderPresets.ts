@@ -5015,6 +5015,33 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     icon: "commandcode",
   },
   {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    category: "third_party",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "openkodo",
+      "https://api.openkodo.ai/v1",
+      "deepseek-v4.1-flash-1214",
+    ),
+    endpointCandidates: ["https://api.openkodo.ai/v1"],
+    // 官方指南 openkodo.ai/guides/codex：原生 Responses，请求原样转给上游。
+    // 目录只列带 responses 能力标记、且每档套餐都含的型号（GLM / 混元没有该标记，
+    // GPT 仅 Pro）；档位同 DeepSeek 官方 catalog。Lite 真 Key 实测通过（2026-12-16）
+    apiFormat: "openai_responses",
+    modelCatalog: modelCatalog([
+      {
+        model: "deepseek-v4.1-flash-1214",
+        displayName: "DeepSeek V4.1 Flash",
+        inputModalities: ["text", "image"],
+        contextWindow: 1000000,
+        reasoningLevels: ["low", "high", "max"],
+      },
+    ]),
+    icon: "openkodo",
+  },
+  {
     name: "模力方舟",
     websiteUrl: "https://moark.com",
     apiKeyUrl: "https://moark.com/dashboard/tokens",

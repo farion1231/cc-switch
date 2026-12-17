@@ -821,6 +821,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["chatglm", "glm"],
     defaultColor: "#0F62FE",
   },
+  openkodo: {
+    name: "openkodo",
+    displayName: "OpenKodo",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["openkodo", "open kodo", "kodo", "aggregator", "gateway"],
+    defaultColor: "currentColor",
+  },
   openrouter: {
     name: "openrouter",
     displayName: "OpenRouter",

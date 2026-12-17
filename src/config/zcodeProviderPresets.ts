@@ -332,6 +332,46 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
       },
     },
   },
+  {
+    // https://openkodo.ai/docs/api (Chat Completions, base URL ends in /v1).
+    // Only models every plan includes; limits from api.openkodo.ai/api/public/models.
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    settingsConfig: {
+      name: "OpenKodo",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.openkodo.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-v4.1-flash-1214": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 65536 },
+        },
+        "glm-5.3": {
+          name: "GLM-5.3",
+          limit: { context: 1000000, output: 131072 },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          limit: { context: 1000000, output: 131072 },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "openkodo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+  },
 
   // ===== Custom template =====
   {
