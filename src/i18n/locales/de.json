@@ -2132,7 +2132,7 @@
     "modelMetadataFilledMany": "Kontextfenster und weitere Parameter für {{count}} Modelle wurden ergänzt (Quelle: {{source}}). Bitte prüfen Sie sie noch einmal.",
     "gptContextWindowHint": "GPT bei Relays stammt meist aus ChatGPT-Abonnements, deren Fenster nur 272K beträgt. Ein größeres Fenster verzögert die Komprimierung, bis der Upstream die Anfrage ablehnt und der Durchgang fehlschlägt; nutzen Sie es nur, wenn dieser Anbieter es unterstützt.",
     "modelMetadataSourcePreset": "Preset",
-    "modelMetadataSourceBoth": "Preset und models.dev",
+    "modelMetadataSourceBoth": "Preset und {{source}}",
     "modelPicker": {
       "title": "Modelle auswählen",
       "lead": "Markierte Modelle werden zur Liste hinzugefügt; wird die Markierung entfernt, verschwindet das Modell aus der Liste.",
@@ -2772,13 +2772,13 @@
     "editPricing": "Preis bearbeiten",
     "pricingAdded": "Preis hinzugefügt",
     "pricingUpdated": "Preis aktualisiert",
-    "importFromModelsDev": "Von models.dev importieren",
-    "modelsDevHint": "Manuelle Eingabe überspringen – Modellpreise von models.dev auswählen",
-    "modelsDevPickerTitle": "Preise von models.dev importieren",
+    "importFromModelsDev": "Von {{source}} importieren",
+    "modelsDevHint": "Manuelle Eingabe überspringen – Modellpreise von {{source}} auswählen",
+    "modelsDevPickerTitle": "Preise von {{source}} importieren",
     "modelsDevPickerDesc": "Wählen Sie ein Modell zum Importieren (Preise in USD pro Million Token). Ein Modell pro Import.",
     "modelsDevSearchPlaceholder": "Modelle oder Anbieter suchen (Volltextsuche) …",
     "modelsDevAllProviders": "Alle Anbieter",
-    "modelsDevLoadError": "models.dev-Daten konnten nicht geladen werden",
+    "modelsDevLoadError": "{{source}}-Daten konnten nicht geladen werden",
     "modelsDevRetry": "Erneut versuchen",
     "modelsDevImportButton": "Importieren",
     "modelsDevImporting": "Wird importiert …",
@@ -2787,12 +2787,12 @@
     "modelsDevTruncated": "Die ersten {{shown}} von {{total}} Ergebnissen – Suche verfeinern",
     "modelsDevDefaultHint": "Die {{shown}} zuletzt veröffentlichten Modelle (von {{total}}) – tippen Sie, um alle zu durchsuchen",
     "modelsDevAutoSync": {
-      "title": "Automatische models.dev-Preissynchronisierung",
+      "title": "Automatische {{source}}-Preissynchronisierung",
       "description": "Wenn aktiviert, werden beim Start von CC Switch regelmäßig die ausgewählten Preise abgerufen und in Ihrer lokalen Preisdatei gehalten.",
       "enabled": "Aktiviert",
       "disabled": "Deaktiviert",
       "enableConfirmTitle": "Automatische Preissynchronisierung aktivieren?",
-      "enableConfirmMessage": "Nach der Aktivierung aktualisiert CC Switch beim Start regelmäßig die Preise der ausgewählten Modelle von models.dev (höchstens alle 6 Stunden). Integrierte und manuell festgelegte Preise mit derselben Modell-ID werden überschrieben.",
+      "enableConfirmMessage": "Nach der Aktivierung aktualisiert CC Switch beim Start regelmäßig die Preise der ausgewählten Modelle von {{source}} (höchstens alle 6 Stunden). Integrierte und manuell festgelegte Preise mit derselben Modell-ID werden überschrieben.",
       "enableConfirmAction": "Automatische Synchronisierung aktivieren",
       "configure": "Modelle auswählen",
       "configureTitle": "Modelle für die automatische Preissynchronisierung auswählen",
@@ -2988,8 +2988,9 @@
       "configurePricing": "Modellpreise konfigurieren"
     },
     "pricing": {
-      "modelsDevTitle": "models.dev-Synchronisierung · {{status}}",
-      "modelsDevHelpTitle": "So funktioniert die models.dev-Synchronisierung",
+      "sourceLabel": "Preisquelle",
+      "modelsDevTitle": "{{source}}-Synchronisierung · {{status}}",
+      "modelsDevHelpTitle": "So funktioniert die {{source}}-Synchronisierung",
       "modelsDevHelp": "Ruft beim Start die aktuellen Preise der ausgewählten Modelle ab, höchstens alle 6 Stunden; gängige Modelle können automatisch einbezogen werden.",
       "lastSync": "Zuletzt synchronisiert {{time}}",
       "commonIncluded": "enthält gängige Modelle",
@@ -3014,7 +3015,7 @@
     "nextMonth": "Nächster Monat",
     "settings": {
       "title": "Nutzungseinstellungen",
-      "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev synchronisieren",
+      "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
       "managePricing": "Preise verwalten …"
     }
   },
@@ -4240,7 +4241,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "Modellpreise konnten nicht synchronisiert werden",
-      "description": "CC Switch lädt regelmäßig Modellpreise von models.dev, um Nutzungskosten zu berechnen, diesmal ohne Erfolg: {{detail}}. Alles andere funktioniert weiter."
+      "description": "CC Switch lädt regelmäßig Modellpreise von {{source}}, um Nutzungskosten zu berechnen, diesmal ohne Erfolg: {{detail}}. Alles andere funktioniert weiter."
     },
     "networkError": "Server nicht erreichbar",
     "mute": "Nicht mehr anzeigen",

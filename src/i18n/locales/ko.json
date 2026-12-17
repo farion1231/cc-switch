@@ -2132,7 +2132,7 @@
     "modelMetadataFilledMany": "모델 {{count}}개의 컨텍스트 창 및 기타 매개변수를 채웠습니다(출처: {{source}}). 확인해 주세요.",
     "gptContextWindowHint": "중계 서비스의 GPT는 대부분 ChatGPT 구독을 통해 제공되어 컨텍스트 창이 272K에 불과합니다. 창 크기를 실제보다 크게 입력하면 미리 압축되지 않아 업스트림이 요청을 거부할 때 해당 응답이 실패합니다. 이 공급자가 더 큰 컨텍스트 창을 지원하는지 확인한 후 입력하세요.",
     "modelMetadataSourcePreset": "프리셋",
-    "modelMetadataSourceBoth": "프리셋 및 models.dev",
+    "modelMetadataSourceBoth": "프리셋 및 {{source}}",
     "modelPicker": {
       "title": "모델 선택",
       "lead": "선택한 모델이 목록에 추가됩니다. 모델을 선택 취소하면 목록에서 해당 모델이 제거됩니다.",
@@ -2767,13 +2767,13 @@
     "editPricing": "요금 수정",
     "pricingAdded": "요금이 추가되었습니다",
     "pricingUpdated": "요금이 업데이트되었습니다.",
-    "importFromModelsDev": "models.dev에서 가져오기",
-    "modelsDevHint": "직접 입력할 필요 없이 models.dev에서 모델 요금을 선택할 수 있습니다.",
-    "modelsDevPickerTitle": "models.dev에서 요금 가져오기",
+    "importFromModelsDev": "{{source}}에서 가져오기",
+    "modelsDevHint": "직접 입력할 필요 없이 {{source}}에서 모델 요금을 선택할 수 있습니다.",
+    "modelsDevPickerTitle": "{{source}}에서 요금 가져오기",
     "modelsDevPickerDesc": "가져올 모델을 선택하세요(100만 토큰당 USD 요금). 한 번에 모델 하나를 가져올 수 있습니다.",
     "modelsDevSearchPlaceholder": "모델 또는 공급자 검색(전체 검색)...",
     "modelsDevAllProviders": "모든 공급자",
-    "modelsDevLoadError": "models.dev 데이터를 로드하지 못했습니다.",
+    "modelsDevLoadError": "{{source}} 데이터를 로드하지 못했습니다.",
     "modelsDevRetry": "다시 시도",
     "modelsDevImportButton": "가져오기",
     "modelsDevImporting": "가져오는 중...",
@@ -2782,12 +2782,12 @@
     "modelsDevTruncated": "결과 {{total}}개 중 처음 {{shown}}개만 표시합니다. 검색 범위를 좁혀 주세요",
     "modelsDevDefaultHint": "전체 {{total}}개 중 최근 출시된 모델 {{shown}}개를 표시합니다. 모든 모델을 검색하려면 검색어를 입력하세요.",
     "modelsDevAutoSync": {
-      "title": "자동 models.dev 요금 동기화",
+      "title": "자동 {{source}} 요금 동기화",
       "description": "켜면 CC Switch 시작 시 선택한 모델의 요금을 주기적으로 가져와 로컬 요금 파일에 저장합니다.",
       "enabled": "활성화됨",
       "disabled": "비활성화됨",
       "enableConfirmTitle": "자동 요금 동기화를 활성화하시겠습니까?",
-      "enableConfirmMessage": "켜면 CC Switch 시작 시 models.dev에서 선택한 모델의 요금을 주기적으로 업데이트합니다 (최대 6시간에 한 번). 같은 모델 ID의 내장 요금과 직접 설정한 요금은 모두 덮어씁니다.",
+      "enableConfirmMessage": "켜면 CC Switch 시작 시 {{source}}에서 선택한 모델의 요금을 주기적으로 업데이트합니다 (최대 6시간에 한 번). 같은 모델 ID의 내장 요금과 직접 설정한 요금은 모두 덮어씁니다.",
       "enableConfirmAction": "자동 동기화 활성화",
       "configure": "모델 선택",
       "configureTitle": "자동 요금 동기화를 위한 모델 선택",
@@ -2983,8 +2983,9 @@
       "configurePricing": "모델 요금 설정"
     },
     "pricing": {
-      "modelsDevTitle": "models.dev 동기화 · {{status}}",
-      "modelsDevHelpTitle": "models.dev 동기화 작동 방식",
+      "sourceLabel": "가격 데이터 소스",
+      "modelsDevTitle": "{{source}} 동기화 · {{status}}",
+      "modelsDevHelpTitle": "{{source}} 동기화 작동 방식",
       "modelsDevHelp": "시작 시 선택한 모델의 최신 요금을 가져오며, 최대 6시간에 한 번 업데이트합니다. 자주 사용하는 모델을 자동으로 포함할 수 있습니다.",
       "lastSync": "마지막 동기화 {{time}}",
       "commonIncluded": "자주 사용하는 모델 포함",
@@ -3009,7 +3010,7 @@
     "nextMonth": "다음 달",
     "settings": {
       "title": "사용량 설정",
-      "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev에서 동기화하세요.",
+      "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev / modelinfo.dev에서 동기화하세요.",
       "managePricing": "요금 관리…"
     },
     "sessionAccountProvider": {
@@ -4240,7 +4241,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "모델 요금을 동기화하지 못했습니다",
-      "description": "CC Switch는 사용 비용을 계산하기 위해 주기적으로 models.dev에서 모델 요금을 가져오는데, 이번에는 실패했습니다: {{detail}}. 다른 기능에는 영향이 없습니다."
+      "description": "CC Switch는 사용 비용을 계산하기 위해 주기적으로 {{source}}에서 모델 요금을 가져오는데, 이번에는 실패했습니다: {{detail}}. 다른 기능에는 영향이 없습니다."
     },
     "networkError": "서버에 연결할 수 없습니다",
     "mute": "다시 표시 안 함",

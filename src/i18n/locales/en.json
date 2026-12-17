@@ -2132,7 +2132,7 @@
     "modelMetadataFilledMany": "Filled in context window and other parameters for {{count}} models (source: {{source}}). Please double-check.",
     "gptContextWindowHint": "GPT on relays usually comes from ChatGPT subscriptions, whose window is only 272K. A larger window delays compaction until the upstream rejects the request and the turn fails; only use it if this provider supports it.",
     "modelMetadataSourcePreset": "preset",
-    "modelMetadataSourceBoth": "preset and models.dev",
+    "modelMetadataSourceBoth": "preset and {{source}}",
     "modelPicker": {
       "title": "Select models",
       "lead": "Checked models are added to the list; unchecking a model removes it from the list.",
@@ -2772,13 +2772,13 @@
     "editPricing": "Edit Pricing",
     "pricingAdded": "Pricing added",
     "pricingUpdated": "Pricing updated",
-    "importFromModelsDev": "Import from models.dev",
-    "modelsDevHint": "Skip manual entry — pick model pricing from models.dev",
-    "modelsDevPickerTitle": "Import Pricing from models.dev",
+    "importFromModelsDev": "Import from {{source}}",
+    "modelsDevHint": "Skip manual entry — pick model pricing from {{source}}",
+    "modelsDevPickerTitle": "Import Pricing from {{source}}",
     "modelsDevPickerDesc": "Select a model to import (prices in USD per million tokens). One model per import.",
     "modelsDevSearchPlaceholder": "Search models or providers (full search)...",
     "modelsDevAllProviders": "All providers",
-    "modelsDevLoadError": "Failed to load models.dev data",
+    "modelsDevLoadError": "Failed to load {{source}} data",
     "modelsDevRetry": "Retry",
     "modelsDevImportButton": "Import",
     "modelsDevImporting": "Importing...",
@@ -2787,12 +2787,12 @@
     "modelsDevTruncated": "Showing first {{shown}} of {{total}} results — refine your search",
     "modelsDevDefaultHint": "Showing the {{shown}} most recently released models (of {{total}}) — type to search all",
     "modelsDevAutoSync": {
-      "title": "Automatic models.dev pricing sync",
+      "title": "Automatic {{source}} pricing sync",
       "description": "When enabled, periodically fetch selected prices when CC Switch launches and keep them in your local pricing file.",
       "enabled": "Enabled",
       "disabled": "Disabled",
       "enableConfirmTitle": "Enable automatic pricing sync?",
-      "enableConfirmMessage": "After enabling, CC Switch will periodically update prices for the selected models from models.dev when it launches (at most once every 6 hours). Built-in and manually configured prices with the same model ID will be overwritten.",
+      "enableConfirmMessage": "After enabling, CC Switch will periodically update prices for the selected models from {{source}} when it launches (at most once every 6 hours). Built-in and manually configured prices with the same model ID will be overwritten.",
       "enableConfirmAction": "Enable automatic sync",
       "configure": "Choose models",
       "configureTitle": "Choose models for automatic pricing sync",
@@ -2988,8 +2988,9 @@
       "configurePricing": "Configure model pricing"
     },
     "pricing": {
-      "modelsDevTitle": "models.dev sync · {{status}}",
-      "modelsDevHelpTitle": "How models.dev sync works",
+      "sourceLabel": "Pricing source",
+      "modelsDevTitle": "{{source}} sync · {{status}}",
+      "modelsDevHelpTitle": "How {{source}} sync works",
       "modelsDevHelp": "Fetches the latest prices for the selected models at startup, at most every 6 hours; common models can be included automatically.",
       "lastSync": "Last synced {{time}}",
       "commonIncluded": "includes common models",
@@ -3014,7 +3015,7 @@
     "nextMonth": "Next month",
     "settings": {
       "title": "Usage settings",
-      "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev",
+      "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
       "managePricing": "Manage pricing…"
     }
   },
@@ -4240,7 +4241,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "Couldn't sync model pricing",
-      "description": "CC Switch periodically fetches model prices from models.dev to calculate usage costs, and this time it failed: {{detail}}. Nothing else is affected."
+      "description": "CC Switch periodically fetches model prices from {{source}} to calculate usage costs, and this time it failed: {{detail}}. Nothing else is affected."
     },
     "networkError": "couldn't reach the server",
     "mute": "Don't show again",

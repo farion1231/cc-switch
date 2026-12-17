@@ -2132,7 +2132,7 @@
     "modelMetadataFilledMany": "已補齊 {{count}} 個模型的上下文等參數（來源：{{source}}），請核對",
     "gptContextWindowHint": "中轉站的 GPT 多來自 ChatGPT 訂閱，視窗只有 272K。視窗寫大了不會提前壓縮，等上游拒收時這一輪會失敗；確認這家支援更大視窗再這樣填。",
     "modelMetadataSourcePreset": "預設",
-    "modelMetadataSourceBoth": "預設和 models.dev",
+    "modelMetadataSourceBoth": "預設和 {{source}}",
     "modelPicker": {
       "title": "選擇模型",
       "lead": "勾選的模型會加入列表，取消勾選會從列表中移除。",
@@ -2772,13 +2772,13 @@
     "editPricing": "編輯定價",
     "pricingAdded": "定價已新增",
     "pricingUpdated": "定價已更新",
-    "importFromModelsDev": "從 models.dev 匯入",
-    "modelsDevHint": "無需手動填寫，可從 models.dev 選擇模型定價",
-    "modelsDevPickerTitle": "從 models.dev 匯入定價",
+    "importFromModelsDev": "從 {{source}} 匯入",
+    "modelsDevHint": "無需手動填寫，可從 {{source}} 選擇模型定價",
+    "modelsDevPickerTitle": "從 {{source}} 匯入定價",
     "modelsDevPickerDesc": "選擇要匯入的模型（價格單位：USD / 百萬 tokens），每次匯入一個",
     "modelsDevSearchPlaceholder": "搜尋模型或供應商（全量搜尋）...",
     "modelsDevAllProviders": "全部供應商",
-    "modelsDevLoadError": "載入 models.dev 資料失敗",
+    "modelsDevLoadError": "載入 {{source}} 資料失敗",
     "modelsDevRetry": "重試",
     "modelsDevImportButton": "匯入",
     "modelsDevImporting": "匯入中...",
@@ -2787,12 +2787,12 @@
     "modelsDevTruncated": "僅顯示前 {{shown}} 條，共 {{total}} 條結果，請縮小搜尋範圍",
     "modelsDevDefaultHint": "預設展示最新發布的 {{shown}} 個模型（共 {{total}} 個），輸入關鍵字可全量搜尋",
     "modelsDevAutoSync": {
-      "title": "自動同步 models.dev 定價",
+      "title": "自動同步 {{source}} 定價",
       "description": "開啟後，CC Switch 會在啟動時定期擷取所選模型的最新價格，並儲存到本機定價檔案。",
       "enabled": "已開啟",
       "disabled": "已關閉",
       "enableConfirmTitle": "開啟自動同步定價？",
-      "enableConfirmMessage": "開啟後，CC Switch 會在啟動時定期從 models.dev 更新所選模型的價格（最多每 6 小時一次）。相同模型 ID 的軟體內建價格和手動設定價格都會被覆寫。",
+      "enableConfirmMessage": "開啟後，CC Switch 會在啟動時定期從 {{source}} 更新所選模型的價格（最多每 6 小時一次）。相同模型 ID 的軟體內建價格和手動設定價格都會被覆寫。",
       "enableConfirmAction": "開啟自動同步",
       "configure": "選擇模型",
       "configureTitle": "選擇自動同步定價的模型",
@@ -2988,8 +2988,9 @@
       "configurePricing": "設定模型定價"
     },
     "pricing": {
-      "modelsDevTitle": "models.dev 同步 · {{status}}",
-      "modelsDevHelpTitle": "models.dev 同步怎麼運作",
+      "sourceLabel": "定價資料來源",
+      "modelsDevTitle": "{{source}} 同步 · {{status}}",
+      "modelsDevHelpTitle": "{{source}} 同步怎麼運作",
       "modelsDevHelp": "啟動時擷取所選模型的最新價格，最多每 6 小時一次；可以自動包含常用模型。",
       "lastSync": "上次同步 {{time}}",
       "commonIncluded": "含常用模型",
@@ -3014,7 +3015,7 @@
     "nextMonth": "下個月",
     "settings": {
       "title": "用量設定",
-      "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev 同步",
+      "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev / modelinfo.dev 同步",
       "managePricing": "管理定價…"
     }
   },
@@ -4240,7 +4241,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "同步模型定價失敗",
-      "description": "CC Switch 會定期從 models.dev 取得模型價格，用來計算用量費用，這次沒有成功：{{detail}}。不影響其他功能。"
+      "description": "CC Switch 會定期從 {{source}} 取得模型價格，用來計算用量費用，這次沒有成功：{{detail}}。不影響其他功能。"
     },
     "networkError": "連不上伺服器",
     "mute": "不再提示",

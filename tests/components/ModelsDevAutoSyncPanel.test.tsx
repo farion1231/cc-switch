@@ -20,12 +20,19 @@ const {
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { count?: number; status?: string }) =>
+    t: (
+      key: string,
+      options?: { count?: number; status?: string; source?: string },
+    ) =>
       options?.count != null
         ? `${key}:${options.count}`
-        : options?.status != null
-          ? `${key}:${options.status}`
-          : key,
+        : options?.source != null && options?.status != null
+          ? `${key}:${options.source}:${options.status}`
+          : options?.source != null
+            ? `${key}:${options.source}`
+            : options?.status != null
+              ? `${key}:${options.status}`
+              : key,
     i18n: { resolvedLanguage: "en" },
   }),
 }));
@@ -48,6 +55,11 @@ vi.mock("@/lib/api/settings", () => ({
 
 vi.mock("@/lib/modelsDevAutoSync", () => ({
   MODELS_DEV_SYNC_CONFIG_QUERY_KEY: ["models-dev-sync-config"],
+  pricingSyncConfigQueryOptions: {
+    queryKey: ["models-dev-sync-config"],
+    queryFn: getModelsDevSyncConfig,
+    staleTime: Number.POSITIVE_INFINITY,
+  },
   syncModelsDevPricing,
 }));
 
@@ -62,6 +74,7 @@ import { ModelsDevAutoSyncPanel } from "@/components/usage/ModelsDevAutoSyncPane
 const state = {
   configPath: "C:/Users/test/.cc-switch/model-pricing.json",
   config: {
+    source: "models.dev" as const,
     autoSyncEnabled: false,
     includeCommonModels: true,
     selectedModelKeys: [],
@@ -83,6 +96,8 @@ function renderPanel() {
 describe("ModelsDevAutoSyncPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // jsdom has no scrollIntoView, which the open Radix Select calls.
+    Element.prototype.scrollIntoView = vi.fn();
     getModelsDevSyncConfig.mockResolvedValue(state);
     saveModelsDevSyncConfig.mockResolvedValue(undefined);
     getModelPricing.mockResolvedValue([]);
@@ -129,7 +144,7 @@ describe("ModelsDevAutoSyncPanel", () => {
 
     expect(
       await screen.findByText(
-        "usage.pricing.modelsDevTitle:usage.modelsDevAutoSync.disabled",
+        "usage.pricing.modelsDevTitle:models.dev:usage.modelsDevAutoSync.disabled",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch")).not.toBeChecked();
@@ -242,5 +257,128 @@ describe("ModelsDevAutoSyncPanel", () => {
     expect(
       screen.getAllByText("usage.modelsDevAutoSync.commonBadge"),
     ).toHaveLength(2);
+  });
+
+  it("switches pricing source via dropdown and loads modelinfo.dev exclusively", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "fetch_modelinfo_dev") {
+        throw new Error(`Unexpected command: ${command}`);
+      }
+      return {
+        vendors: JSON.stringify({
+          object: "list",
+          data: [{ id: "zhipu", name: "Zhipu AI" }],
+        }),
+        models: JSON.stringify({
+          object: "list",
+          data: [
+            {
+              id: "glm-5",
+              owned_by: "zhipu",
+              name: "GLM-5",
+              api: { types: ["chat"] },
+              modalities: { output: ["text"] },
+              info: { status: "active", release_date: "2026-02-12" },
+              prices: [
+                { currency: "USD", unit: "1M_tokens", input: 1, output: 3.2 },
+              ],
+            },
+          ],
+        }),
+      };
+    });
+
+    renderPanel();
+
+    const trigger = await screen.findByRole("combobox", {
+      name: "usage.pricing.sourceLabel",
+    });
+    await user.click(trigger);
+    await user.click(
+      await screen.findByRole("option", { name: "modelinfo.dev" }),
+    );
+
+    await waitFor(() =>
+      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith({
+        ...state.config,
+        source: "modelinfo.dev",
+        lastSyncAt: null,
+        lastSyncError: null,
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        "usage.pricing.modelsDevTitle:modelinfo.dev:usage.modelsDevAutoSync.disabled",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "usage.modelsDevAutoSync.configure" }),
+    );
+    expect(await screen.findByText("GLM-5")).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("fetch_modelinfo_dev");
+    expect(invokeMock).not.toHaveBeenCalledWith("fetch_models_dev");
+  });
+
+  it("preserves the other source's saved selections when configuring the active source", async () => {
+    const user = userEvent.setup();
+    getModelsDevSyncConfig.mockResolvedValue({
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev",
+        includeCommonModels: false,
+        selectedModelKeys: ["openai/gpt-5", "modelinfo:zhipu/glm-5"],
+        excludedCommonModelKeys: ["openai/gpt-4o"],
+      },
+    });
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "fetch_modelinfo_dev") {
+        throw new Error(`Unexpected command: ${command}`);
+      }
+      return {
+        vendors: JSON.stringify({ object: "list", data: [] }),
+        models: JSON.stringify({
+          object: "list",
+          data: [
+            {
+              id: "glm-5",
+              owned_by: "zhipu",
+              name: "GLM-5",
+              api: { types: ["chat"] },
+              modalities: { output: ["text"] },
+              info: { status: "active", release_date: "2026-02-12" },
+              prices: [
+                { currency: "USD", unit: "1M_tokens", input: 1, output: 3.2 },
+              ],
+            },
+          ],
+        }),
+      };
+    });
+
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "usage.modelsDevAutoSync.configure",
+      }),
+    );
+    expect(await screen.findByText("GLM-5")).toBeInTheDocument();
+    expect(
+      screen.getByText("usage.modelsDevAutoSync.selectedCount:1"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: "modelinfo.dev",
+          selectedModelKeys: ["modelinfo:zhipu/glm-5", "openai/gpt-5"],
+          excludedCommonModelKeys: ["openai/gpt-4o"],
+        }),
+      ),
+    );
   });
 });
