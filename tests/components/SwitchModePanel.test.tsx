@@ -348,6 +348,32 @@ describe("SwitchModePanel — Stack mode", () => {
     ).toBeInTheDocument();
   });
 
+  it("clears the Codex stale notice when the still visible window regains focus", async () => {
+    let stale = true;
+    mockMode("stack", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [],
+          staleClients: { daemon: false, others: stale },
+          staleRevision: "r1",
+        }),
+      ),
+    );
+    renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+
+    // 用户退出并重启了 Codex，再切回一直没被隐藏的 CC Switch：只有 focus，没有 visibilitychange。
+    stale = false;
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it.each(["direct", "route", "stack"] as const)(
     "shows a cached account notice in %s mode",
     async (mode) => {

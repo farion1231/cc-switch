@@ -90,6 +90,11 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
+<td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 ModelGo에 감사드립니다! ModelGo는 원스톱 AI 모델 통합 플랫폼입니다. API 키 하나로 Claude, GPT, Gemini, DeepSeek 등 인기 모델은 물론 이미지, 음성, 동영상 모델까지 사용할 수 있습니다. OpenAI 및 Anthropic 프로토콜과 호환되며 Claude Code, Codex, Cursor 등의 도구에 매끄럽게 연결됩니다. 서비스 가용성은 99.99%이며 연중무휴 24시간 기술 지원을 제공합니다. 호출별 요금을 건건이 확인할 수 있고, 시각화 대시보드와 예산 및 지출 한도 관리 기능을 제공합니다. 🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">이 링크</a>로 가입하면 최신 DeepSeek V4.1 Flash(1214 버전)를 50% 할인된 가격에 이용할 수 있고, 첫 충전 시 최대 $25의 보너스도 받을 수 있습니다!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 OpenModel에 감사드립니다! OpenModel은 지원되는 모델에서 Codex는 최대 90%, Claude Code는 최대 60%의 클라이언트별 할인을 제공하여, 개발자가 작업 방식을 바꾸지 않고도 API 비용을 줄일 수 있도록 돕습니다. OpenModel API 키만 연결하고 평소처럼 Codex나 Claude Code를 계속 사용하면 됩니다. 지원되는 클라이언트는 자동으로 감지되고 할인 경로가 적용되므로 추가 매개변수나 수동 라우팅이 필요 없습니다. API 키별로 폴백 동작을 설정하여, 할인 경로를 일시적으로 사용할 수 없을 때 정상 가격으로 계속할지 중단할지도 선택할 수 있습니다. CC Switch 사용자는 <a href="https://www.openmodel.ai?ref=cc-switch">이 링크</a>로 가입하고 프로모션 코드 <strong>"cc-switch"</strong>를 사용하면 첫 충전 시 10% 할인을 받을 수 있습니다.</td>
 </tr>
@@ -214,11 +219,6 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 <tr>
 <td width="180"><a href="https://www.micuapi.ai/register?aff=aOYQ"><img src="assets/partners/logos/mikubanner.svg" alt="Micu" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 Micu API에 감사드립니다! Micu API는 최고의 가성비와 높은 안정성을 제공하는 데 전념하는 글로벌 LLM 릴레이 서비스 제공업체입니다. 등록된 법인이 핵심을 보증하므로 서비스 중단 위험이 없으며, 공식 세금계산서도 빠르게 지원합니다! "체험 비용 제로"를 지향하여 최소 금액 제한 없이 ¥1부터 충전할 수 있고, 언제든 수수료 없이 환불받을 수 있습니다! Micu API는 CC Switch 사용자에게 전용 혜택을 제공합니다. <a href="https://www.micuapi.ai/register?aff=aOYQ">이 링크</a>로 가입하고 충전할 때 프로모션 코드 "ccswitch"를 입력하면 <strong>10% 할인</strong>을 받을 수 있습니다!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 Right Code에 감사드립니다! Right Code는 Claude Code, Codex, Gemini 등 모델의 라우팅 서비스를 안정적으로 제공하며, 종량제와 월 구독 과금 옵션을 모두 이용할 수 있습니다. 충전 시 세금계산서를 발행할 수 있고, 기업 및 팀 사용자는 전담 1:1 지원을 받을 수 있습니다. Right Code는 CC Switch 사용자를 위한 전용 할인도 제공합니다. <a href="https://www.rightapi.ai/register?aff=CCSWITCH">이 링크</a>로 가입하면 충전할 때마다 결제 금액의 5%에 해당하는 종량제 크레딧을 받습니다.</td>
 </tr>
 
 <tr>

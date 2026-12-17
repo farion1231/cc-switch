@@ -35,6 +35,8 @@ export interface GeminiProviderPreset extends PresetFamilyFields {
    * 例外：查不到公开列表的几家按维护者判断填了多数中转都有的三个，各自有注释。
    */
   agyModels?: AgyPresetModel[];
+  /** 接口格式，不填是 Gemini 原生。Gemini CLI 只会发原生格式，填了 Chat 的只在 Antigravity 显示 */
+  apiFormat?: "openai_chat";
   theme?: GeminiPresetTheme;
   // 图标配置
   icon?: string; // 图标名称
@@ -258,6 +260,32 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
       "https://runapi.co",
     ],
     icon: "runapi",
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 未用真 Key 验证：多轮工具调用时 thought_signature 是否由上游补回未知
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://api.modelgo.ai",
+        GEMINI_API_KEY: "",
+      },
+    },
+    baseURL: "https://api.modelgo.ai",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
+    apiFormat: "openai_chat",
+    description: "ModelGo",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
   },
   {
     name: "OpenModel",

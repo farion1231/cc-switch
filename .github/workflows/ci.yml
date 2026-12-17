@@ -98,6 +98,8 @@ jobs:
               - "src-tauri/src/agy_config.rs"
               - "src-tauri/src/auto_launch.rs"
               - "src-tauri/src/claude_desktop_config.rs"
+              - "src-tauri/src/codex_config.rs"
+              - "src-tauri/src/codex_config/**"
               - "src-tauri/src/config.rs"
               - "src-tauri/src/commands/agy_account.rs"
               - "src-tauri/src/commands/misc.rs"

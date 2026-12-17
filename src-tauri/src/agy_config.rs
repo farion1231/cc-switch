@@ -1227,6 +1227,40 @@ fn real_agy_bin_with_miss_bypass(bypass_miss: bool) -> Option<PathBuf> {
     )
 }
 
+/// Runtime actions honor the Apps CLI policy without accepting stale installer shims.
+pub(crate) fn agy_bin_for_cc_switch() -> Result<Option<PathBuf>, String> {
+    agy_bin_for_cc_switch_with(real_agy_bin)
+}
+
+pub(crate) fn agy_bin_for_cc_switch_with(
+    fallback: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let (_, disabled) = crate::settings::cli_installation_policy("agy");
+    let deadline =
+        crate::commands::CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(10)));
+    let mut eligible = |path: &Path| {
+        (!cfg!(windows)
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+            && is_real_binary(path)
+            && crate::commands::agy_installation_is_runnable(path, deadline)
+    };
+    match crate::commands::locate_cli_for_cc_switch_typed("agy", deadline, &mut eligible) {
+        Ok(path) => Ok(Some(path)),
+        Err(crate::commands::CliLookupError::Missing) => Ok(fallback().filter(|path| {
+            let real = path.canonicalize().ok();
+            !disabled.iter().any(|saved| {
+                crate::settings::matches_cli_installation(saved, path, real.as_deref())
+            }) && eligible(path)
+        })),
+        Err(error) => Err(format!(
+            "{}; select an enabled CLI in Apps",
+            error.into_message("agy")
+        )),
+    }
+}
+
 /// 清空登录 shell 回退缓存后重新定位 `agy`（用户等待期间刚装好 CLI 时用，如「重新打开终端」）。
 pub(crate) fn real_agy_bin_fresh() -> Option<PathBuf> {
     *LOGIN_SHELL_CACHE.lock_recover() = None;

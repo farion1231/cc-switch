@@ -101,6 +101,14 @@ export function flattenModels(data: ModelsDevResponse): ModelsDevEntry[] {
 
 const COMMON_MODEL_LIMIT_PER_FAMILY = 6;
 
+// Industry editions ship in batches next to the general model at the same price
+// (`gpt-6.3-astra-healthcare`, `glm-5.3-flashx-legal`). Counting them would push
+// the general models out of the per-family limit; users can still pick them.
+const INDUSTRY_EDITION_SUFFIXES = ["-healthcare", "-legal"];
+
+const isIndustryEdition = (modelId: string) =>
+  INDUSTRY_EDITION_SUFFIXES.some((suffix) => modelId.endsWith(suffix));
+
 interface CommonFamilyRule {
   id: string;
   providers: ReadonlySet<string>;
@@ -177,7 +185,8 @@ export function getCommonModelKeys(entries: ModelsDevEntry[]): Set<string> {
     for (const entry of entries) {
       if (
         rule.providers.has(entry.providerId) &&
-        rule.matches(entry.modelId.toLowerCase())
+        rule.matches(entry.modelId.toLowerCase()) &&
+        !isIndustryEdition(entry.modelId.toLowerCase())
       ) {
         keys.add(entry.key);
         count += 1;

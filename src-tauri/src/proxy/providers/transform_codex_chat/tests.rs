@@ -342,6 +342,321 @@ fn responses_request_to_chat_keeps_user_boundaries_and_missing_results() {
     }
 }
 
+fn test_user_message(text: &str) -> Value {
+    json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})
+}
+
+/// 每条消息压成一个标签，方便整段比较顺序：`tool:<id>`、`assistant:<id>+<id>`、
+/// `user:<正文>`。
+fn message_outline(result: &Value) -> Vec<String> {
+    result_messages(result)
+        .iter()
+        .map(|message| {
+            let role = message["role"].as_str().unwrap();
+            let detail = match (&message["tool_calls"], &message["tool_call_id"]) {
+                (Value::Array(calls), _) => calls
+                    .iter()
+                    .map(|call| call["id"].as_str().unwrap())
+                    .collect::<Vec<_>>()
+                    .join("+"),
+                (_, Value::String(id)) => id.clone(),
+                _ => match &message["content"] {
+                    Value::String(text) => text.clone(),
+                    parts => parts[0]["type"].as_str().unwrap().to_string(),
+                },
+            };
+            format!("{role}:{detail}")
+        })
+        .collect()
+}
+
+/// #10599：Codex 在工具还没返回时插一条 user 消息（如清空 goal 的内部上下文），历史里它
+/// 就夹在调用和结果之间。原样转出是 `assistant(tool_calls), user, tool`，严格上游每轮 400。
+#[test]
+fn user_message_between_call_and_output_moves_after_the_result() {
+    let goal = "<codex_internal_context source=\"user_goal\">\nUser cleared the goal.\n</codex_internal_context>";
+    let items = vec![
+        test_user_message("q"),
+        test_function_call("call_1"),
+        test_user_message(goal),
+        test_function_output("call_1", json!("hi")),
+        test_user_message("只回复 ok"),
+    ];
+    for result in [
+        convert_deepseek_test_input(items.clone()),
+        convert_test_input(items),
+    ] {
+        assert_complete_tool_turns(&result);
+        assert_eq!(
+            message_outline(&result),
+            vec![
+                "user:q".to_string(),
+                "assistant:call_1".to_string(),
+                "tool:call_1".to_string(),
+                format!("user:{goal}"),
+                "user:只回复 ok".to_string(),
+            ]
+        );
+    }
+}
+
+#[test]
+fn user_messages_inside_a_parallel_batch_keep_their_order_after_it() {
+    let custom_call =
+        json!({"type": "custom_tool_call", "call_id": "c3", "name": "apply_patch", "input": "x"});
+    let custom_output =
+        json!({"type": "custom_tool_call_output", "call_id": "c3", "output": "done"});
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        // 同一次回复里的第二个调用还没记下来，user 就进来了。
+        test_user_message("u1"),
+        test_function_call("c2"),
+        custom_call,
+        test_user_message("u2"),
+        test_function_output("c2", json!("ok")),
+        json!({"role": "user", "content": "u3"}),
+        custom_output,
+        test_function_output("c1", json!("ok")),
+        json!({"type": "message", "role": "assistant", "content": "Done."}),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "assistant:c1+c2+c3",
+            "tool:c2",
+            "tool:c3",
+            "tool:c1",
+            "user:u1",
+            "user:u2",
+            "user:u3",
+            "assistant:Done."
+        ]
+    );
+}
+
+#[test]
+fn user_image_inside_a_tool_batch_follows_the_tool_images() {
+    let image = |name: &str| format!("https://example.com/{name}.png");
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        test_function_call("c2"),
+        test_function_output(
+            "c1",
+            json!([{"type": "input_image", "image_url": image("tool")}]),
+        ),
+        json!({"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "compare"},
+            {"type": "input_image", "image_url": image("user")}
+        ]}),
+        test_function_output("c2", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_roles(&result),
+        vec!["assistant", "tool", "tool", "user", "user"]
+    );
+    let messages = result_messages(&result);
+    assert!(messages[3].to_string().contains(&image("tool")));
+    assert_eq!(
+        messages[4]["content"],
+        json!([
+            {"type": "text", "text": "compare"},
+            {"type": "image_url", "image_url": {"url": image("user")}}
+        ])
+    );
+}
+
+#[test]
+fn user_message_inside_a_partly_answered_batch_waits_only_for_existing_results() {
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        test_function_call("c_missing"),
+        test_user_message("u1"),
+        test_function_output("c1", json!("ok")),
+        test_user_message("u2"),
+        test_function_call("c3"),
+        test_function_output("c3", json!("ok")),
+    ]);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "assistant:c1+c_missing",
+            "tool:c1",
+            "user:u1",
+            "user:u2",
+            "assistant:c3",
+            "tool:c3"
+        ]
+    );
+}
+
+#[test]
+fn user_message_moves_past_the_empty_replay_and_orphan_results() {
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        json!({"type": "message", "role": "assistant", "content": ""}),
+        test_user_message("u1"),
+        test_function_output("", json!("orphan")),
+        test_function_output("c1", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    let outline = message_outline(&result);
+    assert_eq!(outline[..2], ["assistant:c1", "tool:c1"]);
+    assert!(outline[2].contains("orphan"));
+    assert_eq!(outline[3], "user:u1");
+}
+
+#[test]
+fn developer_notices_behind_a_moved_user_message_go_with_it() {
+    let developer = |text: &str| json!({"type": "message", "role": "developer", "content": text});
+    // 通知留在两个调用之间会把同一批拆成两条 assistant。
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        test_user_message("u1"),
+        developer("notice"),
+        test_function_call("c2"),
+        test_function_output("c1", json!("ok")),
+        test_function_output("c2", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "system:notice",
+            "assistant:c1+c2",
+            "tool:c1",
+            "tool:c2",
+            "user:u1"
+        ]
+    );
+
+    // 命令状态快照留在原位，不进首条 system（#10394）。
+    let result = convert_deepseek_test_input(vec![
+        test_user_message("build"),
+        test_function_call("c1"),
+        test_user_message("u1"),
+        developer(COMMAND_RUNNING),
+        test_function_output("c1", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "user:build".to_string(),
+            "assistant:c1".to_string(),
+            "tool:c1".to_string(),
+            "user:u1".to_string(),
+            format!("user:{COMMAND_RUNNING}"),
+        ]
+    );
+}
+
+#[test]
+fn user_message_moves_when_the_call_only_carries_an_id() {
+    let mut call = test_function_call("c1");
+    let id = call.as_object_mut().unwrap().remove("call_id").unwrap();
+    call["id"] = id;
+    let result = convert_deepseek_test_input(vec![
+        call,
+        test_user_message("u1"),
+        test_function_output("c1", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec!["assistant:c1", "tool:c1", "user:u1"]
+    );
+}
+
+/// 只有真夹在调用和它的结果之间的 user 消息会挪；其他请求的条目顺序原样不动，后面的
+/// 转换也就逐字节不变。
+#[test]
+fn user_messages_outside_open_tool_calls_never_move() {
+    let assistant = json!({"type": "message", "role": "assistant", "content": "Done."});
+    let developer = json!({"type": "message", "role": "developer", "content": "notice"});
+    let user = test_user_message;
+    let call = test_function_call;
+    let output = |id: &str| test_function_output(id, json!("ok"));
+    let histories = [
+        vec![user("a"), assistant.clone(), user("b")],
+        vec![
+            user("a"),
+            call("c1"),
+            call("c2"),
+            output("c2"),
+            output("c1"),
+            user("b"),
+            call("c3"),
+            output("c3"),
+        ],
+        // 结果一直没来，或者来的是别的调用的结果。
+        vec![call("c1"), user("a")],
+        vec![call("c1"), user("a"), assistant, call("c2"), output("c2")],
+        vec![call("c1"), user("a"), output("c_other")],
+        // 结果属于后面那次同 id 的调用。
+        vec![call("c1"), user("a"), call("c1"), output("c1"), user("b")],
+        // 没有可配对的 id。
+        vec![call(""), user("a"), output("")],
+        // developer 通知照旧由 system 折叠处理（#8445）。
+        vec![
+            call("c1"),
+            call("c2"),
+            output("c1"),
+            developer,
+            output("c2"),
+        ],
+        // 压缩条目是历史边界，不挪。
+        vec![
+            call("c1"),
+            json!({"type": "compaction", "encrypted_content": "x"}),
+            output("c1"),
+        ],
+    ];
+    for items in histories {
+        let ordered: Vec<Value> = defer_user_messages_inside_tool_calls(&items)
+            .into_iter()
+            .cloned()
+            .collect();
+        assert_eq!(ordered, items);
+    }
+}
+
+/// 历史只会往后追加：上一轮发出的消息必须仍是下一轮的前缀，否则上游前缀缓存断开。
+#[test]
+fn moved_user_message_keeps_the_sent_prefix_stable() {
+    let steps = [
+        vec![test_user_message("build")],
+        vec![
+            test_function_call("c1"),
+            test_user_message("goal cleared"),
+            test_function_output("c1", json!("ok")),
+            json!({"type": "message", "role": "developer", "content": COMMAND_RUNNING}),
+        ],
+        vec![
+            test_function_call("c2"),
+            test_function_output("c2", json!("ok")),
+        ],
+        vec![
+            json!({"type": "message", "role": "assistant", "content": "Done."}),
+            test_user_message("continue"),
+        ],
+    ];
+    for model in ["deepseek-flash", "kimi-k3"] {
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model": model, "instructions": "You are Codex.", "input": input});
+            let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
+            assert_complete_tool_turns(&result);
+            let messages = result_messages(&result).to_vec();
+            assert_eq!(&messages[..previous.len()], &previous[..], "{model}");
+            previous = messages;
+        }
+    }
+}
+
 /// 回归：没有配对 function_call、call_id 为空的工具结果（Codex 桌面端
 /// 新建会话时注入的 create_thread 回执就是这个形态）不能序列化成 role=tool，
 /// 否则严格上游会以「Messages with role 'tool' must be a response to a

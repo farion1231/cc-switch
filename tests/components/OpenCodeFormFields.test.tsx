@@ -383,6 +383,30 @@ describe("OpenCodeFormFields", () => {
     );
   });
 
+  it.each([
+    ["@ai-sdk/anthropic", "anthropic-messages"],
+    ["anthropic-messages", "anthropic-messages"],
+    ["@ai-sdk/google", "google-generative-ai"],
+    ["@ai-sdk/openai-compatible", undefined],
+  ])(
+    "fetches models with the auth header %s's client would send",
+    async (npm, apiFormat) => {
+      vi.mocked(fetchModelsForConfig).mockResolvedValue([]);
+      renderOpenCodeForm({ npm });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "providerForm.fetchModels" }),
+      );
+
+      await waitFor(() =>
+        expect(fetchModelsForConfig).toHaveBeenCalledTimes(1),
+      );
+      expect(vi.mocked(fetchModelsForConfig).mock.calls[0][5]?.apiFormat).toBe(
+        apiFormat,
+      );
+    },
+  );
+
   it("passes a User-Agent provider header as the model fetch user agent", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([]);
     renderOpenCodeForm({
@@ -692,8 +716,12 @@ describe("OpenCodeFormFields", () => {
 
     expandFirstModel();
 
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(1048576);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(131072);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("1048576");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("131072");
   });
 
   it("keeps model name composition local until the IME commits", () => {
@@ -812,9 +840,12 @@ describe("OpenCodeFormFields", () => {
     renderOpenCodeForm({ onModelsChange });
 
     expandFirstModel();
-    fireEvent.change(screen.getByLabelText("pi.form.contextWindow"), {
-      target: { value: "2000000" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "2000000" },
+      },
+    );
 
     expect(onModelsChange).toHaveBeenCalledWith({
       "kimi-k2": {
@@ -829,9 +860,12 @@ describe("OpenCodeFormFields", () => {
     const { rerender, props } = renderOpenCodeForm({ onModelsChange });
 
     expandFirstModel();
-    fireEvent.change(screen.getByLabelText("pi.form.contextWindow"), {
-      target: { value: "" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "" },
+      },
+    );
 
     const withoutContext = {
       "kimi-k2": {
@@ -846,9 +880,12 @@ describe("OpenCodeFormFields", () => {
         <OpenCodeFormFields {...props} models={withoutContext} />
       </FormShell>,
     );
-    fireEvent.change(screen.getByLabelText("pi.form.maxTokens"), {
-      target: { value: "" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+      {
+        target: { value: "" },
+      },
+    );
 
     expect(onModelsChange).toHaveBeenLastCalledWith({
       "kimi-k2": {

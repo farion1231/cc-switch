@@ -272,6 +272,47 @@ describe("flattenModels", () => {
     expect(common.has("longcat/LongCat-2.0")).toBe(true);
   });
 
+  it("keeps industry editions from using up a family's common slots", () => {
+    const cost = { input: 1, output: 2 };
+    const entries = flattenModels({
+      openai: {
+        models: {
+          ...Object.fromEntries(
+            Array.from({ length: 6 }, (_, index) => [
+              `gpt-${index + 1}-healthcare`,
+              { release_date: "2026-12-11", cost },
+            ]),
+          ),
+          "gpt-6": { release_date: "2026-11-17", cost },
+        },
+      },
+      zai: {
+        models: {
+          "glm-5-legal": { release_date: "2026-11-02", cost },
+          "glm-5": { release_date: "2026-08-14", cost },
+        },
+      },
+    });
+
+    expect([...getCommonModelKeys(entries)].sort()).toEqual([
+      "openai/gpt-6",
+      "zai/glm-5",
+    ]);
+
+    // 手动勾选的仍然会同步
+    const selected = resolveModelsDevSelection(entries, {
+      autoSyncEnabled: true,
+      includeCommonModels: true,
+      selectedModelKeys: ["openai/gpt-1-healthcare"],
+      excludedCommonModelKeys: [],
+      lastSyncAt: null,
+      lastSyncError: null,
+    });
+    expect(selected.map((entry) => entry.key)).toContain(
+      "openai/gpt-1-healthcare",
+    );
+  });
+
   it("combines common and explicit selections and deduplicates normalized ids", () => {
     const entries = flattenModels({
       openai: {
