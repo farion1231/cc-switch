@@ -5,7 +5,6 @@ import { toast } from "@/lib/toast";
 import { copyText } from "@/lib/clipboard";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
-import { PI_DEFAULT_MODEL_SYNC_FAILED_WARNING } from "@/lib/api/pi";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
 import type {
   ProviderEditorSave,
@@ -46,11 +45,6 @@ function extractClientConfigChanged(
   );
 }
 
-function extractWarnings(
-  result: ProviderMutationResult | boolean | undefined,
-): string[] | undefined {
-  return result && typeof result === "object" ? result.warnings : undefined;
-}
 
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
@@ -291,11 +285,10 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       return {
         provider,
         clientConfigChanged: extractClientConfigChanged(mutation),
-        warnings: extractWarnings(mutation),
       };
     },
     onSuccess: async (result, variables) => {
-      const { provider, clientConfigChanged, warnings } = result;
+      const { provider, clientConfigChanged } = result;
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
       await queryClient.invalidateQueries({
         queryKey: providerUsageKeys.script(provider.id, appId),
@@ -335,17 +328,6 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         });
       } else {
         showSuccessWithDesktopRestart(appId, updateMessage, t, {
-          closeButton: true,
-        });
-      }
-      // The provider is saved; only the opt-in Pi default-model write failed.
-      if (
-        warnings?.some((warning) =>
-          warning.startsWith(PI_DEFAULT_MODEL_SYNC_FAILED_WARNING),
-        )
-      ) {
-        toast.warning(t("pi.form.defaultModelSyncFailed"), {
-          description: t("pi.form.defaultModelSyncFailedHint"),
           closeButton: true,
         });
       }

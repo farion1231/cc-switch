@@ -239,7 +239,6 @@ pub async fn update_provider<R: tauri::Runtime>(
                 provider,
                 editorSave,
             )
-            .map(serde_json::Value::from)
             .map_err(|e| e.to_string());
         }
         let desktop_change = if app_type == AppType::GrokBuild {

@@ -223,35 +223,21 @@ impl EditorSaveKind {
 pub struct ProviderMutationResult {
     /// 客户端文件改了没有，前端据此提示重启。累加式应用不提示重启，一律报 `false`。
     pub client_config_changed: bool,
-    /// Pi 保存附带的默认模型同步告警（如 `pi_default_model_sync_failed`）。
-    /// 保存本身永远成功，失败只进这里，前端映射成 toast；其他应用恒为空。
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
 }
 
 impl ProviderMutationResult {
     const UNCHANGED: Self = Self {
         client_config_changed: false,
-        warnings: Vec::new(),
     };
 
     fn additive<T>(_: T) -> Self {
         Self::UNCHANGED
     }
 
-    /// 只关心客户端配置是否变化的调用点用这个；告警恒为空。
+    /// 只关心客户端配置是否变化的调用点用这个。
     const fn changed(client_config_changed: bool) -> Self {
         Self {
             client_config_changed,
-            warnings: Vec::new(),
-        }
-    }
-
-    /// 携带告警的结果（客户端配置未因告警改变，仍按累加式处理）。
-    fn with_warnings(warnings: Vec<String>) -> Self {
-        Self {
-            client_config_changed: false,
-            warnings,
         }
     }
 }
@@ -6952,23 +6938,16 @@ impl ProviderService {
     }
 
     /// 从编辑器保存供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存
-    /// （见各自的 `*_editor`），其余应用和 `update` 一样。Pi 的返回值带着默认模型同步的
-    /// 结果，其他应用只返回是否已保存。
+    /// （见各自的 `*_editor`），其余应用和 `update` 一样。
     pub fn update_from_editor(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
         provider: Provider,
         editor: Option<EditorSave>,
-    ) -> Result<serde_json::Value, AppError> {
-        serde_json::to_value(Self::update_from_editor_with_outcome(
-            state,
-            app_type,
-            original_id,
-            provider,
-            editor,
-        )?)
-        .map_err(|source| AppError::JsonSerialize { source })
+    ) -> Result<bool, AppError> {
+        Self::update_from_editor_with_outcome(state, app_type, original_id, provider, editor)
+            .map(|_| true)
     }
 
     pub fn update_from_editor_with_outcome(
@@ -7305,29 +7284,8 @@ impl ProviderService {
         ))
     }
 
-    /// Update a provider.
-    ///
-    /// Pi returns the result of its opt-in default-model sync (`SwitchResult`
-    /// serialized, so a failed `settings.json` write reaches the frontend as a
-    /// warning instead of being swallowed or retried by a second request);
-    /// every other app only reports whether the row was saved, as before.
+    /// Update a provider
     pub fn update(
-        state: &AppState,
-        app_type: AppType,
-        original_id: Option<&str>,
-        provider: Provider,
-    ) -> Result<serde_json::Value, AppError> {
-        if app_type == AppType::Pi {
-            let _native_guard = lock_native_provider_operations(state, &app_type);
-            return pi::update(state, original_id, provider).and_then(|result| {
-                serde_json::to_value(result).map_err(|source| AppError::JsonSerialize { source })
-            });
-        }
-        Self::update_non_pi(state, app_type, original_id, provider).map(serde_json::Value::from)
-    }
-
-    /// [`Self::update`] for every app except Pi.
-    fn update_non_pi(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
@@ -7365,8 +7323,7 @@ impl ProviderService {
             }
         }
         if app_type == AppType::Pi {
-            return pi::update(state, original_id, provider)
-                .map(|result| ProviderMutationResult::with_warnings(result.warnings));
+            return pi::update(state, original_id, provider).map(ProviderMutationResult::additive);
         }
 
         if app_type == AppType::Omp {
@@ -7799,6 +7756,14 @@ impl ProviderService {
         model_id: Option<&str>,
     ) -> Result<(), AppError> {
         stepcode::set_default_model(state, provider_id, model_id)
+    }
+
+    /// Sync Pi's `settings.json` default for one saved provider on request from the
+    /// form, which sends it once after a successful save. A write failure is
+    /// returned (the form turns it into a warning toast) but never undoes the save
+    /// that preceded it.
+    pub(crate) fn sync_pi_native_default(state: &AppState, id: &str) -> Result<(), AppError> {
+        pi::sync_native_default(state, id)
     }
 
     /// Delete a provider
