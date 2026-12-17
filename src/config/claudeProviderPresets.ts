@@ -386,6 +386,29 @@ export const providerPresets: ProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 官方 CC Switch 接入文档（modelgo.ai/docs/agents/cc-switch）：base 用根地址，
+    // 不带 /v1。目录里 Claude ID 用点号（claude-sonnet-5.5，非 5-5），没有 Haiku
+    // （modelgo.ai/models，2026-12-16），故四档全部写明、Haiku 指向 Sonnet
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.modelgo.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5.5",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
@@ -2447,7 +2470,8 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_SONNET_MODEL: "muse-spark-1.3[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "muse-spark-1.3[1m]",
         CLAUDE_CODE_SUBAGENT_MODEL: "muse-spark-1.3[1m]",
-        // 非第一方 host 默认关闭 MCP 工具搜索，官方要求打开
+        // 官方文档要求打开 MCP 工具搜索：Claude Code 2.1.304 起已默认开启，
+        // 更早的版本在非第一方 host 下默认关闭
         ENABLE_TOOL_SEARCH: "true",
         // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理：两款模型
         // 窗口均为 1048576（dev.meta.ai/docs/models.md），各档带 [1m]（表单

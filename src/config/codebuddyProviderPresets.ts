@@ -111,4 +111,27 @@ export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
       supportsReasoning: true,
     },
   },
+  {
+    // https://modelgo.ai/docs/agents/codebuddy
+    name: "ModelGo",
+    providerKey: "gpt-6.2-sol",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    settingsConfig: {
+      name: "GPT-6.2 Sol",
+      vendor: "ModelGo",
+      url: "https://api.modelgo.ai/v1/chat/completions",
+      apiKey: "",
+      maxInputTokens: 272000,
+      maxOutputTokens: 128000,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+    },
+  },
 ];

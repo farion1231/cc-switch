@@ -541,6 +541,35 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 文档 modelgo.ai/docs/agents：OpenAI 兼容入口 /v1，走 Chat Completions；型号见
+    // modelgo.ai/models（2026-12-16），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "modelgo",
+      base_url: "https://api.modelgo.ai/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        ...subRouterModels(),
+        {
+          id: "deepseek-flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1000000,
+        },
+      ],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    suggestedDefaults: {
+      model: { default: "gpt-6.2-sol", provider: "modelgo" },
+    },
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",

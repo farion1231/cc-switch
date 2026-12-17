@@ -288,6 +288,51 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
     },
   },
 
+  // ===== Sponsors: not in ZCode's catalog, written as a custom API endpoint =====
+  {
+    // https://modelgo.ai/docs/agents/zcode (Chat Completions, base URL ends in /v1).
+    // Limits are explicit: without them ZCode asks for 128000 output tokens.
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    settingsConfig: {
+      name: "ModelGo",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.modelgo.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+        "gpt-6-astra": {
+          name: "GPT-6 Astra",
+          limit: { context: 272000, output: 128000 },
+        },
+        "deepseek-flash": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 384000 },
+        },
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+
   // ===== Custom template =====
   {
     name: "Custom OpenAI-Compatible",
