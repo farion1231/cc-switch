@@ -893,7 +893,17 @@ pub fn model_list_response(provider: &Provider) -> Result<Value, AppError> {
     }))
 }
 
-pub fn map_proxy_request_model(mut body: Value, provider: &Provider) -> Result<Value, AppError> {
+pub fn map_proxy_request_model(body: Value, provider: &Provider) -> Result<Value, AppError> {
+    let body = map_proxy_request_model_only(body, provider)?;
+    Ok(normalize_upstream_request(body, provider))
+}
+
+/// 仅将 Claude Desktop 可见的 route 模型名映射为真实上游模型名，不执行任何消息历史改写
+/// （用于 `/claude-desktop/v1/messages/count_tokens` 纯透传计数）。
+pub fn map_proxy_request_model_only(
+    mut body: Value,
+    provider: &Provider,
+) -> Result<Value, AppError> {
     let requested_raw = body
         .get("model")
         .and_then(Value::as_str)
@@ -913,7 +923,7 @@ pub fn map_proxy_request_model(mut body: Value, provider: &Provider) -> Result<V
     // 默认列表只提供进入路由时的角色菜单，不把原生的日期后缀或版本别名改成默认 ID。
     if uses_default_proxy_routes(provider) && is_claude_safe_model_id(requested) {
         body["model"] = json!(requested);
-        return Ok(normalize_upstream_request(body, provider));
+        return Ok(body);
     }
     let upstream_model = routes
         .iter()
@@ -962,7 +972,7 @@ pub fn map_proxy_request_model(mut body: Value, provider: &Provider) -> Result<V
         })?;
 
     body["model"] = json!(upstream_model);
-    Ok(normalize_upstream_request(body, provider))
+    Ok(body)
 }
 
 /// 请求体的 `model` 已经是上游名（路由映射过，或聚合模型直接解出了上游名）之后，按上游的

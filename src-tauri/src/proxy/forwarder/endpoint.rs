@@ -366,3 +366,140 @@ pub(super) fn is_streaming_request(
         .map(|accept| accept.contains("text/event-stream"))
         .unwrap_or(false)
 }
+
+/// 已知完整 API 端点后缀（长后缀在前）。普通 base URL 模式（`is_full_url == false`）下，
+/// 用户若把完整生成或计数端点粘贴进 `ANTHROPIC_BASE_URL`（如 `#6292`），先从路径尾部剥离，
+/// 再拼接 `/v1/messages/count_tokens`，防止拼出双重端点路径。
+const COUNT_TOKENS_PASTED_ENDPOINT_SUFFIXES: &[&str] = &[
+    "/claude-desktop/v1/messages/count_tokens",
+    "/claude/v1/messages/count_tokens",
+    "/v1/messages/count_tokens",
+    "/messages/count_tokens",
+    "/claude-desktop/v1/messages",
+    "/claude/v1/messages",
+    "/v1/messages",
+    "/v1/chat/completions",
+    "/chat/completions",
+    "/v1/responses/compact",
+    "/responses/compact",
+    "/v1/responses",
+    "/responses",
+];
+
+fn combine_url_queries(base_query: Option<&str>, request_query: Option<&str>) -> Option<String> {
+    let base_query = base_query.filter(|query| !query.is_empty());
+    let request_query = request_query.filter(|query| !query.is_empty());
+    match (base_query, request_query) {
+        (Some(base), Some(request)) => Some(format!("{base}&{request}")),
+        (Some(base), None) => Some(base.to_string()),
+        (None, Some(request)) => Some(request.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// 判断端点是否为 Anthropic `count_tokens` 探测接口。该接口必须纯透传，
+/// 不参与消息格式转换与任何请求体内容改写。
+pub(super) fn is_count_tokens_endpoint(endpoint: &str) -> bool {
+    let (path, _) = split_endpoint_and_query(endpoint);
+    matches!(
+        path,
+        "/v1/messages/count_tokens"
+            | "/claude/v1/messages/count_tokens"
+            | "/claude-desktop/v1/messages/count_tokens"
+    ) || path.ends_with("/messages/count_tokens")
+}
+
+/// 解析 `count_tokens` 透传目标 URL，严格分离路径与查询参数：
+///
+/// - **Full URL 模式（`is_full_url == true`）**：仅当路径明确以 `/v1/messages`（含网关前缀如
+///   `/api/v1/messages`、`/claude/v1/messages`）或 `/messages/count_tokens` 结尾时才推导或保留
+///   计数路径；对于 `/v1/responses?api-version=1`、`/v1/chat/completions` 等无法安全推导计数端点
+///   的 full URL 直接返回 `ProxyError::ConfigError`（fail-closed），避免将计数路径拼进查询参数
+///   而误命中生成接口。
+/// - **普通 Base URL 模式（`is_full_url == false`）**：先剥离 `#fragment` 并拆分 `base_url` 与
+///   `endpoint` 的路径和查询参数；在路径上剥离误粘贴的完整端点后缀、完成拼接与 `/v1/v1` 去重
+///   （同时绕开 `ClaudeAdapter::build_url` 对 xAI / Codex OAuth 硬改 `/responses` 的特判），最后合并查询参数。
+pub(super) fn resolve_count_tokens_url(
+    base_url: &str,
+    endpoint: &str,
+    is_full_url: bool,
+) -> Result<String, ProxyError> {
+    let trimmed = base_url.trim();
+    let parsed = url::Url::parse(trimmed).map_err(|_| {
+        ProxyError::ConfigError("Claude count_tokens requires a valid upstream URL".to_string())
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(ProxyError::ConfigError(
+            "Claude count_tokens requires an http or https upstream URL".to_string(),
+        ));
+    }
+
+    // HTTP 请求不发送 `#fragment`；先去掉再拆分查询参数，防止 fragment 吞掉追加的 query。
+    let without_fragment = trimmed.split_once('#').map_or(trimmed, |(head, _)| head);
+    let (url_without_query, base_query) = without_fragment
+        .split_once('?')
+        .map_or((without_fragment, None), |(head, query)| {
+            (head, Some(query))
+        });
+
+    let endpoint_without_fragment = endpoint.split_once('#').map_or(endpoint, |(head, _)| head);
+    let (endpoint_path, request_query) = split_endpoint_and_query(endpoint_without_fragment);
+
+    // 直接在原始未归一化的 `url_without_query` 上拆出 `(origin, raw_path)` 并做 1:1 ASCII 小写匹配，
+    // 避免 `Url::parse` 折叠 `/.` 或 `/..` 后导致 `parsed.path()` 与原始字符串长度不一致而切偏字节。
+    let origin_len = url_without_query
+        .find("://")
+        .and_then(|scheme_end| {
+            let rest = &url_without_query[scheme_end + 3..];
+            rest.find('/').map(|slash| scheme_end + 3 + slash)
+        })
+        .unwrap_or(url_without_query.len());
+    let (origin, raw_path) = url_without_query.split_at(origin_len);
+    let raw_path = raw_path.trim_end_matches('/');
+    let lower_raw_path = raw_path.to_ascii_lowercase();
+
+    let mut resolved = if is_full_url {
+        if lower_raw_path.ends_with("/messages/count_tokens") {
+            let prefix_len = raw_path.len() - "/messages/count_tokens".len();
+            format!("{origin}{}/messages/count_tokens", &raw_path[..prefix_len])
+        } else if lower_raw_path.ends_with("/v1/messages") {
+            let prefix_len = raw_path.len() - "/v1/messages".len();
+            format!(
+                "{origin}{}/v1/messages/count_tokens",
+                &raw_path[..prefix_len]
+            )
+        } else {
+            return Err(ProxyError::ConfigError(
+                "Claude count_tokens cannot derive /v1/messages/count_tokens from an opaque full URL; use a base URL or a full URL ending in /v1/messages or /v1/messages/count_tokens"
+                    .to_string(),
+            ));
+        }
+    } else {
+        let base_path = match COUNT_TOKENS_PASTED_ENDPOINT_SUFFIXES
+            .iter()
+            .copied()
+            .find(|suffix| lower_raw_path.ends_with(suffix))
+        {
+            Some(suffix) => raw_path[..raw_path.len() - suffix.len()].trim_end_matches('/'),
+            None => raw_path,
+        };
+
+        // 仅在路径部分拼接并去重 `/v1/v1`，不影响 origin 与后续合并的查询参数。
+        let mut joined_path = format!(
+            "{}/{}",
+            base_path.trim_end_matches('/'),
+            endpoint_path.trim_start_matches('/')
+        );
+        while joined_path.contains("/v1/v1") {
+            joined_path = joined_path.replace("/v1/v1", "/v1");
+        }
+        format!("{origin}{joined_path}")
+    };
+
+    if let Some(query) = combine_url_queries(base_query, request_query) {
+        resolved.push('?');
+        resolved.push_str(&query);
+    }
+
+    Ok(resolved)
+}
