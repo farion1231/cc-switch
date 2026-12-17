@@ -4221,7 +4221,7 @@
     "syncConfirm": "Eşitleme",
     "saveAndSync": "Kaydet ve Senkronize Et",
     "savedAndSynced": "Kaydedildi ve tüm uygulamalarla eşitle edildi",
-    "saveAndSyncError": "Kaydetme ve eşitle etme işlemi başarısız oldu",
+    "savedButSyncFailed": "Evrensel sağlayıcı kaydedildi ancak eşitleme başarısız oldu",
     "configJsonPreview": "Yapılandırma JSON Önizlemesi",
     "configJsonPreviewHint": "Aşağıdaki yapılandırmalar her uygulamaya eşitle edilecek (yalnızca görüntülenen alanların üzerine yazılacak, diğer özel ayarlar korunacaktır)"
   },

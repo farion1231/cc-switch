@@ -4308,7 +4308,7 @@
     "syncConfirm": "同步",
     "saveAndSync": "保存并同步",
     "savedAndSynced": "已保存并同步到所有应用",
-    "saveAndSyncError": "保存并同步失败",
+    "savedButSyncFailed": "统一供应商已保存，但同步失败",
     "configJsonPreview": "配置 JSON 预览",
     "configJsonPreviewHint": "以下是将要同步到各应用的配置内容（仅覆盖显示的字段，保留其他自定义配置）"
   },

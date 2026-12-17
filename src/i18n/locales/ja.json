@@ -4308,7 +4308,7 @@
     "syncConfirm": "同期",
     "saveAndSync": "保存して同期",
     "savedAndSynced": "すべてのアプリに保存・同期されました",
-    "saveAndSyncError": "保存と同期に失敗しました",
+    "savedButSyncFailed": "統合プロバイダーを保存しましたが、同期に失敗しました",
     "configJsonPreview": "設定 JSON プレビュー",
     "configJsonPreviewHint": "以下は各アプリに同期される設定内容です（表示されているフィールドのみ上書きされ、他のカスタム設定は保持されます）"
   },

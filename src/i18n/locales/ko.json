@@ -4308,7 +4308,7 @@
     "syncConfirm": "동기화",
     "saveAndSync": "저장 및 동기화",
     "savedAndSynced": "모든 앱에 저장 및 동기화됨",
-    "saveAndSyncError": "저장 및 동기화하지 못했습니다.",
+    "savedButSyncFailed": "범용 공급자가 저장되었지만 동기화에 실패했습니다.",
     "configJsonPreview": "JSON 설정 미리보기",
     "configJsonPreviewHint": "다음 설정이 각 앱에 동기화됩니다(표시된 필드만 덮어쓰고 다른 사용자 지정 설정은 유지됩니다)."
   },

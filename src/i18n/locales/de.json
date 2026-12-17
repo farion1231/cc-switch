@@ -4308,7 +4308,7 @@
     "syncConfirm": "Synchronisieren",
     "saveAndSync": "Speichern und synchronisieren",
     "savedAndSynced": "Gespeichert und mit allen Apps synchronisiert",
-    "saveAndSyncError": "Speichern und Synchronisieren fehlgeschlagen",
+    "savedButSyncFailed": "Universalanbieter gespeichert, aber die Synchronisierung ist fehlgeschlagen",
     "configJsonPreview": "Vorschau der Konfigurations-JSON",
     "configJsonPreviewHint": "Die folgenden Konfigurationen werden mit jeder App synchronisiert (nur die angezeigten Felder werden überschrieben, andere benutzerdefinierte Einstellungen bleiben erhalten)"
   },

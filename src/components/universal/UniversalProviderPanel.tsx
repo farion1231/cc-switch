@@ -85,27 +85,38 @@ export function UniversalProviderPanel() {
     [editingProvider, loadProviders, t],
   );
 
-  // 保存并同步供应商
+  // 保存并同步供应商（编辑弹窗提交后自己会关，编辑状态由 onClose 清）
   const handleSaveAndSync = useCallback(
     async (provider: UniversalProvider) => {
       try {
         await universalProvidersApi.upsert(provider);
+      } catch (error) {
+        console.error("Failed to save universal provider:", error);
+        toast.error(
+          t("universalProvider.saveError", {
+            defaultValue: "保存统一供应商失败",
+          }),
+        );
+        return;
+      }
+
+      // 改动已经存进去了：同步失败也要刷新列表，否则再编辑时表单还是旧值，一保存就盖回去
+      try {
         await universalProvidersApi.sync(provider.id);
         toast.success(
           t("universalProvider.savedAndSynced", {
             defaultValue: "已保存并同步到所有应用",
           }),
         );
-        loadProviders();
-        setEditingProvider(null);
       } catch (error) {
-        console.error("Failed to save and sync universal provider:", error);
-        toast.error(
-          t("universalProvider.saveAndSyncError", {
-            defaultValue: "保存并同步失败",
+        console.error("Saved universal provider but sync failed:", error);
+        toast.warning(
+          t("universalProvider.savedButSyncFailed", {
+            defaultValue: "统一供应商已保存，但同步失败",
           }),
         );
       }
+      loadProviders();
     },
     [loadProviders, t],
   );

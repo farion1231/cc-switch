@@ -4308,7 +4308,7 @@
     "syncConfirm": "Sync",
     "saveAndSync": "Save & Sync",
     "savedAndSynced": "Saved and synced to all apps",
-    "saveAndSyncError": "Failed to save and sync",
+    "savedButSyncFailed": "Universal provider saved, but sync failed",
     "configJsonPreview": "Config JSON Preview",
     "configJsonPreviewHint": "The following configurations will be synced to each app (only the displayed fields will be overwritten, other custom settings will be preserved)"
   },
