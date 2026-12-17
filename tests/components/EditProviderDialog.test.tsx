@@ -19,6 +19,7 @@ const apiMocks = vi.hoisted(() => ({
   removeCredentialProtection: vi.fn(),
 }));
 let mockCodexManagedAccountSelected = false;
+let mockProviderKey: string | undefined;
 
 vi.mock("@/lib/api", () => ({
   providersApi: {
@@ -69,6 +70,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       iconColor?: string;
     };
     onSubmit: (values: {
+      providerKey?: string;
       name: string;
       websiteUrl: string;
       notes?: string;
@@ -87,6 +89,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit({
+            providerKey: mockProviderKey,
             name: initialData.name ?? "",
             websiteUrl: initialData.websiteUrl ?? "",
             notes: initialData.notes,
@@ -144,6 +147,7 @@ const liveConflict = (key: string) =>
 describe("EditProviderDialog", () => {
   beforeEach(() => {
     mockCodexManagedAccountSelected = false;
+    mockProviderKey = undefined;
     apiMocks.getCurrent.mockReset();
     apiMocks.getEditorView.mockReset();
     apiMocks.getEditorView.mockImplementation(
@@ -748,6 +752,35 @@ describe("EditProviderDialog", () => {
       "expectedSettingsConfig",
     );
   });
+
+  it.each(["pi", "omp"] as const)(
+    "submits the renamed %s provider key with its original ID",
+    async (appId) => {
+      const provider: Provider = {
+        id: "saved-provider",
+        name: "Saved provider",
+        settingsConfig: { baseUrl: "https://api.example.com/v1" },
+      };
+      mockProviderKey = "renamed-provider";
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <EditProviderDialog
+          open
+          provider={provider}
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+          appId={appId}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({
+        originalId: "saved-provider",
+        provider: { id: "renamed-provider" },
+      });
+    },
+  );
 
   it("does not reload editorView when isProxyTakeover changes mid-edit", async () => {
     const provider: Provider = {

@@ -56,7 +56,23 @@ export interface ModelPricing {
   cacheCreationCostPerMillion: string;
 }
 
+export type ModelCatalogSource = "models.dev" | "modelinfo.dev";
+
+export const DEFAULT_MODEL_CATALOG_SOURCE: ModelCatalogSource = "models.dev";
+
+export const MODEL_CATALOG_SOURCES: readonly ModelCatalogSource[] = [
+  "models.dev",
+  "modelinfo.dev",
+];
+
+export function normalizeModelCatalogSource(
+  source?: string | null,
+): ModelCatalogSource {
+  return source === "modelinfo.dev" ? "modelinfo.dev" : "models.dev";
+}
+
 export interface ModelsDevSyncConfig {
+  source?: ModelCatalogSource;
   autoSyncEnabled: boolean;
   includeCommonModels: boolean;
   selectedModelKeys: string[];

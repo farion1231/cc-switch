@@ -20,7 +20,7 @@ There are many ways to contribute:
 
 ### Prerequisites
 
-- **Node.js** 20.19+ or 22.12+ (`.node-version` at the repository root is 22.12.0)
+- **Node.js** 20.19+ or 22.12+ (`.node-version` at the repository root is 22.23.4)
 - **pnpm** 10: the version is pinned by the `packageManager` field in `package.json`; run `corepack enable` once and that version is used automatically. To upgrade pnpm, edit this field directly (Dependabot no longer does it)
 - **Rust** 1.95: pinned by `rust-toolchain.toml`; rustup installs it automatically on the first build
 - Platform-specific [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/): Windows needs the Microsoft C++ Build Tools and WebView2 (usually preinstalled on Windows 10/11); macOS needs the Xcode Command Line Tools; on Debian / Ubuntu you can use the install command from CI:
@@ -181,7 +181,7 @@ Backend (Tauri 2 + Rust)
 
 ## Code Style
 
-- **Frontend**: Prettier for formatting (`src/` only, default config), strict TypeScript (`pnpm typecheck`); the project does not use ESLint
+- **Frontend**: Prettier for formatting (`src/` and `tests/`, default config), strict TypeScript (`pnpm typecheck`); the project does not use ESLint
 - **Backend**: `cargo fmt` for formatting, `cargo clippy --all-targets -- -D warnings` for linting
 - **Tauri 2 commands**: the command name is the Rust function name and stays snake_case; when calling `invoke` from the frontend, write argument names in camelCase (e.g., Rust `provider_id` becomes `providerId` on the frontend). Register new commands in `generate_handler!` in `src-tauri/src/lib.rs`, and put the frontend wrappers in `src/lib/api/`
 - **Rules the frontend mirrors from the backend** (constants, URL detection, app capabilities, languages): don't rely on a "keep in sync" comment. A Rust test writes the backend values to a JSON fixture in `tests/config/` and a vitest test compares the frontend copy with it, so changing one side alone fails a test. See `src-tauri/src/frontend_parity_tests.rs` and `tests/config/backendConstants.test.ts`; after an intended backend change, regenerate with `CC_SWITCH_UPDATE_GOLDEN=1 cargo test <test name>` and review the fixture diff
@@ -189,7 +189,7 @@ Backend (Tauri 2 + Rust)
 Run the same checks as CI before submitting:
 
 ```bash
-pnpm typecheck && pnpm format:check && pnpm test:unit && pnpm build:renderer
+pnpm typecheck && pnpm format:check && pnpm knip && pnpm test:unit && pnpm build:renderer
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
@@ -205,6 +205,7 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 
 - [ ] `pnpm typecheck` passes
 - [ ] `pnpm format:check` passes
+- [ ] `pnpm knip` passes (no unused files, exports or dependencies)
 - [ ] `pnpm test:unit` passes
 - [ ] If Rust code changed: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` pass
 - [ ] If user-facing text changed: all eight locale files are updated
@@ -288,7 +289,7 @@ Tray texts are not in the JSON files: the native tray menu (`src-tauri/src/tray.
 
 ### 前提条件
 
-- **Node.js** 20.19+ 或 22.12+（仓库根目录的 `.node-version` 为 22.12.0）
+- **Node.js** 20.19+ 或 22.12+（仓库根目录的 `.node-version` 为 22.23.4）
 - **pnpm** 10：版本由 `package.json` 的 `packageManager` 字段固定，执行一次 `corepack enable` 后会自动使用该版本；升级 pnpm 时直接修改这个字段（不再由 Dependabot 代劳）
 - **Rust** 1.95：由 `rust-toolchain.toml` 固定，rustup 会在首次构建时自动安装
 - 各平台的 [Tauri 2 前置依赖](https://v2.tauri.app/zh-cn/start/prerequisites/)：Windows 需要 Microsoft C++ 生成工具和 WebView2（Windows 10/11 通常已预装 WebView2）；macOS 需要 Xcode Command Line Tools；Debian / Ubuntu 可以参考 CI 使用的安装命令：
@@ -449,7 +450,7 @@ Backend (Tauri 2 + Rust)
 
 ## 代码规范
 
-- **前端**：Prettier 格式化（仅 `src/`，使用默认配置）、严格 TypeScript（`pnpm typecheck`）；项目没有使用 ESLint
+- **前端**：Prettier 格式化（`src/` 和 `tests/`，使用默认配置）、严格 TypeScript（`pnpm typecheck`）；项目没有使用 ESLint
 - **后端**：`cargo fmt` 格式化，`cargo clippy --all-targets -- -D warnings` 检查
 - **Tauri 2 命令**：命令名就是 Rust 函数名，保持 snake_case；前端 `invoke` 传参时，参数名要写成 camelCase（例如 Rust 的 `provider_id` 在前端写成 `providerId`）。新命令需要在 `src-tauri/src/lib.rs` 的 `generate_handler!` 中注册，前端封装放在 `src/lib/api/`
 - **前端照抄后端的规则**（常量、URL 识别、应用能力、语言列表）：不要只靠“改一边要改另一边”的注释。由 Rust 测试把后端的值写进 `tests/config/` 下的 JSON fixture，再由 vitest 测试把前端那份和它比对，只改一边测试就会失败。参考 `src-tauri/src/frontend_parity_tests.rs` 和 `tests/config/backendConstants.test.ts`；后端有意改动后，用 `CC_SWITCH_UPDATE_GOLDEN=1 cargo test <测试名>` 重新生成，再审 fixture 的 diff
@@ -457,7 +458,7 @@ Backend (Tauri 2 + Rust)
 提交前运行与 CI 相同的检查：
 
 ```bash
-pnpm typecheck && pnpm format:check && pnpm test:unit && pnpm build:renderer
+pnpm typecheck && pnpm format:check && pnpm knip && pnpm test:unit && pnpm build:renderer
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
@@ -473,6 +474,7 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 
 - [ ] `pnpm typecheck` 通过
 - [ ] `pnpm format:check` 通过
+- [ ] `pnpm knip` 通过（没有未使用的文件、导出或依赖）
 - [ ] `pnpm test:unit` 通过
 - [ ] 如修改了 Rust 代码：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 通过
 - [ ] 如修改了用户可见文本，已同步更新八个语言文件

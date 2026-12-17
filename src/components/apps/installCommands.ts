@@ -69,6 +69,17 @@ const packageChannel = (
   command: installersByApp[app]![method]!.command,
 });
 
+const isNpmInstallChannel = (channel: InstallChannel) =>
+  channel.method === "npm" ||
+  channel.method === "npm-legacy" ||
+  channel.method === "npm-modern" ||
+  /^npm\b/.test(channel.name);
+
+const isPnpmInstallChannel = (channel: InstallChannel) =>
+  channel.method === "pnpm" ||
+  channel.method === "pnpm-build" ||
+  /^pnpm\b/.test(channel.name);
+
 export const OPENCODE_V2_MIGRATION_URL = "https://opencode.ai/docs/migrate-v1/";
 
 export const OFFICIAL_INSTALL_PAGES: Record<
@@ -107,16 +118,36 @@ export const OFFICIAL_INSTALL_PAGES: Record<
     "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
 };
 
+const opencodeV2Channels: InstallChannel[] = [
+  packageChannel("opencode", "npm-legacy", "npm ≤ 11.15"),
+  packageChannel("opencode", "npm-modern", "npm 11.16+"),
+  packageChannel("opencode", "bun", "Bun"),
+  packageChannel("opencode", "pnpm-build", "pnpm"),
+  packageChannel("opencode", "yarn", "Yarn Classic"),
+  command("Vite+", "vp install -g @opencode/cli"),
+  command("mise ≥ 2026.10.9", "mise use -g opencode"),
+];
+
 const channels: Record<InstallApp, PlatformChannels> = {
   qoder: {
-    all: [packageChannel("qoder", "npm", "npm")],
+    all: [
+      packageChannel("qoder", "npm", "npm"),
+      packageChannel("qoder", "pnpm", "pnpm"),
+      packageChannel("qoder", "yarn", "Yarn"),
+      packageChannel("qoder", "bun", "Bun"),
+    ],
     windows: [
       packageChannel("qoder", "powershell", "PowerShell"),
       packageChannel("qoder", "cmd", "Command Prompt (CMD)", "commandPrompt"),
     ],
   },
   qodercn: {
-    all: [packageChannel("qodercn", "npm", "npm")],
+    all: [
+      packageChannel("qodercn", "npm", "npm"),
+      packageChannel("qodercn", "pnpm", "pnpm"),
+      packageChannel("qodercn", "yarn", "Yarn"),
+      packageChannel("qodercn", "bun", "Bun"),
+    ],
     windows: [
       packageChannel("qodercn", "powershell", "PowerShell"),
       packageChannel("qodercn", "cmd", "Command Prompt (CMD)", "commandPrompt"),
@@ -132,7 +163,11 @@ const channels: Record<InstallApp, PlatformChannels> = {
     windows: [packageChannel("codebuddy", "powershell", "PowerShell")],
   },
   workbuddy: {},
-  "claude-desktop": {},
+  "claude-desktop": {
+    windows: [
+      command("WinGet", "winget install --id Anthropic.Claude --exact"),
+    ],
+  },
   zcode: {
     all: [
       guide("Desktop downloads", "https://zcode.z.ai/docs/install", {
@@ -141,7 +176,12 @@ const channels: Record<InstallApp, PlatformChannels> = {
     ],
   },
   claude: {
-    all: [packageChannel("claude", "npm", "npm")],
+    all: [
+      packageChannel("claude", "npm", "npm"),
+      packageChannel("claude", "pnpm-build", "pnpm"),
+      packageChannel("claude", "yarn", "Yarn"),
+      packageChannel("claude", "bun", "Bun"),
+    ],
     linux: [
       guide(
         "APT / DNF / APK",
@@ -152,20 +192,32 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("claude", "powershell", "PowerShell"),
       packageChannel("claude", "cmd", "Command Prompt (CMD)", "commandPrompt"),
       command("WinGet", "winget install --id Anthropic.ClaudeCode --exact"),
+      command("Scoop", "scoop install claude-code"),
     ],
   },
   codex: {
     all: [
       packageChannel("codex", "npm", "npm"),
+      packageChannel("codex", "pnpm", "pnpm"),
+      packageChannel("codex", "yarn", "Yarn"),
+      packageChannel("codex", "bun", "Bun"),
       guide("ChatGPT Desktop", "https://chatgpt.com/download/", {
         destination: "download",
       }),
     ],
-    windows: [packageChannel("codex", "powershell", "PowerShell")],
+    windows: [
+      packageChannel("codex", "powershell", "PowerShell"),
+      command("WinGet", "winget install --id OpenAI.Codex --exact"),
+      command("Scoop", "scoop install codex"),
+    ],
   },
   gemini: {
     all: [
       packageChannel("gemini", "npm", "npm"),
+      packageChannel("gemini", "pnpm", "pnpm"),
+      packageChannel("gemini", "yarn", "Yarn"),
+      packageChannel("gemini", "bun", "Bun"),
+      command("npx", "npx @google/gemini-cli"),
       guide(
         "Anaconda",
         "https://geminicli.com/docs/get-started/installation/#install-gemini-cli",
@@ -174,7 +226,12 @@ const channels: Record<InstallApp, PlatformChannels> = {
     macos: [command("MacPorts", "sudo port install gemini-cli")],
   },
   grok: {
-    all: [packageChannel("grok", "npm", "npm")],
+    all: [
+      packageChannel("grok", "npm", "npm"),
+      packageChannel("grok", "pnpm-build", "pnpm"),
+      packageChannel("grok", "yarn", "Yarn"),
+      packageChannel("grok", "bun", "Bun"),
+    ],
     windows: [
       packageChannel("grok", "powershell", "PowerShell"),
       command("WinGet", "winget install --id xAI.GrokBuild --exact"),
@@ -191,16 +248,13 @@ const channels: Record<InstallApp, PlatformChannels> = {
       }),
       guide("Docker", "https://opencode.ai/docs/#docker"),
     ],
-    windows: [packageChannel("opencode", "npm", "npm (OpenCode 1)")],
-    unix: [
-      packageChannel("opencode", "npm-legacy", "npm ≤ 11.15"),
-      packageChannel("opencode", "npm-modern", "npm 11.16+"),
-      packageChannel("opencode", "bun", "Bun"),
-      packageChannel("opencode", "pnpm-build", "pnpm"),
-      packageChannel("opencode", "yarn", "Yarn Classic"),
-      command("Vite+", "vp install -g @opencode/cli"),
-      command("mise ≥ 2026.10.9", "mise use -g opencode"),
+    windows: [
+      ...opencodeV2Channels,
+      command("WinGet", "winget install --id Anomaly.OpenCode --exact"),
+      command("Scoop", "scoop install opencode"),
+      command("Chocolatey", "choco install opencode"),
     ],
+    unix: opencodeV2Channels,
     linux: [
       command("AUR (Arch Linux)", "paru -S opencode-beta"),
       command("AUR (yay)", "yay -S opencode-beta"),
@@ -210,13 +264,14 @@ const channels: Record<InstallApp, PlatformChannels> = {
     all: [
       packageChannel("openclaw", "npm-legacy", "npm ≤ 11.15"),
       packageChannel("openclaw", "npm-modern", "npm 11.16+"),
+      packageChannel("openclaw", "pnpm-build", "pnpm"),
+      packageChannel("openclaw", "yarn", "Yarn"),
       guide("Docker", "https://docs.openclaw.ai/install/docker"),
       guide("From source", "https://docs.openclaw.ai/install#from-source", {
         labelKey: "installFromSource",
       }),
     ],
     unix: [
-      packageChannel("openclaw", "pnpm-build", "pnpm"),
       packageChannel("openclaw", "bun", "Bun"),
       guide("Nix", "https://docs.openclaw.ai/install/nix"),
     ],
@@ -249,7 +304,12 @@ const channels: Record<InstallApp, PlatformChannels> = {
     ],
   },
   pi: {
-    all: [packageChannel("pi", "npm", "npm")],
+    all: [
+      packageChannel("pi", "npm", "npm"),
+      packageChannel("pi", "pnpm", "pnpm"),
+      packageChannel("pi", "yarn", "Yarn"),
+      packageChannel("pi", "bun", "Bun"),
+    ],
     windows: [packageChannel("pi", "powershell", "PowerShell")],
   },
   mcode: {
@@ -257,13 +317,27 @@ const channels: Record<InstallApp, PlatformChannels> = {
     windows: [packageChannel("mcode", "powershell", "PowerShell")],
   },
   kimi: {
-    all: [packageChannel("kimi", "npm", "npm")],
+    all: [
+      packageChannel("kimi", "npm", "npm"),
+      packageChannel("kimi", "pnpm", "pnpm"),
+      packageChannel("kimi", "yarn", "Yarn"),
+      packageChannel("kimi", "bun", "Bun"),
+    ],
     windows: [packageChannel("kimi", "powershell", "PowerShell")],
   },
   dsh: {
     all: [
       packageChannel("dsh", "npm", "npm"),
+      packageChannel("dsh", "pnpm", "pnpm"),
+      packageChannel("dsh", "bun", "Bun"),
       command("npx (Web UI)", "npx @deepseek-ai/dsh web", "npxWebUi"),
+      guide(
+        "DeepSeek Harness Desktop",
+        "https://www.deepseek.com/en/harness/",
+        {
+          destination: "download",
+        },
+      ),
       guide(
         "From source",
         "https://github.com/deepseek-ai/deepseek-harness#run-from-source",
@@ -283,7 +357,6 @@ const channels: Record<InstallApp, PlatformChannels> = {
     windows: [packageChannel("omp", "powershell", "PowerShell")],
     all: [packageChannel("omp", "bun", "Bun")],
     unix: [
-      command("Homebrew", "brew install can1357/tap/omp"),
       command("Nix", "nix profile add github:can1357/oh-my-pi"),
       command("mise", "mise use -g github:can1357/oh-my-pi"),
     ],
@@ -291,14 +364,23 @@ const channels: Record<InstallApp, PlatformChannels> = {
   copilot: {
     all: [
       packageChannel("copilot", "npm", "npm"),
+      packageChannel("copilot", "pnpm", "pnpm"),
+      packageChannel("copilot", "yarn", "Yarn"),
+      packageChannel("copilot", "bun", "Bun"),
       guide(
         "GitHub Releases",
-        "https://github.com/github/copilot-cli/releases/latest",
+        "https://github.com/github/copilot-cli/releases",
         { destination: "release" },
       ),
     ],
     linux: [command("Homebrew", "brew install --cask copilot-cli")],
-    windows: [command("WinGet", "winget install --id GitHub.Copilot --exact")],
+    windows: [
+      command("WinGet", "winget install --id GitHub.Copilot --exact"),
+      command(
+        "WinGet (Prerelease)",
+        "winget install --id GitHub.Copilot.Prerelease --exact",
+      ),
+    ],
   },
 };
 
@@ -335,7 +417,7 @@ export function getInstallChannels(
       ];
     },
   );
-  return [
+  const ordered = [
     ...nativeChannels,
     ...(platform === "windows" ? [] : (entry.unix ?? [])),
     ...(entry[platform] ?? []),
@@ -344,4 +426,12 @@ export function getInstallChannels(
     (channel) =>
       !channel.method || direct?.[channel.method]?.platforms.includes(platform),
   );
+  return [
+    ...ordered.filter(isNpmInstallChannel),
+    ...ordered.filter(isPnpmInstallChannel),
+    ...ordered.filter(
+      (channel) =>
+        !isNpmInstallChannel(channel) && !isPnpmInstallChannel(channel),
+    ),
+  ];
 }

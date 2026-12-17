@@ -1098,11 +1098,14 @@ describe("AppsPage concurrent CLI upgrades", () => {
         await act(async () => run.resolve());
         await waitFor(() =>
           expect(
-            dialog.queryByRole("button", {
-              name: `settings.toolInstall ${label}`,
-            }),
-          ).toBeNull(),
+            dialog.getAllByText("appsPage.installAlreadyInstalled").length,
+          ).toBeGreaterThanOrEqual(2),
         );
+        expect(
+          dialog.getByRole("button", {
+            name: `settings.toolInstall ${label}`,
+          }),
+        ).toBeEnabled();
         const status = dialog.getAllByText(
           "appsPage.installAlreadyInstalled",
         )[0];
@@ -1373,8 +1376,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
       }),
     ).toBeNull();
     expect(
-      card("Grok Build").getByRole("button", { name: "common.retry" }),
-    ).toBeEnabled();
+      card("Grok Build").queryByRole("button", { name: "common.retry" }),
+    ).toBeNull();
   });
 
   it("keeps WSL installation available when only a Windows installation is found", async () => {
@@ -1437,7 +1440,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     },
   );
 
-  it("rechecks a cached path on manual retry when the tool is still not detected", async () => {
+  it("rechecks a cached path on check updates when the tool is still not detected", async () => {
     missing.add("grok");
     const initialReport = report("grok", {
       installs: [candidate(uninstallPlan("grok"))],
@@ -1445,9 +1448,12 @@ describe("AppsPage concurrent CLI upgrades", () => {
     mocks.listToolInstallations.mockResolvedValueOnce([initialReport]);
     mocks.getToolInstallationReports.mockResolvedValueOnce([initialReport]);
     await renderApps();
-    mocks.listToolInstallations.mockResolvedValueOnce([report("grok")]);
+    expect(
+      card("Grok Build").queryByRole("button", { name: "common.retry" }),
+    ).toBeNull();
+    mocks.listToolInstallations.mockResolvedValue([report("grok")]);
     fireEvent.click(
-      card("Grok Build").getByRole("button", { name: "common.retry" }),
+      screen.getByRole("button", { name: "appsPage.checkUpdates" }),
     );
     await waitFor(() =>
       expect(
@@ -1459,9 +1465,10 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(
       card("Grok Build").queryByText(uninstallPlan("grok").path),
     ).toBeNull();
-    expect(mocks.listToolInstallations).toHaveBeenCalledTimes(2);
-    expect(mocks.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
-    expect(mocks.getToolVersions).toHaveBeenLastCalledWith(["grok"], {});
+    expect(
+      mocks.listToolInstallations.mock.calls.length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(mocks.getToolVersions).toHaveBeenCalledWith(["grok"], {});
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 });
@@ -1471,7 +1478,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
   });
 
   /** 安装概览：OpenCode 命令行默认用的是 Desktop 自带的那份，可选再带一份独立安装。 */
-  function listWithDesktopOpenCode(standaloneIsDefault = false) {
+  function listWithDesktopOpenCode(standaloneIsDefault = false, isWsl = false) {
     mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
       tools.map((tool) => ({
         tool,
@@ -1500,7 +1507,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
                   is_path_default: true,
                 },
               ],
-        is_wsl: false,
+        is_wsl: isWsl && tool === "opencode",
       })),
     );
   }
@@ -1537,6 +1544,21 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
     expect(
       card("OpenCode").queryByText("settings.toolUpgradeDesktopManagedDetail"),
     ).toBeNull();
+  });
+
+  it("keeps OpenCode in WSL updatable when Windows also has the Desktop CLI", async () => {
+    listWithDesktopOpenCode(false, true);
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "opencode"
+          ? { ...tool, env_type: "wsl", wsl_distro: "Ubuntu" }
+          : tool,
+      ),
+    );
+    await renderApps();
+    expect(card("OpenCode").getByText(/Ubuntu/)).toBeVisible();
+    expect(updateButton("OpenCode")).toBeEnabled();
   });
 
   it("shows the update dot only for the selected Qoder edition", async () => {

@@ -129,6 +129,51 @@ fn credential_guard_ordinary_save_cannot_drop_protection_or_rename_binding() {
 }
 
 #[test]
+fn credential_guard_pi_checks_original_id_inside_the_rename_transaction() {
+    let db = Database::memory().unwrap();
+    let app = AppType::Pi;
+    let original = provider(&app);
+    db.save_provider(&app, &original).unwrap();
+    let mut renamed = original.clone();
+    renamed.id = "renamed".into();
+    renamed.meta = None;
+    assert!(db
+        .replace_provider_id(&app, &original.id, &renamed)
+        .is_err());
+    assert!(db.get_provider_by_id(&renamed.id, &app).unwrap().is_none());
+    let saved = db.get_provider_by_id(&original.id, &app).unwrap().unwrap();
+    assert!(is_protected(&saved));
+    assert_eq!(saved.settings_config, original.settings_config);
+}
+
+#[test]
+fn credential_guard_pi_rejects_rename_with_unreadable_protection_metadata() {
+    let db = Database::memory().unwrap();
+    let app = AppType::Pi;
+    let original = provider(&app);
+    db.save_provider(&app, &original).unwrap();
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE providers SET meta = ?1 WHERE id = ?2 AND app_type = ?3",
+            rusqlite::params![r#"{"credentialEditProtected":"invalid"}"#, original.id, app],
+        )
+        .unwrap();
+    let mut renamed = original.clone();
+    renamed.id = "renamed".into();
+    renamed.meta = None;
+    assert!(db
+        .replace_provider_id(&app, &original.id, &renamed)
+        .is_err());
+    assert!(db.get_provider_by_id(&renamed.id, &app).unwrap().is_none());
+    assert!(db
+        .get_unreadable_provider(&app, &original.id)
+        .unwrap()
+        .is_some());
+}
+
+#[test]
 fn credential_guard_explicit_removal_is_scoped_and_changes_no_credential() {
     let db = Database::memory().unwrap();
     for app in [AppType::Claude, AppType::Codex] {

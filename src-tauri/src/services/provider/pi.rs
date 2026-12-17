@@ -120,20 +120,20 @@ pub(super) fn update(
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
     let original_id = original_id.unwrap_or(&provider.id).to_string();
-    if original_id != provider.id {
-        return Err(AppError::InvalidInput(
-            "Pi provider keys cannot be renamed".to_string(),
-        ));
-    }
 
     let previous = state
         .db
         .get_provider_by_id(&original_id, &app_type)?
         .ok_or_else(|| AppError::InvalidInput(format!("Pi provider '{original_id}' not found")))?;
     crate::credential_edit_guard::validate_update(&app_type, &previous, &provider)?;
+
     strip_unsupported_pi_metadata(&mut provider);
     ProviderService::validate_provider_settings(&app_type, &provider)?;
     ProviderService::normalize_usage_script_credential_overrides(&app_type, &mut provider);
+
+    if original_id != provider.id {
+        return super::pi_family::rename(state, &app_type, &original_id, &provider);
+    }
 
     let previous_native =
         crate::pi_config::replace_pi_provider_if_present(&original_id, &provider.settings_config)?;
@@ -336,6 +336,41 @@ mod tests {
                 .unwrap()
                 .unwrap()
         ));
+    }
+
+    #[test]
+    #[serial]
+    fn credential_guard_pi_requires_unlock_before_catalog_rename() {
+        let _agent = TestAgentDir::new();
+        let state = state();
+        let mut original = input("model-a");
+        original.meta.as_mut().unwrap().credential_edit_protected = Some(true);
+        ProviderService::add(&state, AppType::Pi, original.clone(), true).unwrap();
+        ProviderService::remove_from_live_config(&state, AppType::Pi, &original.id).unwrap();
+        let file = crate::pi_config::get_pi_models_path().unwrap();
+        let before = fs::read(&file).unwrap();
+        let mut renamed = original.clone();
+        renamed.id = "renamed".into();
+        let rename =
+            |provider| ProviderService::update(&state, AppType::Pi, Some(&original.id), provider);
+        assert!(rename(renamed.clone()).is_err());
+        assert!(state
+            .db
+            .get_provider_by_id(&renamed.id, &AppType::Pi)
+            .unwrap()
+            .is_none());
+        ProviderService::remove_credential_protection(&state, AppType::Pi, &original.id).unwrap();
+        assert!(rename(renamed.clone()).is_err());
+        renamed.meta.as_mut().unwrap().credential_edit_protected = None;
+        rename(renamed.clone()).unwrap();
+        let stored = state
+            .db
+            .get_provider_by_id(&renamed.id, &AppType::Pi)
+            .unwrap()
+            .unwrap();
+        assert!(!crate::credential_edit_guard::is_protected(&stored));
+        assert_eq!(stored.settings_config, original.settings_config);
+        assert_eq!(fs::read(file).unwrap(), before);
     }
 
     fn state() -> AppState {

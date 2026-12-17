@@ -116,6 +116,7 @@ export function InstallCommandsDialog({
       : installAppName(app);
   const [availability, setAvailability] = useState<Record<string, boolean>>();
   const [tool, setTool] = useState(initialTool);
+  const detailsScrollRef = useRef<HTMLDivElement | null>(null);
   const toolButtonRefs = useRef<
     Partial<Record<InstallApp, HTMLButtonElement | null>>
   >({});
@@ -136,6 +137,7 @@ export function InstallCommandsDialog({
   };
   useEffect(() => {
     setTool(initialTool);
+    if (scrolledInitialToolRef.current === initialTool) return;
     scrolledInitialToolRef.current = null;
     scrollInitialTool(
       initialTool,
@@ -145,6 +147,11 @@ export function InstallCommandsDialog({
           : null),
     );
   }, [initialTool]);
+  useEffect(() => {
+    if (detailsScrollRef.current) {
+      detailsScrollRef.current.scrollTop = 0;
+    }
+  }, [tool]);
   useEffect(() => {
     setDownloadEdition(activeWorkbuddyEdition);
   }, [initialTool, activeWorkbuddyEdition]);
@@ -190,11 +197,21 @@ export function InstallCommandsDialog({
     : PLATFORM_LABELS[platform];
 
   const selectedEnvironment = isWsl ? "wsl" : platform;
-  const requiresManualUpdate =
-    environment?.manual_update_only &&
-    environment.env_type === selectedEnvironment;
-  const manualUpdate =
-    manualUpdateRequested && tool === initialTool && requiresManualUpdate;
+  const matchesDetectedEnvironment =
+    Boolean(environment) && environment?.env_type === selectedEnvironment;
+  const manualUpdate = Boolean(
+    manualUpdateRequested && tool === initialTool && matchesDetectedEnvironment,
+  );
+  const dialogReport = isDesktopInstallApp(tool)
+    ? undefined
+    : installationReports?.[tool];
+  const requiresManualUpdate = Boolean(
+    manualUpdate ||
+      (matchesDetectedEnvironment &&
+        (environment?.manual_update_only ||
+          dialogReport?.unmanaged ||
+          isPrereleaseVersion(environment?.version))),
+  );
   const prereleaseUpdate = Boolean(
     manualUpdate &&
       tool === "opencode" &&
@@ -274,7 +291,10 @@ export function InstallCommandsDialog({
   const canInstallMethod = (method: InstallMethod | undefined) => {
     if (!method) return false;
     if (!isTerminalInstallMethod(method)) return true;
-    return platform === "windows" && activeTerminal === method;
+    return (
+      platform === "windows" &&
+      (activeTerminal === method || activeTerminal === "wt")
+    );
   };
   useEffect(() => {
     let cancelled = false;
@@ -361,7 +381,7 @@ export function InstallCommandsDialog({
             </label>
             <ul
               aria-label={t("appsPage.manualCommands")}
-              className="max-h-36 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5 sm:max-h-none"
+              className="max-h-36 min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-1.5 sm:max-h-none"
             >
               {visibleTools.map((name) => {
                 const selected =
@@ -556,157 +576,155 @@ export function InstallCommandsDialog({
                 {t("appsPage.installEnvironmentPending")}
               </p>
             ) : channels.length ? (
-              <ul className="min-h-0 shrink divide-y divide-border overflow-y-auto rounded-panel border border-border">
-                {channels.map((channel) => {
-                  const label = channel.labelKey
-                    ? t(`appsPage.installChannelLabels.${channel.labelKey}`, {
-                        defaultValue: channel.name,
-                      })
-                    : channel.name;
-                  if (channel.command === undefined) {
-                    const { guide, name, destination } = channel;
-                    const action =
-                      destination === "download"
-                        ? t("appsPage.installDownloadPage")
-                        : destination === "release"
-                          ? t("appsPage.installReleasePage")
-                          : t("appsPage.installDownload");
-                    return (
-                      <li
-                        key={name}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-3"
-                      >
-                        <span className="text-body font-medium">{label}</span>
-                        <Button
-                          variant="neutral"
-                          size="compact"
-                          aria-label={`${action} ${label}`}
-                          onClick={() => openInstallPage(guide)}
+              <div
+                ref={detailsScrollRef}
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              >
+                <ul className="divide-y divide-border rounded-panel border border-border">
+                  {channels.map((channel) => {
+                    const label = channel.labelKey
+                      ? t(`appsPage.installChannelLabels.${channel.labelKey}`, {
+                          defaultValue: channel.name,
+                        })
+                      : channel.name;
+                    if (channel.command === undefined) {
+                      const { guide, name, destination } = channel;
+                      const action =
+                        destination === "download"
+                          ? t("appsPage.installDownloadPage")
+                          : destination === "release"
+                            ? t("appsPage.installReleasePage")
+                            : t("appsPage.installDownload");
+                      return (
+                        <li
+                          key={name}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-3"
                         >
-                          <ExternalLink className="size-3.5" />
-                          {action}
-                        </Button>
-                      </li>
-                    );
-                  }
-                  const { command, method } = channel;
-                  const executableMethod = canInstallMethod(method)
-                    ? method
-                    : undefined;
-                  const availabilityKey = executableMethod?.startsWith("npm-")
-                    ? "npm"
-                    : executableMethod === "pnpm-build"
-                      ? "pnpm"
-                      : executableMethod;
-                  const detectedSource = method?.startsWith("npm-")
-                    ? "npm"
-                    : method === "pnpm-build"
-                      ? "pnpm"
-                      : method === "cmd"
-                        ? "powershell"
-                        : method;
-                  const alreadyInstalled = Boolean(
-                    detectedSource &&
-                      installed &&
-                      (report?.installs ?? desktopCliInstalls ?? []).some(
-                        (copy) =>
-                          copy.runnable &&
-                          copy.source === detectedSource &&
-                          (tool !== "opencode" ||
-                            !method ||
-                            (method === "npm"
-                              ? copy.version?.startsWith("1.")
-                              : copy.version?.startsWith("2."))),
-                      ),
-                  );
-                  const missing =
-                    availabilityKey &&
-                    availability &&
-                    (availability[availabilityKey] === false ||
-                      (executableMethod &&
-                        availability[executableMethod] === false) ||
-                      (availabilityKey === "npm" &&
-                        availability.node === false));
-                  const installing =
-                    Boolean(executableMethod) &&
-                    installation?.app === tool &&
-                    installation.method === executableMethod;
-                  return (
-                    <li
-                      key={channel.name}
-                      className="space-y-2.5 px-3 py-3"
-                      aria-busy={installing}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                        <span className="text-body font-medium">{label}</span>
-                        <div className="ml-auto flex items-center gap-1.5">
+                          <span className="text-body font-medium">{label}</span>
                           <Button
                             variant="neutral"
                             size="compact"
-                            aria-label={`${t("common.copy")} ${label}`}
-                            onClick={() => void copyCommand(command)}
+                            aria-label={`${action} ${label}`}
+                            onClick={() => openInstallPage(guide)}
                           >
-                            <Copy className="size-3.5" />
-                            {t("common.copy")}
+                            <ExternalLink className="size-3.5" />
+                            {action}
                           </Button>
-                          {alreadyInstalled && !installing && (
-                            <span className="text-caption text-fg-2">
-                              {t("appsPage.installAlreadyInstalled")}
-                            </span>
-                          )}
-                          {(!alreadyInstalled ||
-                            (executableMethod !== "curl" &&
-                              executableMethod !== "homebrew" &&
-                              executableMethod !== "powershell" &&
-                              executableMethod !== "cmd")) &&
-                            executableMethod &&
-                            !requiresManualUpdate &&
-                            !isWsl && (
-                              <Button
-                                variant="solid"
-                                size="compact"
-                                disabled={
-                                  Boolean(installation) ||
-                                  isInstallBusy(tool) ||
-                                  Boolean(missing)
-                                }
-                                title={
-                                  missing
-                                    ? t("appsPage.installManagerMissing", {
-                                        defaultValue:
-                                          "{{manager}} or its runtime is unavailable in PATH",
-                                        manager:
-                                          executableMethod === "yarn"
-                                            ? "Yarn Classic (1.x)"
-                                            : label,
-                                      })
-                                    : undefined
-                                }
-                                aria-label={`${t("settings.toolInstall")} ${label}`}
-                                onClick={() => void install(executableMethod)}
-                              >
-                                {installing ? (
-                                  <Loader2 className="size-3.5 motion-safe:animate-spin" />
-                                ) : (
-                                  <Download className="size-3.5" />
-                                )}
-                                {t("settings.toolInstall")}
-                              </Button>
+                        </li>
+                      );
+                    }
+                    const { command, method } = channel;
+                    const executableMethod = canInstallMethod(method)
+                      ? method
+                      : undefined;
+                    const availabilityKey = executableMethod?.startsWith("npm-")
+                      ? "npm"
+                      : executableMethod === "pnpm-build"
+                        ? "pnpm"
+                        : executableMethod;
+                    const detectedSource = method?.startsWith("npm-")
+                      ? "npm"
+                      : method === "pnpm-build"
+                        ? "pnpm"
+                        : method === "cmd"
+                          ? "powershell"
+                          : method;
+                    const alreadyInstalled = Boolean(
+                      detectedSource &&
+                        installed &&
+                        (report?.installs ?? desktopCliInstalls ?? []).some(
+                          (copy) =>
+                            copy.runnable &&
+                            copy.source === detectedSource &&
+                            (tool !== "opencode" ||
+                              !method ||
+                              isOpenCodeV2Version(copy.version)),
+                        ),
+                    );
+                    const missing =
+                      availabilityKey &&
+                      availability &&
+                      (availability[availabilityKey] === false ||
+                        (executableMethod &&
+                          availability[executableMethod] === false) ||
+                        (availabilityKey === "npm" &&
+                          availability.node === false));
+                    const installing =
+                      Boolean(executableMethod) &&
+                      installation?.app === tool &&
+                      installation.method === executableMethod;
+                    return (
+                      <li
+                        key={channel.name}
+                        className="space-y-2.5 px-3 py-3"
+                        aria-busy={installing}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                          <span className="text-body font-medium">{label}</span>
+                          <div className="ml-auto flex items-center gap-1.5">
+                            <Button
+                              variant="neutral"
+                              size="compact"
+                              aria-label={`${t("common.copy")} ${label}`}
+                              onClick={() => void copyCommand(command)}
+                            >
+                              <Copy className="size-3.5" />
+                              {t("common.copy")}
+                            </Button>
+                            {alreadyInstalled && !installing && (
+                              <span className="text-caption text-fg-2">
+                                {t("appsPage.installAlreadyInstalled")}
+                              </span>
                             )}
+                            {executableMethod &&
+                              !requiresManualUpdate &&
+                              !isWsl && (
+                                <Button
+                                  variant="solid"
+                                  size="compact"
+                                  disabled={
+                                    Boolean(installation) ||
+                                    isInstallBusy(tool) ||
+                                    Boolean(missing)
+                                  }
+                                  title={
+                                    missing
+                                      ? t("appsPage.installManagerMissing", {
+                                          defaultValue:
+                                            "{{manager}} or its runtime is unavailable in PATH",
+                                          manager:
+                                            executableMethod === "yarn"
+                                              ? "Yarn Classic (1.x)"
+                                              : label,
+                                        })
+                                      : undefined
+                                  }
+                                  aria-label={`${t("settings.toolInstall")} ${label}`}
+                                  onClick={() => void install(executableMethod)}
+                                >
+                                  {installing ? (
+                                    <Loader2 className="size-3.5 motion-safe:animate-spin" />
+                                  ) : (
+                                    <Download className="size-3.5" />
+                                  )}
+                                  {t("settings.toolInstall")}
+                                </Button>
+                              )}
+                          </div>
                         </div>
-                      </div>
-                      <pre className="select-text whitespace-pre-wrap break-words rounded-control bg-subtle px-3 py-2 font-mono text-caption">
-                        {command}
-                      </pre>
-                      {installing && isInstallQueued(tool) && (
-                        <p role="status" className="text-caption text-fg-2">
-                          {t("appsPage.toolQueued")}
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                        <pre className="select-text whitespace-pre-wrap break-words rounded-control bg-subtle px-3 py-2 font-mono text-caption">
+                          {command}
+                        </pre>
+                        {installing && isInstallQueued(tool) && (
+                          <p role="status" className="text-caption text-fg-2">
+                            {t("appsPage.toolQueued")}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             ) : !manualUpdate && !installed ? (
               <p className="rounded-panel border border-border bg-subtle p-3 text-body text-fg-2">
                 {t("appsPage.installDownloadRequired")}

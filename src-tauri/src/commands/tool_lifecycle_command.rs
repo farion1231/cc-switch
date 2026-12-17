@@ -1701,6 +1701,22 @@ fn anchored_official_update_command(tool: &str, bin_path: &str) -> Option<String
         .map(|args| format!("{} {args}", win_quote_path_for_batch(bin_path)))
 }
 
+#[cfg(not(target_os = "windows"))]
+fn selected_official_update_command(tool: &str, launcher: &Path) -> Option<String> {
+    let args = tool_spec(tool).official_update_args?;
+    Some(format!("{} {args}", shell_single_quote(launcher.to_str()?)))
+}
+
+#[cfg(target_os = "windows")]
+fn selected_official_update_command(tool: &str, launcher: &Path) -> Option<String> {
+    let args = tool_spec(tool).official_update_args?;
+    let compatible = windows_shell_compatible_path(launcher);
+    Some(format!(
+        "{} {args}",
+        win_quote_path_for_batch(compatible.to_str()?)
+    ))
+}
+
 /// Grok Build 原生安装的升级命令 = `<bin 绝对> update || <官方 installer>`。
 ///
 /// **为什么唯独 native Grok 的 self-update 需要 fallback**（claude native / hermes 都没有）：
@@ -1886,6 +1902,13 @@ fn package_manager_anchored_command_from_paths(
         }
         // 自带同级 npm 的 node 管理器：落到下面锚定到那处的 npm。
         "nvm" | "fnm" | "mise" | "homebrew" => {}
+        "pnpm" => {
+            let pnpm = sibling_bin(bin_path, "pnpm")?;
+            return Some(format!(
+                "{} add -g {pkg}@latest",
+                quote_path_if_spaced(&pnpm)
+            ));
+        }
         // system / 未知来源通常没有同级 npm，不能拼 `<dir>/npm`。若工具有官方
         // self-update，上层会直接锚到 CLI 自身；否则返回 None 走静态兜底。
         _ => return None,
@@ -1983,9 +2006,15 @@ pub(super) fn anchored_command_from_paths(
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path, real_target);
     if is_brew_managed_path(real_target) {
-        return package_command;
+        return tool_documents_install_channel(tool, "homebrew", current_install_platform())
+            .then_some(package_command)
+            .flatten();
     }
-    if prefers_official_update(tool, LifecycleCommandShell::Posix) {
+    let skip_official_claude_update = tool == "claude"
+        && (matches!(infer_install_source(Path::new(bin_path)), "pnpm" | "bun")
+            || alternate_global_manifest(tool, Path::new(bin_path), Path::new(real_target))
+                .is_some_and(|(source, _)| matches!(source, "pnpm" | "bun")));
+    if !skip_official_claude_update && prefers_official_update(tool, LifecycleCommandShell::Posix) {
         let mut update = anchored_official_update_command(tool, bin_path)?;
         // npm-installed Claude / OpenCode delegate updates to npm. Keep the npm 12
         // postinstall and optional dependency settings scoped to this process
@@ -2020,7 +2049,9 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     // kimi 旧版本的 `kimi_legacy_update_command` 绕过 `anchored_command_from_paths` 直接
     // 调本函数，所以 scoop 分支在这里也要认一次（上层已短路，重复调用只是两次 is_file）。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return tool_documents_install_channel(tool, "scoop", "windows")
+            .then(|| scoop_update_command(bin_path, &app))
+            .flatten();
     }
     // omp 的 npm 包只能由 bun 运行，这里的 npm / Volta / pnpm 都装不出能跑的 omp。
     if tool == "omp" {
@@ -2097,7 +2128,9 @@ pub(super) fn anchored_command_from_paths(
     //    `update` 本质是 npm i -g），也不落到 sibling npm 另装一份（#7650）。
     //    `.shim` 认出来但 `scoop.cmd` 不在 → None → 上层走 Unmanaged 提示，仍不回 npm。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return tool_documents_install_channel(tool, "scoop", "windows")
+            .then(|| scoop_update_command(bin_path, &app))
+            .flatten();
     }
     if tool == "omp" && is_omp_standalone_install(Path::new(bin_path), Path::new(real_target)) {
         return omp_native_update_command(bin_path, &crate::config::get_home_dir());
@@ -2129,7 +2162,13 @@ pub(super) fn anchored_command_from_paths(
         }
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path);
-    if prefers_official_update(tool, LifecycleCommandShell::WindowsBatch) {
+    let skip_official_claude_update = tool == "claude"
+        && (matches!(infer_install_source(Path::new(bin_path)), "pnpm" | "bun")
+            || alternate_global_manifest(tool, Path::new(bin_path), Path::new(real_target))
+                .is_some_and(|(source, _)| matches!(source, "pnpm" | "bun")));
+    if !skip_official_claude_update
+        && prefers_official_update(tool, LifecycleCommandShell::WindowsBatch)
+    {
         let update = anchored_official_update_command(tool, bin_path)?;
         return Some(match package_command {
             Some(fallback) => {
@@ -2198,13 +2237,15 @@ pub(super) fn npm_prerelease_requires_manual_update(
     real: &Path,
     version: Option<&str>,
 ) -> bool {
-    npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some_and(
-        |(_, manifest)| {
-            version
-                .or_else(|| manifest.get("version").and_then(serde_json::Value::as_str))
-                .is_some_and(tool_version::version_is_prerelease)
-        },
-    )
+    let source = infer_install_source_for_install(tool, launcher, real);
+    if !tool_documents_install_channel(tool, source, current_install_platform()) {
+        return false;
+    }
+    global_node_package_manifest(tool, launcher, real).is_some_and(|manifest| {
+        version
+            .or_else(|| manifest.get("version").and_then(serde_json::Value::as_str))
+            .is_some_and(tool_version::version_is_prerelease)
+    })
 }
 
 /// Shared eligibility for default and explicitly selected installation updates.
@@ -2225,6 +2266,7 @@ fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool
                 std::env::consts::OS,
                 Some((Path::new(&install.path), &install.real)),
             ))
+        || is_local_node_modules_bin(tool, Path::new(&install.path), &install.real)
 }
 
 /// Build a preview only when the updater and its installation root are known.
@@ -2253,18 +2295,29 @@ pub(super) fn plan_selected_tool_update_for_version(
     if wsl_distro_for_tool(tool).is_some() {
         return None;
     }
-    if installation_update_is_manual(tool, install) {
+    if installation_update_is_manual(tool, install) || is_unmanaged_external_source(&install.source)
+    {
         return None;
     }
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
     let (source, command) = if let Some(manager) = verified_volta_manager(launcher) {
+        if !tool_documents_install_channel(tool, "volta", current_install_platform()) {
+            return None;
+        }
         (
             "volta",
             volta_owned_update_command(tool, &manager, install.version.as_deref())?,
         )
     } else {
-        selected_tool_update_command(tool, launcher, &install.real, repair_codex, target_version)?
+        selected_tool_update_command(
+            tool,
+            launcher,
+            &install.real,
+            repair_codex,
+            target_version,
+            install.version.as_deref(),
+        )?
     };
     Some(ToolUpdatePlan {
         tool: tool.to_string(),
@@ -2277,15 +2330,49 @@ pub(super) fn plan_selected_tool_update_for_version(
     })
 }
 
-fn selected_tool_update_command(
+pub(super) fn selected_tool_update_command(
     tool: &str,
     launcher: &Path,
     real: &Path,
     repair_codex: bool,
     target_version: Option<&str>,
+    local_version: Option<&str>,
+) -> Option<(&'static str, String)> {
+    let (source, command) = selected_tool_update_command_inner(
+        tool,
+        launcher,
+        real,
+        repair_codex,
+        target_version,
+        local_version,
+    )?;
+    let documented_channel = match source {
+        "curl" | "powershell" => {
+            if cfg!(target_os = "windows") {
+                "powershell"
+            } else {
+                "curl"
+            }
+        }
+        other => other,
+    };
+    tool_documents_install_channel(tool, documented_channel, current_install_platform())
+        .then_some((source, command))
+}
+
+fn selected_tool_update_command_inner(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    repair_codex: bool,
+    target_version: Option<&str>,
+    local_version: Option<&str>,
 ) -> Option<(&'static str, String)> {
     #[cfg(target_os = "windows")]
     if let Some(app) = scoop_shim_app(launcher.to_str()?) {
+        if !tool_documents_install_channel(tool, "scoop", "windows") {
+            return None;
+        }
         return Some(("scoop", scoop_update_command(launcher.to_str()?, &app)?));
     }
     #[cfg(not(target_os = "windows"))]
@@ -2319,10 +2406,7 @@ fn selected_tool_update_command(
     }
 
     if tool == "pi" && is_pi_managed_install(launcher.to_str()?) {
-        return Some((
-            "curl",
-            anchored_official_update_command(tool, launcher.to_str()?)?,
-        ));
+        return Some(("curl", selected_official_update_command(tool, launcher)?));
     }
 
     if tool == "codex" {
@@ -2341,6 +2425,178 @@ fn selected_tool_update_command(
         return Some((
             "curl",
             format!("{} {args}", shell_single_quote(launcher.to_str()?)),
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    if tool == "claude" && is_standard_curl_install(tool, real) {
+        return Some((
+            "powershell",
+            selected_official_update_command(tool, launcher)?,
+        ));
+    }
+
+    let script_source = if cfg!(target_os = "windows") {
+        "powershell"
+    } else {
+        "curl"
+    };
+
+    if tool == "grok" && is_grok_native_install(launcher.to_str()?, real.to_str()?) {
+        #[cfg(not(target_os = "windows"))]
+        let command = grok_native_update_command(format!(
+            "{}{}",
+            npm_scripts_env_prefix("@xai-official/grok"),
+            selected_official_update_command(tool, launcher)?,
+        ));
+        #[cfg(target_os = "windows")]
+        let command = grok_native_update_command(selected_official_update_command(tool, launcher)?);
+        return Some((script_source, command));
+    }
+
+    if tool == "mcode" {
+        let launcher_str = launcher.to_str()?;
+        let real_str = real.to_str()?;
+        if let Some(root) = [launcher_str, real_str]
+            .into_iter()
+            .find_map(|entry| mcode_receipt_install_root(entry, McodeLayout::NATIVE))
+            .or_else(|| mcode_script_install_root(launcher_str, real_str, McodeLayout::NATIVE))
+        {
+            #[cfg(target_os = "windows")]
+            let root = windows_shell_compatible_path(Path::new(&root))
+                .to_string_lossy()
+                .into_owned();
+            return Some((script_source, mcode_installer_update_command(&root)));
+        }
+    }
+
+    if tool == "hermes" && additional_script_install(tool, launcher, real) {
+        return Some((
+            script_source,
+            selected_official_update_command(tool, launcher)?,
+        ));
+    }
+
+    if tool == "agy" && additional_script_install(tool, launcher, real) {
+        return Some((
+            script_source,
+            selected_official_update_command(tool, launcher)?,
+        ));
+    }
+
+    if matches!(tool, "qoder" | "qodercn")
+        && super::tool_uninstall::qoder_native_bin_dir(tool, real).is_some()
+        && is_native_executable(real)
+    {
+        return Some((
+            script_source,
+            selected_official_update_command(tool, launcher)?,
+        ));
+    }
+
+    if tool == "codebuddy" && additional_script_install(tool, launcher, real) {
+        return Some((
+            script_source,
+            selected_official_update_command(tool, launcher)?,
+        ));
+    }
+
+    if tool == "kimi"
+        && kimi_install_dir(Some(&crate::config::get_home_dir()))
+            .is_some_and(|root| is_kimi_script_install(launcher, real, &root))
+    {
+        if kimi_upgrade_ignores_yes(local_version) {
+            let root = kimi_native_install_root(launcher.to_str()?, real.to_str()?)?;
+            return Some((script_source, kimi_installer_update_command(&root)));
+        }
+        return Some((
+            script_source,
+            selected_official_update_command(tool, launcher)?,
+        ));
+    }
+
+    if tool == "openclaw" && additional_script_install(tool, launcher, real) {
+        return Some((
+            script_source,
+            selected_official_update_command(tool, launcher)?,
+        ));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    if tool == "copilot" && additional_script_install(tool, launcher, real) {
+        return Some((
+            "curl",
+            format!("{} update", shell_single_quote(launcher.to_str()?)),
+        ));
+    }
+
+    if let Some((pnpm_home, package, _)) = pnpm_global_package(tool, launcher, real) {
+        let pnpm = selected_pnpm_executable(&pnpm_home, launcher)?;
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        let allow_packages = pnpm_allow_build_packages(package);
+        let allow_build = if !allow_packages.is_empty() {
+            let version = probe_pnpm_version(&pnpm)?;
+            if pnpm_supports_allow_build(&version) {
+                allow_packages
+                    .iter()
+                    .map(|pkg| format!(" --allow-build={pkg}"))
+                    .collect::<String>()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("add -g{allow_build} {}", shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("add -g{allow_build} {target}");
+        return Some((
+            "pnpm",
+            render_pnpm_global_command(&pnpm_home, launcher.parent()?, &pnpm, &action_args)?,
+        ));
+    }
+
+    if let Some((bun_root, package, _)) = bun_global_package(tool, launcher, real) {
+        let bun = selected_manager_executable(launcher, "bun")?;
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        let trust = if matches!(tool, "claude" | "grok" | "mcode" | "opencode" | "openclaw") {
+            " --trust"
+        } else {
+            ""
+        };
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("add -g{trust} {}", shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("add -g{trust} {target}");
+        return Some((
+            "bun",
+            render_bun_global_command(&bun_root, &bun, &action_args)?,
+        ));
+    }
+
+    if let Some((yarn_global_dir, package, _)) = yarn_global_package(tool, launcher, real) {
+        let yarn = selected_manager_executable(launcher, "yarn")?;
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("global add {}", shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("global add {target}");
+        return Some((
+            "yarn",
+            render_yarn_global_command(&yarn_global_dir, launcher, &yarn, &action_args)?,
+        ));
+    }
+
+    if let Some((vp_bin_dir, _, package, _)) = vite_global_package(tool, launcher, real) {
+        let target = format!("{package}@{}", target_version.unwrap_or("latest"));
+        #[cfg(not(target_os = "windows"))]
+        let action_args = format!("install -g {}", shell_single_quote(&target));
+        #[cfg(target_os = "windows")]
+        let action_args = format!("install -g {target}");
+        return Some((
+            "vite",
+            render_vite_global_command(&vp_bin_dir, &action_args)?,
         ));
     }
 
@@ -2435,24 +2691,303 @@ PATH={}:"$PATH" "$probe/bin/codex" --version &&
     Some(("npm", command))
 }
 
+pub(super) fn is_node_package_manager_source(source: &str) -> bool {
+    matches!(source, "npm" | "pnpm" | "bun" | "yarn" | "vite")
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_batch_env_value(value: &str) -> String {
+    windows_shell_compatible_path(Path::new(value))
+        .to_string_lossy()
+        .replace('%', "%%")
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_wrap_batch_command(command: &str) -> String {
+    if command.starts_with("set \"") {
+        command.to_string()
+    } else {
+        format!("call {command}")
+    }
+}
+
+fn pnpm_allow_build_packages(package: &str) -> &'static [&'static str] {
+    match package {
+        "@anthropic-ai/claude-code" => &["@anthropic-ai/claude-code"],
+        "@opencode/cli" => &["@opencode/cli"],
+        "opencode-ai" => &["opencode-ai"],
+        "openclaw" => &["openclaw"],
+        "@xai-official/grok" => &["@xai-official/grok"],
+        "@minimax-ai/code" => &["@minimax-ai/code", "better-sqlite3"],
+        _ => &[],
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn probe_pnpm_path(
+    pnpm_dir: &Path,
+    inherited: &std::ffi::OsStr,
+    login_path: Option<&str>,
+) -> std::ffi::OsString {
+    let base_path: std::ffi::OsString = match login_path {
+        Some(login_path) => merge_path_segments(login_path, &inherited.to_string_lossy()).into(),
+        None => inherited.to_os_string(),
+    };
+    prepend_search_dir_to_path(pnpm_dir, &base_path)
+}
+
+fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+    use std::process::Stdio;
+    let pnpm_dir = pnpm.parent()?;
+    #[cfg(not(target_os = "windows"))]
+    let mut cmd = {
+        let login_env = cached_login_shell_env();
+        let inherited = effective_path_os().unwrap_or_default();
+        let path = probe_pnpm_path(
+            pnpm_dir,
+            &inherited,
+            login_env.and_then(|env| env.path.as_deref()),
+        );
+        let mut cmd = std::process::Command::new(pnpm);
+        cmd.arg("--version")
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(env) = login_env {
+            apply_login_shell_vars(&mut cmd, &env.vars);
+        }
+        isolate_child_process_group(&mut cmd);
+        cmd
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let path = format!(
+            "{};{}",
+            windows_shell_compatible_path(pnpm_dir).display(),
+            effective_path_string()
+        );
+        let mut cmd = build_windows_tool_command(pnpm, &["--version"], &path);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    };
+    cmd.env("COREPACK_ENABLE_NETWORK", "0");
+    let home = crate::config::get_home_dir();
+    if home.is_dir() {
+        cmd.current_dir(home);
+    }
+    let child = cmd.spawn().ok()?;
+    let output = wait_child_output(
+        child,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = decode_command_output(&output.stdout);
+    VERSION_RE.find(&text).map(|m| m.as_str().to_string())
+}
+
+pub(super) fn render_pnpm_global_command(
+    pnpm_home: &Path,
+    bin_dir: &Path,
+    pnpm: &Path,
+    action_args: &str,
+) -> Option<String> {
+    let include_bin = bin_dir != pnpm_home;
+    #[cfg(not(target_os = "windows"))]
+    {
+        let home_s = pnpm_home.to_str()?;
+        let pnpm_dir = pnpm.parent()?.to_str()?;
+        let pnpm_s = pnpm.to_str()?;
+        let path_prefix = if include_bin {
+            format!(
+                "{}:{}:{}",
+                shell_single_quote(bin_dir.to_str()?),
+                shell_single_quote(home_s),
+                shell_single_quote(pnpm_dir),
+            )
+        } else {
+            format!(
+                "{}:{}",
+                shell_single_quote(home_s),
+                shell_single_quote(pnpm_dir),
+            )
+        };
+        Some(format!(
+            "PNPM_HOME={} PATH={path_prefix}:\"$PATH\" {} {action_args}",
+            shell_single_quote(home_s),
+            shell_single_quote(pnpm_s),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let home_s = windows_batch_env_value(pnpm_home.to_str()?);
+        let pnpm_q = win_quote_path_for_batch(windows_shell_compatible_path(pnpm).to_str()?);
+        let path_value = if include_bin {
+            let bin_s = windows_batch_env_value(bin_dir.to_str()?);
+            format!("{bin_s};{home_s};%PATH%")
+        } else {
+            format!("{home_s};%PATH%")
+        };
+        Some(format!(
+            "set \"PNPM_HOME={home_s}\" && set \"PATH={path_value}\" && call {pnpm_q} {action_args}"
+        ))
+    }
+}
+
+pub(super) fn render_bun_global_command(
+    bun_root: &Path,
+    bun: &Path,
+    action_args: &str,
+) -> Option<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        Some(format!(
+            "BUN_INSTALL={} {} {action_args}",
+            shell_single_quote(bun_root.to_str()?),
+            shell_single_quote(bun.to_str()?),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let root_s = windows_batch_env_value(bun_root.to_str()?);
+        let bun_q = win_quote_path_for_batch(windows_shell_compatible_path(bun).to_str()?);
+        Some(format!(
+            "set \"BUN_INSTALL={root_s}\" && call {bun_q} {action_args}"
+        ))
+    }
+}
+
+pub(super) fn render_yarn_global_command(
+    yarn_global_dir: &Path,
+    launcher: &Path,
+    yarn: &Path,
+    action_args: &str,
+) -> Option<String> {
+    let yarn_prefix = launcher.parent().and_then(|bin| {
+        bin.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+            .then(|| bin.parent())
+            .flatten()
+    });
+    #[cfg(not(target_os = "windows"))]
+    {
+        let yarn_bin_dir = yarn.parent()?.to_str()?;
+        let prefix_flag = match yarn_prefix {
+            Some(prefix) => format!(" --prefix {}", shell_single_quote(prefix.to_str()?)),
+            None => String::new(),
+        };
+        Some(format!(
+            "PATH={}:\"$PATH\" {} {action_args} --global-folder {}{prefix_flag}",
+            shell_single_quote(yarn_bin_dir),
+            shell_single_quote(yarn.to_str()?),
+            shell_single_quote(yarn_global_dir.to_str()?),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let yarn_q = win_quote_path_for_batch(windows_shell_compatible_path(yarn).to_str()?);
+        let dir_q =
+            win_quote_path_for_batch(windows_shell_compatible_path(yarn_global_dir).to_str()?);
+        let prefix_flag = match yarn_prefix {
+            Some(prefix) => format!(
+                " --prefix {}",
+                win_quote_path_for_batch(windows_shell_compatible_path(prefix).to_str()?)
+            ),
+            None => String::new(),
+        };
+        Some(format!(
+            "{yarn_q} {action_args} --global-folder {dir_q}{prefix_flag}"
+        ))
+    }
+}
+
+pub(super) fn render_vite_global_command(vp_bin_dir: &Path, action_args: &str) -> Option<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let vp = vp_bin_dir.join("vp");
+        if !vp.is_file() {
+            return None;
+        }
+        Some(format!(
+            "PATH={}:\"$PATH\" {} {action_args}",
+            shell_single_quote(vp_bin_dir.to_str()?),
+            shell_single_quote(vp.to_str()?),
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let vp = ["vp.exe", "vp.cmd"]
+            .into_iter()
+            .map(|name| vp_bin_dir.join(name))
+            .find(|path| path.is_file())?;
+        let vp_q = win_quote_path_for_batch(windows_shell_compatible_path(&vp).to_str()?);
+        Some(format!("{vp_q} {action_args}"))
+    }
+}
+
+fn find_manager_in_dir(dir: &Path, manager: &str) -> Option<PathBuf> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let candidate = dir.join(manager);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let exts: &[&str] = match manager {
+            "bun" | "vp" | "volta" => &["exe", "cmd"],
+            _ => &["cmd", "exe"],
+        };
+        for ext in exts {
+            let candidate = dir.join(format!("{manager}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Resolve the manager executable alongside this installation (or on PATH).
+pub(super) fn selected_manager_executable(launcher: &Path, manager: &str) -> Option<PathBuf> {
+    let bin = launcher.parent()?;
+    if let Some(candidate) = find_manager_in_dir(bin, manager) {
+        return Some(candidate);
+    }
+    locate_default_tool(
+        manager,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .ok()
+}
+
+pub(super) fn selected_pnpm_executable(pnpm_home: &Path, launcher: &Path) -> Option<PathBuf> {
+    let bin = launcher.parent()?;
+    if let Some(candidate) = find_manager_in_dir(bin, "pnpm") {
+        return Some(candidate);
+    }
+    if pnpm_home != bin {
+        if let Some(candidate) = find_manager_in_dir(pnpm_home, "pnpm") {
+            return Some(candidate);
+        }
+    }
+    locate_default_tool(
+        "pnpm",
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .ok()
+}
+
 /// Resolve the npm executable used by the update command for this installation.
 pub(super) fn selected_npm_executable(launcher: &Path) -> Option<PathBuf> {
-    let bin = launcher.parent()?;
-    #[cfg(not(target_os = "windows"))]
-    let npm = bin.join("npm");
-    #[cfg(target_os = "windows")]
-    let npm = bin.join("npm.cmd");
-    // Use the Node toolchain alongside this installation where available.
-    // For custom npm prefixes the explicit prefix still pins the destination.
-    if npm.is_file() {
-        Some(npm)
-    } else {
-        locate_default_tool(
-            "npm",
-            CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
-        )
-        .ok()
-    }
+    selected_manager_executable(launcher, "npm")
 }
 
 /// 静态命令（= 平台可安全静默执行的官方 CLI 自升级 || `npm i -g <pkg>@latest` /
@@ -2550,7 +3085,70 @@ fn render_volta_update_command(package: &str, manager: &Path, root: &Path) -> Op
     }
 }
 
+pub(super) fn is_local_node_modules_bin(tool: &str, path: &Path, real: &Path) -> bool {
+    let Some(bin_dir) = path.parent() else {
+        return false;
+    };
+    let Some(modules_dir) = bin_dir.parent() else {
+        return false;
+    };
+    let is_modules_bin = bin_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(".bin"))
+        && modules_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("node_modules"));
+    if !is_modules_bin {
+        return false;
+    }
+    // Yarn Classic also exposes global commands in node_modules/.bin. Verify
+    // both the package and its directory, since a project can link to it too.
+    !yarn_global_package(tool, path, real).is_some_and(|(root, _, _)| {
+        let global_bin = root.join("node_modules").join(".bin");
+        bin_dir == global_bin
+            || global_bin
+                .canonicalize()
+                .is_ok_and(|global| bin_dir.canonicalize().is_ok_and(|bin| bin == global))
+    })
+}
+
+pub(super) fn is_version_manager_shim(path: &Path) -> bool {
+    let normalized = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    normalized.contains("/.asdf/shims/") || normalized.contains("/.nodenv/shims/")
+}
+
+pub(super) fn is_unmanaged_external_source(source: &str) -> bool {
+    matches!(
+        source,
+        "winget" | "choco" | "nix" | "macports" | "desktop" | "pip" | "msi"
+    )
+}
+
+pub(super) fn is_standalone_mise_install(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    source: &str,
+) -> bool {
+    if source != "mise" {
+        return false;
+    }
+    let real_in_node_modules = real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+        .contains("/node_modules/");
+    !real_in_node_modules
+        && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_none()
+}
+
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
+    let platform = current_install_platform();
     let default = default_install(installs);
     if default.is_some_and(|install| installation_update_is_manual(tool, install)) {
         return UpdateCommand::Unmanaged;
@@ -2564,8 +3162,22 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     }
     // Volta's shim may live in Homebrew's Cellar. Update the selected npm
     // package, never the formula that supplied the manager/template.
+    if default.is_some_and(|install| {
+        is_unmanaged_external_source(&install.source)
+            || is_standalone_mise_install(
+                tool,
+                Path::new(&install.path),
+                &install.real,
+                &install.source,
+            )
+    }) {
+        return UpdateCommand::Unmanaged;
+    }
     if let Some(install) = default {
         if let Some(manager) = verified_volta_manager(Path::new(&install.path)) {
+            if !tool_documents_install_channel(tool, "volta", platform) {
+                return UpdateCommand::Unmanaged;
+            }
             return volta_owned_update_command(tool, &manager, install.version.as_deref())
                 .map(UpdateCommand::Anchored)
                 .unwrap_or(UpdateCommand::Unmanaged);
@@ -2575,29 +3187,133 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     if let Some(install) =
         default.filter(|install| install.real.to_str().is_some_and(is_brew_managed_path))
     {
+        if !tool_documents_install_channel(tool, "homebrew", platform) {
+            return UpdateCommand::Unmanaged;
+        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
     }
-    // A native Copilot binary has no verified self-updater here. A sibling npm
-    // must not make installing a second copy look like updating this one.
+    #[cfg(target_os = "windows")]
+    if let Some(install) = default.filter(|install| scoop_shim_app(&install.path).is_some()) {
+        if !tool_documents_install_channel(tool, "scoop", "windows") {
+            return UpdateCommand::Unmanaged;
+        }
+        return plan_selected_tool_update(tool, install)
+            .map(|plan| UpdateCommand::Anchored(plan.command))
+            .unwrap_or(UpdateCommand::Unmanaged);
+    }
+    // Only verified macOS curl Copilot installations use `copilot update` (Windows
+    // MSI installs are returned as Unmanaged above); unrecognized native binaries
+    // stay Unmanaged and never fall back to a sibling npm.
     if tool == "copilot" && default.is_some_and(is_unmanaged_native_install) {
-        return UpdateCommand::Unmanaged;
+        return default
+            .and_then(|install| plan_selected_tool_update(tool, install))
+            .map(|plan| UpdateCommand::Anchored(plan.command))
+            .unwrap_or(UpdateCommand::Unmanaged);
     }
     // These managers have independent global stores. Never let an app's generic
     // self-updater or an npm fallback guess which installation to replace.
-    if let Some(install) =
-        default.filter(|install| tool == "pi" || matches!(install.source.as_str(), "yarn" | "vite"))
-    {
+    // Keep legacy `omp` on bun able to fall back to `omp update` when bun store metadata is absent.
+    if let Some(install) = default.filter(|install| {
+        tool == "pi" || matches!(install.source.as_str(), "pnpm" | "bun" | "yarn" | "vite")
+    }) {
+        if matches!(install.source.as_str(), "pnpm" | "bun" | "yarn" | "vite")
+            && !tool_documents_install_channel(tool, &install.source, platform)
+        {
+            return UpdateCommand::Unmanaged;
+        }
+        if let Some(plan) = plan_selected_tool_update(tool, install) {
+            return UpdateCommand::Anchored(plan.command);
+        }
+        if !(tool == "omp" && install.source == "bun") {
+            return UpdateCommand::Unmanaged;
+        }
+    }
+    // Verified global npm installs (including custom --prefix directories without a
+    // sibling npm) must update in place using --prefix instead of falling back to
+    // bare `npm i -g`, which would install a second copy in the default npm prefix.
+    if let Some(install) = default.filter(|install| {
+        npm_global_package(
+            tool,
+            Path::new(&install.path),
+            &install.real,
+            cfg!(target_os = "windows"),
+        )
+        .is_some()
+    }) {
+        if !tool_documents_install_channel(tool, "npm", platform) {
+            return UpdateCommand::Unmanaged;
+        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
+    }
+    if let Some(install) = default {
+        if matches!(install.source.as_str(), "curl" | "powershell")
+            && !tool_documents_install_channel(
+                tool,
+                if cfg!(target_os = "windows") {
+                    "powershell"
+                } else {
+                    "curl"
+                },
+                platform,
+            )
+        {
+            return UpdateCommand::Unmanaged;
+        }
+        let in_node_modules = install
+            .real
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/node_modules/");
+        if matches!(
+            install.source.as_str(),
+            "npm" | "scoop" | "homebrew" | "volta" | "nvm" | "fnm" | "mise"
+        ) && !tool_documents_install_channel(tool, "npm", platform)
+        {
+            return UpdateCommand::Unmanaged;
+        }
+        #[cfg(target_os = "windows")]
+        if install.source == "scoop"
+            && sibling_bin_with_ext(&install.path, "npm", &["cmd", "exe"]).is_none()
+        {
+            return UpdateCommand::Unmanaged;
+        }
+        #[cfg(not(target_os = "windows"))]
+        if install.source == "scoop" {
+            return UpdateCommand::Unmanaged;
+        }
+        if matches!(install.source.as_str(), "homebrew" | "volta") && !in_node_modules {
+            return UpdateCommand::Unmanaged;
+        }
+        if install.source == "system"
+            && !is_version_manager_shim(Path::new(&install.path))
+            && !in_node_modules
+        {
+            return UpdateCommand::Unmanaged;
+        }
     }
     if let Some(command) = installs_anchored_command(tool, installs) {
         return UpdateCommand::Anchored(command);
     }
-    if installs.len() >= 2 || default.is_some_and(is_unmanaged_native_install) {
+    if installs.len() >= 2 {
         return UpdateCommand::Unmanaged;
+    }
+    if let Some(install) = default {
+        let in_node_modules = install
+            .real
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/node_modules/");
+        if (!is_version_manager_shim(Path::new(&install.path)) && !in_node_modules)
+            || !tool_documents_install_channel(tool, "npm", platform)
+        {
+            return UpdateCommand::Unmanaged;
+        }
     }
     UpdateCommand::Static(static_fallback_command(tool))
 }
@@ -2859,7 +3575,8 @@ mod tests {
         assert!(is_pi_managed_install(launcher.to_str().unwrap()));
         std::fs::remove_file(bin.join("pi-launcher.js")).unwrap();
         assert!(
-            selected_tool_update_command("pi", &directory_alias, &launcher, false, None).is_none()
+            selected_tool_update_command("pi", &directory_alias, &launcher, false, None, None)
+                .is_none()
         );
         assert!(!tool_discovery::additional_script_install(
             "pi",
@@ -3239,11 +3956,18 @@ mod tests {
         let real = root.path().join("Caskroom/antigravity-cli/1.0/bin/agy");
         let launcher = root.path().join("bin/agy");
         let (source, command) =
-            selected_tool_update_command("agy", &launcher, &real, false, None).unwrap();
+            selected_tool_update_command_inner("agy", &launcher, &real, false, None, None).unwrap();
         assert_eq!(source, "homebrew");
         assert!(command.contains(" upgrade --cask --greedy 'antigravity-cli'"));
         assert!(command.starts_with(&shell_single_quote(brew.to_str().unwrap())));
         assert!(!command.contains("agy update"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            selected_tool_update_command("agy", &launcher, &real, false, None, None),
+            Some((source, command))
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert!(selected_tool_update_command("agy", &launcher, &real, false, None, None).is_none());
     }
 
     #[cfg(unix)]
@@ -3452,16 +4176,15 @@ mod tests {
         let real = real.canonicalize().unwrap();
         assert!(npm_global_package("omp", &launcher, &real, false).is_some());
         assert!(!is_omp_standalone_install(&launcher, &real));
-        let (source, command) =
-            selected_tool_update_command("omp", &launcher, &real, false, None).unwrap();
-        assert_eq!(source, "npm");
-        assert!(command.contains("@oh-my-pi/pi-coding-agent@latest"));
+        assert!(selected_tool_update_command("omp", &launcher, &real, false, None, None).is_none());
         let project_link = root.path().join("project/node_modules/.bin/omp");
         std::fs::create_dir_all(project_link.parent().unwrap()).unwrap();
         symlink(&real, &project_link).unwrap();
         assert!(npm_global_package("omp", &project_link, &real, false).is_none());
         assert!(!is_omp_standalone_install(&project_link, &real));
-        assert!(selected_tool_update_command("omp", &project_link, &real, false, None).is_none());
+        assert!(
+            selected_tool_update_command("omp", &project_link, &real, false, None, None).is_none()
+        );
         let proxy = root.path().join("proxy/bin/omp");
         std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
         symlink(&project_link, &proxy).unwrap();
@@ -3578,19 +4301,25 @@ mod tests {
             std::os::unix::fs::symlink(&script, &launcher).unwrap();
             let real = script.canonicalize().unwrap();
             let (_, command) =
-                selected_tool_update_command(tool, &launcher, &real, repair, None).unwrap();
+                selected_tool_update_command(tool, &launcher, &real, repair, None, None).unwrap();
             if tool == "openclaw" {
                 assert!(command.contains("update --yes"));
-                let (_, pinned) =
-                    selected_tool_update_command(tool, &launcher, &real, false, Some("2026.12.1"))
-                        .unwrap();
+                let (_, pinned) = selected_tool_update_command(
+                    tool,
+                    &launcher,
+                    &real,
+                    false,
+                    Some("2026.12.1"),
+                    None,
+                )
+                .unwrap();
                 assert!(pinned.contains("--tag '2026.12.1'"));
                 assert!(!pinned.contains("install -g"));
                 continue;
             }
             assert!(command.contains(&format!("{package}@latest")));
             let (_, pinned) =
-                selected_tool_update_command(tool, &launcher, &real, repair, Some("2.1.4"))
+                selected_tool_update_command(tool, &launcher, &real, repair, Some("2.1.4"), None)
                     .unwrap();
             assert!(pinned.contains(&format!("{package}@2.1.4")));
             assert!(!pinned.contains(&format!("{package}@latest")));
@@ -3664,7 +4393,9 @@ mod tests {
             assert!(tool_discovery::additional_script_install(
                 "pi", &alias, &entry
             ));
-            assert!(selected_tool_update_command("pi", &alias, &entry, false, None).is_some());
+            assert!(
+                selected_tool_update_command("pi", &alias, &entry, false, None, None).is_some()
+            );
         }
 
         // Preserve the legacy parser's single-BOM acceptance boundary.
@@ -4459,11 +5190,12 @@ mod tests {
         }
 
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
-        /// （claude → claude-code、omp → oh-my-pi），不能从命令名猜；有 official_update
-        /// 的工具（claude / omp）不得先跑自更新——它们的自更新本质是 npm i -g。
+        /// （claude → claude-code、opencode → opencode），不能从命令名猜；有 official_update
+        /// 的工具（claude / opencode）不得先跑自更新——它们的自更新本质是 npm i -g。
+        /// CCS 未提及 scoop 渠道的工具（如 omp / gemini）保持 Unmanaged。
         #[test]
         fn scoop_channel_updates_through_scoop_not_npm() {
-            for (tool, app) in [("claude", "claude-code"), ("omp", "oh-my-pi")] {
+            for (tool, app) in [("claude", "claude-code"), ("opencode", "opencode")] {
                 let (_dir, bin, scoop) = setup_scoop_shim(app, tool, true);
                 let expected = format!("{} update {app}", win_quote_path_for_batch(&scoop));
                 assert_eq!(
@@ -4477,20 +5209,38 @@ mod tests {
                     "{tool}"
                 );
             }
+
+            for (tool, app) in [("omp", "oh-my-pi"), ("gemini", "gemini-cli")] {
+                let (_dir, bin, _scoop) = setup_scoop_shim(app, tool, true);
+                assert_eq!(
+                    anchored_command_from_paths(tool, &bin, &bin),
+                    None,
+                    "{tool}"
+                );
+                assert_eq!(
+                    resolve_update_command(tool, &[tool_install(&bin)]),
+                    UpdateCommand::Unmanaged,
+                    "{tool}"
+                );
+                assert!(plan_selected_tool_update(tool, &tool_install(&bin)).is_none());
+            }
         }
 
         #[test]
         fn scoop_selected_plan_updates_through_scoop_and_blocks_missing_cli() {
-            let (_dir, bin, scoop) = setup_scoop_shim("oh-my-pi", "omp", true);
-            let plan = plan_selected_tool_update("omp", &tool_install(&bin)).unwrap();
+            let (_dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            let plan = plan_selected_tool_update("claude", &tool_install(&bin)).unwrap();
             assert_eq!(plan.source, "scoop");
             assert_eq!(
                 plan.command,
-                format!("{} update oh-my-pi", win_quote_path_for_batch(&scoop))
+                format!("{} update claude-code", win_quote_path_for_batch(&scoop))
             );
 
-            let (_dir, missing_bin, _scoop) = setup_scoop_shim("oh-my-pi", "omp", false);
-            assert!(plan_selected_tool_update("omp", &tool_install(&missing_bin)).is_none());
+            let (_dir, missing_bin, _scoop) = setup_scoop_shim("claude-code", "claude", false);
+            assert!(plan_selected_tool_update("claude", &tool_install(&missing_bin)).is_none());
+
+            let (_dir, omp_bin, _scoop) = setup_scoop_shim("oh-my-pi", "omp", true);
+            assert!(plan_selected_tool_update("omp", &tool_install(&omp_bin)).is_none());
         }
 
         /// codex 没有 official_update：修前会直接落到 sibling npm（#7650 的回潮）。
@@ -4572,6 +5322,763 @@ mod tests {
                 "{explicit}"
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
+        }
+    }
+
+    #[test]
+    fn pnpm_only_claude_upgrades_via_pnpm_not_claude_update_or_npm() {
+        let write_fixture_pnpm = |dir: &Path, script_body: &str| {
+            #[cfg(windows)]
+            {
+                let path = dir.join("pnpm.cmd");
+                std::fs::write(&path, format!("{script_body}\r\n")).unwrap();
+            }
+            #[cfg(not(windows))]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = dir.join("pnpm");
+                std::fs::write(&path, format!("#!/bin/sh\n{script_body}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+        let version_script = |version: &str| {
+            #[cfg(windows)]
+            {
+                format!("@echo {version}")
+            }
+            #[cfg(not(windows))]
+            {
+                format!("echo {version}")
+            }
+        };
+        let failing_script = || {
+            #[cfg(windows)]
+            {
+                "@exit /b 1"
+            }
+            #[cfg(not(windows))]
+            {
+                "exit 1"
+            }
+        };
+
+        // pnpm 10 (without pnpm-workspace.yaml) uses global/5/.pnpm/... and adds --allow-build.
+        let temp = tempfile::tempdir().unwrap();
+        let pnpm_home = temp.path().join("pnpm10");
+        let pnpm_layout = pnpm_home.join("global/5");
+        let claude_pkg = pnpm_layout.join("node_modules/@anthropic-ai/claude-code");
+        let opencode_pkg = pnpm_layout.join("node_modules/opencode-ai");
+        let codex_pkg = pnpm_layout.join("node_modules/@openai/codex");
+        std::fs::create_dir_all(&claude_pkg).unwrap();
+        std::fs::create_dir_all(&opencode_pkg).unwrap();
+        std::fs::create_dir_all(&codex_pkg).unwrap();
+        std::fs::write(
+                pnpm_layout.join("package.json"),
+                r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341","opencode-ai":"1.19.5","@openai/codex":"0.50.0"}}"#,
+            )
+            .unwrap();
+        std::fs::write(
+            claude_pkg.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            opencode_pkg.join("package.json"),
+            r#"{"name":"opencode-ai","version":"1.19.5"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            codex_pkg.join("package.json"),
+            r#"{"name":"@openai/codex","version":"0.50.0"}"#,
+        )
+        .unwrap();
+        let real_cli = claude_pkg.join("cli.js");
+        let real_oc = opencode_pkg.join("bin/opencode");
+        let real_codex = codex_pkg.join("bin/codex.js");
+        std::fs::create_dir_all(real_oc.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(real_codex.parent().unwrap()).unwrap();
+        std::fs::write(&real_cli, "console.log('claude')").unwrap();
+        std::fs::write(&real_oc, "console.log('opencode')").unwrap();
+        std::fs::write(&real_codex, "console.log('codex')").unwrap();
+        write_fixture_pnpm(&pnpm_home, &version_script("10.34.10"));
+
+        let claude_launcher = pnpm_home.join(if cfg!(windows) {
+            "claude.cmd"
+        } else {
+            "claude"
+        });
+        std::fs::write(
+                &claude_launcher,
+                r#"@"%basedir%\global\5\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+            )
+            .unwrap();
+        let claude_inst = ToolInstallation {
+            path: claude_launcher.to_string_lossy().into_owned(),
+            real: claude_launcher.canonicalize().unwrap(),
+            version: Some("2.1.341".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+        let plan = plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
+            .expect("pnpm 10 claude update plan");
+        assert_eq!(plan.source, "pnpm");
+        assert!(
+                plan.command
+                    .contains("add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.350")
+                    || plan
+                        .command
+                        .contains("add -g --allow-build=@anthropic-ai/claude-code '@anthropic-ai/claude-code@2.1.350'"),
+                "{}",
+                plan.command
+            );
+        assert!(!plan.command.contains("claude update"), "{}", plan.command);
+        assert!(!plan.command.contains("npm "), "{}", plan.command);
+        assert_eq!(
+            resolve_update_command("claude", std::slice::from_ref(&claude_inst)),
+            UpdateCommand::Anchored(plan.command.replace("2.1.350", "latest"))
+        );
+
+        let oc_launcher = pnpm_home.join(if cfg!(windows) {
+            "opencode.cmd"
+        } else {
+            "opencode"
+        });
+        std::fs::write(
+                &oc_launcher,
+                r#"@"%basedir%\global\5\.pnpm\opencode-ai@1.19.5\node_modules\opencode-ai\bin\opencode" %*"#,
+            )
+            .unwrap();
+        let oc_inst = ToolInstallation {
+            path: oc_launcher.to_string_lossy().into_owned(),
+            real: oc_launcher.canonicalize().unwrap(),
+            version: Some("1.19.5".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+        let oc_plan = plan_selected_tool_update_for_version("opencode", &oc_inst, Some("1.19.6"))
+            .expect("pnpm 10 opencode update plan");
+        assert!(
+            oc_plan
+                .command
+                .contains("add -g --allow-build=opencode-ai opencode-ai@1.19.6")
+                || oc_plan
+                    .command
+                    .contains("add -g --allow-build=opencode-ai 'opencode-ai@1.19.6'"),
+            "{}",
+            oc_plan.command
+        );
+
+        let codex_launcher = pnpm_home.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
+        std::fs::write(
+                &codex_launcher,
+                r#"@"%basedir%\global\5\.pnpm\@openai+codex@0.50.0\node_modules\@openai\codex\bin\codex.js" %*"#,
+            )
+            .unwrap();
+        let codex_inst = ToolInstallation {
+            path: codex_launcher.to_string_lossy().into_owned(),
+            real: codex_launcher.canonicalize().unwrap(),
+            version: Some("0.50.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+
+        // pnpm 9 does not recognize --allow-build, so omit it.
+        write_fixture_pnpm(&pnpm_home, &version_script("9.15.4"));
+        let v9_plan =
+            plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
+                .expect("pnpm 9 claude update plan");
+        assert!(
+            !v9_plan.command.contains("--allow-build"),
+            "{}",
+            v9_plan.command
+        );
+        assert!(
+            v9_plan
+                .command
+                .contains("add -g @anthropic-ai/claude-code@2.1.350")
+                || v9_plan
+                    .command
+                    .contains("add -g '@anthropic-ai/claude-code@2.1.350'"),
+            "{}",
+            v9_plan.command
+        );
+
+        // When pnpm --version probe fails, refuse auto-upgrade for build-script packages
+        // rather than dropping --allow-build; packages without build scripts still upgrade.
+        write_fixture_pnpm(&pnpm_home, failing_script());
+        assert!(
+            plan_selected_tool_update_for_version("claude", &claude_inst, Some("2.1.350"))
+                .is_none()
+        );
+        assert_eq!(
+            resolve_update_command("claude", std::slice::from_ref(&claude_inst)),
+            UpdateCommand::Unmanaged
+        );
+        assert!(
+            plan_selected_tool_update_for_version("opencode", &oc_inst, Some("1.19.6")).is_none()
+        );
+        assert_eq!(
+            resolve_update_command("opencode", std::slice::from_ref(&oc_inst)),
+            UpdateCommand::Unmanaged
+        );
+        let codex_plan =
+            plan_selected_tool_update_for_version("codex", &codex_inst, Some("0.51.0"))
+                .expect("non-build-script package should still upgrade if probe fails");
+        assert_eq!(codex_plan.source, "pnpm");
+        assert!(
+            codex_plan.command.contains("add -g @openai/codex@0.51.0")
+                || codex_plan.command.contains("add -g '@openai/codex@0.51.0'"),
+            "{}",
+            codex_plan.command
+        );
+
+        // pnpm 11/12 layout: launchers live in <PNPM_HOME>/bin and store in symlinked global/v11/<hash>.
+        let v11_home = temp.path().join("pnpm11");
+        let v11_bin = v11_home.join("bin");
+        let v11_dir = v11_home.join("global/v11");
+        let v11_hash = v11_dir.join("abc123def");
+        #[cfg(unix)]
+        let v11_store = {
+            let target = temp.path().join("pnpm11-store/abc123def");
+            std::fs::create_dir_all(&target).unwrap();
+            std::fs::create_dir_all(&v11_dir).unwrap();
+            std::os::unix::fs::symlink(&target, &v11_hash).unwrap();
+            target
+        };
+        #[cfg(not(unix))]
+        let v11_store = {
+            std::fs::create_dir_all(&v11_hash).unwrap();
+            v11_hash.clone()
+        };
+        let v11_pkg = v11_store.join("node_modules/@anthropic-ai/claude-code");
+        std::fs::create_dir_all(&v11_bin).unwrap();
+        std::fs::create_dir_all(&v11_pkg).unwrap();
+        std::fs::write(
+            v11_store.join("package.json"),
+            r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            v11_pkg.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+        )
+        .unwrap();
+        let v11_real = v11_pkg.join("cli.js");
+        std::fs::write(&v11_real, "console.log('claude')").unwrap();
+        write_fixture_pnpm(&v11_bin, &version_script("11.29.1"));
+        let v11_launcher = v11_bin.join(if cfg!(windows) {
+            "claude.cmd"
+        } else {
+            "claude"
+        });
+        std::fs::write(
+                &v11_launcher,
+                r#"@"%basedir%\..\global\v11\abc123def\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+            )
+            .unwrap();
+        let v11_inst = ToolInstallation {
+            path: v11_launcher.to_string_lossy().into_owned(),
+            real: v11_launcher.canonicalize().unwrap(),
+            version: Some("2.1.341".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: false,
+        };
+        let v11_plan = plan_selected_tool_update_for_version("claude", &v11_inst, Some("2.1.350"))
+            .expect("pnpm 11/12 claude update plan");
+        assert_eq!(v11_plan.source, "pnpm");
+        assert!(
+            v11_plan
+                .command
+                .contains(&format!("PNPM_HOME={}", v11_home.display()))
+                || v11_plan
+                    .command
+                    .contains(&format!("PNPM_HOME='{}'", v11_home.display())),
+            "{}",
+            v11_plan.command
+        );
+        assert!(
+            v11_plan.command.contains(&v11_bin.display().to_string()),
+            "{}",
+            v11_plan.command
+        );
+        assert!(
+            v11_plan
+                .command
+                .contains("--allow-build=@anthropic-ai/claude-code"),
+            "{}",
+            v11_plan.command
+        );
+        assert_eq!(
+            resolve_update_command("claude", &[v11_inst]),
+            UpdateCommand::Anchored(v11_plan.command.replace("2.1.350", "latest"))
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn probe_pnpm_path_merges_login_shell_path_for_gui_launches() {
+        let path = probe_pnpm_path(
+            Path::new("/pnpm/bin"),
+            std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"),
+            Some("/opt/homebrew/bin:/nvm/bin:/usr/bin"),
+        );
+        assert_eq!(
+            path,
+            std::ffi::OsStr::new(
+                "/pnpm/bin:/opt/homebrew/bin:/nvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            )
+        );
+    }
+
+    #[test]
+    fn yarn_global_command_includes_prefix_when_launcher_is_in_bin() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path().join("yarn-prefix");
+        let launcher = prefix.join("bin").join(if cfg!(windows) {
+            "opencode.cmd"
+        } else {
+            "opencode"
+        });
+        let yarn = temp
+            .path()
+            .join(if cfg!(windows) { "yarn.cmd" } else { "yarn" });
+        let global_dir = temp.path().join("yarn-global");
+        let cmd = render_yarn_global_command(&global_dir, &launcher, &yarn, "global add x")
+            .expect("yarn command");
+        assert!(cmd.contains("--global-folder"), "{cmd}");
+        assert!(
+            cmd.contains(&format!("--prefix {}", prefix.display()))
+                || cmd.contains(&format!("--prefix '{}'", prefix.display()))
+                || cmd.contains(&format!("--prefix \"{}\"", prefix.display())),
+            "{cmd}"
+        );
+    }
+
+    #[test]
+    fn custom_npm_prefix_updates_in_place_without_sibling_npm() {
+        let temp = tempfile::tempdir().unwrap();
+        for (tool, package) in [
+            ("copilot", "@github/copilot"),
+            ("gemini", "@google/gemini-cli"),
+            ("codex", "@openai/codex"),
+            ("claude", "@anthropic-ai/claude-code"),
+            ("dsh", "@deepseek-ai/dsh"),
+            ("codebuddy", "@tencent-ai/codebuddy-code"),
+            ("qoder", "@qoder-ai/qodercli"),
+        ] {
+            let prefix = temp.path().join("custom tools").join(tool);
+            let bin = if cfg!(windows) {
+                prefix.clone()
+            } else {
+                prefix.join("bin")
+            };
+            let pkg_dir = if cfg!(windows) {
+                prefix.join("node_modules").join(package)
+            } else {
+                prefix.join("lib/node_modules").join(package)
+            };
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(&pkg_dir).unwrap();
+            std::fs::write(
+                pkg_dir.join("package.json"),
+                serde_json::json!({"name": package, "version": "1.0.0"}).to_string(),
+            )
+            .unwrap();
+            let entry_js = pkg_dir.join("cli.js");
+            std::fs::write(&entry_js, "console.log('ok')").unwrap();
+            let launcher = bin.join(if cfg!(windows) {
+                format!("{}.cmd", super::super::tool_executable(tool))
+            } else {
+                super::super::tool_executable(tool).to_string()
+            });
+            std::fs::write(
+                &launcher,
+                format!("@\"%~dp0\\node_modules\\{package}\\cli.js\" %*\r\n"),
+            )
+            .unwrap();
+            let real = if cfg!(windows) {
+                launcher.canonicalize().unwrap()
+            } else {
+                entry_js.canonicalize().unwrap()
+            };
+            let inst = ToolInstallation {
+                path: launcher.to_string_lossy().into_owned(),
+                real,
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "npm".into(),
+                is_path_default: true,
+            };
+            let has_host_npm = locate_default_tool(
+                "npm",
+                CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+            )
+            .is_ok();
+            if has_host_npm {
+                let plan = plan_selected_tool_update(tool, &inst)
+                    .unwrap_or_else(|| panic!("{tool} custom prefix plan should exist"));
+                assert_eq!(plan.source, "npm");
+                assert!(
+                    plan.command.contains("--prefix"),
+                    "{tool}: {}",
+                    plan.command
+                );
+                assert!(
+                    plan.command.contains(&prefix.display().to_string()),
+                    "{tool}: {}",
+                    plan.command
+                );
+                assert_eq!(
+                    resolve_update_command(tool, std::slice::from_ref(&inst)),
+                    UpdateCommand::Anchored(plan.command)
+                );
+            } else {
+                assert_eq!(
+                    resolve_update_command(tool, std::slice::from_ref(&inst)),
+                    UpdateCommand::Unmanaged
+                );
+            }
+
+            // Also verify with a sibling npm present so the --prefix path is guaranteed
+            // even in minimal environments without a host npm on PATH.
+            std::fs::write(
+                bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+                "fixture npm",
+            )
+            .unwrap();
+            let sibling_plan = plan_selected_tool_update(tool, &inst).unwrap();
+            assert!(sibling_plan.command.contains("--prefix"));
+            assert!(sibling_plan.command.contains(&prefix.display().to_string()));
+            assert_eq!(
+                resolve_update_command(tool, &[inst]),
+                UpdateCommand::Anchored(sibling_plan.command)
+            );
+        }
+    }
+
+    #[test]
+    fn unmanaged_external_managers_and_custom_scripts_stay_unmanaged() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join(if cfg!(windows) {
+            "custom/copilot.cmd"
+        } else {
+            "custom/copilot"
+        });
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "echo custom").unwrap();
+        for source in ["winget", "choco", "nix", "macports", "desktop", "system"] {
+            let inst = ToolInstallation {
+                path: script.to_string_lossy().into_owned(),
+                real: script.clone(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: source.into(),
+                is_path_default: true,
+            };
+            assert_eq!(
+                resolve_update_command("copilot", &[inst]),
+                UpdateCommand::Unmanaged,
+                "source={source}"
+            );
+        }
+
+        let local_bin = temp.path().join("proj/node_modules/.bin/copilot.cmd");
+        std::fs::create_dir_all(local_bin.parent().unwrap()).unwrap();
+        std::fs::write(&local_bin, "echo local").unwrap();
+        let local_inst = ToolInstallation {
+            path: local_bin.to_string_lossy().into_owned(),
+            real: local_bin.clone(),
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "npm".into(),
+            is_path_default: true,
+        };
+        assert_eq!(
+            resolve_update_command("copilot", &[local_inst]),
+            UpdateCommand::Unmanaged
+        );
+    }
+
+    #[test]
+    fn selected_tool_update_command_covers_script_and_native_updaters() {
+        let temp = tempfile::tempdir().unwrap();
+
+        let grok =
+            temp.path()
+                .join(".grok/bin")
+                .join(if cfg!(windows) { "grok.exe" } else { "grok" });
+        std::fs::create_dir_all(grok.parent().unwrap()).unwrap();
+        std::fs::write(&grok, b"MZ\x90\x00").unwrap();
+        let (source, cmd) =
+            selected_tool_update_command("grok", &grok, &grok, false, None, None).unwrap();
+        assert_eq!(source, if cfg!(windows) { "powershell" } else { "curl" });
+        assert!(cmd.contains("update"), "{cmd}");
+
+        let mcode_root = temp.path().join(".minimax-code");
+        let mcode_launcher = if cfg!(windows) {
+            mcode_root.join("mcode.cmd")
+        } else {
+            mcode_root.join("bin/mcode")
+        };
+        std::fs::create_dir_all(mcode_launcher.parent().unwrap()).unwrap();
+        std::fs::write(&mcode_launcher, "echo mcode").unwrap();
+        let (source, cmd) = selected_tool_update_command(
+            "mcode",
+            &mcode_launcher,
+            &mcode_launcher,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(source, if cfg!(windows) { "powershell" } else { "curl" });
+        assert_eq!(
+            cmd,
+            mcode_installer_update_command(&mcode_root.to_string_lossy())
+        );
+
+        let hermes = temp
+            .path()
+            .join(".hermes/hermes-agent/venv/bin")
+            .join(if cfg!(windows) {
+                "hermes.exe"
+            } else {
+                "hermes"
+            });
+        std::fs::create_dir_all(hermes.parent().unwrap()).unwrap();
+        std::fs::write(&hermes, "hermes").unwrap();
+        let (source, cmd) =
+            selected_tool_update_command("hermes", &hermes, &hermes, false, None, None).unwrap();
+        assert_eq!(source, if cfg!(windows) { "powershell" } else { "curl" });
+        assert!(cmd.contains("update"), "{cmd}");
+
+        let openclaw = temp.path().join(".openclaw/bin").join(if cfg!(windows) {
+            "openclaw.cmd"
+        } else {
+            "openclaw"
+        });
+        std::fs::create_dir_all(openclaw.parent().unwrap()).unwrap();
+        std::fs::write(&openclaw, "openclaw").unwrap();
+        let (source, cmd) =
+            selected_tool_update_command("openclaw", &openclaw, &openclaw, false, None, None)
+                .unwrap();
+        assert_eq!(source, if cfg!(windows) { "powershell" } else { "curl" });
+        assert!(cmd.contains("update --yes"), "{cmd}");
+
+        let qoder = temp
+            .path()
+            .join(".qoder/bin/qodercli")
+            .join(if cfg!(windows) {
+                "qodercli.exe"
+            } else {
+                "qodercli"
+            });
+        std::fs::create_dir_all(qoder.parent().unwrap()).unwrap();
+        std::fs::write(&qoder, b"MZ\x90\x00").unwrap();
+        let (source, cmd) =
+            selected_tool_update_command("qoder", &qoder, &qoder, false, None, None).unwrap();
+        assert_eq!(source, if cfg!(windows) { "powershell" } else { "curl" });
+        assert!(cmd.contains("update"), "{cmd}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn undocumented_channels_stay_unmanaged_and_have_no_plan() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::test_support::TempUserHome::new();
+
+        // Real Bun layout with mcode (mcode only documents npm & powershell/curl, not bun).
+        let bun_root = home.path().join(".bun");
+        let bun_bin = bun_root.join("bin");
+        let bun_global = bun_root.join("install/global");
+        std::fs::create_dir_all(&bun_bin).unwrap();
+        std::fs::create_dir_all(bun_global.join("node_modules/@minimax-ai/code")).unwrap();
+        std::fs::write(
+            bun_bin.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
+            b"MZ\x90\x00",
+        )
+        .unwrap();
+        let mcode_bun = bun_bin.join(if cfg!(windows) { "mcode.exe" } else { "mcode" });
+        let mcode_real = bun_global.join("node_modules/@minimax-ai/code/cli.js");
+        std::fs::write(&mcode_bun, b"MZ\x90\x00").unwrap();
+        std::fs::write(&mcode_real, "").unwrap();
+        std::fs::write(
+            bun_global.join("node_modules/@minimax-ai/code/package.json"),
+            r#"{"name":"@minimax-ai/code","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mcode_inst = ToolInstallation {
+            path: mcode_bun.to_string_lossy().into_owned(),
+            real: mcode_real,
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "bun".into(),
+            is_path_default: true,
+        };
+        assert_eq!(
+            resolve_update_command("mcode", std::slice::from_ref(&mcode_inst)),
+            UpdateCommand::Unmanaged
+        );
+        assert!(plan_selected_tool_update("mcode", &mcode_inst).is_none());
+
+        // Undocumented channel combinations across tools
+        let dummy = temp.path().join("bin/tool");
+        std::fs::create_dir_all(dummy.parent().unwrap()).unwrap();
+        std::fs::write(&dummy, "#!/bin/sh\n").unwrap();
+        let mut cases = vec![
+            ("mcode", "pnpm"),
+            ("mcode", "yarn"),
+            ("dsh", "yarn"),
+            ("copilot", "vite"),
+            ("omp", "scoop"),
+            ("claude", "winget"),
+            ("opencode", "choco"),
+            ("gemini", "macports"),
+            ("hermes", "nix"),
+            ("opencode", "mise"),
+            ("omp", "npm"),
+            ("agy", "npm"),
+            ("copilot", "msi"),
+            ("claude", "msi"),
+            ("codex", "msi"),
+        ];
+        if cfg!(windows) {
+            cases.push(("openclaw", "bun"));
+        }
+        for (tool, source) in cases {
+            let inst = ToolInstallation {
+                path: dummy.to_string_lossy().into_owned(),
+                real: dummy.clone(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: source.into(),
+                is_path_default: true,
+            };
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged,
+                "expected Unmanaged for {tool} via {source}"
+            );
+            assert!(
+                plan_selected_tool_update(tool, &inst).is_none(),
+                "expected no plan for {tool} via {source}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[serial_test::serial]
+    fn windows_copilot_msi_stays_unmanaged_without_update_plan() {
+        let temp = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("LOCALAPPDATA", temp.path());
+        let exe = temp.path().join("GitHubCopilotCLI").join("copilot.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"MZ\x90\x00").unwrap();
+        let real = exe.canonicalize().unwrap();
+        let inst = ToolInstallation {
+            path: exe.to_string_lossy().into_owned(),
+            real,
+            version: Some("1.0.100".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: infer_install_source_for_install("copilot", &exe, &exe).into(),
+            is_path_default: true,
+        };
+        assert_eq!(inst.source, "msi");
+        assert!(plan_selected_tool_update("copilot", &inst).is_none());
+        assert!(
+            selected_tool_update_command("copilot", &exe, &inst.real, false, None, None).is_none()
+        );
+        assert_eq!(
+            resolve_update_command("copilot", &[inst]),
+            UpdateCommand::Unmanaged
+        );
+    }
+
+    #[test]
+    fn selected_official_update_command_quotes_special_chars_and_strips_verbatim_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        #[cfg(not(target_os = "windows"))]
+        {
+            let openclaw = temp.path().join("dir(v2)$x/.openclaw/bin/openclaw");
+            std::fs::create_dir_all(openclaw.parent().unwrap()).unwrap();
+            std::fs::write(&openclaw, "#!/bin/sh\n").unwrap();
+            let (source, cmd) =
+                selected_tool_update_command("openclaw", &openclaw, &openclaw, false, None, None)
+                    .unwrap();
+            assert_eq!(source, "curl");
+            assert_eq!(
+                cmd,
+                format!(
+                    "{} update --yes",
+                    shell_single_quote(openclaw.to_str().unwrap())
+                )
+            );
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let openclaw = temp.path().join(".openclaw/bin/openclaw.cmd");
+            std::fs::create_dir_all(openclaw.parent().unwrap()).unwrap();
+            std::fs::write(&openclaw, "@echo off\r\n").unwrap();
+            let canonical_openclaw = openclaw.canonicalize().unwrap();
+            let canonical_real = canonical_openclaw.clone();
+            let (source, cmd) = selected_tool_update_command(
+                "openclaw",
+                &canonical_openclaw,
+                &canonical_real,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(source, "powershell");
+            assert!(!cmd.contains(r"\\?\"), "verbatim prefix leaked: {cmd}");
+            assert!(cmd.ends_with(" update --yes"), "{cmd}");
+
+            let mcode_root = temp.path().join(".minimax-code");
+            let mcode_launcher = mcode_root.join("mcode.cmd");
+            std::fs::create_dir_all(&mcode_root).unwrap();
+            std::fs::write(&mcode_launcher, "@echo off\r\n").unwrap();
+            let canonical_mcode = mcode_launcher.canonicalize().unwrap();
+            let clean_root = windows_shell_compatible_path(canonical_mcode.parent().unwrap());
+            let (source, cmd) = selected_tool_update_command(
+                "mcode",
+                &canonical_mcode,
+                &canonical_mcode,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(source, "powershell");
+            assert_eq!(
+                cmd,
+                mcode_installer_update_command(&clean_root.to_string_lossy())
+            );
         }
     }
 }
