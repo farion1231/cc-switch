@@ -3523,17 +3523,20 @@ fn panel_quota_serializes_shows_used_only_when_enabled() {
     let left_view = format_subscription_quota(&left_texts, &quota).expect("left");
     let left_json = serde_json::to_value(panel_quota(&left_texts, &left_view, now)).unwrap();
     assert!(left_json.get("showsUsed").is_none());
+    assert!(left_json.get("hidePace").is_none());
     assert!(left_json.get("queriedAt").is_none());
     assert_eq!(left_json["lines"][0]["shortLabel"], "5h");
 
     let used_texts = TrayTexts {
         quota_used: true,
+        show_quota_pace: false,
         ..en()
     };
     quota.queried_at = Some(1_700_000_000_000);
     let used_view = format_subscription_quota(&used_texts, &quota).expect("used");
     let used_json = serde_json::to_value(panel_quota(&used_texts, &used_view, now)).unwrap();
     assert_eq!(used_json["showsUsed"], serde_json::json!(true));
+    assert_eq!(used_json["hidePace"], serde_json::json!(true));
     assert_eq!(
         used_json["queriedAt"],
         serde_json::json!(1_700_000_000_000_i64)

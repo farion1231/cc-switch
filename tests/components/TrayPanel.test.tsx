@@ -1318,6 +1318,58 @@ describe("TrayPanel compact quota presentation", () => {
     expect(container.querySelector('[title*="rapid"]')).toBeInTheDocument();
   });
 
+  it("hides pace markers and pace tooltips when hidePace is enabled", async () => {
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "agy",
+          name: "Antigravity",
+          current: "default",
+          quota: {
+            lines: [
+              {
+                text: "Gemini 5h used 5%",
+                shortLabel: "Gemini 5h",
+                left: 95,
+                warn: false,
+                resetsAt: new Date(Date.now() + 4 * 3600_000).toISOString(),
+                windowSeconds: 5 * 3600,
+                emphasis: null,
+              },
+              {
+                text: "Claude 7d used 55%",
+                shortLabel: "Claude 7d",
+                left: 45,
+                warn: false,
+                resetsAt: new Date(
+                  Date.now() + 5 * 24 * 3600_000,
+                ).toISOString(),
+                windowSeconds: 7 * 24 * 3600,
+                emphasis: null,
+              },
+            ],
+            note: null,
+            resetCredits: null,
+            showsUsed: true,
+            hidePace: true,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+    expect(await screen.findByText("Gemini 5h")).toBeVisible();
+    expect(container.querySelectorAll("[data-pace-marker]")).toHaveLength(0);
+    expect(
+      container.querySelector('[title*="under pace"]'),
+    ).not.toBeInTheDocument();
+    expect(container.querySelector('[title*="rapid"]')).not.toBeInTheDocument();
+  });
+
   it("anchors tray pace marker to queriedAt and hides it after passing resetsAt while open", async () => {
     vi.useFakeTimers();
     const baseNow = Date.parse("2026-12-08T10:00:00Z");

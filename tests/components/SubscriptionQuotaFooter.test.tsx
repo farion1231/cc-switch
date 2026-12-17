@@ -374,6 +374,69 @@ describe("Antigravity quota groups", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["off", "tray"] as const)(
+    "hides pace badges and pace markers in main UI when quotaPaceDisplay is %s",
+    async (mode) => {
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["settings"], { quotaPaceDisplay: mode });
+      const { container } = render(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={queryClient}>
+            <SubscriptionQuotaView
+              quota={{
+                tool: "agy",
+                planName: null,
+                tiers: agyTiers,
+                success: true,
+                error: null,
+                credentialStatus: "valid",
+                credentialMessage: null,
+                extraUsage: null,
+                queriedAt: Date.now(),
+              }}
+              inline
+              loading={false}
+              refetch={() => {}}
+            />
+            <SubscriptionQuotaView
+              quota={{
+                tool: "agy",
+                planName: null,
+                tiers: agyTiers,
+                success: true,
+                error: null,
+                credentialStatus: "valid",
+                credentialMessage: null,
+                extraUsage: null,
+                queriedAt: Date.now(),
+              }}
+              inline={false}
+              loading={false}
+              refetch={() => {}}
+            />
+          </QueryClientProvider>
+        </I18nextProvider>,
+      );
+
+      expect(container.querySelectorAll("[data-pace-badge]")).toHaveLength(0);
+      expect(container.querySelectorAll("[data-pace-marker]")).toHaveLength(0);
+
+      fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+      const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+      expect(
+        within(dialog)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual([
+        "Gemini 5 小时剩余 90%",
+        "Gemini 每周2d12h后重置剩余 60%",
+        "Claude 5 小时剩余 5%",
+        "Claude 每周剩余 80%",
+      ]);
+      expect(dialog.querySelectorAll("[data-pace-badge]")).toHaveLength(0);
+    },
+  );
+
   it("keeps other cards' quota column clickable to refresh", () => {
     renderQuota([{ name: "five_hour", utilization: 10, resetsAt: null }]);
     expect(

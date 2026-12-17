@@ -27,6 +27,7 @@ import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
 import { QuotaMeter } from "./QuotaMeter";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
 import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
+import { useShowQuotaPace } from "./useQuotaPaceDisplay";
 
 /** 沿用 v3 的绿 / 橙 / 红：全灰时几档额度看不出差别（用户反馈） */
 export const TONE_TEXT: Record<QuotaTone, string> = {
@@ -242,6 +243,7 @@ export function QuotaLines({
   breakdown,
 }: QuotaLinesProps) {
   const { t, i18n } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const locale = i18n?.language;
   const clockActive =
     Boolean(queriedAt) || lines.some((line) => hasLiveQuotaLine(line));
@@ -288,7 +290,9 @@ export function QuotaLines({
     ...resolvedLines.map((line) =>
       [
         lineHint(t, line, now),
-        formatQuotaPaceHint(t, quotaLinePace(line, { now, queriedAt })),
+        showQuotaPace
+          ? formatQuotaPaceHint(t, quotaLinePace(line, { now, queriedAt }))
+          : null,
       ]
         .filter(Boolean)
         .join(" · "),
@@ -304,18 +308,22 @@ export function QuotaLines({
   // 有一档带重置时间，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
   const showReset = rows.some((row) => rowCountdown(row, now));
   // 有单档行带有效时间进度徽标时，为列宽额外预留 --w-quota-pace，避免长档名或非中文截断百分比
-  const showPace = rows.some(
-    (row) =>
-      row.length === 1 &&
-      !row[0].breakdown &&
-      quotaLinePace(row[0], { now, queriedAt }) !== null,
-  );
+  const showPace =
+    showQuotaPace &&
+    rows.some(
+      (row) =>
+        row.length === 1 &&
+        !row[0].breakdown &&
+        quotaLinePace(row[0], { now, queriedAt }) !== null,
+    );
   const resetSlot = (row: QuotaLine[]) =>
     showReset ? <ResetSlot countdown={rowCountdown(row, now)} /> : null;
 
   const rowNodes = rows.map((row) => {
     const singlePace =
-      row.length === 1 ? quotaLinePace(row[0], { now, queriedAt }) : null;
+      showQuotaPace && row.length === 1
+        ? quotaLinePace(row[0], { now, queriedAt })
+        : null;
     return (
       <span
         key={row.map((line) => line.key).join("+")}
@@ -502,6 +510,7 @@ function DropdownQuotaColumn({
   refreshProps: RefreshProps;
 }) {
   const { t } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   return (
     <div
       className={cn(className, "flex-row items-start justify-end")}
@@ -531,7 +540,7 @@ function DropdownQuotaColumn({
         >
           {rows.map((row, rowIndex) => {
             const singlePace =
-              row.length === 1
+              showQuotaPace && row.length === 1
                 ? quotaLinePace(row[0], { now, queriedAt })
                 : null;
             return (
@@ -596,6 +605,7 @@ function SplitQuotaColumn({
   refreshProps: RefreshProps;
 }) {
   const { t } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const refreshText = rows
     .flat()
     .filter((line) => !line.breakdown)
@@ -675,7 +685,7 @@ function SplitQuotaColumn({
               const key = part.lines.map((line) => line.key).join("+");
               const text = part.lines.map(segmentText);
               const singlePace =
-                !merged && part.lines.length === 1
+                showQuotaPace && !merged && part.lines.length === 1
                   ? quotaLinePace(part.lines[0], { now, queriedAt })
                   : null;
               if (!mainPlaced) {
@@ -742,6 +752,7 @@ export function QuotaBars({
   className,
 }: QuotaBarsProps) {
   const { t, i18n } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const locale = i18n?.language;
   const clockActive =
     Boolean(queriedAt) || rows.some(({ line }) => hasLiveQuotaLine(line));
@@ -789,7 +800,9 @@ export function QuotaBars({
       <div className="flex flex-col gap-1">
         {resolvedRows.map(({ label, line, note }) => {
           const width = barPercent(line);
-          const pace = quotaLinePace(line, { now, queriedAt });
+          const pace = showQuotaPace
+            ? quotaLinePace(line, { now, queriedAt })
+            : null;
           const paceHint = formatQuotaPaceHint(t, pace);
           const rowTitle =
             [line.detail, paceHint].filter(Boolean).join(" · ") || undefined;
