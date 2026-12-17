@@ -216,7 +216,9 @@ pub(super) async fn get_single_tool_version_impl(
         None
     };
     let desktop_managed = location.as_ref().is_some_and(|(launcher, real)| {
-        desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real)
+        desktop_managed_codex_cli(tool, real)
+            || desktop_managed_agy_cli(tool, launcher, real)
+            || desktop_managed_opencode_cli(tool, launcher, real)
     });
     #[cfg(target_os = "macos")]
     let desktop_installation = if tool == "codex" {
@@ -390,6 +392,7 @@ pub(super) fn installation_supports_update_check(
 ) -> bool {
     if desktop_managed_codex_cli(tool, real)
         || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
         || is_local_node_modules_bin(tool, launcher, real)
     {
         return false;
@@ -437,7 +440,10 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
+    if desktop_managed_codex_cli(tool, real)
+        || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
+    {
         return None;
     }
     if verified_volta_manager(launcher).is_some() {
@@ -2699,6 +2705,19 @@ mod tests {
                 Some("1.0.100")
             ));
         }
+
+        // OpenCode Desktop bundled CLI sidecar must never trigger remote update checks.
+        let opencode_desktop_dir = temp.path().join("Programs/@opencode-aidesktop");
+        let opencode_sidecar = opencode_desktop_dir.join("resources/opencode-cli.exe");
+        std::fs::create_dir_all(opencode_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(opencode_desktop_dir.join("OpenCode.exe"), b"MZ\x90\x00").unwrap();
+        std::fs::write(&opencode_sidecar, b"MZ\x90\x00").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &opencode_sidecar,
+            &opencode_sidecar,
+            Some("2.5.1")
+        ));
     }
 
     #[tokio::test(start_paused = true)]

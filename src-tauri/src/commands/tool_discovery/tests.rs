@@ -373,6 +373,34 @@ fn home_search_paths_use_native_separators() {
                 &copilot_msi_dir
             ));
             assert!(!has_path(&claude_paths, &copilot_msi_dir));
+
+            let opencode_desktop_dir = local.join("Programs").join("@opencode-aidesktop");
+            assert!(has_path(&opencode_paths, &opencode_desktop_dir));
+            assert!(!has_path(&claude_paths, &opencode_desktop_dir));
+            assert!(!has_path(
+                &tool_install_search_paths("grok"),
+                &opencode_desktop_dir
+            ));
+            assert!(!has_path(
+                &tool_install_search_paths("mcode"),
+                &opencode_desktop_dir
+            ));
+
+            let pos = |target: &Path| {
+                opencode_paths
+                    .iter()
+                    .position(|path| path.as_os_str() == target.as_os_str())
+            };
+            let desktop_pos = pos(&opencode_desktop_dir).unwrap();
+            for standalone_dir in [home.join(".opencode").join("bin"), winget_links.clone()] {
+                let standalone_pos = pos(&standalone_dir).unwrap();
+                assert!(
+                    standalone_pos < desktop_pos,
+                    "{} should precede {}",
+                    standalone_dir.display(),
+                    opencode_desktop_dir.display()
+                );
+            }
         }
         let program_data = std::env::var_os("ProgramData")
             .map(PathBuf::from)
@@ -381,6 +409,14 @@ fn home_search_paths_use_native_separators() {
         assert!(has_path(&opencode_paths, &choco_bin));
         assert!(!has_path(&claude_paths, &choco_bin));
         assert!(!has_path(&tool_install_search_paths("mcode"), &choco_bin));
+        let opencode_desktop_pos = opencode_paths
+            .iter()
+            .position(|path| path.ends_with("@opencode-aidesktop"));
+        let choco_pos = opencode_paths
+            .iter()
+            .position(|path| path.as_os_str() == choco_bin.as_os_str())
+            .unwrap();
+        assert!(choco_pos < opencode_desktop_pos.unwrap());
     }
 }
 
@@ -2078,17 +2114,17 @@ fn dsh_desktop_cli_is_recognized_and_never_upgraded_here() {
         std::fs::write(&real, "#!/bin/sh\n").unwrap();
         let launcher = dir.path().join("usr/local/bin/dsh");
         assert_ne!(
-            infer_install_source_for_tool("dsh", &launcher, &real),
+            infer_install_source_for_install("dsh", &launcher, &real),
             "desktop"
         );
 
         std::fs::write(cli.join("command-manager.js"), "").unwrap();
         assert_eq!(
-            infer_install_source_for_tool("dsh", &launcher, &real),
+            infer_install_source_for_install("dsh", &launcher, &real),
             "desktop"
         );
         assert_ne!(
-            infer_install_source_for_tool("codex", &launcher, &real),
+            infer_install_source_for_install("codex", &launcher, &real),
             "desktop"
         );
         assert!(
@@ -2125,21 +2161,78 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         std::fs::write(&sidecar, b"").unwrap();
         assert_eq!(
-            infer_install_source_for_tool("opencode", &sidecar, &sidecar),
+            infer_install_source_for_install("opencode", &sidecar, &sidecar),
             "desktop"
         );
         assert_ne!(
-            infer_install_source_for_tool("codex", &sidecar, &sidecar),
+            infer_install_source_for_install("codex", &sidecar, &sidecar),
             "desktop"
         );
     }
+    // Realistic Windows casing (`OpenCode.exe`) under a misleading parent directory must still
+    // classify as "desktop" rather than matching a package-manager substring like `pnpm/` or `volta/`.
+    let cased_dir = dir.path().join("pnpm/@opencode-aidesktop");
+    let cased_sidecar = cased_dir.join("resources/opencode-cli.exe");
+    std::fs::create_dir_all(cased_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(cased_dir.join("OpenCode.exe"), b"").unwrap();
+    std::fs::write(&cased_sidecar, b"").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("opencode", &cased_sidecar, &cased_sidecar),
+        "desktop"
+    );
+
     // 不和 GUI 在一起的 opencode-cli.exe 不算 Desktop 自带
     let unrelated = dir.path().join("standalone/opencode-cli.exe");
     std::fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
     std::fs::write(&unrelated, b"").unwrap();
     assert_eq!(
-        infer_install_source_for_tool("opencode", &unrelated, &unrelated),
+        infer_install_source_for_install("opencode", &unrelated, &unrelated),
         "system"
+    );
+}
+
+#[test]
+fn opencode_windows_desktop_search_paths_covers_defaults_and_sidecar_guarded_registry() {
+    let temp = tempfile::tempdir().unwrap();
+    let local_data = temp.path().join("LocalAppData");
+    let program_files = temp.path().join("ProgramFiles");
+
+    let custom_with_sidecar = temp.path().join("CustomOpenCode");
+    let sidecar = custom_with_sidecar.join("resources/opencode-cli.exe");
+    std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+    std::fs::write(custom_with_sidecar.join("OpenCode.exe"), b"").unwrap();
+    std::fs::write(&sidecar, b"").unwrap();
+
+    let paths_with_sidecar = opencode_windows_desktop_search_paths(
+        std::slice::from_ref(&local_data),
+        Some(program_files.clone().into_os_string()),
+        Some(custom_with_sidecar.join("OpenCode.exe")),
+    );
+    assert_eq!(
+        paths_with_sidecar,
+        vec![
+            local_data.join("Programs").join("@opencode-aidesktop"),
+            program_files.join("@opencode-aidesktop"),
+            custom_with_sidecar,
+        ]
+    );
+
+    let custom_without_sidecar = temp.path().join("CustomNoSidecar");
+    std::fs::create_dir_all(custom_without_sidecar.join("resources")).unwrap();
+    std::fs::write(custom_without_sidecar.join("OpenCode.exe"), b"").unwrap();
+    std::fs::write(custom_without_sidecar.join("resources/app.asar"), b"").unwrap();
+
+    let paths_without_sidecar = opencode_windows_desktop_search_paths(
+        std::slice::from_ref(&local_data),
+        Some(program_files.clone().into_os_string()),
+        Some(custom_without_sidecar.join("OpenCode.exe")),
+    );
+    assert_eq!(
+        paths_without_sidecar,
+        vec![
+            local_data.join("Programs").join("@opencode-aidesktop"),
+            program_files.join("@opencode-aidesktop"),
+        ]
     );
 }
 
