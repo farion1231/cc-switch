@@ -3235,6 +3235,8 @@
       "piSseUnsupported": "Pi unterstützt keine SSE-MCP-Server. Verwenden Sie stattdessen HTTP (Streamable HTTP)",
       "piInvalidName": "Pi-MCP-Servernamen dürfen nur Buchstaben, Ziffern, _ und - enthalten: {{id}}",
       "piNameConflict": "Pi behandelt Servernamen, die sich nur durch - und _ unterscheiden, als denselben Server: {{id}} steht im Konflikt mit dem vorhandenen {{other}}",
+      "agySseUnsupported": "Antigravity unterstützt keine SSE-MCP-Server. Verwenden Sie stattdessen HTTP (Streamable HTTP)",
+      "agyDynamicAuthUnsupported": "Antigravity unterstützt keine dynamischen HTTP-Authentifizierungsfelder ({{fields}}). Konfigurieren Sie stattdessen statische headers",
       "saveFailed": "Speichern fehlgeschlagen",
       "deleteFailed": "Löschen fehlgeschlagen"
     },
@@ -5189,6 +5191,8 @@
       "sseAsHttpBody": "{{apps}} unterstützt nur stdio und HTTP (Streamable HTTP), daher wird diese URL als HTTP-Server verwendet; die Verbindung kommt nicht zustande, wenn der Server nur SSE spricht. Bietet der Server auch Streamable HTTP an, wechseln Sie zu HTTP.",
       "sseRejectedTitle": "SSE wird von {{apps}} nicht unterstützt",
       "sseRejectedBody": "Diese Apps unterstützen nur stdio und HTTP (Streamable HTTP), daher schlägt das Schreiben dorthin beim Speichern fehl. Wechseln Sie zu HTTP oder entfernen Sie diese Apps aus der Auswahl.",
+      "dynamicAuthRejectedTitle": "Dynamische HTTP-Authentifizierungsfelder werden von {{apps}} nicht unterstützt",
+      "dynamicAuthRejectedBody": "Diese Apps unterstützen nur statische headers und erkennen {{fields}} nicht, daher schlägt das Schreiben dorthin beim Speichern fehl. Ersetzen Sie sie durch statische headers oder entfernen Sie diese Apps aus der Auswahl.",
       "meta": "Beschreibung & Links",
       "metaHint": "Anzeigename, Beschreibung, Tags, Startseite, Doku",
       "displayName": "Anzeigename",

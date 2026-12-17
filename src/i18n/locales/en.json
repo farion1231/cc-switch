@@ -3235,6 +3235,8 @@
       "piSseUnsupported": "Pi does not support SSE MCP servers. Use HTTP (streamable HTTP) instead",
       "piInvalidName": "Pi MCP server names may only contain letters, digits, _ and -: {{id}}",
       "piNameConflict": "Pi treats server names that differ only by - and _ as the same server: {{id}} conflicts with existing {{other}}",
+      "agySseUnsupported": "Antigravity does not support SSE MCP servers. Use HTTP (streamable HTTP) instead",
+      "agyDynamicAuthUnsupported": "Antigravity does not support dynamic HTTP auth fields ({{fields}}). Configure static headers instead",
       "saveFailed": "Save failed",
       "deleteFailed": "Delete failed"
     },
@@ -5189,6 +5191,8 @@
       "sseAsHttpBody": "{{apps}} only supports stdio and HTTP (Streamable HTTP), so this URL will be used as an HTTP server; it won't connect if the server only speaks SSE. If the server also offers Streamable HTTP, switch to HTTP.",
       "sseRejectedTitle": "SSE isn't supported by {{apps}}",
       "sseRejectedBody": "These apps only support stdio and HTTP (Streamable HTTP), so writing to them will fail on save. Switch to HTTP, or untick these apps.",
+      "dynamicAuthRejectedTitle": "{{apps}} doesn't support dynamic HTTP auth fields",
+      "dynamicAuthRejectedBody": "These apps only support static headers and do not recognize {{fields}}, so writing to them will fail on save. Replace them with static headers, or untick these apps.",
       "meta": "Description & links",
       "metaHint": "Display name, description, tags, homepage, docs",
       "displayName": "Display name",

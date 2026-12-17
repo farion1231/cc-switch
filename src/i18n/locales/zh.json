@@ -3235,6 +3235,8 @@
       "piSseUnsupported": "Pi 不支持 SSE 连接方式的 MCP 服务器，请改用 HTTP（streamable HTTP）",
       "piInvalidName": "Pi 的 MCP 服务器名只能包含字母、数字、_ 和 -：{{id}}",
       "piNameConflict": "Pi 把只差 - 和 _ 的服务器名视为同一个：{{id}} 与已有的 {{other}} 冲突",
+      "agySseUnsupported": "Antigravity 不支持 SSE 连接方式的 MCP 服务器，请改用 HTTP（streamable HTTP）",
+      "agyDynamicAuthUnsupported": "Antigravity 不支持动态 HTTP 鉴权字段（{{fields}}），请改用静态 headers",
       "saveFailed": "保存失败",
       "deleteFailed": "删除失败"
     },
@@ -5189,6 +5191,8 @@
       "sseAsHttpBody": "{{apps}} 只支持 stdio 和 HTTP（Streamable HTTP），会把这个地址当作 HTTP 连接；服务端只支持 SSE 时会连不上。服务端也提供 Streamable HTTP 的话，建议改选 HTTP。",
       "sseRejectedTitle": "{{apps}} 不支持 SSE",
       "sseRejectedBody": "这些应用只支持 stdio 和 HTTP（Streamable HTTP），保存时会写入失败。请改选 HTTP，或取消勾选这些应用。",
+      "dynamicAuthRejectedTitle": "{{apps}} 不支持动态 HTTP 鉴权字段",
+      "dynamicAuthRejectedBody": "这些应用只支持静态 headers，不识别 {{fields}}，保存时会写入失败。请改用静态 headers，或取消勾选这些应用。",
       "meta": "说明与链接",
       "metaHint": "显示名、描述、标签、主页、文档",
       "displayName": "显示名",

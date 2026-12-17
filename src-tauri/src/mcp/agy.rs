@@ -7,6 +7,44 @@ use std::{fs, path::Path, sync::Mutex};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 const TRANSPORT_FIELDS: [&str; 6] = ["command", "args", "env", "url", "headers", "type"];
+const UNSUPPORTED_HTTP_AUTH_FIELDS: [&str; 7] = [
+    "http_headers_helper",
+    "headersHelper",
+    "headers_helper",
+    "bearer_token_env_var",
+    "env_http_headers",
+    "authProviderType",
+    "auth_provider_type",
+];
+
+fn is_configured_field_value(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(_) => true,
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+fn unsupported_http_auth_fields(spec: &Value) -> Vec<String> {
+    if spec.get("type").and_then(Value::as_str) != Some("http") {
+        return Vec::new();
+    }
+    let Some(object) = spec.as_object() else {
+        return Vec::new();
+    };
+    UNSUPPORTED_HTTP_AUTH_FIELDS
+        .iter()
+        .filter_map(|blocked| {
+            object.iter().find_map(|(key, value)| {
+                (key.eq_ignore_ascii_case(blocked) && is_configured_field_value(value))
+                    .then(|| key.clone())
+            })
+        })
+        .collect()
+}
 
 fn read(path: &Path) -> Result<Value, AppError> {
     let text = match fs::read_to_string(path) {
@@ -66,11 +104,19 @@ fn sync_file(path: &Path, id: &str, change: AgyChange<'_>) -> Result<(), AppErro
     }
     let servers = document["mcpServers"].as_object_mut().unwrap();
     if let AgyChange::Upsert(spec) = change {
-        super::validation::validate_server_spec(&unified_spec(spec))?;
-        if spec["type"] == "sse" {
+        let normalized = unified_spec(spec);
+        super::validation::validate_server_spec(&normalized)?;
+        if normalized["type"] == "sse" {
             return Err(AppError::Config(
                 "Antigravity supports stdio and streamable HTTP, not SSE".into(),
             ));
+        }
+        let unsupported_auth = unsupported_http_auth_fields(&normalized);
+        if !unsupported_auth.is_empty() {
+            return Err(AppError::Config(format!(
+                "Antigravity does not support dynamic HTTP auth fields ({}); configure static headers instead",
+                unsupported_auth.join(", ")
+            )));
         }
         let mut merged = servers.get(id).cloned().unwrap_or_else(|| json!({}));
         let object = merged
@@ -79,7 +125,7 @@ fn sync_file(path: &Path, id: &str, change: AgyChange<'_>) -> Result<(), AppErro
         for field in TRANSPORT_FIELDS {
             object.remove(field);
         }
-        object.extend(unified_spec(spec).as_object().unwrap().clone());
+        object.extend(normalized.as_object().unwrap().clone());
         object.remove("enabled");
         object.remove("disabled");
         object.remove("serverUrl");
@@ -283,5 +329,94 @@ mod tests {
         assert_eq!(normalized["url"], "https://example.test/mcp");
         assert_eq!(normalized["type"], "http");
         assert!(normalized.get("serverUrl").is_none());
+    }
+    #[test]
+    fn agy_rejects_dynamic_http_auth_fields_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp_config.json");
+        fs::write(&path, "{}").unwrap();
+        for (spec, expected_field) in [
+            (
+                json!({
+                    "url": "https://example.test/mcp",
+                    "http_headers_helper": "/usr/local/bin/python3 /path/to/helper.py"
+                }),
+                "http_headers_helper",
+            ),
+            (
+                json!({
+                    "type": "http",
+                    "url": "https://example.test/mcp",
+                    "bearer_token_env_var": "API_TOKEN"
+                }),
+                "bearer_token_env_var",
+            ),
+            (
+                json!({
+                    "type": "streamable-http",
+                    "url": "https://example.test/mcp",
+                    "env_http_headers": { "Authorization": "API_TOKEN" }
+                }),
+                "env_http_headers",
+            ),
+            (
+                json!({
+                    "serverUrl": "https://example.test/mcp",
+                    "headersHelper": "/usr/local/bin/helper"
+                }),
+                "headersHelper",
+            ),
+            (
+                json!({
+                    "type": "http",
+                    "url": "https://example.test/mcp",
+                    "authProviderType": "google_credentials"
+                }),
+                "authProviderType",
+            ),
+        ] {
+            let err = sync_file(&path, "m", AgyChange::Upsert(&spec)).unwrap_err();
+            assert!(
+                err.to_string().contains(expected_field),
+                "expected error mentioning {expected_field}, got: {err}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+        }
+    }
+    #[test]
+    fn agy_allows_empty_dynamic_auth_fields_and_still_disables_or_removes_existing_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp_config.json");
+        sync_file(
+            &path,
+            "clean-http",
+            AgyChange::Upsert(&json!({
+                "type": "http",
+                "url": "https://example.test/mcp",
+                "headers": { "Authorization": "Bearer static" },
+                "http_headers_helper": "  ",
+                "env_http_headers": {},
+                "bearer_token_env_var": null
+            })),
+        )
+        .unwrap();
+        assert_eq!(
+            read(&path).unwrap()["mcpServers"]["clean-http"]["disabled"],
+            false
+        );
+
+        // Pre-existing entries written by older versions can still be disabled and removed.
+        fs::write(
+            &path,
+            r#"{"mcpServers":{"legacy":{"url":"https://example.test/mcp","http_headers_helper":"/path/to/helper.py","disabled":false}}}"#,
+        )
+        .unwrap();
+        sync_file(&path, "legacy", AgyChange::Disable).unwrap();
+        assert_eq!(
+            read(&path).unwrap()["mcpServers"]["legacy"]["disabled"],
+            true
+        );
+        sync_file(&path, "legacy", AgyChange::Remove).unwrap();
+        assert!(read(&path).unwrap()["mcpServers"].get("legacy").is_none());
     }
 }

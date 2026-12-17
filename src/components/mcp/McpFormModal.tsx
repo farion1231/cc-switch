@@ -42,6 +42,7 @@ import {
   specOf,
   transportOf,
   uniqueId,
+  unsupportedDynamicAuthFieldsOf,
   validateDraft,
   type JsonParseError,
   type KeyValueRow,
@@ -62,6 +63,11 @@ type AppsState = Record<AppIdWith<"mcp">, boolean>;
  */
 const SSE_AS_HTTP_APPS: readonly AppIdWith<"mcp">[] = ["codex"];
 const SSE_REJECTED_APPS: readonly AppIdWith<"mcp">[] = ["pi", "agy"];
+/**
+ * Antigravity 的 `mcp_config.json` 仅支持静态 `headers`，写入侧会直接拒绝
+ * `http_headers_helper`、`bearer_token_env_var`、`env_http_headers` 等动态鉴权字段（`mcp/agy.rs`）。
+ */
+const DYNAMIC_AUTH_REJECTED_APPS: readonly AppIdWith<"mcp">[] = ["agy"];
 
 interface MetaDraft {
   name: string;
@@ -185,18 +191,27 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       : {};
 
   // JSON 页签里的改动要到切回表单才进草稿，这里按当前文字判断
-  const isSse = useMemo(() => {
+  const activeSpec = useMemo(() => {
     if (tab === "json") {
       const parsed = parseJsonText(jsonText, conn);
-      return parsed.ok && transportOf(parsed.spec) === "sse";
+      return parsed.ok ? parsed.spec : undefined;
     }
-    return conn.transport === "sse";
+    return specOf(conn);
   }, [conn, jsonText, tab]);
+  const isSse = activeSpec ? transportOf(activeSpec) === "sse" : false;
   // 隐藏的应用编辑时原样保留、照样写入，所以按全部启用状态判断
   const sseAppsIn = (list: readonly AppIdWith<"mcp">[]) =>
     isSse && !batch ? list.filter((app) => apps[app]) : [];
   const sseAsHttpApps = sseAppsIn(SSE_AS_HTTP_APPS);
   const sseRejectedApps = sseAppsIn(SSE_REJECTED_APPS);
+  const dynamicAuthFields = useMemo(
+    () => (batch ? [] : unsupportedDynamicAuthFieldsOf(activeSpec)),
+    [activeSpec, batch],
+  );
+  const dynamicAuthRejectedApps =
+    dynamicAuthFields.length > 0
+      ? DYNAMIC_AUTH_REJECTED_APPS.filter((app) => apps[app])
+      : [];
   const appNames = (list: AppIdWith<"mcp">[]) =>
     list.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
@@ -1277,6 +1292,18 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                 })}
               >
                 {t("mcpPage.drawer.sseRejectedBody")}
+              </Notice>
+            )}
+            {dynamicAuthRejectedApps.length > 0 && (
+              <Notice
+                tone="warning"
+                title={t("mcpPage.drawer.dynamicAuthRejectedTitle", {
+                  apps: appNames(dynamicAuthRejectedApps),
+                })}
+              >
+                {t("mcpPage.drawer.dynamicAuthRejectedBody", {
+                  fields: dynamicAuthFields.join(", "),
+                })}
               </Notice>
             )}
           </div>

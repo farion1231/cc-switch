@@ -68,6 +68,47 @@ export function transportOf(spec: McpServerSpec | undefined): McpTransport {
   return "stdio";
 }
 
+const UNSUPPORTED_DYNAMIC_HTTP_AUTH_FIELDS = [
+  "http_headers_helper",
+  "headersHelper",
+  "headers_helper",
+  "bearer_token_env_var",
+  "env_http_headers",
+  "authProviderType",
+  "auth_provider_type",
+] as const;
+
+function isConfiguredFieldValue(value: unknown): boolean {
+  if (value == null) return false;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return true;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return false;
+}
+
+/**
+ * 返回 HTTP 规范中 Antigravity 等客户端不支持的动态鉴权 / 动态请求头字段名。
+ * 字段顺序固定，便于错误提示和单测断言。
+ */
+export function unsupportedDynamicAuthFieldsOf(
+  spec: McpServerSpec | undefined,
+): string[] {
+  if (!spec || transportOf(spec) !== "http") return [];
+  const entries = Object.entries(spec);
+  const found: string[] = [];
+  for (const blocked of UNSUPPORTED_DYNAMIC_HTTP_AUTH_FIELDS) {
+    const blockedLower = blocked.toLowerCase();
+    const match = entries.find(
+      ([key, value]) =>
+        key.toLowerCase() === blockedLower && isConfiguredFieldValue(value),
+    );
+    if (match) found.push(match[0]);
+  }
+  return found;
+}
+
 /** 列表第二行：stdio 显示命令 + 参数，http/sse 显示去掉协议头的 URL。永不含 env / headers。 */
 export function summaryOf(spec: McpServerSpec | undefined): string {
   if (!spec) return "";
