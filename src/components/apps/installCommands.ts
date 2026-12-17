@@ -362,12 +362,18 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("copilot", "bun", "Bun"),
       guide(
         "GitHub Releases",
-        "https://github.com/github/copilot-cli/releases/latest",
+        "https://github.com/github/copilot-cli/releases",
         { destination: "release" },
       ),
     ],
     linux: [command("Homebrew", "brew install --cask copilot-cli")],
-    windows: [command("WinGet", "winget install --id GitHub.Copilot --exact")],
+    windows: [
+      command("WinGet", "winget install --id GitHub.Copilot --exact"),
+      command(
+        "WinGet (Prerelease)",
+        "winget install --id GitHub.Copilot.Prerelease --exact",
+      ),
+    ],
   },
 };
 

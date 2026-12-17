@@ -301,7 +301,8 @@ static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
         .official_update("update"),
-    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot"),
+    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot")
+        .npm_prerelease(&["prerelease"]),
     // `codebuddy update` 无交互确认：按自身安装方式升级（npm 会用 `--prefix` 钉在正在运行的
     // 那份上，pnpm/bun 各用自己的命令，原生版走官方 installer），装完核对版本；失败或认不出
     // 安装方式（会提示手动 `npm install -g`）时 exit 1，由 `|| <npm fallback>` 兜底。

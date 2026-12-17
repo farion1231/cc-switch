@@ -1737,4 +1737,100 @@ describe("AppsPage install commands", () => {
       false,
     );
   });
+
+  it("shows update guide instead of update when any app detects a new version without a managed updater", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) => {
+          if (result.name === "copilot") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "1.0.128-2",
+              latest_version: "1.0.129-1",
+              manual_update_only: true,
+            };
+          }
+          if (result.name === "claude") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "2.1.0",
+              latest_version: "2.1.5",
+              manual_update_only: false,
+            };
+          }
+          return result;
+        }),
+      );
+      mockToolInstallations("copilot", [
+        candidate(null, {
+          path: "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+          source: "msi",
+          version: "1.0.128-2",
+        }),
+      ]);
+      mockToolInstallations("claude", [
+        candidate(null, {
+          path: "C:/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe",
+          source: "winget",
+          version: "2.1.0",
+        }),
+      ]);
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(tool, {
+              unmanaged: tool === "copilot" || tool === "claude",
+            }),
+          ),
+      );
+
+      await renderApps();
+
+      const claudeRow = card("Claude Code");
+      expect(claudeRow.getByText("appsPage.newVersion")).toBeVisible();
+      expect(
+        claudeRow.queryByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeNull();
+      expect(
+        claudeRow.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      ).toBeEnabled();
+
+      const copilotRow = card("GitHub Copilot CLI");
+      expect(copilotRow.getByText("appsPage.newVersion")).toBeVisible();
+      expect(
+        copilotRow.queryByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeNull();
+      await userEvent.click(
+        copilotRow.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      );
+
+      const dialog = within(screen.getByRole("dialog"));
+      expect(
+        dialog.getByRole("heading", { name: "GitHub Copilot CLI" }),
+      ).toBeVisible();
+      expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
+      expect(
+        dialog.getByRole("button", { name: "common.copy WinGet" }),
+      ).toBeEnabled();
+      expect(
+        dialog.getByRole("button", {
+          name: "common.copy WinGet (Prerelease)",
+        }),
+      ).toBeEnabled();
+      expect(
+        dialog.getByRole("button", {
+          name: "appsPage.installReleasePage GitHub Releases",
+        }),
+      ).toBeEnabled();
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
 });

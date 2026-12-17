@@ -246,18 +246,22 @@ pub(super) async fn get_single_tool_version_impl(
             let source = infer_install_source_for_install(&tool_owned, &launcher, &real);
             let unmanaged_external = is_unmanaged_external_source(source)
                 || is_standalone_mise_install(&tool_owned, &launcher, &real, source);
-            let manual = !unmanaged_external
-                && (npm_prerelease_requires_manual_update(
-                    &tool_owned,
-                    &launcher,
-                    &real,
-                    local_ref,
-                ) || (tool_owned == "opencode"
-                    && opencode_manual_update_for_version(&env_owned, local_ref, || {
-                        Some((launcher.clone(), real.clone()))
-                    })
-                    && (tool_documents_install_channel("opencode", source, &env_owned)
-                        || (env_owned == "linux" && source == "system"))));
+            let documented_unmanaged = unmanaged_external
+                && source != "desktop"
+                && tool_documents_install_channel(&tool_owned, source, &env_owned);
+            let manual = documented_unmanaged
+                || (!unmanaged_external
+                    && (npm_prerelease_requires_manual_update(
+                        &tool_owned,
+                        &launcher,
+                        &real,
+                        local_ref,
+                    ) || (tool_owned == "opencode"
+                        && opencode_manual_update_for_version(&env_owned, local_ref, || {
+                            Some((launcher.clone(), real.clone()))
+                        })
+                        && (tool_documents_install_channel("opencode", source, &env_owned)
+                            || (env_owned == "linux" && source == "system")))));
             let supported =
                 installation_supports_update_check(&tool_owned, &launcher, &real, local_ref);
             (manual, supported)
@@ -360,10 +364,13 @@ pub(super) fn installation_supports_update_check(
     }
     let platform = current_install_platform();
     let source = infer_install_source_for_install(tool, launcher, real);
+    if source == "desktop" {
+        return false;
+    }
     if is_unmanaged_external_source(source)
         || is_standalone_mise_install(tool, launcher, real, source)
     {
-        return false;
+        return tool_documents_install_channel(tool, source, platform);
     }
     if tool == "opencode"
         && npm_package_for_version("opencode", local) == Some(OPENCODE_V2_NPM_PACKAGE)
@@ -544,7 +551,7 @@ pub(super) async fn latest_version_for_installation(
     if is_native_executable(real) {
         match tool {
             "codebuddy" => return fetch_codebuddy_installer_release(client).await,
-            "copilot" => return fetch_github_latest_version(client, "github/copilot-cli").await,
+            "copilot" => return fetch_copilot_github_latest_version(client, local).await,
             _ => {}
         }
     }
@@ -805,9 +812,12 @@ pub(super) fn parse_semver(v: &str) -> Option<([u64; 3], Vec<String>)> {
     if parts.next().is_some() {
         return None; // 多于三段,非法
     }
-    let pre_segments = pre
+    let pre_segments: Vec<String> = pre
         .map(|p| p.split('.').map(|s| s.to_string()).collect())
         .unwrap_or_default();
+    if pre_segments.iter().any(|segment| segment.is_empty()) {
+        return None;
+    }
     Some(([major, minor, patch], pre_segments))
 }
 
@@ -1069,6 +1079,47 @@ fn opencode_v2_release_version(releases: &[serde_json::Value]) -> Option<String>
         .map(|(_, version)| version.to_string())
 }
 
+async fn fetch_copilot_github_latest_version(
+    client: &reqwest::Client,
+    local_version: Option<&str>,
+) -> Option<String> {
+    if !local_version.is_some_and(version_is_prerelease) {
+        return fetch_github_latest_version(client, "github/copilot-cli").await;
+    }
+    if let Some(resp) = client
+        .get("https://api.github.com/repos/github/copilot-cli/releases?per_page=20")
+        .header("User-Agent", "cc-switch")
+        .header("Accept", "application/vnd.github+json")
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()
+        .and_then(|r| r.error_for_status().ok())
+    {
+        if let Ok(list) = resp.json::<Vec<serde_json::Value>>().await {
+            if let Some(version) = copilot_github_release_version(&list, local_version) {
+                return Some(version);
+            }
+        }
+    }
+    fetch_github_latest_version(client, "github/copilot-cli").await
+}
+
+fn copilot_github_release_version(
+    releases: &[serde_json::Value],
+    local_version: Option<&str>,
+) -> Option<String> {
+    let include_prerelease = local_version.is_some_and(version_is_prerelease);
+    releases
+        .iter()
+        .filter(|release| release.get("draft").and_then(|v| v.as_bool()) != Some(true))
+        .filter(|release| {
+            include_prerelease || release.get("prerelease").and_then(|v| v.as_bool()) == Some(false)
+        })
+        .filter_map(github_release_version_from_json)
+        .max_by(|a, b| compare_semver(a, b).unwrap_or(std::cmp::Ordering::Equal))
+}
+
 async fn fetch_github_latest_version(client: &reqwest::Client, repo: &str) -> Option<String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let resp = client
@@ -1155,7 +1206,8 @@ async fn fetch_pypi_latest_version(client: &reqwest::Client, package: &str) -> O
 /// 段(git describe 风格,如 Hermes main/canary 开发构建 `0.22.1+238.g<sha>`),
 /// 让前端能据此识别开发构建,避免把"版本号更低但内容更新"误报成"有新版本"。
 pub(super) static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\d+\.\d+\.\d+(-[\w.-]+)?(\+[\w.-]+)?").expect("Invalid version regex")
+    Regex::new(r"\d+\.\d+\.\d+(-[\w-]+(?:\.[\w-]+)*)?(\+[\w-]+(?:\.[\w-]+)*)?")
+        .expect("Invalid version regex")
 });
 
 /// WSL 版本探测载荷先打印的哨兵。用户 shell 的启动文件（Ubuntu 的 update-motd、
@@ -2067,30 +2119,91 @@ mod tests {
     }
 
     #[test]
+    fn copilot_prerelease_version_strips_trailing_dot_and_checks_prerelease_releases() {
+        assert_eq!(
+            extract_version(
+                "GitHub Copilot CLI 1.0.128-2.\nRun 'copilot update' to check for updates."
+            ),
+            "1.0.128-2"
+        );
+        assert_eq!(extract_version("GitHub Copilot CLI 1.0.128."), "1.0.128");
+        assert!(parse_semver("1.0.128-2.").is_none());
+        assert!(version_is_prerelease("1.0.128-2"));
+        assert!(matches!(
+            compare_semver("1.0.129-1", "1.0.128-2"),
+            Some(std::cmp::Ordering::Greater)
+        ));
+
+        let releases = vec![
+            serde_json::json!({"name":"1.0.129-1","prerelease":true,"tag_name":"v1.0.129-1"}),
+            serde_json::json!({"name":"1.0.129-0","prerelease":true,"tag_name":"v1.0.129-0"}),
+            serde_json::json!({"name":"1.0.128","prerelease":false,"tag_name":"v1.0.128"}),
+            serde_json::json!({"name":"1.0.128-2","prerelease":true,"tag_name":"v1.0.128-2"}),
+        ];
+        assert_eq!(
+            copilot_github_release_version(&releases, Some("1.0.127")).as_deref(),
+            Some("1.0.128")
+        );
+        assert_eq!(
+            copilot_github_release_version(&releases, Some("1.0.128-2")).as_deref(),
+            Some("1.0.129-1")
+        );
+    }
+
+    #[test]
     #[serial_test::serial]
     fn installation_supports_update_check_skips_undocumented_and_unmanaged_channels() {
         let temp = tempfile::tempdir().unwrap();
         let home = crate::test_support::TempUserHome::new();
 
-        // External unmanaged package managers
-        for (tool, rel, version) in [
-            ("claude", "Microsoft/WinGet/Links/claude.exe", "1.0.0"),
-            ("opencode", "Microsoft/WinGet/Links/opencode.exe", "2.4.0"),
-            ("opencode", "chocolatey/bin/opencode.exe", "2.4.0"),
-            ("gemini", "opt/local/bin/gemini", "1.0.0"),
-            ("hermes", ".nix-profile/bin/hermes", "1.0.0"),
+        // External unmanaged package managers only check for updates when documented
+        // on the current platform (to surface the manual Update Guide button), and stay
+        // skipped when undocumented.
+        let platform = current_install_platform();
+        for (tool, rel, version, source) in [
+            (
+                "claude",
+                "Microsoft/WinGet/Links/claude.exe",
+                "1.0.0",
+                "winget",
+            ),
+            (
+                "opencode",
+                "Microsoft/WinGet/Links/opencode.exe",
+                "2.4.0",
+                "winget",
+            ),
+            (
+                "mcode",
+                "Microsoft/WinGet/Links/mcode.exe",
+                "1.0.0",
+                "winget",
+            ),
+            ("opencode", "chocolatey/bin/opencode.exe", "2.4.0", "choco"),
+            ("claude", "chocolatey/bin/claude.exe", "1.0.0", "choco"),
+            ("gemini", "opt/local/bin/gemini", "1.0.0", "macports"),
+            ("hermes", ".nix-profile/bin/hermes", "1.0.0", "nix"),
             (
                 "opencode",
                 ".local/share/mise/installs/opencode/2.4.0/bin/opencode",
                 "2.4.0",
+                "mise",
+            ),
+            (
+                "claude",
+                ".local/share/mise/installs/claude/2.0.0/bin/claude",
+                "2.0.0",
+                "mise",
             ),
         ] {
             let p = temp.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, b"MZ\x90\x00").unwrap();
-            assert!(
-                !installation_supports_update_check(tool, &p, &p, Some(version)),
-                "expected unmanaged update check skip for {tool}@{version} at {rel}"
+            let expected = tool_documents_install_channel(tool, source, platform);
+            assert_eq!(
+                installation_supports_update_check(tool, &p, &p, Some(version)),
+                expected,
+                "unexpected update check support for {tool}@{version} via {source} on {platform}"
             );
         }
 
@@ -2248,17 +2361,18 @@ mod tests {
                 Some("14.0.0")
             ));
 
-            // Verified Windows Copilot per-user MSI and custom copilot.exe both skip update checks.
+            // Verified Windows Copilot per-user MSI supports update checks (to surface Update Guide),
+            // while an unrecognized custom copilot.exe stays skipped.
             let local_root = temp.path().join("localappdata");
             let _env = crate::test_support::EnvVars::new().set("LOCALAPPDATA", &local_root);
             let msi = local_root.join("GitHubCopilotCLI").join("copilot.exe");
             std::fs::create_dir_all(msi.parent().unwrap()).unwrap();
             std::fs::write(&msi, b"MZ\x90\x00").unwrap();
-            assert!(!installation_supports_update_check(
+            assert!(installation_supports_update_check(
                 "copilot",
                 &msi,
                 &msi.canonicalize().unwrap(),
-                Some("1.0.100")
+                Some("1.0.128-2")
             ));
 
             let custom_copilot = temp.path().join("custom/copilot.exe");
