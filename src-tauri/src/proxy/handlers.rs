@@ -18,7 +18,7 @@ use super::{
         claude_stream_usage_event_filter, codex_stream_usage_event_filter, CLAUDE_PARSER_CONFIG,
         CODEX_PARSER_CONFIG, GEMINI_PARSER_CONFIG, OPENAI_PARSER_CONFIG,
     },
-    handler_context::{RequestContext, StreamingTimeoutConfig},
+    handler_context::RequestContext,
     providers::{
         codex_chat_common::extract_reasoning_field_text,
         codex_chat_history::record_responses_sse_stream,
@@ -44,7 +44,7 @@ use super::{
         terminal_value_response_succeeded, usage_logging_enabled, SseUsageCollector,
     },
     server::ProxyState,
-    sse::{split_sse_lines, strip_sse_field, SseBlocks, SseBuffer},
+    sse::{strip_sse_field, SseBlocks},
     types::*,
     usage::parser::TokenUsage,
     ProxyError,
@@ -673,231 +673,6 @@ impl ClaudeResponseContext {
     }
 }
 
-type ClaudeStreamFailureSlot = std::sync::Arc<std::sync::Mutex<Option<ClaudeStreamFailure>>>;
-
-#[derive(Clone, Debug)]
-struct ClaudeStreamFailure {
-    status: u16,
-    message: String,
-}
-
-enum ClaudeStreamFrame {
-    Terminal,
-    Error(ClaudeStreamFailure),
-}
-
-const CLAUDE_STREAM_PING_SSE: &[u8] = b"event: ping\ndata: {\"type\":\"ping\"}\n\n";
-
-fn claude_stream_error_frame(status: u16, message: &str) -> Bytes {
-    let error_type = if status == 504 {
-        "timeout_error"
-    } else {
-        "stream_error"
-    };
-    let event = json!({
-        "type": "error",
-        "error": {"type": error_type, "message": message}
-    });
-    Bytes::from(format!(
-        "event: error\ndata: {}\n\n",
-        serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_string())
-    ))
-}
-
-fn inspect_claude_stream_block(block: &str) -> Option<ClaudeStreamFrame> {
-    let lines = split_sse_lines(block);
-    let event_name = lines
-        .iter()
-        .find_map(|line| strip_sse_field(line, "event"))
-        .map(str::trim)
-        .filter(|name| !name.is_empty());
-    if event_name == Some("message_stop") {
-        return Some(ClaudeStreamFrame::Terminal);
-    }
-
-    let data = lines
-        .iter()
-        .filter_map(|line| strip_sse_field(line, "data"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if data.is_empty() {
-        return None;
-    }
-    let value: Value = serde_json::from_str(&data).ok()?;
-    let event_type = event_name
-        .or_else(|| value.get("type").and_then(Value::as_str))
-        .unwrap_or("");
-    if event_type == "message_stop" {
-        return Some(ClaudeStreamFrame::Terminal);
-    }
-    if event_type != "error" && value.get("type").and_then(Value::as_str) != Some("error") {
-        return None;
-    }
-
-    let error = value.get("error").unwrap_or(&value);
-    let error_type = error
-        .get("type")
-        .or_else(|| error.get("code"))
-        .and_then(Value::as_str)
-        .unwrap_or("stream_error");
-    let message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| error.to_string());
-    let timed_out = error_type.to_ascii_lowercase().contains("timeout")
-        || message.contains("超时")
-        || message.to_ascii_lowercase().contains("timeout");
-    let failure = if timed_out {
-        ClaudeStreamFailure {
-            status: 504,
-            message: format!("请求超时: {message}"),
-        }
-    } else {
-        ClaudeStreamFailure {
-            status: 502,
-            message: format!("转发失败: {message}"),
-        }
-    };
-    Some(ClaudeStreamFrame::Error(failure))
-}
-
-fn claude_stream_keepalive_interval(seconds: u64) -> Option<std::time::Duration> {
-    if seconds == 0 {
-        return None;
-    }
-    let interval = std::time::Duration::from_millis(seconds.saturating_mul(500))
-        .min(std::time::Duration::from_secs(15));
-    (!interval.is_zero()).then_some(interval)
-}
-
-async fn wait_until(deadline: Option<tokio::time::Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
-        None => std::future::pending::<()>().await,
-    }
-}
-
-fn guard_claude_stream(
-    stream: impl futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
-    timeout: StreamingTimeoutConfig,
-    failure_slot: ClaudeStreamFailureSlot,
-) -> impl futures::Stream<Item = Result<Bytes, std::io::Error>> + Send {
-    async_stream::stream! {
-        tokio::pin!(stream);
-        let mut sse = SseBuffer::new();
-        let first_timeout = (timeout.first_byte_timeout > 0).then(|| {
-            std::time::Duration::from_secs(timeout.first_byte_timeout)
-        });
-        let idle_timeout = (timeout.idle_timeout > 0).then(|| {
-            std::time::Duration::from_secs(timeout.idle_timeout)
-        });
-        let first_ping_interval = claude_stream_keepalive_interval(timeout.first_byte_timeout);
-        let mut first_chunk = true;
-        let mut deadline = first_timeout.map(|duration| tokio::time::Instant::now() + duration);
-        let mut next_ping =
-            first_ping_interval.map(|duration| tokio::time::Instant::now() + duration);
-        let mut terminal = false;
-
-        loop {
-            if terminal {
-                match stream.next().await {
-                    Some(Ok(bytes)) => {
-                        yield Ok(bytes);
-                        continue;
-                    }
-                    Some(Err(_)) | None => break,
-                }
-            }
-
-            let item = tokio::select! {
-                biased;
-                item = stream.next() => item,
-                _ = wait_until(deadline) => {
-                    let (label, secs) = if first_chunk {
-                        ("首字节", timeout.first_byte_timeout)
-                    } else {
-                        ("静默期", timeout.idle_timeout)
-                    };
-                    let message = format!("流式响应{label}超时 ({secs}秒)");
-                    *failure_slot.lock().unwrap() = Some(ClaudeStreamFailure {
-                        status: 504,
-                        message: format!("请求超时: {message}"),
-                    });
-                    yield Ok(claude_stream_error_frame(504, &message));
-                    break;
-                }
-                _ = wait_until(next_ping) => {
-                    yield Ok(Bytes::from_static(CLAUDE_STREAM_PING_SSE));
-                    let active_secs = if first_chunk {
-                        timeout.first_byte_timeout
-                    } else {
-                        timeout.idle_timeout
-                    };
-                    let ping_interval = claude_stream_keepalive_interval(active_secs);
-                    next_ping = ping_interval.map(|duration| tokio::time::Instant::now() + duration);
-                    continue;
-                }
-            };
-
-            match item {
-                Some(Ok(bytes)) => {
-                    if first_chunk {
-                        first_chunk = false;
-                    }
-                    deadline = idle_timeout.map(|duration| tokio::time::Instant::now() + duration);
-                    let ping_interval =
-                        claude_stream_keepalive_interval(timeout.idle_timeout);
-                    next_ping = ping_interval.map(|duration| tokio::time::Instant::now() + duration);
-                    sse.push_bytes(&bytes);
-                    while let Some(block) = sse.next_block() {
-                        let block = block.to_string();
-                        if let Some(frame) = inspect_claude_stream_block(&block) {
-                            match frame {
-                                ClaudeStreamFrame::Terminal => terminal = true,
-                                ClaudeStreamFrame::Error(failure) => {
-                                    terminal = true;
-                                    let mut slot = failure_slot.lock().unwrap();
-                                    if slot.is_none() {
-                                        *slot = Some(failure);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    yield Ok(bytes);
-                }
-                Some(Err(error)) => {
-                    let raw = error.to_string();
-                    let timed_out = raw.contains("超时")
-                        || raw.to_ascii_lowercase().contains("timeout");
-                    let (status, failure) = if timed_out {
-                        (
-                            504,
-                            ClaudeStreamFailure {
-                                status: 504,
-                                message: format!("请求超时: {raw}"),
-                            },
-                        )
-                    } else {
-                        (
-                            502,
-                            ClaudeStreamFailure {
-                                status: 502,
-                                message: format!("转发失败: {raw}"),
-                            },
-                        )
-                    };
-                    *failure_slot.lock().unwrap() = Some(failure);
-                    yield Ok(claude_stream_error_frame(status, &raw));
-                    break;
-                }
-                None => break,
-            }
-        }
-    }
-}
-
 async fn handle_claude_transform(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -922,14 +697,11 @@ async fn handle_claude_transform(
         hosted_web_search_name,
         hosted_web_search_max_uses,
     } = response_context;
-    let streaming_timeout = ctx.streaming_timeout_config();
 
     if use_streaming {
         // 根据 api_format 选择流式转换器
         let stream = response.bytes_stream();
-        let stream: std::pin::Pin<
-            Box<dyn futures::Stream<Item = Result<Bytes, std::io::Error>> + Send>,
-        > = if let Some(hook) = terminal_hook.take() {
+        let stream = if let Some(hook) = terminal_hook.take() {
             let succeeded = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let flag = succeeded.clone();
             terminal_hook = Some(Box::new(move || {
@@ -943,7 +715,7 @@ async fn handle_claude_transform(
                 stream,
                 ctx.tag,
                 None,
-                streaming_timeout,
+                ctx.streaming_timeout_config(),
                 None,
                 Some(Box::new(move || {
                     Box::pin(async move {
@@ -952,17 +724,7 @@ async fn handle_claude_transform(
                 })),
             ))
         } else {
-            // Even without a success hook, wrap the raw upstream stream so an under-stream
-            // timeout reaches the protocol converter as an error (and becomes an Anthropic
-            // `event: error` frame) instead of terminating the HTTP response abruptly.
-            Box::pin(create_logged_passthrough_stream_with_terminal_hook(
-                stream,
-                ctx.tag,
-                None,
-                streaming_timeout,
-                None,
-                None,
-            ))
+            stream
         };
         let sse_stream: Box<
             dyn futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + Unpin,
@@ -986,9 +748,6 @@ async fn handle_claude_transform(
             Box::new(Box::pin(create_anthropic_sse_stream(stream)))
         };
 
-        let stream_failure: ClaudeStreamFailureSlot =
-            std::sync::Arc::new(std::sync::Mutex::new(None));
-
         // 创建使用量收集器；关闭 usage logging 时不要再解析转换后的 SSE。
         let usage_collector = if usage_logging_enabled(state) {
             let state = state.clone();
@@ -1009,48 +768,11 @@ async fn handle_claude_transform(
             let app_type_str = ctx.app_type_str;
             // Gemini 转换出的 message_delta 是最终 usage 快照，按它记账（见 parser 注释）。
             let final_delta_authoritative = api_format == "gemini_native";
-            let collector_failure = stream_failure.clone();
 
             Some(SseUsageCollector::new_for_converted_stream(
                 start_time,
                 Some(claude_stream_usage_event_filter),
                 move |events, first_token_ms| {
-                    if let Some(failure) = collector_failure.lock().unwrap().take() {
-                        let state = state.clone();
-                        let provider_id = provider_id.clone();
-                        let request_model = request_model.clone();
-                        let outbound_model = fallback_model.clone();
-                        let session_id = session_id.clone();
-                        let latency_ms = start_time.elapsed().as_millis() as u64;
-                        let db = state.db.clone();
-                        tokio::spawn(async move {
-                            use super::usage::logger::UsageLogger;
-                            let write = tokio::task::spawn_blocking(move || {
-                                UsageLogger::new(&db).log_error_with_context(
-                                    uuid::Uuid::new_v4().to_string(),
-                                    provider_id,
-                                    app_type_str.to_string(),
-                                    outbound_model,
-                                    request_model,
-                                    failure.status,
-                                    failure.message,
-                                    latency_ms,
-                                    true,
-                                    Some(session_id),
-                                    None,
-                                )
-                            });
-                            if let Err(error) = write.await.unwrap_or_else(|error| {
-                                Err(crate::error::AppError::Database(format!(
-                                    "usage 记录任务失败: {error}"
-                                )))
-                            }) {
-                                log::warn!("记录失败请求日志失败: {error}");
-                            }
-                        });
-                        return;
-                    }
-
                     let parsed = if final_delta_authoritative {
                         TokenUsage::from_converted_claude_stream_events(&events)
                     } else {
@@ -1098,6 +820,7 @@ async fn handle_claude_transform(
         };
 
         // 获取流式超时配置
+        let timeout_config = ctx.streaming_timeout_config();
         let force_response_model = if status.is_success() {
             super::model_mapper::force_response_model_for_request(&ctx.app_type, &ctx.request_model)
                 .map(str::to_string)
@@ -1109,17 +832,11 @@ async fn handle_claude_transform(
             sse_stream,
             "Claude/OpenRouter",
             usage_collector,
-            // Timeout handling is performed by `guard_claude_stream` after conversion so
-            // the client receives an Anthropic error frame and the failure is recorded.
-            StreamingTimeoutConfig {
-                first_byte_timeout: 0,
-                idle_timeout: 0,
-            },
+            timeout_config,
             connection_guard,
             terminal_hook,
             force_response_model,
         );
-        let guarded_stream = guard_claude_stream(logged_stream, streaming_timeout, stream_failure);
 
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
@@ -1131,7 +848,7 @@ async fn handle_claude_transform(
             axum::http::HeaderValue::from_static("no-cache"),
         );
 
-        let body = axum::body::Body::from_stream(guarded_stream);
+        let body = axum::body::Body::from_stream(logged_stream);
         return Ok((headers, body).into_response());
     }
 
@@ -7393,170 +7110,5 @@ mod stack_tests {
                 "{name}"
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod claude_stream_timeout_tests {
-    use super::*;
-    use crate::{
-        app_config::AppType,
-        database::Database,
-        provider::{Provider, ProviderMeta},
-        proxy::{handler_context::RequestContext, hyper_client::ProxyResponse, server::ProxyState},
-    };
-    use axum::http::{HeaderMap, HeaderValue, StatusCode};
-    use http_body_util::BodyExt;
-    use serde_json::json;
-    use std::sync::Arc;
-
-    async fn context_with_idle_timeout(
-        auto_failover: bool,
-        first_byte_timeout: u32,
-        idle_timeout: u32,
-    ) -> (ProxyState, RequestContext) {
-        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
-        let mut provider = Provider::with_id(
-            "mock-responses".to_string(),
-            "Mock Responses".to_string(),
-            json!({
-                "env": {
-                    "ANTHROPIC_BASE_URL": "https://example.invalid",
-                    "ANTHROPIC_MODEL": "claude-test"
-                }
-            }),
-            None,
-        );
-        provider.meta = Some(ProviderMeta {
-            api_format: Some("openai_responses".to_string()),
-            ..Default::default()
-        });
-        state.db.save_provider(&AppType::Claude, &provider).unwrap();
-        state
-            .db
-            .set_current_provider(&AppType::Claude, &provider.id)
-            .unwrap();
-
-        let mut config = state
-            .db
-            .get_proxy_config_for_app(&AppType::Claude)
-            .await
-            .unwrap();
-        config.auto_failover_enabled = auto_failover;
-        config.max_retries = 0;
-        config.streaming_first_byte_timeout = first_byte_timeout;
-        config.streaming_idle_timeout = idle_timeout;
-        state.db.update_proxy_config_for_app(config).await.unwrap();
-
-        let headers = HeaderMap::new();
-        let ctx = RequestContext::new(
-            &state,
-            &json!({
-                "model": "claude-test",
-                "stream": true,
-                "messages": [{"role": "user", "content": "hello"}]
-            }),
-            &headers,
-            AppType::Claude,
-            "Claude",
-            "claude",
-            None,
-        )
-        .await
-        .unwrap();
-        (state, ctx)
-    }
-
-    fn stalled_responses_stream() -> ProxyResponse {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            axum::http::header::CONTENT_TYPE,
-            HeaderValue::from_static("text/event-stream"),
-        );
-        ProxyResponse::streamed(
-            StatusCode::OK,
-            headers,
-            async_stream::stream! {
-                yield Ok::<Bytes, std::io::Error>(Bytes::from_static(
-                    b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\",\"model\":\"gpt-test\"}}\n\n",
-                ));
-                yield Ok(Bytes::from_static(
-                    b"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello\"}\n\n",
-                ));
-                std::future::pending::<()>().await;
-            },
-        )
-    }
-
-    async fn transformed_body(state: &ProxyState, ctx: &RequestContext) -> Vec<u8> {
-        let response = handle_claude_transform(
-            stalled_responses_stream(),
-            ctx,
-            state,
-            ClaudeResponseContext::from_request(&json!({})),
-            true,
-            "openai_responses",
-            None,
-        )
-        .await
-        .expect("transform should produce a streaming response");
-        response
-            .into_body()
-            .collect()
-            .await
-            .unwrap()
-            .to_bytes()
-            .to_vec()
-    }
-
-    async fn wait_for_error_row(state: &ProxyState) -> (i64, Option<String>) {
-        for _ in 0..100 {
-            let row = {
-                let conn = state.db.conn.lock().unwrap();
-                conn.query_row(
-                    "SELECT status_code, error_message FROM proxy_request_logs ORDER BY rowid DESC LIMIT 1",
-                    [],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
-                )
-                .ok()
-            };
-            if let Some(row) = row {
-                return row;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("expected a request failure row");
-    }
-
-    #[tokio::test]
-    async fn claude_responses_stream_idles_out_even_when_failover_is_disabled() {
-        let (state, ctx) = context_with_idle_timeout(/* auto_failover */ false, 0, 1).await;
-        let body = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            transformed_body(&state, &ctx).await
-        })
-        .await
-        .expect("the configured idle timeout should terminate the transformed stream");
-        let text = String::from_utf8(body).unwrap();
-
-        assert!(
-            text.contains("event: ping\n"),
-            "the client should receive a ping while the upstream is silent: {text}"
-        );
-        assert!(
-            text.contains("event: error\n"),
-            "the client should receive an Anthropic error frame: {text}"
-        );
-        assert!(
-            text.contains("超时"),
-            "the error frame should identify the timeout: {text}"
-        );
-        assert!(
-            !text.contains("event: message_stop\n"),
-            "a timed-out stream must not look like a normal completion: {text}"
-        );
-
-        let (status, error) = wait_for_error_row(&state).await;
-        assert_eq!(status, 504);
-        assert!(error.unwrap_or_default().contains("超时"));
     }
 }

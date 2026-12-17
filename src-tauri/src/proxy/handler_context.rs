@@ -287,28 +287,27 @@ impl RequestContext {
     /// 使用共享的 ProviderRouter，确保熔断器状态跨请求保持
     ///
     /// 配置生效规则：
-    /// - 普通请求：流式首字节/静默期超时独立于故障转移开关，0 表示禁用
-    /// - 非流式总超时仍只在故障转移开启且配置非零时生效
-    /// - Stack 请求按单家直连处理，不启用超时
+    /// - 故障转移开启：超时配置正常生效（0 表示禁用超时）
+    /// - 故障转移关闭：超时配置不生效（全部传入 0）
     pub fn create_forwarder(&self, state: &ProxyState) -> RequestForwarder {
-        let (non_streaming_timeout, first_byte_timeout) = if self.is_stack {
-            log::debug!(
-                "[{}] Stacked request, timeout configs are bypassed",
-                self.tag
-            );
-            (0, 0)
-        } else {
-            (
-                if self.app_config.auto_failover_enabled {
-                    self.app_config.non_streaming_timeout as u64
-                } else {
-                    0
-                },
-                self.app_config.streaming_first_byte_timeout as u64,
-            )
-        };
+        let (non_streaming_timeout, first_byte_timeout, idle_timeout) =
+            if self.app_config.auto_failover_enabled {
+                // 故障转移开启：使用配置的值（0 = 禁用超时）
+                (
+                    self.app_config.non_streaming_timeout as u64,
+                    self.app_config.streaming_first_byte_timeout as u64,
+                    self.app_config.streaming_idle_timeout as u64,
+                )
+            } else {
+                // 故障转移关闭：不启用超时配置
+                log::debug!(
+                    "[{}] Failover disabled, timeout configs are bypassed",
+                    self.tag
+                );
+                (0, 0, 0)
+            };
 
-        // 故障转移关闭时仍只尝试当前 provider，但流式超时继续保护连接不被无限挂起。
+        // 故障转移关闭时强制 max_retries=0（仅尝试 1 个 provider），与「不超时 + 不切换」语义一致。
         let max_retries = if self.app_config.auto_failover_enabled {
             self.app_config.max_retries
         } else {
@@ -328,6 +327,7 @@ impl RequestContext {
             self.session_id.clone(),
             self.session_client_provided,
             first_byte_timeout,
+            idle_timeout,
             self.rectifier_config.clone(),
             self.optimizer_config.clone(),
             self.copilot_optimizer_config.clone(),
@@ -355,18 +355,22 @@ impl RequestContext {
 
     /// 获取流式超时配置
     ///
-    /// 首字节与静默期超时独立于故障转移开关；Stack 请求不启用超时。
+    /// 配置生效规则：
+    /// - 故障转移开启：返回配置的值（0 表示禁用超时检查）
+    /// - 故障转移关闭：返回 0（禁用超时检查）
     #[inline]
     pub fn streaming_timeout_config(&self) -> StreamingTimeoutConfig {
-        if self.is_stack {
-            StreamingTimeoutConfig {
-                first_byte_timeout: 0,
-                idle_timeout: 0,
-            }
-        } else {
+        if self.app_config.auto_failover_enabled {
+            // 故障转移开启：使用配置的值（0 = 禁用超时）
             StreamingTimeoutConfig {
                 first_byte_timeout: self.app_config.streaming_first_byte_timeout as u64,
                 idle_timeout: self.app_config.streaming_idle_timeout as u64,
+            }
+        } else {
+            // 故障转移关闭：禁用流式超时检查
+            StreamingTimeoutConfig {
+                first_byte_timeout: 0,
+                idle_timeout: 0,
             }
         }
     }
