@@ -33,16 +33,6 @@ pub(crate) async fn update_pi_provider_usage_script(
     .await
 }
 
-/// Sync Pi's `settings.json` default to the saved provider's first model.
-///
-/// Only acts when the provider's persisted `meta.piDefaultModelSync` switch is
-/// on; the form calls it after a successful save so a failed write can be shown
-/// as a warning toast.
-#[tauri::command]
-pub(crate) fn sync_pi_native_default(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    ProviderService::sync_pi_native_default(state.inner(), &id).map_err(|error| error.to_string())
-}
-
 #[tauri::command]
 pub(crate) fn get_pi_session_discovery() -> PiSessionDiscovery {
     crate::session_manager::providers::pi::session_discovery()

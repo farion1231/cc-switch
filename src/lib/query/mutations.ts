@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { copyText } from "@/lib/clipboard";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
+import { PI_DEFAULT_MODEL_SYNC_FAILED_WARNING } from "@/lib/api/pi";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
 import type { ProviderEditorSave, SwitchResult } from "@/lib/api/providers";
 import { parseLiveEditConflict } from "@/lib/errors/liveEditConflict";
@@ -230,10 +231,18 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       originalId?: string;
       editorSave?: ProviderEditorSave;
     }) => {
-      await providersApi.update(provider, appId, originalId, editorSave);
-      return provider;
+      const result = await providersApi.update(
+        provider,
+        appId,
+        originalId,
+        editorSave,
+      );
+      return {
+        provider,
+        warnings: typeof result === "object" ? result.warnings : undefined,
+      };
     },
-    onSuccess: async (provider, variables) => {
+    onSuccess: async ({ provider, warnings }, variables) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
       await queryClient.invalidateQueries({
         queryKey: usageKeys.script(provider.id, appId),
@@ -262,6 +271,17 @@ export const useUpdateProviderMutation = (appId: AppId) => {
           closeButton: true,
         },
       );
+      // The provider is saved; only the opt-in Pi default-model write failed.
+      if (
+        warnings?.some((warning) =>
+          warning.startsWith(PI_DEFAULT_MODEL_SYNC_FAILED_WARNING),
+        )
+      ) {
+        toast.warning(t("pi.form.defaultModelSyncFailed"), {
+          description: t("pi.form.defaultModelSyncFailedHint"),
+          closeButton: true,
+        });
+      }
     },
     onError: (error: Error) => {
       if (parseLiveEditConflict(error)) return;

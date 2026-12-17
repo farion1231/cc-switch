@@ -123,12 +123,17 @@ export const providersApi = {
     });
   },
 
+  /**
+   * Pi returns the opt-in default-model sync's `warnings` alongside the save so a
+   * failed `settings.json` write can be shown without a second sync request;
+   * every other app only returns whether the row was saved.
+   */
   async update(
     provider: Provider,
     appId: AppId,
     originalId?: string,
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<{ warnings?: string[] } | boolean> {
     return await invoke("update_provider", {
       provider,
       app: appId,
