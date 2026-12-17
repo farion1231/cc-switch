@@ -24,10 +24,11 @@ import {
 import { useUpdateModelPricing } from "@/lib/query/usage";
 import { modelInfoDevQueryOptions } from "@/lib/modelInfoDev";
 import { modelsDevQueryOptions } from "@/lib/modelsDev";
+import { resolveEntryPricing } from "@/lib/modelsDevAutoSync";
 import {
   flattenModelInfoModels,
   flattenModels,
-  formatPrice,
+  formatPriceLabel,
   type ModelsDevEntry,
 } from "@/lib/modelsDevPricing";
 import {
@@ -144,13 +145,14 @@ export function ModelsDevPickerDialog({
     if (!selected) return;
 
     try {
+      const [pricing] = await resolveEntryPricing([selected]);
       await updatePricing.mutateAsync({
-        modelId: selected.normalizedId,
-        displayName: selected.modelName,
-        inputCost: formatPrice(selected.input),
-        outputCost: formatPrice(selected.output),
-        cacheReadCost: formatPrice(selected.cacheRead),
-        cacheCreationCost: formatPrice(selected.cacheWrite),
+        modelId: pricing.modelId,
+        displayName: pricing.displayName,
+        inputCost: pricing.inputCostPerMillion,
+        outputCost: pricing.outputCostPerMillion,
+        cacheReadCost: pricing.cacheReadCostPerMillion,
+        cacheCreationCost: pricing.cacheCreationCostPerMillion,
       });
 
       toast.success(
@@ -325,7 +327,7 @@ export function ModelsDevPickerDialog({
                                 {column.label}
                               </div>
                               <div className="font-mono text-caption">
-                                ${formatPrice(column.value)}
+                                {formatPriceLabel(column.value)}
                               </div>
                             </div>
                           ))}

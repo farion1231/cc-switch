@@ -381,4 +381,51 @@ describe("ModelsDevAutoSyncPanel", () => {
       ),
     );
   });
+
+  it("shows a model excluded under the other source as not selected", async () => {
+    const user = userEvent.setup();
+    getModelsDevSyncConfig.mockResolvedValue({
+      ...state,
+      config: {
+        ...state.config,
+        excludedCommonModelKeys: ["modelinfo:deepseek/deepseek-chat"],
+      },
+    });
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "usage.modelsDevAutoSync.configure",
+      }),
+    );
+    const row = await screen.findByRole("button", { name: /DeepSeek Chat/ });
+    expect(row).toHaveAttribute("aria-pressed", "false");
+
+    // 重新勾选只作用于当前数据源，另一家的排除记录保留
+    await user.click(row);
+    expect(row).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selectedModelKeys: ["deepseek/deepseek-chat"],
+          excludedCommonModelKeys: ["modelinfo:deepseek/deepseek-chat"],
+        }),
+      ),
+    );
+  });
+
+  it.each([
+    ["models.dev", 0],
+    ["modelinfo.dev", 1],
+  ])("credits ModelInfo only when %s is active", async (source, count) => {
+    getModelsDevSyncConfig.mockResolvedValue({
+      ...state,
+      config: { ...state.config, source },
+    });
+    renderPanel();
+    await screen.findByRole("switch");
+    expect(
+      screen.queryAllByText("usage.pricing.modelInfoAttribution"),
+    ).toHaveLength(count);
+  });
 });
