@@ -326,3 +326,40 @@ export function isUnpricedUsage(log: UsageCostLog): boolean {
     totalCost === 0
   );
 }
+
+export interface HermesUsageProfile {
+  name: string | null;
+  /** null: unreadable or unsupported; []: supported but no usage. */
+  rows: HermesUsageRow[] | null;
+}
+
+export interface HermesModelTokens {
+  model: string;
+  billingProvider: string;
+  totalTokens: number;
+}
+
+export interface HermesDailyProfile {
+  name: string | null;
+  usage: {
+    days: { date: string; models: HermesModelTokens[] }[];
+    sources: HermesModelTokens[];
+    logs: "missing" | "limited" | "scanned";
+  } | null;
+}
+
+export interface HermesUsageRow {
+  model: string;
+  billingProvider: string;
+  task: string;
+  apiCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  actualCostUsd: number | null;
+  estimatedCostUsd: number | null;
+  subscriptionIncluded: boolean;
+}

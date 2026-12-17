@@ -13,6 +13,7 @@ pub mod dsh_account;
 pub mod env_checker;
 pub mod env_manager;
 pub mod exchange_rates;
+pub(crate) mod hermes_usage;
 pub mod ip_diagnostics;
 pub mod kimi_oauth;
 pub mod mcp;
