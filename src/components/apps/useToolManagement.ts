@@ -218,10 +218,6 @@ export function toolDisplayName(tool: string): string {
   return TOOL_DISPLAY_NAMES[tool as ToolName] ?? tool;
 }
 
-export function desktopManagedToolDisplayName(tool: string): string {
-  return tool === "agy" ? "Antigravity" : toolDisplayName(tool);
-}
-
 export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   claude: "claude",
   codex: "codex",
@@ -567,25 +563,17 @@ function loadInstallReports(options?: { force?: boolean }): Promise<void> {
   return load;
 }
 
-/** 存在桌面应用自带 CLI 变体的工具：后台检测到新版时先查安装来源，避免误亮侧栏圆点。 */
-const DESKTOP_BUNDLED_CLI_TOOLS = new Set<string>(["opencode", "dsh"]);
-
 /**
- * 命令行实际用的那处是对应桌面应用（如 OpenCode Desktop、DeepSeek Harness Desktop）
- * 自带的：它随桌面应用更新，CC Switch 不给它升级（npm 升级只会另装一份），
- * 也不算进「全部更新」和侧栏圆点。
+ * OpenCode 命令行实际用的那处是 OpenCode Desktop 自带的：它随 Desktop 应用更新，
+ * CC Switch 不给它升级（npm 升级只会另装一份），也不算进「全部更新」和侧栏圆点。
  */
 export function isDesktopManagedTool(
   toolName: string,
   reports: Partial<Record<ToolName, ToolInstallationOverview>> | null,
-  info: ToolVersion | undefined,
 ): boolean {
-  // 安装概览只枚举宿主机路径。WSL 的独立 CLI 不归 Windows 桌面版管理。
-  if (info?.env_type === "wsl") return false;
-  if (info?.desktop_managed) return true;
-  const overview = reports?.[toolName as ToolName];
-  if (!overview || overview.is_wsl) return false;
-  const installs = overview.installs;
+  // 安装概览只枚举本机路径，WSL 里独立安装的那份不归桌面版管
+  if (toolName !== "opencode" || reports?.opencode?.is_wsl) return false;
+  const installs = reports?.opencode?.installs ?? [];
   const defaultInstall =
     installs.find((install) => install.is_path_default) ?? installs[0];
   return defaultInstall?.source === "desktop";
@@ -627,16 +615,16 @@ async function runBackgroundToolCheck(): Promise<void> {
             commitToolVersionResults(updated, requestId);
           if (committed.length === 0) return;
           anyCommitted = true;
-          // 可能有桌面端自带 CLI 的工具有新版时，先弄清它是不是桌面端自带的，
-          // 免得侧栏为一个这里升不了的版本亮圆点。只定位、不跑命令，结果页面打开时直接复用。
-          for (const tool of committed) {
-            if (
-              tool.env_type !== "wsl" &&
-              DESKTOP_BUNDLED_CLI_TOOLS.has(tool.name) &&
-              isUpdateAvailable(tool.version, tool.latest_version)
-            ) {
-              installationsToRefresh.push(tool.name);
-            }
+          // OpenCode 有新版时先弄清它是不是 Desktop 自带的，免得侧栏为一个这里升不了的
+          // 版本亮圆点。只定位、不跑命令，结果页面打开时直接复用。
+          if (
+            committed.some(
+              (tool) =>
+                tool.name === "opencode" &&
+                isUpdateAvailable(tool.version, tool.latest_version),
+            )
+          ) {
+            installationsToRefresh.push("opencode");
           }
           await refreshToolInstallations(installationsToRefresh);
         } catch (error) {
@@ -690,9 +678,9 @@ export function useToolUpdatesAvailable(
     toolVersionsCache?.data.some(
       (tool) =>
         !isOtherQoderEdition(tool.name as ToolName, qoderTool) &&
-        !isDesktopManagedTool(tool.name, overviews, tool) &&
-        (tool.env_type === "wsl" ||
-          !installReports?.[tool.name as ToolName]?.unmanaged) &&
+        !isDesktopManagedTool(tool.name, overviews) &&
+        !tool.desktop_managed &&
+        !installReports?.[tool.name as ToolName]?.unmanaged &&
         isUpdateAvailable(tool.version, tool.latest_version),
     ) ?? false
   );
@@ -875,10 +863,11 @@ export function useToolManagement(
       );
     const canUpdatePrimary =
       !prereleaseBlockedPrimary &&
-      !isDesktopManagedTool(tool, overviews, info) &&
+      !isDesktopManagedTool(tool, overviews) &&
       !nodeBlockedPrimary &&
       !info?.update_blocked_by_node &&
-      (info?.env_type === "wsl" || !installReports?.[tool]?.unmanaged) &&
+      !info?.desktop_managed &&
+      !installReports?.[tool]?.unmanaged &&
       !info?.manual_update_only &&
       isUpdateAvailable(info?.version, info?.latest_version);
     const primaryCovered = previews.some(({ installs, update_plan }) =>
@@ -2067,9 +2056,7 @@ export function useToolManagement(
                 const defaultInstall =
                   r.installs.find((i) => i.is_path_default) ?? r.installs[0];
                 return defaultInstall?.source === "desktop"
-                  ? t("settings.toolUpgradeDesktopManagedDetail", {
-                      tool: desktopManagedToolDisplayName(r.tool),
-                    })
+                  ? t("settings.toolUpgradeDesktopManagedDetail")
                   : t("settings.toolUpgradeUnmanagedDetail", {
                       tool: toolDisplayName(r.tool),
                       path: defaultInstall?.path ?? "",

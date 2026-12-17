@@ -188,14 +188,14 @@ pub async fn is_desktop_app_installed(
 }
 
 #[tauri::command]
-pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopStatus, String> {
+pub async fn get_agy_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
     tokio::task::spawn_blocking(crate::agy_config::desktop_status)
         .await
         .map_err(|e| format!("检测 Antigravity 桌面应用失败: {e}"))
 }
 
 #[tauri::command]
-pub async fn get_dsh_desktop_status() -> Result<crate::dsh_config::DshDesktopStatus, String> {
+pub async fn get_dsh_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
     tokio::task::spawn_blocking(crate::dsh_config::desktop_status)
         .await
         .map_err(|e| format!("检测 DeepSeek Harness 桌面应用失败: {e}"))

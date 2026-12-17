@@ -197,9 +197,7 @@ pub(super) async fn get_single_tool_version_impl(
         None
     };
     let desktop_managed = location.as_ref().is_some_and(|(launcher, real)| {
-        desktop_managed_codex_cli(tool, real)
-            || desktop_managed_agy_cli(tool, launcher, real)
-            || desktop_managed_dsh_cli(tool, launcher, real)
+        desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real)
     });
     #[cfg(target_os = "macos")]
     let desktop_installation = if tool == "codex" {
@@ -482,9 +480,6 @@ pub(super) async fn latest_version_for_installation(
         return None;
     }
     if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
-        return None;
-    }
-    if desktop_managed_dsh_cli(tool, launcher, real) || is_unmanaged_app_script(real) {
         return None;
     }
     if verified_volta_manager(launcher).is_some() {

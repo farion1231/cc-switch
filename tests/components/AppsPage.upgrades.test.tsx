@@ -1478,7 +1478,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
   });
 
   /** 安装概览：OpenCode 命令行默认用的是 Desktop 自带的那份，可选再带一份独立安装。 */
-  function listWithDesktopOpenCode(standaloneIsDefault = false) {
+  function listWithDesktopOpenCode(standaloneIsDefault = false, isWsl = false) {
     mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
       tools.map((tool) => ({
         tool,
@@ -1507,7 +1507,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
                   is_path_default: true,
                 },
               ],
-        is_wsl: false,
+        is_wsl: isWsl && tool === "opencode",
       })),
     );
   }
@@ -1546,6 +1546,21 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
     ).toBeNull();
   });
 
+  it("keeps OpenCode in WSL updatable when Windows also has the Desktop CLI", async () => {
+    listWithDesktopOpenCode(false, true);
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "opencode"
+          ? { ...tool, env_type: "wsl", wsl_distro: "Ubuntu" }
+          : tool,
+      ),
+    );
+    await renderApps();
+    expect(card("OpenCode").getByText(/Ubuntu/)).toBeVisible();
+    expect(updateButton("OpenCode")).toBeEnabled();
+  });
+
   it("shows the update dot only for the selected Qoder edition", async () => {
     outdated.clear();
     outdated.add("qodercn");
@@ -1578,138 +1593,6 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
 
     // OpenCode 过期时后台检查顺带拿安装概览，认出是 Desktop 自带的就不亮圆点
     expect(mocks.listToolInstallations).toHaveBeenCalledTimes(1);
-    expect(result.current).toBe(false);
-  });
-});
-
-describe("AppsPage DeepSeek Harness Desktop bundled CLI", () => {
-  beforeEach(() => {
-    outdated.add("dsh");
-  });
-
-  function listWithDesktopDsh(standaloneIsDefault = false, isWsl = false) {
-    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
-      tools.map((tool) => ({
-        tool,
-        installs:
-          tool === "dsh"
-            ? [
-                {
-                  path: isWsl
-                    ? "C:\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd"
-                    : "/usr/local/bin/dsh",
-                  source: "desktop",
-                  is_path_default: !standaloneIsDefault,
-                },
-                ...(standaloneIsDefault
-                  ? [
-                      {
-                        path: "/opt/homebrew/bin/dsh",
-                        source: "homebrew",
-                        is_path_default: true,
-                      },
-                    ]
-                  : []),
-              ]
-            : [
-                {
-                  path: `/usr/local/bin/${tool}`,
-                  source: "system",
-                  is_path_default: true,
-                },
-              ],
-        is_wsl: isWsl && tool === "dsh",
-      })),
-    );
-  }
-
-  it("keeps WSL dsh updatable when Windows also has the Desktop CLI", async () => {
-    outdated.clear();
-    outdated.add("dsh");
-    listWithDesktopDsh(false, true);
-    const getVersions = mocks.getToolVersions.getMockImplementation()!;
-    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
-      ((await getVersions(tools)) as ToolVersions).map((tool) =>
-        tool.name === "dsh"
-          ? { ...tool, env_type: "wsl", wsl_distro: "Ubuntu-22.04" }
-          : tool,
-      ),
-    );
-    await renderApps();
-    const { useToolUpdatesAvailable } = await import(
-      "@/components/apps/useToolManagement"
-    );
-    const { result } = renderHook(() => useToolUpdatesAvailable());
-    expect(card("DeepSeek Harness").getByText(/Ubuntu-22.04/)).toBeVisible();
-    expect(updateButton("DeepSeek Harness")).toBeEnabled();
-    expect(result.current).toBe(true);
-    fireEvent.click(updateAllButton());
-    await waitFor(() =>
-      expect(mocks.probeToolInstallations).toHaveBeenCalledWith(
-        ["dsh"],
-        false,
-        undefined,
-        true,
-      ),
-    );
-  });
-
-  it("does not offer a separate upgrade for the CLI bundled with DeepSeek Harness Desktop", async () => {
-    listWithDesktopDsh();
-    await renderApps();
-    await waitFor(() =>
-      expect(
-        card("DeepSeek Harness").getByText(
-          "settings.toolUpgradeDesktopManagedDetail",
-        ),
-      ).toBeInTheDocument(),
-    );
-    expect(
-      card("DeepSeek Harness").queryByRole("button", {
-        name: /settings\.toolUpdate/,
-      }),
-    ).toBeNull();
-    expect(
-      card("DeepSeek Harness").getByText("DeepSeek Harness Desktop"),
-    ).toBeInTheDocument();
-
-    // 「全部更新」只预检其余过期的工具
-    fireEvent.click(updateAllButton());
-    await waitFor(() =>
-      expect(mocks.probeToolInstallations).toHaveBeenCalledWith(
-        ["claude", "codex", "gemini"],
-        false,
-        undefined,
-        true,
-      ),
-    );
-  });
-
-  it("still upgrades a standalone DeepSeek Harness that the command line uses", async () => {
-    listWithDesktopDsh(true);
-    await renderApps();
-    await waitFor(() => expect(updateButton("DeepSeek Harness")).toBeEnabled());
-    expect(
-      card("DeepSeek Harness").queryByText(
-        "settings.toolUpgradeDesktopManagedDetail",
-      ),
-    ).toBeNull();
-  });
-
-  it("keeps the sidebar dot off for a Desktop-managed DeepSeek Harness after the background check", async () => {
-    listWithDesktopDsh();
-    outdated.clear();
-    outdated.add("dsh");
-    const { checkToolUpdatesInBackground, useToolUpdatesAvailable } =
-      await import("@/components/apps/useToolManagement");
-    const { result } = renderHook(() => useToolUpdatesAvailable());
-
-    await act(async () => {
-      await checkToolUpdatesInBackground();
-    });
-
-    expect(mocks.listToolInstallations).toHaveBeenCalledTimes(1);
-    expect(mocks.listToolInstallations).toHaveBeenCalledWith(["dsh"]);
     expect(result.current).toBe(false);
   });
 });

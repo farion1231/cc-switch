@@ -55,14 +55,12 @@ const mocks = vi.hoisted(() => ({
     installed: false,
     version: null as string | null,
     installPath: null as string | null,
-    dataDirExists: false,
   },
   dshDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
     installPath: null as string | null,
-    dataDirExists: false,
   },
 }));
 
@@ -291,14 +289,12 @@ beforeEach(() => {
     installed: false,
     version: null,
     installPath: null,
-    dataDirExists: false,
   };
   mocks.dshDesktopStatus = {
     supported: true,
     installed: false,
     version: null,
     installPath: null,
-    dataDirExists: false,
   };
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,

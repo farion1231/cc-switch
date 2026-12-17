@@ -85,10 +85,8 @@ fn plan_and_removals(
     tool: &str,
     inst: &ToolInstallation,
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
-    if inst.source == "desktop"
-        || desktop_managed_codex_cli(tool, &inst.real)
+    if desktop_managed_codex_cli(tool, &inst.real)
         || desktop_managed_agy_cli(tool, Path::new(&inst.path), &inst.real)
-        || desktop_managed_dsh_cli(tool, Path::new(&inst.path), &inst.real)
     {
         return Err("This CLI is managed by the desktop application.".to_string());
     }
@@ -2251,22 +2249,6 @@ mod tests {
         std::fs::write(&agy_bin, b"MZfixture").unwrap();
         let inst = installation(&agy_bin);
         let error = plan_for_install("agy", &inst).unwrap_err();
-        assert_eq!(error, "This CLI is managed by the desktop application.");
-    }
-
-    #[test]
-    fn rejects_uninstall_of_dsh_desktop_bundled_cli() {
-        let dir = tempfile::tempdir().unwrap();
-        let resources = dir.path().join("DeepSeek Harness/resources");
-        let cli = resources.join("runtime/cli");
-        let bin = cli.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(resources.join("app")).unwrap();
-        std::fs::write(cli.join("command-manager.js"), "// manager\n").unwrap();
-        let dsh_bin = bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
-        std::fs::write(&dsh_bin, "fixture").unwrap();
-        let inst = installation(&dsh_bin);
-        let error = plan_for_install("dsh", &inst).unwrap_err();
         assert_eq!(error, "This CLI is managed by the desktop application.");
     }
 

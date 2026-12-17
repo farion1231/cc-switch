@@ -2248,28 +2248,11 @@ pub(super) fn npm_prerelease_requires_manual_update(
     })
 }
 
-/// The launcher may be linked into a Node manager's bin directory even though
-/// the script lives inside an application with incomplete installer metadata.
-pub(super) fn is_unmanaged_app_script(real: &Path) -> bool {
-    let path = real.to_string_lossy();
-    let normalized = path.replace('\\', "/").to_ascii_lowercase();
-    if !normalized.contains(".app/contents/") || normalized.contains("/node_modules/") {
-        return false;
-    }
-    #[cfg(not(target_os = "windows"))]
-    if is_brew_managed_path(&path) {
-        return false;
-    }
-    !is_native_executable(real)
-}
-
 /// Shared eligibility for default and explicitly selected installation updates.
 fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool {
-    install.source == "desktop"
+    (tool == "opencode" && install.source == "desktop")
         || desktop_managed_codex_cli(tool, &install.real)
         || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
-        || desktop_managed_dsh_cli(tool, Path::new(&install.path), &install.real)
-        || is_unmanaged_app_script(&install.real)
         || npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),
@@ -3335,7 +3318,10 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     UpdateCommand::Static(static_fallback_command(tool))
 }
 
-/// 未托管的应用包脚本已在生成升级计划前排除。这里仅识别 npm 包之外的原生程序。
+/// 只认「原生可执行文件 + 真身不在 `node_modules` 里」。npm 全局包的真身都在
+/// `node_modules/<pkg>/` 下（多为 JS 入口，个别包把原生二进制放在包内）；asdf / nodenv
+/// 的 shim、Windows npm 的 `.cmd` 是文本脚本，都不算——它们背后可能正是 npm 全局包，
+/// 拒绝会误伤，保持旧的静态命令。
 fn is_unmanaged_native_install(inst: &ToolInstallation) -> bool {
     let real = inst
         .real
@@ -3370,17 +3356,10 @@ pub(super) fn is_native_executable(path: &Path) -> bool {
 fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
     let default = default_install(installs);
     let path = default.map(|inst| inst.path.as_str()).unwrap_or_default();
-    if default.is_some_and(|inst| inst.source == "desktop") {
-        let name = tool_spec(tool).display_name;
-        let desktop_name = match tool {
-            "opencode" => "OpenCode Desktop",
-            "dsh" => "DeepSeek Harness Desktop",
-            "agy" => "Antigravity Desktop",
-            "codex" => "ChatGPT Desktop",
-            _ => "the Desktop app",
-        };
+    if tool == "opencode" && default.is_some_and(|inst| inst.source == "desktop") {
         return format!(
-            "{name} at {path} is bundled with {desktop_name}; update it with the Desktop app"
+            "{} at {path} is bundled with OpenCode Desktop; update it with the Desktop app",
+            tool_spec(tool).display_name
         );
     }
     format!(
@@ -4517,118 +4496,6 @@ mod tests {
             &install(agy_bin.to_str().unwrap(), "desktop", true)
         )
         .is_none());
-    }
-
-    #[test]
-    fn dsh_desktop_cli_is_unmanaged_only_when_default() {
-        let install = |path: &str, real: &str, source: &str, default: bool| ToolInstallation {
-            path: path.to_string(),
-            version: Some("0.2.2-rc.5".to_string()),
-            runnable: true,
-            error: None,
-            exited_with_error: false,
-            source: source.to_string(),
-            is_path_default: default,
-            real: Path::new(real).to_path_buf(),
-        };
-
-        let desktop_only = [install(
-            "/usr/local/bin/dsh",
-            "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
-            "desktop",
-            true,
-        )];
-        assert_eq!(
-            resolve_update_command("dsh", &desktop_only),
-            UpdateCommand::Unmanaged
-        );
-        assert!(plan_selected_tool_update("dsh", &desktop_only[0]).is_none());
-        let message = unmanaged_update_error("dsh", &desktop_only);
-        assert!(
-            message.contains("DeepSeek Harness Desktop"),
-            "unexpected unmanaged desktop message: {message}"
-        );
-
-        let desktop = install(
-            "/usr/local/bin/dsh",
-            "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
-            "desktop",
-            false,
-        );
-        let prefix = tempfile::tempdir().unwrap();
-        let bin = if cfg!(windows) {
-            prefix.path().to_owned()
-        } else {
-            prefix.path().join(".nvm/versions/node/v22.0.0/bin")
-        };
-        std::fs::create_dir_all(&bin).unwrap();
-        let launcher = bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
-        std::fs::write(&launcher, "").unwrap();
-        std::fs::write(bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }), "").unwrap();
-        let standalone = install(
-            launcher.to_str().unwrap(),
-            launcher.to_str().unwrap(),
-            if cfg!(windows) { "npm" } else { "nvm" },
-            true,
-        );
-        let UpdateCommand::Anchored(command) =
-            resolve_update_command("dsh", &[desktop, standalone])
-        else {
-            panic!("expected an update anchored to the standalone installation");
-        };
-        assert!(command.contains(bin.to_str().unwrap()));
-        assert!(!command.contains("DeepSeek Harness.app"));
-    }
-
-    #[test]
-    fn macos_app_bundle_script_launcher_is_unmanaged() {
-        let dir = tempfile::tempdir().unwrap();
-        let bundle_root = dir.path().join("DeepSeek Harness.app");
-        let bundled = bundle_root.join("Contents/Resources/runtime/cli/bin/dsh");
-        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
-        std::fs::write(&bundled, "#!/bin/sh\necho dsh\n").unwrap();
-
-        for path in [
-            "/usr/local/bin/dsh",
-            "/opt/homebrew/bin/dsh",
-            "/home/user/.nvm/versions/node/v22/bin/dsh",
-        ] {
-            let install = ToolInstallation {
-                path: path.to_owned(),
-                version: Some("0.2.2-rc.5".to_string()),
-                runnable: true,
-                error: None,
-                exited_with_error: false,
-                source: "system".to_string(),
-                is_path_default: true,
-                real: bundled.clone(),
-            };
-            assert!(plan_selected_tool_update("dsh", &install).is_none());
-            assert_eq!(
-                resolve_update_command("dsh", &[install]),
-                UpdateCommand::Unmanaged,
-                "{path}"
-            );
-        }
-
-        // A recognized version-manager shim can still use the static fallback.
-        let shim = dir.path().join(".asdf/shims/dsh");
-        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
-        std::fs::write(&shim, "#!/bin/sh\nexec node dsh.js\n").unwrap();
-        let shim_install = ToolInstallation {
-            path: shim.to_string_lossy().to_string(),
-            version: Some("0.2.2-rc.5".to_string()),
-            runnable: true,
-            error: None,
-            exited_with_error: false,
-            source: "system".to_string(),
-            is_path_default: true,
-            real: shim,
-        };
-        assert!(matches!(
-            resolve_update_command("dsh", &[shim_install]),
-            UpdateCommand::Static(_)
-        ));
     }
 
     #[test]

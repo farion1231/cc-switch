@@ -20,6 +20,7 @@ import {
   rowApps,
   updateButton,
   mountApps,
+  openInstallCommands,
   renderApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -1092,7 +1093,6 @@ describe("AppsPage visibility column", () => {
       installed: true,
       version: "2.34.0",
       installPath: "/Applications/Antigravity.app",
-      dataDirExists: true,
     };
     mocks.settings = { visibleApps: { claude: true, agy: true } };
 
@@ -1113,7 +1113,7 @@ describe("AppsPage visibility column", () => {
       agyRow.getByRole("button", { name: "settings.toolInstall" }),
     ).toBeInTheDocument();
     const subRow = document.querySelector(
-      '[data-tool-row="agy"] [data-agy-desktop-subrow]',
+      '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
     const glyphs = Array.from(
@@ -1152,14 +1152,13 @@ describe("AppsPage visibility column", () => {
       installed: false,
       version: null,
       installPath: null,
-      dataDirExists: false,
     };
 
     await renderApps();
 
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["agy"]);
     const subRow = document.querySelector(
-      '[data-tool-row="agy"] [data-agy-desktop-subrow]',
+      '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
     expect(
@@ -1203,7 +1202,6 @@ describe("AppsPage visibility column", () => {
       installed: true,
       version: "0.3.0-rc.2",
       installPath: "/Applications/DeepSeek Harness.app",
-      dataDirExists: true,
     };
     mocks.settings = { visibleApps: { claude: true, dsh: true } };
 
@@ -1221,7 +1219,7 @@ describe("AppsPage visibility column", () => {
       dshRow.getByRole("button", { name: "settings.toolInstall" }),
     ).toBeInTheDocument();
     const subRow = document.querySelector(
-      '[data-tool-row="dsh"] [data-dsh-desktop-subrow]',
+      '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
     const glyphs = Array.from(
@@ -1262,14 +1260,13 @@ describe("AppsPage visibility column", () => {
       installed: false,
       version: null,
       installPath: null,
-      dataDirExists: false,
     };
 
     await renderApps();
 
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["dsh"]);
     const subRow = document.querySelector(
-      '[data-tool-row="dsh"] [data-dsh-desktop-subrow]',
+      '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
     expect(
@@ -1286,6 +1283,99 @@ describe("AppsPage visibility column", () => {
       ),
     );
   });
+
+  it("reports a broken CLI bundled with DeepSeek Harness Desktop without offering to change it", async () => {
+    missing.clear();
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "dsh"
+          ? {
+              ...tool,
+              version: null,
+              latest_version: null,
+              installed_but_broken: true,
+              error: "dsh exited with code 1",
+            }
+          : tool,
+      ),
+    );
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) =>
+          tool === "dsh"
+            ? {
+                ...report(tool),
+                unmanaged: true,
+                update_plan: null,
+                installs: [
+                  {
+                    path: "/usr/local/bin/dsh",
+                    version: null,
+                    runnable: false,
+                    error: null,
+                    source: "desktop",
+                    is_path_default: true,
+                  },
+                ],
+              }
+            : report(tool),
+        ),
+    );
+    await renderApps();
+
+    const row = card("DeepSeek Harness");
+    expect(await row.findByText("DeepSeek Harness Desktop")).toBeVisible();
+    expect(row.getByText("appsPage.notRunnable")).toBeVisible();
+    expect(row.getByText(/dsh exited with code 1/)).toBeVisible();
+    expect(
+      row.queryByRole("button", {
+        name: /settings\.tool(Install|Update|Uninstall)/,
+      }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["windows", true],
+    ["wsl", false],
+  ])(
+    "counts Desktop as installed in the install dialog on %s: %s",
+    async (env_type, expected) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      missing.clear();
+      missing.add("dsh");
+      mocks.dshDesktopStatus.installed = true;
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        ((await getVersions(tools)) as ToolVersions).map((tool) =>
+          tool.name === "dsh"
+            ? {
+                ...tool,
+                env_type,
+                wsl_distro: env_type === "wsl" ? "Ubuntu" : null,
+              }
+            : tool,
+        ),
+      );
+      try {
+        const user = userEvent.setup();
+        await renderApps();
+        const dialog = await openInstallCommands(user);
+        await user.click(
+          dialog.getByRole("button", { name: "DeepSeek Harness" }),
+        );
+        if (env_type === "wsl")
+          await user.click(dialog.getByRole("button", { name: "WSL" }));
+        expect(
+          dialog.queryByText("appsPage.installAlreadyInstalled") !== null,
+        ).toBe(expected);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
 });
 
 describe("AppsPage Qoder edition", () => {

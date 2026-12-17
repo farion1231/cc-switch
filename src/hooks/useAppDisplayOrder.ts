@@ -317,7 +317,6 @@ export function useAppDisplayOrder(
               installed: false,
               version: null,
               installPath: null,
-              dataDirExists: false,
             }),
       staleTime: 30_000,
       enabled: inTauri,
@@ -326,16 +325,7 @@ export function useAppDisplayOrder(
   const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
     useQuery({
       queryKey: ["dsh-desktop-status"],
-      queryFn: () =>
-        typeof settingsApi?.getDshDesktopStatus === "function"
-          ? settingsApi.getDshDesktopStatus()
-          : Promise.resolve({
-              supported: false,
-              installed: false,
-              version: null,
-              installPath: null,
-              dataDirExists: false,
-            }),
+      queryFn: () => settingsApi.getDshDesktopStatus(),
       staleTime: 30_000,
       enabled: inTauri,
     });

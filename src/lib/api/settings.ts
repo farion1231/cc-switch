@@ -47,20 +47,11 @@ export type InstallMethod =
   | "yarn"
   | "bun";
 
-export interface AgyDesktopStatus {
+export interface DesktopAppStatus {
   supported: boolean;
   installed: boolean;
   version: string | null;
   installPath: string | null;
-  dataDirExists: boolean;
-}
-
-export interface DshDesktopStatus {
-  supported: boolean;
-  installed: boolean;
-  version: string | null;
-  installPath: string | null;
-  dataDirExists: boolean;
 }
 
 export const settingsApi = {
@@ -161,11 +152,11 @@ export const settingsApi = {
     });
   },
 
-  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+  async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_agy_desktop_status");
   },
 
-  async getDshDesktopStatus(): Promise<DshDesktopStatus> {
+  async getDshDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_dsh_desktop_status");
   },
 

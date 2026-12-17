@@ -47,8 +47,7 @@ import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type {
-  AgyDesktopStatus,
-  DshDesktopStatus,
+  DesktopAppStatus,
   InstallMethod,
   ToolInstallation,
   ToolInstallationReport,
@@ -115,7 +114,6 @@ import {
   ENV_BADGE_CONFIG,
   TOOL_APP_IDS,
   TOOL_NAMES,
-  desktopManagedToolDisplayName,
   toolDisplayName,
   availableInstallationUpdate,
   useToolManagement,
@@ -556,13 +554,11 @@ export function AppsPage() {
     app: "agy" | "dsh";
     title: string;
     helpKey: string;
-    status: AgyDesktopStatus | DshDesktopStatus | undefined;
+    status: DesktopAppStatus | undefined;
     isPending: boolean;
   }) => (
     <div
-      {...(app === "agy"
-        ? { "data-agy-desktop-subrow": "" }
-        : { "data-dsh-desktop-subrow": "" })}
+      data-desktop-subrow={app}
       className={cn(
         APP_ROW_GRID,
         "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
@@ -1005,15 +1001,13 @@ export function AppsPage() {
               overviews: tools.overviews,
               installReports: tools.installReports,
             });
-            if (app === "agy" && cliInstalled !== true) {
-              return cliInstalled === null
-                ? false
-                : Boolean(agyDesktopStatus?.installed);
-            }
-            if (app === "dsh" && cliInstalled !== true) {
-              return cliInstalled === null
-                ? false
-                : Boolean(dshDesktopStatus?.installed);
+            // 桌面版装在本机，说明不了 WSL 里装没装
+            if (
+              cliInstalled === false &&
+              tools.toolVersionByName.get(app)?.env_type !== "wsl"
+            ) {
+              if (app === "agy") return Boolean(agyDesktopStatus?.installed);
+              if (app === "dsh") return Boolean(dshDesktopStatus?.installed);
             }
             return cliInstalled === true;
           }}
@@ -1328,7 +1322,8 @@ function ToolRow({
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
   const desktopManaged =
     usingBundled ||
-    isDesktopManagedTool(tool, tools.overviews, info) ||
+    isDesktopManagedTool(tool, tools.overviews) ||
+    Boolean(info?.desktop_managed) ||
     defaultInstall?.source === "desktop";
   const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
   const isOutdated =
@@ -1340,7 +1335,9 @@ function ToolRow({
     ? (copyNodeGap ?? info?.update_blocked_by_node)
     : null;
   const manualUpdate = Boolean(info?.manual_update_only);
-  const broken = Boolean(info?.installed_but_broken) && !desktopManaged;
+  // DeepSeek Harness 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
+  const broken =
+    Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const installed = isToolPresent(info, report);
@@ -1631,7 +1628,7 @@ function ToolRow({
     >
       <Loader2 className="h-4 w-4 animate-spin text-fg-3" />
     </span>
-  ) : desktopManaged && !selectedCopy ? (
+  ) : desktopManaged && !selectedCopy && !broken ? (
     <div className="font-mono text-body font-medium tabular-nums text-fg-1">
       {desktop?.version ?? info?.version ?? t("appsPage.detectedInstalled")}
     </div>
@@ -1749,7 +1746,10 @@ function ToolRow({
     ) : null;
 
   const errorLine =
-    !isVersionLoading && !desktopManaged && !info?.version && info?.error ? (
+    !isVersionLoading &&
+    (!desktopManaged || broken) &&
+    !info?.version &&
+    info?.error ? (
       <ToolErrorMessage message={info.error} />
     ) : null;
 
@@ -2070,14 +2070,10 @@ function ToolRow({
     ) : null;
 
   const desktopLine =
-    (tool === "opencode" || tool === "dsh") &&
-    desktopManaged &&
-    hasNewVersion ? (
+    tool === "opencode" && desktopManaged && hasNewVersion ? (
       <p className="flex items-center gap-1 text-caption text-fg-2">
         <Info className="h-3.5 w-3.5" />
-        {t("settings.toolUpgradeDesktopManagedDetail", {
-          tool: desktopManagedToolDisplayName(tool),
-        })}
+        {t("settings.toolUpgradeDesktopManagedDetail")}
       </p>
     ) : null;
   const footer =

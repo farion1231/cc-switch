@@ -590,7 +590,6 @@ export const handlers = [
       installed: false,
       version: null,
       installPath: null,
-      dataDirExists: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_dsh_desktop_status`, () =>
@@ -599,7 +598,6 @@ export const handlers = [
       installed: false,
       version: null,
       installPath: null,
-      dataDirExists: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory`, async ({ request }) => {
