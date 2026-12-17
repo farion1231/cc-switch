@@ -47,6 +47,7 @@ import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type {
+  DesktopAppStatus,
   InstallMethod,
   ToolInstallation,
   ToolInstallationReport,
@@ -366,6 +367,15 @@ export function AppsPage() {
     queryFn: () => settingsApi.getAgyDesktopStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: dshDesktopStatus,
+    isPending: isDshDesktopStatusPending,
+    refetch: refetchDshDesktopStatus,
+  } = useQuery({
+    queryKey: ["dsh-desktop-status"],
+    queryFn: () => settingsApi.getDshDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
@@ -534,9 +544,21 @@ export function AppsPage() {
     </Button>
   );
 
-  const agyDesktopSubRow = (
+  const renderCompanionDesktopSubRow = ({
+    app,
+    title,
+    helpKey,
+    status,
+    isPending,
+  }: {
+    app: "agy" | "dsh";
+    title: string;
+    helpKey: string;
+    status: DesktopAppStatus | undefined;
+    isPending: boolean;
+  }) => (
     <div
-      data-agy-desktop-subrow
+      data-desktop-subrow={app}
       className={cn(
         APP_ROW_GRID,
         "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
@@ -544,22 +566,22 @@ export function AppsPage() {
     >
       <div className="flex min-w-0 items-center gap-4">
         <AppGlyph
-          app="agy"
+          app={app}
           size={20}
           badge="desktop"
           badgeClassName="bg-surface"
         />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
-            <span className="truncate">Antigravity Desktop</span>
+            <span className="truncate">{title}</span>
           </div>
-          {agyDesktopStatus?.installPath && (
+          {status?.installPath && (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
               <span
                 className="min-w-0 truncate font-mono"
-                title={agyDesktopStatus.installPath}
+                title={status.installPath}
               >
-                {agyDesktopStatus.installPath}
+                {status.installPath}
               </span>
             </div>
           )}
@@ -567,14 +589,14 @@ export function AppsPage() {
       </div>
       <div className="text-end">
         <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-          {isAgyDesktopStatusPending ? (
+          {isPending ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
-          ) : agyDesktopStatus?.supported === false ? (
+          ) : status?.supported === false ? (
             t("appsPage.desktopUnsupported")
-          ) : agyDesktopStatus?.installed ? (
-            agyDesktopStatus.version ? (
+          ) : status?.installed ? (
+            status.version ? (
               <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-                {agyDesktopStatus.version}
+                {status.version}
               </span>
             ) : (
               t("appsPage.desktopConnected")
@@ -582,8 +604,8 @@ export function AppsPage() {
           ) : (
             t("appsPage.notDetected")
           )}
-          <HelpTip title="Antigravity Desktop" align="end">
-            {t("appsPage.agyDesktopHelp")}
+          <HelpTip title={title} align="end">
+            {t(helpKey)}
           </HelpTip>
         </span>
       </div>
@@ -592,6 +614,22 @@ export function AppsPage() {
       <div />
     </div>
   );
+
+  const agyDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "agy",
+    title: "Antigravity Desktop",
+    helpKey: "appsPage.agyDesktopHelp",
+    status: agyDesktopStatus,
+    isPending: isAgyDesktopStatusPending,
+  });
+
+  const dshDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "dsh",
+    title: "DeepSeek Harness Desktop",
+    helpKey: "appsPage.dshDesktopHelp",
+    status: dshDesktopStatus,
+    isPending: isDshDesktopStatusPending,
+  });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
   const notConnectedLabel = (section: RowSection["key"]) =>
@@ -719,7 +757,10 @@ export function AppsPage() {
             : row.tool === "agy" &&
                 (section !== "installed" || agyDesktopStatus?.installed)
               ? agyDesktopSubRow
-              : undefined
+              : row.tool === "dsh" &&
+                  (section !== "installed" || dshDesktopStatus?.installed)
+                ? dshDesktopSubRow
+                : undefined
         }
       />
     );
@@ -780,6 +821,7 @@ export function AppsPage() {
                   refreshOfficialClaude(),
                   refreshWorkBuddy(),
                   refetchAgyDesktopStatus(),
+                  refetchDshDesktopStatus(),
                 ])
               }
             >
@@ -959,10 +1001,13 @@ export function AppsPage() {
               overviews: tools.overviews,
               installReports: tools.installReports,
             });
-            if (app === "agy" && cliInstalled !== true) {
-              return cliInstalled === null
-                ? false
-                : Boolean(agyDesktopStatus?.installed);
+            // 桌面版装在本机，说明不了 WSL 里装没装
+            if (
+              cliInstalled === false &&
+              tools.toolVersionByName.get(app)?.env_type !== "wsl"
+            ) {
+              if (app === "agy") return Boolean(agyDesktopStatus?.installed);
+              if (app === "dsh") return Boolean(dshDesktopStatus?.installed);
             }
             return cliInstalled === true;
           }}
@@ -1238,6 +1283,10 @@ function ToolRow({
       (install) =>
         install.real_path && install.real_path === policy?.selected_real_path,
     );
+  const desktopSourceLabel =
+    tool === "opencode" || tool === "dsh"
+      ? `${toolDisplayName(tool)} Desktop`
+      : t("appsPage.desktopInstallation");
   const cliSourceLabel = (install: ToolInstallation) =>
     getToolInstallSourceLabel(install.source) ??
     t("appsPage.installSourceUnknown");
@@ -1245,9 +1294,7 @@ function ToolRow({
     install.source === "official"
       ? "Official"
       : install.source === "desktop"
-        ? tool === "opencode"
-          ? "OpenCode Desktop"
-          : t("appsPage.desktopInstallation")
+        ? desktopSourceLabel
         : getToolInstallSourceLabel(install.source);
   const cliCopies = rows.filter(
     (install) => install.source !== "official" && install.source !== "desktop",
@@ -1288,7 +1335,9 @@ function ToolRow({
     ? (copyNodeGap ?? info?.update_blocked_by_node)
     : null;
   const manualUpdate = Boolean(info?.manual_update_only);
-  const broken = Boolean(info?.installed_but_broken) && !desktopManaged;
+  // DeepSeek Harness 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
+  const broken =
+    Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const installed = isToolPresent(info, report);
@@ -1382,9 +1431,7 @@ function ToolRow({
   const sourceLabel = desktop
     ? "Official"
     : desktopManaged
-      ? tool === "opencode"
-        ? "OpenCode Desktop"
-        : t("appsPage.desktopInstallation")
+      ? desktopSourceLabel
       : defaultInstall
         ? getToolInstallSourceLabel(defaultInstall.source)
         : undefined;
@@ -1581,7 +1628,7 @@ function ToolRow({
     >
       <Loader2 className="h-4 w-4 animate-spin text-fg-3" />
     </span>
-  ) : desktopManaged && !selectedCopy ? (
+  ) : desktopManaged && !selectedCopy && !broken ? (
     <div className="font-mono text-body font-medium tabular-nums text-fg-1">
       {desktop?.version ?? info?.version ?? t("appsPage.detectedInstalled")}
     </div>
@@ -1699,7 +1746,10 @@ function ToolRow({
     ) : null;
 
   const errorLine =
-    !isVersionLoading && !desktopManaged && !info?.version && info?.error ? (
+    !isVersionLoading &&
+    (!desktopManaged || broken) &&
+    !info?.version &&
+    info?.error ? (
       <ToolErrorMessage message={info.error} />
     ) : null;
 
@@ -2040,7 +2090,7 @@ function ToolRow({
   return (
     <AppRow
       app={TOOL_APP_IDS[tool]}
-      badge={tool === "agy" ? "terminal" : undefined}
+      badge={tool === "agy" || tool === "dsh" ? "terminal" : undefined}
       name={
         <>
           <span className="truncate">{toolDisplayName(tool)}</span>

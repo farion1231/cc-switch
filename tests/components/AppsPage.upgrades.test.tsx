@@ -1478,7 +1478,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
   });
 
   /** 安装概览：OpenCode 命令行默认用的是 Desktop 自带的那份，可选再带一份独立安装。 */
-  function listWithDesktopOpenCode(standaloneIsDefault = false) {
+  function listWithDesktopOpenCode(standaloneIsDefault = false, isWsl = false) {
     mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
       tools.map((tool) => ({
         tool,
@@ -1507,7 +1507,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
                   is_path_default: true,
                 },
               ],
-        is_wsl: false,
+        is_wsl: isWsl && tool === "opencode",
       })),
     );
   }
@@ -1544,6 +1544,21 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
     expect(
       card("OpenCode").queryByText("settings.toolUpgradeDesktopManagedDetail"),
     ).toBeNull();
+  });
+
+  it("keeps OpenCode in WSL updatable when Windows also has the Desktop CLI", async () => {
+    listWithDesktopOpenCode(false, true);
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "opencode"
+          ? { ...tool, env_type: "wsl", wsl_distro: "Ubuntu" }
+          : tool,
+      ),
+    );
+    await renderApps();
+    expect(card("OpenCode").getByText(/Ubuntu/)).toBeVisible();
+    expect(updateButton("OpenCode")).toBeEnabled();
   });
 
   it("shows the update dot only for the selected Qoder edition", async () => {

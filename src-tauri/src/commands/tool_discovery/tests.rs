@@ -2045,6 +2045,58 @@ fn run_windows_tool_version_command_accepts_canonicalized_cmd_path() {
     );
 }
 
+/// #10567：桌面版自带的 `dsh` 不能走 npm 升级，否则会另装一份。
+#[test]
+fn dsh_desktop_cli_is_recognized_and_never_upgraded_here() {
+    let dir = tempfile::tempdir().unwrap();
+    for (cli, name) in [
+        ("DeepSeek Harness.app/Contents/Resources/runtime/cli", "dsh"),
+        ("DeepSeek Harness/resources/runtime/cli", "dsh.cmd"),
+    ] {
+        let cli = dir.path().join(cli);
+        let real = cli.join("bin").join(name);
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "#!/bin/sh\n").unwrap();
+        let launcher = dir.path().join("usr/local/bin/dsh");
+        assert_ne!(
+            infer_install_source_for_tool("dsh", &launcher, &real),
+            "desktop"
+        );
+
+        std::fs::write(cli.join("command-manager.js"), "").unwrap();
+        assert_eq!(
+            infer_install_source_for_tool("dsh", &launcher, &real),
+            "desktop"
+        );
+        assert_ne!(
+            infer_install_source_for_tool("codex", &launcher, &real),
+            "desktop"
+        );
+        assert!(
+            !super::super::tool_version::installation_supports_update_check(
+                "dsh",
+                &launcher,
+                &real,
+                Some("0.2.2-rc.5"),
+            )
+        );
+        let install = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            version: Some("0.2.2-rc.5".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "desktop".into(),
+            is_path_default: true,
+            real,
+        };
+        assert_eq!(
+            super::super::tool_lifecycle_command::resolve_update_command("dsh", &[install]),
+            super::super::tool_lifecycle_command::UpdateCommand::Unmanaged
+        );
+    }
+}
+
 #[test]
 fn opencode_desktop_sidecar_needs_the_gui_layout() {
     let dir = tempfile::tempdir().unwrap();

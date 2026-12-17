@@ -571,7 +571,8 @@ export function isDesktopManagedTool(
   toolName: string,
   reports: Partial<Record<ToolName, ToolInstallationOverview>> | null,
 ): boolean {
-  if (toolName !== "opencode") return false;
+  // 安装概览只枚举本机路径，WSL 里独立安装的那份不归桌面版管
+  if (toolName !== "opencode" || reports?.opencode?.is_wsl) return false;
   const installs = reports?.opencode?.installs ?? [];
   const defaultInstall =
     installs.find((install) => install.is_path_default) ?? installs[0];

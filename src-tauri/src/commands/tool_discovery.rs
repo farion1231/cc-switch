@@ -1514,6 +1514,25 @@ pub(super) fn desktop_managed_agy_cli(tool: &str, launcher: &Path, real: &Path) 
     launcher == expected || real == expected_real || real == expected
 }
 
+/// DeepSeek Harness 桌面版自带的命令行，由桌面应用自己更新：macOS 是
+/// `<App>.app/Contents/Resources/runtime/cli/bin/dsh`（经 `/usr/local/bin/dsh` 软链暴露），
+/// Windows 是 `<install>/resources/runtime/cli/bin/dsh.cmd`。同级要有它的
+/// `command-manager.js`，免得把目录名碰巧相同的普通安装算进来。
+fn is_dsh_desktop_cli(tool: &str, real: &Path) -> bool {
+    let path = real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    tool == "dsh"
+        && ["/dsh", "/dsh.cmd"]
+            .iter()
+            .any(|name| path.ends_with(&format!("/resources/runtime/cli/bin{name}")))
+        && real
+            .ancestors()
+            .nth(2)
+            .is_some_and(|cli| cli.join("command-manager.js").is_file())
+}
+
 /// Read installer metadata without letting a damaged receipt allocate arbitrary memory.
 fn install_json(path: &Path) -> Option<serde_json::Value> {
     use std::io::Read;
@@ -2193,7 +2212,7 @@ pub(super) fn infer_install_source_for_install(
     if desktop_managed_codex_cli(tool, real) {
         return "desktop";
     }
-    if desktop_managed_agy_cli(tool, launcher, real) {
+    if desktop_managed_agy_cli(tool, launcher, real) || is_dsh_desktop_cli(tool, real) {
         return "desktop";
     }
     // A Homebrew-installed Volta template owns the shim, not its npm app.

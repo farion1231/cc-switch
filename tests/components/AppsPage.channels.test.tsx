@@ -1363,7 +1363,7 @@ describe("AppsPage installation channels", () => {
       pi: [5, 5, 5],
       mcode: [2, 2, 2],
       kimi: [5, 5, 5],
-      dsh: [5, 5, 5],
+      dsh: [6, 6, 6],
       agy: [3, 2, 2],
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
@@ -1505,9 +1505,11 @@ describe("AppsPage installation channels", () => {
               const action =
                 channel.name === "GitHub Releases"
                   ? "installReleasePage"
-                  : ["ChatGPT Desktop", "Antigravity Desktop"].includes(
-                        channel.name,
-                      )
+                  : [
+                        "ChatGPT Desktop",
+                        "Antigravity Desktop",
+                        "DeepSeek Harness Desktop",
+                      ].includes(channel.name)
                     ? "installDownloadPage"
                     : "installDownload";
               const openGuide = dialog.getByRole("button", {
