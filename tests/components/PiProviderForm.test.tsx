@@ -24,6 +24,7 @@ import {
   openAdvancedOptions,
 } from "./piProviderFormTestHelpers";
 import { expectSaveBlocked } from "../utils/saveBlocked";
+import { piKeys } from "@/lib/query/pi";
 
 const TAURI_ENDPOINT = "http://tauri.local";
 
@@ -42,9 +43,12 @@ function render(
       });
     }
   }
-  return testingLibraryRender(
-    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
-  );
+  return {
+    ...testingLibraryRender(
+      <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+    ),
+    queryClient,
+  };
 }
 
 const toastWarning = vi.fn();
@@ -1122,7 +1126,7 @@ describe("PiProviderForm", () => {
       initialData: Partial<ProviderFormProps["initialData"]> = {},
     ) {
       const onSubmit = vi.fn().mockResolvedValue(undefined);
-      render(
+      const { queryClient } = render(
         <PiProviderForm
           appId="pi"
           providerId="ordered-provider"
@@ -1136,7 +1140,7 @@ describe("PiProviderForm", () => {
           }}
         />,
       );
-      return { onSubmit };
+      return { onSubmit, queryClient };
     }
 
     beforeEach(() => {
@@ -1288,11 +1292,73 @@ describe("PiProviderForm", () => {
         providerKey: "ordered-provider",
         meta: { piDefaultModelSync: true },
       });
-      await waitFor(() =>
-        expect(syncRequests).toEqual([{ id: "ordered-provider" }]),
-      );
+      // waitFor passes the moment the list is non-empty, so a second request
+      // queued behind the first would slip past it: let the pending work settle
+      // before counting.
+      await waitFor(() => expect(syncRequests.length).toBeGreaterThan(0));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(syncRequests).toEqual([{ id: "ordered-provider" }]);
       expect(toastWarning).not.toHaveBeenCalled();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    // The provider mutations invalidate the Pi caches before the form sends its
+    // sync request, and that request is the only write to Pi's settings.json:
+    // the cached default provider must be refreshed once it has settled, or
+    // removing the saved provider right away misses the default-provider warning.
+    it("refreshes the cached Pi default provider once the default-model sync has settled", async () => {
+      const user = userEvent.setup();
+      const { onSubmit, queryClient } = renderOrderedProvider();
+      const syncRequests: { id: string }[] = [];
+      let settleSync = () => {};
+      const syncSettled = new Promise<void>((resolve) => {
+        settleSync = resolve;
+      });
+      server.use(
+        http.post(
+          `${TAURI_ENDPOINT}/sync_pi_native_default`,
+          async ({ request }) => {
+            syncRequests.push((await request.json()) as { id: string });
+            await syncSettled;
+            return HttpResponse.json(null);
+          },
+        ),
+      );
+      const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      );
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+      // Switch off: nothing was synced, so nothing needs refreshing.
+      expect(syncRequests).toEqual([]);
+      expect(invalidateQueries).not.toHaveBeenCalled();
+
+      await user.click(
+        screen.getByRole("switch", { name: "pi.form.defaultModelSync" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      );
+      await waitFor(() => expect(syncRequests).toHaveLength(1));
+      // The request is still in flight: the cache must keep describing the
+      // old default until the sync has settled.
+      expect(invalidateQueries).not.toHaveBeenCalled();
+
+      await act(async () => {
+        settleSync();
+      });
+      await waitFor(() =>
+        expect(invalidateQueries).toHaveBeenCalledWith({
+          queryKey: piKeys.currentState,
+        }),
+      );
+      // Only the current-state entry: the provider list is not refreshed again.
+      expect(invalidateQueries).toHaveBeenCalledTimes(1);
+      expect(toastWarning).not.toHaveBeenCalled();
     });
 
     it("drops a previously saved flag when the switch is turned off", async () => {

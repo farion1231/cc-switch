@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   ChevronRight,
@@ -150,7 +151,7 @@ import {
   piSendsReasoningEffort,
   piThinkingLevelMapFromEfforts,
 } from "./modelMetadataFill";
-import { usePiCurrentState } from "@/lib/query/pi";
+import { piKeys, usePiCurrentState } from "@/lib/query/pi";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
 import { translatePiProviderMutationError } from "@/utils/errorUtils";
@@ -549,6 +550,7 @@ export function PiProviderForm({
     [initialData?.settingsConfig],
   );
   const isEdit = Boolean(initialData);
+  const queryClient = useQueryClient();
   const { data: piCurrentState, isLoading: isPiCurrentStateLoading } =
     usePiCurrentState(isEdit, isOmp ? "omp" : "pi");
   const isProviderKeyLockStateLoading = isEdit && isPiCurrentStateLoading;
@@ -1596,11 +1598,17 @@ export function PiProviderForm({
           : buildPiProviderMeta(initialData?.meta, piDefaultModelSync),
       };
       await onSubmit(values);
-      // The save already happened. Its default-model sync is best-effort on the
-      // backend, so repeat it here to turn a failed settings.json write into a
-      // warning without reporting the (successful) save as failed.
+      // The save never writes Pi's settings.json: this one follow-up request is
+      // the only step of a save that does, and a failed write only becomes a
+      // warning toast (the save is kept and nothing retries), so the save is not
+      // reported as failed.
       if (!isOmp && piDefaultModelSync && values.providerKey) {
         await syncPiNativeDefaultAfterSave(values.providerKey, t);
+        // The provider mutations refreshed the caches before the request above
+        // ran, so the cached default provider still describes the old file.
+        // Refresh it whether the sync succeeded or Pi reported a conflict: the
+        // file changed either way, and the provider list is already fresh.
+        await queryClient.invalidateQueries({ queryKey: piKeys.currentState });
       }
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error);

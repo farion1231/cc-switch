@@ -48,8 +48,9 @@ export const piApi = {
   },
 
   /**
-   * Re-run the opt-in default-model sync for a saved provider. Resolves even
-   * when the provider's switch is off; rejects only when Pi's `settings.json`
+   * Run the opt-in default-model sync for a saved provider: the only step of a
+   * save that writes Pi's `settings.json` (the save itself never writes it).
+   * Resolves even when the provider's switch is off; rejects only when the file
    * could not be written.
    */
   async syncNativeDefault(id: string): Promise<void> {
