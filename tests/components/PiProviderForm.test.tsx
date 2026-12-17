@@ -1150,7 +1150,7 @@ describe("PiProviderForm", () => {
         "#pi-models-section",
       ) as HTMLElement;
       const handles = within(section).getAllByRole("button", {
-        name: "pi.form.dragHandle",
+        name: "provider.dragHandle",
       });
       expect(handles).toHaveLength(2);
       for (const handle of handles) {
@@ -1205,15 +1205,15 @@ describe("PiProviderForm", () => {
         />,
       );
       const handles = screen.getAllByRole("button", {
-        name: "pi.form.dragHandle",
+        name: "provider.dragHandle",
       });
       expect(handles).toHaveLength(2);
       // jsdom has no layout. Give the real keyboard sensor two distinct
-      // targets: the sortable node is SortablePiModelRow's wrapper, which is
-      // the grip handle's grandparent (the handle sits in the row toolbar).
+      // targets: the sortable node is SortablePiModelRow's wrapper, which sits
+      // three levels above the grip handle (handle -> left controls -> row toolbar -> SortablePiModelRow).
       handles.forEach((handle, index) => {
-        handle.parentElement!.parentElement!.getBoundingClientRect = () =>
-          new DOMRect(0, 48 * index, 360, 40);
+        handle.parentElement!.parentElement!.parentElement!.getBoundingClientRect =
+          () => new DOMRect(0, 48 * index, 360, 40);
       });
       fireEvent.change(screen.getAllByLabelText("pi.form.modelId")[0], {
         target: { value: "edited" },
@@ -1258,9 +1258,12 @@ describe("PiProviderForm", () => {
         name: "pi.form.defaultModelSync",
       });
       expect(syncSwitch).not.toBeChecked();
-      expect(screen.getByText("pi.form.defaultModelSyncHint")).toHaveAttribute(
-        "id",
-        "pi-default-model-sync-hint",
+      const helpButton = screen.getByRole("button", {
+        name: "pi.form.defaultModelSync",
+      });
+      expect(helpButton).toBeInTheDocument();
+      expect(screen.getByText("pi.form.defaultModelSyncHint")).toHaveClass(
+        "sr-only",
       );
 
       fireEvent.click(
@@ -1347,6 +1350,7 @@ describe("PiProviderForm", () => {
           "pi.form.defaultModelSyncFailed",
           {
             description: "pi.form.defaultModelSyncFailedHint",
+            closeButton: true,
           },
         ),
       );
@@ -1379,19 +1383,47 @@ describe("PiProviderForm", () => {
       ).not.toBeChecked();
     });
 
+    it("disables and hides the grip handle when there is only one model", () => {
+      renderOrderedProvider({
+        settingsConfig: {
+          ...orderedConfig,
+          models: [completeModel("model-only", "Only Model")],
+        },
+      });
+
+      const handle = screen.getByRole("button", {
+        name: "provider.dragHandle",
+      });
+      expect(handle).toBeDisabled();
+      expect(handle).toHaveClass("disabled:invisible");
+    });
+
     // omp shares this form but was never part of the drag-reorder design, and
     // the switch writes Pi's own settings.json: its model section must stay
     // exactly as it was, with no handle and no switch to drag or sync.
-    it("keeps omp's model list free of handles and the default-model switch", () => {
+    it("keeps omp's model list free of handles and the default-model switch", async () => {
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      const syncRequests: { id: string }[] = [];
+      server.use(
+        http.post(
+          `${TAURI_ENDPOINT}/sync_pi_native_default`,
+          async ({ request }) => {
+            syncRequests.push((await request.json()) as { id: string });
+            return HttpResponse.json(null);
+          },
+        ),
+      );
+
       render(
         <PiProviderForm
           appId="omp"
           providerId="gateway"
           submitLabel="Save omp provider"
-          onSubmit={() => {}}
+          onSubmit={onSubmit}
           onCancel={() => {}}
           initialData={{
             name: "gateway",
+            meta: { piDefaultModelSync: true },
             settingsConfig: {
               baseUrl: "https://gateway.example.com/v1",
               api: "openai-completions",
@@ -1403,7 +1435,7 @@ describe("PiProviderForm", () => {
       );
 
       expect(
-        screen.queryByRole("button", { name: "pi.form.dragHandle" }),
+        screen.queryByRole("button", { name: "provider.dragHandle" }),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByRole("switch", { name: "pi.form.defaultModelSync" }),
@@ -1413,6 +1445,12 @@ describe("PiProviderForm", () => {
       ).toHaveLength(0);
       // The models themselves are still listed and editable.
       expect(screen.getAllByLabelText("pi.form.modelId")).toHaveLength(2);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save omp provider" }),
+      );
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(syncRequests).toEqual([]);
     });
   });
 });

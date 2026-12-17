@@ -478,6 +478,7 @@ function App() {
       ) {
         toast.warning(t("pi.form.defaultModelSyncFailed"), {
           description: t("pi.form.defaultModelSyncFailedHint"),
+          closeButton: true,
         });
       }
     } catch (error) {

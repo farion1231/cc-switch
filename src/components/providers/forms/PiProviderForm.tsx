@@ -25,6 +25,7 @@ import {
   type DragEndEvent,
   type DraggableAttributes,
   type DraggableSyntheticListeners,
+  type Modifier,
 } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -37,6 +38,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
   Form,
@@ -538,9 +540,9 @@ export function PiProviderForm({
   };
   const isDarkMode = useDarkMode();
   // Opt-in on purpose: it rewrites Pi's own settings.json, so it only turns on
-  // when the saved provider already carries an explicit `true`.
+  // when the saved provider already carries an explicit `true` (and never for omp).
   const [piDefaultModelSync, setPiDefaultModelSync] = useState(
-    () => initialData?.meta?.piDefaultModelSync === true,
+    () => !isOmp && initialData?.meta?.piDefaultModelSync === true,
   );
   const initialConfig = useMemo(
     () => asObject(initialData?.settingsConfig),
@@ -1234,6 +1236,7 @@ export function PiProviderForm({
   // neither handles nor the default-model switch (which writes Pi's own
   // settings.json), so its model section renders exactly as it did before.
   const sortableModels = !isOmp;
+  const canDragModels = sortableModels && models.length > 1;
   const modelKeys = useMemo(() => models.map((model) => model.key), [models]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -1588,13 +1591,15 @@ export function PiProviderForm({
         providerKey: providerKey.trim(),
         presetId: selectedPresetId ?? undefined,
         presetCategory: category,
-        meta: buildPiProviderMeta(initialData?.meta, piDefaultModelSync),
+        meta: isOmp
+          ? initialData?.meta
+          : buildPiProviderMeta(initialData?.meta, piDefaultModelSync),
       };
       await onSubmit(values);
       // The save already happened. Its default-model sync is best-effort on the
       // backend, so repeat it here to turn a failed settings.json write into a
       // warning without reporting the (successful) save as failed.
-      if (piDefaultModelSync && values.providerKey) {
+      if (!isOmp && piDefaultModelSync && values.providerKey) {
         await syncPiNativeDefaultAfterSave(values.providerKey, t);
       }
     } catch (error) {
@@ -1757,6 +1762,7 @@ export function PiProviderForm({
                 handle and nothing is draggable, so its layout matches a form without it. */}
             <DndContext
               sensors={sensors}
+              modifiers={verticalOnly}
               collisionDetection={closestCenter}
               onDragEnd={handleModelDragEnd}
             >
@@ -1764,39 +1770,13 @@ export function PiProviderForm({
                 id="pi-models-section"
                 className="space-y-3 border-l border-border pl-3"
               >
-                <div
-                  className={cn(
-                    "flex items-center justify-between gap-3",
-                    sortableModels && "flex-wrap",
-                  )}
-                >
+                <div className="flex items-center justify-between gap-3">
                   <FormLabel
                     className={canSkipModels ? undefined : REQUIRED_LABEL}
                   >
                     {t("opencode.models", { defaultValue: "模型配置" })}
                   </FormLabel>
-                  <div
-                    className={cn(
-                      "flex gap-1",
-                      sortableModels && "flex-wrap items-center gap-3",
-                    )}
-                  >
-                    {sortableModels && (
-                      <div className="flex items-center gap-2">
-                        <Switch
-                          id="pi-default-model-sync"
-                          checked={piDefaultModelSync}
-                          onCheckedChange={setPiDefaultModelSync}
-                          aria-describedby="pi-default-model-sync-hint"
-                        />
-                        <Label
-                          htmlFor="pi-default-model-sync"
-                          className="cursor-pointer text-sm font-normal"
-                        >
-                          {t("pi.form.defaultModelSync")}
-                        </Label>
-                      </div>
-                    )}
+                  <div className="flex gap-1">
                     <FetchedModelPicker
                       models={fetchedModels}
                       configuredModelIds={models.map((model) => model.id)}
@@ -1822,12 +1802,24 @@ export function PiProviderForm({
                   </div>
                 </div>
                 {sortableModels && (
-                  <p
-                    id="pi-default-model-sync-hint"
-                    className="px-1 text-xs text-muted-foreground"
-                  >
-                    {t("pi.form.defaultModelSyncHint")}
-                  </p>
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-0.5">
+                      <Label
+                        htmlFor="pi-default-model-sync"
+                        className="cursor-pointer text-sm font-normal text-fg-1"
+                      >
+                        {t("pi.form.defaultModelSync")}
+                      </Label>
+                      <HelpTip title={t("pi.form.defaultModelSync")}>
+                        {t("pi.form.defaultModelSyncHint")}
+                      </HelpTip>
+                    </div>
+                    <Switch
+                      id="pi-default-model-sync"
+                      checked={piDefaultModelSync}
+                      onCheckedChange={setPiDefaultModelSync}
+                    />
+                  </div>
                 )}
                 {models.length === 0 ? (
                   <NoModels
@@ -1838,11 +1830,15 @@ export function PiProviderForm({
                   <SortableContext
                     items={modelKeys}
                     strategy={verticalListSortingStrategy}
-                    disabled={isOmp}
+                    disabled={!canDragModels}
                   >
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 px-1 text-xs text-fg-2">
-                        <span className={sortableModels ? "w-20" : "w-9"} />
+                        <span
+                          className={
+                            sortableModels ? "w-12 shrink-0" : "w-9 shrink-0"
+                          }
+                        />
                         <span className={cn("flex-1", REQUIRED_LABEL)}>
                           {t("pi.form.modelId")}
                         </span>
@@ -1879,47 +1875,79 @@ export function PiProviderForm({
                           <SortablePiModelRow
                             key={model.key}
                             id={model.key}
+                            canDrag={canDragModels}
                             className="space-y-2"
                           >
-                            {({ attributes, listeners, isDragging }) => (
+                            {({
+                              setActivatorNodeRef,
+                              attributes,
+                              listeners,
+                              isDragging,
+                            }) => (
                               <>
                                 <div className="flex items-start gap-2">
-                                  {sortableModels && (
-                                    <button
+                                  {sortableModels ? (
+                                    <div className="flex shrink-0 items-center">
+                                      <button
+                                        ref={setActivatorNodeRef}
+                                        type="button"
+                                        disabled={!canDragModels}
+                                        className={cn(
+                                          "flex h-9 w-5 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-3 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing disabled:invisible",
+                                          isDragging &&
+                                            "cursor-grabbing text-primary",
+                                        )}
+                                        aria-label={t("provider.dragHandle")}
+                                        {...attributes}
+                                        {...listeners}
+                                      >
+                                        <GripVertical className="h-4 w-4" />
+                                      </button>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        onClick={() =>
+                                          toggleModelDetails(model.key)
+                                        }
+                                        aria-label={t(
+                                          "pi.form.toggleModelDetails",
+                                          {
+                                            defaultValue: "展开或收起模型详情",
+                                          },
+                                        )}
+                                        className="h-9 w-7 shrink-0"
+                                      >
+                                        <ChevronRight
+                                          className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                                            isExpanded ? "rotate-90" : ""
+                                          }`}
+                                        />
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <Button
                                       type="button"
-                                      className={cn(
-                                        "flex h-9 w-9 shrink-0 cursor-grab items-center justify-center rounded-md text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing",
-                                        isDragging &&
-                                          "cursor-grabbing text-primary",
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() =>
+                                        toggleModelDetails(model.key)
+                                      }
+                                      aria-label={t(
+                                        "pi.form.toggleModelDetails",
+                                        {
+                                          defaultValue: "展开或收起模型详情",
+                                        },
                                       )}
-                                      aria-label={t("pi.form.dragHandle")}
-                                      {...attributes}
-                                      {...listeners}
+                                      className="h-9 w-9 shrink-0"
                                     >
-                                      <GripVertical className="h-4 w-4" />
-                                    </button>
+                                      <ChevronRight
+                                        className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                                          isExpanded ? "rotate-90" : ""
+                                        }`}
+                                      />
+                                    </Button>
                                   )}
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={() =>
-                                      toggleModelDetails(model.key)
-                                    }
-                                    aria-label={t(
-                                      "pi.form.toggleModelDetails",
-                                      {
-                                        defaultValue: "展开或收起模型详情",
-                                      },
-                                    )}
-                                    className="h-9 w-9 shrink-0"
-                                  >
-                                    <ChevronRight
-                                      className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
-                                        isExpanded ? "rotate-90" : ""
-                                      }`}
-                                    />
-                                  </Button>
                                   <div className="min-w-0 flex-1 space-y-1">
                                     <div className="flex gap-1">
                                       <ImeSafeInput
@@ -1993,7 +2021,7 @@ export function PiProviderForm({
                                   <div
                                     className={cn(
                                       "grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2",
-                                      sortableModels ? "ml-20" : "ml-9",
+                                      sortableModels ? "ml-12" : "ml-9",
                                     )}
                                   >
                                     <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
@@ -2510,7 +2538,10 @@ export function PiProviderForm({
   );
 }
 
+const verticalOnly: Modifier[] = [({ transform }) => ({ ...transform, x: 0 })];
+
 interface PiModelDragHandle {
+  setActivatorNodeRef: (element: HTMLElement | null) => void;
   attributes: DraggableAttributes;
   listeners: DraggableSyntheticListeners;
   isDragging: boolean;
@@ -2523,23 +2554,26 @@ interface PiModelDragHandle {
  */
 function SortablePiModelRow({
   id,
+  canDrag,
   className,
   children,
 }: {
   id: string;
+  canDrag: boolean;
   className?: string;
   children: (handle: PiModelDragHandle) => ReactNode;
 }) {
   const {
     setNodeRef,
+    setActivatorNodeRef,
     attributes,
     listeners,
     transform,
     transition,
     isDragging,
-  } = useSortable({ id });
+  } = useSortable({ id, disabled: !canDrag });
   const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Translate.toString(transform),
     transition,
   };
 
@@ -2547,9 +2581,12 @@ function SortablePiModelRow({
     <div
       ref={setNodeRef}
       style={style}
-      className={cn(className, isDragging && "relative z-10 opacity-70")}
+      className={cn(
+        className,
+        isDragging && "relative z-10 rounded-control bg-surface shadow-v7-md",
+      )}
     >
-      {children({ attributes, listeners, isDragging })}
+      {children({ setActivatorNodeRef, attributes, listeners, isDragging })}
     </div>
   );
 }

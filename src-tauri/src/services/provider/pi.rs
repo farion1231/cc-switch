@@ -159,11 +159,12 @@ pub(super) fn update(
         }
         return Err(error);
     }
-    // An explicit form save is the user's consent: the persisted switch alone
-    // decides whether Pi's default follows, even for a provider that is not
-    // live in models.json yet. Copying a card never comes through here; it is
-    // saved database-only by `add`, which keeps the sync off.
-    sync_pi_native_default(&provider).ok();
+    // Only a provider that is live in models.json can be Pi's default; a
+    // disabled provider persists the switch in the database and syncs once
+    // enabled.
+    if previous_native.is_some() {
+        sync_pi_native_default(&provider).ok();
+    }
     Ok(true)
 }
 
@@ -243,14 +244,18 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
 /// already synced, this only confirms the stored values.
 ///
 /// The provider is re-read from the database so only the persisted switch can
-/// authorize the write; the request itself is taken as the user's explicit
-/// save, so live membership in models.json is not required.
+/// authorize the write, and it is a no-op when the provider is not currently
+/// live in `models.json` (so saving or renaming a disabled provider never writes
+/// a dangling default).
 pub(super) fn sync_native_default(state: &AppState, id: &str) -> Result<(), AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app(PI_APP));
     let provider = state
         .db
         .get_provider_by_id(id, &AppType::Pi)?
         .ok_or_else(|| AppError::InvalidInput(format!("Pi provider '{id}' not found")))?;
+    if !crate::pi_config::pi_provider_exists(id)? {
+        return Ok(());
+    }
     sync_pi_native_default(&provider).map_err(AppError::Config)
 }
 
@@ -1108,7 +1113,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn default_model_sync_follows_explicit_saves_of_a_disabled_provider() {
+    fn default_model_sync_skips_disabled_providers_until_enabled() {
         let _agent = TestAgentDir::new();
         let state = state();
 
@@ -1119,15 +1124,11 @@ mod tests {
             false,
         )
         .expect("save a database-only provider");
+        assert_eq!(pi_defaults(), None);
+
         ProviderService::sync_pi_native_default(&state, "cc-switch-test")
-            .expect("an explicit sync request for a disabled provider writes the default");
-        assert_eq!(
-            pi_defaults(),
-            Some((
-                Some("cc-switch-test".to_string()),
-                Some("model-a".to_string())
-            ))
-        );
+            .expect("sync request for a disabled provider is a no-op");
+        assert_eq!(pi_defaults(), None);
 
         ProviderService::update(
             &state,
@@ -1139,20 +1140,25 @@ mod tests {
         assert!(!crate::pi_config::pi_provider_exists("cc-switch-test").unwrap());
         assert_eq!(
             pi_defaults(),
-            Some((
-                Some("cc-switch-test".to_string()),
-                Some("model-b".to_string())
-            )),
-            "the explicit form save is the user's consent, live or not"
+            None,
+            "disabled providers must not write a dangling default before being enabled"
         );
 
-        let result = ProviderService::switch(&state, AppType::Pi, "cc-switch-test")
+        let mut renamed = synced_input(&["model-b"], Some(true));
+        renamed.id = "cc-switch-renamed".to_string();
+        ProviderService::update(&state, AppType::Pi, Some("cc-switch-test"), renamed)
+            .expect("rename the disabled provider");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-renamed")
+            .expect("sync request after renaming a disabled provider is a no-op");
+        assert_eq!(pi_defaults(), None);
+
+        let result = ProviderService::switch(&state, AppType::Pi, "cc-switch-renamed")
             .expect("enable provider");
         assert!(result.warnings.is_empty());
         assert_eq!(
             pi_defaults(),
             Some((
-                Some("cc-switch-test".to_string()),
+                Some("cc-switch-renamed".to_string()),
                 Some("model-b".to_string())
             )),
             "enabling syncs the latest first model"
