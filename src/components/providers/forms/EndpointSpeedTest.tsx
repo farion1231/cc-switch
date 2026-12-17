@@ -29,6 +29,7 @@ const ENDPOINT_TIMEOUT_SECS: Record<AppId, number> = {
   workbuddy: 8,
   codebuddy: 8,
   zcode: 8,
+  stepcode: 8,
 };
 
 interface TestResult {

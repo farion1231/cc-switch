@@ -17,6 +17,7 @@ fn current_state(state: &AppState) -> Result<PiCurrentState, AppError> {
     Ok(PiCurrentState {
         enabled_provider_ids,
         default_provider_id,
+        default_model: None,
     })
 }
 

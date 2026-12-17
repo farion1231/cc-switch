@@ -502,6 +502,7 @@ impl SkillService {
             AppType::Copilot,
             AppType::WorkBuddy,
             AppType::Codebuddy,
+            AppType::StepCode,
         ] {
             if skill.apps.is_enabled_for(&app) {
                 let destination =
@@ -525,7 +526,8 @@ impl SkillService {
             || skill.apps.dsh
             || skill.apps.copilot
             || skill.apps.workbuddy
-            || skill.apps.codebuddy)
+            || skill.apps.codebuddy
+            || skill.apps.stepcode)
         {
             Self::replace_dir_staged(&source, &dest)?;
         }
@@ -538,6 +540,7 @@ impl SkillService {
             || skill.apps.copilot
             || skill.apps.workbuddy
             || skill.apps.codebuddy
+            || skill.apps.stepcode
         {
             &source
         } else {
@@ -585,6 +588,7 @@ impl SkillService {
             || skill.apps.copilot
             || skill.apps.workbuddy
             || skill.apps.codebuddy
+            || skill.apps.stepcode
         {
             Self::update_managed_skill_files(
                 &source,
@@ -599,6 +603,7 @@ impl SkillService {
                     AppType::Copilot,
                     AppType::WorkBuddy,
                     AppType::Codebuddy,
+                    AppType::StepCode,
                 ]
                 .iter()
                 .filter(|app| skill.apps.is_enabled_for(app))
@@ -642,6 +647,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::StepCode
             ) {
                 continue;
             }
@@ -654,7 +660,7 @@ impl SkillService {
         Ok(updated_skill)
     }
 
-    /// 更新时检查一个应用目录里的同名条目。Pi / Omp 的技能目录常由 Pi 自己管理，同名
+    /// 更新时检查一个应用目录里的同名条目。Pi / Omp / Step Code 的技能目录可能由外部工具管理，同名
     /// 条目可能是指向别处（如 `~/.agents/skills/`）的软链或用户自己的目录：这类条目不归
     /// CC Switch，跳过不刷新，其余应用照常更新，而不是让整个更新失败（#6675）。其他应用
     /// 仍按原规则拒绝。
@@ -665,7 +671,7 @@ impl SkillService {
         directory: &str,
     ) -> Result<Option<PiSkillDeployment>> {
         match Self::inspect_pi_skill_destination(source, destination, directory, app) {
-            Err(error) if matches!(app, AppType::Pi | AppType::Omp) => {
+            Err(error) if matches!(app, AppType::Pi | AppType::Omp | AppType::StepCode) => {
                 log::warn!(
                     "跳过更新 {:?} 中不受 CC Switch 管理的同名 Skill {}: {error}",
                     app,

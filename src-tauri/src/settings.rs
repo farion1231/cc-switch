@@ -97,6 +97,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub stepcode: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +123,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            stepcode: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::StepCode => self.stepcode,
         }
     }
 }
@@ -726,6 +730,8 @@ pub struct AppSettings {
     pub kimi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepcode_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
@@ -916,6 +922,7 @@ impl Default for AppSettings {
             mcode_config_dir: None,
             kimi_config_dir: None,
             omp_config_dir: None,
+            stepcode_config_dir: None,
             dsh_config_dir: None,
             agy_config_dir: None,
             copilot_config_dir: None,
@@ -976,6 +983,7 @@ impl AppSettings {
             &mut self.mcode_config_dir,
             &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
+            &mut self.stepcode_config_dir,
             &mut self.dsh_config_dir,
             &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
@@ -1552,6 +1560,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::StepCode => &settings.stepcode_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1653,7 +1662,8 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => None,
+        | AppType::Qoder
+        | AppType::StepCode => None,
     }
 }
 
@@ -1682,7 +1692,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => {}
+        | AppType::Qoder
+        | AppType::StepCode => {}
     })
 }
 
@@ -1867,6 +1878,7 @@ mod tests {
             mcode_config_dir: Some("/custom/mcode".into()),
             kimi_config_dir: Some("/custom/kimi".into()),
             omp_config_dir: Some("/custom/omp".into()),
+            stepcode_config_dir: Some("/custom/stepcode".into()),
             dsh_config_dir: Some("/custom/dsh".into()),
             agy_config_dir: Some("/custom/agy".into()),
             copilot_config_dir: Some("/custom/copilot".into()),
@@ -1914,6 +1926,7 @@ mod tests {
             (AppType::Codebuddy, "codebuddy"),
             (AppType::ZCode, "zcode"),
             (AppType::Qoder, "qoder"),
+            (AppType::StepCode, "stepcode"),
         ] {
             poison();
             assert_eq!(
@@ -2007,6 +2020,7 @@ mod tests {
             "mcodeConfigDir",
             "kimiConfigDir",
             "ompConfigDir",
+            "stepcodeConfigDir",
             "dshConfigDir",
             "agyConfigDir",
             "copilotConfigDir",

@@ -1370,6 +1370,7 @@ describe("AppsPage installation channels", () => {
       copilot: [7, 7, 6],
       qoder: [6, 6, qoderWindowsCount],
       qodercn: [5, 5, qoderWindowsCount],
+      step: [1, 1, 1],
       workbuddy: [0, 0, 0],
       "claude-desktop": [1, 0, 1],
       zcode: [1, 1, 1],
