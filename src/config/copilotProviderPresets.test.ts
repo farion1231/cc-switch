@@ -45,10 +45,10 @@ describe("copilotProviderPresets", () => {
     );
     expect(withLimits.some((m) => m.maxContextWindowTokens! > 0)).toBe(true);
     expect(withLimits.some((m) => m.maxOutputTokens! > 0)).toBe(true);
-    const kimi = copilotProviderPresets.find(
-      (preset) => preset.providerKey === "kimi",
+    const tencent = copilotProviderPresets.find((preset) =>
+      preset.settingsConfig.models.some(({ id }) => id === "kimi-k2.7-code"),
     )!;
-    const code = kimi.settingsConfig.models.find(
+    const code = tencent.settingsConfig.models.find(
       ({ id }) => id === "kimi-k2.7-code",
     );
     expect(code?.maxContextWindowTokens).toBe(262144);

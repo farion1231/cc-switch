@@ -151,34 +151,10 @@ const kimiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
     cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
   },
   {
-    id: "kimi-k2.7-code",
-    name: "Kimi K2.7 Code",
-    contextWindow: 262144,
-    cost: { input: 0.95, output: 4, cacheRead: 0.19 },
-  },
-  {
     id: "kimi-k3",
     name: "Kimi K3",
     contextWindow: 1048576,
     cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 },
-  },
-  {
-    id: "kimi-k2.7-code-highspeed",
-    name: "Kimi K2.7 Code HighSpeed",
-    reasoning: true,
-    input: ["text", "image"],
-    contextWindow: 262144,
-    maxTokens: 262144,
-    cost: { input: 1.9, output: 8, cacheRead: 0.38 },
-  },
-  {
-    id: "kimi-k2.6",
-    name: "Kimi K2.6",
-    reasoning: true,
-    input: ["text", "image"],
-    contextWindow: 262144,
-    maxTokens: 262144,
-    cost: { input: 0.95, output: 4, cacheRead: 0.16 },
   },
 ];
 

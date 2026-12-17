@@ -120,15 +120,6 @@ const kimiModels = (): PiPresetModel[] => [
     }),
     compat: { ...KIMI_K3_COMPAT },
   },
-  piModel("moonshotai/kimi-k2.7-code", {
-    id: "kimi-k2.7-code",
-    thinkingProfile: "offUnsupported",
-  }),
-  piModel("moonshotai/kimi-k2.7-code-highspeed", {
-    id: "kimi-k2.7-code-highspeed",
-    thinkingProfile: "offUnsupported",
-  }),
-  piModel("moonshotai/kimi-k2.6", { id: "kimi-k2.6" }),
 ];
 
 const kimiForCodingModels = (): PiPresetModel[] => [

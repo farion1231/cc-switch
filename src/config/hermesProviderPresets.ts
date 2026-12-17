@@ -126,14 +126,7 @@ const kimiModels = (): HermesModel[] => [
     name: "Kimi K3.1 Pro",
     context_length: 1048576,
   },
-  { id: "kimi-k2.7-code", name: "Kimi K2.7 Code" },
   { id: "kimi-k3", name: "Kimi K3", context_length: 1048576 },
-  {
-    id: "kimi-k2.7-code-highspeed",
-    name: "Kimi K2.7 Code HighSpeed",
-    context_length: 262144,
-  },
-  { id: "kimi-k2.6", name: "Kimi K2.6", context_length: 262144 },
 ];
 
 const packyCodeModels = (): HermesModel[] => [

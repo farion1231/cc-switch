@@ -76,6 +76,14 @@ const isMcodeCompatEntry = ([key, value]: [string, unknown]) =>
     : typeof value === "string" &&
       (MCODE_COMPAT_ENUMS[key]?.includes(value) ?? false);
 
+// Kimi's progressive tool loading, which MCode (checked up to 0.8.8) does not
+// know. It is only an optimization, so drop the key and keep the model.
+function mcodeModel(model: PiPresetModel): PiPresetModel {
+  if (model.compat?.deferredToolsMode === undefined) return model;
+  const { deferredToolsMode: _dropped, ...compat } = model.compat;
+  return { ...model, compat };
+}
+
 // MCode would silently drop any other key, so a model relying on one is skipped.
 const isMcodeCompatible = (model: PiPresetModel) =>
   Object.entries(model.compat ?? {}).every(isMcodeCompatEntry);
@@ -132,7 +140,7 @@ export const mcodeProviderPresets: McodeProviderPreset[] =
     const config = preset.settingsConfig;
     const api = MCODE_API_FORMATS.find((format) => format === config.api);
     if (!api || config.compat) return [];
-    const models = config.models.filter(isMcodeCompatible);
+    const models = config.models.map(mcodeModel).filter(isMcodeCompatible);
     if (models.length === 0) return [];
     return [
       {
