@@ -21,6 +21,9 @@ use std::{
 /// Serializes CC Switch's own read-modify-write cycles on `models.json`.
 static MODELS_LOCK: Mutex<()> = Mutex::new(());
 
+/// Serializes CC Switch's own read-modify-write cycles on `settings.json`.
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
 /// Prefix CodeBuddy shows for models.json entries (e.g. in `--help` and `/model`).
 const CUSTOM_MODEL_PREFIX: &str = "custom-local:";
 
@@ -295,6 +298,65 @@ pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
     write_entry(&config_path(), &settings_path(), id, None, false)
 }
 
+/// Clear a site-bound official `model` from `settings.json` on cross-site account switches
+/// while preserving custom models (`custom-local:*` or `models.json` entries), `default-model` /
+/// `auto`, and all other settings/comments. Returns `true` when `settings.json` was modified.
+pub(crate) fn clear_non_custom_default_model_in(config_dir: &Path) -> Result<bool, AppError> {
+    let settings_path = config_dir.join("settings.json");
+    let models_path = config_dir.join("models.json");
+    let _guard = SETTINGS_LOCK
+        .lock()
+        .map_err(|_| AppError::Message("CodeBuddy settings.json lock poisoned".into()))?;
+    if !settings_path.exists() {
+        return Ok(false);
+    }
+    let text = read_text(&settings_path)?;
+    let source = text.trim_start_matches('\u{feff}');
+    if source.trim().is_empty() {
+        return Ok(false);
+    }
+    let mut document = JsoncDocument::parse(source)?;
+    let Some(model) = document
+        .value()
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    else {
+        return Ok(false);
+    };
+
+    if model.eq_ignore_ascii_case("default-model") || model.eq_ignore_ascii_case("auto") {
+        return Ok(false);
+    }
+    if model
+        .as_bytes()
+        .get(..CUSTOM_MODEL_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(CUSTOM_MODEL_PREFIX.as_bytes()))
+    {
+        return Ok(false);
+    }
+    if models_path.exists()
+        && read_document(&models_path)
+            .and_then(|doc| providers_in(doc.value()))
+            .is_ok_and(|providers| providers.contains_key(model))
+    {
+        return Ok(false);
+    }
+
+    let mut desired = document.value().clone();
+    desired
+        .as_object_mut()
+        .expect("JsoncDocument root is an object")
+        .remove("model");
+    if !document.apply(&desired)? {
+        return Ok(false);
+    }
+    let updated = document.validated_source()?;
+    atomic_write_private(&settings_path, updated.as_bytes())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,5 +601,102 @@ mod tests {
         assert_eq!(data_dir(), override_dir);
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    fn clear_non_custom_default_model_removes_official_model_and_preserves_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let original = concat!(
+            "{\n",
+            "  // user comment\n",
+            "  \"model\": \"hy4flash-free\",\n",
+            "  \"modelContextWindows\": {\"deepseek-v4.1-flash\": 128000},\n",
+            "  \"env\": {\"FOO\": \"bar\"}\n",
+            "}\n"
+        );
+        fs::write(&settings, original).unwrap();
+
+        assert!(clear_non_custom_default_model_in(dir.path()).unwrap());
+
+        let updated = fs::read_to_string(&settings).unwrap();
+        assert!(updated.contains("// user comment"));
+        let parsed = JsoncDocument::parse(&updated).unwrap().value().clone();
+        assert!(parsed.get("model").is_none());
+        assert_eq!(
+            parsed["modelContextWindows"]["deepseek-v4.1-flash"],
+            json!(128000)
+        );
+        assert_eq!(parsed["env"]["FOO"], json!("bar"));
+
+        // Second call is a no-op
+        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn clear_non_custom_default_model_preserves_custom_and_auto_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let models = dir.path().join("models.json");
+        write_entry(
+            &models,
+            &settings,
+            "my-model",
+            Some(model("https://api.example.com/v1/chat/completions")),
+            false,
+        )
+        .unwrap();
+
+        for keep in [
+            "default-model",
+            "auto",
+            "Auto",
+            "custom-local:my-model",
+            "CUSTOM-LOCAL:anything",
+            "my-model",
+        ] {
+            let content = json!({ "model": keep }).to_string();
+            fs::write(&settings, &content).unwrap();
+            assert!(
+                !clear_non_custom_default_model_in(dir.path()).unwrap(),
+                "expected {keep} to be preserved"
+            );
+            assert_eq!(fs::read_to_string(&settings).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn clear_non_custom_default_model_handles_absent_empty_and_invalid_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+
+        let settings = dir.path().join("settings.json");
+        fs::write(&settings, "  \n").unwrap();
+        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+
+        fs::write(&settings, r#"{"language":"zh"}"#).unwrap();
+        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+
+        let invalid = "{not valid json";
+        fs::write(&settings, invalid).unwrap();
+        assert!(clear_non_custom_default_model_in(dir.path()).is_err());
+        assert_eq!(fs::read_to_string(&settings).unwrap(), invalid);
+    }
+
+    #[test]
+    fn clear_non_custom_default_model_handles_multibyte_utf8_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        fs::write(
+            &settings,
+            r#"{"model":"自定义模型名称测试","language":"zh"}"#,
+        )
+        .unwrap();
+
+        assert!(clear_non_custom_default_model_in(dir.path()).unwrap());
+
+        let parsed: Value = serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+        assert!(parsed.get("model").is_none());
+        assert_eq!(parsed["language"], "zh");
     }
 }

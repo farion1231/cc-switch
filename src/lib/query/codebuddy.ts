@@ -25,7 +25,7 @@ export function useCodebuddyAccountSwitch() {
       toast.success(
         t("codebuddy.official.switched", {
           defaultValue:
-            "CodeBuddy 已切换到 {{name}}。正在运行的 CodeBuddy 会自动换过去，新开的也会用它。",
+            "CodeBuddy 已切换到 {{name}}。新开的会使用这个账号；跨站点切换（如国内版 ↔ 国际版）时，请重启正在运行的 CodeBuddy。",
           name: login,
         }),
         { closeButton: true },
@@ -78,7 +78,7 @@ export function useCodebuddyOfficialCards(enabled: boolean): {
       toast.success(
         t("codebuddy.official.added", {
           defaultValue:
-            "已添加 {{name}}，CodeBuddy 已登录这个账号。正在运行的 CodeBuddy 会自动换过去，新开的也会用它。",
+            "已添加 {{name}}，CodeBuddy 已登录这个账号。新开的会使用这个账号；跨站点切换（如国内版 ↔ 国际版）时，请重启正在运行的 CodeBuddy。",
           name: provider.name,
         }),
         { closeButton: true },
