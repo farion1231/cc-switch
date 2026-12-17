@@ -1731,7 +1731,7 @@ pub fn desktop_status() -> crate::desktop_app::DesktopAppStatus {
 
 /// Linux 桌面版只有 AppImage，放在哪由用户定；它每次启动都把 `deepseek-harness/launch`
 /// 链接指向自己。AppImage 没有版本文件可读，版本留空。
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(all(unix, any(not(target_os = "macos"), test)))]
 fn desktop_appimage(data_home: &Path) -> Option<crate::desktop_app::DetectedApp> {
     let image = fs::canonicalize(data_home.join("deepseek-harness/launch")).ok()?;
     image.is_file().then_some((image, None))
