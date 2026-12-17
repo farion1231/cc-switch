@@ -2617,6 +2617,7 @@
     "cacheWriteCost": "Önbellek Oluşturma",
     "deleteConfirmTitle": "Silmeyi Onayla",
     "deleteConfirmDesc": "Bu model fiyatını silmek istediğinizden emin misiniz? Bu eylem geri alınamaz.",
+    "deletePricingFailed": "Model fiyatı silinemedi: {{error}}",
     "queryFailed": "Sorgu başarısız oldu",
     "refreshUsage": "Kullanımı yenile",
     "planUsage": "Kullanım planı",

@@ -2704,6 +2704,7 @@
     "cacheWriteCost": "Cache-Erstellung",
     "deleteConfirmTitle": "Löschen bestätigen",
     "deleteConfirmDesc": "Möchten Sie diesen Modellpreis wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "deletePricingFailed": "Modellpreis konnte nicht gelöscht werden: {{error}}",
     "queryFailed": "Abfrage fehlgeschlagen",
     "refreshUsage": "Nutzung aktualisieren",
     "planUsage": "Tarifnutzung",

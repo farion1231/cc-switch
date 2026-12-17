@@ -2703,6 +2703,7 @@
     "cacheWriteCost": "Создание кэша",
     "deleteConfirmTitle": "Подтвердите удаление",
     "deleteConfirmDesc": "Вы уверены, что хотите удалить эти тарифы модели? Это действие нельзя отменить.",
+    "deletePricingFailed": "Не удалось удалить цену модели: {{error}}",
     "queryFailed": "Запрос не выполнен",
     "refreshUsage": "Обновить статистику",
     "planUsage": "План использования",
