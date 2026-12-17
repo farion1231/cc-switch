@@ -298,10 +298,88 @@ pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
     write_entry(&config_path(), &settings_path(), id, None, false)
 }
 
-/// Clear a site-bound official `model` from `settings.json` on cross-site account switches
-/// while preserving custom models (`custom-local:*` or `models.json` entries), `default-model` /
-/// `auto`, and all other settings/comments. Returns `true` when `settings.json` was modified.
-pub(crate) fn clear_non_custom_default_model_in(config_dir: &Path) -> Result<bool, AppError> {
+const GENERIC_MODEL_SELECTORS: &[&str] = &[
+    "default-model",
+    "default",
+    "auto",
+    "fast-model",
+    "balanced-model",
+    "primary-model",
+    "deep-model",
+];
+
+fn models_json_defines_model(models_path: &Path, model: &str) -> Result<bool, AppError> {
+    let text = read_text(models_path)?;
+    let source = text.trim_start_matches('\u{feff}');
+    if source.trim().is_empty() {
+        return Ok(false);
+    }
+    let parsed: Value = serde_json::from_str(source).map_err(|error| {
+        AppError::Config(format!("CodeBuddy models.json is not valid JSON: {error}"))
+    })?;
+    let entries: &[Value] = match &parsed {
+        Value::Array(entries) => entries.as_slice(),
+        Value::Object(map) => match map.get("models") {
+            None | Some(Value::Null) => &[],
+            Some(Value::Array(entries)) => entries.as_slice(),
+            Some(_) => {
+                return Err(AppError::Config(
+                    "CodeBuddy models.json \"models\" must be an array".into(),
+                ))
+            }
+        },
+        _ => {
+            return Err(AppError::Config(
+                "CodeBuddy models.json must be a JSON object or array".into(),
+            ))
+        }
+    };
+
+    Ok(entries.iter().any(|entry| {
+        let Some(obj) = entry.as_object() else {
+            return false;
+        };
+        if obj
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|id| id == model)
+        {
+            return true;
+        }
+        if obj
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|name| name == model)
+        {
+            return true;
+        }
+        obj.get("aliases")
+            .and_then(Value::as_array)
+            .is_some_and(|aliases| {
+                aliases
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .any(|alias| alias == model)
+            })
+    }))
+}
+
+/// Clear a site-bound official `model` from `settings.json` on cross-site account switches when
+/// `should_clear(model)` confirms it is unavailable on the target site, while always preserving
+/// generic selectors (`default-model` / `default` / `auto` / etc.), custom models
+/// (`custom-local:*` or `models.json` entries matched by `id`, `name`, or `aliases`, failing
+/// closed if `models.json` cannot be read or parsed), and all other settings/comments.
+/// Returns `true` when `settings.json` was modified.
+pub(crate) fn clear_default_model_in_if<F>(
+    config_dir: &Path,
+    should_clear: F,
+) -> Result<bool, AppError>
+where
+    F: FnOnce(&str) -> bool,
+{
     let settings_path = config_dir.join("settings.json");
     let models_path = config_dir.join("models.json");
     let _guard = SETTINGS_LOCK
@@ -326,7 +404,10 @@ pub(crate) fn clear_non_custom_default_model_in(config_dir: &Path) -> Result<boo
         return Ok(false);
     };
 
-    if model.eq_ignore_ascii_case("default-model") || model.eq_ignore_ascii_case("auto") {
+    if GENERIC_MODEL_SELECTORS
+        .iter()
+        .any(|selector| model.eq_ignore_ascii_case(selector))
+    {
         return Ok(false);
     }
     if model
@@ -336,11 +417,19 @@ pub(crate) fn clear_non_custom_default_model_in(config_dir: &Path) -> Result<boo
     {
         return Ok(false);
     }
-    if models_path.exists()
-        && read_document(&models_path)
-            .and_then(|doc| providers_in(doc.value()))
-            .is_ok_and(|providers| providers.contains_key(model))
-    {
+    if models_path.exists() {
+        match models_json_defines_model(&models_path, model) {
+            Ok(true) => return Ok(false),
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!(
+                    "[CodebuddyConfig] Failed to read/parse models.json; preserving settings.json model to avoid deleting a custom model: {error}"
+                );
+                return Ok(false);
+            }
+        }
+    }
+    if !should_clear(model) {
         return Ok(false);
     }
 
@@ -604,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn clear_non_custom_default_model_removes_official_model_and_preserves_comments() {
+    fn clear_default_model_removes_confirmed_official_model_and_preserves_comments() {
         let dir = tempfile::tempdir().unwrap();
         let settings = dir.path().join("settings.json");
         let original = concat!(
@@ -617,7 +706,7 @@ mod tests {
         );
         fs::write(&settings, original).unwrap();
 
-        assert!(clear_non_custom_default_model_in(dir.path()).unwrap());
+        assert!(clear_default_model_in_if(dir.path(), |m| m == "hy4flash-free").unwrap());
 
         let updated = fs::read_to_string(&settings).unwrap();
         assert!(updated.contains("// user comment"));
@@ -630,11 +719,11 @@ mod tests {
         assert_eq!(parsed["env"]["FOO"], json!("bar"));
 
         // Second call is a no-op
-        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+        assert!(!clear_default_model_in_if(dir.path(), |_| true).unwrap());
     }
 
     #[test]
-    fn clear_non_custom_default_model_preserves_custom_and_auto_models() {
+    fn clear_default_model_preserves_selectors_custom_models_and_predicate_false() {
         let dir = tempfile::tempdir().unwrap();
         let settings = dir.path().join("settings.json");
         let models = dir.path().join("models.json");
@@ -649,8 +738,13 @@ mod tests {
 
         for keep in [
             "default-model",
+            "default",
             "auto",
             "Auto",
+            "fast-model",
+            "balanced-model",
+            "primary-model",
+            "deep-model",
             "custom-local:my-model",
             "CUSTOM-LOCAL:anything",
             "my-model",
@@ -658,43 +752,111 @@ mod tests {
             let content = json!({ "model": keep }).to_string();
             fs::write(&settings, &content).unwrap();
             assert!(
-                !clear_non_custom_default_model_in(dir.path()).unwrap(),
-                "expected {keep} to be preserved"
+                !clear_default_model_in_if(dir.path(), |_| true).unwrap(),
+                "expected {keep} to be preserved even when predicate is true"
             );
             assert_eq!(fs::read_to_string(&settings).unwrap(), content);
         }
+
+        // Shared/unconfirmed models are preserved when predicate returns false
+        let shared = r#"{"model":"deepseek-v4.1-flash"}"#;
+        fs::write(&settings, shared).unwrap();
+        assert!(!clear_default_model_in_if(dir.path(), |_| false).unwrap());
+        assert_eq!(fs::read_to_string(&settings).unwrap(), shared);
     }
 
     #[test]
-    fn clear_non_custom_default_model_handles_absent_empty_and_invalid_files() {
+    fn clear_default_model_preserves_top_level_array_name_aliases_and_malformed_models_json() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+        let settings = dir.path().join("settings.json");
+        let models = dir.path().join("models.json");
+
+        // Top-level array + name + aliases
+        fs::write(
+            &models,
+            json!([
+                {
+                    "id": "array-model-id",
+                    "name": "Friendly Display Name",
+                    "aliases": ["fast-alias", "alt-alias"],
+                    "url": "https://api.example.com/v1/chat/completions",
+                    "apiKey": "test-key"
+                }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+
+        for keep in ["array-model-id", "Friendly Display Name", "fast-alias"] {
+            let content = json!({ "model": keep }).to_string();
+            fs::write(&settings, &content).unwrap();
+            assert!(
+                !clear_default_model_in_if(dir.path(), |_| true).unwrap(),
+                "expected {keep} from top-level array models.json to be preserved"
+            );
+            assert_eq!(fs::read_to_string(&settings).unwrap(), content);
+        }
+
+        // Object format with name + aliases
+        fs::write(
+            &models,
+            json!({
+                "models": [
+                    {
+                        "id": "obj-model-id",
+                        "name": "Object Friendly Name",
+                        "aliases": ["obj-alias"]
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        for keep in ["obj-model-id", "Object Friendly Name", "obj-alias"] {
+            let content = json!({ "model": keep }).to_string();
+            fs::write(&settings, &content).unwrap();
+            assert!(!clear_default_model_in_if(dir.path(), |_| true).unwrap());
+            assert_eq!(fs::read_to_string(&settings).unwrap(), content);
+        }
+
+        // Malformed models.json (trailing comma) must fail closed and preserve settings.json
+        fs::write(&models, r#"{"models":[{"id":"my-model",}]}"#).unwrap();
+        let content = r#"{"model":"my-model"}"#;
+        fs::write(&settings, content).unwrap();
+        assert!(!clear_default_model_in_if(dir.path(), |_| true).unwrap());
+        assert_eq!(fs::read_to_string(&settings).unwrap(), content);
+    }
+
+    #[test]
+    fn clear_default_model_handles_absent_empty_and_invalid_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!clear_default_model_in_if(dir.path(), |_| true).unwrap());
 
         let settings = dir.path().join("settings.json");
         fs::write(&settings, "  \n").unwrap();
-        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+        assert!(!clear_default_model_in_if(dir.path(), |_| true).unwrap());
 
         fs::write(&settings, r#"{"language":"zh"}"#).unwrap();
-        assert!(!clear_non_custom_default_model_in(dir.path()).unwrap());
+        assert!(!clear_default_model_in_if(dir.path(), |_| true).unwrap());
 
         let invalid = "{not valid json";
         fs::write(&settings, invalid).unwrap();
-        assert!(clear_non_custom_default_model_in(dir.path()).is_err());
+        assert!(clear_default_model_in_if(dir.path(), |_| true).is_err());
         assert_eq!(fs::read_to_string(&settings).unwrap(), invalid);
     }
 
     #[test]
-    fn clear_non_custom_default_model_handles_multibyte_utf8_model() {
+    fn clear_default_model_handles_multibyte_utf8_model() {
         let dir = tempfile::tempdir().unwrap();
         let settings = dir.path().join("settings.json");
-        fs::write(
-            &settings,
-            r#"{"model":"自定义模型名称测试","language":"zh"}"#,
-        )
-        .unwrap();
+        let content = r#"{"model":"自定义模型名称测试","language":"zh"}"#;
+        fs::write(&settings, content).unwrap();
 
-        assert!(clear_non_custom_default_model_in(dir.path()).unwrap());
+        // Unknown multibyte model is preserved when predicate returns false, and removed without panicking when true
+        assert!(!clear_default_model_in_if(dir.path(), |_| false).unwrap());
+        assert_eq!(fs::read_to_string(&settings).unwrap(), content);
 
+        assert!(clear_default_model_in_if(dir.path(), |_| true).unwrap());
         let parsed: Value = serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
         assert!(parsed.get("model").is_none());
         assert_eq!(parsed["language"], "zh");

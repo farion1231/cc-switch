@@ -17,12 +17,15 @@
 //!   `codebuddy-login-stash.json`，不解析，也不拿别的号覆盖它。
 //! - 写文件前拿 CodeBuddy / WorkBuddy 共用的目录锁，临时文件 → fsync → rename，写完删掉登出标记
 //!   再读回核对。
-//! - 切号后清理 `<codebuddy_config_dir>/local_storage` 里的站点/预热缓存（`CodeBuddy-Environment-Cache`、
-//!   `CodeBuddy-Product-Cache*`、`ab_test_snapshot`），避免新开 CLI 启动预热时锁死在上一站点的
-//!   endpoint/模型目录上；同时保留按账号/站点作用域隔离的 `cloud_product_config_cache*`。
-//! - 跨站点切换（如国内版 ↔ 国际版）时，若 `settings.json` 里的 `model` 是上一站点的官方模型（非
-//!   `default-model` / `auto` / `custom-local:*` / `models.json` 自定义模型），将其移除，避免新站点
-//!   找不到模型或被包装成 custom model。已运行中的跨站 CLI 进程需重启才能切换站点。
+//! - 跨站点切换（如国内版 ↔ 国际版）前需先退出所有运行中的 CodeBuddy 进程（否则旧进程在配置同步时会
+//!   把旧站点缓存写回磁盘）；切号后会清理 `<codebuddy_config_dir>/local_storage` 里的站点/预热缓存
+//!   （`CodeBuddy-Environment-Cache`、`CodeBuddy-Product-Cache*`、`ab_test_snapshot`），避免新开 CLI
+//!   启动预热时锁死在上一站点的 endpoint/模型目录上；同时保留按账号/站点作用域隔离的
+//!   `cloud_product_config_cache*` 与无关条目。若已切到目标账号但缓存仍残留，退出 CodeBuddy 后再
+//!   切一次即可清理恢复。
+//! - 跨站点切换时，仅移除 `settings.json` 中已确认为目标站点不可用的旧站点官方默认模型，保留
+//!   `default-model` / `default` / `auto` 等通用选择器、`custom-local:*`、`models.json` 自定义模型
+//!   以及双站共有或无法确认归属的模型。
 //! - 从 CC Switch 删账号只删自己的副本，永远不动 CodeBuddy 的文件（不替它登出）。
 //! - 不往 settings.json 的 env 写 `CODEBUDDY_API_KEY` / `CODEBUDDY_AUTH_TOKEN`。
 //! - 额度只用副本里的 accessToken 只读查询，不续期（见 [`quota`]）。
@@ -70,14 +73,22 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const AUTH_DIR_ENV: &str = "CC_SWITCH_CODEBUDDY_AUTH_DIR";
 
 const LOCAL_STORAGE_DIRNAME: &str = "local_storage";
+const PRODUCT_CACHE_KEY_PREFIX: &str = "CodeBuddy-Product-Cache";
+const PRODUCT_VERSION_ENV_KEY: &str = "CLIENT_INFO_PRODUCT_VERSION";
 /// `md5("CodeBuddy-Environment-Cache")`
 const ENV_CACHE_FILENAME: &str = "entry_3bab4ce61838088127d444e4cc042d6d.info";
 /// `md5("CodeBuddy-Product-Cache")`
 const PRODUCT_CACHE_FILENAME: &str = "entry_604f48c944053e01d9546675443286c1.info";
 /// `md5("ab_test_snapshot")`
 const AB_TEST_SNAPSHOT_FILENAME: &str = "entry_4348632e75ae0692960c04ccaf0a17df.info";
+/// `md5("cloud_product_config_cache")`
+const CLOUD_PRODUCT_CONFIG_CACHE_FILENAME: &str = "entry_d43e96994f944cfb77961c2ea7d04605.info";
+/// `md5("cloud_product_config_cache_v2")`
+const CLOUD_PRODUCT_CONFIG_CACHE_V2_FILENAME: &str = "entry_21caf7919e993ca71d2c4f280574d575.info";
 /// CodeBuddy CLI `writeProductCache` writes `JSON.stringify(gzip_base64)` (`"H4sI..."`).
 const GZIP_JSON_STRING_PREFIX: &[u8] = b"\"H4sI";
+const MAX_PRODUCT_CACHE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_PRODUCT_CACHE_DECOMPRESSED_BYTES: usize = 8 * 1024 * 1024;
 
 /// CodeBuddy 凭据文件所在目录。可用 [`AUTH_DIR_ENV`] 覆盖。
 pub fn default_auth_dir() -> PathBuf {
@@ -548,27 +559,34 @@ impl CodebuddyAccountManager {
         if changed {
             self.persist(&store)?;
         }
+        let config_dir = self.resolve_config_dir();
+        let target_site = store
+            .accounts
+            .get(account_id)
+            .and_then(|account| site_scope(account.domain.as_deref()));
+
         if current.as_deref() == Some(account_id) {
+            let cached_site = read_cached_env_scope(&config_dir);
+            clear_stale_local_storage_caches(&config_dir)?;
+            if let (Some(prev), Some(next)) = (cached_site.as_ref(), target_site.as_ref()) {
+                if is_cross_site(Some(prev), Some(next)) {
+                    clear_cross_site_default_model(&config_dir, prev, next);
+                }
+            }
             return Ok(());
         }
 
-        let config_dir = self.resolve_config_dir();
         let previous_site = match &live {
             LiveLogin::Known { identity, .. } => site_scope(identity.domain.as_deref()),
-            _ => site_scope(self.read_credential_domain().as_deref())
-                .or_else(|| read_cached_env_scope(&config_dir)),
-        };
+            _ => site_scope(self.read_credential_domain().as_deref()),
+        }
+        .or_else(|| read_cached_env_scope(&config_dir));
 
-        let (raw, target_domain) = store
+        let raw = store
             .accounts
             .get(account_id)
-            .map(|account| (account.raw.clone(), account.domain.clone()))
+            .map(|account| account.raw.clone())
             .ok_or_else(|| account_not_found(account_id))?;
-        let target_site = site_scope(target_domain.as_deref());
-        let cross_site = matches!(
-            (previous_site.as_deref(), target_site.as_deref()),
-            (Some(prev), Some(next)) if prev != next
-        );
 
         let path = self.credential_path();
         crate::config::stage_write(&path, raw.as_bytes(), Some(0o600), true)?.commit()?;
@@ -589,16 +607,10 @@ impl CodebuddyAccountManager {
             ));
         }
 
-        clear_stale_local_storage_caches(&config_dir);
-        if cross_site {
-            match crate::codebuddy_config::clear_non_custom_default_model_in(&config_dir) {
-                Ok(true) => log::info!(
-                    "[CodebuddyAccount] 跨站点切换已清理 settings.json 中的旧站点默认模型"
-                ),
-                Ok(false) => {}
-                Err(error) => log::warn!(
-                    "[CodebuddyAccount] 跨站点切换清理 settings.json 默认模型失败: {error}"
-                ),
+        clear_stale_local_storage_caches(&config_dir)?;
+        if let (Some(prev), Some(next)) = (previous_site.as_ref(), target_site.as_ref()) {
+            if is_cross_site(Some(prev), Some(next)) {
+                clear_cross_site_default_model(&config_dir, prev, next);
             }
         }
         log::info!("[CodebuddyAccount] 已切换 CodeBuddy 登录");
@@ -902,7 +914,34 @@ fn account_key(uid: &str, domain: Option<&str>) -> String {
     format!("{uid}@{}", domain.unwrap_or_default())
 }
 
-fn site_scope(domain: Option<&str>) -> Option<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SiteScope {
+    Internal,
+    External,
+    Ioa,
+    /// `Some(host)` when known from credential `auth.domain`; `None` when inferred only from env cache `"cloudhosted"`.
+    CloudHosted(Option<String>),
+    /// `Some(host)` when known from credential `auth.domain`; `None` when inferred only from env cache `"selfhosted"`.
+    SelfHosted(Option<String>),
+}
+
+const CLOUD_HOSTED_SUFFIXES: &[&str] = &[
+    ".sso.copilot.tencent.com",
+    ".sso.copilot-staging.tencent.com",
+    ".copilot.qq.com",
+    ".copilot-staging.qq.com",
+    ".sso.codebuddy.cn",
+    ".staging-sso.codebuddy.cn",
+];
+
+fn matches_single_label_wildcard(host: &str, suffix: &str) -> bool {
+    let Some(prefix) = host.strip_suffix(suffix) else {
+        return false;
+    };
+    !prefix.is_empty() && !prefix.contains('.')
+}
+
+fn site_scope(domain: Option<&str>) -> Option<SiteScope> {
     let host = domain?.trim().to_ascii_lowercase();
     if host.is_empty() {
         return None;
@@ -913,98 +952,432 @@ fn site_scope(domain: Option<&str>) -> Option<String> {
         | "www.codebuddy.cn"
         | "staging.codebuddy.cn"
         | "www.workbuddy.cn"
-        | "staging.workbuddy.cn" => Some("internal".to_string()),
-        "www.codebuddy.ai" | "staging-codebuddy.tencent.com" => Some("external".to_string()),
+        | "staging.workbuddy.cn" => Some(SiteScope::Internal),
         "tencent.sso.copilot.tencent.com"
         | "tencent.sso.copilot-staging.tencent.com"
         | "tencent.sso.codebuddy.cn"
-        | "tencent.staging-sso.codebuddy.cn" => Some("ioa".to_string()),
-        _ => Some(host),
+        | "tencent.staging-sso.codebuddy.cn" => Some(SiteScope::Ioa),
+        "www.codebuddy.ai" | "staging-codebuddy.tencent.com" => Some(SiteScope::External),
+        _ if CLOUD_HOSTED_SUFFIXES
+            .iter()
+            .any(|suffix| matches_single_label_wildcard(&host, suffix)) =>
+        {
+            Some(SiteScope::CloudHosted(Some(host)))
+        }
+        _ => Some(SiteScope::SelfHosted(Some(host))),
     }
 }
 
-fn read_cached_env_scope(config_dir: &Path) -> Option<String> {
+fn read_cached_env_scope(config_dir: &Path) -> Option<SiteScope> {
     let path = config_dir
         .join(LOCAL_STORAGE_DIRNAME)
         .join(ENV_CACHE_FILENAME);
     let raw = std::fs::read_to_string(path).ok()?;
     let value = serde_json::from_str::<String>(raw.trim()).ok()?;
-    let normalized = value.trim().to_ascii_lowercase();
-    if normalized.is_empty() {
-        None
-    } else {
-        Some(normalized)
+    match value.trim().to_ascii_lowercase().as_str() {
+        "internal" => Some(SiteScope::Internal),
+        "external" => Some(SiteScope::External),
+        "ioa" => Some(SiteScope::Ioa),
+        "cloudhosted" => Some(SiteScope::CloudHosted(None)),
+        "selfhosted" => Some(SiteScope::SelfHosted(None)),
+        _ => None,
     }
 }
 
-fn is_gzip_product_cache_file(path: &Path) -> bool {
-    use std::io::Read as _;
-    let Ok(mut file) = std::fs::File::open(path) else {
+fn is_cross_site(previous: Option<&SiteScope>, target: Option<&SiteScope>) -> bool {
+    let (Some(prev), Some(next)) = (previous, target) else {
         return false;
     };
-    let mut prefix = [0u8; 5];
-    file.read_exact(&mut prefix).is_ok() && prefix == *GZIP_JSON_STRING_PREFIX
+    match (prev, next) {
+        // When only `CodeBuddy-Environment-Cache` = "cloudhosted"/"selfhosted" is present,
+        // the specific tenant host is unknown; be conservative instead of assuming cross-tenant.
+        (SiteScope::CloudHosted(None), SiteScope::CloudHosted(_))
+        | (SiteScope::CloudHosted(_), SiteScope::CloudHosted(None))
+        | (SiteScope::SelfHosted(None), SiteScope::SelfHosted(_))
+        | (SiteScope::SelfHosted(_), SiteScope::SelfHosted(None)) => false,
+        _ => prev != next,
+    }
 }
 
-fn remove_cache_file(path: &Path) -> bool {
+/// Only clear an official model when it is confirmed to belong to `previous` and NOT exist on `target`.
+/// Shared models (e.g. `deepseek-v4.1-flash`, `glm-5.2`, `glm-5.3`, `hy3`, `hy4-preview`), custom
+/// models, and unconfirmed/unknown models are always preserved.
+fn is_confirmed_unavailable_on_target(
+    model: &str,
+    previous: &SiteScope,
+    target: &SiteScope,
+) -> bool {
+    const CN_SHARED_WITH_IOA: &[&str] = &[
+        "glm-5.3-flashx",
+        "kimi-k2-thinking",
+        "hunyuan-image-alpha",
+        "hunyuan-image-alpha-edit",
+        "kling-video-v3",
+    ];
+    const CN_NOT_ON_EXTERNAL: &[&str] = &[
+        "hy4std",
+        "hy4flash",
+        "hy4flash-free",
+        "hy4-preview-x",
+        "hy3-x",
+        "hunyuan-chat",
+        "hunyuan-image-alpha",
+        "hunyuan-image-alpha-edit",
+        "deepseek-v4-pro",
+        "deepseek-v4-flash",
+        "deepseek-v3-2-volc",
+        "minimax-m4",
+        "minimax-m4-highspeed",
+        "minimax-m3.1-flash",
+        "minimax-m3-pay",
+        "minimax-m2.7",
+        "minimax-m2.5",
+        "minimax-video-h3",
+        "glm-5.4",
+        "glm-5.3-flashx",
+        "glm-5.1",
+        "glm-5.0",
+        "glm-5.0-turbo",
+        "glm-5v-turbo",
+        "glm-4.7",
+        "glm-4.6",
+        "glm-4.6v",
+        "kimi-k3.1-pro",
+        "kimi-k3-2",
+        "kimi-k3-1",
+        "kimi-k2.7",
+        "kimi-k2.5",
+        "kimi-k2-thinking",
+        "step-5",
+        "mimo-v2.6-pro",
+        "space-bunny",
+        "kling-video-v3",
+    ];
+    const EXTERNAL_NOT_ON_INTERNAL: &[&str] = &[
+        "gpt-6-astra",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.5",
+        "gpt-5.4",
+        "gemini-3.5-flash",
+        "deepseek-v4.1-flash-sg",
+        "kimi-k3",
+    ];
+    const EXTERNAL_NOT_ON_IOA: &[&str] = &["deepseek-v4.1-flash-sg", "kimi-k3"];
+    const IOA_EXTRA_NOT_ON_INTERNAL: &[&str] = &[
+        "echo",
+        "claude-opus-5",
+        "claude-opus-4.8",
+        "claude-opus-4.8-1m",
+        "claude-opus-4.7",
+        "claude-opus-4.7-1m",
+        "claude-opus-4.6",
+        "claude-opus-4.6-1m",
+        "claude-sonnet-5",
+        "claude-sonnet-5-1m",
+        "claude-sonnet-4.6",
+        "claude-sonnet-4.6-1m",
+        "claude-haiku-4.5",
+        "gpt-6-astra",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.5",
+        "gpt-5.4",
+        "gpt-5.3-codex",
+        "gpt-5.1-codex",
+        "gpt-5.1-codex-mini",
+        "gemini-3.1-pro",
+        "gemini-3.5-flash",
+        "gemini-2.5-pro",
+    ];
+    const IOA_EXTRA_NOT_ON_EXTERNAL: &[&str] = &[
+        "echo",
+        "claude-opus-5",
+        "claude-opus-4.8",
+        "claude-opus-4.8-1m",
+        "claude-opus-4.7",
+        "claude-opus-4.7-1m",
+        "claude-opus-4.6",
+        "claude-opus-4.6-1m",
+        "claude-sonnet-5",
+        "claude-sonnet-5-1m",
+        "claude-sonnet-4.6",
+        "claude-sonnet-4.6-1m",
+        "claude-haiku-4.5",
+        "gpt-5.3-codex",
+        "gpt-5.1-codex",
+        "gpt-5.1-codex-mini",
+        "gemini-3.1-pro",
+        "gemini-2.5-pro",
+        "glm-5.3-flashx",
+        "kimi-k2-thinking",
+        "hunyuan-image-alpha",
+        "hunyuan-image-alpha-edit",
+        "kling-video-v3",
+    ];
+
+    match (previous, target) {
+        (SiteScope::Internal, SiteScope::External) => CN_NOT_ON_EXTERNAL.contains(&model),
+        (SiteScope::External, SiteScope::Internal) => EXTERNAL_NOT_ON_INTERNAL.contains(&model),
+        (SiteScope::Internal, SiteScope::Ioa) => {
+            CN_NOT_ON_EXTERNAL.contains(&model) && !CN_SHARED_WITH_IOA.contains(&model)
+        }
+        (SiteScope::External, SiteScope::Ioa) => EXTERNAL_NOT_ON_IOA.contains(&model),
+        (SiteScope::Ioa, SiteScope::Internal) => {
+            model.ends_with("-ioa") || IOA_EXTRA_NOT_ON_INTERNAL.contains(&model)
+        }
+        (SiteScope::Ioa, SiteScope::External) => {
+            model.ends_with("-ioa") || IOA_EXTRA_NOT_ON_EXTERNAL.contains(&model)
+        }
+        _ => false,
+    }
+}
+
+fn clear_cross_site_default_model(config_dir: &Path, previous: &SiteScope, target: &SiteScope) {
+    match crate::codebuddy_config::clear_default_model_in_if(config_dir, |model| {
+        is_confirmed_unavailable_on_target(model, previous, target)
+    }) {
+        Ok(true) => {
+            log::info!("[CodebuddyAccount] 跨站点切换已清理 settings.json 中的旧站点默认模型")
+        }
+        Ok(false) => {}
+        Err(error) => {
+            log::warn!("[CodebuddyAccount] 跨站点切换清理 settings.json 默认模型失败: {error}")
+        }
+    }
+}
+
+/// Minimal RFC 1321 MD5 implementation for matching CodeBuddy CLI `local_storage` entry filenames.
+fn md5_hex(input: &[u8]) -> String {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    const K: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
+        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
+        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
+        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
+        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
+        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
+        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
+        0xeb86d391,
+    ];
+
+    let mut msg = input.to_vec();
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+
+    let mut a0: u32 = 0x67452301;
+    let mut b0: u32 = 0xefcdab89;
+    let mut c0: u32 = 0x98badcfe;
+    let mut d0: u32 = 0x10325476;
+
+    for chunk in msg.chunks_exact(64) {
+        let mut m = [0u32; 16];
+        for (slot, bytes) in m.iter_mut().zip(chunk.chunks_exact(4)) {
+            *slot = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g) = match i {
+                0..=15 => ((b & c) | ((!b) & d), i),
+                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | (!d)), (7 * i) % 16),
+            };
+            let temp = d;
+            d = c;
+            c = b;
+            let sum = a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]);
+            b = b.wrapping_add(sum.rotate_left(S[i]));
+            a = temp;
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+
+    let mut out = String::with_capacity(32);
+    for word in [a0, b0, c0, d0] {
+        for byte in word.to_le_bytes() {
+            out.push_str(&format!("{byte:02x}"));
+        }
+    }
+    out
+}
+
+fn local_storage_entry_filename(key: &str) -> String {
+    format!("entry_{}.info", md5_hex(key.as_bytes()))
+}
+
+fn is_md5_entry_filename(name: &str) -> bool {
+    let Some(hex) = name
+        .strip_prefix("entry_")
+        .and_then(|rest| rest.strip_suffix(".info"))
+    else {
+        return false;
+    };
+    hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_verified_product_cache_file(path: &Path) -> bool {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use flate2::read::GzDecoder;
+    use std::io::Read as _;
+
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_PRODUCT_CACHE_FILE_BYTES {
+        return false;
+    }
+    let Ok(raw_bytes) = std::fs::read(path) else {
+        return false;
+    };
+    if !raw_bytes.starts_with(GZIP_JSON_STRING_PREFIX) {
+        return false;
+    }
+    let Ok(encoded) = serde_json::from_slice::<String>(&raw_bytes) else {
+        return false;
+    };
+    let Ok(compressed) = STANDARD.decode(encoded.trim()) else {
+        return false;
+    };
+    let mut decoder = GzDecoder::new(compressed.as_slice());
+    let mut decompressed = Vec::new();
+    if decoder
+        .by_ref()
+        .take((MAX_PRODUCT_CACHE_DECOMPRESSED_BYTES + 1) as u64)
+        .read_to_end(&mut decompressed)
+        .is_err()
+        || decompressed.len() > MAX_PRODUCT_CACHE_DECOMPRESSED_BYTES
+    {
+        return false;
+    }
+    let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(&decompressed) else {
+        return false;
+    };
+    let has_endpoint = obj
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .is_some_and(|ep| ep.starts_with("https://") || ep.starts_with("http://"));
+    let has_auth = obj.get("authentication").is_some_and(Value::is_object);
+    let has_models = obj.get("models").is_some_and(Value::is_array);
+    let has_product_marker = obj.get("productName").is_some_and(Value::is_string)
+        || obj.get("officialEndpoints").is_some_and(Value::is_array)
+        || obj.contains_key("productConfigEnv")
+        || obj.get("productFeatures").is_some_and(Value::is_object);
+    has_endpoint && has_auth && has_models && has_product_marker
+}
+
+fn remove_cache_file(path: &Path) -> Result<bool, std::io::Error> {
     match std::fs::remove_file(path) {
-        Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => {
             log::warn!(
                 "[CodebuddyAccount] 清理缓存文件失败 ({}): {error}",
                 path.display()
             );
-            false
+            Err(error)
         }
     }
 }
 
 /// 清理 `local_storage` 中跨站点会错锁站点的预热缓存（`CodeBuddy-Environment-Cache`、
-/// `CodeBuddy-Product-Cache*`、`ab_test_snapshot`），保留按账号/站点隔离的 `cloud_product_config_cache*`。
-fn clear_stale_local_storage_caches(config_dir: &Path) {
+/// `CodeBuddy-Product-Cache*`、`ab_test_snapshot`），保留按账号/站点隔离的 `cloud_product_config_cache*`
+/// 与其他无关条目。
+fn clear_stale_local_storage_caches(config_dir: &Path) -> Result<(), AppError> {
     let dir = config_dir.join(LOCAL_STORAGE_DIRNAME);
     if !dir.is_dir() {
-        return;
+        return Ok(());
     }
 
     let mut removed = 0usize;
-    let fixed = [
-        ENV_CACHE_FILENAME,
-        PRODUCT_CACHE_FILENAME,
-        AB_TEST_SNAPSHOT_FILENAME,
+    let mut failures: Vec<String> = Vec::new();
+    let mut direct_targets = vec![
+        ENV_CACHE_FILENAME.to_string(),
+        PRODUCT_CACHE_FILENAME.to_string(),
+        AB_TEST_SNAPSHOT_FILENAME.to_string(),
     ];
-    for name in fixed {
-        if remove_cache_file(&dir.join(name)) {
-            removed += 1;
+    if let Ok(ver) = std::env::var(PRODUCT_VERSION_ENV_KEY) {
+        let ver = ver.trim();
+        if !ver.is_empty() {
+            let versioned =
+                local_storage_entry_filename(&format!("{PRODUCT_CACHE_KEY_PREFIX}:{ver}"));
+            if !direct_targets.contains(&versioned) {
+                direct_targets.push(versioned);
+            }
         }
     }
 
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
+    for name in &direct_targets {
+        match remove_cache_file(&dir.join(name)) {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if direct_targets.iter().any(|target| target == name)
+                    || name == CLOUD_PRODUCT_CONFIG_CACHE_FILENAME
+                    || name == CLOUD_PRODUCT_CONFIG_CACHE_V2_FILENAME
+                    || !is_md5_entry_filename(name)
+                {
+                    continue;
+                }
+                if is_verified_product_cache_file(&path) {
+                    match remove_cache_file(&path) {
+                        Ok(true) => removed += 1,
+                        Ok(false) => {}
+                        Err(error) => failures.push(format!("{name}: {error}")),
+                    }
+                }
+            }
+        }
         Err(error) => {
             log::warn!(
                 "[CodebuddyAccount] 读取 CodeBuddy local_storage 目录失败 ({}): {error}",
                 dir.display()
             );
-            return;
-        }
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if fixed.contains(&name) || !name.starts_with("entry_") || !name.ends_with(".info") {
-            continue;
-        }
-        if path.is_file() && is_gzip_product_cache_file(&path) && remove_cache_file(&path) {
-            removed += 1;
+            failures.push(format!("{LOCAL_STORAGE_DIRNAME}: {error}"));
         }
     }
 
     if removed > 0 {
         log::info!("[CodebuddyAccount] 已清理 {removed} 个旧站点缓存文件");
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        let detail = failures.join("; ");
+        Err(AppError::localized(
+            "codebuddy.account.cache_cleanup_failed",
+            format!(
+                "账号凭据已更新，但未能清理 CodeBuddy 站点缓存（{detail}）。请先退出所有正在运行的 CodeBuddy 后再切换一次。"
+            ),
+            format!(
+                "Account credentials were updated, but stale CodeBuddy site caches could not be cleared ({detail}). Close all running CodeBuddy instances and switch again."
+            ),
+        ))
     }
 }
 

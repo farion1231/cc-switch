@@ -798,33 +798,169 @@ async fn an_unreadable_rescue_stash_is_kept_instead_of_overwritten() {
     );
 }
 
+fn encode_gzip_json(value: &Value) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use flate2::{write::GzEncoder, Compression};
+    use std::io::Write as _;
+
+    let json_bytes = serde_json::to_vec(value).unwrap();
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&json_bytes).unwrap();
+    let gz = encoder.finish().unwrap();
+    let b64 = STANDARD.encode(gz);
+    serde_json::to_string(&b64).unwrap()
+}
+
+fn credential_without_domain(uid: &str, access: &str, session: &str) -> String {
+    serde_json::to_string_pretty(&json!({
+        "auth": {
+            "accessToken": access,
+            "refreshToken": format!("refresh-{uid}-{session}"),
+            "tokenType": "Bearer",
+            "expiresIn": 3600,
+            "expiresAt": 4_102_444_800_000_i64,
+            "refreshExpiresIn": 2_592_000,
+            "refreshExpiresAt": 4_102_444_800_000_i64,
+            "lastRefreshTime": 1_760_000_000_000_i64,
+            "scope": "openid",
+            "sessionState": session,
+            "notBeforePolicy": 0,
+        },
+        "account": {"uid": uid, "nickname": format!("nick-{uid}"), "type": "personal"},
+        "accounts": [],
+        "allAccounts": [],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn local_storage_entry_filename_matches_cli_md5_keys() {
+    assert_eq!(
+        local_storage_entry_filename("CodeBuddy-Environment-Cache"),
+        ENV_CACHE_FILENAME
+    );
+    assert_eq!(
+        local_storage_entry_filename("CodeBuddy-Product-Cache"),
+        PRODUCT_CACHE_FILENAME
+    );
+    assert_eq!(
+        local_storage_entry_filename("ab_test_snapshot"),
+        AB_TEST_SNAPSHOT_FILENAME
+    );
+    assert_eq!(
+        local_storage_entry_filename("cloud_product_config_cache"),
+        CLOUD_PRODUCT_CONFIG_CACHE_FILENAME
+    );
+    assert_eq!(
+        local_storage_entry_filename("cloud_product_config_cache_v2"),
+        CLOUD_PRODUCT_CONFIG_CACHE_V2_FILENAME
+    );
+    assert_eq!(
+        local_storage_entry_filename("CodeBuddy-Product-Cache:2.191.3"),
+        "entry_e97f1067bb04884ddb4b32c84efbe6bf.info"
+    );
+    assert_eq!(
+        local_storage_entry_filename("ui:workspace-layout"),
+        "entry_1aec9bbf216f154b688dc6b84b770770.info"
+    );
+}
+
+#[test]
+fn site_scope_normalizes_ioa_before_cloud_hosted_and_preserves_conservative_cache_comparison() {
+    assert_eq!(
+        site_scope(Some("www.codebuddy.cn")),
+        Some(SiteScope::Internal)
+    );
+    assert_eq!(
+        site_scope(Some("www.codebuddy.ai")),
+        Some(SiteScope::External)
+    );
+    assert_eq!(
+        site_scope(Some("tencent.sso.codebuddy.cn")),
+        Some(SiteScope::Ioa)
+    );
+    assert_eq!(
+        site_scope(Some("acme.sso.codebuddy.cn")),
+        Some(SiteScope::CloudHosted(Some(
+            "acme.sso.codebuddy.cn".to_string()
+        )))
+    );
+    assert_eq!(
+        site_scope(Some("custom.corp.internal")),
+        Some(SiteScope::SelfHosted(Some(
+            "custom.corp.internal".to_string()
+        )))
+    );
+
+    assert!(!is_cross_site(
+        Some(&SiteScope::CloudHosted(None)),
+        Some(&SiteScope::CloudHosted(Some(
+            "acme.sso.codebuddy.cn".to_string()
+        ))),
+    ));
+    assert!(is_cross_site(
+        Some(&SiteScope::CloudHosted(Some(
+            "acme.sso.codebuddy.cn".to_string()
+        ))),
+        Some(&SiteScope::CloudHosted(Some(
+            "beta.sso.codebuddy.cn".to_string()
+        ))),
+    ));
+    assert!(is_cross_site(
+        Some(&SiteScope::CloudHosted(None)),
+        Some(&SiteScope::External),
+    ));
+}
+
 #[tokio::test]
-async fn switch_clears_product_and_env_caches_but_keeps_scoped_cloud_caches() {
+async fn switch_clears_product_and_env_caches_but_keeps_scoped_and_unrelated_gzip_caches() {
     let fx = Fixture::new();
     fx.set_live(&credential("100", CN, "a1", "s1"));
     fx.manager.import_current().await.unwrap();
     fx.set_live(&credential("200", INTL, "b1", "s2"));
     fx.manager.import_current().await.unwrap();
+    fx.set_live(&credential("300", "copilot.tencent.com", "c1", "s3"));
+    fx.manager.import_current().await.unwrap();
 
     let env_cache = fx.write_local_storage(ENV_CACHE_FILENAME, r#""external""#);
-    let product_cache =
-        fx.write_local_storage(PRODUCT_CACHE_FILENAME, r#""H4sIAAAAAAAAA6tWKkktLkE=""#);
+    let product_cache = fx.write_local_storage(
+        PRODUCT_CACHE_FILENAME,
+        &encode_gzip_json(&json!({
+            "productName": "CodeBuddy",
+            "endpoint": "https://www.codebuddy.ai",
+            "authentication": { "id": "Tencent-Cloud.coding-copilot" },
+            "models": [{ "id": "gpt-6-astra" }]
+        })),
+    );
     let ab_cache = fx.write_local_storage(AB_TEST_SNAPSHOT_FILENAME, r#"{"productFeatures":{}}"#);
     let versioned_product_cache = fx.write_local_storage(
-        "entry_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.info",
-        r#""H4sIAAAAAAAAA6tWKkktLkF2""#,
+        &local_storage_entry_filename("CodeBuddy-Product-Cache:2.191.3"),
+        &encode_gzip_json(&json!({
+            "productName": "CodeBuddy",
+            "endpoint": "https://www.codebuddy.ai",
+            "officialEndpoints": ["https://www.codebuddy.ai"],
+            "authentication": { "id": "Tencent-Cloud.coding-copilot" },
+            "models": [{ "id": "gpt-6-astra" }]
+        })),
     );
     let cloud_v2 = fx.write_local_storage(
-        "entry_21caf7919e993ca71d9546675443286c1.info",
+        &local_storage_entry_filename("cloud_product_config_cache_v2"),
         r#"[{"schemaVersion":2}]"#,
     );
-    let cloud_legacy =
-        fx.write_local_storage("entry_d43e96994f944cfb77961c2ea7d4605.info", r#"[]"#);
-    let survey = fx.write_local_storage(
+    let cloud_legacy = fx.write_local_storage(
+        &local_storage_entry_filename("cloud_product_config_cache"),
+        r#"[]"#,
+    );
+    let unrelated_gzip = fx.write_local_storage(
+        &local_storage_entry_filename("ui:workspace-layout"),
+        &encode_gzip_json(&json!({ "layout": "split", "sidebarWidth": 280 })),
+    );
+    let dummy_gzip_prefix = fx.write_local_storage(
         "entry_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.info",
-        r#"{"lastShownTime":1}"#,
+        r#""H4sIAAAAAAAAA6tWKkktLkF2""#,
     );
 
+    // Same-site switch (copilot.tencent.com -> www.codebuddy.cn) must also preserve unrelated gzip entries
     fx.manager.switch_to("100@www.codebuddy.cn").await.unwrap();
 
     assert!(!env_cache.exists());
@@ -833,25 +969,27 @@ async fn switch_clears_product_and_env_caches_but_keeps_scoped_cloud_caches() {
     assert!(!versioned_product_cache.exists());
     assert!(cloud_v2.exists());
     assert!(cloud_legacy.exists());
-    assert!(survey.exists());
+    assert!(unrelated_gzip.exists());
+    assert!(dummy_gzip_prefix.exists());
 }
 
 #[tokio::test]
-async fn cross_site_switch_clears_official_model_and_preserves_other_settings() {
+async fn cross_site_switch_clears_confirmed_official_model_and_preserves_shared_and_other_settings()
+{
     let fx = Fixture::new();
     fx.set_live(&credential("100", CN, "a1", "s1"));
     fx.manager.import_current().await.unwrap();
     fx.set_live(&credential("200", INTL, "b1", "s2"));
     fx.manager.import_current().await.unwrap();
 
-    // Currently INTL, switching to CN should clear INTL official model
+    // Currently INTL, switching to CN should clear INTL-only official model
     fx.write_settings(r#"{"model":"gpt-6-astra","language":"zh"}"#);
     fx.manager.switch_to("100@www.codebuddy.cn").await.unwrap();
     let parsed: Value = serde_json::from_str(&fx.read_settings()).unwrap();
     assert!(parsed.get("model").is_none());
     assert_eq!(parsed["language"], "zh");
 
-    // Currently CN, switching to INTL should clear CN official model
+    // Currently CN, switching to INTL should clear CN-only official model
     fx.write_settings(
         r#"{"model":"hy4flash-free","modelContextWindows":{"deepseek-v4.1-flash":128000}}"#,
     );
@@ -859,6 +997,18 @@ async fn cross_site_switch_clears_official_model_and_preserves_other_settings() 
     let parsed: Value = serde_json::from_str(&fx.read_settings()).unwrap();
     assert!(parsed.get("model").is_none());
     assert_eq!(parsed["modelContextWindows"]["deepseek-v4.1-flash"], 128000);
+
+    // Shared model present on both CN and INTL must be preserved on cross-site switch
+    let shared_settings = r#"{"model":"deepseek-v4.1-flash","language":"zh"}"#;
+    fx.write_settings(shared_settings);
+    fx.manager.switch_to("100@www.codebuddy.cn").await.unwrap();
+    assert_eq!(fx.read_settings(), shared_settings);
+
+    // Unknown/unconfirmed model must also be preserved conservatively
+    let unknown_settings = r#"{"model":"unrecognized-future-model"}"#;
+    fx.write_settings(unknown_settings);
+    fx.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
+    assert_eq!(fx.read_settings(), unknown_settings);
 }
 
 #[tokio::test]
@@ -869,28 +1019,37 @@ async fn cross_site_switch_preserves_custom_and_auto_models() {
     fx.set_live(&credential("200", INTL, "b1", "s2"));
     fx.manager.import_current().await.unwrap();
     fx.write_models(
-        r#"{"models":[{"id":"my-model","url":"https://api.example.com/v1/chat/completions"}]}"#,
+        r#"[{"id":"my-model","name":"My Display Model","aliases":["hy4flash-free"],"url":"https://api.example.com/v1/chat/completions"}]"#,
     );
 
-    fx.write_settings(r#"{"model":"custom-local:my-model"}"#);
-    fx.manager.switch_to("100@www.codebuddy.cn").await.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&fx.read_settings()).unwrap()["model"],
-        "custom-local:my-model"
-    );
+    for keep in [
+        "custom-local:my-model",
+        "my-model",
+        "My Display Model",
+        "hy4flash-free",
+        "default-model",
+    ] {
+        let content = json!({ "model": keep }).to_string();
+        fx.write_settings(&content);
+        let target = if keep == "my-model" || keep == "hy4flash-free" {
+            "200@www.codebuddy.ai"
+        } else {
+            "100@www.codebuddy.cn"
+        };
+        fx.manager.switch_to(target).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&fx.read_settings()).unwrap()["model"],
+            keep
+        );
+    }
 
-    fx.write_settings(r#"{"model":"my-model"}"#);
+    // Malformed models.json must fail closed and preserve settings.json.model even if model matches CN official list
+    fx.write_models(r#"{"models":[{"id":"hy4flash-free",}]}"#);
+    fx.write_settings(r#"{"model":"hy4flash-free"}"#);
     fx.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&fx.read_settings()).unwrap()["model"],
-        "my-model"
-    );
-
-    fx.write_settings(r#"{"model":"default-model"}"#);
-    fx.manager.switch_to("100@www.codebuddy.cn").await.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&fx.read_settings()).unwrap()["model"],
-        "default-model"
+        "hy4flash-free"
     );
 }
 
@@ -913,7 +1072,7 @@ async fn same_site_switch_keeps_settings_model_but_clears_warmup_caches() {
 }
 
 #[tokio::test]
-async fn cross_site_switch_from_logged_out_or_env_cache_clears_stale_model() {
+async fn cross_site_switch_from_logged_out_missing_domain_or_env_cache_clears_stale_model() {
     // Case A: .logged-out marker present while .info still holds CN account
     let fx = Fixture::new();
     fx.set_live(&credential("100", CN, "a1", "s1"));
@@ -941,6 +1100,136 @@ async fn cross_site_switch_from_logged_out_or_env_cache_clears_stale_model() {
     assert!(!env_cache.exists());
     let parsed2: Value = serde_json::from_str(&fx2.read_settings()).unwrap();
     assert!(parsed2.get("model").is_none());
+
+    // Case C: live credential present (Known) without auth.domain, fallback to CodeBuddy-Environment-Cache = "internal"
+    let fx3 = Fixture::new();
+    fx3.set_live(&credential("200", INTL, "b1", "s2"));
+    fx3.manager.import_current().await.unwrap();
+    fx3.set_live(&credential_without_domain("999", "d1", "s9"));
+    let env_cache3 = fx3.write_local_storage(ENV_CACHE_FILENAME, r#""internal""#);
+    fx3.write_settings(r#"{"model":"hy4flash-free"}"#);
+
+    fx3.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
+    assert!(!env_cache3.exists());
+    let parsed3: Value = serde_json::from_str(&fx3.read_settings()).unwrap();
+    assert!(parsed3.get("model").is_none());
+}
+
+#[tokio::test]
+async fn cloudhosted_cache_fallback_does_not_misclassify_enterprise_tenant_as_cross_site() {
+    let fx = Fixture::new();
+    fx.set_live(&credential("400", "acme.sso.codebuddy.cn", "e1", "s4"));
+    fx.manager.import_current().await.unwrap();
+    std::fs::remove_file(fx.auth_dir.join(CREDENTIAL_FILENAME)).unwrap();
+
+    let env_cache = fx.write_local_storage(ENV_CACHE_FILENAME, r#""cloudhosted""#);
+    let settings = r#"{"model":"hy4flash-free"}"#;
+    fx.write_settings(settings);
+
+    fx.manager
+        .switch_to("400@acme.sso.codebuddy.cn")
+        .await
+        .unwrap();
+    assert!(!env_cache.exists());
+    assert_eq!(fx.read_settings(), settings);
+}
+
+#[tokio::test]
+async fn switching_already_active_account_clears_repopulated_caches_without_rewriting_credentials()
+{
+    let fx = Fixture::new();
+    let cn = credential("100", CN, "a1", "s1");
+    fx.set_live(&cn);
+    fx.manager.import_current().await.unwrap();
+    let intl = credential("200", INTL, "b1", "s2");
+    fx.set_live(&intl);
+    fx.manager.import_current().await.unwrap();
+
+    // Simulate an old running CodeBuddy process writing old CN caches back after switch
+    let env_cache = fx.write_local_storage(ENV_CACHE_FILENAME, r#""internal""#);
+    let product_cache = fx.write_local_storage(PRODUCT_CACHE_FILENAME, r#""H4sI""#);
+    let ab_cache = fx.write_local_storage(AB_TEST_SNAPSHOT_FILENAME, r#"{}"#);
+    fx.write_settings(r#"{"model":"hy4flash-free"}"#);
+
+    fx.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
+
+    assert_eq!(fx.live(), intl);
+    assert!(!env_cache.exists());
+    assert!(!product_cache.exists());
+    assert!(!ab_cache.exists());
+    let parsed: Value = serde_json::from_str(&fx.read_settings()).unwrap();
+    assert!(parsed.get("model").is_none());
+}
+
+#[tokio::test]
+async fn cache_cleanup_failure_reports_error_and_retry_on_same_account_recovers() {
+    #[cfg(unix)]
+    struct PermissionGuard {
+        path: PathBuf,
+    }
+    #[cfg(unix)]
+    impl Drop for PermissionGuard {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&self.path) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = std::fs::set_permissions(&self.path, perms);
+            }
+        }
+    }
+
+    let fx = Fixture::new();
+    let cn = credential("100", CN, "a1", "s1");
+    fx.set_live(&cn);
+    fx.manager.import_current().await.unwrap();
+    let intl = credential("200", INTL, "b1", "s2");
+    fx.set_live(&intl);
+    fx.manager.import_current().await.unwrap();
+    fx.set_live(&cn);
+
+    let env_cache = fx.write_local_storage(ENV_CACHE_FILENAME, r#""internal""#);
+    fx.write_settings(r#"{"model":"hy4flash-free"}"#);
+
+    #[cfg(unix)]
+    let guard = {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fx.config_dir.join(LOCAL_STORAGE_DIRNAME);
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o555);
+        std::fs::set_permissions(&dir, perms).unwrap();
+        PermissionGuard { path: dir }
+    };
+    #[cfg(windows)]
+    let guard = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Share read/write only (omit FILE_SHARE_DELETE = 4) so remove_file fails until closed.
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&env_cache)
+            .unwrap()
+    };
+
+    let err = fx
+        .manager
+        .switch_to("200@www.codebuddy.ai")
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("CodeBuddy") && env_cache.exists(),
+        "expected cleanup failure error while cache remains, got: {err}"
+    );
+    // Credentials were updated on disk despite cache cleanup failure
+    assert_eq!(fx.live(), intl);
+
+    // Release lock / restore permissions and retry switching to the already-active target account
+    drop(guard);
+    fx.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
+
+    assert!(!env_cache.exists());
+    let parsed: Value = serde_json::from_str(&fx.read_settings()).unwrap();
+    assert!(parsed.get("model").is_none());
 }
 
 #[tokio::test]
