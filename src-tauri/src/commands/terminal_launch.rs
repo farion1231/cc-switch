@@ -1818,6 +1818,35 @@ fn which_command(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+fn build_provider_windows_bat(
+    launch: &ProviderLaunch,
+    cwd_command: &str,
+    set_lines: &str,
+) -> String {
+    let cleanup: String = launch
+        .cleanup
+        .iter()
+        .filter_map(|file| file.file_name())
+        .map(|name| {
+            format!(
+                "del \"%~dp0{}\" >nul 2>&1\r\n",
+                escape_windows_batch_value(&name.to_string_lossy())
+            )
+        })
+        .collect();
+
+    // setlocal 段里设的变量（含 Key）在程序退出后随 endlocal 撤掉，不留在这个 cmd 会话里。
+    // 注册表里开了延迟展开的机器上，值里的 `!名字!` 会被替换：这一段显式关掉。
+    // 先保存子进程退出码，再在 cleanup 后用 `(goto) 2>nul` 结束当前批处理上下文再自删脚本，
+    // 避免 cmd.exe 试图继续读取已删除的 .bat 时报错 "The batch file cannot be found."，同时保留退出码。
+    format!(
+        "@echo off\r\n{cwd_command}setlocal DisableDelayedExpansion\r\n{set_lines}echo {title}\r\n{command}\r\nset \"_CC_SWITCH_RC=%ERRORLEVEL%\"\r\n{cleanup}endlocal & (goto) 2>nul & del \"%~f0\" >nul 2>&1 & exit /b %_CC_SWITCH_RC%\r\n",
+        title = escape_windows_batch_value(launch.title),
+        command = launch.batch_command,
+    )
+}
+
 /// Windows: 根据用户首选终端启动
 #[cfg(target_os = "windows")]
 fn launch_windows_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Result<(), String> {
@@ -1836,25 +1865,7 @@ fn launch_windows_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Resul
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
-    let cleanup: String = launch
-        .cleanup
-        .iter()
-        .filter_map(|file| file.file_name())
-        .map(|name| {
-            format!(
-                "del \"%~dp0{}\" >nul 2>&1\r\n",
-                escape_windows_batch_value(&name.to_string_lossy())
-            )
-        })
-        .collect();
-
-    // setlocal 段里设的变量（含 Key）在程序退出后随 endlocal 撤掉，不留在这个 cmd 会话里。
-    // 注册表里开了延迟展开的机器上，值里的 `!名字!` 会被替换：这一段显式关掉。
-    let content = format!(
-        "@echo off\r\n{cwd_command}setlocal DisableDelayedExpansion\r\n{set_lines}echo {title}\r\n{command}\r\nendlocal\r\n{cleanup}del \"%~f0\" >nul 2>&1\r\n",
-        title = escape_windows_batch_value(launch.title),
-        command = launch.batch_command,
-    );
+    let content = build_provider_windows_bat(launch, &cwd_command, &set_lines);
 
     std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
@@ -2536,7 +2547,7 @@ fn build_running_windows_bat(
         })
         .unwrap_or_default();
     format!(
-        "@echo off\r\nsetlocal DisableDelayedExpansion\r\ncd /d \"%USERPROFILE%\" 2>nul\r\necho [cc-switch] Starting: {label}\r\necho.\r\n{proxy}{command_line}\r\n{exit_record}echo.\r\necho [cc-switch] Command exited. Press any key to close.\r\npause >nul\r\ndel \"%~f0\" >nul 2>&1\r\n"
+        "@echo off\r\nsetlocal DisableDelayedExpansion\r\ncd /d \"%USERPROFILE%\" 2>nul\r\necho [cc-switch] Starting: {label}\r\necho.\r\n{proxy}{command_line}\r\n{exit_record}echo.\r\necho [cc-switch] Command exited. Press any key to close.\r\npause >nul\r\nendlocal & (goto) 2>nul & del \"%~f0\" >nul 2>&1\r\n"
     )
 }
 
@@ -4081,6 +4092,36 @@ mod tests {
         let bat_prompt_pos = bat.find("Press any key to close.").unwrap();
         assert!(err_pos < bat_prompt_pos);
         assert!(bat.contains(r#"move /y "C:\Temp\exit%%1.status.tmp" "C:\Temp\exit%%1.status""#));
+    }
+
+    #[test]
+    fn windows_batch_scripts_end_batch_context_before_self_delete() {
+        let launch = ProviderLaunch {
+            title: "Starting Codex",
+            detail: None,
+            program: "codex",
+            args: vec![],
+            batch_command: "codex".to_string(),
+            env: vec![],
+            proxy_env: vec![],
+            batch_vars: vec![],
+            cleanup: vec![PathBuf::from("temp_secret.json")],
+        };
+        let provider_bat = build_provider_windows_bat(&launch, "", "");
+        let cmd_pos = provider_bat.find("\r\ncodex\r\n").unwrap();
+        let rc_pos = provider_bat
+            .find("set \"_CC_SWITCH_RC=%ERRORLEVEL%\"\r\n")
+            .unwrap();
+        let cleanup_pos = provider_bat.find("del \"%~dp0temp_secret.json\"").unwrap();
+        assert!(cmd_pos < rc_pos && rc_pos < cleanup_pos);
+        assert!(provider_bat.ends_with(
+            "endlocal & (goto) 2>nul & del \"%~f0\" >nul 2>&1 & exit /b %_CC_SWITCH_RC%\r\n"
+        ));
+        assert!(!provider_bat.contains("\r\ndel \"%~f0\" >nul 2>&1\r\n"));
+
+        let running_bat = build_running_windows_bat("agy", "agy_login", None, &[]);
+        assert!(running_bat.ends_with("endlocal & (goto) 2>nul & del \"%~f0\" >nul 2>&1\r\n"));
+        assert!(!running_bat.contains("\r\ndel \"%~f0\" >nul 2>&1\r\n"));
     }
 
     #[cfg(unix)]
