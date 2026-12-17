@@ -607,6 +607,25 @@ mod anchored_upgrade {
             infer_install_source_for_install("hermes", &nix_profile, &nix_profile),
             "nix"
         );
+        // npm may use `~/.openclaw` as its prefix; npm still owns that copy.
+        let prefix = home.canonicalize().unwrap().join(".openclaw");
+        let package = prefix.join("lib/node_modules/openclaw");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"openclaw","version":"2026.12.1","bin":{"openclaw":"openclaw.mjs"}}"#,
+        )
+        .unwrap();
+        let openclaw_real = package.join("openclaw.mjs");
+        std::fs::write(&openclaw_real, "").unwrap();
+        let openclaw = prefix.join("bin/openclaw");
+        std::os::unix::fs::symlink(&openclaw_real, &openclaw).unwrap();
+        assert_eq!(
+            infer_install_source_for_install("openclaw", &openclaw, &openclaw_real),
+            "npm"
+        );
+
         let other = home.join("other/bin/hermes");
         assert_eq!(
             infer_install_source_for_install("hermes", &other, &other),

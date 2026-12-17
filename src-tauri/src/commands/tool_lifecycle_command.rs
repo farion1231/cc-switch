@@ -2006,9 +2006,7 @@ pub(super) fn anchored_command_from_paths(
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path, real_target);
     if is_brew_managed_path(real_target) {
-        return tool_documents_install_channel(tool, "homebrew", current_install_platform())
-            .then_some(package_command)
-            .flatten();
+        return package_command;
     }
     let skip_official_claude_update = tool == "claude"
         && (matches!(infer_install_source(Path::new(bin_path)), "pnpm" | "bun")
@@ -2049,9 +2047,7 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     // kimi 旧版本的 `kimi_legacy_update_command` 绕过 `anchored_command_from_paths` 直接
     // 调本函数，所以 scoop 分支在这里也要认一次（上层已短路，重复调用只是两次 is_file）。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return tool_documents_install_channel(tool, "scoop", "windows")
-            .then(|| scoop_update_command(bin_path, &app))
-            .flatten();
+        return scoop_update_command(bin_path, &app);
     }
     // omp 的 npm 包只能由 bun 运行，这里的 npm / Volta / pnpm 都装不出能跑的 omp。
     if tool == "omp" {
@@ -2128,9 +2124,7 @@ pub(super) fn anchored_command_from_paths(
     //    `update` 本质是 npm i -g），也不落到 sibling npm 另装一份（#7650）。
     //    `.shim` 认出来但 `scoop.cmd` 不在 → None → 上层走 Unmanaged 提示，仍不回 npm。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return tool_documents_install_channel(tool, "scoop", "windows")
-            .then(|| scoop_update_command(bin_path, &app))
-            .flatten();
+        return scoop_update_command(bin_path, &app);
     }
     if tool == "omp" && is_omp_standalone_install(Path::new(bin_path), Path::new(real_target)) {
         return omp_native_update_command(bin_path, &crate::config::get_home_dir());
@@ -2237,10 +2231,6 @@ pub(super) fn npm_prerelease_requires_manual_update(
     real: &Path,
     version: Option<&str>,
 ) -> bool {
-    let source = infer_install_source_for_install(tool, launcher, real);
-    if !tool_documents_install_channel(tool, source, current_install_platform()) {
-        return false;
-    }
     global_node_package_manifest(tool, launcher, real).is_some_and(|manifest| {
         version
             .or_else(|| manifest.get("version").and_then(serde_json::Value::as_str))
@@ -2302,9 +2292,6 @@ pub(super) fn plan_selected_tool_update_for_version(
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
     let (source, command) = if let Some(manager) = verified_volta_manager(launcher) {
-        if !tool_documents_install_channel(tool, "volta", current_install_platform()) {
-            return None;
-        }
         (
             "volta",
             volta_owned_update_command(tool, &manager, install.version.as_deref())?,
@@ -2338,41 +2325,8 @@ pub(super) fn selected_tool_update_command(
     target_version: Option<&str>,
     local_version: Option<&str>,
 ) -> Option<(&'static str, String)> {
-    let (source, command) = selected_tool_update_command_inner(
-        tool,
-        launcher,
-        real,
-        repair_codex,
-        target_version,
-        local_version,
-    )?;
-    let documented_channel = match source {
-        "curl" | "powershell" => {
-            if cfg!(target_os = "windows") {
-                "powershell"
-            } else {
-                "curl"
-            }
-        }
-        other => other,
-    };
-    tool_documents_install_channel(tool, documented_channel, current_install_platform())
-        .then_some((source, command))
-}
-
-fn selected_tool_update_command_inner(
-    tool: &str,
-    launcher: &Path,
-    real: &Path,
-    repair_codex: bool,
-    target_version: Option<&str>,
-    local_version: Option<&str>,
-) -> Option<(&'static str, String)> {
     #[cfg(target_os = "windows")]
     if let Some(app) = scoop_shim_app(launcher.to_str()?) {
-        if !tool_documents_install_channel(tool, "scoop", "windows") {
-            return None;
-        }
         return Some(("scoop", scoop_update_command(launcher.to_str()?, &app)?));
     }
     #[cfg(not(target_os = "windows"))]
@@ -3148,7 +3102,6 @@ pub(super) fn is_standalone_mise_install(
 }
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
-    let platform = current_install_platform();
     let default = default_install(installs);
     if default.is_some_and(|install| installation_update_is_manual(tool, install)) {
         return UpdateCommand::Unmanaged;
@@ -3175,9 +3128,6 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     }
     if let Some(install) = default {
         if let Some(manager) = verified_volta_manager(Path::new(&install.path)) {
-            if !tool_documents_install_channel(tool, "volta", platform) {
-                return UpdateCommand::Unmanaged;
-            }
             return volta_owned_update_command(tool, &manager, install.version.as_deref())
                 .map(UpdateCommand::Anchored)
                 .unwrap_or(UpdateCommand::Unmanaged);
@@ -3187,18 +3137,12 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     if let Some(install) =
         default.filter(|install| install.real.to_str().is_some_and(is_brew_managed_path))
     {
-        if !tool_documents_install_channel(tool, "homebrew", platform) {
-            return UpdateCommand::Unmanaged;
-        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
     }
     #[cfg(target_os = "windows")]
     if let Some(install) = default.filter(|install| scoop_shim_app(&install.path).is_some()) {
-        if !tool_documents_install_channel(tool, "scoop", "windows") {
-            return UpdateCommand::Unmanaged;
-        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
@@ -3218,11 +3162,6 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     if let Some(install) = default.filter(|install| {
         tool == "pi" || matches!(install.source.as_str(), "pnpm" | "bun" | "yarn" | "vite")
     }) {
-        if matches!(install.source.as_str(), "pnpm" | "bun" | "yarn" | "vite")
-            && !tool_documents_install_channel(tool, &install.source, platform)
-        {
-            return UpdateCommand::Unmanaged;
-        }
         if let Some(plan) = plan_selected_tool_update(tool, install) {
             return UpdateCommand::Anchored(plan.command);
         }
@@ -3242,40 +3181,17 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
         )
         .is_some()
     }) {
-        if !tool_documents_install_channel(tool, "npm", platform) {
-            return UpdateCommand::Unmanaged;
-        }
         return plan_selected_tool_update(tool, install)
             .map(|plan| UpdateCommand::Anchored(plan.command))
             .unwrap_or(UpdateCommand::Unmanaged);
     }
     if let Some(install) = default {
-        if matches!(install.source.as_str(), "curl" | "powershell")
-            && !tool_documents_install_channel(
-                tool,
-                if cfg!(target_os = "windows") {
-                    "powershell"
-                } else {
-                    "curl"
-                },
-                platform,
-            )
-        {
-            return UpdateCommand::Unmanaged;
-        }
         let in_node_modules = install
             .real
             .to_string_lossy()
             .replace('\\', "/")
             .to_ascii_lowercase()
             .contains("/node_modules/");
-        if matches!(
-            install.source.as_str(),
-            "npm" | "scoop" | "homebrew" | "volta" | "nvm" | "fnm" | "mise"
-        ) && !tool_documents_install_channel(tool, "npm", platform)
-        {
-            return UpdateCommand::Unmanaged;
-        }
         #[cfg(target_os = "windows")]
         if install.source == "scoop"
             && sibling_bin_with_ext(&install.path, "npm", &["cmd", "exe"]).is_none()
@@ -3289,9 +3205,14 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
         if matches!(install.source.as_str(), "homebrew" | "volta") && !in_node_modules {
             return UpdateCommand::Unmanaged;
         }
+        // An unrecognized launcher may be a user's wrapper, and a bare `npm i -g`
+        // would install a second copy. Official Hermes, Linux agy and OpenClaw git
+        // installs look the same, but their own updater replaces them in place.
         if install.source == "system"
+            && !matches!(tool, "hermes" | "agy" | "openclaw")
             && !is_version_manager_shim(Path::new(&install.path))
             && !in_node_modules
+            && plan_selected_tool_update(tool, install).is_none()
         {
             return UpdateCommand::Unmanaged;
         }
@@ -3309,9 +3230,7 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
             .replace('\\', "/")
             .to_ascii_lowercase()
             .contains("/node_modules/");
-        if (!is_version_manager_shim(Path::new(&install.path)) && !in_node_modules)
-            || !tool_documents_install_channel(tool, "npm", platform)
-        {
+        if !is_version_manager_shim(Path::new(&install.path)) && !in_node_modules {
             return UpdateCommand::Unmanaged;
         }
     }
@@ -3956,18 +3875,11 @@ mod tests {
         let real = root.path().join("Caskroom/antigravity-cli/1.0/bin/agy");
         let launcher = root.path().join("bin/agy");
         let (source, command) =
-            selected_tool_update_command_inner("agy", &launcher, &real, false, None, None).unwrap();
+            selected_tool_update_command("agy", &launcher, &real, false, None, None).unwrap();
         assert_eq!(source, "homebrew");
         assert!(command.contains(" upgrade --cask --greedy 'antigravity-cli'"));
         assert!(command.starts_with(&shell_single_quote(brew.to_str().unwrap())));
         assert!(!command.contains("agy update"));
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            selected_tool_update_command("agy", &launcher, &real, false, None, None),
-            Some((source, command))
-        );
-        #[cfg(not(target_os = "macos"))]
-        assert!(selected_tool_update_command("agy", &launcher, &real, false, None, None).is_none());
     }
 
     #[cfg(unix)]
@@ -4176,7 +4088,11 @@ mod tests {
         let real = real.canonicalize().unwrap();
         assert!(npm_global_package("omp", &launcher, &real, false).is_some());
         assert!(!is_omp_standalone_install(&launcher, &real));
-        assert!(selected_tool_update_command("omp", &launcher, &real, false, None, None).is_none());
+        let (source, command) =
+            selected_tool_update_command("omp", &launcher, &real, false, None, None).unwrap();
+        assert_eq!(source, "npm");
+        assert!(command.contains("@oh-my-pi/pi-coding-agent@latest"));
+        assert!(command.contains("--prefix"), "{command}");
         let project_link = root.path().join("project/node_modules/.bin/omp");
         std::fs::create_dir_all(project_link.parent().unwrap()).unwrap();
         symlink(&real, &project_link).unwrap();
@@ -5190,12 +5106,22 @@ mod tests {
         }
 
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
-        /// （claude → claude-code、opencode → opencode），不能从命令名猜；有 official_update
-        /// 的工具（claude / opencode）不得先跑自更新——它们的自更新本质是 npm i -g。
-        /// CCS 未提及 scoop 渠道的工具（如 omp / gemini）保持 Unmanaged。
+        /// （claude → claude-code、omp → oh-my-pi），不能从命令名猜；有 official_update
+        /// 的工具（claude / omp）不得先跑自更新——它们的自更新本质是 npm i -g。
+        /// 安装清单没列 scoop 的工具（omp / pi / kimi 等）同样要能升级。
         #[test]
         fn scoop_channel_updates_through_scoop_not_npm() {
-            for (tool, app) in [("claude", "claude-code"), ("opencode", "opencode")] {
+            for (tool, app) in [
+                ("claude", "claude-code"),
+                ("opencode", "opencode"),
+                ("omp", "oh-my-pi"),
+                ("pi", "pi-coding-agent"),
+                ("kimi", "kimi-code"),
+                ("agy", "antigravity-cli"),
+                ("copilot", "copilot-cli"),
+                ("qoder", "qoder-cli"),
+                ("grok", "grok-cli"),
+            ] {
                 let (_dir, bin, scoop) = setup_scoop_shim(app, tool, true);
                 let expected = format!("{} update {app}", win_quote_path_for_batch(&scoop));
                 assert_eq!(
@@ -5208,21 +5134,6 @@ mod tests {
                     UpdateCommand::Anchored(expected),
                     "{tool}"
                 );
-            }
-
-            for (tool, app) in [("omp", "oh-my-pi"), ("gemini", "gemini-cli")] {
-                let (_dir, bin, _scoop) = setup_scoop_shim(app, tool, true);
-                assert_eq!(
-                    anchored_command_from_paths(tool, &bin, &bin),
-                    None,
-                    "{tool}"
-                );
-                assert_eq!(
-                    resolve_update_command(tool, &[tool_install(&bin)]),
-                    UpdateCommand::Unmanaged,
-                    "{tool}"
-                );
-                assert!(plan_selected_tool_update(tool, &tool_install(&bin)).is_none());
             }
         }
 
@@ -5239,8 +5150,12 @@ mod tests {
             let (_dir, missing_bin, _scoop) = setup_scoop_shim("claude-code", "claude", false);
             assert!(plan_selected_tool_update("claude", &tool_install(&missing_bin)).is_none());
 
-            let (_dir, omp_bin, _scoop) = setup_scoop_shim("oh-my-pi", "omp", true);
-            assert!(plan_selected_tool_update("omp", &tool_install(&omp_bin)).is_none());
+            let (_dir, omp_bin, scoop) = setup_scoop_shim("oh-my-pi", "omp", true);
+            let plan = plan_selected_tool_update("omp", &tool_install(&omp_bin)).unwrap();
+            assert_eq!(
+                plan.command,
+                format!("{} update oh-my-pi", win_quote_path_for_batch(&scoop))
+            );
         }
 
         /// codex 没有 official_update：修前会直接落到 sibling npm（#7650 的回潮）。
@@ -5901,11 +5816,11 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn undocumented_channels_stay_unmanaged_and_have_no_plan() {
+    fn updates_follow_verified_ownership_not_the_install_catalog() {
         let temp = tempfile::tempdir().unwrap();
         let home = crate::test_support::TempUserHome::new();
 
-        // Real Bun layout with mcode (mcode only documents npm & powershell/curl, not bun).
+        // The install catalog does not list Bun for mcode, but Bun verifiably owns this copy.
         let bun_root = home.path().join(".bun");
         let bun_bin = bun_root.join("bin");
         let bun_global = bun_root.join("install/global");
@@ -5922,12 +5837,17 @@ mod tests {
         std::fs::write(&mcode_real, "").unwrap();
         std::fs::write(
             bun_global.join("node_modules/@minimax-ai/code/package.json"),
-            r#"{"name":"@minimax-ai/code","version":"1.0.0"}"#,
+            r#"{"name":"@minimax-ai/code","version":"1.0.0","bin":{"mcode":"cli.js"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            bun_global.join("package.json"),
+            r#"{"dependencies":{"@minimax-ai/code":"1.0.0"}}"#,
         )
         .unwrap();
         let mcode_inst = ToolInstallation {
             path: mcode_bun.to_string_lossy().into_owned(),
-            real: mcode_real,
+            real: mcode_real.canonicalize().unwrap(),
             version: Some("1.0.0".into()),
             runnable: true,
             error: None,
@@ -5935,13 +5855,16 @@ mod tests {
             source: "bun".into(),
             is_path_default: true,
         };
+        let plan = plan_selected_tool_update("mcode", &mcode_inst).unwrap();
+        assert_eq!(plan.source, "bun");
+        assert!(plan.command.contains("@minimax-ai/code@latest"));
         assert_eq!(
             resolve_update_command("mcode", std::slice::from_ref(&mcode_inst)),
-            UpdateCommand::Unmanaged
+            UpdateCommand::Anchored(plan.command)
         );
-        assert!(plan_selected_tool_update("mcode", &mcode_inst).is_none());
 
-        // Undocumented channel combinations across tools
+        // A source label alone proves nothing: without the manager's own records
+        // there is no command that would update this copy in place.
         let dummy = temp.path().join("bin/tool");
         std::fs::create_dir_all(dummy.parent().unwrap()).unwrap();
         std::fs::write(&dummy, "#!/bin/sh\n").unwrap();
@@ -5956,8 +5879,6 @@ mod tests {
             ("gemini", "macports"),
             ("hermes", "nix"),
             ("opencode", "mise"),
-            ("omp", "npm"),
-            ("agy", "npm"),
             ("copilot", "msi"),
             ("claude", "msi"),
             ("codex", "msi"),
@@ -5986,6 +5907,151 @@ mod tests {
                 "expected no plan for {tool} via {source}"
             );
         }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn homebrew_updates_every_tool_it_owns() {
+        for (tool, entry, kind, token) in [
+            (
+                "pi",
+                "Cellar/pi-coding-agent/1.0/bin/pi",
+                "formula",
+                "pi-coding-agent",
+            ),
+            (
+                "openclaw",
+                "Cellar/openclaw-cli/1.0/bin/openclaw",
+                "formula",
+                "openclaw-cli",
+            ),
+            (
+                "hermes",
+                "Cellar/hermes-agent/1.0/bin/hermes",
+                "formula",
+                "hermes-agent",
+            ),
+            (
+                "kimi",
+                "Cellar/kimi-code/1.0/bin/kimi",
+                "formula",
+                "kimi-code",
+            ),
+            ("grok", "Caskroom/grok-build/1.0/grok", "cask", "grok-build"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path().canonicalize().unwrap();
+            let brew = root.join("bin/brew");
+            let real = root.join(entry);
+            let launcher = root.join("bin").join(tool);
+            std::fs::create_dir_all(brew.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+            std::fs::write(&brew, "").unwrap();
+            std::fs::write(&real, b"\x7fELF").unwrap();
+            std::os::unix::fs::symlink(&real, &launcher).unwrap();
+            let inst = ToolInstallation {
+                path: launcher.to_string_lossy().into_owned(),
+                source: infer_install_source_for_install(tool, &launcher, &real).into(),
+                real: real.clone(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                is_path_default: true,
+            };
+            assert_eq!(
+                resolve_update_command(tool, &[inst]),
+                UpdateCommand::Anchored(format!(
+                    "{} upgrade --{kind} {}",
+                    shell_single_quote(brew.to_str().unwrap()),
+                    shell_single_quote(token)
+                )),
+                "{tool}"
+            );
+            assert!(
+                tool_version::installation_supports_update_check(
+                    tool,
+                    &launcher,
+                    &real,
+                    Some("1.0.0")
+                ),
+                "{tool}"
+            );
+        }
+    }
+
+    /// 官方安装方式里有几种看不出来源（`system`）：Hermes 脚本写的转发脚本、Linux 的 agy、
+    /// git 方式装的 OpenClaw。它们自带的 update 原地替换，要能升级；其余认不出的入口仍然
+    /// 不升级，否则裸 `npm i -g` 会在别处装出第二份。
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    #[serial_test::serial]
+    fn unrecognized_launchers_update_only_through_their_own_updater() {
+        let home = crate::test_support::TempUserHome::new();
+        let bin = home.path().canonicalize().unwrap().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let hermes = format!(
+            "#!/bin/sh\nexec {}/.hermes/hermes-agent/.hermes/bin/hermes \"$@\"\n",
+            home.path().display()
+        );
+        for (tool, body, update) in [
+            ("hermes", hermes.as_bytes(), Some("update")),
+            ("agy", b"\x7fELF".as_slice(), Some("update")),
+            (
+                "openclaw",
+                b"#!/bin/sh\nexec node ~/openclaw/dist/entry.js \"$@\"\n",
+                Some("update --yes"),
+            ),
+            ("codex", b"#!/bin/sh\nexec other \"$@\"\n", None),
+            ("gemini", b"#!/bin/sh\nexec other \"$@\"\n", None),
+            ("claude", b"#!/bin/sh\nexec other \"$@\"\n", None),
+        ] {
+            let launcher = bin.join(tool);
+            std::fs::write(&launcher, body).unwrap();
+            let source = infer_install_source_for_install(tool, &launcher, &launcher);
+            assert_eq!(source, if tool == "hermes" { "curl" } else { "system" });
+            let inst = ToolInstallation {
+                path: launcher.to_string_lossy().into_owned(),
+                real: launcher.clone(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: source.into(),
+                is_path_default: true,
+            };
+            match (resolve_update_command(tool, &[inst]), update) {
+                (UpdateCommand::Anchored(command), Some(update)) => {
+                    assert!(command.ends_with(&format!("/{tool} {update}")), "{command}")
+                }
+                (UpdateCommand::Unmanaged, None) => {}
+                (other, _) => panic!("{tool}: {other:?}"),
+            }
+            assert_eq!(
+                tool_version::installation_supports_update_check(
+                    tool,
+                    &launcher,
+                    &launcher,
+                    Some("1.0.0")
+                ),
+                update.is_some(),
+                "{tool}"
+            );
+        }
+
+        // Grok's npm postinstall unpacks a versioned binary next to its link.
+        let grok_bin = home.path().canonicalize().unwrap().join(".grok/bin");
+        std::fs::create_dir_all(&grok_bin).unwrap();
+        let real = grok_bin.join("grok-1.0.92");
+        let launcher = grok_bin.join("grok");
+        std::fs::write(&real, b"\x7fELF").unwrap();
+        std::os::unix::fs::symlink(&real, &launcher).unwrap();
+        assert!(tool_version::installation_supports_update_check(
+            "grok",
+            &launcher,
+            &real,
+            Some("1.0.92")
+        ));
     }
 
     #[cfg(target_os = "windows")]

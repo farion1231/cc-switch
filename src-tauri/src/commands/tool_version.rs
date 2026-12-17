@@ -184,7 +184,13 @@ pub(super) async fn get_single_tool_version_impl(
             let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
             #[cfg(not(target_os = "windows"))]
             if let Some(paths) = resolve_path_default_entry(&tool, deadline).ok().flatten() {
-                return Some((paths.launcher, paths.real));
+                return Some(resolve_mise_shim_install(
+                    &tool,
+                    paths.launcher,
+                    paths.real,
+                    &mut None,
+                    deadline,
+                ));
             }
             let launcher = locate_default_tool(&tool, deadline).ok()?;
             let real = std::fs::canonicalize(&launcher).ok()?;
@@ -380,82 +386,22 @@ pub(super) fn installation_supports_update_check(
             || (platform == "linux" && source == "system");
     }
     if npm_prerelease_requires_manual_update(tool, launcher, real, local) {
-        return tool_documents_install_channel(tool, source, platform);
+        return true;
     }
-    match source {
-        "volta" => {
-            tool_documents_install_channel(tool, "volta", platform)
-                && verified_volta_manager(launcher).is_some()
-                && volta_package_for_version(tool, local).is_some()
-        }
-        #[cfg(not(target_os = "windows"))]
-        "homebrew" => {
-            tool_documents_install_channel(tool, "homebrew", platform)
-                && real.to_str().is_some_and(is_brew_managed_path)
-                && homebrew_installation(real).is_some()
-        }
-        #[cfg(target_os = "windows")]
-        "homebrew" => false,
-        #[cfg(target_os = "windows")]
-        "scoop" => {
-            tool_documents_install_channel(tool, "scoop", "windows")
-                && launcher.to_str().and_then(scoop_shim_app).is_some()
-                && launcher
-                    .to_str()
-                    .and_then(|p| sibling_bin_with_ext(p, "scoop", &["cmd", "exe"]))
-                    .is_some()
-        }
-        #[cfg(not(target_os = "windows"))]
-        "scoop" => false,
-        "pnpm" => {
-            tool_documents_install_channel(tool, "pnpm", platform)
-                && pnpm_global_package(tool, launcher, real)
-                    .is_some_and(|(home, _, _)| selected_pnpm_executable(&home, launcher).is_some())
-        }
-        "bun" => {
-            tool_documents_install_channel(tool, "bun", platform)
-                && ((bun_global_package(tool, launcher, real).is_some()
-                    && selected_manager_executable(launcher, "bun").is_some())
-                    || (tool == "omp"
-                        && (selected_manager_executable(launcher, "bun").is_some()
-                            || is_omp_standalone_install(launcher, real))))
-        }
-        "yarn" => {
-            tool_documents_install_channel(tool, "yarn", platform)
-                && yarn_global_package(tool, launcher, real).is_some()
-                && selected_manager_executable(launcher, "yarn").is_some()
-        }
-        "vite" => {
-            tool_documents_install_channel(tool, "vite", platform)
-                && vite_global_package(tool, launcher, real).is_some_and(|(vp_bin, _, _, _)| {
-                    render_vite_global_command(&vp_bin, "").is_some()
-                })
-        }
-        "npm" => {
-            tool_documents_install_channel(tool, "npm", platform)
-                && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some()
-                && (tool == "openclaw" || selected_npm_executable(launcher).is_some())
-        }
-        "curl" | "powershell" => {
-            let channel = if cfg!(target_os = "windows") {
-                "powershell"
-            } else {
-                "curl"
-            };
-            tool_documents_install_channel(tool, channel, platform)
-                && selected_tool_update_command(tool, launcher, real, false, None, local).is_some()
-        }
-        "nvm" | "fnm" | "system" => {
-            let real_in_node_modules = real
-                .to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase()
-                .contains("/node_modules/");
-            tool_documents_install_channel(tool, "npm", platform)
-                && (is_version_manager_shim(launcher) || real_in_node_modules)
-        }
-        _ => false,
-    }
+    let install = ToolInstallation {
+        path: launcher.to_string_lossy().into_owned(),
+        version: local.map(str::to_owned),
+        runnable: true,
+        error: None,
+        exited_with_error: false,
+        source: source.to_owned(),
+        is_path_default: true,
+        real: real.to_path_buf(),
+    };
+    !matches!(
+        resolve_update_command(tool, &[install]),
+        UpdateCommand::Unmanaged
+    )
 }
 
 pub(super) async fn latest_version_for_installation(
@@ -465,20 +411,6 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    let supported = {
-        let tool = tool.to_owned();
-        let launcher = launcher.to_path_buf();
-        let real = real.to_path_buf();
-        let local = local.map(str::to_owned);
-        tokio::task::spawn_blocking(move || {
-            installation_supports_update_check(&tool, &launcher, &real, local.as_deref())
-        })
-        .await
-        .unwrap_or(false)
-    };
-    if !supported {
-        return None;
-    }
     if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
         return None;
     }
@@ -2152,7 +2084,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn installation_supports_update_check_skips_undocumented_and_unmanaged_channels() {
+    fn installation_supports_update_check_follows_verified_ownership() {
         let temp = tempfile::tempdir().unwrap();
         let home = crate::test_support::TempUserHome::new();
 
@@ -2238,7 +2170,7 @@ mod tests {
             Some("1.0.0")
         ));
 
-        // Documented vs undocumented Bun / Yarn / custom npm prefix
+        // Bun owns this copy even though the install catalog does not list Bun for mcode
         let bun_root = home.path().join(".bun");
         let bun_bin = bun_root.join("bin");
         let bun_global = bun_root.join("install/global");
@@ -2255,13 +2187,18 @@ mod tests {
         std::fs::write(&mcode_bun_real, "").unwrap();
         std::fs::write(
             bun_global.join("node_modules/@minimax-ai/code/package.json"),
-            r#"{"name":"@minimax-ai/code","version":"1.0.0"}"#,
+            r#"{"name":"@minimax-ai/code","version":"1.0.0","bin":{"mcode":"cli.js"}}"#,
         )
         .unwrap();
-        assert!(!installation_supports_update_check(
+        std::fs::write(
+            bun_global.join("package.json"),
+            r#"{"dependencies":{"@minimax-ai/code":"1.0.0"}}"#,
+        )
+        .unwrap();
+        assert!(installation_supports_update_check(
             "mcode",
             &mcode_bun,
-            &mcode_bun_real,
+            &mcode_bun_real.canonicalize().unwrap(),
             Some("1.0.0")
         ));
 
@@ -2327,7 +2264,20 @@ mod tests {
 
         #[cfg(target_os = "windows")]
         {
-            // Documented Windows opencode vs undocumented custom-path Windows opencode
+            // Hermes' default Windows location; `venv/Scripts` must not read as pip
+            let hermes = temp
+                .path()
+                .join("AppData/Local/hermes/hermes-agent/venv/Scripts/hermes.exe");
+            std::fs::create_dir_all(hermes.parent().unwrap()).unwrap();
+            std::fs::write(&hermes, b"MZ\x90\x00").unwrap();
+            assert!(installation_supports_update_check(
+                "hermes",
+                &hermes,
+                &hermes,
+                Some("1.0.0")
+            ));
+
+            // An opencode.exe in an arbitrary directory has no known owner
             let custom_oc = temp.path().join("custom/opencode.exe");
             std::fs::create_dir_all(custom_oc.parent().unwrap()).unwrap();
             std::fs::write(&custom_oc, b"MZ\x90\x00").unwrap();
@@ -2338,7 +2288,7 @@ mod tests {
                 Some("2.3.1")
             ));
 
-            // Scoop documented (claude) vs undocumented (omp)
+            // Scoop owns both, whether or not the install catalog lists it
             let shims = temp.path().join("scoop/shims");
             std::fs::create_dir_all(&shims).unwrap();
             std::fs::write(shims.join("scoop.cmd"), "").unwrap();
@@ -2364,7 +2314,7 @@ mod tests {
                 "path = C:\\Users\\me\\scoop\\apps\\oh-my-pi\\current\\omp.exe\n",
             )
             .unwrap();
-            assert!(!installation_supports_update_check(
+            assert!(installation_supports_update_check(
                 "omp",
                 &omp_scoop,
                 &omp_scoop,

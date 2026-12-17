@@ -614,7 +614,6 @@ pub async fn get_tool_installation_updates(
         return Ok(Vec::new());
     }
     let selected = tool.clone();
-    let check_selected = path.is_some();
     let installs = tokio::task::spawn_blocking(move || {
         enumerate_tool_installations_at(&selected, path.as_deref())
             .into_iter()
@@ -644,10 +643,7 @@ pub async fn get_tool_installation_updates(
             let client = &client;
             let tool = &tool;
             async move {
-                let latest_version = if include_latest.unwrap_or(true)
-                    && (check_selected || plan.is_some())
-                    && can_check_latest
-                {
+                let latest_version = if include_latest.unwrap_or(true) && can_check_latest {
                     latest_version_for_installation(
                         client,
                         tool,
@@ -796,8 +792,11 @@ pub(super) fn app_has_direct_installer(tool: &str, method: &str, platform: &str)
 }
 
 /// Whether `tool` documents `channel` on `platform` in CC Switch's install catalog
-/// (`appInstallers.json` + `installCommands.ts`). Undocumented channels stay unmanaged
-/// and skip update checks/actions.
+/// (`appInstallers.json` + `installCommands.ts`). This only decides which directories to
+/// search and whether a channel CC Switch cannot update itself gets the Update Guide.
+/// Never use it to decide whether an installation can be updated: the catalog lists what
+/// we recommend, so gating on it silently hides updates for every channel it omits.
+/// `resolve_update_command` answers that.
 pub(super) fn tool_documents_install_channel(tool: &str, channel: &str, platform: &str) -> bool {
     match channel {
         "npm" => ["npm", "npm-legacy", "npm-modern"]

@@ -2069,12 +2069,16 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
         return is_pi_managed_install(&launcher.to_string_lossy());
     }
     if tool == "hermes" {
-        return [launcher, real].iter().any(|path| {
-            path.to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase()
-                .contains("/.hermes/")
-        });
+        let in_hermes_home = |text: &str| {
+            let text = text.replace('\\', "/").to_ascii_lowercase();
+            text.contains("/.hermes/") || text.contains("/appdata/local/hermes/")
+        };
+        // The installer writes a small launcher script that execs the checkout.
+        return in_hermes_home(&launcher.to_string_lossy())
+            || in_hermes_home(&real.to_string_lossy())
+            || (!is_native_executable(real)
+                && std::fs::metadata(real).is_ok_and(|meta| meta.len() < 4096)
+                && std::fs::read_to_string(real).is_ok_and(|body| in_hermes_home(&body)));
     }
     if tool == "openclaw" {
         return real
@@ -2264,7 +2268,11 @@ pub(super) fn infer_install_source_for_install(
     if tool == "copilot" && is_copilot_windows_msi_install(launcher, real) {
         return "msi";
     }
-    if additional_script_install(tool, launcher, real) {
+    // npm can own a prefix inside `~/.openclaw`; its package evidence wins.
+    if additional_script_install(tool, launcher, real)
+        && !(tool == "openclaw"
+            && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some())
+    {
         return script_source;
     }
     if tool == "kimi"
@@ -2925,7 +2933,7 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
 /// 安装（#9515）。换成 mise 自己说的真身（入口与真身一起换）再去重；shim 模式下登录 shell
 /// 的默认入口也是 mise 本体，一并换成真身。不是 mise shim 或解析不了时原样返回。
 #[cfg(not(target_os = "windows"))]
-fn resolve_mise_shim_install(
+pub(super) fn resolve_mise_shim_install(
     tool: &str,
     tool_path: std::path::PathBuf,
     real: std::path::PathBuf,
@@ -2943,7 +2951,7 @@ fn resolve_mise_shim_install(
 }
 
 #[cfg(target_os = "windows")]
-fn resolve_mise_shim_install(
+pub(super) fn resolve_mise_shim_install(
     _tool: &str,
     tool_path: std::path::PathBuf,
     real: std::path::PathBuf,

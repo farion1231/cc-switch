@@ -1334,7 +1334,6 @@ function ToolRow({
   const nodeGap = isOutdated
     ? (copyNodeGap ?? info?.update_blocked_by_node)
     : null;
-  const manualUpdate = Boolean(info?.manual_update_only);
   // DeepSeek Harness 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
   const broken =
     Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
@@ -1369,6 +1368,8 @@ function ToolRow({
       !selectedCopy.is_path_default &&
       rows.length > 1,
   );
+  const manualUpdate =
+    !selectedIsNonDefault && Boolean(info?.manual_update_only);
   const primaryUpdatePlan =
     !usesWsl && !usingBundled && primaryDetail
       ? availableInstallationUpdate(primaryDetail)
