@@ -218,20 +218,41 @@ impl EditorSaveKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderMutationResult {
     /// 客户端文件改了没有，前端据此提示重启。累加式应用不提示重启，一律报 `false`。
     pub client_config_changed: bool,
+    /// Pi 保存附带的默认模型同步告警（如 `pi_default_model_sync_failed`）。
+    /// 保存本身永远成功，失败只进这里，前端映射成 toast；其他应用恒为空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl ProviderMutationResult {
     const UNCHANGED: Self = Self {
         client_config_changed: false,
+        warnings: Vec::new(),
     };
 
     fn additive<T>(_: T) -> Self {
         Self::UNCHANGED
+    }
+
+    /// 只关心客户端配置是否变化的调用点用这个；告警恒为空。
+    const fn changed(client_config_changed: bool) -> Self {
+        Self {
+            client_config_changed,
+            warnings: Vec::new(),
+        }
+    }
+
+    /// 携带告警的结果（客户端配置未因告警改变，仍按累加式处理）。
+    fn with_warnings(warnings: Vec<String>) -> Self {
+        Self {
+            client_config_changed: false,
+            warnings,
+        }
     }
 }
 
@@ -6717,15 +6738,11 @@ impl ProviderService {
             match app_type {
                 AppType::Claude => {
                     claude_direct::switch_to(state.db.as_ref(), None, &provider)?;
-                    return Ok(ProviderMutationResult {
-                        client_config_changed: true,
-                    });
+                    return Ok(ProviderMutationResult::changed(true));
                 }
                 AppType::Gemini => {
                     gemini_direct::switch_to(state.db.as_ref(), &provider)?;
-                    return Ok(ProviderMutationResult {
-                        client_config_changed: true,
-                    });
+                    return Ok(ProviderMutationResult::changed(true));
                 }
                 AppType::Agy => {
                     // 路由模式下 config.json 归路由那家：只存行（行已在上面存过）。
@@ -6733,15 +6750,11 @@ impl ProviderService {
                     if !proxy_mode {
                         agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
                     }
-                    return Ok(ProviderMutationResult {
-                        client_config_changed: !proxy_mode,
-                    });
+                    return Ok(ProviderMutationResult::changed(!proxy_mode));
                 }
                 AppType::GrokBuild => {
                     grok_direct::switch_to(state, None, &provider)?;
-                    return Ok(ProviderMutationResult {
-                        client_config_changed: true,
-                    });
+                    return Ok(ProviderMutationResult::changed(true));
                 }
                 AppType::ClaudeDesktop => {
                     // 要经路由的卡直连写不进去，路由模式下配置文件归路由那家：只存行。
@@ -6755,9 +6768,7 @@ impl ProviderService {
                             crate::mode::state::PendingTarget::pointer(Some(provider.id.clone())),
                         )?;
                     }
-                    return Ok(ProviderMutationResult {
-                        client_config_changed: wrote_live,
-                    });
+                    return Ok(ProviderMutationResult::changed(wrote_live));
                 }
                 _ => {}
             }
@@ -6765,9 +6776,7 @@ impl ProviderService {
             // use the transactional path above because token resolution can fail.
             state.db.set_current_provider(&app_type, &provider.id)?;
             write_live_for_state(state, &app_type, &provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: true,
-            });
+            return Ok(ProviderMutationResult::changed(true));
         }
 
         Ok(ProviderMutationResult::UNCHANGED)
@@ -6819,9 +6828,7 @@ impl ProviderService {
             }
             return Err(error);
         }
-        Ok(ProviderMutationResult {
-            client_config_changed: true,
-        })
+        Ok(ProviderMutationResult::changed(true))
     }
 
     /// 供应商编辑器底部配置的显示内容（Claude Code、Codex、Gemini CLI、Grok Build、Antigravity）：切到
@@ -6945,16 +6952,23 @@ impl ProviderService {
     }
 
     /// 从编辑器保存供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存
-    /// （见各自的 `*_editor`），其余应用和 `update` 一样。
+    /// （见各自的 `*_editor`），其余应用和 `update` 一样。Pi 的返回值带着默认模型同步的
+    /// 结果，其他应用只返回是否已保存。
     pub fn update_from_editor(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
         provider: Provider,
         editor: Option<EditorSave>,
-    ) -> Result<bool, AppError> {
-        Self::update_from_editor_with_outcome(state, app_type, original_id, provider, editor)
-            .map(|_| true)
+    ) -> Result<serde_json::Value, AppError> {
+        serde_json::to_value(Self::update_from_editor_with_outcome(
+            state,
+            app_type,
+            original_id,
+            provider,
+            editor,
+        )?)
+        .map_err(|source| AppError::JsonSerialize { source })
     }
 
     pub fn update_from_editor_with_outcome(
@@ -7068,9 +7082,9 @@ impl ProviderService {
             })
         };
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)?;
-        Ok(ProviderMutationResult {
-            client_config_changed: key_fields || !plan.edits.is_empty() || resync_changed,
-        })
+        Ok(ProviderMutationResult::changed(
+            key_fields || !plan.edits.is_empty() || resync_changed,
+        ))
     }
 
     /// 从编辑器新增或保存 Gemini CLI、Grok Build 供应商：关键字段存回行，其余改动作为全局
@@ -7155,9 +7169,9 @@ impl ProviderService {
             Ok(())
         });
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)?;
-        Ok(ProviderMutationResult {
-            client_config_changed: key_fields || global_changed || resync_changed,
-        })
+        Ok(ProviderMutationResult::changed(
+            key_fields || global_changed || resync_changed,
+        ))
     }
 
     /// 编辑器保存先存行、再写 live（`written`）。写 live 失败时：文件已经发布、只是落定
@@ -7235,9 +7249,7 @@ impl ProviderService {
         let written =
             claude_editor::write_live(state.db.as_ref(), &plan, editor.on_conflict, key_fields);
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)?;
-        Ok(ProviderMutationResult {
-            client_config_changed: first || !plan.is_empty(),
-        })
+        Ok(ProviderMutationResult::changed(first || !plan.is_empty()))
     }
 
     /// 和其他编辑器一样先存行、再写 live：写 live 失败且没有 pending 时撤回行；已经发布的
@@ -7288,13 +7300,34 @@ impl ProviderService {
                     Ok(())
                 });
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)?;
-        Ok(ProviderMutationResult {
-            client_config_changed: writes_key || !plan.is_empty() || resync_changed,
-        })
+        Ok(ProviderMutationResult::changed(
+            writes_key || !plan.is_empty() || resync_changed,
+        ))
     }
 
-    /// Update a provider
+    /// Update a provider.
+    ///
+    /// Pi returns the result of its opt-in default-model sync (`SwitchResult`
+    /// serialized, so a failed `settings.json` write reaches the frontend as a
+    /// warning instead of being swallowed or retried by a second request);
+    /// every other app only reports whether the row was saved, as before.
     pub fn update(
+        state: &AppState,
+        app_type: AppType,
+        original_id: Option<&str>,
+        provider: Provider,
+    ) -> Result<serde_json::Value, AppError> {
+        if app_type == AppType::Pi {
+            let _native_guard = lock_native_provider_operations(state, &app_type);
+            return pi::update(state, original_id, provider).and_then(|result| {
+                serde_json::to_value(result).map_err(|source| AppError::JsonSerialize { source })
+            });
+        }
+        Self::update_non_pi(state, app_type, original_id, provider).map(serde_json::Value::from)
+    }
+
+    /// [`Self::update`] for every app except Pi.
+    fn update_non_pi(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
@@ -7332,7 +7365,8 @@ impl ProviderService {
             }
         }
         if app_type == AppType::Pi {
-            return pi::update(state, original_id, provider).map(ProviderMutationResult::additive);
+            return pi::update(state, original_id, provider)
+                .map(|result| ProviderMutationResult::with_warnings(result.warnings));
         }
 
         if app_type == AppType::Omp {
@@ -7601,9 +7635,7 @@ impl ProviderService {
             client_config_changed = outcome.client_config_changed();
         }
 
-        Ok(ProviderMutationResult {
-            client_config_changed,
-        })
+        Ok(ProviderMutationResult::changed(client_config_changed))
     }
 
     /// 保存 Codex 供应商。调用方持有这个应用的切换锁。
@@ -7659,13 +7691,12 @@ impl ProviderService {
             }
             return Err(error);
         }
-        Ok(ProviderMutationResult {
-            client_config_changed: if mode.is_proxy() {
-                resync_changed
-            } else {
-                is_direct_current
-            },
-        })
+        let changed = if mode.is_proxy() {
+            resync_changed
+        } else {
+            is_direct_current
+        };
+        Ok(ProviderMutationResult::changed(changed))
     }
 
     /// Qoder「设为默认」：见 [`qoder::set_default`]。
@@ -7768,14 +7799,6 @@ impl ProviderService {
         model_id: Option<&str>,
     ) -> Result<(), AppError> {
         stepcode::set_default_model(state, provider_id, model_id)
-    }
-
-    /// Re-run the opt-in Pi default-model sync for one saved provider.
-    ///
-    /// A write failure is returned (the form turns it into a warning toast) but
-    /// never undoes the save or switch that preceded it.
-    pub(crate) fn sync_pi_native_default(state: &AppState, id: &str) -> Result<(), AppError> {
-        pi::sync_native_default(state, id)
     }
 
     /// Delete a provider
@@ -7974,9 +7997,7 @@ impl ProviderService {
         }
 
         state.db.delete_provider(&app_type, id)?;
-        Ok(ProviderMutationResult {
-            client_config_changed: was_stack_member,
-        })
+        Ok(ProviderMutationResult::changed(was_stack_member))
     }
 
     /// 读不出来的行只删库里这一行：不知道它往 live 写过什么，所以不碰 live，也不写回任何东西。

@@ -1,7 +1,4 @@
 import { arrayMove } from "@dnd-kit/sortable";
-import type { TFunction } from "i18next";
-import { toast } from "@/lib/toast";
-import { piApi } from "@/lib/api";
 import type { ProviderMeta } from "@/types";
 
 /**
@@ -40,30 +37,4 @@ export function buildPiProviderMeta(
     delete meta.piDefaultModelSync;
   }
   return meta;
-}
-
-/**
- * Confirm the opt-in default-model sync after a provider was saved.
- *
- * The backend already synced as part of the save and swallowed a failed
- * `settings.json` write (the save itself must succeed). Repeating the request
- * from the form is idempotent and only exists to surface that failure as a
- * warning toast. Skipped entirely while the switch is off.
- */
-export async function syncPiNativeDefaultAfterSave(
-  providerKey: string,
-  t: TFunction,
-): Promise<void> {
-  try {
-    await piApi.syncNativeDefault(providerKey);
-  } catch (error) {
-    console.warn(
-      "[PiProviderForm] Failed to sync Pi default model after save:",
-      error,
-    );
-    toast.warning(t("pi.form.defaultModelSyncFailed"), {
-      description: t("pi.form.defaultModelSyncFailedHint"),
-      closeButton: true,
-    });
-  }
 }

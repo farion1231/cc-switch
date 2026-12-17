@@ -40,6 +40,8 @@ export interface SwitchResult {
 
 export interface ProviderMutationResult {
   clientConfigChanged: boolean;
+  /** Pi 保存附带的默认模型同步告警；失败只进这里，映射成 warning toast。其他应用恒为空。 */
+  warnings?: string[];
 }
 
 export interface OpenTerminalOptions {
@@ -127,6 +129,11 @@ export const providersApi = {
     });
   },
 
+  /**
+   * Pi returns the opt-in default-model sync's `warnings` alongside the save so a
+   * failed `settings.json` write can be shown without a second sync request;
+   * every other app only returns whether the row was saved.
+   */
   async update(
     provider: Provider,
     appId: AppId,

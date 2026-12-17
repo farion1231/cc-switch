@@ -130,11 +130,7 @@ import {
   OfficialAccountManagedInfo,
   useOfficialAccountAddStep,
 } from "./shared";
-import {
-  buildPiProviderMeta,
-  reorderPiModels,
-  syncPiNativeDefaultAfterSave,
-} from "./helpers/piModels";
+import { buildPiProviderMeta, reorderPiModels } from "./helpers/piModels";
 import {
   piProviderPresets,
   type PiApiFormat,
@@ -1718,12 +1714,6 @@ export function PiProviderForm({
               ),
       };
       await onSubmit(values);
-      // The save already happened. Its default-model sync is best-effort on the
-      // backend, so repeat it here to turn a failed settings.json write into a
-      // warning without reporting the (successful) save as failed.
-      if (!isOmp && piDefaultModelSync && values.providerKey) {
-        await syncPiNativeDefaultAfterSave(values.providerKey, t);
-      }
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error);
       setFormError(
