@@ -1918,6 +1918,133 @@ fn apply_windows_system_proxy_env(cmd: &mut std::process::Command) {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn curlrc_sets_revocation_option(contents: &str) -> bool {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    contents.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return false;
+        }
+        let token = trimmed.strip_prefix("--").unwrap_or(trimmed);
+        let option = token
+            .split(|c: char| c.is_ascii_whitespace() || c == '=' || c == ':')
+            .next()
+            .unwrap_or("");
+        matches!(
+            option,
+            "ssl-revoke-best-effort"
+                | "no-ssl-revoke-best-effort"
+                | "ssl-no-revoke"
+                | "no-ssl-no-revoke"
+        )
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_existing_windows_curlrc(search_dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in search_dirs {
+        for name in [".curlrc", "_curlrc"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Build a temporary `CURL_HOME` config enabling `ssl-revoke-best-effort` so Windows
+/// `curl.exe` (Schannel) does not fail with `CRYPT_E_REVOCATION_OFFLINE` when CRL/OCSP
+/// endpoints are unreachable behind a proxy or firewall. Preserves any existing user
+/// curlrc and backs off if the user already configured revocation behavior or if the
+/// existing file cannot be read.
+#[cfg(any(target_os = "windows", test))]
+fn prepare_windows_curl_home(script_dir: &Path, search_dirs: &[PathBuf]) -> Option<PathBuf> {
+    let content = if let Some(existing) = find_existing_windows_curlrc(search_dirs) {
+        let raw = std::fs::read_to_string(&existing).ok()?;
+        let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        if curlrc_sets_revocation_option(raw) {
+            return None;
+        }
+        if raw.is_empty() {
+            "ssl-revoke-best-effort\n".to_string()
+        } else if raw.ends_with('\n') {
+            format!("{raw}ssl-revoke-best-effort\n")
+        } else {
+            format!("{raw}\nssl-revoke-best-effort\n")
+        }
+    } else {
+        "ssl-revoke-best-effort\n".to_string()
+    };
+
+    for name in ["_curlrc", ".curlrc"] {
+        std::fs::write(script_dir.join(name), content.as_bytes()).ok()?;
+    }
+    Some(script_dir.to_path_buf())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_curl_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for key in [
+        "CURL_HOME",
+        "XDG_CONFIG_HOME",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+    ] {
+        if let Some(val) = std::env::var_os(key).filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(val));
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        dirs.push(PathBuf::from(profile).join("Application Data"));
+    }
+    dirs
+}
+
+/// Windows `curl.exe` resolves `CURL_HOME` via ANSI file APIs and fails to open `_curlrc`
+/// when `CURL_HOME` contains non-ASCII characters (such as localized user profile names).
+/// Convert non-ASCII paths to their 8.3 short path when available.
+#[cfg(target_os = "windows")]
+fn windows_curl_home_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let compatible = windows_shell_compatible_path(path);
+    if compatible.to_string_lossy().is_ascii() {
+        return compatible;
+    }
+    let wide: Vec<u16> = compatible
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return compatible;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if written == 0 || written >= needed {
+        return compatible;
+    }
+    PathBuf::from(std::ffi::OsString::from_wide(&buf[..written as usize]))
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_curl_revocation_env(cmd: &mut std::process::Command, script_dir: &Path) {
+    let resolved_home = windows_curl_home_path(script_dir);
+    if !resolved_home.to_string_lossy().is_ascii() {
+        return;
+    }
+    let search_dirs = windows_curl_search_dirs();
+    if prepare_windows_curl_home(script_dir, &search_dirs).is_some() {
+        cmd.env("CURL_HOME", resolved_home);
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn apply_windows_git_bash_env(cmd: &mut std::process::Command, effective_path: &str) {
     if std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").is_some_and(|v| !v.is_empty()) {
@@ -1950,6 +2077,7 @@ fn run_tool_lifecycle_silently(
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
     apply_windows_system_proxy_env(&mut command);
     apply_windows_git_bash_env(&mut command, &effective_path);
+    apply_windows_curl_revocation_env(&mut command, script_dir.path());
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
@@ -1982,16 +2110,8 @@ fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::proc
     command
 }
 
-/// Windows PowerShell 5.1 writes `#< CLIXML` to piped stderr whenever `-EncodedCommand` runs.
-/// Extract `<S S="Error">` lines as plain text; return `Some("")` if the CLIXML contains only
-/// progress/information records so `finish_lifecycle_output` can fall back to stdout.
-fn clean_powershell_clixml(raw: &str) -> Option<String> {
-    let trimmed = raw.trim_start();
-    if !trimmed.starts_with("#< CLIXML") {
-        return None;
-    }
-    let mut decoded = String::new();
-    let mut rest = trimmed;
+fn decode_clixml_error_segments(xml: &str, out: &mut Vec<String>) {
+    let mut rest = xml;
     while let Some(start) = rest.find("<S S=\"Error\">") {
         let after_open = &rest[start + "<S S=\"Error\">".len()..];
         let Some(end) = after_open.find("</S>") else {
@@ -2006,13 +2126,51 @@ fn clean_powershell_clixml(raw: &str) -> Option<String> {
             .replace("&quot;", "\"")
             .replace("&apos;", "'")
             .replace("&amp;", "&");
-        if !decoded.is_empty() && !decoded.ends_with('\n') && !segment.starts_with('\n') {
-            decoded.push('\n');
+        let trimmed = segment.trim_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
         }
-        decoded.push_str(&segment);
         rest = &after_open[end + "</S>".len()..];
     }
-    Some(decoded.trim().to_string())
+}
+
+fn push_non_clixml_lines(plain: &str, out: &mut Vec<String>) {
+    for line in plain.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "#< CLIXML" {
+            continue;
+        }
+        out.push(line.trim_end_matches('\r').to_string());
+    }
+}
+
+/// Windows PowerShell 5.1 writes `#< CLIXML` and `<Objs ...>...</Objs>` envelopes to piped
+/// stderr whenever `-EncodedCommand` runs. Native child processes (such as `curl.exe`) and
+/// `[Console]::Error.WriteLine` still write plain text outside those `<Objs>` envelopes.
+/// Strip the CLIXML markers and progress/information/warning envelopes while preserving both
+/// plain-text stderr lines and `<S S="Error">` records; return `Some("")` if stderr contained
+/// only CLIXML noise so `finish_lifecycle_output` can fall back to stdout.
+fn clean_powershell_clixml(raw: &str) -> Option<String> {
+    if !raw.contains("#< CLIXML") {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("<Objs ") {
+        push_non_clixml_lines(&rest[..start], &mut parts);
+        let xml_rest = &rest[start..];
+        if let Some(end) = xml_rest.find("</Objs>") {
+            let block = &xml_rest[..end + "</Objs>".len()];
+            decode_clixml_error_segments(block, &mut parts);
+            rest = &xml_rest[end + "</Objs>".len()..];
+        } else {
+            decode_clixml_error_segments(xml_rest, &mut parts);
+            rest = "";
+            break;
+        }
+    }
+    push_non_clixml_lines(rest, &mut parts);
+    Some(parts.join("\n").trim().to_string())
 }
 
 fn is_generic_installer_failure(stderr: &str) -> bool {
@@ -3863,6 +4021,127 @@ mod tests {
             finish_lifecycle_output(&generic_wrapper).unwrap_err(),
             "line 1\nnetwork timeout reaching downloads.claude.ai\nInstallation failed (exit code 1)"
         );
+
+        let mixed_plain_and_clixml = concat!(
+            "#< CLIXML\r\n",
+            "curl: (35) schannel: next InitializeSecurityContext failed: CRYPT_E_REVOCATION_OFFLINE\r\n",
+            "error: Node.js archive download failed validation.\r\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<S S=\"warning\">Node.js archive download failed (attempt 1/3)</S>",
+            "</Objs>\r\n",
+            "MiniMax Code installation failed.\r\n"
+        );
+        let mixed_output = Output {
+            status: failed_status,
+            stdout: b"==> Downloading https://nodejs.org/dist/v22.19.0/node-v22.19.0-win-x64.zip\n"
+                .to_vec(),
+            stderr: mixed_plain_and_clixml.as_bytes().to_vec(),
+        };
+        let mixed_err = finish_lifecycle_output(&mixed_output).unwrap_err();
+        assert!(!mixed_err.contains("#< CLIXML"), "{mixed_err}");
+        assert!(!mixed_err.contains("<Objs"), "{mixed_err}");
+        assert!(!mixed_err.contains("attempt 1/3"), "{mixed_err}");
+        assert!(
+            mixed_err.contains("CRYPT_E_REVOCATION_OFFLINE"),
+            "{mixed_err}"
+        );
+        assert!(
+            mixed_err.contains("error: Node.js archive download failed validation."),
+            "{mixed_err}"
+        );
+        assert!(
+            mixed_err.contains("MiniMax Code installation failed."),
+            "{mixed_err}"
+        );
+
+        let plain_before_clixml = concat!(
+            "native stderr before marker\n",
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\"><S S=\"Error\">script error_x000D__x000A_</S></Objs>\n"
+        );
+        let pre_marker_output = Output {
+            status: failed_status,
+            stdout: Vec::new(),
+            stderr: plain_before_clixml.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&pre_marker_output).unwrap_err(),
+            "native stderr before marker\nscript error"
+        );
+    }
+
+    #[test]
+    fn windows_curl_revocation_config_preserves_user_curlrc_and_respects_explicit_choice() {
+        assert!(!curlrc_sets_revocation_option(
+            "# ssl-no-revoke\nproxy = http://127.0.0.1:7890\n"
+        ));
+        assert!(curlrc_sets_revocation_option("ssl-revoke-best-effort\n"));
+        assert!(curlrc_sets_revocation_option(
+            "  --no-ssl-revoke-best-effort\n"
+        ));
+        assert!(curlrc_sets_revocation_option("ssl-no-revoke\n"));
+        assert!(curlrc_sets_revocation_option("--no-ssl-no-revoke\n"));
+        assert!(curlrc_sets_revocation_option("\u{feff}ssl-no-revoke\n"));
+
+        let root = tempfile::tempdir().unwrap();
+        let empty_home = root.path().join("empty_home");
+        let script_dir = root.path().join("script_fresh");
+        std::fs::create_dir_all(&empty_home).unwrap();
+        std::fs::create_dir_all(&script_dir).unwrap();
+        assert_eq!(
+            prepare_windows_curl_home(&script_dir, &[empty_home]),
+            Some(script_dir.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_dir.join("_curlrc")).unwrap(),
+            "ssl-revoke-best-effort\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_dir.join(".curlrc")).unwrap(),
+            "ssl-revoke-best-effort\n"
+        );
+
+        let user_home = root.path().join("user_home");
+        let script_merge = root.path().join("script_merge");
+        std::fs::create_dir_all(&user_home).unwrap();
+        std::fs::create_dir_all(&script_merge).unwrap();
+        std::fs::write(
+            user_home.join("_curlrc"),
+            "\u{feff}# custom\nconnect-timeout = 20",
+        )
+        .unwrap();
+        assert_eq!(
+            prepare_windows_curl_home(&script_merge, &[user_home]),
+            Some(script_merge.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_merge.join("_curlrc")).unwrap(),
+            "# custom\nconnect-timeout = 20\nssl-revoke-best-effort\n"
+        );
+
+        let explicit_home = root.path().join("explicit_home");
+        let script_skip = root.path().join("script_skip");
+        std::fs::create_dir_all(&explicit_home).unwrap();
+        std::fs::create_dir_all(&script_skip).unwrap();
+        std::fs::write(explicit_home.join(".curlrc"), "no-ssl-revoke-best-effort\n").unwrap();
+        assert_eq!(
+            prepare_windows_curl_home(&script_skip, &[explicit_home]),
+            None
+        );
+        assert!(!script_skip.join("_curlrc").exists());
+
+        #[cfg(target_os = "windows")]
+        {
+            let unicode_dir = root.path().join("cc_switch_测试_curl");
+            std::fs::create_dir_all(&unicode_dir).unwrap();
+            let resolved = windows_curl_home_path(&unicode_dir);
+            assert!(resolved.is_dir(), "{resolved:?}");
+            assert_eq!(
+                resolved.canonicalize().unwrap(),
+                unicode_dir.canonicalize().unwrap()
+            );
+        }
     }
 
     #[test]

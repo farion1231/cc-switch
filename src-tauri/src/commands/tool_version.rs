@@ -434,27 +434,7 @@ pub(super) async fn latest_version_for_installation(
     }
     if is_standard_curl_install(tool, real) {
         return match tool {
-            "claude" => {
-                let channel = tokio::task::spawn_blocking(claude_update_channel)
-                    .await
-                    .ok()
-                    .flatten();
-                let version = client
-                    .get(format!(
-                        "https://downloads.claude.ai/claude-code-releases/{}",
-                        claude_release_channel(channel.as_deref())
-                    ))
-                    .timeout(LATEST_PROBE_TIMEOUT)
-                    .send()
-                    .await
-                    .ok()?
-                    .error_for_status()
-                    .ok()?
-                    .text()
-                    .await
-                    .ok()?;
-                release_display_version(version.trim())
-            }
+            "claude" => fetch_claude_native_latest_version(client).await,
             "opencode" if npm_package_for_version(tool, local) == Some(OPENCODE_V2_NPM_PACKAGE) => {
                 match fetch_opencode_v2_installer_version(client).await {
                     Some(version) => Some(version),
@@ -925,6 +905,121 @@ fn pick_claude_latest_version(
         tool_spec("claude").npm_prerelease_tags,
         local_version,
     )
+}
+
+/// 官方 Claude 原生发布通道（`downloads.claude.ai`）在无代理或受限网络下可能直接超时
+/// （15s，见 #10692），既拖慢「应用」页刷新又拿不到版本号。先给官方通道一个短暂的优先窗口；
+/// 超出窗口仍未返回时并发请求 npm registry 的 `dist-tags`（同样提供 `latest` / `stable`），
+/// 任一先拿到有效版本就立即返回，且总耗时仍受 `LATEST_PROBE_TIMEOUT` 封顶。
+const CLAUDE_NATIVE_FALLBACK_HEDGE_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn hedge_with_fallback<P, F, FutF>(
+    primary: P,
+    fallback: F,
+    hedge_delay: std::time::Duration,
+    total_timeout: std::time::Duration,
+) -> Option<String>
+where
+    P: std::future::Future<Output = Option<String>>,
+    F: FnOnce() -> FutF,
+    FutF: std::future::Future<Output = Option<String>>,
+{
+    let work = async move {
+        tokio::pin!(primary);
+        let hedge_sleep = tokio::time::sleep(hedge_delay);
+        tokio::pin!(hedge_sleep);
+
+        tokio::select! {
+            biased;
+            res = &mut primary => {
+                if res.is_some() {
+                    return res;
+                }
+                return fallback().await;
+            }
+            _ = &mut hedge_sleep => {}
+        }
+
+        let fallback_fut = fallback();
+        tokio::pin!(fallback_fut);
+        tokio::select! {
+            biased;
+            res = &mut primary => {
+                if res.is_some() {
+                    res
+                } else {
+                    fallback_fut.await
+                }
+            }
+            res = &mut fallback_fut => {
+                if res.is_some() {
+                    res
+                } else {
+                    primary.await
+                }
+            }
+        }
+    };
+
+    tokio::time::timeout(total_timeout, work)
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn fetch_claude_official_release(
+    client: &reqwest::Client,
+    channel: Option<&str>,
+) -> Option<String> {
+    let version = client
+        .get(format!(
+            "https://downloads.claude.ai/claude-code-releases/{}",
+            claude_release_channel(channel)
+        ))
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .text()
+        .await
+        .ok()?;
+    release_display_version(version.trim())
+}
+
+/// 原生 Claude 安装仅沿 `latest` / `stable` 通道升级，npm 兜底按同名 dist-tag 对齐，
+/// 不把 `next` 暴露给原生安装，也不在 `stable` 缺失时静默切回 `latest`。
+fn claude_native_npm_fallback_version(
+    dist_tags: &serde_json::Map<String, serde_json::Value>,
+    channel: Option<&str>,
+) -> Option<String> {
+    let tag = claude_release_channel(channel);
+    dist_tags
+        .get(tag)
+        .and_then(|value| value.as_str())
+        .and_then(release_display_version)
+}
+
+async fn fetch_claude_native_latest_version(client: &reqwest::Client) -> Option<String> {
+    let channel = tokio::task::spawn_blocking(claude_update_channel)
+        .await
+        .ok()
+        .flatten();
+    let channel_ref = channel.as_deref();
+    let primary = fetch_claude_official_release(client, channel_ref);
+    let fallback = || async move {
+        let package = tool_spec("claude").npm_package?;
+        let dist_tags = fetch_npm_dist_tags(client, package).await?;
+        claude_native_npm_fallback_version(&dist_tags, channel_ref)
+    };
+    hedge_with_fallback(
+        primary,
+        fallback,
+        CLAUDE_NATIVE_FALLBACK_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
 }
 
 /// 版本探测请求的请求级超时。全局客户端是给代理转发用的（总超时 600s / 连接 30s），
@@ -2359,5 +2454,157 @@ mod tests {
                 Some("1.0.100")
             ));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_prefers_fast_primary_without_calling_fallback() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let fallback_called = AtomicBool::new(false);
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Some("2.1.352".to_string())
+            },
+            || {
+                fallback_called.store(true, Ordering::SeqCst);
+                async { Some("2.1.350".to_string()) }
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+        assert!(!fallback_called.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_immediately_falls_back_when_primary_fails_fast() {
+        use std::time::Duration;
+
+        let start = tokio::time::Instant::now();
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                None
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Some("2.1.352".to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_returns_fallback_when_primary_stalls() {
+        use std::time::Duration;
+
+        let start = tokio::time::Instant::now();
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("2.1.352".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(900)).await;
+                Some("2.1.352".to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+        assert_eq!(start.elapsed(), Duration::from_millis(2900));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_waits_for_slow_primary_if_fallback_fails() {
+        use std::time::Duration;
+
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                Some("2.1.352".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                None
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result.as_deref(), Some("2.1.352"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedge_with_fallback_caps_total_time_when_both_stall() {
+        use std::time::Duration;
+
+        let start = tokio::time::Instant::now();
+        let result = hedge_with_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("2.1.352".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("2.1.350".to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(result, None);
+        assert_eq!(start.elapsed(), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn claude_native_npm_fallback_matches_official_channel() {
+        let tags = serde_json::json!({
+            "latest": "2.1.352",
+            "stable": "2.1.345",
+            "next": "2.1.360"
+        });
+        let map = tags.as_object().unwrap();
+        assert_eq!(
+            claude_native_npm_fallback_version(map, None).as_deref(),
+            Some("2.1.352")
+        );
+        assert_eq!(
+            claude_native_npm_fallback_version(map, Some("latest")).as_deref(),
+            Some("2.1.352")
+        );
+        assert_eq!(
+            claude_native_npm_fallback_version(map, Some("stable")).as_deref(),
+            Some("2.1.345")
+        );
+        assert_eq!(
+            claude_native_npm_fallback_version(map, Some("next")).as_deref(),
+            Some("2.1.352")
+        );
+
+        let no_stable = serde_json::json!({ "latest": "2.1.352" });
+        assert_eq!(
+            claude_native_npm_fallback_version(no_stable.as_object().unwrap(), Some("stable")),
+            None
+        );
+
+        let bad_tag = serde_json::json!({ "latest": "2026.12.18" });
+        assert_eq!(
+            claude_native_npm_fallback_version(bad_tag.as_object().unwrap(), None),
+            None
+        );
     }
 }
