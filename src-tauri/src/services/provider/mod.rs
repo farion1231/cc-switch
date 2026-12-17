@@ -6775,27 +6775,24 @@ impl ProviderService {
     }
 
     /// 从编辑器保存供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存
-    /// （见各自的 `*_editor`），其余应用和 `update` 一样。Pi 的返回值带着默认模型同步的
-    /// 结果，其他应用只返回是否已保存。
+    /// （见各自的 `*_editor`），其余应用和 `update` 一样。
     pub fn update_from_editor(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
         provider: Provider,
         editor: Option<EditorSave>,
-    ) -> Result<serde_json::Value, AppError> {
+    ) -> Result<bool, AppError> {
         match (app_type, editor) {
             (AppType::Claude, Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
             {
                 Self::update_claude_from_editor(state, provider, editor)
-                    .map(serde_json::Value::from)
             }
             (AppType::Codex, Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
             {
                 Self::save_codex_from_editor(state, provider, editor, EditorSaveKind::Update)
-                    .map(serde_json::Value::from)
             }
             (app_type @ (AppType::Gemini | AppType::GrokBuild), Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
@@ -6807,7 +6804,6 @@ impl ProviderService {
                     editor,
                     EditorSaveKind::Update,
                 )
-                .map(serde_json::Value::from)
             }
             (app_type, _) => Self::update(state, app_type, original_id, provider),
         }
@@ -7078,29 +7074,8 @@ impl ProviderService {
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)
     }
 
-    /// Update a provider.
-    ///
-    /// Pi returns the result of its opt-in default-model sync (`SwitchResult`
-    /// serialized, so a failed `settings.json` write reaches the frontend as a
-    /// warning instead of being swallowed or retried by a second request);
-    /// every other app only reports whether the row was saved, as before.
+    /// Update a provider
     pub fn update(
-        state: &AppState,
-        app_type: AppType,
-        original_id: Option<&str>,
-        provider: Provider,
-    ) -> Result<serde_json::Value, AppError> {
-        if app_type == AppType::Pi {
-            let _native_guard = lock_native_provider_operations(state, &app_type);
-            return pi::update(state, original_id, provider).and_then(|result| {
-                serde_json::to_value(result).map_err(|source| AppError::JsonSerialize { source })
-            });
-        }
-        Self::update_non_pi(state, app_type, original_id, provider).map(serde_json::Value::from)
-    }
-
-    /// [`Self::update`] for every app except Pi.
-    fn update_non_pi(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
@@ -7127,6 +7102,9 @@ impl ProviderService {
                 }
                 None => {}
             }
+        }
+        if app_type == AppType::Pi {
+            return pi::update(state, original_id, provider);
         }
 
         if app_type == AppType::Omp {
@@ -7534,6 +7512,14 @@ impl ProviderService {
         script: crate::provider::UsageScript,
     ) -> Result<bool, AppError> {
         pi::update_usage_script(state, app_type, id, script)
+    }
+
+    /// Sync Pi's `settings.json` default for one saved provider on request from the
+    /// form, which sends it once after a successful save. A write failure is
+    /// returned (the form turns it into a warning toast) but never undoes the save
+    /// that preceded it.
+    pub(crate) fn sync_pi_native_default(state: &AppState, id: &str) -> Result<(), AppError> {
+        pi::sync_native_default(state, id)
     }
 
     /// Delete a provider

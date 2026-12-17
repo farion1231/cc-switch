@@ -7,9 +7,9 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 const PI_APP: &str = "pi";
-/// Warning code carried in [`SwitchResult::warnings`] when enabling or saving a
-/// provider succeeded but its Pi default-model sync failed. The frontend maps it
-/// to a toast; the provider switch or save itself must never fail because of it.
+/// Warning code carried in [`SwitchResult::warnings`] when enabling a provider
+/// succeeded but its Pi default-model sync failed. The frontend maps it to a
+/// toast; the provider switch itself must never fail because of it.
 pub(crate) const PI_DEFAULT_MODEL_SYNC_FAILED_WARNING: &str = "pi_default_model_sync_failed";
 
 pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppError> {
@@ -83,11 +83,6 @@ pub(super) fn add(
         }
         return Err(error);
     }
-    // Only a provider that is live in models.json can be Pi's default; a
-    // database-only save (for example duplicating a card) must not rewrite it.
-    if add_to_live {
-        sync_pi_native_default(&provider).ok();
-    }
     Ok(true)
 }
 
@@ -120,11 +115,17 @@ pub(super) fn update_usage_script(
     Ok(true)
 }
 
+/// Save the provider's row and its live `models.json` node.
+///
+/// The save never writes Pi's `settings.json` default: that is the one explicit
+/// [`sync_native_default`] request the form sends after a successful save, so
+/// one save is one write and a conflict reaches the user instead of being
+/// retried by a second request.
 pub(super) fn update(
     state: &AppState,
     original_id: Option<&str>,
     mut provider: Provider,
-) -> Result<SwitchResult, AppError> {
+) -> Result<bool, AppError> {
     let app_type = AppType::Pi;
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
@@ -140,8 +141,7 @@ pub(super) fn update(
     ProviderService::normalize_usage_script_credential_overrides(&app_type, &mut provider);
 
     if original_id != provider.id {
-        return super::pi_family::rename(state, &app_type, &original_id, &provider)
-            .map(|_| SwitchResult::default());
+        return super::pi_family::rename(state, &app_type, &original_id, &provider);
     }
 
     let previous_native =
@@ -160,16 +160,7 @@ pub(super) fn update(
         }
         return Err(error);
     }
-    // Only a provider that is live in models.json can be Pi's default; a
-    // disabled provider persists the switch in the database and syncs once
-    // enabled. The save itself never fails because of the sync: a failed
-    // `settings.json` write is returned as a warning instead, so the frontend
-    // never has to request a second sync that could overwrite a default the
-    // user just changed in Pi.
-    if previous_native.is_some() {
-        return Ok(default_sync_result(&provider));
-    }
-    Ok(SwitchResult::default())
+    Ok(true)
 }
 
 pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
@@ -242,6 +233,26 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
     Ok(default_sync_result(&provider))
 }
 
+/// Sync Pi's `settings.json` default for one saved provider on request from the
+/// form, which sends it once after a successful save (see [`update`]).
+///
+/// The provider is re-read from the database so only the persisted switch can
+/// authorize the write, and nothing is written for a provider that is not
+/// currently live in `models.json` (so saving a disabled provider never writes a
+/// dangling default). A failed write is returned so the form can warn about it;
+/// it never undoes the save that preceded it.
+pub(super) fn sync_native_default(state: &AppState, id: &str) -> Result<(), AppError> {
+    let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app(PI_APP));
+    let provider = state
+        .db
+        .get_provider_by_id(id, &AppType::Pi)?
+        .ok_or_else(|| AppError::InvalidInput(format!("Pi provider '{id}' not found")))?;
+    if !crate::pi_config::pi_provider_exists(id)? {
+        return Ok(());
+    }
+    sync_pi_native_default(&provider).map_err(AppError::Config)
+}
+
 fn default_sync_result(provider: &Provider) -> SwitchResult {
     let mut result = SwitchResult::default();
     if sync_pi_native_default(provider).is_err() {
@@ -255,9 +266,9 @@ fn default_sync_result(provider: &Provider) -> SwitchResult {
 /// Sync Pi's `settings.json` default to the provider's first model when the
 /// user turned on `meta.piDefaultModelSync`.
 ///
-/// Never fails the caller's save or switch: a missing first model is skipped
-/// and a write error is logged. The `Err` payload only tells the caller whether
-/// to surface a warning.
+/// Never fails the caller's switch: a missing first model is skipped and a write
+/// error is logged. The `Err` payload only tells the caller whether to surface a
+/// warning.
 fn sync_pi_native_default(provider: &Provider) -> Result<(), String> {
     if !provider
         .meta
@@ -989,6 +1000,10 @@ mod tests {
             Some(true),
             "the whitelist must keep the switch"
         );
+        // The save itself never writes the default; the form's follow-up request does.
+        assert_eq!(pi_defaults(), None);
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("the form's sync after the save");
         assert_eq!(
             pi_defaults(),
             Some((
@@ -997,7 +1012,7 @@ mod tests {
             ))
         );
 
-        // Reordering makes the new first model the default.
+        // Reordering makes the new first model the default at the next sync.
         ProviderService::update(
             &state,
             AppType::Pi,
@@ -1005,6 +1020,8 @@ mod tests {
             synced_input(&["model-b", "model-a"], Some(true)),
         )
         .expect("reorder models");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("the form's sync after the reorder");
         assert_eq!(
             pi_defaults(),
             Some((
@@ -1035,13 +1052,15 @@ mod tests {
                 true,
             )
             .expect("add provider without sync");
-            let result = update(
+            ProviderService::update(
                 &state,
+                AppType::Pi,
                 Some("cc-switch-test"),
                 synced_input(&["model-b"], switch),
             )
             .expect("edit provider without sync");
-            assert!(result.warnings.is_empty());
+            ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+                .expect("an explicit sync request is a no-op while the switch is off");
             let result = ProviderService::switch(&state, AppType::Pi, "cc-switch-test")
                 .expect("enable provider without sync");
             assert!(result.warnings.is_empty());
@@ -1050,6 +1069,8 @@ mod tests {
             ProviderService::delete(&state, AppType::Pi, "cc-switch-test")
                 .expect("delete provider");
         }
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect_err("the provider no longer exists");
 
         assert_eq!(
             fs::read_to_string(&settings_path).unwrap(),
@@ -1105,13 +1126,17 @@ mod tests {
         .expect("save a database-only provider");
         assert_eq!(pi_defaults(), None);
 
-        let result = update(
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("sync request for a disabled provider is a no-op");
+        assert_eq!(pi_defaults(), None);
+
+        ProviderService::update(
             &state,
+            AppType::Pi,
             Some("cc-switch-test"),
             synced_input(&["model-b"], Some(true)),
         )
         .expect("edit the disabled provider");
-        assert!(result.warnings.is_empty());
         assert!(!crate::pi_config::pi_provider_exists("cc-switch-test").unwrap());
         assert_eq!(
             pi_defaults(),
@@ -1123,6 +1148,8 @@ mod tests {
         renamed.id = "cc-switch-renamed".to_string();
         ProviderService::update(&state, AppType::Pi, Some("cc-switch-test"), renamed)
             .expect("rename the disabled provider");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-renamed")
+            .expect("sync request after renaming a disabled provider is a no-op");
         assert_eq!(pi_defaults(), None);
 
         let result = ProviderService::switch(&state, AppType::Pi, "cc-switch-renamed")
@@ -1146,6 +1173,8 @@ mod tests {
 
         ProviderService::add(&state, AppType::Pi, synced_input(&[], Some(true)), true)
             .expect("add provider without models");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("a provider without models is skipped");
         ProviderService::update(
             &state,
             AppType::Pi,
@@ -1153,6 +1182,8 @@ mod tests {
             synced_input(&["", "model-b"], Some(true)),
         )
         .expect("edit provider whose first model id is empty");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("an empty first model id is skipped");
         ProviderService::update(
             &state,
             AppType::Pi,
@@ -1160,6 +1191,8 @@ mod tests {
             synced_input(&["   ", "model-b"], Some(true)),
         )
         .expect("edit provider whose first model id is blank");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("a blank first model id is skipped");
         let result = ProviderService::switch(&state, AppType::Pi, "cc-switch-test")
             .expect("enable provider");
         assert!(result.warnings.is_empty(), "skipping is not a failure");
@@ -1172,6 +1205,8 @@ mod tests {
             synced_input(&["model-c", ""], Some(true)),
         )
         .expect("edit provider with a valid first model");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("sync the valid first model");
         assert_eq!(
             pi_defaults(),
             Some((
@@ -1181,10 +1216,10 @@ mod tests {
         );
     }
 
-    /// A save syncs the default exactly once. Whatever the user picks in Pi after
-    /// that write must stand: the form used to send a second
-    /// `sync_pi_native_default` request after saving, which re-read the latest file
-    /// and wrote the form's first model back over the user's change.
+    /// The save itself must never write the default: the form's single follow-up
+    /// request does. Whatever the user picks in Pi after that write must stand
+    /// through later saves (a sync inside the save, or a second request, used to
+    /// re-read the latest file and write the form's first model back).
     #[test]
     #[serial]
     fn default_model_sync_never_rewrites_a_default_changed_in_pi_after_the_save() {
@@ -1197,13 +1232,9 @@ mod tests {
             true,
         )
         .expect("add provider");
-        let result = update(
-            &state,
-            Some("cc-switch-test"),
-            synced_input(&["model-a"], Some(true)),
-        )
-        .expect("save the provider");
-        assert!(result.warnings.is_empty());
+        assert_eq!(pi_defaults(), None, "saving alone never writes the default");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("the form's sync after the save");
         assert_eq!(
             pi_defaults(),
             Some((
@@ -1218,14 +1249,30 @@ mod tests {
         let edited = r#"{"defaultProvider":"cc-switch-test","defaultModel":"model-b"}"#;
         fs::write(&settings_path, edited).unwrap();
 
+        ProviderService::update(
+            &state,
+            AppType::Pi,
+            Some("cc-switch-test"),
+            synced_input(&["model-a"], Some(true)),
+        )
+        .expect("save the provider again");
+        assert_eq!(
+            fs::read_to_string(&settings_path).unwrap(),
+            edited,
+            "a save must not rewrite the default"
+        );
+
+        // Saving with the switch on is followed by the form's sync request, which
+        // is the one write per save and therefore writes the form's first model.
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("the form's sync after the second save");
         assert_eq!(
             pi_defaults(),
             Some((
                 Some("cc-switch-test".to_string()),
-                Some("model-b".to_string())
+                Some("model-a".to_string())
             ))
         );
-        assert_eq!(fs::read_to_string(&settings_path).unwrap(), edited);
     }
 
     #[test]
@@ -1244,18 +1291,14 @@ mod tests {
             synced_input(&["model-a"], Some(true)),
             true,
         )
-        .expect("saving must succeed although the default cannot be synced");
-        let result = update(
+        .expect("adding must succeed although the default cannot be synced");
+        ProviderService::update(
             &state,
+            AppType::Pi,
             Some("cc-switch-test"),
             synced_input(&["model-b"], Some(true)),
         )
         .expect("editing must succeed although the default cannot be synced");
-        assert_eq!(
-            result.warnings,
-            vec![PI_DEFAULT_MODEL_SYNC_FAILED_WARNING.to_string()],
-            "the save result carries the failed sync instead of a second request"
-        );
         let saved = state
             .db
             .get_provider_by_id("cc-switch-test", &AppType::Pi)
@@ -1269,6 +1312,12 @@ mod tests {
             json!("model-b"),
             "the live provider is saved although the default cannot be synced"
         );
+        // The form's follow-up request is the one that reports the failed write,
+        // as a warning; the save before it already succeeded.
+        assert!(
+            ProviderService::sync_pi_native_default(&state, "cc-switch-test").is_err(),
+            "the sync request must report the failed write"
+        );
 
         ProviderService::remove_from_live_config(&state, AppType::Pi, "cc-switch-test")
             .expect("remove provider");
@@ -1280,5 +1329,45 @@ mod tests {
         );
         assert!(crate::pi_config::pi_provider_exists("cc-switch-test").unwrap());
         assert_eq!(fs::read_to_string(&settings_path).unwrap(), unreadable);
+    }
+
+    /// The form's sync request only writes for a provider whose persisted switch
+    /// is on and that is live in `models.json`; every other provider leaves
+    /// `settings.json` byte-for-byte as it was.
+    #[test]
+    #[serial]
+    fn sync_native_default_only_writes_for_a_live_provider_with_the_switch_on() {
+        let _agent = TestAgentDir::new();
+        let state = state();
+        let settings_path = crate::pi_config::get_pi_settings_path().unwrap();
+        fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        // Deliberately not pretty-printed: any rewrite would change the bytes.
+        let original = r#"{"defaultProvider":"other","defaultModel":"other-model"}"#;
+        fs::write(&settings_path, original).unwrap();
+
+        // Live, but the switch is off.
+        ProviderService::add(
+            &state,
+            AppType::Pi,
+            synced_input(&["model-a"], Some(false)),
+            true,
+        )
+        .expect("add a live provider with the switch off");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-test")
+            .expect("a provider with the switch off is skipped");
+        assert_eq!(fs::read_to_string(&settings_path).unwrap(), original);
+
+        // Switch on, but not live (saved without being added to models.json).
+        let mut disabled = synced_input(&["model-b"], Some(true));
+        disabled.id = "cc-switch-disabled".to_string();
+        disabled.name = "Disabled provider".to_string();
+        ProviderService::add(&state, AppType::Pi, disabled, false)
+            .expect("save a database-only provider");
+        ProviderService::sync_pi_native_default(&state, "cc-switch-disabled")
+            .expect("a provider that is not live is skipped");
+        assert_eq!(fs::read_to_string(&settings_path).unwrap(), original);
+
+        // An unknown provider is a caller mistake, reported instead of skipped.
+        assert!(ProviderService::sync_pi_native_default(&state, "cc-switch-unknown").is_err());
     }
 }

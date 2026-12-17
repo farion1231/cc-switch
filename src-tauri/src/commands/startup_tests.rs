@@ -324,7 +324,9 @@ fn remaining_database_commands_yield_during_session_sync_contention() {
 }
 
 /// Pi and Oh My Pi read their state behind the app's switch lock, which a
-/// provider switch holds while it waits for the database.
+/// provider switch holds while it waits for the database. The form's post-save
+/// default-model sync takes the same lock and the database, so it must yield too
+/// instead of freezing the window and tray.
 #[test]
 #[serial_test::serial]
 fn pi_state_commands_yield_while_a_provider_switch_holds_the_lock() {
@@ -378,6 +380,17 @@ fn pi_state_commands_yield_while_a_provider_switch_holds_the_lock() {
     )
     .unwrap();
     assert!(omp.enabled_provider_ids.is_empty());
+
+    // No provider was saved, so the sync reports that once it gets the lock;
+    // a synchronous command would have blocked the polling thread instead.
+    let sync_error = while_switch_locked(
+        &state,
+        "pi",
+        "sync_pi_native_default",
+        super::sync_pi_native_default(app.state(), "unsaved-provider".into()),
+    )
+    .unwrap_err();
+    assert!(sync_error.contains("not found"), "{sync_error}");
 }
 
 /// Profile and universal-provider mutations are read-modify-write and used to

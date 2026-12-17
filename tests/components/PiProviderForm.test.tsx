@@ -1122,9 +1122,6 @@ describe("PiProviderForm", () => {
       initialData: Partial<ProviderFormProps["initialData"]> = {},
     ) {
       const onSubmit = vi.fn().mockResolvedValue(undefined);
-      // Resolves to `false` only once the whole submit, including anything the
-      // form does after `onSubmit`, has finished.
-      const onSubmittingChange = vi.fn();
       render(
         <PiProviderForm
           appId="pi"
@@ -1132,7 +1129,6 @@ describe("PiProviderForm", () => {
           submitLabel="Save ordered provider"
           onSubmit={onSubmit}
           onCancel={() => {}}
-          onSubmittingChange={onSubmittingChange}
           initialData={{
             name: "Ordered provider",
             settingsConfig: orderedConfig,
@@ -1140,7 +1136,7 @@ describe("PiProviderForm", () => {
           }}
         />,
       );
-      return { onSubmit, onSubmittingChange };
+      return { onSubmit };
     }
 
     beforeEach(() => {
@@ -1246,11 +1242,7 @@ describe("PiProviderForm", () => {
 
     it("saves the model order as listed and keeps the default-model switch off unless enabled", async () => {
       const user = userEvent.setup();
-      const { onSubmit, onSubmittingChange } = renderOrderedProvider();
-      // The form must never request a default-model sync of its own: `update_provider`
-      // already syncs once and returns a failed write as a warning, and a second
-      // request re-read settings.json and overwrote a default the user had just
-      // changed in Pi.
+      const { onSubmit } = renderOrderedProvider();
       const syncRequests: { id: string }[] = [];
       server.use(
         http.post(
@@ -1296,13 +1288,9 @@ describe("PiProviderForm", () => {
         providerKey: "ordered-provider",
         meta: { piDefaultModelSync: true },
       });
-      // Each save toggles submitting on and off; the second save is complete
-      // once the form reports the fourth transition.
       await waitFor(() =>
-        expect(onSubmittingChange).toHaveBeenLastCalledWith(false),
+        expect(syncRequests).toEqual([{ id: "ordered-provider" }]),
       );
-      expect(onSubmittingChange).toHaveBeenCalledTimes(4);
-      expect(syncRequests).toEqual([]);
       expect(toastWarning).not.toHaveBeenCalled();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
@@ -1312,6 +1300,16 @@ describe("PiProviderForm", () => {
       const { onSubmit } = renderOrderedProvider({
         meta: { isPartner: true, piDefaultModelSync: true },
       });
+      const syncRequests: { id: string }[] = [];
+      server.use(
+        http.post(
+          `${TAURI_ENDPOINT}/sync_pi_native_default`,
+          async ({ request }) => {
+            syncRequests.push((await request.json()) as { id: string });
+            return HttpResponse.json(null);
+          },
+        ),
+      );
 
       const syncSwitch = screen.getByRole("switch", {
         name: "pi.form.defaultModelSync",
@@ -1325,6 +1323,41 @@ describe("PiProviderForm", () => {
       );
       await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
       expect(onSubmit.mock.calls[0][0].meta).toEqual({ isPartner: true });
+      expect(syncRequests).toEqual([]);
+    });
+
+    it("warns about a failed default-model sync without reporting the save as failed", async () => {
+      const user = userEvent.setup();
+      const { onSubmit } = renderOrderedProvider();
+      server.use(
+        http.post(`${TAURI_ENDPOINT}/sync_pi_native_default`, () =>
+          HttpResponse.text("Pi settings file is not valid JSON/JSONC", {
+            status: 500,
+          }),
+        ),
+      );
+
+      await user.click(
+        screen.getByRole("switch", { name: "pi.form.defaultModelSync" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      );
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(toastWarning).toHaveBeenCalledWith(
+          "pi.form.defaultModelSyncFailed",
+          {
+            description: "pi.form.defaultModelSyncFailedHint",
+            closeButton: true,
+          },
+        ),
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Save ordered provider" }),
+      ).toBeEnabled();
     });
 
     it("turns the default-model switch back off when another preset is selected", async () => {
@@ -1370,6 +1403,16 @@ describe("PiProviderForm", () => {
     // exactly as it was, with no handle and no switch to drag or sync.
     it("keeps omp's model list free of handles and the default-model switch", async () => {
       const onSubmit = vi.fn().mockResolvedValue(undefined);
+      const syncRequests: { id: string }[] = [];
+      server.use(
+        http.post(
+          `${TAURI_ENDPOINT}/sync_pi_native_default`,
+          async ({ request }) => {
+            syncRequests.push((await request.json()) as { id: string });
+            return HttpResponse.json(null);
+          },
+        ),
+      );
 
       render(
         <PiProviderForm
@@ -1407,6 +1450,7 @@ describe("PiProviderForm", () => {
         screen.getByRole("button", { name: "Save omp provider" }),
       );
       await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(syncRequests).toEqual([]);
     });
   });
 });

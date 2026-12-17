@@ -1,8 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TFunction } from "i18next";
 import {
   buildPiProviderMeta,
   reorderPiModels,
+  syncPiNativeDefaultAfterSave,
 } from "@/components/providers/forms/helpers/piModels";
+
+const toastWarning = vi.fn();
+const syncNativeDefault = vi.fn();
+
+vi.mock("@/lib/toast", () => ({
+  toast: {
+    warning: (...args: unknown[]) => toastWarning(...args),
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/api", () => ({
+  piApi: {
+    syncNativeDefault: (...args: unknown[]) => syncNativeDefault(...args),
+  },
+}));
+
+const t = ((key: string) => key) as TFunction;
 
 describe("reorderPiModels", () => {
   it("moves the dragged model onto the drop target and keeps every row", () => {
@@ -55,5 +76,39 @@ describe("buildPiProviderMeta", () => {
       isPartner: true,
     });
     expect(initialMeta).toEqual({ isPartner: true, piDefaultModelSync: true });
+  });
+});
+
+describe("syncPiNativeDefaultAfterSave", () => {
+  beforeEach(() => {
+    toastWarning.mockClear();
+    syncNativeDefault.mockReset();
+  });
+
+  it("requests the backend sync for the saved provider", async () => {
+    syncNativeDefault.mockResolvedValue(undefined);
+
+    await syncPiNativeDefaultAfterSave("cc-switch-kimi", t);
+
+    expect(syncNativeDefault).toHaveBeenCalledWith("cc-switch-kimi");
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  it("turns a failed settings.json write into a warning instead of an error", async () => {
+    syncNativeDefault.mockRejectedValue(
+      new Error("Pi settings file is not valid JSON/JSONC"),
+    );
+
+    await expect(
+      syncPiNativeDefaultAfterSave("cc-switch-kimi", t),
+    ).resolves.toBeUndefined();
+
+    expect(toastWarning).toHaveBeenCalledWith(
+      "pi.form.defaultModelSyncFailed",
+      {
+        description: "pi.form.defaultModelSyncFailedHint",
+        closeButton: true,
+      },
+    );
   });
 });

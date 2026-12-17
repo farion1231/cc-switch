@@ -112,7 +112,7 @@ pub async fn update_provider<R: tauri::Runtime>(
     provider: Provider,
     #[allow(non_snake_case)] originalId: Option<String>,
     #[allow(non_snake_case)] editorSave: Option<EditorSave>,
-) -> Result<serde_json::Value, String> {
+) -> Result<bool, String> {
     let app_type = AppType::from_str(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle
@@ -125,7 +125,6 @@ pub async fn update_provider<R: tauri::Runtime>(
                 provider,
                 editorSave,
             )
-            .map(serde_json::Value::from)
             .map_err(|e| e.to_string());
         }
         ProviderService::update_from_editor(
