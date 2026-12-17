@@ -676,6 +676,10 @@ fn homebrew_release_version(info: &serde_json::Value, kind: &str, token: &str) -
         }
         entry.get("versions")?.get("stable")?.as_str()?
     };
+    // OpenClaw's own version is a calendar version, which the year filter rejects.
+    if token == "openclaw-cli" {
+        return parse_semver(version).map(|_| version.to_string());
+    }
     release_display_version(version)
 }
 
@@ -1660,6 +1664,16 @@ mod tests {
         );
         assert!(super::homebrew_release_version(&info, "formula", "claude-code").is_none());
         assert!(super::homebrew_release_version(&info, "cask", "uninstalled").is_none());
+
+        // OpenClaw releases use calendar versions such as 2026.12.1
+        let openclaw = serde_json::json!({
+            "casks": [],
+            "formulae":[{"name":"openclaw-cli","installed":[{"version":"2026.12.1"}],"versions":{"stable":"2026.12.12"}}]
+        });
+        assert_eq!(
+            super::homebrew_release_version(&openclaw, "formula", "openclaw-cli").as_deref(),
+            Some("2026.12.12")
+        );
     }
 
     #[test]
