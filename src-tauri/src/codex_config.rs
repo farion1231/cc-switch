@@ -2747,7 +2747,6 @@ const CODEX_DEEPSEEK_OFFICIAL_CATALOG_HOSTS: &[&str] = &["deepseek.com"];
 
 /// Catalog from DeepSeek's official Codex setup script v1.7.0
 /// (api-docs.deepseek.com/quick_start/agent_integrations/codex).
-/// Keep `supports_search_tool` disabled so Codex exposes MCP tools inline (#6647).
 fn load_codex_deepseek_official_catalog_models() -> Vec<Value> {
     let text = include_str!("resources/codex_deepseek_catalog_template.json");
     let catalog: Value =
