@@ -27,7 +27,7 @@ import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
 import { QuotaMeter } from "./QuotaMeter";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
 import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
-import { useShowQuotaPace } from "./useQuotaDisplay";
+import { useShowQuotaPace } from "./useQuotaPaceDisplay";
 
 /** 沿用 v3 的绿 / 橙 / 红：全灰时几档额度看不出差别（用户反馈） */
 export const TONE_TEXT: Record<QuotaTone, string> = {

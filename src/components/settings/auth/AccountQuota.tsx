@@ -13,10 +13,8 @@ import {
   TonedText,
   useNow,
 } from "@/components/quota/QuotaLines";
-import {
-  useQuotaDisplay,
-  useShowQuotaPace,
-} from "@/components/quota/useQuotaDisplay";
+import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { useShowQuotaPace } from "@/components/quota/useQuotaPaceDisplay";
 import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,

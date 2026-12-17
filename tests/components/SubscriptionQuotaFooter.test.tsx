@@ -374,9 +374,11 @@ describe("Antigravity quota groups", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("hides pace badges and pace markers when showQuotaPace is false", async () => {
-    const queryClient = createTestQueryClient();
-    queryClient.setQueryData(["settings"], { showQuotaPace: false });
+  it.each(["off", "tray"] as const)(
+    "hides pace badges and pace markers in main UI when quotaPaceDisplay is %s",
+    async (mode) => {
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["settings"], { quotaPaceDisplay: mode });
     const { container } = render(
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>

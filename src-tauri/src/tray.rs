@@ -790,7 +790,7 @@ impl TrayTexts {
         };
         Self {
             quota_used: settings.quota_shows_used(),
-            show_quota_pace: settings.show_quota_pace,
+            show_quota_pace: settings.tray_shows_quota_pace(),
             ..Self::from_language(language)
         }
     }

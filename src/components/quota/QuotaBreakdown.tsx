@@ -10,7 +10,7 @@ import {
 import { TONE_TEXT, useNow } from "./QuotaLines";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
 import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
-import { useShowQuotaPace } from "./useQuotaDisplay";
+import { useShowQuotaPace } from "./useQuotaPaceDisplay";
 import {
   hasPendingTimestamp,
   parseTimestampMs,
