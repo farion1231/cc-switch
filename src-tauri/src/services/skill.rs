@@ -31,6 +31,7 @@ mod download;
 mod repo;
 mod skills_sh;
 mod sync;
+use sync::SwapMode;
 mod update;
 mod update_fetch;
 mod zip_install;
@@ -1549,11 +1550,60 @@ impl SkillService {
             let src = old_dir.join(&directory);
             let dst = new_dir.join(&directory);
 
-            if !src.exists() {
+            if !src.exists() && !dst.exists() {
                 result.skipped_count += 1;
                 continue;
             }
-            if dst.exists() {
+            if !src.exists() || dst.exists() {
+                // 跳过搬移文件时，仍要记录原来指向旧主副本的链接，切换存储后才能改指新目录。
+                if !pi_uses_old_ssot {
+                    let pi_destination = pi_dir.join(&directory);
+                    if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                        Self::inspect_pi_skill_destination(
+                            &src,
+                            &pi_destination,
+                            &directory,
+                            &AppType::Pi,
+                        )
+                    {
+                        pi_deployments.push((directory.clone(), deployment));
+                    }
+                }
+                for app in [
+                    AppType::Mcode,
+                    AppType::Agy,
+                    AppType::Kimi,
+                    AppType::Dsh,
+                    AppType::Copilot,
+                    AppType::WorkBuddy,
+                    AppType::Codebuddy,
+                    AppType::Qoder,
+                ] {
+                    if skill.apps.is_enabled_for(&app) {
+                        let destination = Self::get_app_skills_dir(&app)?.join(&directory);
+                        if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                            Self::inspect_pi_skill_destination(&src, &destination, &directory, &app)
+                        {
+                            app_deployments.push((directory.clone(), destination, deployment, app));
+                        }
+                    }
+                }
+                let omp_destination = Self::get_app_skills_dir(&AppType::Omp)?.join(&directory);
+                if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                    Self::inspect_pi_skill_destination(
+                        &src,
+                        &omp_destination,
+                        &directory,
+                        &AppType::Omp,
+                    )
+                {
+                    app_deployments.push((
+                        directory.clone(),
+                        omp_destination,
+                        deployment,
+                        AppType::Omp,
+                    ));
+                }
                 result.skipped_count += 1;
                 continue;
             }

@@ -6,6 +6,7 @@ use futures::StreamExt;
 
 struct CopyBaselineCandidate {
     destination: PathBuf,
+    expected_recorded: Option<String>,
     hash: String,
 }
 
@@ -1084,9 +1085,7 @@ impl SkillService {
         let mut refreshes = Vec::new();
 
         for skill in skills.values() {
-            if skill.repo_owner.is_some() {
-                continue;
-            }
+            let is_local = skill.repo_owner.is_none();
             let Ok(directory) = Self::require_valid_directory(&skill.directory) else {
                 continue;
             };
@@ -1111,6 +1110,13 @@ impl SkillService {
                     continue;
                 }
                 let recorded = copy_state.get(&Self::copy_state_key(&dest));
+                if !is_local {
+                    // 仓库 Skill 仅在尚无记录时补录存量 Copy 基线，已有记录时零额外哈希开销。
+                    if Self::is_sync_managed_app(&app) && recorded.is_none() {
+                        copy_targets.push((app, dest, None));
+                    }
+                    continue;
+                }
                 // Pi/Omp 的启用标记来自目录存在性，不能据此认领独立安装的同名目录。
                 if recorded.is_some() || Self::is_sync_managed_app(&app) {
                     copy_targets.push((app, dest, recorded));
@@ -1129,6 +1135,14 @@ impl SkillService {
                 match recorded {
                     Some(recorded_hash) if recorded_hash == &ssot_deploy_hash => {}
                     Some(recorded_hash) => match Self::compute_pi_deployment_hash(&dest) {
+                        Ok(dest_hash) if dest_hash == ssot_deploy_hash => {
+                            // 副本内容已与主副本一致时顺手修正过期记录，避免后续编辑被误判冲突。
+                            baselines.push(CopyBaselineCandidate {
+                                destination: dest,
+                                expected_recorded: Some(recorded_hash.clone()),
+                                hash: dest_hash,
+                            });
+                        }
                         Ok(dest_hash) if &dest_hash == recorded_hash => {
                             refreshes.push(CopyRefreshCandidate {
                                 skill_id: skill.id.clone(),
@@ -1159,6 +1173,7 @@ impl SkillService {
                             if dest_hash == ssot_deploy_hash {
                                 baselines.push(CopyBaselineCandidate {
                                     destination: dest,
+                                    expected_recorded: None,
                                     hash: dest_hash,
                                 });
                             }
@@ -1180,7 +1195,9 @@ impl SkillService {
             if Self::is_symlink(&candidate.destination) || !candidate.destination.is_dir() {
                 continue;
             }
-            if Self::recorded_copy_hash(&candidate.destination).is_some() {
+            if Self::recorded_copy_hash(&candidate.destination).as_deref()
+                != candidate.expected_recorded.as_deref()
+            {
                 continue;
             }
             if Self::compute_pi_deployment_hash(&candidate.destination)
@@ -1232,9 +1249,9 @@ impl SkillService {
                 &source,
                 &candidate.destination,
                 &candidate.directory,
-                Some(&PiSkillDeployment::Copy {
+                SwapMode::Verified(Some(&PiSkillDeployment::Copy {
                     expected_hash: candidate.expected_dest_hash,
-                }),
+                })),
                 SyncMethod::Copy,
                 None,
             ) {
