@@ -427,7 +427,7 @@ pub fn transform_claude_request_for_api_format(
         let base_url = ClaudeAdapter::new()
             .extract_base_url(provider)
             .unwrap_or_default();
-        super::claude_reasoning::plan(&body, provider, &base_url)
+        super::claude_reasoning::plan(&body, provider, &base_url, api_format)
     } else {
         super::claude_reasoning::EffortPlan::Unchanged
     };

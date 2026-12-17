@@ -5978,6 +5978,97 @@ mod bookkeeping {
         assert_eq!(up.requests.lock().await.len(), 1);
     }
 
+    const MID_SYSTEM_ROLE_ERROR: &str = "Invalid input at messages.2.role";
+
+    fn body_with_mid_conversation_system() -> Value {
+        json!({
+            "model": "claude-sonnet-4-5",
+            "max_tokens": 1000,
+            "messages": [
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "content": "hello" },
+                { "role": "system", "content": "<total_tokens>9 tokens left</total_tokens>" },
+                { "role": "user", "content": "go on" }
+            ]
+        })
+    }
+
+    #[tokio::test]
+    async fn mid_conversation_system_rejection_retries_with_user_role() {
+        // #8103：只认 user / assistant 的 Anthropic 上游拒收中途 system 后，把中途
+        // system 原位改成 user 重试一次。
+        let up = upstream(vec![error(400, MID_SYSTEM_ROLE_ERROR), ok()]).await;
+        let fwd = forwarder(1, "p1");
+        let body = body_with_mid_conversation_system();
+
+        let result = send(&fwd, vec![provider("p1", &up)], body.clone()).await;
+
+        assert!(result.is_ok());
+        assert_eq!(breaker(&fwd, "p1").await, Some((1, 0)));
+        let requests = up.requests.lock().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["messages"], body["messages"]);
+        let mut expected_messages = body["messages"].clone();
+        expected_messages[2]["role"] = json!("user");
+        assert_eq!(requests[1]["messages"], expected_messages);
+    }
+
+    #[tokio::test]
+    async fn mid_conversation_system_rejection_pointing_at_non_system_is_not_rewritten() {
+        // 报错下标指向 assistant 而不是 system：不改写、不重试，中途 system 保持原样。
+        let up = upstream(vec![error(400, "Invalid input at messages.1.role")]).await;
+        let fwd = forwarder(1, "p1");
+        let body = body_with_mid_conversation_system();
+
+        let err = expect_err(send(&fwd, vec![provider("p1", &up)], body.clone()).await);
+
+        assert!(matches!(
+            err.error,
+            ProxyError::UpstreamError { status: 400, .. }
+        ));
+        let requests = up.requests.lock().await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["messages"], body["messages"]);
+    }
+
+    #[tokio::test]
+    async fn upstream_accepting_mid_conversation_system_gets_the_request_unchanged() {
+        // 原生支持中途 system 的上游：请求逐字节原样发出，没有改写也没有重试。
+        let up = upstream(vec![ok()]).await;
+        let fwd = forwarder(1, "p1");
+        let body = body_with_mid_conversation_system();
+
+        let result = send(&fwd, vec![provider("p1", &up)], body.clone()).await;
+
+        assert!(result.is_ok());
+        let requests = up.requests.lock().await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["messages"], body["messages"]);
+        assert_eq!(requests[0]["messages"][2]["role"], "system");
+    }
+
+    #[tokio::test]
+    async fn mid_conversation_system_rectifier_retries_only_once() {
+        let up = upstream(vec![
+            error(400, MID_SYSTEM_ROLE_ERROR),
+            error(400, MID_SYSTEM_ROLE_ERROR),
+        ])
+        .await;
+        let fwd = forwarder(1, "p1");
+        let body = body_with_mid_conversation_system();
+
+        let err = expect_err(send(&fwd, vec![provider("p1", &up)], body.clone()).await);
+
+        assert!(matches!(
+            err.error,
+            ProxyError::UpstreamError { status: 400, .. }
+        ));
+        let requests = up.requests.lock().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1]["messages"][2]["role"], "user");
+        assert_eq!(breaker(&fwd, "p1").await, None);
+    }
+
     #[tokio::test]
     async fn budget_error_without_anything_to_rectify_is_neutral() {
         let up = upstream(vec![error(400, BUDGET_ERROR)]).await;
