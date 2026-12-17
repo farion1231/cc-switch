@@ -1300,8 +1300,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       models: aiCodeMirrorModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     icon: "dmxapi",
   },
   {

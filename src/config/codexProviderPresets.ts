@@ -1626,8 +1626,6 @@ requires_openai_auth = true`,
       "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://www.dmxapi.cn/v1"],
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "dmxapi", // 促销信息 i18n key
     icon: "dmxapi",
   },
   {

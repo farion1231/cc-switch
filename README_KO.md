@@ -231,11 +231,6 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 <td>이 프로젝트를 후원해 주신 Crazyrouter에 감사드립니다! Crazyrouter는 고성능 AI API 통합 플랫폼으로, API 키 하나로 Claude Code, Codex, Gemini CLI 등을 포함한 300개 이상의 모델을 사용할 수 있습니다. 모든 모델이 공식 가격의 55%이며 자동 장애 조치, 스마트 라우팅, 무제한 동시성을 제공합니다. Crazyrouter는 CC Switch 사용자에게 전용 혜택을 제공합니다. <a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch">이 링크</a>로 가입한 뒤 고객 지원에 문의하여 <strong>$2 무료 크레딧</strong>을 받고, 첫 충전 시 프로모션 코드 `CCSWITCH`를 입력하면 추가로 <strong>30% 보너스 크레딧</strong>을 받을 수 있습니다! </td>
 </tr>
 
-<tr>
-<td width="180"><a href="https://www.dmxapi.cn/register?aff=bUHu"><img src="assets/partners/logos/dmx-en.jpg" alt="DMXAPI" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 DMXAPI에 감사드립니다! DMXAPI는 200곳 이상의 기업 사용자에게 글로벌 대형 모델 API 서비스를 제공합니다. API 키 하나로 전 세계 모든 모델을 사용할 수 있습니다. 즉시 세금계산서 발행, 무제한 동시성, $0.15부터 시작, 연중무휴 기술 지원 등의 기능을 제공합니다. GPT/Claude/Gemini는 모두 32% 할인, 중국 모델은 20~50% 할인, Claude Code 전용 모델은 66% 할인! <a href="https://www.dmxapi.cn/register?aff=bUHu">여기에서 가입하세요</a></td>
-</tr>
-
 </table>
 
 </details>

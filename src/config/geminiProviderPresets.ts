@@ -893,8 +893,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "DMXAPI",
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     endpointCandidates: ["https://www.dmxapi.cn", "https://api.dmxapi.cn"],
     icon: "dmxapi",
   },

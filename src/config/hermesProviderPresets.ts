@@ -1468,8 +1468,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     suggestedDefaults: {
       model: { default: "gpt-6.2-sol", provider: "dmxapi" },
     },

@@ -231,11 +231,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 <td>Bu projeye sponsor olduğu için Crazyrouter'a teşekkürler! Crazyrouter, yüksek performanslı bir yapay zeka API toplama platformudur — Claude Code, Codex, Gemini CLI ve daha fazlası dahil 300'den fazla model için tek API anahtarı. Tüm modeller resmi fiyatın %55'i oranında; otomatik yük devri, akıllı yönlendirme ve sınırsız eşzamanlılıkla. Crazyrouter, CC Switch kullanıcılarına özel bir fırsat sunar: <a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch">bu bağlantıdan</a> kayıt olun ve <strong>2 $ ücretsiz kredi</strong> almak için müşteri desteğiyle iletişime geçin; ayrıca ilk yüklemenizde `CCSWITCH` promosyon kodunu girerek ekstra <strong>%30 bonus kredi</strong> kazanın! </td>
 </tr>
 
-<tr>
-<td width="180"><a href="https://www.dmxapi.cn/register?aff=bUHu"><img src="assets/partners/logos/dmx-en.jpg" alt="DMXAPI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için DMXAPI'ye teşekkürler! DMXAPI, 200'den fazla kurumsal kullanıcıya küresel büyük model API hizmetleri sunar. Tüm küresel modeller için tek API anahtarı. Özellikler: anında fatura, sınırsız eşzamanlılık, 0,15 $'dan başlayan fiyatlar, 7/24 teknik destek. GPT/Claude/Gemini hepsinde %32 indirim, yerli modellerde %20-50 indirim, Claude Code'a özel modellerde %66 indirim! <a href="https://www.dmxapi.cn/register?aff=bUHu">Buradan kayıt olun</a></td>
-</tr>
-
 </table>
 
 </details>

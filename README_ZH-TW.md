@@ -231,11 +231,6 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 <td>感謝 Crazyrouter 贊助本專案！Crazyrouter 是高性能的 AI API 聚合平台——一組 API Key 即可使用 Claude Code、Codex、Gemini CLI 等 300+ 款模型。所有模型均為官方價的 55%，並具備自動故障轉移、智慧路由與不限併發。Crazyrouter 為 CC Switch 用戶提供專屬優惠：透過<a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch">此連結</a>註冊並聯繫客服，即可領取 <strong>$2 免費額度</strong>，首次儲值時輸入優惠碼 `CCSWITCH` 還可額外獲得 <strong>30% 贈送額度</strong>！ </td>
 </tr>
 
-<tr>
-<td width="180"><a href="https://www.dmxapi.cn/register?aff=bUHu"><img src="assets/partners/logos/dmx-en.jpg" alt="DMXAPI" width="150"></a></td>
-<td>感謝 DMXAPI 贊助本專案！DMXAPI 為 200+ 家企業用戶提供全球大模型 API 服務。一組 API Key 即可使用全球模型。特色包括：即時開立發票、不限併發、$0.15 起、7×24 小時技術支援。GPT/Claude/Gemini 全系 68 折，國產模型 5–8 折，Claude Code 專屬模型 3.4 折！<a href="https://www.dmxapi.cn/register?aff=bUHu">點此註冊</a></td>
-</tr>
-
 </table>
 
 </details>
