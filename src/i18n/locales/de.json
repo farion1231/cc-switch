@@ -132,10 +132,8 @@
     "hideAttributionHelp": "Von Claude Code erstellte Commits und PRs enthalten keinen Co-Authored-By-Trailer und keinen Sitzungslink mehr. Global: gilt für jeden Anbieter.",
     "disableAutoUpgrade": "Automatisches Upgrade deaktivieren",
     "disableAutoUpgradeHelp": "Belässt Claude Code auf der aktuellen Version, statt es automatisch zu aktualisieren; führen Sie bei Bedarf selbst claude update aus. Global.",
-    "disableArtifact": "Artifact-Tool deaktivieren",
-    "disableArtifactHelp": "Lässt das Artifact-Tool in Anfragen weg. Manche Drittanbieter-Gateways lehnen sein Schema ab und antworten bei jeder Anfrage mit 400. Wechselt mit dem Anbieter.",
     "disableAutoModeServer": "Serverseitige Prüfungen des Auto-Modus deaktivieren",
-    "disableAutoModeServerHelp": "Gateways können die serverseitige Prüfung nicht ausführen, daher pausiert der Auto-Modus einmal pro Sitzung mit dem Hinweis „nicht berechtigt“ und greift nach Drücken der Eingabetaste auf die lokale Prüfung zurück. Bei aktivierter Option wird sofort und ohne Hinweis die lokale Prüfung verwendet. Bei offiziellen Endpunkten deaktiviert lassen.",
+    "disableAutoModeServerHelp": "Gateways können die serverseitige Prüfung nicht ausführen, daher pausiert der Auto-Modus einmal pro Sitzung mit dem Hinweis „nicht berechtigt“ und greift nach Drücken der Eingabetaste auf die lokale Prüfung zurück. Bei aktivierter Option wird sofort die lokale Prüfung verwendet, ohne dass Sie die Eingabetaste drücken müssen. Die lokale Prüfung von Claude Code endet spätestens am 16. Februar 2027; danach hat diese Option keine Wirkung mehr. Bei offiziellen Endpunkten deaktiviert lassen.",
     "keyFieldsHint": "Endpunkt, Schlüssel, Modelle, Kontextfenster und Kompatibilitätsschalter folgen dem Anbieter; alles andere sind globale Claude-Code-Einstellungen und gilt nach dem Speichern für jeden Anbieter.",
     "inactiveFieldsHint": "Von einer älteren Version in diesem Anbieter gespeichert; beim Wechsel werden sie nicht mehr angewendet. Klicken Sie auf einen Eintrag, um ihn oben hinzuzufügen; nach dem Speichern gilt er für jeden Anbieter.",
     "addToGlobalSettings": "Zu globalen Einstellungen hinzufügen"

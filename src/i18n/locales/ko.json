@@ -132,10 +132,8 @@
     "hideAttributionHelp": "Claude Code가 생성한 커밋과 PR에서 Co-Authored-By 표시와 세션 링크를 제외합니다. 모든 공급자에 적용되는 전역 설정입니다.",
     "disableAutoUpgrade": "자동 업그레이드 비활성화",
     "disableAutoUpgradeHelp": "자동 업데이트를 끄고 Claude Code를 현재 버전으로 유지합니다. 필요할 때 claude update를 직접 실행하세요. 전역 설정입니다.",
-    "disableArtifact": "Artifact Tool 비활성화",
-    "disableArtifactHelp": "요청에서 Artifact Tool을 제외합니다. 일부 타사 게이트웨이는 이 도구의 스키마를 거부하여 모든 요청에 400 오류를 반환합니다. 공급자를 전환하면 이 설정도 함께 바뀝니다.",
     "disableAutoModeServer": "자동 모드 서버 검사 비활성화",
-    "disableAutoModeServerHelp": "게이트웨이는 서버 측 검사를 실행할 수 없어 자동 모드가 세션마다 한 번씩 ‘사용 자격 없음’ 알림과 함께 일시 중지됩니다. Enter를 누르면 로컬 검사로 전환됩니다. 이 옵션을 켜면 알림 없이 바로 로컬 검사를 사용합니다. 공식 엔드포인트에서는 꺼 두세요.",
+    "disableAutoModeServerHelp": "게이트웨이는 서버 측 검사를 실행할 수 없어 자동 모드가 세션마다 한 번씩 ‘사용 자격 없음’ 알림과 함께 일시 중지됩니다. Enter를 누르면 로컬 검사로 전환됩니다. 이 옵션을 켜면 Enter를 누를 필요 없이 바로 로컬 검사를 사용합니다. Claude Code의 로컬 검사는 2027년 2월 16일까지 종료되며, 이후에는 이 옵션이 작동하지 않습니다. 공식 엔드포인트에서는 꺼 두세요.",
     "keyFieldsHint": "엔드포인트, API 키, 모델, 컨텍스트 창 및 호환성 옵션은 공급자를 전환하면 함께 바뀝니다. 나머지 필드는 Claude Code 전역 설정이며 저장하면 모든 공급자에 적용됩니다.",
     "inactiveFieldsHint": "이전 버전에서 이 공급자에 저장한 설정으로, 이제 공급자를 전환해도 적용되지 않습니다. 항목을 선택하면 위의 전역 설정에 추가됩니다. 저장한 후에는 모든 공급자에 적용됩니다.",
     "addToGlobalSettings": "전역 설정에 추가"

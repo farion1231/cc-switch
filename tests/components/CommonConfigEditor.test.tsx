@@ -147,7 +147,6 @@ describe("CommonConfigEditor quick toggle help", () => {
     for (const key of [
       "hideAttribution",
       "disableAutoUpgrade",
-      "disableArtifact",
       "disableAutoModeServer",
     ]) {
       const help = screen.getByRole("button", { name: `claudeConfig.${key}` });
