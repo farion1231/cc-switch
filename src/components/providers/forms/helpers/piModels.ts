@@ -43,12 +43,11 @@ export function buildPiProviderMeta(
 }
 
 /**
- * Confirm the opt-in default-model sync after a provider was saved.
+ * Run the opt-in default-model sync for a provider that was just saved.
  *
- * The backend already synced as part of the save and swallowed a failed
- * `settings.json` write (the save itself must succeed). Repeating the request
- * from the form is idempotent and only exists to surface that failure as a
- * warning toast. Skipped entirely while the switch is off.
+ * The save never writes Pi's `settings.json`: this single request is the only
+ * step of a save that does. A failed write becomes a warning toast, the save is
+ * kept and nothing retries automatically. Skipped entirely while the switch is off.
  */
 export async function syncPiNativeDefaultAfterSave(
   providerKey: string,
