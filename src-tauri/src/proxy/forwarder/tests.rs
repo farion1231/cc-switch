@@ -220,6 +220,7 @@ fn test_forwarder(
         gemini_shadow: Arc::new(GeminiShadowStore::new()),
         codex_chat_history: Arc::new(CodexChatHistoryStore::default()),
         claude_reasoning_replay_cache: Arc::new(ClaudeReasoningReplayCache::default()),
+        claude_reasoning_replay_attempt: std::sync::Mutex::new(None),
         failover_manager: Arc::new(FailoverSwitchManager::new()),
         app_handle: None,
         current_provider_id_at_start: String::new(),
@@ -4664,6 +4665,66 @@ mod codex_stack {
         assert_eq!(reasoning_ids(&seen[0]), vec!["rs_old".to_string()]);
         assert!(reasoning_ids(&seen[1]).is_empty());
         assert_eq!(reasoning_ids(&seen[2]), vec!["rs_new".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn claude_responses_replay_does_not_cache_when_retry_fails() {
+        use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+
+        let rejected = encode_openai_reasoning_item(&json!({
+            "type": "reasoning",
+            "id": "rs_old",
+            "summary": [],
+            "encrypted_content": "gAAAA-old"
+        }))
+        .unwrap();
+        let request = json!({
+            "model": "gpt-6.1-sol",
+            "max_tokens": 64,
+            "stream": false,
+            "messages": [
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "content": [
+                    { "type": "thinking", "thinking": "", "signature": rejected },
+                    { "type": "text", "text": "a" }
+                ] },
+                { "role": "user", "content": "again" }
+            ]
+        });
+
+        let upstream = scripted_upstream(vec![blob_rejection(), blob_rejection()]).await;
+        let mut provider = test_provider_with_type(None);
+        provider.settings_config = json!({ "env": {
+            "ANTHROPIC_BASE_URL": upstream.base_url,
+            "ANTHROPIC_AUTH_TOKEN": "sk-third-party",
+        } });
+        provider.meta = Some(crate::provider::ProviderMeta {
+            api_format: Some("openai_responses".to_string()),
+            ..Default::default()
+        });
+        let cache = Arc::new(ClaudeReasoningReplayCache::default());
+        let mut forwarder = forwarder(false);
+        forwarder.session_id = "claude-session-9603-fail".to_string();
+        forwarder.session_client_provided = true;
+        forwarder.claude_reasoning_replay_cache = cache.clone();
+
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Claude,
+                http::Method::POST,
+                "/v1/messages",
+                wire_body(request),
+                HeaderMap::new(),
+                Extensions::new(),
+                &[provider],
+            )
+            .await;
+        assert!(result.is_err());
+        assert_eq!(upstream.seen.lock().await.len(), 2);
+        assert!(
+            cache.is_empty(),
+            "failed retries must not poison later requests with rejected signatures"
+        );
     }
 
     /// 其他 400、转换成 Chat 的上游都不触发。

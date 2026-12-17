@@ -22,8 +22,8 @@ use super::{
     log_codes::fwd as log_fwd,
     opaque_state_rectifier::{
         carries_encrypted_agent_task, carries_opaque_state, detect_opaque_state_rejection,
-        rectify_claude_responses_replay, rectify_opaque_state, unreadable_agent_task_error,
-        ClaudeReasoningReplayCache, OpaqueStateRejection,
+        has_bridge_reasoning, rectify_claude_responses_replay, rectify_opaque_state,
+        unreadable_agent_task_error, ClaudeReasoningReplayCache, OpaqueStateRejection,
     },
     provider_router::ProviderRouter,
     providers::{
@@ -165,6 +165,12 @@ struct Attempt<'a> {
     adapter: &'a dyn ProviderAdapter,
 }
 
+#[derive(Clone)]
+struct ClaudeReasoningReplayAttempt {
+    base_url: String,
+    request_model: Option<String>,
+}
+
 pub struct RequestForwarder {
     /// 共享的 ProviderRouter（持有熔断器状态）
     router: Arc<ProviderRouter>,
@@ -174,6 +180,8 @@ pub struct RequestForwarder {
     codex_chat_history: Arc<CodexChatHistoryStore>,
     /// Claude 会话里已被当前上游拒绝的推理签名，跨请求避免重复重试。
     claude_reasoning_replay_cache: Arc<ClaudeReasoningReplayCache>,
+    /// 当前 attempt 实际使用的上游地址和原始模型；用于失败恢复时与读侧共用同一 cache key。
+    claude_reasoning_replay_attempt: std::sync::Mutex<Option<ClaudeReasoningReplayAttempt>>,
     /// 故障转移切换管理器
     failover_manager: Arc<FailoverSwitchManager>,
     /// AppHandle，用于发射事件和更新托盘
@@ -359,6 +367,7 @@ impl RequestForwarder {
             gemini_shadow,
             codex_chat_history,
             claude_reasoning_replay_cache: Arc::new(ClaudeReasoningReplayCache::default()),
+            claude_reasoning_replay_attempt: std::sync::Mutex::new(None),
             failover_manager,
             app_handle,
             current_provider_id_at_start,
@@ -426,6 +435,20 @@ impl RequestForwarder {
             hasher.update(part.as_bytes());
         }
         Some(format!("{:x}", hasher.finalize()))
+    }
+
+    fn set_claude_reasoning_replay_attempt(&self, attempt: Option<ClaudeReasoningReplayAttempt>) {
+        *self
+            .claude_reasoning_replay_attempt
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = attempt;
+    }
+
+    fn claude_reasoning_replay_attempt(&self) -> Option<ClaudeReasoningReplayAttempt> {
+        self.claude_reasoning_replay_attempt
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn copilot_auto_timeout_budget(&self, streaming: bool) -> std::time::Duration {
@@ -1152,7 +1175,15 @@ impl RequestForwarder {
                         let agent_task = carries_encrypted_agent_task(
                             provider_body.get().map_err(replay_error)?,
                         );
-                        let mut opaque_body = provider_body.get().map_err(replay_error)?.clone();
+                        let original_body = provider_body.get().map_err(replay_error)?.clone();
+                        let claude_replay_attempt =
+                            if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
+                                self.claude_reasoning_replay_attempt()
+                                    .map(|attempt| (attempt, original_body.clone()))
+                            } else {
+                                None
+                            };
+                        let mut opaque_body = original_body;
                         let rectified =
                             if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
                                 rectify_claude_responses_replay(&mut opaque_body, rejection)
@@ -1170,29 +1201,6 @@ impl RequestForwarder {
                         }
                         if rectified.applied {
                             let _ = std::mem::replace(&mut opaque_rectifier_retried, true);
-                            if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
-                                if let Ok(replay_base_url) = adapter.extract_base_url(provider) {
-                                    let rejected_body =
-                                        provider_body.get().map_err(replay_error)?;
-                                    if let Some(cache_key) = self.claude_reasoning_replay_key(
-                                        app_type,
-                                        provider,
-                                        &replay_base_url,
-                                        rejected_body.get("model").and_then(Value::as_str),
-                                    ) {
-                                        let remembered = self
-                                            .claude_reasoning_replay_cache
-                                            .remember_rejected(&cache_key, rejected_body);
-                                        if remembered > 0 {
-                                            log::info!(
-                                                "[{app_type_str}] [RECT-025] provider={} 记录 {} 个已确认被拒的推理签名，后续请求将提前整流",
-                                                provider.id,
-                                                remembered
-                                            );
-                                        }
-                                    }
-                                }
-                            }
                             log::info!(
                                 "[{app_type_str}] [RECT-020] 上游拒绝了请求里别家签发的状态，去掉 {} 个推理条目、{} 个加密片段、{} 个别家 id，换掉 {} 个压缩条目后对 provider={} 重试一次",
                                 rectified.removed_reasoning_items,
@@ -1215,6 +1223,27 @@ impl RequestForwarder {
                             {
                                 Ok(forwarded) => {
                                     log::info!("[{app_type_str}] [RECT-021] 密文整流重试成功");
+                                    if let Some((replay_attempt, rejected_body)) =
+                                        claude_replay_attempt
+                                    {
+                                        if let Some(cache_key) = self.claude_reasoning_replay_key(
+                                            app_type,
+                                            provider,
+                                            &replay_attempt.base_url,
+                                            replay_attempt.request_model.as_deref(),
+                                        ) {
+                                            let remembered = self
+                                                .claude_reasoning_replay_cache
+                                                .remember_rejected(&cache_key, &rejected_body);
+                                            if remembered > 0 {
+                                                log::info!(
+                                                    "[{app_type_str}] [RECT-025] provider={} 记录 {} 个已确认被拒的推理签名，后续请求将提前整流",
+                                                    provider.id,
+                                                    remembered
+                                                );
+                                            }
+                                        }
+                                    }
                                     return Ok(self
                                         .finish_success(
                                             provider,
@@ -1585,6 +1614,7 @@ impl RequestForwarder {
         } = *attempt;
         *codex_upstream_format_out = None;
         self.set_last_outbound_model(None);
+        self.set_claude_reasoning_replay_attempt(None);
 
         // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
         // （Gemini CLI 改端点），成功响应在下方还原成客户端要的形态。
@@ -2005,24 +2035,36 @@ impl RequestForwarder {
             Some(api_format) => super::providers::claude_api_format_needs_transform(api_format),
             None => adapter.needs_transform(provider),
         };
-        if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
-            if let Some(cache_key) = self.claude_reasoning_replay_key(
-                app_type,
-                provider,
-                &base_url,
-                original_model.as_ref().and_then(Value::as_str),
-            ) {
-                let rectified = self
-                    .claude_reasoning_replay_cache
-                    .remove_rejected(&cache_key, &mut mapped_body);
-                if rectified.applied {
-                    privacy_dirty = true;
-                    log::info!(
-                        "[{}] [RECT-024] provider={} 此前已确认无法回放该会话的推理签名，提前移除 {} 个推理信封",
-                        app_type.as_str(),
-                        provider.id,
-                        rectified.removed_reasoning_items
-                    );
+        if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+            && self.session_client_provided
+            && has_bridge_reasoning(&mapped_body)
+        {
+            self.set_claude_reasoning_replay_attempt(Some(ClaudeReasoningReplayAttempt {
+                base_url: base_url.clone(),
+                request_model: original_model
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            }));
+            if !self.claude_reasoning_replay_cache.is_empty() {
+                if let Some(cache_key) = self.claude_reasoning_replay_key(
+                    app_type,
+                    provider,
+                    &base_url,
+                    original_model.as_ref().and_then(Value::as_str),
+                ) {
+                    let rectified = self
+                        .claude_reasoning_replay_cache
+                        .remove_rejected(&cache_key, &mut mapped_body);
+                    if rectified.applied {
+                        privacy_dirty = true;
+                        log::info!(
+                            "[{}] [RECT-024] provider={} 此前已确认无法回放该会话的推理签名，提前移除 {} 个推理信封",
+                            app_type.as_str(),
+                            provider.id,
+                            rectified.removed_reasoning_items
+                        );
+                    }
                 }
             }
         }

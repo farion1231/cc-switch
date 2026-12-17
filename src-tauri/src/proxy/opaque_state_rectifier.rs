@@ -25,7 +25,9 @@ use super::providers::codex_compaction::{
     compaction_item_replay_text, is_compaction_item, is_unrecognized_compaction_item,
     strip_mismatched_item_id, user_message_item,
 };
-use super::providers::reasoning_bridge::openai_reasoning_item_from_anthropic_block;
+use super::providers::reasoning_bridge::{
+    openai_reasoning_item_from_anthropic_block, OPENAI_REASONING_ITEM_PREFIX,
+};
 use super::types::RectifierConfig;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -52,12 +54,15 @@ const UNREADABLE_AGENT_TASK_MESSAGE: &str = "子 agent 的任务由主 agent 那
 
 const CLAUDE_REASONING_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const CLAUDE_REASONING_CACHE_CAPACITY: usize = 256;
+const CLAUDE_REASONING_ESCALATION_WINDOW: Duration = Duration::from_secs(5 * 60);
+const CLAUDE_REASONING_STRIP_TTL: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 struct ClaudeReasoningCacheEntry {
     signatures: HashSet<[u8; 32]>,
     last_used: Option<Instant>,
-    strip_all: bool,
+    last_rejected_at: Option<Instant>,
+    strip_until: Option<Instant>,
 }
 
 /// Claude 会话中已经确认被当前上游拒绝的推理信封。
@@ -72,13 +77,23 @@ pub struct ClaudeReasoningReplayCache {
 }
 
 impl ClaudeReasoningReplayCache {
+    pub fn is_empty(&self) -> bool {
+        self.entries
+            .lock()
+            .map(|entries| entries.is_empty())
+            .unwrap_or(true)
+    }
+
     /// 记住这一次被拒请求里的所有 bridge-owned 推理签名，返回新增数量。
     pub fn remember_rejected(&self, key: &str, body: &Value) -> usize {
+        self.remember_rejected_at(key, body, Instant::now())
+    }
+
+    fn remember_rejected_at(&self, key: &str, body: &Value, now: Instant) -> usize {
         let hashes = bridge_reasoning_signature_hashes(body);
         if hashes.is_empty() {
             return 0;
         }
-        let now = Instant::now();
         let Ok(mut entries) = self.entries.lock() else {
             return 0;
         };
@@ -87,7 +102,6 @@ impl ClaudeReasoningReplayCache {
                 now.saturating_duration_since(last_used) <= CLAUDE_REASONING_CACHE_TTL
             })
         });
-        let existed = entries.contains_key(key);
         if !entries.contains_key(key) && entries.len() >= CLAUDE_REASONING_CACHE_CAPACITY {
             if let Some(oldest_key) = entries
                 .iter()
@@ -103,10 +117,25 @@ impl ClaudeReasoningReplayCache {
         let before = entry.signatures.len();
         entry.signatures.extend(hashes);
         let added = entry.signatures.len().saturating_sub(before);
-        if existed && added > 0 {
-            // 同一会话连新签发的推理也被拒时，不再逐条试错；后续直接复用整流后
-            // 已经证明可用的请求形态。
-            entry.strip_all = true;
+        if added > 0 {
+            if entry
+                .strip_until
+                .is_some_and(|strip_until| now >= strip_until)
+            {
+                entry.strip_until = None;
+                entry.last_rejected_at = None;
+            }
+            // 只有短时间连续出现“新签发签名也被拒”时才升级为暂时跳过所有
+            // bridge-owned 推理；strip_until 固定，不随请求滚动续期。
+            if entry.strip_until.is_none()
+                && entry.last_rejected_at.is_some_and(|last_rejected| {
+                    now.saturating_duration_since(last_rejected)
+                        <= CLAUDE_REASONING_ESCALATION_WINDOW
+                })
+            {
+                entry.strip_until = Some(now + CLAUDE_REASONING_STRIP_TTL);
+            }
+            entry.last_rejected_at = Some(now);
         }
         entry.last_used = Some(now);
         added
@@ -114,6 +143,15 @@ impl ClaudeReasoningReplayCache {
 
     /// 从请求里移除此前被当前上游拒绝过的 bridge-owned 推理块。
     pub fn remove_rejected(&self, key: &str, body: &mut Value) -> OpaqueStateRectifyResult {
+        self.remove_rejected_at(key, body, Instant::now())
+    }
+
+    fn remove_rejected_at(
+        &self,
+        key: &str,
+        body: &mut Value,
+        now: Instant,
+    ) -> OpaqueStateRectifyResult {
         let (strip_all, hashes) = {
             let Ok(mut entries) = self.entries.lock() else {
                 return OpaqueStateRectifyResult::default();
@@ -121,15 +159,24 @@ impl ClaudeReasoningReplayCache {
             let Some(entry) = entries.get_mut(key) else {
                 return OpaqueStateRectifyResult::default();
             };
-            let now = Instant::now();
             if entry.last_used.is_none_or(|last_used| {
                 now.saturating_duration_since(last_used) > CLAUDE_REASONING_CACHE_TTL
             }) {
                 entries.remove(key);
                 return OpaqueStateRectifyResult::default();
             }
+            let strip_all = entry
+                .strip_until
+                .is_some_and(|strip_until| now < strip_until);
+            if entry
+                .strip_until
+                .is_some_and(|strip_until| now >= strip_until)
+            {
+                entry.strip_until = None;
+                entry.last_rejected_at = None;
+            }
             entry.last_used = Some(now);
-            (entry.strip_all, entry.signatures.clone())
+            (strip_all, entry.signatures.clone())
         };
         remove_claude_reasoning_blocks(body, |block| {
             is_responses_reasoning_block(block)
@@ -139,6 +186,28 @@ impl ClaudeReasoningReplayCache {
                         .is_some_and(|hash| hashes.contains(&hash)))
         })
     }
+}
+
+/// Whether an Anthropic Messages request carries a bridge-owned reasoning envelope.
+pub fn has_bridge_reasoning(body: &Value) -> bool {
+    let Some(messages) = body.get("messages").and_then(Value::as_array) else {
+        return false;
+    };
+    messages.iter().any(|message| {
+        message
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|content| {
+                content.iter().any(|block| {
+                    let raw = match block.get("type").and_then(Value::as_str) {
+                        Some("thinking") => block.get("signature").and_then(Value::as_str),
+                        Some("redacted_thinking") => block.get("data").and_then(Value::as_str),
+                        _ => None,
+                    };
+                    raw.is_some_and(|signature| signature.starts_with(OPENAI_REASONING_ITEM_PREFIX))
+                })
+            })
+    })
 }
 
 /// 上游拒绝了请求里的密文，重试前要去掉哪些状态。
@@ -1287,7 +1356,8 @@ mod tests {
             ] }
         ] });
         let cache = ClaudeReasoningReplayCache::default();
-        assert_eq!(cache.remember_rejected("session-a", &initial), 1);
+        let base = Instant::now();
+        assert_eq!(cache.remember_rejected_at("session-a", &initial, base), 1);
 
         let mut next = json!({ "messages": [
             { "role": "assistant", "content": [
@@ -1297,10 +1367,12 @@ mod tests {
                 { "type": "text", "text": "b" }
             ] }
         ] });
-        let other_session = cache.remove_rejected("session-b", &mut next);
+        let other_session =
+            cache.remove_rejected_at("session-b", &mut next, base + Duration::from_secs(60));
         assert!(!other_session.applied);
 
-        let result = cache.remove_rejected("session-a", &mut next);
+        let result =
+            cache.remove_rejected_at("session-a", &mut next, base + Duration::from_secs(60));
         assert!(result.applied);
         assert_eq!(result.removed_reasoning_items, 1);
         let blocks = next["messages"][0]["content"].as_array().unwrap();
@@ -1309,17 +1381,26 @@ mod tests {
         assert_eq!(blocks[1]["signature"], "anthropic-sig");
 
         // Remembering the same request again does not grow the cache entry.
-        assert_eq!(cache.remember_rejected("session-a", &initial), 0);
+        assert_eq!(
+            cache.remember_rejected_at("session-a", &initial, base + Duration::from_secs(120)),
+            0
+        );
 
-        // 同一会话后来连新签名也被拒：后续直接移除所有 bridge-owned 推理信封，
-        // 但普通 thinking 和正文仍保留，避免每轮继续试错。
+        // 短时间连续出现新签名被拒才进入临时跳过模式；普通 thinking 和正文仍保留。
         let rejected_next = json!({ "messages": [
             { "role": "assistant", "content": [
                 { "type": "thinking", "thinking": "", "signature": rejected_again.clone() },
                 { "type": "text", "text": "b" }
             ] }
         ] });
-        assert_eq!(cache.remember_rejected("session-a", &rejected_next), 1);
+        assert_eq!(
+            cache.remember_rejected_at(
+                "session-a",
+                &rejected_next,
+                base + Duration::from_secs(180),
+            ),
+            1
+        );
         let mut third = json!({ "messages": [
             { "role": "assistant", "content": [
                 { "type": "thinking", "thinking": "", "signature": rejected_again },
@@ -1328,12 +1409,77 @@ mod tests {
                 { "type": "text", "text": "c" }
             ] }
         ] });
-        let result = cache.remove_rejected("session-a", &mut third);
+        let result =
+            cache.remove_rejected_at("session-a", &mut third, base + Duration::from_secs(240));
         assert_eq!(result.removed_reasoning_items, 2);
         let blocks = third["messages"][0]["content"].as_array().unwrap();
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0]["signature"], "anthropic-sig");
         assert_eq!(blocks[1]["text"], "c");
+
+        // strip_until 固定为第二次拒绝后的 10 分钟；中间命中不会延长它。
+        let mut still_short = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": fresh.clone() },
+                { "type": "text", "text": "d" }
+            ] }
+        ] });
+        let result = cache.remove_rejected_at(
+            "session-a",
+            &mut still_short,
+            base + Duration::from_secs(720),
+        );
+        assert_eq!(result.removed_reasoning_items, 1);
+
+        // 10 分钟后恢复为新签名重新探测，只移除已经记录过的具体旧签名。
+        let mut after_strip_window = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": rejected_again.clone() },
+                { "type": "thinking", "thinking": "", "signature": fresh.clone() },
+                { "type": "thinking", "thinking": "plain", "signature": "anthropic-sig" },
+                { "type": "text", "text": "e" }
+            ] }
+        ] });
+        let result = cache.remove_rejected_at(
+            "session-a",
+            &mut after_strip_window,
+            base + Duration::from_secs(781),
+        );
+        assert_eq!(result.removed_reasoning_items, 1);
+        let blocks = after_strip_window["messages"][0]["content"]
+            .as_array()
+            .unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0]["signature"], fresh);
+        assert_eq!(blocks[1]["signature"], "anthropic-sig");
+    }
+
+    #[test]
+    fn has_bridge_reasoning_only_matches_bridge_owned_signatures() {
+        use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+
+        let bridge_signature = encode_openai_reasoning_item(&json!({
+            "type": "reasoning", "id": "rs_bridge", "summary": [],
+            "encrypted_content": "gAAAA-bridge"
+        }))
+        .unwrap();
+        let bridge = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": bridge_signature }
+            ] }
+        ] });
+        let plain = json!({ "messages": [
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "plain", "signature": "anthropic-sig" }
+            ] }
+        ] });
+        let text_only = json!({ "messages": [
+            { "role": "assistant", "content": [{ "type": "text", "text": "hi" }] }
+        ] });
+
+        assert!(has_bridge_reasoning(&bridge));
+        assert!(!has_bridge_reasoning(&plain));
+        assert!(!has_bridge_reasoning(&text_only));
     }
 
     #[test]
