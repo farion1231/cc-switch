@@ -1216,10 +1216,11 @@ mod tests {
         );
     }
 
-    /// The save itself must never write the default: the form's single follow-up
-    /// request does. Whatever the user picks in Pi after that write must stand
-    /// through later saves (a sync inside the save, or a second request, used to
-    /// re-read the latest file and write the form's first model back).
+    /// The Rust save phase (add/update) never writes `settings.json`, so a default
+    /// the user changed in Pi stands through a later save, asserted byte-for-byte
+    /// below. The form's one explicit sync request after each save does re-apply
+    /// the form's first model; that is the opt-in switch's documented behaviour,
+    /// not a save-time rewrite.
     #[test]
     #[serial]
     fn default_model_sync_never_rewrites_a_default_changed_in_pi_after_the_save() {
