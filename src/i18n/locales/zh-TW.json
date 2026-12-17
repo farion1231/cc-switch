@@ -543,6 +543,8 @@
       "zoom": "介面縮放",
       "zoomHelp": "也可以按 {{shortcut}} + / {{shortcut}} − 調整，{{shortcut}} 0 復原。",
       "quotaDisplayHelp": "供應商卡片、授權中心和系統匣裡，各檔額度寫還剩多少還是已經用了多少。餘額和 Credits 始終寫剩下的。",
+      "showQuotaPace": "顯示額度消耗節奏",
+      "showQuotaPaceHelp": "在供應商卡片、明細彈窗、授權中心和系統匣裡，顯示依週期時間推算的消耗快慢標籤（寬裕/正常/偏快/極快）和進度條時間基準線。",
       "sidebarAndHeader": "側欄與頁首",
       "visibleApps": "在側欄顯示哪些應用",
       "goToApps": "前往「應用」",

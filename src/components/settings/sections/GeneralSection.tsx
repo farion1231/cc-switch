@@ -128,6 +128,17 @@ export function GeneralSection({
               />
             }
           />
+          <SettingsSwitchRow
+            label={t("settings.general.showQuotaPace")}
+            help={{
+              title: t("settings.general.showQuotaPace"),
+              body: t("settings.general.showQuotaPaceHelp"),
+            }}
+            checked={settings.showQuotaPace ?? true}
+            onCheckedChange={(value) =>
+              void onAutoSave({ showQuotaPace: value })
+            }
+          />
           <SettingsRow
             label={t("settings.general.density")}
             help={{

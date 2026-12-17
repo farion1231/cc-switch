@@ -543,6 +543,8 @@
       "zoom": "Yakınlaştırma",
       "zoomHelp": "{{shortcut}} + / {{shortcut}} − ile de değiştirebilir, {{shortcut}} 0 ile sıfırlayabilirsiniz.",
       "quotaDisplayHelp": "Sağlayıcı kartlarındaki, Hesaplar'daki ve tepsideki her kota penceresinin ne kadar kaldığını veya ne kadar kullanıldığını gösterip göstermediği. Bakiyeler ve Krediler her zaman kalanları gösterir.",
+      "showQuotaPace": "Kota tüketim hızını göster",
+      "showQuotaPaceHelp": "Sağlayıcı kartları, ayrıntılar, Hesaplar ve tepsideki kota çubuklarında tüketim hızı rozetlerini ve zaman işaretçilerini gösterir.",
       "sidebarAndHeader": "Kenar çubuğu ve başlık",
       "visibleApps": "Kenar çubuğunda gösterilen uygulamalar",
       "goToApps": "Uygulamaları seç",

@@ -543,6 +543,8 @@
       "zoom": "Zoom",
       "zoomHelp": "Sie können auch {{shortcut}} + / {{shortcut}} − drücken, mit {{shortcut}} 0 wird zurückgesetzt.",
       "quotaDisplayHelp": "Legt fest, ob jedes Kontingentfenster auf Anbieterkarten, in den Konten und im Tray anzeigt, wie viel noch übrig ist oder wie viel verbraucht wurde. Guthaben und Credits zeigen immer den verbleibenden Betrag.",
+      "showQuotaPace": "Verbrauchstempo anzeigen",
+      "showQuotaPaceHelp": "Zeigt Tempo-Abzeichen und Zeitmarkierungen auf Kontingentbalken in Anbieterkarten, Details, Konten und im Tray an.",
       "sidebarAndHeader": "Seitenleiste und Kopfzeile",
       "visibleApps": "In der Seitenleiste angezeigte Apps",
       "goToApps": "Apps öffnen",

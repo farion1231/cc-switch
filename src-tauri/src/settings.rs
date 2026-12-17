@@ -679,6 +679,9 @@ pub struct AppSettings {
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
+    /// 是否展示额度消耗节奏（宽裕/正常/偏快/极快徽标、进度条时间基准线及悬停提示）。默认开（#10674）
+    #[serde(default = "default_true")]
+    pub show_quota_pace: bool,
     /// 官方账号额度只在手动刷新时查询（授权中心开关，#8990）：开着时界面不自动查，托盘
     /// 悬停也不刷新官方账号额度；第三方余额脚本不受影响
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -897,6 +900,7 @@ impl Default for AppSettings {
             qoder_edition: None,
             workbuddy_edition: None,
             quota_display: None,
+            show_quota_pace: true,
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,

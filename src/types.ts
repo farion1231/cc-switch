@@ -522,6 +522,8 @@ export interface Settings {
   workbuddyEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
+  // 是否显示额度消耗节奏（宽裕/偏快/极快徽标、进度条时间基准线及悬停提示；默认开启，#10674）
+  showQuotaPace?: boolean;
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
   officialQuotaManualOnly?: boolean;
 

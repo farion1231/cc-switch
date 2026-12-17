@@ -543,6 +543,8 @@
       "zoom": "Zoom",
       "zoomHelp": "You can also press {{shortcut}} + / {{shortcut}} −, and {{shortcut}} 0 to reset.",
       "quotaDisplayHelp": "Whether each quota window on provider cards, in Accounts and in the tray shows how much is left or how much is used. Balances and Credits always show what is left.",
+      "showQuotaPace": "Show quota pace",
+      "showQuotaPaceHelp": "Show pace badges (Roomy, On pace, Fast, Very fast) and time markers on quota bars across provider cards, breakdowns, Accounts, and the tray.",
       "sidebarAndHeader": "Sidebar and header",
       "visibleApps": "Apps shown in the sidebar",
       "goToApps": "Open Apps",
