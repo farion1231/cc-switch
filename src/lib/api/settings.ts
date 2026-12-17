@@ -47,12 +47,11 @@ export type InstallMethod =
   | "yarn"
   | "bun";
 
-export interface AgyDesktopStatus {
+export interface DesktopAppStatus {
   supported: boolean;
   installed: boolean;
   version: string | null;
   installPath: string | null;
-  dataDirExists: boolean;
 }
 
 export const settingsApi = {
@@ -153,8 +152,12 @@ export const settingsApi = {
     });
   },
 
-  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+  async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_agy_desktop_status");
+  },
+
+  async getDshDesktopStatus(): Promise<DesktopAppStatus> {
+    return await invoke("get_dsh_desktop_status");
   },
 
   /** 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 null */
@@ -647,7 +650,9 @@ export const backupsApi = {
     return await invoke("list_db_backups");
   },
 
-  async restoreDbBackup(filename: string): Promise<string> {
+  async restoreDbBackup(
+    filename: string,
+  ): Promise<{ backupId: string; warning: string | null }> {
     return await invoke("restore_db_backup", { filename });
   },
 

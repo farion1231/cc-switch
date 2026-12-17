@@ -3,7 +3,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * auto mode 的服务端检查只有官方端点支持，经网关时 Claude Code 每个会话都会弹一次需要
- * 确认的提示；设成 "0" 改用 Claude Code 自己的检查，提示不再出现。
+ * 确认的提示；设成 "0" 直接用 Claude Code 自己的检查，不用确认。
+ *
+ * Claude Code 2.1.345 提示它自己的检查在 2027-02-16 前停用，之后 "0" 不起作用：到时删掉
+ * 这个默认值和表单里的开关。
  */
 export const CLAUDE_AUTO_MODE_SERVER_ENV = "CLAUDE_CODE_AUTO_MODE_SERVER";
 

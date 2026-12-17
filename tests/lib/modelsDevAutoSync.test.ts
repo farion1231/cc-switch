@@ -1,19 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const {
-  getModelsDevSyncConfig,
-  updateModelPricingBatch,
-  recordModelsDevSyncResult,
-} = vi.hoisted(() => ({
-  getModelsDevSyncConfig: vi.fn(),
-  updateModelPricingBatch: vi.fn(),
-  recordModelsDevSyncResult: vi.fn(),
-}));
+const { getModelsDevSyncConfig, recordModelsDevSyncResult } = vi.hoisted(
+  () => ({
+    getModelsDevSyncConfig: vi.fn(),
+    recordModelsDevSyncResult: vi.fn(),
+  }),
+);
 
 vi.mock("@/lib/api/usage", () => ({
   usageApi: {
     getModelsDevSyncConfig,
-    updateModelPricingBatch,
     recordModelsDevSyncResult,
   },
 }));
@@ -44,8 +40,7 @@ const state = {
 describe("syncModelsDevPricing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    updateModelPricingBatch.mockResolvedValue(2);
-    recordModelsDevSyncResult.mockResolvedValue(undefined);
+    recordModelsDevSyncResult.mockResolvedValue(2);
     invokeMock.mockImplementation(async (command: string) => {
       if (command !== "fetch_models_dev") {
         throw new Error(`Unexpected command: ${command}`);
@@ -83,7 +78,7 @@ describe("syncModelsDevPricing", () => {
 
     expect(result.skipped).toBe(true);
     expect(invokeMock).not.toHaveBeenCalled();
-    expect(updateModelPricingBatch).not.toHaveBeenCalled();
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
 
   it("skips startup network access when pricing synced within the interval", async () => {
@@ -106,7 +101,7 @@ describe("syncModelsDevPricing", () => {
       syncedAt: lastSyncAt,
     });
     expect(invokeMock).not.toHaveBeenCalled();
-    expect(updateModelPricingBatch).not.toHaveBeenCalled();
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
 
   it("imports common and explicitly selected models in one batch", async () => {
@@ -114,26 +109,59 @@ describe("syncModelsDevPricing", () => {
 
     const result = await syncModelsDevPricing();
 
-    expect(updateModelPricingBatch).toHaveBeenCalledTimes(1);
-    expect(updateModelPricingBatch).toHaveBeenCalledWith([
-      expect.objectContaining({ modelId: "gpt-5", inputCostPerMillion: "1" }),
-      expect.objectContaining({
-        modelId: "custom-model",
-        inputCostPerMillion: "0.5",
-      }),
-    ]);
+    expect(recordModelsDevSyncResult).toHaveBeenCalledTimes(1);
+    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
+      "models.dev",
+      false,
+      {
+        status: "success",
+        syncedAt: expect.any(Number),
+        entries: [
+          expect.objectContaining({
+            modelId: "gpt-5",
+            inputCostPerMillion: "1",
+          }),
+          expect.objectContaining({
+            modelId: "custom-model",
+            inputCostPerMillion: "0.5",
+          }),
+        ],
+      },
+    );
     expect(result).toMatchObject({
       skipped: false,
       selected: 2,
       imported: 2,
       changed: 2,
     });
-    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
-      expect.any(Number),
-      null,
-    );
     expect(invokeMock).toHaveBeenCalledWith("fetch_models_dev");
   });
+
+  it.each(["success", "failure"])(
+    "skips a stale %s rejected during the write",
+    async (status) => {
+      getModelsDevSyncConfig.mockResolvedValue(state);
+      if (status === "failure")
+        invokeMock.mockRejectedValueOnce(new Error("offline"));
+      recordModelsDevSyncResult.mockResolvedValueOnce(null);
+
+      const result = await syncModelsDevPricing();
+
+      expect(recordModelsDevSyncResult).toHaveBeenCalledTimes(1);
+      expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
+        "models.dev",
+        false,
+        expect.objectContaining({ status }),
+      );
+      expect(result).toEqual({
+        skipped: true,
+        selected: 0,
+        imported: 0,
+        changed: 0,
+        syncedAt: null,
+      });
+    },
+  );
 
   it("stops a startup sync when automatic sync is disabled during download", async () => {
     getModelsDevSyncConfig.mockResolvedValueOnce(state).mockResolvedValueOnce({
@@ -150,7 +178,6 @@ describe("syncModelsDevPricing", () => {
       changed: 0,
       syncedAt: 123,
     });
-    expect(updateModelPricingBatch).not.toHaveBeenCalled();
     expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
 
@@ -166,9 +193,15 @@ describe("syncModelsDevPricing", () => {
 
     await syncModelsDevPricing();
 
-    expect(updateModelPricingBatch).toHaveBeenCalledWith([
-      expect.objectContaining({ modelId: "custom-model" }),
-    ]);
+    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
+      "models.dev",
+      false,
+      {
+        status: "success",
+        syncedAt: expect.any(Number),
+        entries: [expect.objectContaining({ modelId: "custom-model" })],
+      },
+    );
   });
 
   it("uses the latest selection for a forced sync even when automatic sync is disabled", async () => {
@@ -186,9 +219,11 @@ describe("syncModelsDevPricing", () => {
     const result = await syncModelsDevPricing(state, true);
 
     expect(result.skipped).toBe(false);
-    expect(updateModelPricingBatch).toHaveBeenCalledWith([
-      expect.objectContaining({ modelId: "custom-model" }),
-    ]);
+    expect(recordModelsDevSyncResult).toHaveBeenCalledWith("models.dev", true, {
+      status: "success",
+      syncedAt: expect.any(Number),
+      entries: [expect.objectContaining({ modelId: "custom-model" })],
+    });
   });
 
   it("persists the last error without replacing the previous success time", async () => {
@@ -197,6 +232,132 @@ describe("syncModelsDevPricing", () => {
     invokeMock.mockRejectedValueOnce(new Error("offline"));
 
     await expect(syncModelsDevPricing()).rejects.toThrow("offline");
-    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(null, "offline");
+    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
+      "models.dev",
+      false,
+      {
+        status: "failure",
+        error: "offline",
+      },
+    );
+  });
+
+  it("fetches and imports only modelinfo.dev when source is modelinfo.dev", async () => {
+    const modelInfoState = {
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev" as const,
+        selectedModelKeys: ["modelinfo:relay/custom-info"],
+      },
+    };
+    getModelsDevSyncConfig.mockResolvedValue(modelInfoState);
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "fetch_modelinfo_dev") {
+        throw new Error(`Unexpected command: ${command}`);
+      }
+      return {
+        vendors: JSON.stringify({
+          object: "list",
+          data: [{ id: "zhipu", name: "Zhipu AI" }],
+        }),
+        models: JSON.stringify({
+          object: "list",
+          data: [
+            {
+              id: "glm-5",
+              owned_by: "zhipu",
+              name: "GLM-5",
+              api: { types: ["chat"] },
+              modalities: { output: ["text"] },
+              info: { status: "active", release_date: "2026-02-12" },
+              prices: [
+                { currency: "USD", unit: "1M_tokens", input: 1, output: 3.2 },
+              ],
+            },
+            {
+              id: "custom-info",
+              owned_by: "relay",
+              name: "Custom Info",
+              api: { types: ["chat"] },
+              modalities: { output: ["text"] },
+              info: { status: "active", release_date: "2026-01-01" },
+              prices: [
+                { currency: "USD", unit: "1M_tokens", input: 0.4, output: 0.8 },
+              ],
+            },
+          ],
+        }),
+      };
+    });
+
+    const result = await syncModelsDevPricing();
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("fetch_modelinfo_dev");
+    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
+      "modelinfo.dev",
+      false,
+      {
+        status: "success",
+        syncedAt: expect.any(Number),
+        entries: [
+          expect.objectContaining({
+            modelId: "glm-5",
+            inputCostPerMillion: "1",
+          }),
+          expect.objectContaining({
+            modelId: "custom-info",
+            inputCostPerMillion: "0.4",
+          }),
+        ],
+      },
+    );
+    expect(result).toMatchObject({ skipped: false, selected: 2, imported: 2 });
+  });
+
+  it("aborts startup sync if the user switches source while downloading", async () => {
+    getModelsDevSyncConfig.mockResolvedValueOnce(state).mockResolvedValueOnce({
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev",
+        lastSyncAt: 999,
+      },
+    });
+
+    const result = await syncModelsDevPricing();
+
+    expect(result).toEqual({
+      skipped: true,
+      selected: 0,
+      imported: 0,
+      changed: 0,
+      syncedAt: 999,
+    });
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
+  });
+
+  it("ignores a failed download if the user switched source in the meantime", async () => {
+    getModelsDevSyncConfig.mockResolvedValueOnce(state).mockResolvedValueOnce({
+      ...state,
+      config: {
+        ...state.config,
+        source: "modelinfo.dev",
+        lastSyncAt: 888,
+      },
+    });
+    invokeMock.mockRejectedValueOnce(new Error("offline"));
+
+    const result = await syncModelsDevPricing();
+
+    expect(result).toEqual({
+      skipped: true,
+      selected: 0,
+      imported: 0,
+      changed: 0,
+      syncedAt: 888,
+    });
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
 });

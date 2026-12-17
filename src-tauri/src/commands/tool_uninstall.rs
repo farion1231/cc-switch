@@ -236,6 +236,7 @@ fn brew_uninstall_command(tool: &str, real: &str) -> Result<Option<String>, Stri
                 "agy" => &[("/Caskroom/", "antigravity-cli")],
                 "copilot" => &[("/Caskroom/", "copilot-cli")],
                 "codebuddy" => &[("/Cellar/", "codebuddy-code")],
+                "omp" => &[("/Cellar/", "omp")],
                 _ => &[],
             };
             if !owners.contains(&(marker, token)) {
@@ -2022,6 +2023,7 @@ mod tests {
             ("opencode", "Cellar", "opencode-v2", "--formula"),
             ("agy", "Caskroom", "antigravity-cli", "--cask"),
             ("codebuddy", "Cellar", "codebuddy-code", "--formula"),
+            ("omp", "Cellar", "omp", "--formula"),
         ] {
             let real = format!("{prefix}/{location}/{token}/1/bin/{tool}");
             let command = brew_uninstall_command(tool, &real).unwrap().unwrap();
@@ -2391,6 +2393,114 @@ mod tests {
                     .contains("remove -g '@anthropic-ai/claude-code'"),
             "{}",
             pnpm11_plan.command
+        );
+    }
+
+    #[test]
+    fn custom_prefix_and_scoop_node_npm_uninstall_pin_exact_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+
+        let custom_prefix = temp.path().join("tools/copilot");
+        let custom_bin = if cfg!(windows) {
+            custom_prefix.clone()
+        } else {
+            custom_prefix.join("bin")
+        };
+        let custom_pkg = if cfg!(windows) {
+            custom_prefix.join("node_modules/@github/copilot")
+        } else {
+            custom_prefix.join("lib/node_modules/@github/copilot")
+        };
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        std::fs::create_dir_all(&custom_pkg).unwrap();
+        std::fs::write(
+            custom_pkg.join("package.json"),
+            r#"{"name":"@github/copilot","version":"1.0.123"}"#,
+        )
+        .unwrap();
+        let entry_js = custom_pkg.join("index.js");
+        std::fs::write(&entry_js, "console.log('copilot')").unwrap();
+        let launcher = custom_bin.join(if cfg!(windows) {
+            "copilot.cmd"
+        } else {
+            "copilot"
+        });
+        std::fs::write(
+            &launcher,
+            "@\"%~dp0\\node_modules\\@github\\copilot\\index.js\" %*\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            custom_bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let inst = ToolInstallation {
+            real: if cfg!(windows) {
+                launcher.canonicalize().unwrap()
+            } else {
+                entry_js.canonicalize().unwrap()
+            },
+            source: "npm".into(),
+            ..installation(&launcher)
+        };
+        let plan = plan_for_install("copilot", &inst).unwrap();
+        assert!(!plan.native);
+        assert!(plan.command.contains("--prefix"), "{}", plan.command);
+        assert!(
+            plan.command.contains(&custom_prefix.display().to_string()),
+            "{}",
+            plan.command
+        );
+        assert!(plan.command.contains("@github/copilot"), "{}", plan.command);
+
+        // Scoop-managed Node npm install must also uninstall via --prefix.
+        let scoop_prefix = temp.path().join("scoop/apps/nodejs24/current");
+        let scoop_bin = scoop_prefix.join("bin");
+        let scoop_pkg = if cfg!(windows) {
+            scoop_bin.join("node_modules/@deepseek-ai/dsh")
+        } else {
+            scoop_prefix.join("lib/node_modules/@deepseek-ai/dsh")
+        };
+        std::fs::create_dir_all(&scoop_bin).unwrap();
+        std::fs::create_dir_all(&scoop_pkg).unwrap();
+        std::fs::write(
+            scoop_pkg.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.0"}"#,
+        )
+        .unwrap();
+        let scoop_entry = scoop_pkg.join("cli.js");
+        std::fs::write(&scoop_entry, "console.log('dsh')").unwrap();
+        let scoop_launcher = scoop_bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::write(
+            &scoop_launcher,
+            "@\"%~dp0\\node_modules\\@deepseek-ai\\dsh\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            scoop_bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let scoop_inst = ToolInstallation {
+            real: if cfg!(windows) {
+                scoop_launcher.canonicalize().unwrap()
+            } else {
+                scoop_entry.canonicalize().unwrap()
+            },
+            source: "npm".into(),
+            ..installation(&scoop_launcher)
+        };
+        let scoop_plan = plan_for_install("dsh", &scoop_inst).unwrap();
+        assert!(
+            scoop_plan.command.contains("--prefix"),
+            "{}",
+            scoop_plan.command
+        );
+        assert!(
+            scoop_plan.command.contains("@deepseek-ai/dsh"),
+            "{}",
+            scoop_plan.command
         );
     }
 }

@@ -12,7 +12,10 @@ import {
   resolveModelMetadata,
   type PresetModelSource,
 } from "@/lib/modelMetadata";
+import { modelInfoDevQueryOptions } from "@/lib/modelInfoDev";
 import { modelsDevQueryOptions } from "@/lib/modelsDev";
+import { pricingSyncConfigQueryOptions } from "@/lib/modelsDevAutoSync";
+import { normalizeModelCatalogSource } from "@/types/usage";
 import { cn } from "@/lib/utils";
 
 export interface FetchedModelSelection {
@@ -163,10 +166,25 @@ function FetchedModelPickerBody({
   const allIds = [...extraIds, ...models.map((model) => model.id)];
   const selectedCount = allIds.filter((id) => draft.has(id)).length;
 
-  // 拉到模型列表时表单已经预取过 models.dev，通常已在缓存里。
+  // 先读取当前启用的目录数据源，再按需只请求所选中的那一家（models.dev 或 modelinfo.dev 二选一）。
+  const { data: syncState } = useQuery({
+    ...pricingSyncConfigQueryOptions,
+    enabled: !!metadataSource,
+    retry: false,
+  });
+  const activeSyncState = metadataSource ? syncState : undefined;
+  const catalogSource = normalizeModelCatalogSource(
+    activeSyncState?.config.source,
+  );
+  const catalogEnabled = activeSyncState !== undefined;
+
   const { data: modelsDev } = useQuery({
     ...modelsDevQueryOptions,
-    enabled: !!metadataSource,
+    enabled: catalogEnabled && catalogSource === "models.dev",
+  });
+  const { data: modelInfoDev } = useQuery({
+    ...modelInfoDevQueryOptions,
+    enabled: catalogEnabled && catalogSource === "modelinfo.dev",
   });
   const baseUrl = metadataSource?.baseUrl;
   const presets = metadataSource?.presets;
@@ -179,7 +197,14 @@ function FetchedModelPickerBody({
       const metadata = resolveModelMetadata(id, {
         baseUrl,
         presets: presetSources,
-        modelsDev,
+        modelsDev:
+          catalogEnabled && catalogSource === "models.dev"
+            ? modelsDev
+            : undefined,
+        modelInfoDev:
+          catalogEnabled && catalogSource === "modelinfo.dev"
+            ? modelInfoDev
+            : undefined,
       });
       if (!metadata) continue;
       const parts: string[] = [];
@@ -195,7 +220,16 @@ function FetchedModelPickerBody({
       if (parts.length > 0) result.set(id, parts.join(" · "));
     }
     return result;
-  }, [allIdsKey, baseUrl, modelsDev, presets, t]);
+  }, [
+    allIdsKey,
+    baseUrl,
+    catalogEnabled,
+    catalogSource,
+    modelInfoDev,
+    modelsDev,
+    presets,
+    t,
+  ]);
 
   const setChecked = (ids: string[], checked: boolean) =>
     setDraft((prev) => {

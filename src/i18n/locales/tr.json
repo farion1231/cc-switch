@@ -130,14 +130,10 @@
     "fullSettingsHint": "Tam Claude Code settings.json içeriği",
     "hideAttribution": "AI İlişkilendirmesini Gizle",
     "hideAttributionHelp": "Claude Code tarafından oluşturulan taahhütler ve PR'ler artık Ortak Yazarın fragmanını veya oturum bağlantısını taşımamaktadır. Global: Her sağlayıcı için geçerlidir.",
-    "enableToolSearch": "Araç aramayı açıkça etkinleştir",
-    "enableToolSearchHelp": "İşaretlediğinizde bu sağlayıcı için ENABLE_TOOL_SEARCH değeri \"true\" olur ve Claude Code MCP araçlarını gerektiğinde yükleyebilir. İşareti kaldırdığınızda ayar silinir ve Claude Code varsayılan davranışına döner. Araç aramayı kapatmak için aşağıdaki JSON düzenleyicisinde env altındaki ENABLE_TOOL_SEARCH değerini \"false\" yapın.",
     "disableAutoUpgrade": "Otomatik Yükseltmeyi Devre Dışı Bırak",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; Gerektiğinde Claude Update'i kendiniz çalıştırın. Küresel.",
-    "disableArtifact": "Artifact Aracını Devre Dışı Bırak",
-    "disableArtifactHelp": "Artifact aracını isteklerin dışında bırakır. Bazı üçüncü taraf ağ geçitleri şemasını reddeder ve her istekte 400 değerini döndürür. Sağlayıcıyla geçiş yapar.",
     "disableAutoModeServer": "Otomatik Mod Sunucu Kontrollerini Devre Dışı Bırak",
-    "disableAutoModeServerHelp": "Ağ geçitleri sunucu tarafındaki kontrolü çalıştıramaz. Bu nedenle otomatik mod, her oturumda bir kez “not eligible” bildirimiyle duraklar ve Enter’a bastığınızda yerel kontrole geçer. İşaretlendiğinde bildirim göstermeden doğrudan yerel kontrolü kullanır. Resmî uç noktalarda bu seçeneği işaretlemeyin.",
+    "disableAutoModeServerHelp": "Ağ geçitleri sunucu tarafındaki kontrolü çalıştıramaz. Bu nedenle otomatik mod, her oturumda bir kez “not eligible” bildirimiyle duraklar ve Enter’a bastığınızda yerel kontrole geçer. İşaretlendiğinde Enter’a basmanız gerekmeden doğrudan yerel kontrolü kullanır. Claude Code’un yerel kontrolü en geç 16 Şubat 2027’de sona erecek; bu tarihten sonra bu seçeneğin etkisi olmaz. Resmî uç noktalarda bu seçeneği işaretlemeyin.",
     "keyFieldsHint": "Uç nokta, anahtar, modeller, bağlam penceresi ve uyumluluk anahtarları sağlayıcıyı takip eder; geri kalan her şey genel bir Claude Code ayarıdır ve kaydedildiğinde her sağlayıcı için geçerlidir.",
     "inactiveFieldsHint": "Bu sağlayıcıya daha eski bir sürümle kaydedilmiş; geçiş artık bunları uygulamamaktadır. Yukarıya eklemek için birini tıklayın; kaydettikten sonra her sağlayıcı için geçerlidir.",
     "addToGlobalSettings": "Genel ayarlara ekle"
@@ -1916,6 +1912,7 @@
       "fluxa": "FluxA ve Baidu AI Cloud, AI ajanlerinin modelleri, API'leri ve araçları kendi başlarına satın almasına, yönetmesine ve kullanmasına olanak tanıyan AgenticPlan'ı ortaklaşa başlattı. DeepSeek V4, GLM 5.2 ve Kimi gibi amiral gemisi modellerinde %40'a varan indirim sağlayan Baidu Qianfan TokenPlan'ın yanı sıra arama, veri kazıma, sosyal medya, finans, kripto, görüntü oluşturma ve video için 13.000'den fazla ücretli API'nin kilidini açan bonus FluxA AgentMarket API kredilerini içerir.",
       "88api": "88API, bir Hong Kong şirketi tarafından işletilen ve metin, görüntü, konuşma ve video modellerine birleşik erişim sağlayan tek noktadan çok modelli bir API platformudur. Başlıca uluslararası ödeme yöntemlerini kabul eder, fatura düzenleyebilir ve kurumsal düzeyde istikrarlı hizmet sağlar. Bonus kredileri almak için özel bağlantı üzerinden kaydolun!",
       "modelflare": "Modelflare, tek anahtarla GPT, Claude, Gemini, Grok ve diğer önde gelen modellere erişim sağlayan, istikrarlı ve daha düşük maliyetli bir yapay zekâ model ağ geçididir. CC Switch kullanıcılarına özel: ilk yüklemenizde %10 indirim için \"CCSWITCH\" kodunu kullanın!",
+      "modelgo": "İlk yüklemede 25 $'a varan bonus ve DeepSeek V4.1 Flash 1214'te %50 indirim",
       "alltokens": "AllTokens; güvenilir hizmet, şeffaf ücretlendirme ve GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi ve diğer önde gelen modellere erişim sağlayan kullandıkça öde platformuyla her yapay zekâ isteğini istikrarlı ve güvenilir kılmayı hedefler. Kaydolduğunuzda $1 deneme bakiyesi kazanın!",
       "alltokens_si": "AllTokens SI, istikrar ve güvenilirliği temel alan kurumsal bir yapay zekâ token aktarım ve ekip iş birliği platformudur. Üyeler, anahtarlar, kullanım ve bakiye tek bir şirket konsolunda yönetilir; açık izinler ve harcama sınırları ekip kullanımının izlenebilir ve denetimli olmasını sağlar.",
       "openmodel": "OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan uygulamaya özel indirimler sunar. Bu bağlantıyla kaydolup \"cc-switch\" promosyon kodunu kullanan CC Switch kullanıcıları ilk yüklemelerinde %10 indirim kazanır!",
@@ -2050,7 +2047,7 @@
     "modelMetadataFilledMany": "{{count}} modelleri için bağlam penceresi ve diğer parametrelerle doldurulmuştur (kaynak: {{source}}). Lütfen tekrar kontrol edin.",
     "gptContextWindowHint": "Aktarım hizmetlerindeki GPT genellikle bağlam penceresi yalnızca 272K olan ChatGPT aboneliklerini kullanır. Daha büyük bir pencere, üst hizmet isteği reddedip tur başarısız olana kadar sıkıştırmayı geciktirir; bunu yalnızca sağlayıcınız destekliyorsa kullanın.",
     "modelMetadataSourcePreset": "önceden ayarlanmış",
-    "modelMetadataSourceBoth": "ön ayar ve models.dev",
+    "modelMetadataSourceBoth": "ön ayar ve {{source}}",
     "modelPicker": {
       "title": "Modelleri seçin",
       "lead": "İşaretli modeller listeye eklenir; bir modelin işaretini kaldırmak onu listeden kaldırır.",
@@ -2690,13 +2687,13 @@
     "editPricing": "Fiyatlandırmayı Düzenle",
     "pricingAdded": "Fiyatlandırma eklendi",
     "pricingUpdated": "Fiyatlandırma güncellendi",
-    "importFromModelsDev": "models.dev'den içe aktar",
-    "modelsDevHint": "Manuel girişi atlayın; models.dev'den model fiyatlandırmasını seçin",
-    "modelsDevPickerTitle": "Models.dev'den İçe Aktarma Fiyatlandırması",
+    "importFromModelsDev": "{{source}}'den içe aktar",
+    "modelsDevHint": "Manuel girişi atlayın; {{source}}'den model fiyatlandırmasını seçin",
+    "modelsDevPickerTitle": "{{source}}'den İçe Aktarma Fiyatlandırması",
     "modelsDevPickerDesc": "İçe aktarılacak bir model seçin (milyon token başına ABD doları cinsinden fiyatlar). Her içe aktarmada bir model.",
     "modelsDevSearchPlaceholder": "Modelleri veya sağlayıcıları arayın (tam arama)...",
     "modelsDevAllProviders": "Tüm sağlayıcılar",
-    "modelsDevLoadError": "models.dev verileri yüklenemedi",
+    "modelsDevLoadError": "{{source}} verileri yüklenemedi",
     "modelsDevRetry": "Yeniden dene",
     "modelsDevImportButton": "İçe aktar",
     "modelsDevImporting": "İçe aktarılıyor...",
@@ -2705,12 +2702,12 @@
     "modelsDevTruncated": "{{total}} sonuçlarının ilk {{shown}}'si gösteriliyor — aramanızı hassaslaştırın",
     "modelsDevDefaultHint": "En son piyasaya sürülen {{shown}} modelleri gösteriliyor ({{total}}'nin) — tümünü aramak için yazın",
     "modelsDevAutoSync": {
-      "title": "Otomatik models.dev fiyatlandırma eşitlemeu",
+      "title": "Otomatik {{source}} fiyatlandırma eşitlemeu",
       "description": "Etkinleştirildiğinde, CC Switch piyasaya sürüldüğünde seçilen fiyatları periyodik olarak alın ve bunları yerel fiyatlandırma dosyanızda saklayın.",
       "enabled": "Etkin",
       "disabled": "Devre dışı",
       "enableConfirmTitle": "Otomatik fiyatlandırma eşitlemeu etkinleştirilsin mi?",
-      "enableConfirmMessage": "Etkinleştirmenin ardından CC Switch, seçili modellerin fiyatlarını başlatıldığında models.dev'den periyodik olarak güncelleyecektir (en fazla 6 saatte bir). Aynı model kimliğine sahip yerleşik ve manuel olarak yapılandırılmış fiyatların üzerine yazılacaktır.",
+      "enableConfirmMessage": "Etkinleştirmenin ardından CC Switch, seçili modellerin fiyatlarını başlatıldığında {{source}}'den periyodik olarak güncelleyecektir (en fazla 6 saatte bir). Aynı model kimliğine sahip yerleşik ve manuel olarak yapılandırılmış fiyatların üzerine yazılacaktır.",
       "enableConfirmAction": "Otomatik eşitlemeu etkinleştir",
       "configure": "Modelleri seçin",
       "configureTitle": "Otomatik fiyatlandırma eşitlemeu için modelleri seçin",
@@ -2906,8 +2903,9 @@
       "configurePricing": "Model fiyatlandırmasını yapılandırma"
     },
     "pricing": {
-      "modelsDevTitle": "modeller.dev eşitlemeu · {{status}}",
-      "modelsDevHelpTitle": "models.dev eşitlemeu nasıl çalışır?",
+      "sourceLabel": "Fiyatlandırma kaynağı",
+      "modelsDevTitle": "{{source}} eşitlemeu · {{status}}",
+      "modelsDevHelpTitle": "{{source}} eşitlemeu nasıl çalışır?",
       "modelsDevHelp": "Başlangıçta seçilen modellerin en son fiyatlarını en fazla 6 saatte bir getirir; ortak modeller otomatik olarak dahil edilebilir.",
       "lastSync": "Son eşitle edilen {{time}}",
       "commonIncluded": "ortak modelleri içerir",
@@ -2932,7 +2930,7 @@
     "nextMonth": "Gelecek ay",
     "settings": {
       "title": "Kullanım ayarları",
-      "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev üzerinden eşitleyin.",
+      "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev / modelinfo.dev üzerinden eşitleyin.",
       "managePricing": "Fiyatlandırmayı yönet…"
     }
   },
@@ -4158,7 +4156,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "Model fiyatları eşitlenemedi",
-      "description": "CC Switch kullanım maliyetlerini hesaplamak için model fiyatlarını düzenli olarak models.dev'den alır; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez."
+      "description": "CC Switch kullanım maliyetlerini hesaplamak için model fiyatlarını düzenli olarak {{source}}'den alır; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez."
     },
     "networkError": "sunucuya ulaşılamadı",
     "mute": "Bir daha gösterme",
@@ -4182,6 +4180,7 @@
   "universalProvider": {
     "duplicate": "Çoğalt",
     "duplicatedAndSynced": "Evrensel sağlayıcı kopyalandı ve eşitle edildi",
+    "duplicatedButSyncFailed": "Evrensel sağlayıcı kopyalandı ancak eşitleme başarısız oldu",
     "duplicateError": "Evrensel sağlayıcı kopyalanamadı",
     "title": "Evrensel Sağlayıcı",
     "description": "Evrensel sağlayıcılar Claude, Codex ve Gemini yapılandırmalarını aynı anda yönetir. Değişiklikler tüm etkin uygulamalarla otomatik olarak eşitle edilir.",
@@ -4583,6 +4582,7 @@
     "wslFlag": "Bayrak",
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
+    "dshDesktopHelp": "DeepSeek Harness Desktop, birlikte gelen dsh CLI ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.dsh altındaki yapılandırma, MCP, Skills ve istem ayarlarını DeepSeek Harness CLI ile ve kenar çubuğundaki aynı DeepSeek Harness girişini paylaşır; bu girişi yukarıdaki DeepSeek Harness satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "joycodeHelp": "JoyCode sağlayıcıları ve modelleri bu dosyadan yükler · ~/.joycode/model-providers.json",
     "otherInstalls": "{{count}} daha fazla yükleme",

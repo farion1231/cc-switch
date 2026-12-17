@@ -499,7 +499,18 @@ fn is_launchable_file(path: &Path) -> bool {
 }
 
 pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
+    let mut search_paths = tool_install_search_paths(tool);
+    extend_from_cli_path_env(&mut search_paths, effective_path_os());
+    for path in super::manager_bin_paths() {
+        push_unique_path(&mut search_paths, path);
+    }
+    search_paths.into_iter().collect()
+}
+
+/// Paths added by discovery itself, before the user's PATH and manager cache.
+fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     let home = crate::config::get_home_dir();
+    let platform = current_install_platform();
 
     // 常见的安装路径（原生安装优先）
     // Preserve search priority without scanning all previous paths for every insertion.
@@ -510,8 +521,8 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
     #[cfg(not(target_os = "windows"))]
-    if tool == "hermes" && !home.as_os_str().is_empty() {
-        push_unique_path(&mut search_paths, home.join(".nix-profile/bin"));
+    if tool_documents_install_channel(tool, "nix", platform) && !home.as_os_str().is_empty() {
+        push_unique_path(&mut search_paths, home.join(".nix-profile").join("bin"));
     }
     if tool == "grok" {
         let extra_paths = grok_extra_search_paths(&home, std::env::var_os("GROK_BIN_DIR"));
@@ -537,13 +548,22 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             crate::qoder_config::data_dir(edition).join("bin"),
         );
     }
-    if matches!(tool, "omp" | "codebuddy" | "openclaw") {
-        // A Bun global install (`bun install -g @oh-my-pi/pi-coding-agent`) puts
-        // the launcher in Bun's global bin, which is not on the PATH a GUI process
-        // inherits — same reason OpenCode scans it. The official installer's
-        // prebuilt binary (`~/.local/bin`) and Homebrew are covered below.
+    if tool_documents_install_channel(tool, "bun", platform) {
+        if let Some(bun_install) =
+            manager_directory_env("BUN_INSTALL").filter(|path| path.is_absolute())
+        {
+            push_unique_path(&mut search_paths, bun_install.join("bin"));
+        }
         if !home.as_os_str().is_empty() {
             push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
+        }
+    }
+    if tool_documents_install_channel(tool, "vite", platform) {
+        if let Some(vp_home) = manager_directory_env("VP_HOME").filter(|path| path.is_absolute()) {
+            push_unique_path(&mut search_paths, vp_home.join("bin"));
+        }
+        if !home.as_os_str().is_empty() {
+            push_unique_path(&mut search_paths, home.join(".vite-plus").join("bin"));
         }
     }
     if tool == "pi" {
@@ -655,7 +675,19 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         // drop the user PATH (#6061), so add them explicitly here. Placed ahead
         // of the npm directory so a native install wins over a stale npm shim
         // (#4701).
-        if let Some(local_data) = dirs::data_local_dir() {
+        let local_data_dirs: Vec<PathBuf> = {
+            let mut dirs_set = IndexSet::new();
+            if let Some(local_app_data) =
+                manager_directory_env("LOCALAPPDATA").filter(|path| !path.as_os_str().is_empty())
+            {
+                push_unique_path(&mut dirs_set, local_app_data);
+            }
+            if let Some(local_data) = dirs::data_local_dir() {
+                push_unique_path(&mut dirs_set, local_data);
+            }
+            dirs_set.into_iter().collect()
+        };
+        for local_data in &local_data_dirs {
             if tool == "codex" {
                 // OpenAI Codex Installer.exe / .msi standalone install location
                 // (#6061, #6047).
@@ -684,6 +716,10 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                 // CodeBuddy CLI official install.ps1 location.
                 push_unique_path(&mut search_paths, local_data.join("codebuddy").join("bin"));
             }
+            if tool == "copilot" {
+                // GitHub Copilot CLI official per-user MSI install location (also used by VS Code copilot-shim).
+                push_unique_path(&mut search_paths, local_data.join("GitHubCopilotCLI"));
+            }
         }
         if tool == "agy" && !home.as_os_str().is_empty() {
             // The Antigravity desktop installer ships `agy.exe` here without
@@ -707,7 +743,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             }
         }
         if tool == "hermes" {
-            if let Some(local_data) = dirs::data_local_dir() {
+            for local_data in &local_data_dirs {
                 let programs_python = local_data.join("Programs").join("Python");
                 if programs_python.exists() {
                     if let Ok(entries) = std::fs::read_dir(&programs_python) {
@@ -726,6 +762,28 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             std::path::PathBuf::from("C:\\Program Files\\nodejs"),
         );
         extend_windows_cli_manager_search_paths(&mut search_paths, &home);
+        if tool_documents_install_channel(tool, "winget", "windows") {
+            for local_data in &local_data_dirs {
+                push_unique_path(
+                    &mut search_paths,
+                    local_data.join("Microsoft").join("WinGet").join("Links"),
+                );
+            }
+        }
+        if tool_documents_install_channel(tool, "choco", "windows") {
+            push_env_child_dir(
+                &mut search_paths,
+                std::env::var_os("ChocolateyInstall"),
+                "bin",
+            );
+            let program_data = std::env::var_os("ProgramData")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"));
+            push_unique_path(
+                &mut search_paths,
+                program_data.join("chocolatey").join("bin"),
+            );
+        }
     }
 
     let fnm_base = home.join(".local").join("state").join("fnm_multishells");
@@ -765,12 +823,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
 
-    let path_env = effective_path_os();
-    extend_from_cli_path_env(&mut search_paths, path_env);
-    for path in super::manager_bin_paths() {
-        push_unique_path(&mut search_paths, path);
-    }
-    search_paths.into_iter().collect()
+    search_paths
 }
 
 #[cfg(target_os = "windows")]
@@ -1322,6 +1375,10 @@ pub(super) fn infer_install_source(path: &Path) -> &'static str {
         "scoop"
     } else if s.contains("/microsoft/winget/packages/") || s.contains("/microsoft/winget/links/") {
         "winget"
+    } else if s.contains("/chocolatey/bin/") || s.contains("/chocolatey/lib/") {
+        "choco"
+    } else if s.contains("/nix/store/") || s.contains("/.nix-profile/") {
+        "nix"
     } else if s.contains("/library/python")
         || s.contains("/scripts/")
         || s.contains("/site-packages/")
@@ -1371,15 +1428,16 @@ pub(super) fn npm_global_package(
         && !is_native_executable(launcher))
     .then(|| std::fs::read_to_string(launcher).ok())
     .flatten()
-    .map(|script| script.replace('\\', "/"));
+    .map(|script| script.replace('\\', "/").to_ascii_lowercase());
     let mut owners = npm_package_candidates(tool).filter_map(|package| {
         let package_dir = std::fs::canonicalize(modules.join(package)).ok()?;
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(package_dir.join("package.json")).ok()?).ok()?;
+        let pkg_lower = package.to_ascii_lowercase();
         let owns_launcher = real.starts_with(&package_dir)
             || shim
                 .as_ref()
-                .is_some_and(|script| script.contains(&format!("node_modules/{package}/")));
+                .is_some_and(|script| script.contains(&format!("node_modules/{pkg_lower}/")));
         (owns_launcher && manifest.get("name")?.as_str() == Some(package)).then_some(manifest)
     });
     let manifest = owners.next()?;
@@ -1454,6 +1512,25 @@ pub(super) fn desktop_managed_agy_cli(tool: &str, launcher: &Path, real: &Path) 
         .join(bin_name);
     let expected_real = std::fs::canonicalize(&expected).unwrap_or_else(|_| expected.clone());
     launcher == expected || real == expected_real || real == expected
+}
+
+/// DeepSeek Harness 桌面版自带的命令行，由桌面应用自己更新：macOS 是
+/// `<App>.app/Contents/Resources/runtime/cli/bin/dsh`（经 `/usr/local/bin/dsh` 软链暴露），
+/// Windows 是 `<install>/resources/runtime/cli/bin/dsh.cmd`。同级要有它的
+/// `command-manager.js`，免得把目录名碰巧相同的普通安装算进来。
+fn is_dsh_desktop_cli(tool: &str, real: &Path) -> bool {
+    let path = real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    tool == "dsh"
+        && ["/dsh", "/dsh.cmd"]
+            .iter()
+            .any(|name| path.ends_with(&format!("/resources/runtime/cli/bin{name}")))
+        && real
+            .ancestors()
+            .nth(2)
+            .is_some_and(|cli| cli.join("command-manager.js").is_file())
 }
 
 /// Read installer metadata without letting a damaged receipt allocate arbitrary memory.
@@ -2013,13 +2090,14 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
         "grok" => {
             #[cfg(not(target_os = "windows"))]
             {
+                let under_grok_dir = home
+                    .join(".grok/downloads")
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|root| real.starts_with(root));
                 launcher.file_name().is_some_and(|name| name == "grok")
                     && launcher.canonicalize().ok().as_deref() == Some(real)
-                    && home
-                        .join(".grok/downloads")
-                        .canonicalize()
-                        .ok()
-                        .is_some_and(|root| real.starts_with(root))
+                    && under_grok_dir
                     && is_grok_native_install(&launcher.to_string_lossy(), &real.to_string_lossy())
             }
             #[cfg(target_os = "windows")]
@@ -2081,6 +2159,40 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
     }
 }
 
+#[cfg(target_os = "windows")]
+pub(super) fn is_copilot_windows_msi_install(launcher: &Path, real: &Path) -> bool {
+    let Some(local_data) = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::data_local_dir)
+    else {
+        return false;
+    };
+    is_copilot_windows_msi_install_at(launcher, real, &local_data)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn is_copilot_windows_msi_install_at(
+    _launcher: &Path,
+    real: &Path,
+    local_data: &Path,
+) -> bool {
+    if !is_native_executable(real) {
+        return false;
+    }
+    let expected = local_data.join("GitHubCopilotCLI").join("copilot.exe");
+    if !std::fs::symlink_metadata(&expected).is_ok_and(|meta| meta.file_type().is_file()) {
+        return false;
+    }
+    let normalize = |path: &Path| {
+        let s = path.to_string_lossy().replace('\\', "/");
+        s.strip_prefix("//?/").unwrap_or(&s).to_ascii_lowercase()
+    };
+    let expected_real = std::fs::canonicalize(&expected).unwrap_or(expected);
+    let real_resolved = std::fs::canonicalize(real).unwrap_or_else(|_| real.to_path_buf());
+    normalize(&real_resolved) == normalize(&expected_real)
+}
+
 /// Resolved files establish bundle and Homebrew ownership. Keep the launcher
 /// path for version manager shims such as nvm, Volta, and fnm.
 pub(super) fn infer_install_source_for_install(
@@ -2100,7 +2212,7 @@ pub(super) fn infer_install_source_for_install(
     if desktop_managed_codex_cli(tool, real) {
         return "desktop";
     }
-    if desktop_managed_agy_cli(tool, launcher, real) {
+    if desktop_managed_agy_cli(tool, launcher, real) || is_dsh_desktop_cli(tool, real) {
         return "desktop";
     }
     // A Homebrew-installed Volta template owns the shim, not its npm app.
@@ -2112,6 +2224,25 @@ pub(super) fn infer_install_source_for_install(
     }
     if real_s.contains("/cellar/") || real_s.contains("/caskroom/") {
         return "homebrew";
+    }
+    #[cfg(target_os = "windows")]
+    if scoop_shim_app(&launcher.to_string_lossy()).is_some() {
+        return "scoop";
+    }
+    #[cfg(target_os = "macos")]
+    if (launcher.starts_with("/opt/local/") || real.starts_with("/opt/local/"))
+        && Path::new("/opt/local/bin/port").is_file()
+    {
+        return "macports";
+    }
+    #[cfg(not(target_os = "windows"))]
+    if real.starts_with("/nix/store")
+        || launcher.to_string_lossy().contains("/.nix-profile/")
+        || (tool == "hermes"
+            && dirs::home_dir()
+                .is_some_and(|home| launcher == home.join(".nix-profile/bin/hermes")))
+    {
+        return "nix";
     }
     if super::tool_uninstall::qoder_native_bin_dir(tool, real).is_some()
         && is_native_executable(real)
@@ -2129,13 +2260,9 @@ pub(super) fn infer_install_source_for_install(
     {
         return script_source;
     }
-    let launcher_source = infer_install_source(launcher);
-    if matches!(
-        launcher_source,
-        "homebrew" | "system" | "nvm" | "fnm" | "volta" | "mise"
-    ) && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some()
-    {
-        return "npm";
+    #[cfg(target_os = "windows")]
+    if tool == "copilot" && is_copilot_windows_msi_install(launcher, real) {
+        return "msi";
     }
     if additional_script_install(tool, launcher, real) {
         return script_source;
@@ -2146,13 +2273,11 @@ pub(super) fn infer_install_source_for_install(
     {
         return script_source;
     }
-    #[cfg(not(target_os = "windows"))]
-    if real.starts_with("/nix/store")
-        || (tool == "hermes"
-            && dirs::home_dir()
-                .is_some_and(|home| launcher == home.join(".nix-profile/bin/hermes")))
+    let launcher_source = infer_install_source(launcher);
+    if !matches!(launcher_source, "winget" | "choco" | "pnpm" | "bun")
+        && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some()
     {
-        return "nix";
+        return "npm";
     }
     // A Homebrew prefix can also contain unrelated launchers. The resolved
     // Cellar/Caskroom path above is the evidence that Homebrew owns this copy.

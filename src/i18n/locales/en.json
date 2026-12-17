@@ -130,14 +130,10 @@
     "fullSettingsHint": "Full Claude Code settings.json content",
     "hideAttribution": "Hide AI Attribution",
     "hideAttributionHelp": "Commits and PRs created by Claude Code no longer carry the Co-Authored-By trailer or the session link. Global: applies to every provider.",
-    "enableToolSearch": "Explicitly enable Tool Search",
-    "enableToolSearchHelp": "Checking this sets ENABLE_TOOL_SEARCH=\"true\" for this provider so Claude Code can load MCP tools on demand. Unchecking removes the setting and restores the Claude Code default. To turn tool search off, set ENABLE_TOOL_SEARCH to \"false\" in the JSON editor’s env object.",
     "disableAutoUpgrade": "Disable Auto-Upgrade",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; run claude update yourself when needed. Global.",
-    "disableArtifact": "Disable Artifact Tool",
-    "disableArtifactHelp": "Leaves the Artifact tool out of requests. Some third-party gateways reject its schema and return 400 on every request. Switches with the provider.",
     "disableAutoModeServer": "Disable Auto Mode Server Checks",
-    "disableAutoModeServerHelp": "Gateways can't run the server-side check, so auto mode pauses once per session with a \"not eligible\" notice, then falls back to the local check after you press Enter. Checked, it uses the local check right away with no notice. Leave it unchecked on official endpoints.",
+    "disableAutoModeServerHelp": "Gateways can't run the server-side check, so auto mode pauses once per session with a \"not eligible\" notice, then falls back to the local check after you press Enter. Checked, it uses the local check right away without waiting for Enter. Claude Code's local check ends by February 16, 2027; after that, this option has no effect. Leave it unchecked on official endpoints.",
     "keyFieldsHint": "Endpoint, key, models, context window and compatibility switches follow the provider; everything else is a global Claude Code setting and applies to every provider once saved.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to add it above; after saving it applies to every provider.",
     "addToGlobalSettings": "Add to global settings"
@@ -2003,6 +1999,7 @@
       "fluxa": "FluxA and Baidu AI Cloud jointly launched AgenticPlan, letting AI agents buy, manage and use models, APIs and tools on their own. It includes Baidu Qianfan TokenPlan at up to 40% off with flagship models such as DeepSeek V4, GLM 5.2 and Kimi, plus bonus FluxA AgentMarket API credits that unlock 13,000+ paid APIs for search, data scraping, social media, finance, crypto, image generation and video.",
       "88api": "88API is a one-stop multi-model API platform run by a Hong Kong company, giving unified access to text, image, speech and video models. It accepts major international payment methods, can issue invoices and provides enterprise-grade stable service. Sign up through the exclusive link to receive bonus credits!",
       "modelflare": "Modelflare is a stable, lower-cost AI model gateway: one key reaches GPT, Claude, Gemini, Grok, and other leading models. Exclusive for CC Switch users: use the code \"CCSWITCH\" on your first top-up for 10% off!",
+      "modelgo": "Up to $25 bonus on your first top-up, plus 50% off DeepSeek V4.1 Flash 1214",
       "alltokens": "AllTokens is built on stability and honesty, aiming to make every AI call stable, genuine, and trustworthy: reliable service, transparent billing, and one platform for GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi, and other leading models, with pay-as-you-go pricing and spending caps. Get $1 in free trial credit when you sign up!",
       "alltokens_si": "AllTokens SI is built on stability and honesty: an enterprise AI token relay and team collaboration platform. Members, keys, usage, and balance all live in one company console, and clear permissions and spending limits keep team usage traceable and under control.",
       "openmodel": "OpenModel offers client-specific discounts of up to 90% for Codex and 60% for Claude Code across supported models. CC Switch users who register via this link and use promo code \"cc-switch\" get 10% off their first top-up!",
@@ -2137,7 +2134,7 @@
     "modelMetadataFilledMany": "Filled in context window and other parameters for {{count}} models (source: {{source}}). Please double-check.",
     "gptContextWindowHint": "GPT on relays usually comes from ChatGPT subscriptions, whose window is only 272K. A larger window delays compaction until the upstream rejects the request and the turn fails; only use it if this provider supports it.",
     "modelMetadataSourcePreset": "preset",
-    "modelMetadataSourceBoth": "preset and models.dev",
+    "modelMetadataSourceBoth": "preset and {{source}}",
     "modelPicker": {
       "title": "Select models",
       "lead": "Checked models are added to the list; unchecking a model removes it from the list.",
@@ -2777,13 +2774,13 @@
     "editPricing": "Edit Pricing",
     "pricingAdded": "Pricing added",
     "pricingUpdated": "Pricing updated",
-    "importFromModelsDev": "Import from models.dev",
-    "modelsDevHint": "Skip manual entry — pick model pricing from models.dev",
-    "modelsDevPickerTitle": "Import Pricing from models.dev",
+    "importFromModelsDev": "Import from {{source}}",
+    "modelsDevHint": "Skip manual entry — pick model pricing from {{source}}",
+    "modelsDevPickerTitle": "Import Pricing from {{source}}",
     "modelsDevPickerDesc": "Select a model to import (prices in USD per million tokens). One model per import.",
     "modelsDevSearchPlaceholder": "Search models or providers (full search)...",
     "modelsDevAllProviders": "All providers",
-    "modelsDevLoadError": "Failed to load models.dev data",
+    "modelsDevLoadError": "Failed to load {{source}} data",
     "modelsDevRetry": "Retry",
     "modelsDevImportButton": "Import",
     "modelsDevImporting": "Importing...",
@@ -2792,12 +2789,12 @@
     "modelsDevTruncated": "Showing first {{shown}} of {{total}} results — refine your search",
     "modelsDevDefaultHint": "Showing the {{shown}} most recently released models (of {{total}}) — type to search all",
     "modelsDevAutoSync": {
-      "title": "Automatic models.dev pricing sync",
+      "title": "Automatic {{source}} pricing sync",
       "description": "When enabled, periodically fetch selected prices when CC Switch launches and keep them in your local pricing file.",
       "enabled": "Enabled",
       "disabled": "Disabled",
       "enableConfirmTitle": "Enable automatic pricing sync?",
-      "enableConfirmMessage": "After enabling, CC Switch will periodically update prices for the selected models from models.dev when it launches (at most once every 6 hours). Built-in and manually configured prices with the same model ID will be overwritten.",
+      "enableConfirmMessage": "After enabling, CC Switch will periodically update prices for the selected models from {{source}} when it launches (at most once every 6 hours). Built-in and manually configured prices with the same model ID will be overwritten.",
       "enableConfirmAction": "Enable automatic sync",
       "configure": "Choose models",
       "configureTitle": "Choose models for automatic pricing sync",
@@ -2993,8 +2990,9 @@
       "configurePricing": "Configure model pricing"
     },
     "pricing": {
-      "modelsDevTitle": "models.dev sync · {{status}}",
-      "modelsDevHelpTitle": "How models.dev sync works",
+      "sourceLabel": "Pricing source",
+      "modelsDevTitle": "{{source}} sync · {{status}}",
+      "modelsDevHelpTitle": "How {{source}} sync works",
       "modelsDevHelp": "Fetches the latest prices for the selected models at startup, at most every 6 hours; common models can be included automatically.",
       "lastSync": "Last synced {{time}}",
       "commonIncluded": "includes common models",
@@ -3019,7 +3017,7 @@
     "nextMonth": "Next month",
     "settings": {
       "title": "Usage settings",
-      "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev",
+      "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
       "managePricing": "Manage pricing…"
     }
   },
@@ -4245,7 +4243,7 @@
     },
     "modelsDevSyncFailed": {
       "title": "Couldn't sync model pricing",
-      "description": "CC Switch periodically fetches model prices from models.dev to calculate usage costs, and this time it failed: {{detail}}. Nothing else is affected."
+      "description": "CC Switch periodically fetches model prices from {{source}} to calculate usage costs, and this time it failed: {{detail}}. Nothing else is affected."
     },
     "networkError": "couldn't reach the server",
     "mute": "Don't show again",
@@ -4269,6 +4267,7 @@
   "universalProvider": {
     "duplicate": "Duplicate",
     "duplicatedAndSynced": "Universal provider duplicated and synced",
+    "duplicatedButSyncFailed": "Universal provider duplicated, but sync failed",
     "duplicateError": "Failed to duplicate universal provider",
     "title": "Universal Provider",
     "description": "Universal providers manage Claude, Codex, and Gemini configurations simultaneously. Changes are automatically synced to all enabled apps.",
@@ -4634,6 +4633,7 @@
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
+    "dshDesktopHelp": "DeepSeek Harness Desktop updates itself (along with its bundled dsh CLI) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.dsh with DeepSeek Harness CLI, and shares the same DeepSeek Harness entry in the sidebar, which the switch on the DeepSeek Harness row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "joycodeHelp": "JoyCode loads providers and models from · ~/.joycode/model-providers.json",
     "desktopUnsupported": "Not supported on this system",
