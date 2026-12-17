@@ -115,20 +115,6 @@ impl SkillService {
     ) -> Result<()> {
         let ssot_dir = Self::get_ssot_dir()?;
         let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
-        if !matches!(
-            app,
-            AppType::Pi
-                | AppType::Mcode
-                | AppType::Agy
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Omp
-                | AppType::Copilot
-                | AppType::WorkBuddy
-                | AppType::Codebuddy
-        ) {
-            return Ok(());
-        }
         let destination = app_dir.join(directory);
         if destination.exists() || Self::is_symlink(&destination) {
             Self::ensure_pi_skill_destination_matches(source, &destination, directory, app)?;
@@ -199,11 +185,11 @@ impl SkillService {
             }
         } else if destination.is_dir() {
             if let Ok(destination_hash) = Self::compute_pi_deployment_hash(destination) {
-                let matches_source = Self::compute_pi_deployment_hash(source)
-                    .is_ok_and(|source_hash| destination_hash == source_hash);
-                let matches_recorded = !matches_source
-                    && Self::recorded_copy_hash(destination).as_deref()
-                        == Some(destination_hash.as_str());
+                let matches_recorded = Self::recorded_copy_hash(destination).as_deref()
+                    == Some(destination_hash.as_str());
+                let matches_source = !matches_recorded
+                    && Self::copy_source_hash(source)
+                        .is_ok_and(|source_hash| destination_hash == source_hash);
                 if matches_source || matches_recorded {
                     return Ok(Some(PiSkillDeployment::Copy {
                         expected_hash: destination_hash,
@@ -244,54 +230,20 @@ impl SkillService {
         deployment: &PiSkillDeployment,
         app: &AppType,
     ) -> Result<()> {
-        Self::validate_sync_source_dir(source, directory)?;
-        let label = app.display_name();
-
-        match deployment {
-            PiSkillDeployment::Symlink { expected_target } => {
-                if !Self::is_symlink(destination) {
-                    return Err(anyhow!(
-                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
-                    ));
-                }
-                let target = fs::read_link(destination)?;
-                let resolved = if target.is_absolute() {
-                    target
-                } else {
-                    destination
-                        .parent()
-                        .map(|parent| parent.join(&target))
-                        .unwrap_or(target)
-                };
-                if &resolved != expected_target {
-                    return Err(anyhow!(
-                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
-                    ));
-                }
-                if Self::app_requires_copy_sync(app) {
-                    Self::replace_dest_with_copy(source, destination, directory)?;
-                } else {
-                    Self::remove_path(destination)?;
-                    Self::create_symlink(source, destination)?;
-                    Self::clear_copy_hash(destination);
-                }
+        let method = match deployment {
+            PiSkillDeployment::Symlink { .. } if !Self::app_requires_copy_sync(app) => {
+                SyncMethod::Symlink
             }
-            PiSkillDeployment::Copy { expected_hash } => {
-                if Self::is_symlink(destination)
-                    || !destination.is_dir()
-                    || !matches!(
-                        Self::compute_pi_deployment_hash(destination),
-                        Ok(current_hash) if &current_hash == expected_hash
-                    )
-                {
-                    return Err(anyhow!(
-                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
-                    ));
-                }
-                Self::replace_dest_with_copy(source, destination, directory)?;
-            }
-        }
-
+            _ => SyncMethod::Copy,
+        };
+        Self::deploy_skill(
+            source,
+            destination,
+            directory,
+            Some(deployment),
+            method,
+            None,
+        )?;
         Ok(())
     }
 
@@ -352,69 +304,16 @@ impl SkillService {
 
         let dest = app_dir.join(&directory);
 
-        if matches!(
-            app,
-            AppType::Pi
-                | AppType::Mcode
-                | AppType::Agy
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Omp
-                | AppType::Copilot
-                | AppType::WorkBuddy
-                | AppType::Codebuddy
-        ) && (dest.exists() || Self::is_symlink(&dest))
-        {
-            Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
-        }
-
-        let sync_method = Self::effective_sync_method(app, &dest);
-
-        match sync_method {
-            SyncMethod::Auto => {
-                if dest.exists() && !Self::is_symlink(&dest) {
-                    Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                    log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-                    return Ok(());
-                }
-
-                if Self::is_symlink(&dest) {
-                    Self::remove_path(&dest)?;
-                }
-
-                // 优先尝试 symlink
-                match Self::create_symlink(&source, &dest) {
-                    Ok(()) => {
-                        Self::clear_copy_hash(&dest);
-                        log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
-                        return Ok(());
-                    }
-                    Err(err) => {
-                        log::warn!(
-                            "Symlink 创建失败，将回退到文件复制: {} -> {}. 错误: {err:#}",
-                            source.display(),
-                            dest.display()
-                        );
-                    }
-                }
-                // Fallback 到 copy
-                Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-            }
-            SyncMethod::Symlink => {
-                if dest.exists() || Self::is_symlink(&dest) {
-                    Self::remove_path(&dest)?;
-                }
-                Self::create_symlink(&source, &dest)?;
-                Self::clear_copy_hash(&dest);
-                log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
-            }
-            SyncMethod::Copy => {
-                Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-            }
-        }
-
+        // 所有应用的真实目录都可能被用户单独编辑，手动重同步也必须核验。
+        let deployment = Self::inspect_pi_skill_destination(&source, &dest, &directory, app)?;
+        Self::deploy_skill(
+            &source,
+            &dest,
+            &directory,
+            deployment.as_ref(),
+            Self::effective_sync_method(app, &dest),
+            None,
+        )?;
         Ok(())
     }
 
@@ -452,60 +351,127 @@ impl SkillService {
         Ok(())
     }
 
-    pub(super) fn replace_dest_with_copy(
+    /// 先备好新内容。确认恢复旧版冲突时，把原目录留在应用的 skills 目录之外。
+    pub(super) fn deploy_skill(
         source: &Path,
         dest: &Path,
         directory: &str,
-    ) -> Result<()> {
+        expected: Option<&PiSkillDeployment>,
+        method: SyncMethod,
+        recovery: Option<&SkillCopyRecovery>,
+    ) -> Result<Option<PathBuf>> {
         Self::validate_sync_source_dir(source, directory)?;
-
-        let parent = dest
-            .parent()
-            .ok_or_else(|| anyhow!("Invalid skill destination: {}", dest.display()))?;
+        let parent = dest.parent().context("Skill destination has no parent")?;
         fs::create_dir_all(parent)?;
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let tmp_name = Self::sanitize_backup_segment(directory);
-        let tmp = parent.join(format!(".{tmp_name}.tmp-{}-{nonce}", std::process::id()));
-
-        if tmp.exists() || Self::is_symlink(&tmp) {
-            Self::remove_path(&tmp)?;
-        }
-
-        let copy_result = Self::copy_dir_recursive(source, &tmp);
-        if let Err(err) = copy_result {
-            let _ = Self::remove_path(&tmp);
-            return Err(err);
-        }
-        let copied_hash = Self::compute_pi_deployment_hash(&tmp).ok();
-
-        let removed_dest = if dest.exists() || Self::is_symlink(dest) {
-            Self::remove_path(dest)?;
-            true
+        let name = Self::sanitize_backup_segment(directory);
+        let staging = if recovery.is_some() {
+            tempfile::Builder::new()
+                .prefix(&format!(".cc-switch-{name}-backup-"))
+                .tempdir_in(parent.parent().context("No parent for Skill backup")?)?
         } else {
-            false
+            tempfile::Builder::new()
+                .prefix(&format!(".{name}.tmp-"))
+                .tempdir_in(parent)?
         };
-
-        fs::rename(&tmp, dest).with_context(|| {
-            let _ = Self::remove_path(&tmp);
-            if removed_dest {
-                Self::clear_copy_hash(dest);
+        let new = staging.path().join("new");
+        let copy = match method {
+            SyncMethod::Copy => true,
+            SyncMethod::Auto if matches!(expected, Some(PiSkillDeployment::Copy { .. })) => true,
+            _ => match Self::create_symlink(source, &new) {
+                Ok(()) => false,
+                Err(err) if method == SyncMethod::Auto => {
+                    log::warn!("Skill {directory} 创建链接失败，回退到复制: {err:#}");
+                    true
+                }
+                Err(err) => return Err(err),
+            },
+        };
+        let copied_hash = if copy {
+            Self::copy_dir_recursive(source, &new)?;
+            Self::validate_sync_source_dir(&new, directory)?;
+            Some(Self::compute_pi_deployment_hash(&new)?)
+        } else {
+            None
+        };
+        if let Some(snapshot) = recovery {
+            let actual = match &copied_hash {
+                Some(hash) => hash.clone(),
+                None => Self::copy_source_hash(source)?,
+            };
+            if actual != snapshot.source_hash {
+                return Err(anyhow!("Skill 主副本已发生变化，请重新同步后再确认"));
             }
-            format!(
-                "替换 Skill 目录失败: {} -> {}",
-                tmp.display(),
-                dest.display()
-            )
-        })?;
-
+        }
+        let backup = Self::swap_skill_deployment(staging, dest, expected, recovery.is_some())?;
         if let Some(hash) = copied_hash {
             Self::record_copy_hash(dest, &hash);
+        } else {
+            Self::clear_copy_hash(dest);
         }
+        Ok(backup)
+    }
 
+    /// 以原位置解析相对链接。移到暂存目录后再校验，才能捕获复制期间的外部编辑。
+    pub(super) fn verify_previous_deployment(
+        dest: &Path,
+        previous: &Path,
+        expected: &PiSkillDeployment,
+    ) -> Result<()> {
+        let valid = match expected {
+            PiSkillDeployment::Copy { expected_hash } => {
+                previous.symlink_metadata()?.is_dir()
+                    && Self::compute_pi_deployment_hash(previous)? == *expected_hash
+            }
+            PiSkillDeployment::Symlink { expected_target } => {
+                let target = fs::read_link(previous)?;
+                dest.parent().context("Missing Skill parent")?.join(target) == *expected_target
+            }
+        };
+        if !valid {
+            return Err(anyhow!(
+                "Skill 已在操作期间发生变化，拒绝覆盖: {}",
+                dest.display()
+            ));
+        }
         Ok(())
+    }
+
+    pub(super) fn swap_skill_deployment(
+        staging: tempfile::TempDir,
+        dest: &Path,
+        expected: Option<&PiSkillDeployment>,
+        keep_previous: bool,
+    ) -> Result<Option<PathBuf>> {
+        let previous = staging.path().join("old");
+        if expected.is_some() {
+            fs::rename(dest, &previous)?;
+        }
+        let result = (|| -> Result<()> {
+            if let Some(deployment) = expected {
+                Self::verify_previous_deployment(dest, &previous, deployment)?;
+            }
+            if dest.try_exists()? || Self::is_symlink(dest) {
+                return Err(anyhow!(
+                    "Skill 目标已被重新创建，拒绝覆盖: {}",
+                    dest.display()
+                ));
+            }
+            fs::rename(staging.path().join("new"), dest)?;
+            Ok(())
+        })();
+        if let Err(err) = result {
+            if expected.is_some()
+                && (dest.exists() || Self::is_symlink(dest) || fs::rename(&previous, dest).is_err())
+            {
+                let saved = staging.keep().join("old");
+                return Err(anyhow!(
+                    "{err}; 无法恢复原目录，已保留在 {}",
+                    saved.display()
+                ));
+            }
+            return Err(err);
+        }
+        Ok(keep_previous.then(|| staging.keep().join("old")))
     }
 
     /// 判断路径是否为指向 SSOT 目录内的符号链接。
@@ -566,21 +532,8 @@ impl SkillService {
         }
 
         if skill_path.exists() || Self::is_symlink(&skill_path) {
-            if matches!(
-                app,
-                AppType::Pi
-                    | AppType::Mcode
-                    | AppType::Agy
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Omp
-                    | AppType::Copilot
-                    | AppType::WorkBuddy
-                    | AppType::Codebuddy
-            ) {
-                let source = ssot_dir.join(&directory);
-                Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
-            }
+            let source = ssot_dir.join(&directory);
+            Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
             Self::remove_path(&skill_path)?;
             Self::clear_copy_hash(&skill_path);
             log::debug!("Skill {directory} 已从 {app:?} 删除");
@@ -589,6 +542,71 @@ impl SkillService {
         }
 
         Ok(())
+    }
+
+    /// 首次升级时主副本可能早已更新。没有部署记录时不可推断归属，
+    /// 只为已启用的本地 Skill 的真实目录提供逐项备份恢复。
+    fn local_copy_conflict(
+        ssot_dir: &Path,
+        app_dir: &Path,
+        app: &AppType,
+        skill: &InstalledSkill,
+    ) -> Option<SkillCopyRecovery> {
+        if !Self::is_sync_managed_app(app)
+            || !skill.apps.is_enabled_for(app)
+            || skill.repo_owner.is_some()
+        {
+            return None;
+        }
+        let directory = Self::require_valid_directory(&skill.directory).ok()?;
+        let source = ssot_dir.join(&directory);
+        let dest = app_dir.join(&directory);
+        if !dest.symlink_metadata().ok()?.is_dir()
+            || Self::recorded_copy_hash(&dest).is_some()
+            || Self::paths_overlap(&source, &dest)
+        {
+            return None;
+        }
+        Self::validate_sync_source_dir(&source, &directory).ok()?;
+        Self::validate_sync_source_dir(&dest, &directory).ok()?;
+        let source_hash = Self::copy_source_hash(&source).ok()?;
+        let destination_hash = Self::compute_pi_deployment_hash(&dest).ok()?;
+        (source_hash != destination_hash).then(|| SkillCopyRecovery {
+            skill_id: skill.id.clone(),
+            installed_at: skill.installed_at,
+            destination: Self::copy_state_key(&dest),
+            source_hash,
+            destination_hash,
+        })
+    }
+
+    pub(crate) fn recover_local_skill_copy(
+        db: &Arc<Database>,
+        app: &AppType,
+        recovery: &SkillCopyRecovery,
+    ) -> Result<PathBuf> {
+        let _guard = skill_state_write_guard();
+        let skill = db
+            .get_installed_skill(&recovery.skill_id)?
+            .context("Skill no longer installed")?;
+        let ssot = Self::get_ssot_dir()?;
+        let app_dir = Self::get_distinct_app_skills_dir(&ssot, app)?;
+        if Self::local_copy_conflict(&ssot, &app_dir, app, &skill).as_ref() != Some(recovery) {
+            return Err(anyhow!("Skill 已发生变化，请重新同步后再确认"));
+        }
+        let directory = Self::require_valid_directory(&skill.directory)?;
+        let dest = app_dir.join(&directory);
+        Self::deploy_skill(
+            &ssot.join(&directory),
+            &dest,
+            &directory,
+            Some(&PiSkillDeployment::Copy {
+                expected_hash: recovery.destination_hash.clone(),
+            }),
+            Self::effective_sync_method(app, &dest),
+            Some(recovery),
+        )?
+        .context("Missing Skill backup")
     }
 
     /// 同步所有已启用的 Skills 到指定应用
@@ -680,8 +698,14 @@ impl SkillService {
 
                 if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
                     if !skill.apps.is_enabled_for(app) {
-                        Self::remove_path(&path)?;
-                        Self::clear_copy_hash(&path);
+                        if let Err(err) = Self::remove_verified_pi_destination(
+                            &ssot_dir.join(&skill.directory),
+                            &path,
+                            &skill.directory,
+                            app,
+                        ) {
+                            log::warn!("保留未通过校验的 {:?} Skill {dir_name}: {err}", app);
+                        }
                     }
                     continue;
                 }
@@ -706,6 +730,7 @@ impl SkillService {
                     failed.push(SkillSyncFailure {
                         directory: skill.directory.clone(),
                         error: format!("{err:#}"),
+                        recovery: Self::local_copy_conflict(&ssot_dir, &app_dir, app, skill),
                     });
                 }
             }
@@ -761,7 +786,7 @@ impl SkillService {
                     let source = ssot_dir.join(&directory);
                     if let (Ok(dest_hash), Ok(source_hash)) = (
                         Self::compute_pi_deployment_hash(&dest),
-                        Self::compute_pi_deployment_hash(&source),
+                        Self::copy_source_hash(&source),
                     ) {
                         if dest_hash == source_hash {
                             baseline.push((dest, dest_hash));

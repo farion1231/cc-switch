@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
@@ -296,6 +296,19 @@ pub struct ZipInstallResult {
 pub struct SkillSyncFailure {
     pub directory: String,
     pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<SkillCopyRecovery>,
+}
+
+/// 未建档副本的冲突快照。确认后重新解析路径并比对整份快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillCopyRecovery {
+    skill_id: String,
+    installed_at: i64,
+    destination: String,
+    source_hash: String,
+    destination_hash: String,
 }
 
 /// 「立即重新同步」里单个应用的结果
@@ -1196,16 +1209,7 @@ impl SkillService {
                     let ssot_dir = Self::get_ssot_dir()?;
                     let source = ssot_dir.join(&directory);
                     let mut managed_destinations = Vec::new();
-                    for app in [
-                        AppType::Mcode,
-                        AppType::Agy,
-                        AppType::Kimi,
-                        AppType::Dsh,
-                        AppType::Copilot,
-                        AppType::WorkBuddy,
-                        AppType::Codebuddy,
-                        AppType::Qoder,
-                    ] {
+                    for app in AppType::all().filter(Self::is_sync_managed_app) {
                         if skill.apps.is_enabled_for(&app) {
                             let destination = Self::get_distinct_app_skills_dir(&ssot_dir, &app)?
                                 .join(&directory);
@@ -1300,21 +1304,21 @@ impl SkillService {
                         }
                     }
 
-                    // 其他应用沿用既有的逐项容错行为。
-                    for app in AppType::all() {
-                        if matches!(
-                            app,
-                            AppType::Pi
-                                | AppType::WorkBuddy
-                                | AppType::Codebuddy
-                                | AppType::Mcode
-                                | AppType::Agy
-                                | AppType::Kimi
-                                | AppType::Dsh
-                                | AppType::Omp
-                                | AppType::Copilot
-                                | AppType::Qoder
-                        ) {
+                    // 清理旧版应用可能遗留的已停用副本，避免重复处理已核验的应用。
+                    for app in AppType::all().filter(Self::is_sync_managed_app) {
+                        if skill.apps.is_enabled_for(&app)
+                            || matches!(
+                                app,
+                                AppType::WorkBuddy
+                                    | AppType::Codebuddy
+                                    | AppType::Mcode
+                                    | AppType::Agy
+                                    | AppType::Kimi
+                                    | AppType::Dsh
+                                    | AppType::Copilot
+                                    | AppType::Qoder
+                            )
+                        {
                             continue;
                         }
                         let _ =
@@ -1398,7 +1402,7 @@ impl SkillService {
         let pi_dir = Self::get_app_skills_dir(&AppType::Pi)?;
         let pi_uses_old_ssot = Self::paths_alias(&old_dir, &pi_dir);
         let mut pi_deployments = Vec::new();
-        let mut mcode_deployments = Vec::new();
+        let mut app_deployments = Vec::new();
         let mut pi_native_sources = Vec::new();
         let mut result = MigrationResult {
             migrated_count: 0,
@@ -1441,16 +1445,7 @@ impl SkillService {
                     .ok()
                     .flatten()
             };
-            for app in [
-                AppType::Mcode,
-                AppType::Agy,
-                AppType::Kimi,
-                AppType::Dsh,
-                AppType::Copilot,
-                AppType::WorkBuddy,
-                AppType::Codebuddy,
-                AppType::Qoder,
-            ] {
+            for app in AppType::all().filter(Self::is_sync_managed_app) {
                 if skill.apps.is_enabled_for(&app) {
                     let destination = Self::get_app_skills_dir(&app)?.join(&directory);
                     if let Some(deployment) =
@@ -1458,7 +1453,7 @@ impl SkillService {
                             .ok()
                             .flatten()
                     {
-                        mcode_deployments.push((directory.clone(), destination, deployment, app));
+                        app_deployments.push((directory.clone(), destination, deployment, app));
                     }
                 }
             }
@@ -1473,7 +1468,7 @@ impl SkillService {
             .ok()
             .flatten()
             {
-                mcode_deployments.push((
+                app_deployments.push((
                     directory.clone(),
                     omp_destination,
                     deployment,
@@ -1510,7 +1505,7 @@ impl SkillService {
         // 3. 文件移动完成后才持久化设置
         crate::settings::set_skill_storage_location(target)?;
 
-        for (directory, destination, deployment, app) in mcode_deployments {
+        for (directory, destination, deployment, app) in app_deployments {
             let source = new_dir.join(&directory);
             if let Err(err) = Self::refresh_pi_skill_destination(
                 &source,

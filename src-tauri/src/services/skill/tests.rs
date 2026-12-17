@@ -2342,8 +2342,10 @@ fn mcode_skill_update_can_retry_after_native_directory_write_failure() {
 }
 
 #[test]
+#[serial_test::serial]
 fn managed_pi_copy_refreshes_from_its_expected_old_content() {
     let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
     let source = temp.path().join("source");
     let destination = temp.path().join("pi-skill");
     write_skill(&source, "old");
@@ -3827,8 +3829,9 @@ fn replace_dest_with_copy_rejects_empty_source_without_touching_existing_dest() 
     fs::create_dir_all(&source).expect("create empty source");
     write_skill(&dest, "Existing Skill");
 
-    let err = SkillService::replace_dest_with_copy(&source, &dest, "source-skill")
-        .expect_err("empty source should not replace existing app skill");
+    let err =
+        SkillService::deploy_skill(&source, &dest, "source-skill", None, SyncMethod::Copy, None)
+            .expect_err("empty source should not replace existing app skill");
 
     assert!(
         err.to_string().contains("SKILL.md"),
@@ -5861,4 +5864,251 @@ fn local_copy_refresh_and_resync_tolerate_python_pycache() {
         fs::read_to_string(agy_dest.join("scripts").join("mod.py")).unwrap(),
         "VALUE = 3\n"
     );
+}
+
+fn with_local_copy(app: AppType, step: impl FnOnce(&Arc<Database>, &InstalledSkill, &Path, &Path)) {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _method = SyncMethodGuard::set(&home, SyncMethod::Copy);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp = crate::omp_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let ssot = SkillService::get_ssot_dir().unwrap().join("sample");
+    write_skill(&ssot, "v1");
+    let mut skill = poisoned_skill("local:sample", "sample");
+    skill.content_hash = Some(SkillService::compute_dir_hash(&ssot).unwrap());
+    skill.apps = SkillApps::only(&app);
+    db.save_skill(&skill).unwrap();
+    let dest = SkillService::get_app_skills_dir(&app)
+        .unwrap()
+        .join("sample");
+    step(&db, &skill, &ssot, &dest);
+}
+
+#[test]
+#[serial_test::serial]
+fn local_refresh_does_not_adopt_independent_pi_and_omp_copies() {
+    with_local_copy(AppType::Agy, |db, skill, ssot, _| {
+        // Neither native directory was created by CC Switch or explicitly selected.
+        let dirs = [AppType::Pi, AppType::Omp].map(|app| {
+            assert!(!skill.apps.is_enabled_for(&app));
+            let native = SkillService::get_app_skills_dir(&app)
+                .unwrap()
+                .join("sample");
+            write_skill(&native, "v1");
+            native
+        });
+        SkillService::record_existing_copy_baselines(ssot.parent().unwrap(), ssot, skill);
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        for dir in &dirs {
+            assert!(SkillService::recorded_copy_hash(dir).is_none());
+        }
+        write_skill(ssot, "v2");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        for dir in &dirs {
+            assert!(fs::read_to_string(dir.join("SKILL.md"))
+                .unwrap()
+                .contains("v1"));
+        }
+        // 明确部署过的原生副本仍可追随主副本。
+        write_skill(ssot, "v1");
+        SkillService::toggle_app(db, &skill.id, &AppType::Pi, true).unwrap();
+        write_skill(ssot, "v3");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert!(fs::read_to_string(dirs[0].join("SKILL.md"))
+            .unwrap()
+            .contains("v3"));
+        assert!(fs::read_to_string(dirs[1].join("SKILL.md"))
+            .unwrap()
+            .contains("v1"));
+    })
+}
+
+#[test]
+#[serial_test::serial]
+fn copy_swap_restores_edits_during_staging_and_failed_renames() {
+    with_local_copy(AppType::Agy, |_, _, ssot, dest| {
+        SkillService::sync_to_app_dir("sample", &AppType::Agy).unwrap();
+        let old_hash = SkillService::recorded_copy_hash(dest).unwrap();
+        let expected = PiSkillDeployment::Copy {
+            expected_hash: old_hash.clone(),
+        };
+        let stage = || tempfile::tempdir_in(dest.parent().unwrap()).unwrap();
+        let staged = stage();
+        write_skill(ssot, "v2");
+        SkillService::copy_dir_recursive(ssot, &staged.path().join("new")).unwrap();
+
+        // 在复制完成、交换目录之前写入，确定性复现外部编辑。
+        let notes = dest.join("notes.md");
+        fs::write(&notes, "user notes").unwrap();
+        assert!(SkillService::swap_skill_deployment(staged, dest, Some(&expected), false).is_err());
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "user notes");
+        assert_eq!(
+            SkillService::recorded_copy_hash(dest).as_ref(),
+            Some(&old_hash)
+        );
+
+        // 新目录未就绪时，rename 失败也必须保住原副本。
+        fs::remove_file(notes).unwrap();
+        assert!(
+            SkillService::swap_skill_deployment(stage(), dest, Some(&expected), false).is_err()
+        );
+        assert_eq!(
+            SkillService::compute_pi_deployment_hash(dest).unwrap(),
+            old_hash
+        );
+        assert!(SkillService::swap_skill_deployment(stage(), dest, None, false).is_err());
+        assert_eq!(
+            SkillService::compute_pi_deployment_hash(dest).unwrap(),
+            old_hash
+        );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn copy_refresh_follows_source_links_only_and_skips_unchanged_deployments() {
+    use std::os::unix::fs::{symlink, MetadataExt};
+    with_local_copy(AppType::Agy, |db, _, ssot, dest| {
+        let data = ssot.parent().unwrap().join("data.txt");
+        fs::write(&data, "data").unwrap();
+        symlink(&data, ssot.join("ref.txt")).unwrap();
+        SkillService::sync_to_app_dir("sample", &AppType::Agy).unwrap();
+        let inode = || fs::metadata(dest.join("SKILL.md")).unwrap().ino();
+        let before = inode();
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert_eq!(inode(), before);
+        fs::write(&data, "updated").unwrap();
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        let deployed = dest.join("ref.txt");
+        assert_eq!(fs::read_to_string(&deployed).unwrap(), "updated");
+        fs::remove_file(&deployed).unwrap();
+        symlink(&data, &deployed).unwrap();
+        write_skill(ssot, "v3");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert!(SkillService::is_symlink(&deployed));
+        assert!(SkillService::sync_to_app_dir("sample", &AppType::Agy).is_err());
+    });
+}
+
+#[test]
+#[serial_test::serial]
+fn manually_edited_copy_is_protected_by_resync_disable_and_uninstall() {
+    for app in [
+        AppType::Claude,
+        AppType::Codex,
+        AppType::Gemini,
+        AppType::Qoder,
+    ] {
+        with_local_copy(app.clone(), |db, skill, ssot, dest| {
+            SkillService::sync_to_app_dir("sample", &app).unwrap();
+            let notes = dest.join("notes.md");
+            fs::write(&notes, "user notes").unwrap();
+            write_skill(ssot, "v2");
+            SkillService::refresh_local_skill_metadata(db).unwrap();
+            let outcome = SkillService::resync_all_apps(db)
+                .into_iter()
+                .find(|o| o.app == app.as_str())
+                .unwrap();
+            assert!(!outcome.ok, "{app:?}");
+            assert!(outcome.failed_skills[0].recovery.is_none());
+            assert!(SkillService::toggle_app(db, &skill.id, &app, false).is_err());
+            assert!(SkillService::uninstall(db, &skill.id).is_err());
+            assert_eq!(fs::read_to_string(&notes).unwrap(), "user notes");
+            assert!(ssot.is_dir());
+        });
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn untracked_stale_copy_requires_confirmation_and_keeps_the_original() {
+    with_local_copy(AppType::Agy, |db, skill, ssot, dest| {
+        write_skill(dest, "v1");
+        write_skill(ssot, "v2");
+        let conflict = || {
+            let outcome = SkillService::resync_all_apps(db)
+                .into_iter()
+                .find(|o| o.app == "agy")
+                .unwrap();
+            assert!(!outcome.ok);
+            outcome.failed_skills[0].recovery.clone().unwrap()
+        };
+        let recovery = conflict();
+        assert!(SkillService::toggle_app(db, &skill.id, &AppType::Agy, false).is_err());
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v1"));
+        fs::write(dest.join(".notes"), "keep").unwrap();
+        let recover = |r| SkillService::recover_local_skill_copy(db, &AppType::Agy, r);
+        assert!(recover(&recovery).is_err(), "changed destination");
+        let recovery = conflict();
+        write_skill(ssot, "v3");
+        assert!(recover(&recovery).is_err(), "changed source");
+        let recovery = conflict();
+        assert!(SkillService::recover_local_skill_copy(db, &AppType::Pi, &recovery).is_err());
+        let backup = recover(&recovery).unwrap();
+        assert!(!backup.starts_with(dest.parent().unwrap()));
+        assert_eq!(fs::read_to_string(backup.join(".notes")).unwrap(), "keep");
+        assert!(fs::read_to_string(backup.join("SKILL.md"))
+            .unwrap()
+            .contains("v1"));
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v3"));
+        assert!(recover(&recovery).is_err(), "stale confirmation");
+        write_skill(ssot, "v4");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v4"));
+        SkillService::toggle_app(db, &skill.id, &AppType::Agy, false).unwrap();
+        assert!(backup.is_dir());
+    });
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn repo_update_checks_legacy_copies_before_replacing_the_source() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _method = SyncMethodGuard::set(&home, SyncMethod::Copy);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp = crate::omp_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let remote = temp.path().join("repo");
+    let service = SkillService {
+        repo_fixture: Some(remote.clone()),
+        ..SkillService::new()
+    };
+    let mut skill = poisoned_skill("owner/repo:demo", "demo");
+    skill.repo_owner = Some("owner".into());
+    skill.repo_name = Some("repo".into());
+    skill.repo_branch = Some("main".into());
+    skill.apps.claude = true;
+    skill.apps.codex = true;
+    db.save_skill(&skill).unwrap();
+    let ssot = SkillService::get_ssot_dir().unwrap().join("demo");
+    let claude = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join("demo");
+    let codex = SkillService::get_app_skills_dir(&AppType::Codex)
+        .unwrap()
+        .join("demo");
+    write_skill(&ssot, "v1");
+    write_skill(&claude, "v1");
+    write_skill(&codex, "edited");
+    write_skill(&remote.join("demo"), "v2");
+    service.update_skill(&db, &skill.id).await.unwrap();
+    assert!(fs::read_to_string(claude.join("SKILL.md"))
+        .unwrap()
+        .contains("v2"));
+    assert!(fs::read_to_string(codex.join("SKILL.md"))
+        .unwrap()
+        .contains("edited"));
+    assert!(SkillService::recorded_copy_hash(&codex).is_none());
+    assert!(SkillService::recorded_copy_hash(&claude).is_some());
 }

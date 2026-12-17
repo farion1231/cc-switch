@@ -178,10 +178,7 @@ impl SkillService {
         let copy_state = Self::load_copy_state_snapshot();
         let mut candidates = Vec::new();
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop | AppType::OpenClaw) {
-                continue;
-            }
-            if !matches!(app, AppType::Pi | AppType::Omp) && !skill.apps.is_enabled_for(&app) {
+            if !Self::is_sync_managed_app(&app) || !skill.apps.is_enabled_for(&app) {
                 continue;
             }
             let Ok(app_dir) = Self::get_distinct_app_skills_dir(ssot_dir, &app) else {
@@ -198,7 +195,7 @@ impl SkillService {
         if candidates.is_empty() {
             return;
         }
-        let Ok(ssot_deploy_hash) = Self::compute_pi_deployment_hash(ssot_skill_dir) else {
+        let Ok(ssot_deploy_hash) = Self::copy_source_hash(ssot_skill_dir) else {
             return;
         };
         let verified: Vec<(PathBuf, String)> = candidates
