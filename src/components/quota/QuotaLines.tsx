@@ -17,6 +17,7 @@ import {
   formatRelativeTime,
   hasLiveQuotaLine,
   lineHint,
+  parseTimestampMs,
   resetText,
   resolveQuotaLine,
   type QuotaBreakdown,
@@ -24,6 +25,7 @@ import {
   type QuotaTone,
 } from "./quotaRules";
 import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
+import { hasQuotaDetail, QuotaDetailRow } from "./QuotaDetailRow";
 import { QuotaMeter } from "./QuotaMeter";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
 import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
@@ -97,10 +99,13 @@ export function useNow(active: boolean) {
 /** 一行里最早到点的那次重置（合并行几档各有各的，写最近的那个）；都没有或都过了为 null */
 function rowCountdown(row: QuotaLine[], now: number) {
   let earliest: string | null = null;
+  let earliestMs = Infinity;
   for (const line of row) {
     if (!countdownStr(line.resetsAt, now)) continue;
-    if (!earliest || Date.parse(line.resetsAt!) < Date.parse(earliest)) {
+    const ms = parseTimestampMs(line.resetsAt);
+    if (ms !== null && ms < earliestMs) {
       earliest = line.resetsAt!;
+      earliestMs = ms;
     }
   }
   return countdownStr(earliest, now);
@@ -831,18 +836,36 @@ export function QuotaBars({
               )}
             </>
           );
-          return line.breakdown ? (
-            <QuotaBreakdownRow
-              key={line.key}
-              line={line}
-              breakdown={line.breakdown}
-              queriedAt={queriedAt}
-              liveNow={liveNow}
-              className={BAR_ROW_CLASS}
-            >
-              {cells}
-            </QuotaBreakdownRow>
-          ) : (
+          if (line.breakdown) {
+            return (
+              <QuotaBreakdownRow
+                key={line.key}
+                line={line}
+                breakdown={line.breakdown}
+                queriedAt={queriedAt}
+                liveNow={liveNow}
+                className={BAR_ROW_CLASS}
+              >
+                {cells}
+              </QuotaBreakdownRow>
+            );
+          }
+          if (hasQuotaDetail(line, pace)) {
+            return (
+              <QuotaDetailRow
+                key={line.key}
+                label={label}
+                line={line}
+                queriedAt={queriedAt}
+                liveNow={liveNow}
+                align="start"
+                className={BAR_ROW_CLASS}
+              >
+                {cells}
+              </QuotaDetailRow>
+            );
+          }
+          return (
             <div key={line.key} className={BAR_ROW_CLASS} title={rowTitle}>
               {cells}
             </div>

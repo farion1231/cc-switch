@@ -130,7 +130,7 @@ export function formatResetIn(
   now: Date,
   texts: PanelTexts,
 ): string | null {
-  const at = new Date(iso);
+  const at = new Date(iso.trim());
   if (Number.isNaN(at.getTime()) || at <= now) return null;
   const totalMinutes = Math.max(
     1,
@@ -164,7 +164,7 @@ export function formatResetIn(
  * 统一列宽、避免挤压进度条；完整本地化文案仍通过 `formatResetIn` 挂在 `title` 上。
  */
 export function formatResetCompact(iso: string, now: Date): string | null {
-  const at = new Date(iso);
+  const at = new Date(iso.trim());
   if (Number.isNaN(at.getTime()) || at <= now) return null;
   const totalMinutes = Math.max(
     1,
@@ -208,14 +208,22 @@ function barPercent(left: number, showsUsed: boolean | undefined): number {
   return Math.max(showsUsed ? 100 - left : left, 2);
 }
 
-/** 托盘面板悬停提示里的进度对比说明 */
+/** 托盘面板悬停提示里的进度对比说明（按剩余 / 已用双口径区分） */
 function formatTrayPaceHint(
   texts: PanelTexts,
   pace: QuotaPace | null,
 ): string | null {
   if (!pace) return null;
-  const template =
-    pace.status === "fast"
+  const isLeft = pace.display === "left";
+  const template = isLeft
+    ? pace.status === "fast"
+      ? (texts.paceLeftFast ?? texts.paceLeftAhead ?? texts.paceFast)
+      : pace.status === "ahead"
+        ? (texts.paceLeftAhead ?? texts.paceAhead)
+        : pace.status === "behind"
+          ? (texts.paceLeftBehind ?? texts.paceBehind)
+          : (texts.paceLeftOnPace ?? texts.paceOnPace)
+    : pace.status === "fast"
       ? (texts.paceFast ?? texts.paceAhead)
       : pace.status === "ahead"
         ? texts.paceAhead
@@ -224,6 +232,7 @@ function formatTrayPaceHint(
           : texts.paceOnPace;
   if (!template) return null;
   return template
+    .replace("{target}", String(pace.markerRounded))
     .replace("{elapsed}", String(pace.elapsedRounded))
     .replace("{diff}", String(Math.abs(pace.deltaPercent)));
 }

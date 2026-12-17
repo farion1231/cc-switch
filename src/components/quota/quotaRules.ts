@@ -73,6 +73,8 @@ export interface QuotaLine {
   paceDisabled?: boolean;
   /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
   detail?: string;
+  /** 次数明细（如 Copilot 的「剩余 19,500 / 共 20,000」或「已用 500 / 共 20,000」），用于详情弹窗 */
+  countText?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
   label?: string;
   /** 这档下次重置的时间；倒计时在渲染时按当前时间现算（resetText / lineHint） */
@@ -366,8 +368,9 @@ export function countdownStr(
   resetsAt: string | null | undefined,
   now = Date.now(),
 ) {
-  if (!resetsAt) return null;
-  const diffMs = new Date(resetsAt).getTime() - now;
+  const resetMs = parseTimestampMs(resetsAt);
+  if (resetMs === null) return null;
+  const diffMs = resetMs - now;
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));

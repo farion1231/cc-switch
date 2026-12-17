@@ -156,6 +156,7 @@ export function workbuddyCreditsLine(
       key: "workbuddy_credits",
       left: leftPct,
       bar: showUsed ? 100 - leftPct : leftPct,
+      display,
       tone: toneForLeft(usedUp ? 0 : leftPct),
       text,
       value,
