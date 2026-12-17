@@ -46,6 +46,12 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://token-plan-cn.xiaomimimo.com/v1",
     // MiMo pay-as-you-go uses a different key and is a balance provider, not a plan.
     "https://api.xiaomimimo.com/anthropic",
+    "https://api.openkodo.ai",
+    "https://api.openkodo.ai/v1",
+    // The pre-rename host still serves the same accounts.
+    "https://api.openkodo.dev/v1",
+    "https://openkodo.ai",
+    "https://relay.example.com/api.openkodo.ai/v1",
     "https://api.openai.com/v1",
     // Hosts are matched on label boundaries (port and trailing dot allowed);
     // a plan host inside a relay's path or query, or a look-alike suffix, is not.
