@@ -567,6 +567,33 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "ModelGo",
+    providerKey: "cc-switch-modelgo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 文档 modelgo.ai/docs/agents：OpenAI 兼容入口 /v1，走 Chat Completions；型号见
+    // modelgo.ai/models（2026-12-16），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "ModelGo",
+      baseUrl: "https://api.modelgo.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
+        piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
+        piModel("deepseek/deepseek-flash", {
+          id: "deepseek-flash",
+          thinkingProfile: "deepseekV4",
+        }),
+      ],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+  },
+  {
     name: "OpenModel",
     providerKey: "cc-switch-open-model",
     websiteUrl: "https://www.openmodel.ai",

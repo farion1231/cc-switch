@@ -1208,6 +1208,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["modelflare", "model flare", "aggregator", "gateway", "relay"],
     defaultColor: "currentColor",
   },
+  modelgo: {
+    name: "modelgo",
+    displayName: "ModelGo",
+    category: "ai-provider",
+    keywords: ["modelgo", "model go", "aggregator", "gateway"],
+    defaultColor: "currentColor",
+  },
   dit: {
     name: "dit",
     displayName: "DIT.ai",
