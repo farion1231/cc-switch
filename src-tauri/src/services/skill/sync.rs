@@ -198,11 +198,13 @@ impl SkillService {
                 }));
             }
         } else if destination.is_dir() {
-            if let (Ok(destination_hash), Ok(source_hash)) = (
-                Self::compute_pi_deployment_hash(destination),
-                Self::compute_pi_deployment_hash(source),
-            ) {
-                if destination_hash == source_hash {
+            if let Ok(destination_hash) = Self::compute_pi_deployment_hash(destination) {
+                let matches_source = Self::compute_pi_deployment_hash(source)
+                    .is_ok_and(|source_hash| destination_hash == source_hash);
+                let matches_recorded = !matches_source
+                    && Self::recorded_copy_hash(destination).as_deref()
+                        == Some(destination_hash.as_str());
+                if matches_source || matches_recorded {
                     return Ok(Some(PiSkillDeployment::Copy {
                         expected_hash: destination_hash,
                     }));
@@ -223,8 +225,15 @@ impl SkillService {
         app: &AppType,
     ) -> Result<()> {
         match Self::inspect_pi_skill_destination(source, destination, directory, app)? {
-            Some(_) => Self::remove_path(destination),
-            None => Ok(()),
+            Some(_) => {
+                Self::remove_path(destination)?;
+                Self::clear_copy_hash(destination);
+                Ok(())
+            }
+            None => {
+                Self::clear_copy_hash(destination);
+                Ok(())
+            }
         }
     }
 
@@ -264,6 +273,7 @@ impl SkillService {
                 } else {
                     Self::remove_path(destination)?;
                     Self::create_symlink(source, destination)?;
+                    Self::clear_copy_hash(destination);
                 }
             }
             PiSkillDeployment::Copy { expected_hash } => {
@@ -375,6 +385,7 @@ impl SkillService {
                 // 优先尝试 symlink
                 match Self::create_symlink(&source, &dest) {
                     Ok(()) => {
+                        Self::clear_copy_hash(&dest);
                         log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
                         return Ok(());
                     }
@@ -395,6 +406,7 @@ impl SkillService {
                     Self::remove_path(&dest)?;
                 }
                 Self::create_symlink(&source, &dest)?;
+                Self::clear_copy_hash(&dest);
                 log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
             }
             SyncMethod::Copy => {
@@ -468,19 +480,30 @@ impl SkillService {
             let _ = Self::remove_path(&tmp);
             return Err(err);
         }
+        let copied_hash = Self::compute_pi_deployment_hash(&tmp).ok();
 
-        if dest.exists() || Self::is_symlink(dest) {
+        let removed_dest = if dest.exists() || Self::is_symlink(dest) {
             Self::remove_path(dest)?;
-        }
+            true
+        } else {
+            false
+        };
 
         fs::rename(&tmp, dest).with_context(|| {
             let _ = Self::remove_path(&tmp);
+            if removed_dest {
+                Self::clear_copy_hash(dest);
+            }
             format!(
                 "替换 Skill 目录失败: {} -> {}",
                 tmp.display(),
                 dest.display()
             )
         })?;
+
+        if let Some(hash) = copied_hash {
+            Self::record_copy_hash(dest, &hash);
+        }
 
         Ok(())
     }
@@ -559,7 +582,10 @@ impl SkillService {
                 Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
             }
             Self::remove_path(&skill_path)?;
+            Self::clear_copy_hash(&skill_path);
             log::debug!("Skill {directory} 已从 {app:?} 删除");
+        } else {
+            Self::clear_copy_hash(&skill_path);
         }
 
         Ok(())
@@ -585,7 +611,10 @@ impl SkillService {
     /// 「立即重新同步」：按数据库里的开关和当前同步方式，把 Skill 重新投影到各应用目录，
     /// 逐应用报告结果（Claude Desktop、OpenClaw、Pi、Omp 不由这里同步，不在结果里）。
     pub fn resync_all_apps(db: &Arc<Database>) -> Vec<SkillAppSyncOutcome> {
-        let _state_guard = skill_state_read_guard();
+        let _state_guard = skill_state_write_guard();
+        if let Err(err) = Self::refresh_local_skill_metadata_unlocked(db) {
+            log::warn!("重新同步前刷新本地 Skill 元数据失败: {err:#}");
+        }
         AppType::all()
             .filter(Self::is_sync_managed_app)
             .map(|app| {
@@ -652,12 +681,14 @@ impl SkillService {
                 if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
                     if !skill.apps.is_enabled_for(app) {
                         Self::remove_path(&path)?;
+                        Self::clear_copy_hash(&path);
                     }
                     continue;
                 }
 
                 if Self::is_symlink_to_ssot(&path, &ssot_dir) {
                     Self::remove_path(&path)?;
+                    Self::clear_copy_hash(&path);
                 }
             }
         }
@@ -713,6 +744,8 @@ impl SkillService {
             return Ok(0);
         }
 
+        let copy_state = Self::load_copy_state_snapshot();
+        let mut baseline = Vec::new();
         let mut repaired = 0usize;
         for raw_dir in agy_dirs {
             let directory = match Self::require_valid_directory(&raw_dir) {
@@ -724,6 +757,17 @@ impl SkillService {
             };
             let dest = app_dir.join(&directory);
             if !Self::is_symlink(&dest) {
+                if dest.is_dir() && !copy_state.contains_key(&Self::copy_state_key(&dest)) {
+                    let source = ssot_dir.join(&directory);
+                    if let (Ok(dest_hash), Ok(source_hash)) = (
+                        Self::compute_pi_deployment_hash(&dest),
+                        Self::compute_pi_deployment_hash(&source),
+                    ) {
+                        if dest_hash == source_hash {
+                            baseline.push((dest, dest_hash));
+                        }
+                    }
+                }
                 continue;
             }
             match Self::sync_to_app_dir(&directory, &AppType::Agy) {
@@ -742,6 +786,7 @@ impl SkillService {
                 }
             }
         }
+        Self::record_copy_hashes(&baseline);
         Ok(repaired)
     }
 }

@@ -24,6 +24,7 @@ use crate::error::format_skill_error;
 use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 
 mod backup;
+mod copy_state;
 mod discovery;
 mod download;
 mod repo;
@@ -1591,6 +1592,7 @@ impl SkillService {
             let native_dir = Self::get_distinct_app_skills_dir(&ssot, app)?;
             let native = native_dir.join(&directory);
             Self::ensure_pi_skill_destination_matches(&source, &native, &directory, app)?;
+            let previous_copy_hash = Self::recorded_copy_hash(&native);
             fs::create_dir_all(&native_dir)?;
             let staging = tempfile::Builder::new()
                 .prefix(".cc-switch-toggle-")
@@ -1627,9 +1629,19 @@ impl SkillService {
                     Self::remove_path(&native)?;
                 }
                 if existed {
-                    fs::rename(previous, native)?;
+                    fs::rename(previous, &native)?;
+                    if let Some(hash) = previous_copy_hash {
+                        Self::record_copy_hash(&native, &hash);
+                    } else {
+                        Self::clear_copy_hash(&native);
+                    }
+                } else {
+                    Self::clear_copy_hash(&native);
                 }
                 return Err(error);
+            }
+            if !enabled {
+                Self::clear_copy_hash(&native);
             }
             return Ok(());
         }
@@ -1911,6 +1923,7 @@ impl SkillService {
 
             // 保存到数据库
             db.save_skill(&skill)?;
+            Self::record_existing_copy_baselines(&ssot_dir, &ssot_skill_dir, &skill);
 
             imported.push(skill);
         }
@@ -2157,6 +2170,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         };
 
         db.save_skill(&skill)?;
+        SkillService::record_existing_copy_baselines(&ssot_dir, &ssot_path, &skill);
         count += 1;
     }
 
