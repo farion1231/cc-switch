@@ -3,6 +3,7 @@ pub mod content;
 #[cfg(windows)]
 pub(crate) mod hermes_wsl;
 pub(crate) mod index_lock;
+pub mod meta;
 pub mod model;
 pub mod providers;
 mod schema;
@@ -65,7 +66,7 @@ pub struct DeleteSessionOutcome {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let scan = scan_sessions_with_status();
+    let scan = scan_and_record();
     let sessions = scan.sessions.clone();
     *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
     sessions
@@ -78,7 +79,15 @@ static RECENT_SCAN: LazyLock<Mutex<Option<(Instant, SessionScan)>>> =
 const SCAN_REUSE_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn scan_for_index() -> SessionScan {
-    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_sessions_with_status)
+    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_and_record)
+}
+
+/// 完整扫描，结束后写一次元数据快照（spec「设计 3」）。快照以 GUI 的写入权写，
+/// 不受正文开关约束；写入失败只记日志，扫描结果照常返回。
+fn scan_and_record() -> SessionScan {
+    let scan = scan_sessions_with_status();
+    meta::record_app_snapshot(&scan);
+    scan
 }
 
 fn take_recent_scan(

@@ -442,7 +442,7 @@ pub enum Access {
 }
 
 /// GUI 进程的写入权：它独占写入，取租约的等待上限与同步相同
-const APP_ACCESS: Access = Access::Writer {
+pub(super) const APP_ACCESS: Access = Access::Writer {
     lease_wait: SYNC_LEASE_WAIT,
 };
 
@@ -505,11 +505,11 @@ fn lease_for(path: &Path, access: Access) -> Result<ProcessLease, IndexError> {
     }
 }
 
-fn format_version(conn: &Connection) -> rusqlite::Result<i64> {
+pub(super) fn format_version(conn: &Connection) -> rusqlite::Result<i64> {
     conn.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
-fn refuse_newer(found: i64) -> Result<(), IndexError> {
+pub(super) fn refuse_newer(found: i64) -> Result<(), IndexError> {
     if found > INDEX_VERSION {
         return Err(IndexError::Newer {
             found,
@@ -530,7 +530,7 @@ fn check_reader_format(conn: &Connection) -> Result<(), IndexError> {
 }
 
 pub struct SessionIndex {
-    conn: Connection,
+    pub(super) conn: Connection,
     generation: Arc<()>,
 }
 
@@ -559,7 +559,7 @@ impl SessionIndex {
         Self::init(conn, schema, || lease_for(path, access).map(Some))
     }
 
-    fn open_reader(path: &Path) -> rusqlite::Result<Self> {
+    pub(super) fn open_reader(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -655,7 +655,7 @@ impl SessionIndex {
 
     /// 幂等的整个写事务：每次尝试都是一个完整的 [`write_transaction`]，遇到 BUSY 时
     /// 按 [`retry_busy`] 整体重来。只能用于整体重放结果不变的事务。
-    fn idempotent_write<T>(
+    pub(super) fn idempotent_write<T>(
         &self,
         mut work: impl FnMut(&Connection) -> rusqlite::Result<T>,
     ) -> rusqlite::Result<T> {
@@ -1086,7 +1086,7 @@ fn delete_rows(conn: &Connection, source_id: i64) -> rusqlite::Result<()> {
 
 // Ordinary readers/writers share this guard. Initialization and deletion take
 // it exclusively, so Windows can close readers before unlinking the cache and its WAL files.
-static INDEX_LIFETIME: RwLock<()> = RwLock::new(());
+pub(super) static INDEX_LIFETIME: RwLock<()> = RwLock::new(());
 
 const SEARCH_CANCELLED: &str = "Session content search cancelled";
 const SEARCH_PROGRESS_OPS: i32 = 1_000;
@@ -1218,7 +1218,7 @@ pub fn cancel_search(id: &str) {
     SEARCH_REQUESTS.lock_recover().cancel(id);
 }
 
-static INDEX: LazyLock<Mutex<Option<SessionIndex>>> = LazyLock::new(|| Mutex::new(None));
+pub(super) static INDEX: LazyLock<Mutex<Option<SessionIndex>>> = LazyLock::new(|| Mutex::new(None));
 static STATUS: LazyLock<Mutex<IndexStatus>> = LazyLock::new(|| Mutex::new(IndexStatus::default()));
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static RERUN: AtomicBool = AtomicBool::new(false);
@@ -1254,8 +1254,8 @@ fn with_index_in<T>(
     with_index_access(slot, path, is_enabled, APP_ACCESS, f).map_err(|error| error.to_string())
 }
 
-/// 用常驻写连接执行 `f`，必要时先打开（按两层版本策略检查，见 [`SessionIndex::open_with`]）。
-/// [`Access::ReadOnly`] 不打开写连接，直接返回 [`IndexError::ReadOnly`]。
+/// 正文写入：「搜索消息正文」开关关闭时返回 [`IndexError::Disabled`]，不碰磁盘；
+/// 其余同 [`with_open_index`]。
 ///
 /// 开关必须在持有锁之后检查：关闭功能时 [`clear`] 在同一把锁里清空正文，
 /// 锁外检查的话，已经通过检查、正在等锁的后台写入会在清空之后把正文重新写进去
@@ -1264,6 +1264,34 @@ fn with_index_access<T>(
     path: &Path,
     is_enabled: impl Fn() -> bool,
     access: Access,
+    f: impl FnOnce(&mut SessionIndex) -> rusqlite::Result<T>,
+) -> Result<T, IndexError> {
+    with_open_index(
+        slot,
+        path,
+        access,
+        || {
+            if is_enabled() {
+                Ok(())
+            } else {
+                Err(IndexError::Disabled)
+            }
+        },
+        f,
+    )
+}
+
+/// 用常驻写连接执行 `f`，必要时先打开（按两层版本策略检查，见 [`SessionIndex::open_with`]）。
+/// [`Access::ReadOnly`] 不打开写连接，直接返回 [`IndexError::ReadOnly`]。
+///
+/// 本身不看「搜索消息正文」开关：元数据（`session_meta`）的读写不受开关约束，直接调用它；
+/// 正文写入经 [`with_index_access`]。`gate` 在持有索引槽的锁之后、打开库之前调用一次，
+/// 返回错误时什么也不做，原样返回这个错误。
+pub(super) fn with_open_index<T>(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    access: Access,
+    gate: impl FnOnce() -> Result<(), IndexError>,
     f: impl FnOnce(&mut SessionIndex) -> rusqlite::Result<T>,
 ) -> Result<T, IndexError> {
     if access == Access::ReadOnly {
@@ -1287,9 +1315,7 @@ fn with_index_access<T>(
         None
     };
     let mut guard = slot.lock_recover();
-    if !is_enabled() {
-        return Err(IndexError::Disabled);
-    }
+    gate()?;
     if guard.is_none() {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
@@ -1490,7 +1516,7 @@ pub fn clear() -> Result<(), String> {
 /// `session_meta`、心跳和不认识的表、列、key 都不动，文件也不删。提交后尽力 VACUUM 一次，
 /// 失败只记日志。库文件不存在时什么也不做；格式版本更高时报 [`IndexError::Newer`]，不改动。
 /// 常驻写连接一并关掉（功能关闭后不再需要），同步进度复位。
-fn clear_in(
+pub(super) fn clear_in(
     slot: &Mutex<Option<SessionIndex>>,
     status: &Mutex<IndexStatus>,
     path: &Path,
