@@ -1,0 +1,259 @@
+---
+name: cc-switch-sessions
+description: Search and read the user's past AI coding agent conversations (Claude Code, Codex, Gemini and others) stored on this machine, using the cc-switch-sessions command. Use it when the user refers to an earlier discussion, asks "did we talk about X", wants the context of a past decision, or when you need what was said in another session of the same project.
+---
+
+# cc-switch-sessions
+
+`cc-switch-sessions` is the command-line companion of CC Switch. It reads the history of conversations that the user had with AI coding agents on this machine, across agents (`providerId` tells which one), and prints JSON.
+
+This file is the authoritative source of the JSON contract. The tables below are checked against the CLI's golden outputs by a test; any change to a field, an error code or `schemaVersion` must change this file, the golden files and the code together.
+
+## When to use it
+
+- The user mentions an earlier conversation ("what did we decide about the cache last week?").
+- You need prior discussion about the current project that is not in your context.
+- You want the exact wording around a hit, not just a summary.
+
+What it covers: the text that the user and the agent exchanged, in sessions stored on this machine. It does not include tool calls, tool output, file contents or text injected by the agent harness. Matching is a case-insensitive substring match, not a semantic search: search for distinctive words that were actually used.
+
+## Invocation
+
+```
+cc-switch-sessions [global options] <command> [options]
+```
+
+Global options (they may appear anywhere on the command line):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--config-dir <dir>` | the directory the CC Switch app uses | Use another CC Switch config directory. Normally not needed. |
+| `--json` | on | Print one JSON document. |
+| `--jsonl` | off | Print one JSON object per line: the results first, then one summary line. |
+| `-h`, `--help` | | Print help to stdout, exit 0. |
+| `--version` | | Print `cc-switch-sessions <version>` (plain text), exit 0. |
+
+Output goes to stdout, compact, ending in a newline. Optional fields whose value is empty are omitted, so test for presence. When a command fails, stdout holds an error document (see Errors) and stderr one human-readable line.
+
+### list
+
+Lists sessions from the saved session list, newest activity first.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--provider <id>` | all | Only this provider. Repeatable. |
+| `--project <dir>` | none | Sessions whose project directory is this directory or below it. A relative path is resolved against the current directory. |
+| `--since <time>` | none | Last active at or after this time. |
+| `--until <time>` | none | Last active at or before this time. |
+| `--limit <n>` | 50 | Maximum number of sessions. |
+| `--refresh` | off | Rescan the sessions first. |
+
+`<time>` is RFC 3339 (`2026-03-06T21:50:00Z`), a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d`, meaning that long ago). The time of a session is its last activity, or its creation time when that is unknown.
+
+If the session list has never been saved, `list` scans by itself. With `--refresh`, or in that case, the result is always a fresh scan.
+
+### sync
+
+Rescans the sessions and updates the saved list; when message content search is enabled, also updates the content index (no time limit). It takes no options. Use it when `search` reports `index_not_built`, or to refresh before a long series of searches.
+
+### search
+
+`cc-switch-sessions search <query>` finds sessions whose messages contain the query text.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--provider`, `--project`, `--since`, `--until` | as for `list` | Same filters. |
+| `--limit <n>` | 20 | Maximum number of sessions returned; values above 200 are cut to 200. |
+| `--rank <recent\|bm25>` | `recent` | `recent` orders by last activity; `bm25` orders by text relevance. |
+| `--exclude-session <id>` | none | Drop the session whose `sessionId` or `sourcePath` equals this value exactly. Repeatable. |
+| `--no-sync` | off | Do not update the index before searching. |
+| `--sync-timeout <seconds>` | 10 | Time limit for the update before searching. The source being parsed when the limit is reached is finished first. |
+
+Searching requires "message content search" to be turned on in CC Switch (Sessions page). It cannot be turned on from the command line. Before searching, the command brings the index up to date when it can; the `sync` field of the result says what happened and `stale` says whether the result may be out of date.
+
+### show
+
+Reads the messages of one session directly from its file. It does not need the content index and works when message content search is off.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--provider <id>` with `--source <sourcePath>` | | Name the session by the `providerId` and `sourcePath` of a `list` or `search` result. |
+| `--session <id>` | | Name the session by `sessionId`, looked up in the saved session list. `--provider` narrows the lookup. Do not combine with `--source`. |
+| `--around <messageIndex>` | none | Return a window centred on this message. If it is not a visible message, the next visible one is used. Cannot be combined with `--offset`. |
+| `-n <n>` | 3 with `--around`, 20 otherwise | With `--around`: messages on each side. Otherwise: page size (at least 1). |
+| `--offset <k>` | 0 | Without `--around`: index of the first message of the page, counted over visible messages. |
+| `--max-chars <n>` | 4000 | Cut each message to this many characters; 0 means no cut. |
+
+Visible messages are the user and assistant text messages (the same set that `search` covers). `messageIndex` is the message's position in the whole session and is the same number that `search` reports in `snippets[].messageIndex`.
+
+## Output contract
+
+Every JSON document has `schemaVersion`.
+
+Current schema version: `1`
+
+Compatible additions (new optional fields) do not change it; it changes whenever a field is removed or retyped or its meaning changes. Check it and fail loudly if it is not the one you were written for.
+
+With `--jsonl`, `list`, `search` and `show` print the result elements one per line (`sessions`, `hits`, `messages` respectively) and then a final summary line holding `schemaVersion` and the remaining fields. `sync` and errors are a single line.
+
+### Output: envelope
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schemaVersion` | number | Version of this contract. |
+
+### Output: session
+
+Used by `list` (each element of `sessions`), by `search` (the base of each element of `hits`) and by `show` (`session`).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `providerId` | string | The agent: for example `claude`, `codex`, `gemini`. |
+| `sessionId` | string | The agent's own session id. |
+| `title` | string, optional | |
+| `summary` | string, optional | |
+| `projectDir` | string, optional | Directory the session ran in. |
+| `createdAt` | number, optional | Milliseconds since the Unix epoch. |
+| `lastActiveAt` | number, optional | Milliseconds since the Unix epoch. |
+| `sourcePath` | string, optional | Pass to `show --source`. |
+| `resumeCommand` | string, optional | Command line that resumes the session in its agent. |
+
+For `show --provider ... --source ...` on a session that is not in the saved list, `session` holds only `providerId` and `sourcePath`.
+
+### Output: list
+
+| Field | Type | Meaning |
+|---|---|---|
+| `sessions` | array of session | |
+| `total` | number | Sessions matching the filters, before `--limit`. |
+| `truncated` | boolean | True when `--limit` cut the list. |
+| `scannedAt` | number, optional | When this list was scanned (milliseconds). |
+
+### Output: search
+
+| Field | Type | Meaning |
+|---|---|---|
+| `query` | string | The query as searched. |
+| `rank` | `"recent"` or `"bm25"` | The order actually used. |
+| `hits` | array | Session fields (above) plus `matchCount` and `snippets`. |
+| `hits[].matchCount` | number | Matching messages in this session. |
+| `hits[].snippets` | array | Excerpts of matching messages. Their order is not significant. |
+| `snippets[].messageIndex` | number | Position of the message; use with `show --around`. |
+| `snippets[].role` | `"user"` or `"assistant"` | Who wrote the message. |
+| `snippets[].text` | string | Excerpt of the message. |
+| `snippets[].highlights` | array of object | Match ranges in `text`. |
+| `highlights[].start` | number | Start offset in `text`, in UTF-16 code units. |
+| `highlights[].end` | number | End offset (exclusive), in UTF-16 code units. |
+| `totalSessions` | number | Sessions with a match, before `--limit`. |
+| `totalMatches` | number | Matching messages in total. |
+| `truncated` | boolean | True when `--limit` cut the hits. |
+| `sync` | string | What happened before searching: `completed`, `timed_out`, `skipped_app_running`, `skipped_flag` or `skipped_busy`. |
+| `stale` | boolean | The result may not include the newest messages. |
+| `syncedAt` | number, optional | When the content index was last fully synced (milliseconds). |
+
+`stale` is true when `sync` is `timed_out`, or when `sync` is not `completed` and `syncedAt` is more than 15 minutes old. An empty `hits` array with no error means no match in the indexed text.
+
+### Output: show
+
+| Field | Type | Meaning |
+|---|---|---|
+| `session` | session | See above. |
+| `messages` | array | The selected messages, in order. |
+| `messages[].messageIndex` | number | Position in the whole session. |
+| `messages[].role` | `"user"` or `"assistant"` | |
+| `messages[].text` | string | Possibly cut by `--max-chars`. |
+| `messages[].ts` | number, optional | Message time (milliseconds). |
+| `messages[].truncated` | boolean | True when `text` was cut by `--max-chars`. |
+| `totalMessages` | number | Visible messages in the session. |
+| `nextOffset` | number, optional | Present when a next page exists; pass it as `--offset`. Never present with `--around`. |
+
+### Output: sync
+
+| Field | Type | Meaning |
+|---|---|---|
+| `sessions` | number | Sessions found by the scan. |
+| `incompleteProviders` | array of string | Providers whose scan was incomplete; their older entries are kept. |
+| `written` | boolean | Whether the saved list was updated. |
+| `content` | object | Result of the content index update. |
+| `content.status` | `"synced"` or `"disabled"` | `disabled`: message content search is off, only the session list was updated. |
+| `content.changed` | number, only when `synced` | Sources whose content was re-read. |
+| `content.total` | number, only when `synced` | Sources in the content index. |
+| `durationMs` | number | |
+
+## Errors and exit codes
+
+On failure stdout holds `{"schemaVersion":1,"error":{"code":"...","message":"..."}}`. `message` is for humans; branch on `code` or on the exit code.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `error` | object | Present only on failure. |
+| `error.code` | string | One of the codes below. |
+| `error.message` | string | Human-readable explanation. |
+
+| Exit code | `error.code` | When | What to do |
+|---|---|---|---|
+| 0 | none | Success, including a search without matches. | |
+| 1 | `internal` | A read or write failed, or the index is damaged beyond repair. | Report the message to the user; do not retry in a loop. |
+| 2 | `usage` | Bad arguments, unknown command, bad time format. | Fix the command line. |
+| 3 | `content_search_disabled` | `search` while message content search is off. | Ask the user to turn on message content search on the Sessions page of CC Switch. You cannot enable it. `list` and `show` still work. |
+| 3 | `index_not_built` | Message content search is on but the content index was never fully built. | Run `cc-switch-sessions sync`, then search again. |
+| 4 | `not_found` | `show` found no such session, or the source cannot be read as a session. | Check the id or `sourcePath`; try `list --refresh`. |
+| 4 | `ambiguous_session` | `show --session` matched several sessions. | Repeat with `--provider` and `--source` from the candidates in `message`. |
+| 5 | `index_owned_by_app` | `sync` while the CC Switch app is running (or started meanwhile). | Nothing to do: the app keeps the index current. Use `search` as is. |
+| 5 | `index_busy` | `sync` while another command line process is writing the index. | Wait a little and retry. |
+| 6 | `index_newer` | The index was created by a newer CC Switch. | Tell the user to upgrade this command; do not retry. |
+
+## Examples
+
+Find the latest discussion of a topic in the current project, newest first:
+
+```
+cc-switch-sessions search "rollout" --project .
+```
+
+Search every project but leave out the session you are running in (pass your own session id, or its `sourcePath`):
+
+```
+cc-switch-sessions search "rollout" --exclude-session <current-session-id>
+```
+
+Only recent history, one agent:
+
+```
+cc-switch-sessions search "migration" --provider claude --since 7d --limit 5
+```
+
+List what happened in a project this month:
+
+```
+cc-switch-sessions list --project /path/to/project --since 2026-03-01
+```
+
+Read the context of a hit. Take `providerId`, `sourcePath` and a `snippets[].messageIndex` from the search result:
+
+```
+cc-switch-sessions show --provider claude --source <sourcePath> --around <messageIndex> -n 3
+```
+
+Or by session id, from a `list` or `search` result:
+
+```
+cc-switch-sessions show --session <sessionId> --around <messageIndex>
+```
+
+Read a session page by page; repeat with `nextOffset` while it is present:
+
+```
+cc-switch-sessions show --session <sessionId> --offset 0 -n 20 --max-chars 1000
+```
+
+Build the content index when `search` fails with `index_not_built`:
+
+```
+cc-switch-sessions sync
+cc-switch-sessions search "rollout"
+```
+
+### Reading `stale`
+
+If `stale` is true, the newest messages may be missing. The text of `sync` says why: `timed_out` (the update did not finish in `--sync-timeout`; run `sync` or raise the limit), `skipped_busy` (another process is updating), `skipped_app_running` (the app is responsible for the index and may lag by minutes), `skipped_flag` (you passed `--no-sync`). If a recent conversation is what you need and the result is stale, say so to the user instead of concluding that nothing was discussed, or read the session you suspect directly with `show`.

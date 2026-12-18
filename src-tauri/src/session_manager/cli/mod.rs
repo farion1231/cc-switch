@@ -8,6 +8,8 @@
 
 mod args;
 mod config_dir;
+#[cfg(test)]
+mod contract_tests;
 mod list;
 mod output;
 mod search;
