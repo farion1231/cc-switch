@@ -35,13 +35,13 @@ import {
   ArrowUpCircle,
   ChevronDown,
   Download,
+  ExternalLink,
   GripVertical,
   Info,
   LayoutGrid,
   Loader2,
   MoreHorizontal,
   RefreshCw,
-  Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
@@ -92,9 +92,9 @@ import {
 } from "@/components/ui/select";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import {
+  appListName,
   APP_DISPLAY_NAME,
   AppGlyph,
-  type AppGlyphBadge,
 } from "@/components/shell/AppGlyph";
 import { ToolUpgradeConfirmDialog } from "@/components/settings/ToolUpgradeConfirmDialog";
 import {
@@ -104,6 +104,7 @@ import {
 import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
 import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
 import {
+  DESKTOP_DOWNLOADS,
   isDesktopInstallApp,
   type DesktopInstallApp,
   type InstallApp,
@@ -139,12 +140,11 @@ const ROW_BY_APP = Object.fromEntries([
 ]) as Record<AppId, Row>;
 
 const alphabeticalAppOrder = (Object.keys(ROW_BY_APP) as AppId[]).sort(
-  (left, right) =>
-    APP_DISPLAY_NAME[left].localeCompare(APP_DISPLAY_NAME[right], "en"),
+  (left, right) => appListName(left).localeCompare(appListName(right), "en"),
 );
 
 type RowSection = {
-  key: "all" | "installed" | "notInstalled";
+  key: "all" | "unknown" | "installed" | "notInstalled";
   title: string;
   rows: Row[];
 };
@@ -181,10 +181,10 @@ type DragHandle = {
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
 
-// 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
+// 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值。
 // 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px] items-center gap-x-4";
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -199,7 +199,7 @@ function formatCheckedAt(timestamp: number, locale: string): string {
 }
 
 /**
- * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 在侧栏显示的开关 + 「⋯」菜单（卸载）。
+ * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 在侧栏显示的开关。
  * 隐藏一个应用只影响界面（侧栏、MCP / Skills 的列、提示词和会话的下拉），配置照常同步。
  */
 export function AppsPage() {
@@ -359,7 +359,8 @@ export function AppsPage() {
     staleTime: 30_000,
   });
   const {
-    data: agyDesktopStatus,
+    data: cachedAgyDesktopStatus,
+    isError: agyDesktopFailed,
     isPending: isAgyDesktopStatusPending,
     refetch: refetchAgyDesktopStatus,
   } = useQuery({
@@ -368,7 +369,8 @@ export function AppsPage() {
     staleTime: 30_000,
   });
   const {
-    data: dshDesktopStatus,
+    data: cachedDshDesktopStatus,
+    isError: dshDesktopFailed,
     isPending: isDshDesktopStatusPending,
     refetch: refetchDshDesktopStatus,
   } = useQuery({
@@ -377,25 +379,78 @@ export function AppsPage() {
     staleTime: 30_000,
   });
 
+  const agyDesktopStatus = agyDesktopFailed
+    ? undefined
+    : cachedAgyDesktopStatus;
+  const dshDesktopStatus = dshDesktopFailed
+    ? undefined
+    : cachedDshDesktopStatus;
+
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
-  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
+  const { installedApps, notInstalledApps, hasInstalledGrouping } =
     useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
-  const appOrder = orderAppIds(settings?.appOrder);
+  const appOrder = settings?.appOrder?.length
+    ? orderAppIds(settings.appOrder)
+    : alphabeticalAppOrder;
   const toRow = (app: AppId): Row =>
     app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app];
+  // 冷启动时沿用缓存顺序，只有探测结束后才能把失败与未安装分开。
+  const uncertain = appOrder.filter((app) => {
+    const row = toRow(app);
+    if (
+      row.kind === "tool" &&
+      tools.installationsByTool[row.tool].detectionUnknown &&
+      resolveCliInstalledStatus(row.tool, tools) !== true &&
+      !(
+        app === "qoder" &&
+        resolveCliInstalledStatus(otherQoderTool, tools) === true
+      ) &&
+      !(row.tool === "dsh" && dshDesktopStatus?.installed) &&
+      !(row.tool === "agy" && agyDesktopStatus?.installed)
+    )
+      return true;
+    if (app !== "agy" && app !== "dsh") return false;
+    if (installedApps.includes(app)) {
+      const failed = app === "agy" ? agyDesktopFailed : dshDesktopFailed;
+      return failed && !resolveCliInstalledStatus(app, tools);
+    }
+    const pending =
+      app === "agy" ? isAgyDesktopStatusPending : isDshDesktopStatusPending;
+    if (pending || tools.isLoadingTools || tools.loadingTools[app])
+      return false;
+    const info = tools.toolVersionByName.get(app);
+    return (
+      !(app === "agy" ? agyDesktopStatus : dshDesktopStatus) ||
+      !info ||
+      Boolean(info.error)
+    );
+  });
+  const installedOrder = appOrder.filter(
+    (app) => installedApps.includes(app) && !uncertain.includes(app),
+  );
   const sections: RowSection[] = !hasInstalledGrouping
     ? [
         {
           key: "all",
           title: t("appsPage.columnApp"),
-          rows: orderedApps.map(toRow),
+          rows: appOrder.map(toRow),
         },
       ]
     : (
         [
-          { key: "installed", apps: installedApps },
-          { key: "notInstalled", apps: notInstalledApps },
+          {
+            key: "installed",
+            apps: installedOrder,
+          },
+          { key: "unknown", apps: uncertain },
+          {
+            key: "notInstalled",
+            apps: alphabeticalAppOrder.filter(
+              (app) =>
+                notInstalledApps.includes(app) && !uncertain.includes(app),
+            ),
+          },
         ] as const
       )
         .map(({ key, apps }) => ({
@@ -403,7 +458,9 @@ export function AppsPage() {
           title: t(
             key === "installed"
               ? "appsPage.sectionInstalled"
-              : "appsPage.sectionNotInstalled",
+              : key === "unknown"
+                ? "appsPage.componentUnknown"
+                : "appsPage.sectionNotInstalled",
             { count: apps.length },
           ),
           rows: apps.map(toRow),
@@ -435,8 +492,10 @@ export function AppsPage() {
     return () => observer.disconnect();
   }, [sectionLayoutKey]);
 
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const [installCommandsFor, setInstallCommandsFor] = useState<{
     tool: InstallApp;
+    trigger?: HTMLButtonElement;
     manualUpdate?: boolean;
   } | null>(null);
   const [uninstallCommandsFor, setUninstallCommandsFor] = useState<{
@@ -483,7 +542,7 @@ export function AppsPage() {
       checked={visibleApps[app]}
       disabled={!settings || (visibleApps[app] && visibleCount <= 1)}
       onCheckedChange={(checked) => setVisible(app, checked)}
-      aria-label={t("appsPage.showInSidebar", { name: APP_DISPLAY_NAME[app] })}
+      aria-label={t("appsPage.showInSidebar", { name: appListName(app) })}
     />
   );
 
@@ -510,13 +569,19 @@ export function AppsPage() {
     }),
   );
 
-  // 在整份顺序里移动：组内两行之间夹着的别组应用相对次序不变
+  // 只重排已安装的槽位，避免首次拖动把侧栏里其他应用也改为字母序。
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!settings || !over || active.id === over.id) return;
-    const oldIndex = appOrder.indexOf(active.id as AppId);
-    const newIndex = appOrder.indexOf(over.id as AppId);
+    const oldIndex = installedOrder.indexOf(active.id as AppId);
+    const newIndex = installedOrder.indexOf(over.id as AppId);
     if (oldIndex === -1 || newIndex === -1) return;
-    saveAppOrder(arrayMove(appOrder, oldIndex, newIndex));
+    const reordered = arrayMove(installedOrder, oldIndex, newIndex);
+    let index = 0;
+    saveAppOrder(
+      orderAppIds(settings.appOrder).map((app) =>
+        installedOrder.includes(app) ? reordered[index++] : app,
+      ),
+    );
   };
 
   const saveAppOrder = (next: AppId[]) => {
@@ -533,7 +598,9 @@ export function AppsPage() {
       variant="neutral"
       size="compact"
       disabled={app === "claude-desktop" && desktopInstalling}
-      onClick={() => setInstallCommandsFor({ tool: app })}
+      onClick={(event) =>
+        setInstallCommandsFor({ tool: app, trigger: event.currentTarget })
+      }
     >
       {app === "claude-desktop" && desktopInstalling ? (
         <Loader2 className="size-3.5 motion-safe:animate-spin" />
@@ -543,93 +610,6 @@ export function AppsPage() {
       {t("settings.toolInstall")}
     </Button>
   );
-
-  const renderCompanionDesktopSubRow = ({
-    app,
-    title,
-    helpKey,
-    status,
-    isPending,
-  }: {
-    app: "agy" | "dsh";
-    title: string;
-    helpKey: string;
-    status: DesktopAppStatus | undefined;
-    isPending: boolean;
-  }) => (
-    <div
-      data-desktop-subrow={app}
-      className={cn(
-        APP_ROW_GRID,
-        "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-4">
-        <AppGlyph
-          app={app}
-          size={20}
-          badge="desktop"
-          badgeClassName="bg-surface"
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
-            <span className="truncate">{title}</span>
-          </div>
-          {status?.installPath && (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-              <span
-                className="min-w-0 truncate font-mono"
-                title={status.installPath}
-              >
-                {status.installPath}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="text-end">
-        <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-          {isPending ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
-          ) : status?.supported === false ? (
-            t("appsPage.desktopUnsupported")
-          ) : status?.installed ? (
-            status.version ? (
-              <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-                {status.version}
-              </span>
-            ) : (
-              t("appsPage.desktopConnected")
-            )
-          ) : (
-            t("appsPage.notDetected")
-          )}
-          <HelpTip title={title} align="end">
-            {t(helpKey)}
-          </HelpTip>
-        </span>
-      </div>
-      <div />
-      <div />
-      <div />
-    </div>
-  );
-
-  const agyDesktopSubRow = renderCompanionDesktopSubRow({
-    app: "agy",
-    title: "Antigravity Desktop",
-    helpKey: "appsPage.agyDesktopHelp",
-    status: agyDesktopStatus,
-    isPending: isAgyDesktopStatusPending,
-  });
-
-  const dshDesktopSubRow = renderCompanionDesktopSubRow({
-    app: "dsh",
-    title: "DeepSeek Harness Desktop",
-    helpKey: "appsPage.dshDesktopHelp",
-    status: dshDesktopStatus,
-    isPending: isDshDesktopStatusPending,
-  });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
   const notConnectedLabel = (section: RowSection["key"]) =>
@@ -736,8 +716,8 @@ export function AppsPage() {
         key={rowKey(row)}
         tool={row.tool}
         tools={tools}
-        onInstall={(manualUpdate) =>
-          setInstallCommandsFor({ tool: row.tool, manualUpdate })
+        onInstall={(manualUpdate, trigger, tool = row.tool) =>
+          setInstallCommandsFor({ tool, manualUpdate, trigger })
         }
         onUninstall={(tool, path) => setPendingUninstall({ tool, path })}
         expanded={expanded[row.tool] ?? false}
@@ -751,16 +731,13 @@ export function AppsPage() {
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
-        subRow={
-          row.tool === qoderTool
-            ? qoderEditionSubRow
-            : row.tool === "agy" &&
-                (section !== "installed" || agyDesktopStatus?.installed)
-              ? agyDesktopSubRow
-              : row.tool === "dsh" &&
-                  (section !== "installed" || dshDesktopStatus?.installed)
-                ? dshDesktopSubRow
-                : undefined
+        subRow={row.tool === qoderTool ? qoderEditionSubRow : undefined}
+        companion={
+          row.tool === "agy"
+            ? { status: agyDesktopStatus, pending: isAgyDesktopStatusPending }
+            : row.tool === "dsh"
+              ? { status: dshDesktopStatus, pending: isDshDesktopStatusPending }
+              : undefined
         }
       />
     );
@@ -854,6 +831,7 @@ export function AppsPage() {
                     variant="quiet"
                     size="icon-compact"
                     className="h-8 w-8"
+                    ref={menuTrigger}
                     aria-label={t("appsPage.moreActions")}
                   >
                     <MoreHorizontal className="h-4 w-4" />
@@ -936,7 +914,6 @@ export function AppsPage() {
                 {t("appsPage.visibleHelp")}
               </HelpTip>
             </span>
-            <span />
           </div>
 
           {sections.map((section, index) => (
@@ -980,6 +957,13 @@ export function AppsPage() {
       {installCommandsFor && (
         <InstallCommandsDialog
           initialTool={installCommandsFor.tool}
+          onRestoreFocus={() => {
+            const trigger = installCommandsFor.trigger;
+            (trigger?.isConnected && !trigger.disabled
+              ? trigger
+              : menuTrigger.current
+            )?.focus();
+          }}
           qoderTool={qoderTool}
           workbuddyEdition={wbEdition}
           manualUpdateRequested={installCommandsFor.manualUpdate}
@@ -988,27 +972,30 @@ export function AppsPage() {
           }
           onClose={() => setInstallCommandsFor(null)}
           toolVersionByName={tools.toolVersionByName}
-          installationReports={tools.installReports}
+          installationReports={Object.fromEntries(
+            Object.entries(tools.installReports ?? {}).filter(
+              ([tool]) =>
+                !tools.installationsByTool[tool as ToolName].detectionUnknown,
+            ),
+          )}
           lastCheckedAt={tools.lastCheckedAt}
-          officialClaudeDesktop={Boolean(officialClaude)}
+          desktopStatuses={{ dsh: dshDesktopStatus, agy: agyDesktopStatus }}
+          isDetectionUnknown={(tool) =>
+            tools.installationsByTool[tool].detectionUnknown
+          }
           isAppInstalled={(app) => {
             if (app === "zcode") return false;
             if (app === "claude-desktop") {
               return Boolean(officialClaude || desktopStatus?.installed);
+            }
+            if (tools.installationsByTool[app].detectionUnknown) {
+              return resolveCliInstalledStatus(app, tools) === true;
             }
             const cliInstalled = resolveCliInstalledStatus(app, {
               toolVersionByName: tools.toolVersionByName,
               overviews: tools.overviews,
               installReports: tools.installReports,
             });
-            // 桌面版装在本机，说明不了 WSL 里装没装
-            if (
-              cliInstalled === false &&
-              tools.toolVersionByName.get(app)?.env_type !== "wsl"
-            ) {
-              if (app === "agy") return Boolean(agyDesktopStatus?.installed);
-              if (app === "dsh") return Boolean(dshDesktopStatus?.installed);
-            }
             return cliInstalled === true;
           }}
           onInstall={installFromChannel}
@@ -1074,24 +1061,20 @@ export function AppsPage() {
 
 function AppRow({
   app,
-  badge,
   name,
   meta,
   version,
   action,
   visibility,
-  menu,
   footer,
   subRow,
 }: {
   app: AppId;
-  badge?: AppGlyphBadge;
   name: React.ReactNode;
   meta?: React.ReactNode;
   version?: React.ReactNode;
   action?: React.ReactNode;
   visibility: React.ReactNode;
-  menu?: React.ReactNode;
   footer?: React.ReactNode;
   subRow?: React.ReactNode;
 }) {
@@ -1111,7 +1094,7 @@ function AppRow({
             "absolute start-0 top-3 flex h-10 w-4 cursor-grab items-center justify-center text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 active:cursor-grabbing",
             dragHandle.isDragging && "cursor-grabbing opacity-100",
           )}
-          aria-label={t("appsPage.dragHandle", { name: APP_DISPLAY_NAME[app] })}
+          aria-label={t("appsPage.dragHandle", { name: appListName(app) })}
           {...dragHandle.attributes}
           {...dragHandle.listeners}
         >
@@ -1120,12 +1103,7 @@ function AppRow({
       )}
       <div className={cn(APP_ROW_GRID, "min-h-10")}>
         <div className="flex min-w-0 items-center gap-4">
-          <AppGlyph
-            app={app}
-            size={20}
-            badge={badge}
-            badgeClassName="bg-surface"
-          />
+          <AppGlyph app={app} size={20} badgeClassName="bg-surface" />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
               {name}
@@ -1145,7 +1123,6 @@ function AppRow({
           {action}
         </div>
         <div className="flex justify-end">{visibility}</div>
-        <div className="flex justify-end">{menu}</div>
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
       {subRow}
@@ -1161,6 +1138,39 @@ function Pill({ children }: { children: React.ReactNode }) {
   );
 }
 
+function DesktopSummary({
+  version,
+  bundled,
+  hasBundled,
+  children,
+}: {
+  version: React.ReactNode;
+  bundled?: string | null;
+  hasBundled?: boolean;
+  children?: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <span className="font-mono text-caption">Desktop</span>
+      {children}
+      {version && (
+        <span className="font-mono text-caption text-fg-1">{version}</span>
+      )}
+      {(bundled || hasBundled) && (
+        <span className="text-caption text-fg-2">
+          {bundled
+            ? t("appsPage.bundledCliVersion", { version: bundled })
+            : t("appsPage.componentBundled")}
+        </span>
+      )}
+      <span className="text-caption text-fg-2">
+        {t("appsPage.desktopSelfUpdates")}
+      </span>
+    </>
+  );
+}
+
 function ToolRow({
   tool,
   tools,
@@ -1170,18 +1180,25 @@ function ToolRow({
   onToggleExpanded,
   visibility,
   subRow,
+  companion,
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
-  onInstall: (manualUpdate: boolean) => void;
+  onInstall: (
+    manualUpdate: boolean,
+    trigger: HTMLButtonElement,
+    owner?: ToolName,
+  ) => void;
   onUninstall: (tool: ToolName, path?: string) => void;
   expanded: boolean;
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
   subRow?: React.ReactNode;
+  companion?: { status?: DesktopAppStatus; pending: boolean };
 }) {
   const { t } = useTranslation();
   const installationPanelId = useId();
+  const componentId = useId();
   const queryClient = useQueryClient();
   const info = tools.toolVersionByName.get(tool);
   const report: ToolInstallationReport | undefined =
@@ -1225,33 +1242,46 @@ function ToolRow({
   const nativeReport = usesWsl ? undefined : report;
   const desktop = info?.desktop_installation;
   const {
+    copies: inspected,
+    overviewOnly,
     detectedInstalls,
+    primaryChanged,
+    detectionUnknown,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
-  const reportedInstalls = usesWsl
-    ? undefined
-    : (nativeReport?.installs ?? detectedInstalls);
+  const reportedInstalls =
+    usesWsl || detectionUnknown
+      ? undefined
+      : primaryChanged
+        ? inspected
+        : (detectedInstalls ?? inspected);
+  // 更新结果可能只含独立 CLI，不能据此覆盖正常的桌面版默认项。
+  const refreshedDsh =
+    tool === "dsh" &&
+    info?.desktop_managed &&
+    info.installed_but_broken &&
+    !usesWsl &&
+    !detectionUnknown &&
+    !installationUpdates.isError
+      ? installationUpdates.data
+      : undefined;
+  const refreshedDshDefault =
+    refreshedDsh?.length === 1
+      ? refreshedDsh[0].installation
+      : refreshedDsh?.find(({ installation }) => installation.is_path_default)
+          ?.installation;
   const defaultInstall =
+    refreshedDshDefault ??
     reportedInstalls?.find((install) => install.is_path_default) ??
     reportedInstalls?.[0];
-  const inspected =
-    !usesWsl && installationUpdates.data?.length
-      ? installationUpdates.data.map((row) => row.installation)
-      : (detectedInstalls ?? []);
   const installs = desktop
     ? inspected.filter((install) => install.source !== "desktop")
     : inspected;
   const otherEdition =
     tool === "qoder" ? "qodercn" : tool === "qodercn" ? "qoder" : undefined;
   const otherGroup = otherEdition && tools.installationsByTool[otherEdition];
-  const otherCopies = otherGroup?.usesWsl
-    ? []
-    : otherGroup?.updates.data?.length
-      ? otherGroup.updates.data.map(({ installation }) => installation)
-      : (otherGroup?.detectedInstalls ?? []);
-  const canInspect = Boolean(desktop || installs.length || otherCopies.length);
-
+  const otherCopies = otherGroup?.copies ?? [];
   const detailsByPath = new Map(
     installationUpdates.data?.map((entry) => [entry.installation.path, entry]),
   );
@@ -1283,19 +1313,13 @@ function ToolRow({
       (install) =>
         install.real_path && install.real_path === policy?.selected_real_path,
     );
-  const desktopSourceLabel =
-    tool === "opencode" || tool === "dsh"
-      ? `${toolDisplayName(tool)} Desktop`
-      : t("appsPage.desktopInstallation");
   const cliSourceLabel = (install: ToolInstallation) =>
     getToolInstallSourceLabel(install.source) ??
     t("appsPage.installSourceUnknown");
   const recognizedSourceLabel = (install: ToolInstallation) =>
-    install.source === "official"
-      ? "Official"
-      : install.source === "desktop"
-        ? desktopSourceLabel
-        : getToolInstallSourceLabel(install.source);
+    install.source === "official" || install.source === "desktop"
+      ? "Desktop"
+      : getToolInstallSourceLabel(install.source);
   const cliCopies = rows.filter(
     (install) => install.source !== "official" && install.source !== "desktop",
   );
@@ -1322,10 +1346,12 @@ function ToolRow({
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
   const desktopManaged =
     usingBundled ||
-    isDesktopManagedTool(tool, tools.overviews) ||
-    Boolean(info?.desktop_managed) ||
+    (!refreshedDshDefault &&
+      (isDesktopManagedTool(tool, tools.overviews) ||
+        Boolean(info?.desktop_managed))) ||
     defaultInstall?.source === "desktop";
-  const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
+  const hasNewVersion =
+    !primaryChanged && isUpdateAvailable(info?.version, info?.latest_version);
   const isOutdated =
     !desktopManaged && !nativeReport?.unmanaged && hasNewVersion;
   const copyNodeGap = installationUpdates.data?.find(
@@ -1335,12 +1361,13 @@ function ToolRow({
     ? (copyNodeGap ?? info?.update_blocked_by_node)
     : null;
   // DeepSeek Harness 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
-  const broken =
-    Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
+  const broken = refreshedDshDefault
+    ? !refreshedDshDefault.runnable
+    : Boolean(info?.installed_but_broken) &&
+      (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
+  const installed = !detectionUnknown && isToolPresent(info, report);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1352,9 +1379,13 @@ function ToolRow({
     ? detailsByPath.get(primaryInstall.path)
     : undefined;
   const primaryCopyVersion =
+    primaryDetail?.installation.version ??
     primaryInstall?.version ??
     primaryDetail?.package_version ??
-    (primaryInstall && (primaryInstall.is_path_default || rows.length === 1)
+    (primaryInstall &&
+    !overviewOnly &&
+    !primaryChanged &&
+    (primaryInstall.is_path_default || rows.length === 1)
       ? report?.package_version
       : undefined);
   const displayVersion = usesWsl
@@ -1369,7 +1400,11 @@ function ToolRow({
       rows.length > 1,
   );
   const manualUpdate =
-    !selectedIsNonDefault && Boolean(info?.manual_update_only);
+    !selectedIsNonDefault &&
+    Boolean(
+      info?.manual_update_only ||
+        (overviewOnly && primaryInstall?.is_path_default),
+    );
   const primaryUpdatePlan =
     !usesWsl && !usingBundled && primaryDetail
       ? availableInstallationUpdate(primaryDetail)
@@ -1417,6 +1452,7 @@ function ToolRow({
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading ||
     primaryBroken ||
+    detectionUnknown ||
     desktopManaged ||
     (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
       ? null
@@ -1429,10 +1465,9 @@ function ToolRow({
             : primaryOutdated && !primaryNodeGap && !manualUpdate
               ? "update"
               : null);
-  const sourceLabel = desktop
-    ? "Official"
-    : desktopManaged
-      ? desktopSourceLabel
+  const sourceLabel =
+    desktop || desktopManaged
+      ? "Desktop"
       : defaultInstall
         ? getToolInstallSourceLabel(defaultInstall.source)
         : undefined;
@@ -1455,11 +1490,19 @@ function ToolRow({
       size="compact"
       onClick={
         action === "install" || action === "manual-update"
-          ? () => onInstall(action === "manual-update")
+          ? (event) =>
+              onInstall(action === "manual-update", event.currentTarget)
           : action === "update" && primaryUpdatePlan
             ? () =>
                 tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
-            : () => void tools.handleRunToolAction([tool], action)
+            : () =>
+                void tools.handleRunToolAction(
+                  [tool],
+                  action,
+                  action === "update" && rows.length > 1
+                    ? { expectedDefault: primaryInstall }
+                    : undefined,
+                )
       }
       disabled={isVersionLoading || isBusy}
       aria-busy={isBusy}
@@ -1480,7 +1523,7 @@ function ToolRow({
   ) : null;
 
   const selectedChannel = usingBundled
-    ? "Official"
+    ? "Desktop"
     : selectedCopy && (automaticSelection || explicitSelection)
       ? recognizedSourceLabel(selectedCopy)
       : undefined;
@@ -1526,7 +1569,7 @@ function ToolRow({
   );
   const preferredBundled = bundledAvailable && policy?.path === "bundled";
   const selectedOptionLabel = preferredBundled
-    ? "Official"
+    ? "Desktop"
     : preferredCopy
       ? cliSourceLabel(preferredCopy)
       : policy?.path
@@ -1566,9 +1609,7 @@ function ToolRow({
           )}
         >
           <SelectItem value="automatic">{t("common.auto")}</SelectItem>
-          {bundledAvailable && (
-            <SelectItem value="bundled">Official</SelectItem>
-          )}
+          {bundledAvailable && <SelectItem value="bundled">Desktop</SelectItem>}
           {policy.path &&
             !preferredBundled &&
             !eligibleCopies.some((install) => install.path === policy.path) && (
@@ -1633,11 +1674,15 @@ function ToolRow({
     <div className="font-mono text-body font-medium tabular-nums text-fg-1">
       {desktop?.version ?? info?.version ?? t("appsPage.detectedInstalled")}
     </div>
+  ) : detectionUnknown ? (
+    <span className="text-caption text-fg-2">
+      {t("appsPage.componentUnknown")}
+    </span>
   ) : primaryBroken ? (
     <div>
-      {(primaryCopyVersion ?? report?.package_version) && (
+      {primaryCopyVersion && (
         <div className="font-mono text-body font-medium tabular-nums text-fg-1">
-          {primaryCopyVersion ?? report?.package_version}
+          {primaryCopyVersion}
         </div>
       )}
       <span className="inline-flex items-center gap-1 text-caption font-medium text-warning-text">
@@ -1746,12 +1791,15 @@ function ToolRow({
       </div>
     ) : null;
 
+  const probeError = refreshedDshDefault
+    ? refreshedDshDefault.error
+    : info?.error;
   const errorLine =
     !isVersionLoading &&
     (!desktopManaged || broken) &&
-    !info?.version &&
-    info?.error ? (
-      <ToolErrorMessage message={info.error} />
+    !(refreshedDshDefault ?? info)?.version &&
+    probeError ? (
+      <ToolErrorMessage message={probeError} />
     ) : null;
 
   const loadingDetails = expanded && installationUpdates.isFetching;
@@ -1760,7 +1808,50 @@ function ToolRow({
     : usingBundled && desktop
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
-  const otherInstalls = Math.max(0, rows.length - 1);
+  const status = companion?.status;
+  const desktopInstalled = status?.installed;
+  const standalone =
+    !detectionUnknown &&
+    (cliCopies.length > 0 ||
+      (!desktopManaged &&
+        Boolean(info?.version || info?.installed_but_broken)));
+  const matchesBundle = (copy: ToolInstallation) =>
+    copy.source === "desktop" &&
+    (tool !== "dsh" ||
+      !desktopInstalled ||
+      (copy.real_path || copy.path) === status.bundledCliPath);
+  const bundled = companion ? rows.find(matchesBundle) : undefined;
+  const bundledVersion =
+    status?.bundledCliVersion ??
+    bundled?.version ??
+    (desktopManaged && !usesWsl && (tool !== "dsh" || bundled?.is_path_default)
+      ? info?.version
+      : null);
+  const mergeBundled = Boolean(desktopInstalled && (bundled || bundledVersion));
+  const visibleCopies = mergeBundled
+    ? rows.filter((copy) => !matchesBundle(copy))
+    : rows;
+  const canInspect = visibleCopies.length > 0 || otherCopies.length > 0;
+  const missingCodexDesktop =
+    tool === "codex" &&
+    info?.env_type === "macos" &&
+    !desktop &&
+    !desktopManaged;
+  const showComponents = Boolean(companion || desktop || missingCodexDesktop);
+  // WSL and incomplete reports can identify a CLI without a local executable path.
+  const needsCliRow = standalone && cliCopies.length === 0;
+  const showCliRow =
+    !companion &&
+    !cliCopies.length &&
+    (needsCliRow || missingCodexDesktop || (desktop && !usesWsl));
+  const expandable =
+    showComponents || canInspect || showCliRow || detectionUnknown;
+  const installCount =
+    visibleCopies.length +
+    otherCopies.length +
+    Number(Boolean(desktopInstalled)) +
+    Number(needsCliRow);
+  const otherInstalls = installCount - 1;
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1781,49 +1872,18 @@ function ToolRow({
   const rowMeta = progressMeta ? (
     progressMeta
   ) : policy?.supported && policy.selection === "disabled" ? (
-    <>
-      <span role="status" className="truncate text-warning-text">
-        {selectionIssue}
-      </span>
-      {canInspect && (
-        <button
-          type="button"
-          onClick={onToggleExpanded}
-          aria-expanded={expanded}
-          aria-controls={expanded ? installationPanelId : undefined}
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
-        >
-          {t("appsPage.manageInstallations")}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
-      )}
-    </>
+    <span role="status" className="truncate text-warning-text">
+      {selectionIssue}
+    </span>
   ) : shownPath ? (
     <>
       <span className="min-w-0 truncate font-mono" title={shownPath}>
         {shownPath}
       </span>
       {otherInstalls > 0 && (
-        <button
-          type="button"
-          onClick={onToggleExpanded}
-          aria-expanded={expanded}
-          aria-controls={expanded ? installationPanelId : undefined}
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
-        >
+        <span className="shrink-0 text-caption text-fg-2">
           {t("appsPage.otherInstalls", { count: otherInstalls })}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
+        </span>
       )}
       {selectionIssue && (
         <span
@@ -1837,14 +1897,18 @@ function ToolRow({
     </>
   ) : null;
 
+  const splitDesktop = desktop && !companion;
   const installationGroups = [
     {
       owner: tool,
-      copies: rows,
+      copies: splitDesktop ? visibleCopies.slice(0, 1) : visibleCopies,
       details: detailsByPath,
       independent: checkIndependentUpdates,
     },
   ];
+  if (splitDesktop && cliCopies.length) {
+    installationGroups.push({ ...installationGroups[0], copies: cliCopies });
+  }
   if (otherEdition && otherGroup && otherCopies.length) {
     installationGroups.push({
       owner: otherEdition,
@@ -1862,54 +1926,193 @@ function ToolRow({
     policy?.supported &&
       (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
   );
+  const checkingCli = Boolean(desktop && (isVersionLoading || loadingDetails));
+  const cliFailed =
+    detectionUnknown ||
+    (desktop
+      ? installationUpdates.isError
+      : !installed && !isVersionLoading && (!info || Boolean(info.error)));
+  const updateCount = companion ? tools.updateCountFor(tool) : 0;
+  const desktopVersion =
+    desktopInstalled && (status.version || t("appsPage.versionUnknown"));
+  const showStandaloneInstall =
+    (desktop || desktopManaged) &&
+    !checkingCli &&
+    !standalone &&
+    !broken &&
+    !isVersionLoading &&
+    !usesWsl &&
+    !cliFailed;
+  const hideMainInstall =
+    action === "install" &&
+    !isBusy &&
+    ((companion && (desktopInstalled || cliFailed || !status)) ||
+      (expanded && (missingCodexDesktop || !!companion)));
+  const downloadUrl =
+    missingCodexDesktop && !isVersionLoading && !info.error
+      ? DESKTOP_DOWNLOADS.codex
+      : tool === "dsh" &&
+          (info?.env_type === "macos" || info?.env_type === "windows") &&
+          status?.supported &&
+          !desktopInstalled &&
+          !companion?.pending &&
+          !bundled &&
+          !desktopManaged
+        ? DESKTOP_DOWNLOADS.dsh
+        : undefined;
+  const desktopDownload = downloadUrl && (
+    <Button
+      size="compact"
+      variant="neutral"
+      onClick={() =>
+        void settingsApi
+          .openExternal(downloadUrl)
+          .catch(() => toast.error(t("settings.installDocsOpenFailed")))
+      }
+    >
+      <ExternalLink className="h-3.5 w-3.5" />
+      {t("appsPage.installDownloadPage")}
+    </Button>
+  );
+  const cliLabel = <span title={t("appsPage.componentCli")}>CLI</span>;
+  const uninstallButton = (owner: ToolName, path?: string) => (
+    <Button
+      size="compact"
+      variant="quiet"
+      disabled={isVersionLoading || tools.busyTools.has(owner)}
+      aria-busy={tools.busyTools.get(owner) === "uninstall" || undefined}
+      className="text-danger-text"
+      onClick={() => onUninstall(owner, path)}
+    >
+      {t("settings.toolUninstall")}
+    </Button>
+  );
+  const standaloneRow = (
+    <div className="flex min-h-11 flex-wrap items-center gap-2 rounded-control border border-border px-3 py-2 text-caption">
+      {cliLabel}
+      {showComponents && envBadge && <Pill>{envBadge}</Pill>}
+      <div className="ms-auto text-end text-fg-2">
+        {checkingCli
+          ? t("common.loading")
+          : cliFailed
+            ? t("appsPage.componentUnknown")
+            : desktop || desktopManaged
+              ? !standalone && t("common.notInstalled")
+              : (companion || !standalone) && version}
+      </div>
+      {needsCliRow && uninstallButton(tool)}
+      {hideMainInstall &&
+        !cliFailed &&
+        (missingCodexDesktop || status) &&
+        actionButton}
+      {showStandaloneInstall && (
+        <Button
+          size="compact"
+          variant="neutral"
+          disabled={isBusy}
+          onClick={(event) => onInstall(false, event.currentTarget)}
+        >
+          <Download className="h-3.5 w-3.5" />
+          {t("settings.toolInstall")}
+        </Button>
+      )}
+    </div>
+  );
+  const appName =
+    appListName(TOOL_APP_IDS[tool]) + (tool === "qodercn" ? " CN" : "");
+  const desktopHelp = (companion || tool === "codex") && (
+    <HelpTip title={`${appName} Desktop`} align="end">
+      {t(
+        tool === "codex"
+          ? "appsPage.codexDesktopHelp"
+          : tool === "agy"
+            ? "appsPage.agyDesktopHelp"
+            : "appsPage.dshDesktopHelp",
+      )}
+    </HelpTip>
+  );
   const installationList =
-    expanded && canInspect ? (
+    expanded && (canInspect || showCliRow) ? (
       <section
         id={installationPanelId}
         aria-label={t("appsPage.inspectInstallations")}
-        className="overflow-hidden rounded-control border border-border"
+        className={
+          showComponents
+            ? "space-y-2"
+            : "overflow-hidden rounded-control border border-border"
+        }
       >
-        {(rows.length > 1 ||
-          selectionMessage ||
-          versionSelector ||
-          showCliTerminalNote ||
-          installationUpdates.isError) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-              <span className="font-medium text-fg-1">
-                {t("appsPage.installsFound", {
-                  count: rows.length + otherCopies.length,
-                })}
-              </span>
-              {selectionMessage && (
-                <span role="status" className="text-fg-2">
-                  {selectionMessage}
-                </span>
+        {canInspect &&
+          (visibleCopies.length > 1 ||
+            selectionMessage ||
+            versionSelector ||
+            showCliTerminalNote ||
+            installationUpdates.isError ||
+            detectionUnknown) && (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2 border-border bg-subtle px-3 py-2",
+                showComponents ? "rounded-control border" : "border-b",
+              )}
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+                {!detectionUnknown && (
+                  <span className="font-medium text-fg-1">
+                    {t("appsPage.installsFound", {
+                      count: installCount,
+                    })}
+                  </span>
+                )}
+                {selectionMessage && (
+                  <span role="status" className="text-fg-2">
+                    {selectionMessage}
+                  </span>
+                )}
+              </div>
+              <div className="ms-auto flex items-center gap-2">
+                {versionSelector}
+                {(installationUpdates.isError || detectionUnknown) && (
+                  <Button
+                    variant="quiet"
+                    size="compact"
+                    onClick={() => void installationUpdates.refetch()}
+                  >
+                    {t("common.retry")}
+                  </Button>
+                )}
+              </div>
+              {showCliTerminalNote && (
+                <p className="w-full text-caption text-fg-2">
+                  {t("appsPage.cliChoiceTerminalNote")}
+                </p>
               )}
             </div>
-            <div className="ms-auto flex items-center gap-2">
-              {versionSelector}
-              {installationUpdates.isError && (
-                <Button
-                  variant="quiet"
-                  size="compact"
-                  onClick={() => void installationUpdates.refetch()}
-                >
-                  {t("common.retry")}
-                </Button>
-              )}
-            </div>
-            {showCliTerminalNote && (
-              <p className="w-full text-caption text-fg-2">
-                {t("appsPage.cliChoiceTerminalNote")}
-              </p>
-            )}
+          )}
+        {missingCodexDesktop && (
+          <div className="flex min-h-11 flex-wrap items-center gap-2 rounded-control border border-border px-3 py-2 text-caption">
+            <span className="font-mono">Desktop</span>
+            {desktopHelp}
+            <span className="ms-auto text-fg-2">
+              {isVersionLoading
+                ? t("common.loading")
+                : info.error
+                  ? t("appsPage.componentUnknown")
+                  : t("appsPage.notDetected")}
+            </span>
+            {desktopDownload}
           </div>
         )}
         {installationGroups
           .filter(({ copies }) => copies.length)
           .map(({ owner, copies, details, independent }) => (
-            <div key={owner}>
+            <div
+              key={splitDesktop ? copies[0].path : owner}
+              className={
+                showComponents
+                  ? "overflow-hidden rounded-control border border-border"
+                  : undefined
+              }
+            >
               {otherEdition && (
                 <h4 className="px-3 pt-2 text-caption font-medium text-fg-2">
                   {t(
@@ -1948,27 +2151,31 @@ function ToolRow({
                       className="flex flex-wrap items-start gap-x-4 gap-y-1.5 px-3 py-2"
                     >
                       <div className="min-w-0 flex-1 basis-52">
-                        <div className="flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap [&>div]:shrink-0">
-                          <ToolInstallRow
-                            inst={install}
-                            packageVersion={detail?.package_version}
-                            hidePath
-                          />
-                          {install.source === "official" &&
-                            desktop?.bundled_cli_version && (
-                              <span className="shrink-0 text-caption text-fg-2">
-                                {t("appsPage.bundledCliVersion", {
-                                  version: desktop.bundled_cli_version,
-                                })}
-                              </span>
-                            )}
-                          {managedDesktop && (
-                            <span
-                              className="truncate text-caption text-fg-2"
-                              title={t("appsPage.desktopSelfUpdates")}
+                        <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          {showComponents && !managedDesktop && cliLabel}
+                          {managedDesktop && install.runnable ? (
+                            <DesktopSummary
+                              version={
+                                install.source === "official"
+                                  ? (install.version ??
+                                    t("appsPage.versionUnknown"))
+                                  : null
+                              }
+                              bundled={
+                                install.source === "official"
+                                  ? desktop?.bundled_cli_version
+                                  : install.version
+                              }
+                              hasBundled={install.source === "desktop"}
                             >
-                              {t("appsPage.desktopSelfUpdates")}
-                            </span>
+                              {desktopHelp}
+                            </DesktopSummary>
+                          ) : (
+                            <ToolInstallRow
+                              inst={install}
+                              packageVersion={detail?.package_version}
+                              hidePath
+                            />
                           )}
                           {isPreferred && (
                             <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-primary/30 bg-primary/10 px-1.5 text-badge font-medium text-primary">
@@ -1977,7 +2184,7 @@ function ToolRow({
                           )}
                           {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
                         </div>
-                        <p className="break-all whitespace-normal font-mono text-caption text-fg-2">
+                        <p className="whitespace-normal font-mono text-caption text-fg-2 [overflow-wrap:anywhere]">
                           {install.path}
                         </p>
                         {independent &&
@@ -2030,7 +2237,9 @@ function ToolRow({
                                 size="compact"
                                 variant="quiet"
                                 disabled={tools.busyTools.has(owner)}
-                                onClick={() => onInstall(true)}
+                                onClick={(event) =>
+                                  onInstall(true, event.currentTarget, owner)
+                                }
                               >
                                 {t("appsPage.manualUpdateGuide")}
                               </Button>
@@ -2050,15 +2259,7 @@ function ToolRow({
                               {t("appsPage.cliEnable")}
                             </Button>
                           )}
-                          <Button
-                            size="compact"
-                            variant="quiet"
-                            disabled={tools.busyTools.has(owner)}
-                            className="text-danger-text"
-                            onClick={() => onUninstall(owner, install.path)}
-                          >
-                            {t("settings.toolUninstall")}
-                          </Button>
+                          {uninstallButton(owner, install.path)}
                         </div>
                       )}
                     </li>
@@ -2067,6 +2268,7 @@ function ToolRow({
               </ul>
             </div>
           ))}
+        {showCliRow && standaloneRow}
       </section>
     ) : null;
 
@@ -2088,19 +2290,167 @@ function ToolRow({
       </div>
     ) : undefined;
 
+  const desktopPrimary = desktopInstalled && (!standalone || desktopManaged);
+  const details = companion && expanded && (
+    <div id={componentId} className="space-y-2">
+      <div
+        data-desktop-subrow={tool}
+        className="rounded-control border border-border px-3 py-2"
+      >
+        <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
+          {desktopInstalled ? (
+            <DesktopSummary
+              version={desktopVersion}
+              bundled={bundledVersion}
+              hasBundled={mergeBundled}
+            >
+              {desktopHelp}
+            </DesktopSummary>
+          ) : (
+            <>
+              <span className="font-mono text-caption">Desktop</span>
+              {desktopHelp}
+              <span className="ms-auto text-caption text-fg-2">
+                {companion.pending
+                  ? t("common.loading")
+                  : !status
+                    ? t("appsPage.componentUnknown")
+                    : !status.supported
+                      ? t("appsPage.desktopUnsupported")
+                      : t("appsPage.notDetected")}
+              </span>
+              {desktopDownload}
+            </>
+          )}
+        </div>
+        {desktopInstalled && status.installPath && (
+          <div
+            className="whitespace-normal font-mono text-caption text-fg-2 [overflow-wrap:anywhere]"
+            title={status.installPath}
+          >
+            {status.installPath}
+          </div>
+        )}
+        {mergeBundled &&
+          bundled?.path &&
+          bundled.path !== status?.installPath && (
+            <div
+              className="truncate font-mono text-caption text-fg-2"
+              title={bundled.path}
+            >
+              {bundled.path}
+            </div>
+          )}
+        {desktopInstalled && bundled && !bundled.runnable ? (
+          <div className="text-caption text-warning-text">
+            {t("appsPage.notRunnable")}
+            {bundled.error && <ToolErrorMessage message={bundled.error} />}
+          </div>
+        ) : (
+          desktopInstalled &&
+          desktopManaged &&
+          primaryBroken &&
+          !visibleCopies.some((copy) => copy.source === "desktop") &&
+          version
+        )}
+        {!desktopInstalled && (desktopManaged || bundled) && (
+          <div className="flex items-center gap-2 text-caption text-fg-2">
+            <span>{t("appsPage.componentBundled")}</span>
+            <span>{t("appsPage.desktopSelfUpdates")}</span>
+          </div>
+        )}
+      </div>
+      {cliCopies.length === 0 && standaloneRow}
+      {footer}
+    </div>
+  );
   return (
     <AppRow
       app={TOOL_APP_IDS[tool]}
-      badge={tool === "agy" || tool === "dsh" ? "terminal" : undefined}
       name={
         <>
-          <span className="truncate">{toolDisplayName(tool)}</span>
-          {summaryChannel && <Pill>{summaryChannel}</Pill>}
-          {envBadge && <Pill>{envBadge}</Pill>}
+          {expandable ? (
+            <button
+              type="button"
+              className="inline-flex min-w-0 items-center gap-1 rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              onClick={onToggleExpanded}
+              aria-expanded={expanded}
+              aria-controls={
+                expanded
+                  ? companion
+                    ? componentId
+                    : installationPanelId
+                  : undefined
+              }
+              aria-busy={loadingDetails || undefined}
+              title={t(
+                expanded ? "common.collapse" : "appsPage.manageInstallations",
+              )}
+            >
+              <span className="truncate">{appName}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "h-4 w-4 shrink-0 text-fg-2 motion-safe:transition-transform",
+                  !expanded && "-rotate-90 rtl:rotate-90",
+                )}
+              />
+            </button>
+          ) : (
+            <span className="truncate">{appName}</span>
+          )}
+          {showComponents ? (
+            <>
+              {(desktopInstalled || desktop) && <Pill>Desktop</Pill>}
+              {standalone && (
+                <Pill>
+                  {usesWsl
+                    ? "WSL"
+                    : summaryChannel && summaryChannel !== "Desktop"
+                      ? summaryChannel
+                      : "CLI"}
+                </Pill>
+              )}
+              {updateCount > 0 && (
+                <span className="shrink-0 text-caption text-primary">
+                  {t("appsPage.componentUpdates", { count: updateCount })}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              {summaryChannel && <Pill>{summaryChannel}</Pill>}
+              {envBadge && <Pill>{envBadge}</Pill>}
+            </>
+          )}
         </>
       }
-      meta={rowMeta}
-      version={version}
+      meta={
+        desktopPrimary && !progressMeta
+          ? status.installPath && (
+              <span className="truncate font-mono" title={status.installPath}>
+                {status.installPath}
+              </span>
+            )
+          : rowMeta
+      }
+      version={
+        desktopPrimary ? (
+          <span className="font-mono text-body font-medium">
+            {desktopVersion}
+          </span>
+        ) : companion &&
+          !installed &&
+          (companion.pending || !status || cliFailed) ? (
+          <span className="text-caption text-fg-2">
+            {companion.pending
+              ? t("common.loading")
+              : t("appsPage.componentUnknown")}
+          </span>
+        ) : (
+          version
+        )
+      }
       action={
         repairPlan && !actionButton ? (
           <Button
@@ -2113,55 +2463,12 @@ function ToolRow({
           >
             {t("appsPage.repairInstallation")}
           </Button>
-        ) : (
+        ) : hideMainInstall ? null : (
           actionButton
         )
       }
       visibility={visibility}
-      menu={
-        (canInspect || canUninstall || busyAction === "uninstall") && (
-          <DropdownMenu>
-            <HoverTip content={t("common.more")}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="quiet"
-                  size="icon-compact"
-                  aria-label={t("appPage.moreActions", {
-                    name: toolDisplayName(tool),
-                  })}
-                  disabled={isVersionLoading || isBusy}
-                  aria-busy={
-                    busyAction === "uninstall" || loadingDetails || undefined
-                  }
-                >
-                  {busyAction === "uninstall" || loadingDetails ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-            </HoverTip>
-            <DropdownMenuContent align="end" className="min-w-[160px]">
-              {canInspect && (
-                <DropdownMenuItem onSelect={onToggleExpanded}>
-                  {t("appsPage.manageInstallations")}
-                </DropdownMenuItem>
-              )}
-              {(canUninstall || busyAction === "uninstall") && (
-                <DropdownMenuItem
-                  onSelect={() => onUninstall(tool)}
-                  className="text-danger-text focus:text-danger-text"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("settings.toolUninstall")}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )
-      }
-      footer={footer}
+      footer={companion ? details : footer}
       subRow={subRow}
     />
   );

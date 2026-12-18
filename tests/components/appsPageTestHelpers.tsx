@@ -117,6 +117,18 @@ export function report(
   };
 }
 
+// A successful unfiltered query includes copies without an upgrade plan.
+export function mockInventoryFrom(
+  reports: (tools: string[]) => Promise<ToolInstallationReport[]>,
+) {
+  mocks.getToolInstallationUpdates.mockImplementation(async (tool: string) => {
+    const inventory = (await reports([tool])).find(
+      (entry) => entry.tool === tool,
+    );
+    return inventory?.installs.map((installation) => ({ installation })) ?? [];
+  });
+}
+
 export function mockToolInstallations(
   tool: string,
   installs: ToolInstallationReport["installs"],
@@ -201,16 +213,25 @@ export function rowApps(region: string) {
 }
 
 /** 行尾「⋯」菜单（卸载在里面）。 */
-export function rowMenu(name: string) {
-  return card(name).getByRole("button", { name: "appPage.moreActions" });
+export function uninstallButton(name: string) {
+  return card(name).getByRole("button", { name: "settings.toolUninstall" });
+}
+
+export async function toggleManagement(name: string) {
+  const button = await card(name).findByRole("button", { name });
+  const expanded = button.getAttribute("aria-expanded") === "true";
+  await userEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", String(!expanded));
 }
 
 export async function openUninstall(name: string) {
-  const user = userEvent.setup();
-  await user.click(rowMenu(name));
-  await user.click(
-    await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
-  );
+  if (
+    card(name).getByRole("button", { name }).getAttribute("aria-expanded") !==
+    "true"
+  ) {
+    await toggleManagement(name);
+  }
+  await userEvent.click(uninstallButton(name));
 }
 
 export function updateButton(name: string) {
@@ -311,7 +332,10 @@ beforeEach(() => {
   mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
   mocks.copyText.mockReset().mockResolvedValue(undefined);
   outdated.add("claude").add("codex").add("gemini");
-  mocks.getToolInstallationUpdates.mockReset().mockResolvedValue([]);
+  mocks.getToolInstallationUpdates.mockReset();
+  mockInventoryFrom((names) =>
+    mocks.getToolInstallationReports.getMockImplementation()!(names),
+  );
   mocks.getPreferredToolInstallation.mockReset().mockResolvedValue({
     supported: true,
     path: null,

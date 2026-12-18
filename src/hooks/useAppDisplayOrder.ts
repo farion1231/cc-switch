@@ -172,6 +172,11 @@ export function resolveCliInstalledStatus(
   const report = ctx.installReports?.[tool];
   const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
   if (overview && !overview.is_wsl) {
+    if (overview.path_lookup_failed) {
+      return overview.desktop_installed || info?.desktop_installation
+        ? true
+        : null;
+    }
     return (
       Boolean(overview.desktop_installed) ||
       overview.installs.length > 0 ||
@@ -223,15 +228,11 @@ function resolveAppInstalledStatus(
 
   const cliInstalled = resolveCliInstalledStatus(tool, ctx);
 
-  if (tool === "agy") {
-    if (cliInstalled === true) return true;
-    if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
-    return ctx.agyDesktopInstalled;
-  }
-  if (tool === "dsh") {
-    if (cliInstalled === true) return true;
-    if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
-    return ctx.dshDesktopInstalled;
+  if (tool === "agy" || tool === "dsh") {
+    const desktop =
+      tool === "agy" ? ctx.agyDesktopInstalled : ctx.dshDesktopInstalled;
+    if (cliInstalled || desktop) return true;
+    return desktop === null ? null : cliInstalled;
   }
   return cliInstalled;
 }

@@ -13,6 +13,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
   mocks,
+  mockInventoryFrom,
   mockToolInstallations,
   deferred,
   report,
@@ -20,10 +21,11 @@ import {
   candidate,
   upgraded,
   outdated,
+  missing,
   card,
+  toggleManagement,
   updateButton,
   renderApps,
-  rowMenu,
   mountApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -31,6 +33,511 @@ import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
 
 describe("AppsPage installation channels", () => {
+  it("rechecks a retargeted launcher whose path did not change", async () => {
+    const old = candidate(null, {
+      path: "/bin/kimi",
+      real_path: "/v1/kimi",
+      source: "npm",
+    });
+    const current = { ...old, real_path: "/v2/kimi", version: "2.0.0" };
+    mockToolInstallations("kimi", [old]);
+    mocks.getToolInstallationUpdates.mockResolvedValue([
+      { installation: current, real_path: current.real_path },
+    ]);
+    mocks.listToolInstallations.mockImplementation(async (names) =>
+      names.length === 1 ? [{ tool: "kimi", installs: [current] }] : [],
+    );
+    await renderApps();
+    await toggleManagement("Kimi Code");
+    await waitFor(() =>
+      expect(mocks.listToolInstallations).toHaveBeenCalledWith(["kimi"]),
+    );
+    expect(card("Kimi Code").queryByText("1.0.0")).toBeNull();
+  });
+
+  it("does not duplicate a pending bulk probe for one collapsed CLI", async () => {
+    const primary = candidate(null, { path: "/bin/kimi", source: "npm" });
+    const pending = deferred<ReturnType<typeof report>[]>();
+    mocks.listToolInstallations.mockResolvedValue([
+      { tool: "kimi", installs: [primary] },
+    ]);
+    mocks.getToolInstallationReports.mockReturnValue(pending.promise);
+    await renderApps();
+    await waitFor(() =>
+      expect(card("Kimi Code").getByText(primary.path)).toBeVisible(),
+    );
+    expect(mocks.getToolInstallationUpdates).not.toHaveBeenCalledWith(
+      "kimi",
+      undefined,
+      false,
+    );
+    await act(async () =>
+      pending.resolve([report("kimi", { installs: [primary] })]),
+    );
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])(
+    "keeps PATH lookup failures separate from removals (overview rejected: %s, details rejected: %s)",
+    async (overviewRejected, detailsRejected) => {
+      outdated.clear();
+      outdated.add("kimi");
+      const primary = candidate(null, { path: "/custom/kimi", source: "curl" });
+      mockToolInstallations("kimi", [primary]);
+      await renderApps();
+      mocks.getToolVersions.mockClear();
+      mocks.getToolInstallationUpdates.mockResolvedValue(null);
+      if (detailsRejected) {
+        mocks.getToolInstallationUpdates.mockRejectedValue(
+          new Error("IPC failed"),
+        );
+      }
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: [], path_lookup_failed: true },
+      ]);
+      if (overviewRejected) {
+        mocks.listToolInstallations.mockRejectedValueOnce(
+          new Error("IPC failed"),
+        );
+      }
+      await toggleManagement("Kimi Code");
+      const row = card("Kimi Code");
+      expect(await row.findByText("appsPage.componentUnknown")).toBeVisible();
+      expect(row.queryByText(primary.path)).toBeNull();
+      expect(
+        row.queryByRole("button", { name: "settings.toolInstall" }),
+      ).toBeNull();
+      expect(mocks.getToolVersions).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+      ).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "appsPage.moreActions" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", {
+          name: "appsPage.manualCommands",
+        }),
+      );
+      const dialog = within(await screen.findByRole("dialog"));
+      await userEvent.click(dialog.getByRole("button", { name: "Kimi Code" }));
+      expect(dialog.getByText("appsPage.componentUnknown")).toBeVisible();
+      expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
+      expect(
+        dialog.queryByRole("button", { name: /^settings\.toolInstall / }),
+      ).toBeNull();
+      expect(
+        dialog.getAllByRole("button", { name: /^common\.copy / }).length,
+      ).toBeGreaterThan(0);
+      await userEvent.click(
+        dialog.getByRole("button", { name: "common.close" }),
+      );
+      await waitForOverlayTransition();
+
+      missing.add("kimi");
+      mockToolInstallations("kimi", []);
+      const refresh = async () => {
+        await userEvent.click(
+          screen.getByRole("button", { name: "appsPage.checkUpdates" }),
+        );
+        await waitFor(() =>
+          expect(screen.getByText("appsPage.checkUpdates")).toHaveAttribute(
+            "aria-hidden",
+            "false",
+          ),
+        );
+      };
+      await refresh();
+      expect(
+        card("Kimi Code").queryByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeNull();
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: [], path_lookup_failed: false },
+      ]);
+      await refresh();
+      expect(
+        await card("Kimi Code").findByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeVisible();
+    },
+  );
+
+  it.each([false, true])(
+    "clears the previous version after confirmed removal (version refresh rejected: %s)",
+    async (versionRejected) => {
+      const primary = candidate(null, { path: "/custom/kimi", source: "curl" });
+      mockToolInstallations("kimi", [primary]);
+      await renderApps();
+      mocks.getToolVersions.mockClear();
+      if (versionRejected) {
+        mocks.getToolVersions.mockRejectedValueOnce(
+          new Error("Version IPC failed"),
+        );
+      }
+      missing.add("kimi");
+      mockToolInstallations("kimi", []);
+      mocks.getToolInstallationUpdates.mockResolvedValue(null);
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: [], path_lookup_failed: false },
+      ]);
+      await toggleManagement("Kimi Code");
+      expect(
+        await card("Kimi Code").findByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeVisible();
+      expect(
+        mocks.getToolVersions.mock.calls.some(([tools]) =>
+          tools.includes("kimi"),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("keeps the upgrade plan when an unmarked scan is confirmed by the overview", async () => {
+    outdated.clear();
+    const primary = candidate(null, {
+      path: "/npm/kimi",
+      real_path: "/v1/kimi",
+      source: "npm",
+    });
+    mockToolInstallations("kimi", [primary]);
+    mocks.listToolInstallations.mockResolvedValue([
+      { tool: "kimi", installs: [primary] },
+    ]);
+    mocks.getToolInstallationUpdates.mockResolvedValue([
+      {
+        installation: { ...primary, version: "1.5.0", is_path_default: false },
+        real_path: primary.real_path,
+        latest_version: "2.0.0",
+        plan: {
+          tool: "kimi",
+          path: primary.path,
+          source: "npm",
+          command: "upgrade kimi",
+        },
+      },
+    ]);
+    await renderApps();
+    await toggleManagement("Kimi Code");
+    expect(
+      await card("Kimi Code").findByRole("button", {
+        name: "settings.toolUpdate",
+      }),
+    ).toBeEnabled();
+    expect(card("Kimi Code").queryByText("1.0.0")).toBeNull();
+    expect(card("Kimi Code").getAllByText("1.5.0").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [true, false],
+    [false, false],
+    [true, true],
+  ])(
+    "offers manual updates for an overview-only PATH default (secondary: %s, broken: %s)",
+    async (mixed, broken) => {
+      if (broken) {
+        const versions = mocks.getToolVersions.getMockImplementation()!;
+        mocks.getToolVersions.mockImplementation(async (names) =>
+          ((await versions(names)) as ToolVersions).map((info) =>
+            info.name === "kimi"
+              ? { ...info, installed_but_broken: true, version: null }
+              : info,
+          ),
+        );
+      }
+      outdated.clear();
+      outdated.add("kimi");
+      const primary = candidate(null, { path: "/custom/kimi", source: "curl" });
+      const secondary = candidate(null, {
+        path: "/second/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      const installs = mixed ? [primary, secondary] : [primary];
+      mocks.getToolInstallationReports.mockResolvedValue([
+        report("kimi", {
+          installs: mixed
+            ? [{ ...secondary, runnable: false, version: null }]
+            : [],
+          package_version: mixed ? "9.9.9" : undefined,
+        }),
+      ]);
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs },
+      ]);
+      mocks.getToolInstallationUpdates.mockResolvedValue(
+        mixed ? [{ installation: secondary }] : [],
+      );
+      await renderApps();
+      if (broken) {
+        await waitFor(() =>
+          expect(card("Kimi Code").getByText(primary.path)).toBeVisible(),
+        );
+        await waitFor(() =>
+          expect(
+            card("Kimi Code").getByText("appsPage.notRunnable"),
+          ).toBeVisible(),
+        );
+        expect(card("Kimi Code").queryByText("9.9.9")).toBeNull();
+        return;
+      }
+      await waitFor(() =>
+        expect(card("Kimi Code").getByText("1.0.0")).toBeVisible(),
+      );
+      await toggleManagement("Kimi Code");
+      await waitFor(() =>
+        expect(mocks.listToolInstallations).toHaveBeenCalledWith(["kimi"]),
+      );
+      await waitFor(() =>
+        expect(
+          card("Kimi Code").getByRole("button", { name: "Kimi Code" }),
+        ).toHaveAttribute("aria-expanded", "true"),
+      );
+      expect(
+        card("Kimi Code").getAllByText(primary.path).length,
+      ).toBeGreaterThan(0);
+      const guide = await card("Kimi Code").findByRole("button", {
+        name: "appsPage.manualUpdateGuide",
+      });
+      expect(
+        screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+      ).toBeNull();
+      await userEvent.click(guide);
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Kimi Code");
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])(
+    "switches the primary when PATH changes (new launcher scanned: %s)",
+    async (scanned) => {
+      outdated.clear();
+      const first = candidate(null, { path: "/first/kimi", source: "curl" });
+      const second = candidate(null, {
+        path: "/second/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      mockToolInstallations("kimi", [first, second]);
+      const installs = [
+        { ...first, is_path_default: false },
+        { ...second, is_path_default: true },
+      ];
+      mocks.listToolInstallations.mockImplementation(async (names) =>
+        names.length === 1 ? [{ tool: "kimi", installs }] : [],
+      );
+      mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+        tool === "kimi"
+          ? installs
+              .slice(0, scanned ? 2 : 1)
+              .map((installation) => ({ installation }))
+          : [],
+      );
+      await renderApps();
+      await waitFor(() =>
+        expect(card("Kimi Code").getByText(second.path)).toBeVisible(),
+      );
+      expect(card("Kimi Code").queryByText(first.path)).toBeNull();
+    },
+  );
+
+  it("keeps a collapsed overview-only launcher manual after a single-tool refresh", async () => {
+    outdated.clear();
+    outdated.add("kimi");
+    const custom = candidate(null, { path: "/custom/kimi", source: "curl" });
+    mockToolInstallations("kimi", [
+      candidate(null, { path: "/old/kimi" }),
+      candidate(null, { path: "/other/kimi", is_path_default: false }),
+    ]);
+    mocks.getToolInstallationUpdates.mockResolvedValue([]);
+    mocks.listToolInstallations.mockImplementation(async (names) =>
+      names.length === 1 ? [{ tool: "kimi", installs: [custom] }] : [],
+    );
+    await renderApps();
+    await waitFor(() =>
+      expect(card("Kimi Code").getByText(custom.path)).toBeVisible(),
+    );
+    expect(
+      await card("Kimi Code").findByRole("button", {
+        name: "appsPage.manualUpdateGuide",
+      }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+    ).toBeNull();
+  });
+
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+  ])(
+    "drops a removed primary after refresh (secondary remains: %s, marked default: %s)",
+    async (keepSecondary, marked) => {
+      outdated.clear();
+      outdated.add("kimi");
+      const primary = candidate(null, {
+        path: "/old/kimi",
+        source: "curl",
+        is_path_default: marked,
+      });
+      const npm = candidate(null, {
+        path: "/npm/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      mockToolInstallations("kimi", [primary, npm]);
+      const refresh = deferred<{ installation: typeof npm }[]>();
+      mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+        tool === "kimi" ? refresh.promise : [],
+      );
+      await renderApps();
+      await waitFor(() =>
+        expect(mocks.getToolInstallationUpdates).toHaveBeenCalledWith(
+          "kimi",
+          undefined,
+          true,
+        ),
+      );
+      outdated.clear();
+      mocks.getToolVersions.mockClear();
+      if (!keepSecondary) missing.add("kimi");
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: keepSecondary ? [npm] : [] },
+      ]);
+      refresh.resolve(keepSecondary ? [{ installation: npm }] : []);
+      await waitFor(() => {
+        expect(
+          mocks.getToolVersions.mock.calls.some(
+            ([names]) => names.length === 1 && names[0] === "kimi",
+          ),
+        ).toBe(true);
+        const row = card("Kimi Code");
+        if (!keepSecondary)
+          expect(
+            row.getByRole("button", { name: "settings.toolInstall" }),
+          ).toBeVisible();
+        expect(row.queryAllByText(primary.path)).toHaveLength(0);
+        expect(row.queryAllByText(npm.path)).toHaveLength(
+          keepSecondary ? 1 : 0,
+        );
+        expect(
+          row.queryByRole("button", { name: "settings.toolUpdate" }),
+        ).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+        ).toBeNull();
+      });
+    },
+  );
+
+  it.each([true, false])(
+    "rechecks the default before update (changed: %s)",
+    async (changed) => {
+      outdated.clear();
+      outdated.add("kimi");
+      const native = candidate(null, { path: "/native/kimi", source: "curl" });
+      const npm = candidate(null, {
+        path: "/npm/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      mockToolInstallations("kimi", [native, npm]);
+
+      mocks.probeToolInstallations.mockResolvedValue([
+        report("kimi", {
+          installs: changed
+            ? [{ ...npm, is_path_default: true }]
+            : [native, npm],
+          confirmation_token: "checked-snapshot",
+        }),
+      ]);
+      await renderApps();
+      await userEvent.click(updateButton("Kimi Code"));
+      await waitFor(() =>
+        expect(mocks.probeToolInstallations).toHaveBeenCalled(),
+      );
+      if (!changed) {
+        await waitFor(() =>
+          expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+            ["kimi"],
+            "update",
+            {},
+            undefined,
+            "checked-snapshot",
+          ),
+        );
+        return;
+      }
+      await waitFor(() => expect(mocks.warning).toHaveBeenCalled());
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks the other Qoder edition on expansion without adding it to batch updates", async () => {
+    outdated.clear();
+    const cn = candidate(null, { path: "/cn/qoder", source: "npm" });
+    const globalCopy = candidate(null, {
+      path: "/global/qoder",
+      source: "npm",
+    });
+    mocks.getToolInstallationReports.mockImplementation(
+      async (names: string[]) =>
+        names.map((name) =>
+          report(name, {
+            installs:
+              name === "qoder" ? [globalCopy] : name === "qodercn" ? [cn] : [],
+          }),
+        ),
+    );
+    const plan = {
+      tool: "qoder",
+      path: globalCopy.path,
+      real_path: globalCopy.path,
+      source: "npm",
+      command: "update global",
+    };
+    mocks.getToolInstallationUpdates.mockImplementation(
+      async (name: string, _path: unknown, includeLatest: boolean) => {
+        if (name === "qodercn") return [{ installation: cn }];
+        if (name !== "qoder") return [];
+        return [
+          {
+            installation: globalCopy,
+            latest_version: includeLatest ? "2.0.0" : null,
+            plan,
+          },
+        ];
+      },
+    );
+    await renderApps();
+    expect(mocks.getToolInstallationUpdates).not.toHaveBeenCalledWith(
+      "qoder",
+      undefined,
+      true,
+    );
+    await toggleManagement("Qoder CN");
+    const drawer = within(card("Qoder CN").getByRole("region"));
+    const other = within(drawer.getByText(globalCopy.path).closest("li")!);
+    const update = await other.findByRole("button", {
+      name: "settings.toolUpdate",
+    });
+    expect(
+      screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+    ).toBeNull();
+    await userEvent.click(update);
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "update global",
+    );
+  });
+
   it("keeps post-update installation details when the initial bulk probe resolves late", async () => {
     const stale =
       deferred<
@@ -52,7 +559,7 @@ describe("AppsPage installation channels", () => {
     expect(card("Claude Code").getByText("2.0.0")).toBeInTheDocument();
   });
 
-  it.each(["codex", "opencode"] as const)(
+  it.each(["codex", "opencode", "dsh", "agy"] as const)(
     "checks the lone standalone %s when a Windows desktop CLI is default",
     async (tool) => {
       outdated.clear();
@@ -111,6 +618,17 @@ describe("AppsPage installation channels", () => {
         ),
       );
       await waitFor(() => expect(updateAllButton()).toBeEnabled());
+      if (tool === "dsh" || tool === "agy") {
+        const name = tool === "agy" ? "Antigravity" : "DeepSeek Harness";
+        const row = card(name);
+        expect(row.getByText("appsPage.componentUpdates")).toBeVisible();
+        await toggleManagement(name);
+        expect(row.getByText("appsPage.componentBundled")).toBeVisible();
+        expect(row.getByText(standalone.path)).toBeVisible();
+        expect(
+          row.getAllByRole("button", { name: "settings.toolUpdate" }),
+        ).toHaveLength(1);
+      }
     },
   );
 
@@ -134,12 +652,7 @@ describe("AppsPage installation channels", () => {
     const app = card("OpenCode");
     await waitFor(() => expect(app.getByText("Homebrew")).toBeInTheDocument());
     const user = userEvent.setup();
-    await user.click(app.getByRole("button", { name: "appPage.moreActions" }));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await user.click(app.getByTitle("appsPage.manageInstallations"));
     const selector = await app.findByRole("combobox");
     expect(selector).toHaveTextContent("appsPage.cliDefaultUnavailable");
     expect(app.getByText("appsPage.cliUsingAutomatic")).toBeInTheDocument();
@@ -312,9 +825,7 @@ describe("AppsPage installation channels", () => {
     await waitFor(() => {
       expect(app.getAllByText("appsPage.newVersion")).toHaveLength(1);
     });
-    await userEvent.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await userEvent.click(app.getByRole("button", { name: "OpenCode" }));
     const details = within(
       app.getByRole("region", { name: "appsPage.inspectInstallations" }),
     );
@@ -482,7 +993,7 @@ describe("AppsPage installation channels", () => {
       const codex = card("Codex");
       await userEvent.click(
         await codex.findByRole("button", {
-          name: "appsPage.otherInstalls",
+          name: "Codex",
         }),
       );
       const details = within(
@@ -512,11 +1023,7 @@ describe("AppsPage installation channels", () => {
       expect(mocks.runToolLifecycleAction.mock.calls[0]?.[6]).toEqual(curlPlan);
       return;
     }
-    await userEvent.click(
-      await card("Codex").findByRole("button", {
-        name: "appsPage.otherInstalls",
-      }),
-    );
+    await toggleManagement("Codex");
     const codexDetails = within(
       card("Codex").getByRole("region", {
         name: "appsPage.inspectInstallations",
@@ -645,8 +1152,9 @@ describe("AppsPage installation channels", () => {
       ),
     );
 
+    mockInventoryFrom(mocks.probeToolInstallations.getMockImplementation()!);
     await renderApps();
-    expect(card("Codex").getAllByText("Official").length).toBeGreaterThan(0);
+    expect(card("Codex").getAllByText("Desktop").length).toBeGreaterThan(0);
     expect(card("Codex").getByText(desktop.version)).toBeInTheDocument();
     expect(card("Codex").getByText(desktop.path)).toBeInTheDocument();
     expect(card("Codex").queryByText("appsPage.notRunnable")).toBeNull();
@@ -676,7 +1184,7 @@ describe("AppsPage installation channels", () => {
     );
     await waitFor(() => expect(updateButton("Codex")).toBeEnabled());
     expect(card("Codex").getByText("1.0.0")).toBeInTheDocument();
-    expect(card("Codex").queryByText("Official")).toBeNull();
+    expect(card("Codex").queryByText("Desktop")).toBeNull();
   });
 
   it("shows the desktop and terminal roles and pins repair to the selected npm installation", async () => {
@@ -726,14 +1234,11 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      codex.getByRole("button", { name: "appPage.moreActions" }),
+    expect(codex.getByRole("button", { name: "Codex" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
     );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await toggleManagement("Codex");
     expect(
       await codex.findByText("appsPage.desktopSelfUpdates"),
     ).toBeInTheDocument();
@@ -749,7 +1254,7 @@ describe("AppsPage installation channels", () => {
         codex.getByRole("region", { name: "appsPage.inspectInstallations" }),
       ).getByText("0.170.0"),
     ).toBeInTheDocument();
-    expect(codex.getAllByText("Official").length).toBeGreaterThan(0);
+    expect(codex.getAllByText("Desktop").length).toBeGreaterThan(0);
     expect(codex.getAllByText("npm").length).toBeGreaterThan(0);
     await user.click(
       codex.getByRole("button", { name: "appsPage.repairInstallation" }),
@@ -775,13 +1280,26 @@ describe("AppsPage installation channels", () => {
     );
   });
 
-  it("keeps the Official row clear when using the bundled CLI", async () => {
+  it("offers standalone Codex through one disclosure only after a successful check", async ({
+    onTestFinished,
+  }) => {
+    const agent = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh; Intel Mac OS X");
+    const platform = vi
+      .spyOn(navigator, "platform", "get")
+      .mockReturnValue("MacIntel");
+    onTestFinished(() => {
+      agent.mockRestore();
+      platform.mockRestore();
+    });
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
       ((await getVersions(tools)) as ToolVersions).map((tool) =>
         tool.name === "codex"
           ? {
               ...tool,
+              env_type: "macos",
               version: null,
               desktop_managed: true,
               desktop_installation: {
@@ -812,6 +1330,40 @@ describe("AppsPage installation channels", () => {
     expect(
       codex.queryByRole("combobox", { name: "appsPage.cliVersionChoice" }),
     ).toBeNull();
+    expect(
+      codex.queryByRole("button", { name: "appPage.moreActions" }),
+    ).toBeNull();
+    const user = userEvent.setup();
+    const toggle = codex.getByRole("button", { name: "Codex" });
+    mocks.getToolInstallationUpdates.mockRejectedValueOnce(
+      new Error("probe failed"),
+    );
+    toggle.focus();
+    await user.keyboard("{Enter}");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      document.getElementById(toggle.getAttribute("aria-controls")!),
+    ).toBeVisible();
+    expect(codex.getByTitle("appsPage.componentCli")).toBeVisible();
+    expect(await codex.findByText("appsPage.componentUnknown")).toBeVisible();
+    expect(codex.queryByText("common.notInstalled")).toBeNull();
+    expect(
+      codex.queryByRole("button", { name: "settings.toolInstall" }),
+    ).toBeNull();
+    await user.click(codex.getByRole("button", { name: "common.retry" }));
+    expect(await codex.findByText("common.notInstalled")).toBeVisible();
+    expect(codex.getByRole("button", { name: "Codex Desktop" })).toBeVisible();
+    await user.click(
+      await codex.findByRole("button", { name: "settings.toolInstall" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("Desktop")).toBeVisible();
+    expect(dialog.queryByText("26.1117.41037")).toBeNull();
+    expect(dialog.getByRole("heading", { name: "Codex" })).toBeVisible();
+    expect(
+      dialog.getByRole("button", { name: "common.copy npm" }),
+    ).toBeVisible();
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
   it("lets Codex choose between curl and its bundled CLI, and falls back to Official", async () => {
@@ -887,9 +1439,7 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      await codex.findByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await toggleManagement("Codex");
     expect(
       (await codex.findAllByText("appsPage.newVersion")).length,
     ).toBeGreaterThan(0);
@@ -908,13 +1458,13 @@ describe("AppsPage installation channels", () => {
       await user.click(picker);
       await user.click(await screen.findByRole("option", { name }));
     };
-    await choose("Official");
+    await choose("Desktop");
     expect(mocks.setPreferredToolInstallation).toHaveBeenLastCalledWith(
       "codex",
       "bundled",
       undefined,
     );
-    expect(picker).toHaveTextContent(/^Official$/);
+    expect(picker).toHaveTextContent(/^Desktop$/);
     await choose("curl");
     expect(mocks.setPreferredToolInstallation).toHaveBeenLastCalledWith(
       "codex",
@@ -938,8 +1488,10 @@ describe("AppsPage installation channels", () => {
         screen.getByRole("button", { name: "appsPage.checkUpdates" }),
       ).toBeEnabled(),
     );
-    const badge = within(codex.getByText("Codex").parentElement!);
-    expect(await badge.findByText("Official")).toBeInTheDocument();
+    const badge = within(
+      codex.getByRole("button", { name: "Codex" }).parentElement!,
+    );
+    expect(await badge.findByText("Desktop")).toBeInTheDocument();
     expect(
       await codex.findByText("appsPage.cliUsingAutomatic"),
     ).toBeInTheDocument();
@@ -950,7 +1502,7 @@ describe("AppsPage installation channels", () => {
       }),
     );
     expect(
-      await screen.findByRole("option", { name: "Official" }),
+      await screen.findByRole("option", { name: "Desktop" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "curl" })).toBeNull();
     await user.keyboard("{Escape}");
@@ -1008,9 +1560,7 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const app = card("OpenCode");
     const user = userEvent.setup();
-    await user.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await user.click(app.getByRole("button", { name: "OpenCode" }));
     expect(await app.findByText("appsPage.newVersion")).toBeInTheDocument();
     const picker = await app.findByRole("combobox", {
       name: "appsPage.cliVersionChoice",
@@ -1130,7 +1680,9 @@ describe("AppsPage installation channels", () => {
     expect(await codex.findByText("1.0.0")).toBeInTheDocument();
     expect(codex.queryByText(npm.path)).toBeNull();
     const user = userEvent.setup();
-    const nameAndBadge = within(codex.getByText("Codex").parentElement!);
+    const nameAndBadge = within(
+      codex.getByRole("button", { name: "Codex" }).parentElement!,
+    );
     expect(nameAndBadge.getByText("Homebrew")).toBeInTheDocument();
     expect(nameAndBadge.queryByText("npm")).toBeNull();
     expect(
@@ -1140,9 +1692,7 @@ describe("AppsPage installation channels", () => {
       codex.queryByRole("region", { name: "appsPage.inspectInstallations" }),
     ).toBeNull();
 
-    await user.click(
-      codex.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await user.click(codex.getByRole("button", { name: "Codex" }));
     const details = codex.getByRole("region", {
       name: "appsPage.inspectInstallations",
     });
@@ -1256,19 +1806,32 @@ describe("AppsPage installation channels", () => {
     expect(await opencode.findByText("2.3.2")).toBeInTheDocument();
     expect(opencode.queryByText("1.19.6")).toBeNull();
     expect(opencode.getAllByText("mise")).toHaveLength(1);
-    fireEvent.click(
-      opencode.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    fireEvent.click(opencode.getByRole("button", { name: "OpenCode" }));
     const details = within(
       await opencode.findByRole("region", {
         name: "appsPage.inspectInstallations",
       }),
     );
-    expect(
-      opencode.getByRole("button", { name: "appPage.moreActions" }),
-    ).toHaveAttribute("aria-busy", "true");
+    expect(opencode.getByRole("button", { name: "OpenCode" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
     expect(details.queryByText("common.loading")).toBeNull();
-    await act(async () => metadata.resolve([]));
+    await act(async () =>
+      metadata.resolve(
+        installs.map((installation) => ({
+          installation,
+          package_version: null,
+          latest_version: null,
+          plan: null,
+        })),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        opencode.getByRole("button", { name: "OpenCode" }),
+      ).not.toHaveAttribute("aria-busy", "true"),
+    );
     expect(
       within(details.getByText(installs[0].path).closest("li")!).getByText(
         "mise",
@@ -1330,9 +1893,27 @@ describe("AppsPage installation channels", () => {
       opencode.queryByRole("combobox", { name: "appsPage.cliVersionChoice" }),
     ).toBeNull();
     expect(opencode.queryByText("1.19.6")).toBeNull();
+    await toggleManagement("OpenCode");
     expect(
-      opencode.queryByRole("button", { name: "appsPage.manageInstallations" }),
-    ).toBeNull();
+      opencode.getByRole("button", { name: "settings.toolUninstall" }),
+    ).toBeEnabled();
+    expect(opencode.queryByText("npm")).toBeNull();
+    const wsl = {
+      ...uninstallPlan("opencode"),
+      path: "/usr/local/bin/opencode",
+      real_path: "/usr/local/bin/opencode",
+      command: "npm uninstall -g opencode-ai",
+      wsl_distro: "Ubuntu",
+    };
+    mocks.prepareToolUninstall.mockResolvedValueOnce([candidate(wsl)]);
+    await userEvent.click(
+      opencode.getByRole("button", { name: "settings.toolUninstall" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText("WSL: Ubuntu")).toBeVisible();
+    expect(dialog.getByText(wsl.path)).toBeVisible();
+    expect(dialog.queryByText("C:/bin/opencode.exe")).toBeNull();
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
   it("covers the installation channel catalog for all apps across macOS, Linux and Windows", async () => {
@@ -1682,14 +2263,8 @@ describe("AppsPage installation channels", () => {
       if (tool !== "claude") {
         expect(app.getByText(platforms[tool].path)).toBeInTheDocument();
       }
-      await user.click(
-        app.getByRole("button", { name: "appPage.moreActions" }),
-      );
-      await user.click(
-        await screen.findByRole("menuitem", {
-          name: "appsPage.manageInstallations",
-        }),
-      );
+
+      await user.click(app.getByTitle("appsPage.manageInstallations"));
       const management = within(
         await app.findByRole("region", {
           name: "appsPage.inspectInstallations",
@@ -1943,15 +2518,16 @@ describe("AppsPage installation channels", () => {
     expect(await codex.findByText("0.171.0")).toBeInTheDocument();
     expect(updateButton("Codex")).toBeEnabled();
 
+    expect(await codex.findByText("npm")).toBeVisible();
+    expect(codex.getByText("Desktop")).toBeVisible();
+
     const user = userEvent.setup();
-    await user.click(
-      await codex.findByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await toggleManagement("Codex");
     const picker = await codex.findByRole("combobox", {
       name: "appsPage.cliVersionChoice",
     });
     await user.click(picker);
-    await user.click(await screen.findByRole("option", { name: "Official" }));
+    await user.click(await screen.findByRole("option", { name: "Desktop" }));
     expect(mocks.setPreferredToolInstallation).toHaveBeenLastCalledWith(
       "codex",
       "bundled",
@@ -1961,7 +2537,9 @@ describe("AppsPage installation channels", () => {
       expect(codex.getAllByText("26.1117.41037").length).toBeGreaterThan(0),
     );
     expect(
-      within(codex.getByText("Codex").parentElement!).getByText("Official"),
+      within(
+        codex.getByRole("button", { name: "Codex" }).parentElement!,
+      ).getByText("Desktop"),
     ).toBeInTheDocument();
     const details = codex.getByRole("region", {
       name: "appsPage.inspectInstallations",
@@ -2013,7 +2591,6 @@ describe("AppsPage installation channels", () => {
           : [],
     );
 
-    const user = userEvent.setup();
     await renderApps();
     const openclaw = card("OpenClaw");
     expect(
@@ -2024,12 +2601,7 @@ describe("AppsPage installation channels", () => {
       openclaw.queryByRole("button", { name: "settings.toolUpdate" }),
     ).toBeNull();
 
-    await user.click(rowMenu("OpenClaw"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await toggleManagement("OpenClaw");
     await openclaw.findByRole("region", {
       name: "appsPage.inspectInstallations",
     });

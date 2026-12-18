@@ -48,6 +48,8 @@ export type InstallMethod =
   | "bun";
 
 export interface DesktopAppStatus {
+  bundledCliPath?: string;
+  bundledCliVersion?: string;
   supported: boolean;
   installed: boolean;
   version: string | null;
@@ -426,7 +428,7 @@ export const settingsApi = {
     tool: string,
     path?: string,
     includeLatest?: boolean,
-  ): Promise<ToolInstallationUpdate[]> {
+  ): Promise<ToolInstallationUpdate[] | null> {
     return invoke("get_tool_installation_updates", {
       tool,
       path,
@@ -561,6 +563,7 @@ export interface ToolInstallation {
  *  不执行命令、不带 runnable / version 等探测结果。 */
 export interface ToolInstallationPath {
   path: string;
+  real_path?: string;
   source: string;
   is_path_default: boolean;
 }
@@ -569,6 +572,7 @@ export interface ToolInstallationPath {
 export interface ToolInstallationOverview {
   tool: string;
   installs: ToolInstallationPath[];
+  path_lookup_failed?: boolean;
   is_wsl?: boolean;
   desktop_installed?: boolean;
 }
