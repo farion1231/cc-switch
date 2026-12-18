@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy } from "lucide-react";
+import { Copy, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
@@ -14,7 +14,12 @@ import {
 import { useRequestDetail } from "@/lib/query/usage";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
-import { isUnpricedUsage, type RequestLog } from "@/types/usage";
+import {
+  isUnpricedUsage,
+  pricingTiers,
+  providerMultiplier,
+  type RequestLog,
+} from "@/types/usage";
 import { cn } from "@/lib/utils";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -123,6 +128,8 @@ function useDetailSections(request: RequestLog) {
   const isCacheInclusive = request.inputTokens !== freshInput;
   const unpriced = isUnpricedUsage(request);
   const multiplier = parseFiniteNumber(request.costMultiplier);
+  const tiers = pricingTiers(request);
+  const providerRate = providerMultiplier(multiplier, tiers.fast);
   const isProxy = !request.dataSource || request.dataSource === "proxy";
   const tps = formatOutputTokensPerSecond(request);
   const estimatedTps = formatEstimatedTokensPerSecond(request);
@@ -145,7 +152,23 @@ function useDetailSections(request: RequestLog) {
       label: t("usage.provider"),
       value: getUsageProviderLabel(request.providerName, t).shortLabel,
     },
-    { key: "model", label: t("usage.model"), value: request.model, mono: true },
+    {
+      key: "model",
+      label: t("usage.model"),
+      value: tiers.fast ? (
+        <span className="inline-flex items-center gap-1">
+          {request.model}
+          <Zap
+            className="size-3 shrink-0 fill-current"
+            aria-label={t("usage.fastMode")}
+            role="img"
+          />
+        </span>
+      ) : (
+        request.model
+      ),
+      mono: true,
+    },
     {
       key: "reasoningEffort",
       label: t("usage.reasoningEffort"),
@@ -246,11 +269,22 @@ function useDetailSections(request: RequestLog) {
       value: usd(request.cacheCreationCostUsd),
     },
   ];
-  if (multiplier != null && multiplier !== 1) {
+  if (tiers.longContext) {
+    cost.push({
+      key: "longContext",
+      label: t("usage.longContext"),
+      value: t("usage.longContextRate"),
+      title: t("usage.longContextHint"),
+    });
+  }
+  if (tiers.fast) {
+    cost.push({ key: "fast", label: t("usage.fastMode"), value: "×2" });
+  }
+  if (providerRate != null && providerRate !== 1) {
     cost.push({
       key: "multiplier",
       label: t("usage.costMultiplier"),
-      value: `×${request.costMultiplier}`,
+      value: `×${tiers.fast ? providerRate : request.costMultiplier}`,
     });
   }
   cost.push({

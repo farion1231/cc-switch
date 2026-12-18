@@ -530,6 +530,63 @@ describe("RequestLogTable optional columns", () => {
     expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
   });
 
+  it("labels Codex surcharges and keeps only the provider's share as the multiplier", () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            requestId: "both",
+            appType: "codex",
+            costMultiplier: "3",
+            totalCostUsd: "0.5",
+            pricingTier: "fast,long_context",
+          },
+          {
+            ...base,
+            requestId: "plain",
+            appType: "codex",
+            totalCostUsd: "0.5",
+          },
+        ].map((log) => ({ ...log, model: log.requestId })),
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    for (const id of ["both", "plain"]) {
+      screen.getByText(id).setAttribute("data-request", id);
+    }
+
+    // Fast 是模型名前的闪电，长上下文是费用旁的标签
+    expect(
+      within(cellsOf("both")("usage.model")).getByRole("img", {
+        name: "usage.fastMode",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(cellsOf("plain")("usage.model")).queryByRole("img"),
+    ).toBeNull();
+
+    const both = cellsOf("both")("usage.cost");
+    expect(both).toHaveTextContent("usage.longContext");
+    expect(both.getAttribute("title")).toContain("usage.fastMode ×2");
+    expect(both.getAttribute("title")).toContain(
+      "usage.longContext: usage.longContextRate",
+    );
+    expect(both.getAttribute("title")).toContain("usage.costMultiplier ×1.50");
+
+    const plain = cellsOf("plain")("usage.cost");
+    expect(plain).not.toHaveTextContent("usage.longContext");
+    expect(plain.getAttribute("title") ?? "").not.toContain(
+      "usage.costMultiplier",
+    );
+  });
+
   it("renders cache write, hit rate, total time and status code", () => {
     useRequestLogsMock.mockReturnValue({
       data: {

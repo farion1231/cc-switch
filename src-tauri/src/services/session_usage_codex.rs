@@ -3188,6 +3188,7 @@ fn sync_single_codex_file(
                 &event.delta,
                 &event.model,
                 codex_pricing::multiplier(&event.model, event.fast),
+                codex_pricing::pricing_tier("codex", &event.model, event.fast, event.delta.input),
                 event.reasoning_effort.as_deref(),
                 Some(session_thread_id),
                 event.timestamp.as_deref(),
@@ -3242,6 +3243,7 @@ fn insert_codex_session_entry(
         model,
         Decimal::ONE,
         None,
+        None,
         session_id,
         timestamp,
         None,
@@ -3263,6 +3265,7 @@ fn insert_codex_session_entry_on_conn(
     delta: &DeltaTokens,
     model: &str,
     multiplier: Decimal,
+    pricing_tier: Option<&str>,
     reasoning_effort: Option<&str>,
     session_id: Option<&str>,
     timestamp: Option<&str>,
@@ -3320,8 +3323,8 @@ fn insert_codex_session_entry_on_conn(
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
             provider_type, is_streaming, cost_multiplier, created_at, data_source,
-            input_token_semantics, reasoning_effort
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+            input_token_semantics, reasoning_effort, pricing_tier
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         )
         .and_then(|mut stmt| stmt.execute(rusqlite::params![
                 request_id,
@@ -3350,6 +3353,7 @@ fn insert_codex_session_entry_on_conn(
                 "codex_session",     // data_source
                 INPUT_TOKEN_SEMANTICS_TOTAL, // input_tokens 含缓存读写
                 reasoning_effort,
+                pricing_tier,
             ]))
         .map_err(|e| AppError::Database(format!("插入 Codex 会话日志失败: {e}")))?;
 

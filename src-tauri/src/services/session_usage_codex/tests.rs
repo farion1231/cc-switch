@@ -2551,6 +2551,22 @@ fn assert_codex_costs(db: &Database, expected: &[(&str, i64, &str)]) -> Result<(
     Ok(())
 }
 
+fn assert_codex_tiers(db: &Database, expected: &[Option<&str>]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let tiers = conn
+        .prepare("SELECT pricing_tier FROM proxy_request_logs ORDER BY created_at")?
+        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        tiers,
+        expected
+            .iter()
+            .map(|t| t.map(str::to_string))
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
 #[test]
 fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(), AppError> {
     let db = Database::memory()?;
@@ -2585,6 +2601,7 @@ fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(),
         (model, 1, "0.00082"),
     ];
     assert_codex_costs(&db, &expected)?;
+    assert_codex_tiers(&db, &[None, Some("fast"), None])?;
     lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
     assert_eq!(db.backfill_missing_usage_costs()?, 3);
     assert_codex_costs(&db, &expected)
@@ -2615,6 +2632,11 @@ fn codex_long_context_uses_total_input_and_does_not_mutate_cached_prices() -> Re
         (model, 2, "0.00164"),
     ];
     assert_codex_costs(&db, &expected)?;
+    // 272,000 is the threshold itself; only the second request goes over it.
+    assert_codex_tiers(
+        &db,
+        &[Some("fast"), Some("fast,long_context"), Some("fast")],
+    )?;
     lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd='0'", [])?;
     assert_eq!(db.backfill_missing_usage_costs()?, 3);
     assert_codex_costs(&db, &expected)
@@ -2643,7 +2665,7 @@ fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<
     assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
     lock_conn!(db.conn).execute_batch(
         "UPDATE session_log_sync SET parser_state=NULL;
-         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082';
+         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082', pricing_tier=NULL;
          UPDATE proxy_request_logs SET total_cost_usd='0.109208' WHERE input_tokens=272001;
          UPDATE proxy_request_logs SET output_tokens=11 WHERE created_at=strftime('%s','2026-07-10T03:00:03Z');
          UPDATE proxy_request_logs SET total_cost_usd='77' WHERE created_at=strftime('%s','2026-07-10T03:00:04Z');
@@ -2659,6 +2681,8 @@ fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<
             (model, 2, "0.436432"),
         ],
     )?;
+    // Labels follow the repaired prices: rows left at their old cost stay unlabelled.
+    assert_codex_tiers(&db, &[Some("fast"), None, None, Some("fast,long_context")])?;
     assert_unchanged_codex_file_is_skipped(&db, &file)
 }
 

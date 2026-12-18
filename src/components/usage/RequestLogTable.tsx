@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Zap } from "lucide-react";
 import { useRequestLogs } from "@/lib/query/usage";
 import { TablePagination } from "./TablePagination";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -19,6 +20,8 @@ import type { AppId } from "@/lib/api";
 import {
   isUnpricedUsage,
   omitsCacheWrites,
+  pricingTiers,
+  providerMultiplier,
   type LogFilters,
   type RequestLog,
   type UsageRangeSelection,
@@ -160,6 +163,15 @@ export function formatHitPercent(rate: number): string {
   const percent = Math.max(0, Math.min(100, rate * 100));
   if (percent >= 100) return "100%";
   return `${(Math.floor(percent * 10) / 10).toFixed(1)}%`;
+}
+
+/** 费用旁的加价标签：长上下文（Fast 在模型名前用闪电标） */
+function TierBadge({ children }: { children: string }) {
+  return (
+    <span className="ms-1.5 rounded-[4px] bg-warning-soft px-1 text-badge font-normal text-warning-text">
+      {children}
+    </span>
+  );
 }
 
 function StatusBadge({
@@ -429,7 +441,12 @@ export function RequestLogTable({
             : estimatedTps != null
               ? t("usage.estimatedTimingTip", timing)
               : undefined;
-    const multiplier = parseFiniteNumber(log.costMultiplier);
+    const tiers = pricingTiers(log);
+    // Fast 的 ×2 单独标出来，成本倍率只剩供应商自己的那部分
+    const multiplier = providerMultiplier(
+      parseFiniteNumber(log.costMultiplier),
+      tiers.fast,
+    );
     const modelTitle =
       log.requestModel && log.requestModel !== log.model
         ? `${log.requestModel} → ${log.model}`
@@ -499,20 +516,34 @@ export function RequestLogTable({
         <td className={cn(usageTable.td, usageTable.mono)}>
           <HoverTip
             content={
-              log.reasoningEffort ? (
+              log.reasoningEffort || tiers.fast ? (
                 <>
                   <div>{modelTitle}</div>
-                  <div>
-                    {t("usage.reasoningEffort")}: {log.reasoningEffort}
-                  </div>
+                  {tiers.fast && <div>{t("usage.fastMode")}</div>}
+                  {log.reasoningEffort && (
+                    <div>
+                      {t("usage.reasoningEffort")}: {log.reasoningEffort}
+                    </div>
+                  )}
                 </>
               ) : undefined
             }
             side="right"
             disableHoverableContent
           >
-            <span title={log.reasoningEffort ? undefined : modelTitle}>
+            <span
+              className="inline-flex items-center gap-1"
+              title={log.reasoningEffort || tiers.fast ? undefined : modelTitle}
+            >
               {log.model}
+              {/* 和 ChatGPT / Codex 应用一样，用闪电标 Fast */}
+              {tiers.fast && (
+                <Zap
+                  className="size-3 shrink-0 fill-current"
+                  aria-label={t("usage.fastMode")}
+                  role="img"
+                />
+              )}
             </span>
           </HoverTip>
         </td>
@@ -588,6 +619,10 @@ export function RequestLogTable({
           title={
             [
               unpriced ? undefined : usdHint(log.totalCostUsd),
+              tiers.fast ? `${t("usage.fastMode")} ×2` : undefined,
+              tiers.longContext
+                ? `${t("usage.longContext")}: ${t("usage.longContextRate")}`
+                : undefined,
               multiplier != null && multiplier !== 1
                 ? `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`
                 : undefined,
@@ -597,6 +632,7 @@ export function RequestLogTable({
           }
         >
           {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+          {tiers.longContext && <TierBadge>{t("usage.longContext")}</TierBadge>}
         </td>
       ),
       speed: (

@@ -4174,19 +4174,15 @@ async fn log_usage(
     let outbound_model = outbound_model.to_string();
     let reasoning_effort = reasoning_effort.map(str::to_owned);
     let write = tokio::task::spawn_blocking(move || {
-        let logger = UsageLogger::new(&db).with_reasoning_effort(reasoning_effort.as_deref());
+        let logger = UsageLogger::new(&db)
+            .with_reasoning_effort(reasoning_effort.as_deref())
+            .with_fast(fast);
         let pricing_model_source = logger.resolve_pricing_model_source(&app_type);
         let pricing_model = if pricing_model_source == PRICING_SOURCE_REQUEST {
             outbound_model
         } else {
             model.clone()
         };
-        let multiplier = super::usage::codex_pricing::proxy_multiplier(
-            &app_type,
-            &pricing_model,
-            fast,
-            multiplier,
-        );
         logger.log_with_calculation(
             request_id,
             provider_id,

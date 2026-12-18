@@ -84,6 +84,33 @@ describe("RequestDetailPanel", () => {
     },
   );
 
+  it("splits Fast and long context out of the provider multiplier", () => {
+    renderWith(
+      log({
+        appType: "codex",
+        costMultiplier: "3",
+        pricingTier: "fast,long_context",
+      }),
+    );
+
+    const value = (label: string) => screen.getByText(label).nextElementSibling;
+    expect(value("usage.fastMode")).toHaveTextContent("×2");
+    expect(value("usage.longContext")).toHaveTextContent(
+      "usage.longContextRate",
+    );
+    expect(value("usage.costMultiplier")).toHaveTextContent("×1.5");
+  });
+
+  it("shows Fast alone without a multiplier row when the provider adds none", () => {
+    renderWith(
+      log({ appType: "codex", costMultiplier: "2", pricingTier: "fast" }),
+    );
+
+    expect(screen.getByText("usage.fastMode")).toBeInTheDocument();
+    expect(screen.queryByText("usage.costMultiplier")).toBeNull();
+    expect(screen.queryByText("usage.longContext")).toBeNull();
+  });
+
   it("shows speed, first token and duration for routed requests", () => {
     renderWith(log({}));
 

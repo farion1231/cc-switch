@@ -373,6 +373,9 @@ pub struct RequestLogDetail {
     pub request_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// Codex 加价档位：`fast` / `long_context`，逗号分隔
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pricing_tier: Option<String>,
     pub cost_multiplier: String,
     pub input_tokens: u32,
     pub output_tokens: u32,
@@ -401,20 +404,20 @@ pub struct RequestLogDetail {
     pub pricing_model: Option<String>,
 }
 
-/// 把 28 列的查询结果映射为 `RequestLogDetail`。
+/// 把 29 列的查询结果映射为 `RequestLogDetail`。
 ///
-/// 调用方的 SELECT **必须**按以下顺序返回 28 列：
+/// 调用方的 SELECT **必须**按以下顺序返回 29 列：
 /// `request_id, provider_id, provider_name, app_type, model, request_model,
 ///  cost_multiplier, input_tokens, output_tokens, cache_read_tokens,
 ///  cache_creation_tokens, input_cost_usd, output_cost_usd, cache_read_cost_usd,
 ///  cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
 ///  first_token_ms, duration_ms, status_code, error_message, created_at,
 ///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..),
-///  reasoning_effort`
+///  reasoning_effort, pricing_tier`
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
-    Ok(RequestLogDetail {
+    Ok(with_legacy_pricing_tier(RequestLogDetail {
         request_id: row.get(0)?,
         provider_id: row.get(1)?,
         provider_name: row.get(2)?,
@@ -445,7 +448,25 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
         input_token_semantics: row.get::<_, i64>(25)?,
         fresh_input_tokens: row.get::<_, i64>(26)? as u32,
         reasoning_effort: row.get(27)?,
-    })
+        pricing_tier: row.get(28)?,
+    }))
+}
+
+/// 档位列出现之前导入的 Codex 会话行没有标签，按同样的条件补出来：会话导入的倍率
+/// 只来自 Fast（×2），长上下文只看模型和含缓存的输入量。路由的旧行分不清 Fast
+/// 和供应商倍率，也不能确定写入时已按长上下文计价，不推断。
+fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
+    if detail.pricing_tier.is_none() && detail.data_source.as_deref() == Some("codex_session") {
+        let fast = detail.cost_multiplier.parse::<f64>().ok() == Some(2.0);
+        detail.pricing_tier = crate::proxy::usage::codex_pricing::pricing_tier(
+            &detail.app_type,
+            &detail.model,
+            fast,
+            detail.input_tokens,
+        )
+        .map(str::to_string);
+    }
+    detail
 }
 
 /// SQL fragment: resolve provider_name with fallback for session-based entries.
@@ -2283,7 +2304,7 @@ impl Database {
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
                     l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens,
-                    l.reasoning_effort
+                    l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              {where_clause}
@@ -2329,7 +2350,7 @@ impl Database {
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
                     l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens,
-                    l.reasoning_effort
+                    l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              WHERE l.request_id = ?"
@@ -2377,7 +2398,7 @@ impl Database {
                         cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
                         first_token_ms, duration_ms, status_code, error_message, created_at,
                         data_source, pricing_model, input_token_semantics,
-                        {fresh_input} AS fresh_input_tokens, reasoning_effort
+                        {fresh_input} AS fresh_input_tokens, reasoning_effort, pricing_tier
              FROM proxy_request_logs
              WHERE CAST(total_cost_usd AS REAL) <= 0
                AND (input_tokens > 0 OR output_tokens > 0

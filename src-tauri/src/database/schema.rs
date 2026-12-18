@@ -261,6 +261,7 @@ impl Database {
             request_model TEXT,
             pricing_model TEXT,
             reasoning_effort TEXT,
+            pricing_tier TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
@@ -387,6 +388,8 @@ impl Database {
         // 思考强度的两列不 bump 版本：每次打开库时幂等补列，已发布的库也走这里。
         // 新增列都可空或有默认值，旧版应用打开补过列的库不受影响。
         Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
+        // Codex 的 Fast / 长上下文加价标签，同样只补可空列
+        Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
         Self::add_column_if_missing(
             conn,
             "session_log_sync",
