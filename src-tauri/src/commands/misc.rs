@@ -296,7 +296,12 @@ static TOOLS: [ToolSpec; 17] = [
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
     ),
     ToolSpec::npm("kimi", "Kimi Code", "@moonshot-ai/kimi-code").official_update("upgrade --yes"),
-    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(" --engine-strict"),
+    // dsh 0.3.x 的运行时依赖（subprocess-local / koffi / node-pty / protobufjs）在
+    // install/postinstall 里准备原生模块；npm 新版默认拦截安装脚本，不放行会导致升级后
+    // dsh 无法正常运行。npm 10/11 上该参数无副作用。
+    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(
+        " --engine-strict --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs",
+    ),
     ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
@@ -3045,6 +3050,20 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dsh_install_command_allows_runtime_dependency_scripts() {
+        let command = super::tool_spec("dsh")
+            .npm_install_command()
+            .expect("dsh should have an npm install command");
+        assert!(command.contains("--engine-strict"), "{command}");
+        assert!(
+            command.contains(
+                "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
+            ),
+            "{command}"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     #[serial_test::serial]
