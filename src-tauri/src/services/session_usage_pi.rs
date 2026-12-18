@@ -166,6 +166,8 @@ struct PiUsageRecord {
 #[derive(Debug)]
 struct ParsedPiFile {
     records: Vec<PiUsageRecord>,
+    /// Entries up to an old cursor's boundary: thinking-level backfill only.
+    backfill: Vec<PiUsageRecord>,
     last_complete_line: i64,
     incomplete_tail: bool,
     reasoning_cache: PiReasoningCache,
@@ -350,6 +352,9 @@ impl PiFileRevision {
 struct PiSyncState {
     revision: PiFileRevision,
     last_line_offset: i64,
+    /// Cursors saved before thinking levels were recorded carry no reasoning
+    /// checkpoint; their boundary is still valid for usage.
+    has_reasoning_context: bool,
 }
 
 #[derive(Debug)]
@@ -526,7 +531,7 @@ fn sync_single_pi_file(
     let modified = metadata_modified_nanos(&metadata);
     let revision = pi_file_revision(flavor, file_path, &metadata, modified)?;
     let previous = decode_pi_sync_state(flavor, cursors.get(&file_path_string));
-    if previous.is_some_and(|state| state.revision == revision) {
+    if previous.is_some_and(|state| state.has_reasoning_context && state.revision == revision) {
         return Ok(SessionSyncResult::default());
     }
 
@@ -535,7 +540,12 @@ fn sync_single_pi_file(
     // rewrite and must rescan from the header; the durable request ledger
     // makes that safe.
     let mut reasoning_context = PiReasoningContext::default();
+    let mut backfill_through_line = 0;
     let (mut start_after_line, mut start_at_byte) = match previous {
+        // Only a cursor without a reasoning checkpoint gets here unchanged.
+        Some(state) if state.revision == revision => {
+            (state.last_line_offset, Some(state.revision.file_size))
+        }
         Some(state)
             if state.revision.complete
                 && revision.file_size > state.revision.file_size
@@ -552,7 +562,11 @@ fn sync_single_pi_file(
         match saved.and_then(PiReasoningContext::from_json) {
             Some(context) => reasoning_context = context,
             None => {
-                // Missing/invalid context cannot safely seed the append path.
+                // Missing/invalid context cannot seed the append path: replay
+                // from the header to rebuild it. Entries up to the old boundary
+                // were imported under the child sessions present back then, so
+                // they only fill thinking levels and are never inserted again.
+                backfill_through_line = start_after_line;
                 start_after_line = 0;
                 start_at_byte = None;
             }
@@ -563,6 +577,7 @@ fn sync_single_pi_file(
         file_path,
         start_after_line,
         start_at_byte,
+        backfill_through_line,
         revision.file_size,
         modified,
         scope,
@@ -574,6 +589,10 @@ fn sync_single_pi_file(
     })?;
     let mut result = SessionSyncResult::default();
     let mut updated = false;
+    for record in &parsed.backfill {
+        updated |= fill_pi_reasoning_effort(&tx, flavor, record)?;
+        result.skipped = result.skipped.saturating_add(1);
+    }
     for record in &parsed.records {
         match insert_pi_record(&tx, flavor, record)? {
             PiRecordOutcome::Inserted => result.imported = result.imported.saturating_add(1),
@@ -603,9 +622,6 @@ fn decode_pi_sync_state(
     cursor: Option<&crate::services::session_usage::SyncCursor>,
 ) -> Option<PiSyncState> {
     let cursor = cursor?;
-    // Old cursors predate reasoning capture. Rescan once to fill metadata on
-    // existing detail rows; the durable usage ledger still prevents rebilling.
-    cursor.parser_state.as_ref()?;
     let last_line_offset = cursor.last_line_offset;
     let encoded_revision = cursor.last_synced_at as u64;
     if !accepts_revision_marker(flavor, encoded_revision >> REVISION_MARKER_SHIFT) {
@@ -628,6 +644,7 @@ fn decode_pi_sync_state(
             complete: ((encoded_revision >> REVISION_COMPLETE_SHIFT) & 1) == 1,
         },
         last_line_offset,
+        has_reasoning_context: cursor.parser_state.is_some(),
     })
 }
 
@@ -731,6 +748,7 @@ fn parse_pi_file(
     file_path: &Path,
     start_after_line: i64,
     start_at_byte: Option<u64>,
+    backfill_through_line: i64,
     snapshot_size: u64,
     file_modified_nanos: i64,
     scope: &ChildScope,
@@ -746,6 +764,7 @@ fn parse_pi_file(
     let mut session_id = None;
     let mut session_timestamp = None;
     let mut records = Vec::new();
+    let mut backfill = Vec::new();
     let mut incomplete_tail = false;
     let nested = scope.is_nested(file_path);
     let mut version = 1;
@@ -845,12 +864,13 @@ fn parse_pi_file(
             // At most one retry: the fresh context keeps every level while
             // replaying this snapshot. Only entries after the original cursor
             // become usage records, so old/pruned requests stay untouched.
-            drop((records, reasoning_context, reader, buffer));
+            drop((records, backfill, reasoning_context, reader, buffer));
             return parse_pi_file(
                 flavor,
                 file_path,
                 start_after_line,
                 None,
+                backfill_through_line,
                 snapshot_size,
                 file_modified_nanos,
                 scope,
@@ -861,6 +881,11 @@ fn parse_pi_file(
         if line_number <= start_after_line {
             continue;
         }
+        let target = if line_number <= backfill_through_line {
+            &mut backfill
+        } else {
+            &mut records
+        };
         if let Some(subagent) = parse_subagent_records(
             flavor,
             &value,
@@ -870,7 +895,7 @@ fn parse_pi_file(
         ) {
             // Same rule as below: before the cutoff a nested file's usage is
             // carried by its parent's projection.
-            records.extend(
+            target.extend(
                 subagent
                     .into_iter()
                     .filter(|record| !nested || record.created_at >= scope.cutoff),
@@ -898,7 +923,7 @@ fn parse_pi_file(
         if value.pointer("/message/role").and_then(Value::as_str) == Some("assistant") {
             record.reasoning_effort = record.reasoning_effort.or(reasoning_effort);
         }
-        records.push(record);
+        target.push(record);
     }
 
     if session_id.is_none() && !incomplete_tail {
@@ -909,6 +934,7 @@ fn parse_pi_file(
     }
     Ok(ParsedPiFile {
         records,
+        backfill,
         last_complete_line: line_number,
         incomplete_tail,
         reasoning_cache: reasoning_context.cache,
@@ -1423,68 +1449,107 @@ fn hash_field(hasher: &mut Sha256, value: &[u8]) {
     hasher.update(value);
 }
 
-fn insert_pi_record(
+fn pi_ledger_error(flavor: &Flavor, action: &str, error: rusqlite::Error) -> AppError {
+    AppError::Database(format!(
+        "{action} {} 用量去重账本失败: {error}",
+        flavor.label
+    ))
+}
+
+/// Ledger lookup for an already imported request: `Some(true)` when its
+/// request ID is known, `Some(false)` when only its semantic ID is.
+fn pi_record_seen(
     conn: &rusqlite::Connection,
-    flavor: &'static Flavor,
+    flavor: &Flavor,
     record: &PiUsageRecord,
-) -> Result<PiRecordOutcome, AppError> {
-    let ledger_error = |action: &str, error: rusqlite::Error| {
-        AppError::Database(format!(
-            "{action} {} 用量去重账本失败: {error}",
-            flavor.label
-        ))
-    };
+) -> Result<Option<bool>, AppError> {
     let request_seen: bool = conn
         .query_row(
             PI_REQUEST_DEDUP_SQL,
             rusqlite::params![flavor.data_source, record.request_id],
             |row| row.get(0),
         )
-        .map_err(|error| ledger_error("查询", error))?;
-    let already_seen = request_seen
-        || conn
-            .query_row(
-                if record.has_entry_id {
-                    PI_LEGACY_SEMANTIC_DEDUP_SQL
-                } else {
-                    PI_SEMANTIC_DEDUP_SQL
-                },
-                rusqlite::params![flavor.data_source, record.semantic_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| ledger_error("查询", error))?;
-    if already_seen {
-        if let Some(effort) = &record.reasoning_effort {
-            // Keep normal backfills as primary-key lookups. The semantic
-            // fallback is only needed for legacy IDs migrated by Pi.
-            let changed = if request_seen {
-                conn.execute(
-                    "UPDATE proxy_request_logs SET reasoning_effort = ?1
-                     WHERE data_source = ?2 AND reasoning_effort IS NULL AND request_id = ?3",
-                    rusqlite::params![effort, flavor.data_source, record.request_id],
-                )?
+        .map_err(|error| pi_ledger_error(flavor, "查询", error))?;
+    if request_seen {
+        return Ok(Some(true));
+    }
+    let semantic_seen: bool = conn
+        .query_row(
+            if record.has_entry_id {
+                PI_LEGACY_SEMANTIC_DEDUP_SQL
             } else {
-                conn.execute(
-                    "UPDATE proxy_request_logs SET reasoning_effort = ?1
-                     WHERE data_source = ?2 AND reasoning_effort IS NULL
-                       AND request_id IN (
-                           SELECT request_id FROM session_usage_dedup
-                           WHERE data_source = ?2 AND semantic_id = ?3
-                             AND (?4 = 0 OR has_entry_id = 0)
-                       )",
-                    rusqlite::params![
-                        effort,
-                        flavor.data_source,
-                        record.semantic_id,
-                        record.has_entry_id
-                    ],
-                )?
-            };
-            if changed > 0 {
-                return Ok(PiRecordOutcome::Updated);
-            }
-        }
-        return Ok(PiRecordOutcome::Skipped);
+                PI_SEMANTIC_DEDUP_SQL
+            },
+            rusqlite::params![flavor.data_source, record.semantic_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| pi_ledger_error(flavor, "查询", error))?;
+    Ok(semantic_seen.then_some(false))
+}
+
+/// Fills a missing thinking level on an already imported request. Never
+/// inserts usage: a request the ledger does not know stays unimported.
+fn fill_pi_reasoning_effort(
+    conn: &rusqlite::Connection,
+    flavor: &Flavor,
+    record: &PiUsageRecord,
+) -> Result<bool, AppError> {
+    match pi_record_seen(conn, flavor, record)? {
+        Some(request_seen) => fill_seen_pi_reasoning_effort(conn, flavor, record, request_seen),
+        None => Ok(false),
+    }
+}
+
+fn fill_seen_pi_reasoning_effort(
+    conn: &rusqlite::Connection,
+    flavor: &Flavor,
+    record: &PiUsageRecord,
+    request_seen: bool,
+) -> Result<bool, AppError> {
+    let Some(effort) = &record.reasoning_effort else {
+        return Ok(false);
+    };
+    // Keep normal backfills as primary-key lookups. The semantic
+    // fallback is only needed for legacy IDs migrated by Pi.
+    let changed = if request_seen {
+        conn.execute(
+            "UPDATE proxy_request_logs SET reasoning_effort = ?1
+             WHERE data_source = ?2 AND reasoning_effort IS NULL AND request_id = ?3",
+            rusqlite::params![effort, flavor.data_source, record.request_id],
+        )?
+    } else {
+        conn.execute(
+            "UPDATE proxy_request_logs SET reasoning_effort = ?1
+             WHERE data_source = ?2 AND reasoning_effort IS NULL
+               AND request_id IN (
+                   SELECT request_id FROM session_usage_dedup
+                   WHERE data_source = ?2 AND semantic_id = ?3
+                     AND (?4 = 0 OR has_entry_id = 0)
+               )",
+            rusqlite::params![
+                effort,
+                flavor.data_source,
+                record.semantic_id,
+                record.has_entry_id
+            ],
+        )?
+    };
+    Ok(changed > 0)
+}
+
+fn insert_pi_record(
+    conn: &rusqlite::Connection,
+    flavor: &'static Flavor,
+    record: &PiUsageRecord,
+) -> Result<PiRecordOutcome, AppError> {
+    if let Some(request_seen) = pi_record_seen(conn, flavor, record)? {
+        return Ok(
+            if fill_seen_pi_reasoning_effort(conn, flavor, record, request_seen)? {
+                PiRecordOutcome::Updated
+            } else {
+                PiRecordOutcome::Skipped
+            },
+        );
     }
     conn.execute(
         "INSERT OR IGNORE INTO session_usage_dedup
@@ -1497,7 +1562,7 @@ fn insert_pi_record(
             i64::from(record.has_entry_id),
         ],
     )
-    .map_err(|error| ledger_error("写入", error))?;
+    .map_err(|error| pi_ledger_error(flavor, "写入", error))?;
 
     let usage = TokenUsage {
         input_tokens: record.input_tokens,
@@ -2044,6 +2109,65 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn legacy_cursor_backfill_keeps_projections_of_removed_children_uncounted(
+    ) -> Result<(), AppError> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let agent_dir = temp.path().join("agent");
+        let _agent = crate::pi_config::test_support::TestAgentDir::at(&agent_dir);
+        let parent = session_path(&agent_dir.join("sessions").join("project"), "parent");
+        let child = run_session(&parent.with_extension(""), "run-a");
+        let parent_call = assistant_line("p1", "2023-11-14T22:13:21Z", 100)
+            .replace(r#""parentId":null"#, r#""parentId":"level""#);
+        write_nested_lines(
+            &parent,
+            &[
+                &session_header("session-parent", None),
+                r#"{"type":"thinking_level_change","id":"level","parentId":null,"thinkingLevel":"high"}"#,
+                &parent_call,
+                &projection_line(
+                    "t-a",
+                    "2023-11-14T22:13:40Z",
+                    "subagent",
+                    json!({"results": [{"sessionFile": child.to_string_lossy()}]}),
+                    10,
+                ),
+            ],
+        );
+        write_nested_lines(
+            &child,
+            &[
+                &session_header("session-a", Some(&parent)),
+                &assistant_line("a1", "2023-11-14T22:13:25Z", 10),
+            ],
+        );
+        let db = Database::memory()?;
+        set_child_cutoff(&db, 1_700_000_000)?;
+        let first = sync_pi_usage(&db)?;
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        assert_eq!(pi_rows_input_and_unknown(&db)?, (2, 110, 0));
+
+        // Cursors saved before thinking levels were recorded; the child run
+        // was cleaned up afterwards. The projection that the child's own rows
+        // already account for must stay out of the upgrade backfill.
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute("UPDATE proxy_request_logs SET reasoning_effort = NULL", [])?;
+            conn.execute("UPDATE session_log_sync SET parser_state = NULL", [])?;
+        }
+        fs::remove_file(&child).unwrap();
+        let upgraded = sync_pi_usage(&db)?;
+        assert!(upgraded.errors.is_empty(), "{:?}", upgraded.errors);
+        assert_eq!(upgraded.imported, 0);
+        assert_eq!(pi_rows_input_and_unknown(&db)?, (2, 110, 0));
+        assert_reasoning_effort(&db, &parent_call, Some("high"))?;
+        assert!(crate::services::session_usage::load_sync_cursors(&db)?
+            [parent.to_string_lossy().as_ref()]
+        .parser_state
+        .is_some());
+        Ok(())
+    }
+
     fn set_modified(path: &Path, modified: std::time::SystemTime) {
         File::options()
             .write(true)
@@ -2181,6 +2305,7 @@ mod tests {
                 revision,
                 &ParsedPiFile {
                     records: Vec::new(),
+                    backfill: Vec::new(),
                     last_complete_line: 3,
                     incomplete_tail: false,
                     reasoning_cache: PiReasoningCache::default(),
@@ -2250,6 +2375,7 @@ mod tests {
                     revision,
                     &ParsedPiFile {
                         records: Vec::new(),
+                        backfill: Vec::new(),
                         last_complete_line: 2,
                         incomplete_tail: false,
                         reasoning_cache: PiReasoningCache::default(),
@@ -3142,6 +3268,7 @@ mod tests {
             &path,
             0,
             None,
+            0,
             snapshot_size,
             modified,
             &ChildScope::default(),
