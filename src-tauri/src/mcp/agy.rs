@@ -7,14 +7,12 @@ use std::{fs, path::Path, sync::Mutex};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 const TRANSPORT_FIELDS: [&str; 6] = ["command", "args", "env", "url", "headers", "type"];
-const UNSUPPORTED_HTTP_AUTH_FIELDS: [&str; 7] = [
+const UNSUPPORTED_HTTP_AUTH_FIELDS: [&str; 5] = [
     "http_headers_helper",
     "headersHelper",
     "headers_helper",
     "bearer_token_env_var",
     "env_http_headers",
-    "authProviderType",
-    "auth_provider_type",
 ];
 
 fn is_configured_field_value(value: &Value) -> bool {
@@ -366,14 +364,6 @@ mod tests {
                 }),
                 "headersHelper",
             ),
-            (
-                json!({
-                    "type": "http",
-                    "url": "https://example.test/mcp",
-                    "authProviderType": "google_credentials"
-                }),
-                "authProviderType",
-            ),
         ] {
             let err = sync_file(&path, "m", AgyChange::Upsert(&spec)).unwrap_err();
             assert!(
@@ -382,6 +372,29 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
         }
+    }
+    #[test]
+    fn agy_accepts_and_preserves_google_auth_provider_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp_config.json");
+        sync_file(
+            &path,
+            "google-developer-knowledge",
+            AgyChange::Upsert(&json!({
+                "serverUrl": "https://developerknowledge.googleapis.com/mcp",
+                "authProviderType": "google_credentials",
+                "headers": { "X-goog-user-project": "PROJECT_ID" }
+            })),
+        )
+        .unwrap();
+        let server = &read(&path).unwrap()["mcpServers"]["google-developer-knowledge"];
+        assert_eq!(
+            server["url"],
+            "https://developerknowledge.googleapis.com/mcp"
+        );
+        assert_eq!(server["authProviderType"], "google_credentials");
+        assert_eq!(server["headers"]["X-goog-user-project"], "PROJECT_ID");
+        assert_eq!(server["disabled"], false);
     }
     #[test]
     fn agy_allows_empty_dynamic_auth_fields_and_still_disables_or_removes_existing_entries() {

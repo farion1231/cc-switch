@@ -489,6 +489,26 @@ describe("McpFormModal (drawer)", () => {
     expect(
       screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
     ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://example.test/mcp","headersHelper":"/usr/local/bin/helper"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://developerknowledge.googleapis.com/mcp","authProviderType":"google_credentials"}',
+      },
+    });
+    expect(
+      screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).not.toBeInTheDocument();
   });
 
   it("reports a save failure and keeps the drawer open", async () => {

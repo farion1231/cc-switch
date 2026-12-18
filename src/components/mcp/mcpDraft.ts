@@ -62,7 +62,11 @@ function objectOf(rows: KeyValueRow[]): Record<string, string> {
 
 export function transportOf(spec: McpServerSpec | undefined): McpTransport {
   if (spec?.type === "http" || spec?.type === "sse") return spec.type;
-  if (!spec?.type && typeof spec?.url === "string" && !spec?.command) {
+  if (
+    !spec?.type &&
+    (typeof spec?.url === "string" || typeof spec?.serverUrl === "string") &&
+    !spec?.command
+  ) {
     return "http";
   }
   return "stdio";
@@ -74,8 +78,6 @@ const UNSUPPORTED_DYNAMIC_HTTP_AUTH_FIELDS = [
   "headers_helper",
   "bearer_token_env_var",
   "env_http_headers",
-  "authProviderType",
-  "auth_provider_type",
 ] as const;
 
 function isConfiguredFieldValue(value: unknown): boolean {
@@ -216,6 +218,12 @@ export function normalizeSpec(value: Record<string, unknown>): McpServerSpec {
     return fromOpenCode(value);
   }
   const spec = JSON.parse(JSON.stringify(value)) as McpServerSpec;
+  if (typeof spec.serverUrl === "string") {
+    if (typeof spec.url !== "string" || !spec.url.trim()) {
+      spec.url = spec.serverUrl;
+    }
+    delete spec.serverUrl;
+  }
   const rawType = String(spec.type ?? "");
   if (rawType === "streamable-http" || rawType === "streamableHttp") {
     spec.type = "http";
