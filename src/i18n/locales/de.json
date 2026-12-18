@@ -2703,6 +2703,7 @@
     "modelPricingDesc": "Token-Kosten für jedes Modell festlegen",
     "noPricingData": "Keine Preisdaten. Klicken Sie auf „Hinzufügen“, um eine Modellpreis-Konfiguration anzulegen.",
     "model": "Modell",
+    "reasoningEffort": "Reasoning-Aufwand",
     "pricingModel": "Preismodell",
     "displayName": "Anzeigename",
     "inputCost": "Eingabekosten",

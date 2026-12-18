@@ -2698,6 +2698,7 @@
     "modelPricingDesc": "각 모델의 토큰 비용 설정",
     "noPricingData": "요금 데이터가 없습니다. 모델 요금 설정을 추가하려면 \"추가\"를 클릭하세요.",
     "model": "모델",
+    "reasoningEffort": "추론 수준",
     "pricingModel": "요금 기준 모델",
     "displayName": "표시 이름",
     "inputCost": "입력 비용",
