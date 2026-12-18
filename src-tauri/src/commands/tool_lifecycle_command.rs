@@ -1048,6 +1048,23 @@ pub(super) fn is_brew_managed_path(real: &str) -> bool {
     brew_formula_from_path(real).is_some() || brew_cask_from_path(real).is_some()
 }
 
+/// 从 scoop `.shim` 文本中解析 `path = ...` 指向的目标路径。
+///
+/// 旧版本 scoop 在 PowerShell 5.1 下用 `Set-Content -Encoding UTF8` 写 `.shim` 会带
+/// UTF-8 BOM（`\u{feff}`），先剥掉 BOM 再逐行匹配 `path = ...`。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn scoop_target_path_from_shim_text(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if !key.trim().eq_ignore_ascii_case("path") {
+            return None;
+        }
+        let target = value.trim().trim_matches('"');
+        (!target.is_empty()).then(|| target.to_owned())
+    })
+}
+
 /// 从 scoop `.shim` 的内容解析它所属的 scoop app 名。纯字符串、不碰 fs，全平台可单测。
 ///
 /// scoop 只给 exe 目标写 `<shims>/<name>.shim`（`lib/core.ps1` 的 `shim` 函数），内容
@@ -1062,18 +1079,7 @@ pub(super) fn is_brew_managed_path(real: &str) -> bool {
 /// 调用方保持既有判定，不猜、不回 npm。
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn scoop_app_from_shim_text(text: &str) -> Option<String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let target = text.lines().find_map(|line| {
-        Some(
-            line.trim()
-                .strip_prefix("path")?
-                .trim_start()
-                .strip_prefix('=')?
-                .trim()
-                .trim_matches('"')
-                .to_owned(),
-        )
-    })?;
+    let target = scoop_target_path_from_shim_text(text)?;
     let segments: Vec<&str> = target
         .split(['\\', '/'])
         .filter(|segment| !segment.is_empty())
