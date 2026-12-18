@@ -108,6 +108,7 @@ fn revision(
             "local_runtime_message_rows",
             "local_runtime_messages",
         ],
+        "newqoder" => &["chat_session_messages"],
         "zcode" => &["message", "part"],
         _ => return Err(rusqlite::Error::InvalidQuery),
     };

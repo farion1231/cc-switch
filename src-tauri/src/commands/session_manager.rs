@@ -14,6 +14,33 @@ use crate::session_manager::model::{ContentRef, ImageRef, TranscriptChunk};
 mod tests;
 
 #[tauri::command]
+pub async fn session_migration_targets(
+    providerId: String,
+    sourcePath: String,
+    projectDir: String,
+) -> Result<Vec<&'static str>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::migration::targets(&providerId, &sourcePath, &projectDir)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn migrate_session(
+    providerId: String,
+    sourcePath: String,
+    projectDir: String,
+    target: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::migration::migrate(&providerId, &sourcePath, &projectDir, &target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
     let sessions = tauri::async_runtime::spawn_blocking(session_manager::scan_sessions)
         .await

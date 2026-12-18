@@ -1923,6 +1923,8 @@ pub fn run() {
             commands::stream_check_provider,
             // Session manager
             commands::list_sessions,
+            commands::session_migration_targets,
+            commands::migrate_session,
             commands::sync_session_index,
             commands::search_session_content,
             commands::cancel_session_content_search,

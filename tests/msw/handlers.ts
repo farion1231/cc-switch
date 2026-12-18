@@ -206,6 +206,8 @@ export const handlers = [
 
   http.post(`${TAURI_ENDPOINT}/list_sessions`, () => success(listSessions())),
 
+  http.post(`${TAURI_ENDPOINT}/session_migration_targets`, () => success([])),
+
   http.post(`${TAURI_ENDPOINT}/sync_session_index`, () => {
     const total = listSessions().length;
     return success({ running: false, processed: total, total });

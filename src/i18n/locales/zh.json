@@ -1617,6 +1617,13 @@
     "routeOnlySettingsHint": "以下设置只在路由模式下生效。"
   },
   "sessionManager": {
+    "migration": {
+      "newQoderDelete": "请在 New Qoder 中删除此会话。",
+      "action": "迁移到",
+      "hint": "仅复制用户和助手的对话文本，保留原会话。工具调用、思考内容和附件不会迁移。",
+      "success": "已在 {{app}} 中创建会话",
+      "failed": "会话迁移失败：{{error}}"
+    },
     "searchPlaceholder": "搜索标题、目录、首末消息或会话 ID",
     "searchPlaceholderContent": "搜索标题、目录、消息正文或会话 ID",
     "emptySearchContent": "没有会话的标题、目录或消息正文包含“{{query}}”",

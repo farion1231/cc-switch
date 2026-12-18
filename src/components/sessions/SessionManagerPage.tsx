@@ -256,11 +256,13 @@ export function SessionManagerPage({
     const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
     return SESSION_APP_IDS.filter(
       (app) =>
-        visible[app] ||
+        (app === "newqoder"
+          ? sessions.some((s) => s.providerId === app)
+          : visible[app]) ||
         (app === "claude" && visible["claude-desktop"]) ||
         app === appFilter,
     );
-  }, [settings?.visibleApps, appFilter]);
+  }, [settings?.visibleApps, appFilter, sessions]);
 
   const scopedSessions = useMemo(
     () =>

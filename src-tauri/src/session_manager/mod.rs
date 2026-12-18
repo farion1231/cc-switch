@@ -2,6 +2,7 @@ pub mod cache;
 pub mod content;
 #[cfg(windows)]
 pub(crate) mod hermes_wsl;
+pub mod migration;
 pub mod model;
 pub mod providers;
 pub mod search;
@@ -97,7 +98,7 @@ pub(crate) struct SessionScan {
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 18] = [
+    let scanners: [(&str, Scanner); 19] = [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
@@ -111,6 +112,7 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         ("copilot", copilot::scan_sessions_with_status),
         // 国际版和国内版的会话都归在 qoder 下
         ("qoder", qoder::scan_sessions_with_status),
+        ("newqoder", providers::new_qoder::scan_sessions_with_status),
         // 以下来源的扫描还不报告读取失败，按完整处理
         ("kimi", |_| kimi::scan_sessions()),
         ("dsh", |_| dsh::scan_sessions()),
@@ -147,6 +149,16 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
             }
         }
     });
+    // A desktop conversation also has a JSONL transcript in the shared
+    // projects directory. Present it once with its desktop metadata.
+    let desktop_ids: HashSet<_> = scan
+        .sessions
+        .iter()
+        .filter(|s| s.provider_id == "newqoder")
+        .map(|s| s.session_id.clone())
+        .collect();
+    scan.sessions
+        .retain(|s| s.provider_id != "qoder" || !desktop_ids.contains(&s.session_id));
     scan.sessions.sort_by(|a, b| {
         let a_ts = a.last_active_at.or(a.created_at).unwrap_or(0);
         let b_ts = b.last_active_at.or(b.created_at).unwrap_or(0);
@@ -156,6 +168,9 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
 }
 
 pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<SessionMessage>, String> {
+    if provider_id == "newqoder" {
+        return providers::new_qoder::load_messages(source_path);
+    }
     if provider_id == "mcode" {
         return mcode::load_messages(source_path);
     }

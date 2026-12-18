@@ -102,6 +102,7 @@ const stepButton = (name: RegExp) => screen.getByRole("button", { name });
 describe("SessionReader", () => {
   beforeEach(() => {
     onCopy.mockReset();
+    vi.spyOn(sessionsApi, "migrationTargets").mockResolvedValue([]);
     window.localStorage.clear();
     clearSessionImageCache();
     // jsdom 没有 IntersectionObserver，图片会直接加载；统一给个假图
@@ -112,6 +113,29 @@ describe("SessionReader", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("只列出后端可用的迁移目标，选择后复制当前会话", async () => {
+    vi.mocked(sessionsApi.migrationTargets).mockResolvedValue(["codex"]);
+    const migrate = vi
+      .spyOn(sessionsApi, "migrate")
+      .mockResolvedValue("new-id");
+    const user = userEvent.setup();
+    renderReader("claude", fixtures.claude);
+    await user.click(await screen.findByRole("button", { name: "迁移到" }));
+    expect(screen.queryByRole("menuitem", { name: "Claude Code" })).toBeNull();
+    await user.click(await screen.findByRole("menuitem", { name: "Codex" }));
+    await waitFor(() =>
+      expect(migrate).toHaveBeenCalledWith(meta("claude"), "codex"),
+    );
+  });
+
+  it("没有可用目标时隐藏迁移入口", async () => {
+    renderReader("claude", fixtures.claude);
+    await waitFor(() =>
+      expect(sessionsApi.migrationTargets).toHaveBeenCalled(),
+    );
+    expect(screen.queryByRole("button", { name: "迁移到" })).toBeNull();
   });
 
   describe("五家 Agent 共用骨架，只换符号、动词与合并规则", () => {

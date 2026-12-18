@@ -38,6 +38,23 @@ export interface BlockContentPage {
 }
 
 export const sessionsApi = {
+  migrationTargets({ providerId, sourcePath, projectDir }: SessionMeta) {
+    return invoke<string[]>("session_migration_targets", {
+      providerId,
+      sourcePath,
+      projectDir,
+    });
+  },
+
+  migrate({ providerId, sourcePath, projectDir }: SessionMeta, target: string) {
+    return invoke<string>("migrate_session", {
+      providerId,
+      sourcePath,
+      projectDir,
+      target,
+    });
+  },
+
   async list(): Promise<SessionMeta[]> {
     return await invoke("list_sessions");
   },

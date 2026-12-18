@@ -1617,6 +1617,13 @@
     "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus."
   },
   "sessionManager": {
+    "migration": {
+      "newQoderDelete": "Diese Sitzung in New Qoder löschen.",
+      "action": "Migrieren nach",
+      "hint": "Nur der Dialogtext wird kopiert. Das Original bleibt erhalten. Werkzeugaufrufe, Denkprozesse und Anhänge werden ausgelassen.",
+      "success": "Sitzung in {{app}} erstellt",
+      "failed": "Migration fehlgeschlagen: {{error}}"
+    },
     "searchPlaceholder": "Titel, Ordner, erste/letzte Nachrichten oder Sitzungs-IDs suchen",
     "searchPlaceholderContent": "Titel, Ordner, Nachrichtentext oder Sitzungs-IDs suchen",
     "emptySearchContent": "Kein Sitzungstitel, Ordner oder Nachrichtentext enthält „{{query}}“",

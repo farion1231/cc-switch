@@ -78,6 +78,19 @@ impl ValidatedSource {
 /// 校验 `sourcePath` 归属，见模块文档。
 pub fn validate_source(provider_id: &str, source_path: &str) -> Result<ValidatedSource, String> {
     let location = match provider_id {
+        "newqoder" => {
+            let id = source_path
+                .strip_prefix("newqoder:")
+                .filter(|id| !id.is_empty())
+                .ok_or("Invalid New Qoder session source")?;
+            SourceLocation::Sqlite {
+                db: canonicalize_existing_path(
+                    &super::providers::new_qoder::database_path()?,
+                    "New Qoder database",
+                )?,
+                session_id: id.to_owned(),
+            }
+        }
         "mcode" => {
             let id = source_path
                 .strip_prefix("mcode:")
@@ -673,7 +686,7 @@ fn read_local_image(canonical: &Path, allowed: &[PathBuf], max: u64) -> Result<V
 
 /// 会话的项目目录：从该 provider 的会话列表里按 sourcePath 查（扫描有文件级缓存），
 /// 结果按 (provider, sourcePath) 记住。项目目录为文件系统根时不采用。
-fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
+pub(super) fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
     static PROJECT_DIRS: LazyLock<Mutex<std::collections::HashMap<(String, String), PathBuf>>> =
         LazyLock::new(Default::default);
 
@@ -703,6 +716,9 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
         "agy" => super::providers::agy::scan_sessions(),
         "copilot" => super::providers::copilot::scan_sessions(),
         "qoder" => super::providers::qoder::scan_sessions(),
+        "newqoder" => {
+            super::providers::new_qoder::scan_sessions_with_status(&mut Default::default())
+        }
         _ => return None,
     };
     let project = sessions

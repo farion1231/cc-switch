@@ -1617,6 +1617,13 @@
     "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다."
   },
   "sessionManager": {
+    "migration": {
+      "newQoderDelete": "이 세션은 New Qoder에서 삭제하세요.",
+      "action": "세션 이전",
+      "hint": "사용자와 어시스턴트의 대화 텍스트만 복사하며 원본은 유지합니다. 도구 호출, 추론 및 첨부 파일은 제외됩니다.",
+      "success": "{{app}}에 세션을 만들었습니다",
+      "failed": "이전 실패: {{error}}"
+    },
     "searchPlaceholder": "제목, 폴더, 첫 번째/마지막 메시지 또는 세션 ID 검색",
     "searchPlaceholderContent": "제목, 폴더, 메시지 본문 또는 세션 ID 검색",
     "emptySearchContent": "제목, 폴더 또는 메시지 본문에 “{{query}}”이(가) 포함된 세션이 없습니다",

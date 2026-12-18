@@ -54,6 +54,7 @@ import {
   isSessionAppId,
 } from "../utils";
 import { useReaderT } from "./i18n";
+import { SessionMigration } from "./SessionMigration";
 import { PathChip } from "./PathChip";
 import { formatDuration } from "./toolSummary";
 import type { ReaderFilter } from "./turns";
@@ -437,6 +438,9 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
               </button>
             </HoverTip>
           </div>
+          {canCopyMarkdown && session.sourcePath && session.projectDir && (
+            <SessionMigration session={session} />
+          )}
           {resume}
           {moreMenu}
         </>

@@ -1530,6 +1530,13 @@
     "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir."
   },
   "sessionManager": {
+    "migration": {
+      "newQoderDelete": "Bu oturumu New Qoder içinde silin.",
+      "action": "Oturumu aktar",
+      "hint": "Yalnızca kullanıcı ve asistan metni kopyalanır. Kaynak oturum korunur. Araç çağrıları, akıl yürütme ve ekler atlanır.",
+      "success": "{{app}} içinde oturum oluşturuldu",
+      "failed": "Aktarım başarısız: {{error}}"
+    },
     "searchPlaceholder": "Başlıkları, klasörleri, ilk/son mesajları veya oturum kimliklerini arayın",
     "searchPlaceholderContent": "Başlıkları, klasörleri, mesaj metnini veya oturum kimliklerini arayın",
     "emptySearchContent": "Başlığı, klasörü veya mesaj metni “{{query}}” içeren oturum yok",

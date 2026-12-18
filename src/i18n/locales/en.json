@@ -1617,6 +1617,13 @@
     "routeOnlySettingsHint": "The settings below only apply in routing mode."
   },
   "sessionManager": {
+    "migration": {
+      "newQoderDelete": "Delete this session in New Qoder.",
+      "action": "Migrate to",
+      "hint": "Copy only user and assistant text. The original stays intact. Tool calls, reasoning and attachments are skipped.",
+      "success": "Created a session in {{app}}",
+      "failed": "Migration failed: {{error}}"
+    },
     "searchPlaceholder": "Search titles, folders, first/last messages or session IDs",
     "searchPlaceholderContent": "Search titles, folders, message text or session IDs",
     "emptySearchContent": "No session title, folder or message text contains “{{query}}”",

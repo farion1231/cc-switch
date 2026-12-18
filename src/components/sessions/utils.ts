@@ -6,7 +6,7 @@ import type { SessionMeta, SessionTextRange } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：18 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** 会话来源：19 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -26,7 +26,8 @@ export const SESSION_APP_IDS = [
   "workbuddy",
   "zcode",
   "qoder",
-] as const satisfies readonly AppId[];
+  "newqoder",
+] as const satisfies readonly (AppId | "newqoder")[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
 
@@ -50,6 +51,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   dsh: ["~/.dsh/sessions/<project>/<session>/session.v*.jsonl[.zstd]"],
   workbuddy: ["~/.workbuddy/projects"],
   zcode: ["~/.zcode/cli/db/db.sqlite"],
+  newqoder: ["<app data>/com.qoder.app.stable/main.sqlite"],
   // 国际版和国内版的会话都列出来
   qoder: ["~/.qoder/projects", "~/.qoder-cn/projects"],
   agy: [
@@ -71,6 +73,7 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   workbuddy: "workbuddy.deleteSessionHint",
   codebuddy: "sessionManager.codebuddyDeleteHint",
   zcode: "sessionManager.zcodeDeleteHint",
+  newqoder: "sessionManager.migration.newQoderDelete",
   qoder: "qoder.deleteSessionHint",
 };
 
