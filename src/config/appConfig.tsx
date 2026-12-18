@@ -21,6 +21,13 @@ export const DEFAULT_VISIBLE_APPS = Object.fromEntries(
   APP_IDS.map((app) => [app, true]),
 ) as VisibleApps;
 
+export function countSidebarApps(
+  visible: VisibleApps,
+  hidden: ReadonlySet<AppId>,
+) {
+  return APP_IDS.filter((app) => visible[app] && !hidden.has(app)).length;
+}
+
 /**
  * 应用页和侧栏的应用顺序：先按用户拖出来的顺序（`settings.appOrder`，不认识的 ID 忽略），
  * 没在里面的应用（比如新版本加的）插回默认顺序里它前一个应用的后面。

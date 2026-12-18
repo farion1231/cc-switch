@@ -4502,6 +4502,12 @@
     "plugins": "Eklentiler"
   },
   "appsPage": {
+    "clearSelection": "Seçimi kaldır",
+    "manageVisibility": "Görünür uygulamaları yönet",
+    "visibilityHint": "Seçimi kaldırılan uygulamalar, Uygulamalar sayfasında ve kenar çubuğunda gizlenir ve otomatik denetimlerde atlanır. Yapılandırma ve “Göster” anahtarları değişmez. MCP, Skills ve istemler için mevcut görünürlük ayarları geçerlidir.",
+    "selectAll": "Tümünü seç",
+    "selectionCount": "{{selected}} / {{total}} seçildi",
+    "selectAtLeastOne": "En az bir uygulama seçin",
     "showInSidebar": "Kenar çubuğunda {{name}}'yi göster",
     "lastChecked": "Son kontrol: {{time}}",
     "neverChecked": "Güncellemeler henüz kontrol edilmedi",

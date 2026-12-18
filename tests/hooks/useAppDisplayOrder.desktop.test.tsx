@@ -6,6 +6,7 @@ import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const api = vi.hoisted(() => ({
+  hidden: new Set<string>(),
   getConfigStatus: vi.fn(),
   isDesktopAppInstalled: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
@@ -24,6 +25,7 @@ vi.mock("@/components/apps/useToolManagement", async (importOriginal) => {
       typeof import("@/components/apps/useToolManagement")
     >();
   const state = {
+    hiddenApps: api.hidden,
     toolVersionsCache: null,
     installReports: Object.fromEntries(
       original.TOOL_NAMES.map((tool) => [
@@ -40,6 +42,29 @@ vi.mock("@/components/apps/useToolManagement", async (importOriginal) => {
 });
 
 describe("desktop application display order", () => {
+  it("keeps installed apps first and unknown hidden apps accessible", async () => {
+    api.hidden.add("zcode");
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockImplementation(
+      async (id: string) => id === "workbuddy",
+    );
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    try {
+      await waitFor(() =>
+        expect(view.result.current.orderedApps[0]).toBe("workbuddy"),
+      );
+      expect(view.result.current.orderedApps).toContain("zcode");
+      expect(view.result.current.notInstalledApps).not.toContain("zcode");
+    } finally {
+      api.hidden.clear();
+    }
+  });
+
   it.each(["workbuddy", "zcode"])(
     "recognizes an installed %s before its configuration is created",
     async (app) => {

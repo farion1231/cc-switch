@@ -24,6 +24,7 @@ import type {
   ToolUninstallPlan,
   ToolUpdatePlan,
 } from "@/lib/api/settings";
+import { APP_IDS } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api/types";
 import {
   extractErrorMessage,
@@ -249,14 +250,20 @@ const EMPTY_TOOL_VERSIONS: ToolVersion[] = [];
 let toolVersionRequestSequence = 0;
 // 全量安装清单扫描的在途请求：快速重挂与启动后台检查共用一次，强制重查另起一次。
 // 单工具重扫由 appliedToolInstallationRequests 按工具排序，迟到的旧报告不能覆盖新报告。
-let inflightInstallations: Promise<void> | null = null;
-// 是否已写入过一次覆盖全部工具的全量清单：单工具重扫只补一条，不能当成「已加载」。
-let installReportsComplete = false;
-let inflightInstallationDetails: Promise<void> | null = null;
+const inflightInstallations = new Map<ToolName, Promise<void>>();
+// 概览和详细清单可分别失败，恢复显示后只重试未完成的工具。
+const loadedOverviews = new Set<ToolName>();
+const loadedDetails = new Set<ToolName>();
+const restoredAfter = new Map<string, number>();
+const inflightInstallationDetails = new Map<ToolName, Promise<void>>();
 const latestToolVersionRequests = new Map<string, number>();
 let toolInstallationRequestSequence = 0;
 const appliedToolInstallationRequests = new Map<string, number>();
 const appliedToolOverviewRequests = new Map<string, number>();
+
+function isAfterRestore(tool: string, requestId: number) {
+  return requestId > (restoredAfter.get(tool) ?? 0);
+}
 
 /**
  * 安装 / 升级 / 卸载的进度（后端 `tool-lifecycle-progress` 事件）。所有写入在后端
@@ -272,7 +279,31 @@ interface ToolLifecycleProgressEvent {
   line?: string;
 }
 
+// 页面范围是本机偏好。启动检查早于 AppsPage 挂载，必须在首次探测前同步读取。
+const HIDDEN_APPS_KEY = "cc-switch:apps-page-hidden";
+function readHiddenApps(): ReadonlySet<AppId> {
+  try {
+    const ids: unknown = JSON.parse(
+      localStorage.getItem(HIDDEN_APPS_KEY) ?? "[]",
+    );
+    if (Array.isArray(ids)) {
+      const hidden = new Set(APP_IDS.filter((id) => ids.includes(id)));
+      if (hidden.size < APP_IDS.length) return hidden;
+    }
+  } catch {
+    // 无法读取本地偏好时保留默认展示。
+  }
+  return new Set();
+}
+
+function visibleTools() {
+  return TOOL_NAMES.filter(
+    (tool) => !toolManagementState.hiddenApps.has(TOOL_APP_IDS[tool]),
+  );
+}
+
 interface ToolManagementState {
+  hiddenApps: ReadonlySet<AppId>;
   toolVersionsCache: { data: ToolVersion[]; at: number } | null;
   failedToolProbes: ReadonlyMap<string, { at: number; retried: boolean }>;
   pendingToolVersionRequests: ReadonlyMap<string, number>;
@@ -282,13 +313,16 @@ interface ToolManagementState {
   batchAction: ToolLifecycleAction | null;
   /** 每个工具的安装分布（路径、来源、多处安装），页面打开时探测一次 */
   installReports: Partial<Record<ToolName, ToolInstallationReport>> | null;
-  installationReportsPending: boolean;
+  installationReportsPending: ReadonlySet<ToolName>;
+  desktopCheckedAt: number;
+  desktopCheckPending: boolean;
   overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
 }
 
 // 安装/升级不会随设置页卸载而结束。将任务、确认队列与版本结果一起保留在会话中，
 // 让新挂载的页面立即恢复进度，并收到原任务的完成结果。
 let toolManagementState: ToolManagementState = {
+  hiddenApps: readHiddenApps(),
   toolVersionsCache: null,
   failedToolProbes: new Map(),
   pendingToolVersionRequests: new Map(),
@@ -297,7 +331,9 @@ let toolManagementState: ToolManagementState = {
   pendingUpgrades: [],
   batchAction: null,
   installReports: null,
-  installationReportsPending: false,
+  installationReportsPending: new Set(),
+  desktopCheckedAt: 0,
+  desktopCheckPending: false,
   overviews: null,
 };
 const toolManagementListeners = new Set<() => void>();
@@ -399,7 +435,7 @@ function staleToolNames(force = false): ToolName[] {
     busyTools,
   } = toolManagementState;
   const now = Date.now();
-  return TOOL_NAMES.filter((name) => {
+  return visibleTools().filter((name) => {
     if (busyTools.has(name)) return false;
     if (force || !cache || !cache.data.some((tool) => tool.name === name)) {
       return true;
@@ -440,6 +476,7 @@ function commitToolOverviews(
   const nextOverviews = { ...toolManagementState.overviews };
   let overviewChanged = false;
   for (const report of reports) {
+    if (!isAfterRestore(report.tool, requestId)) continue;
     if (requestId > (appliedToolOverviewRequests.get(report.tool) ?? 0)) {
       appliedToolOverviewRequests.set(report.tool, requestId);
       nextOverviews[report.tool as ToolName] = report;
@@ -458,6 +495,7 @@ function commitInstallReports(
   const next = { ...toolManagementState.installReports };
   let changed = false;
   for (const report of reports) {
+    if (!isAfterRestore(report.tool, requestId)) continue;
     // 独立排序且仅在提交时登记，避免迟到扫描覆盖新报告或失败请求阻断有效旧报告。
     if (requestId > (appliedToolInstallationRequests.get(report.tool) ?? 0)) {
       appliedToolInstallationRequests.set(report.tool, requestId);
@@ -535,32 +573,60 @@ function commitToolVersionResults(
     },
     failedToolProbes: failures,
   });
-  return { committed: current, installationsToRefresh };
+  // 已经发出的版本请求可以完成，但不要为期间隐藏的应用再发起安装扫描。
+  return {
+    committed: current,
+    installationsToRefresh: installationsToRefresh.filter(
+      (name) =>
+        !toolManagementState.hiddenApps.has(TOOL_APP_IDS[name as ToolName]) ||
+        toolManagementState.busyTools.has(name as ToolName),
+    ),
+  };
 }
 
 // 安装分布：路径、来源（npm / 原生 / Homebrew…）、有没有多处安装。只在本机定位，不跑命令、
 // 不联网。快速重挂、启动时的后台检查和页面共用在途请求；「检查更新」强制重查。
-function loadInstallReports(options?: { force?: boolean }): Promise<void> {
-  if (!options?.force && installReportsComplete) return Promise.resolve();
-  if (!options?.force && inflightInstallations) return inflightInstallations;
+async function loadInstallReports(options?: {
+  force?: boolean;
+  names?: ToolName[];
+}): Promise<void> {
+  const requested = options?.names ?? visibleTools();
+  const names = requested.filter(
+    (name) =>
+      options?.force ||
+      (!loadedOverviews.has(name) && !inflightInstallations.has(name)),
+  );
+  if (!names.length) {
+    await Promise.all(requested.map((name) => inflightInstallations.get(name)));
+    return;
+  }
   const requestId = ++toolInstallationRequestSequence;
   let load!: Promise<void>;
   load = (async () => {
     try {
-      const reports = await settingsApi.listToolInstallations([...TOOL_NAMES]);
+      const reports = await settingsApi.listToolInstallations(names);
       commitToolOverviews(reports, requestId);
-      commitInstallReports(reports, requestId);
-      installReportsComplete = true;
+      commitInstallReports(
+        reports.filter((report) => {
+          const tool = report.tool as ToolName;
+          return (
+            !loadedDetails.has(tool) && !inflightInstallationDetails.has(tool)
+          );
+        }),
+        requestId,
+      );
+      for (const name of names)
+        if (isAfterRestore(name, requestId)) loadedOverviews.add(name);
     } catch (error) {
       console.error("[useToolManagement] listToolInstallations failed", error);
     } finally {
-      if (inflightInstallations === load) {
-        inflightInstallations = null;
-      }
+      for (const name of names)
+        if (inflightInstallations.get(name) === load)
+          inflightInstallations.delete(name);
     }
   })();
-  inflightInstallations = load;
-  return load;
+  for (const name of names) inflightInstallations.set(name, load);
+  await Promise.all(requested.map((name) => inflightInstallations.get(name)));
 }
 
 /**
@@ -621,6 +687,7 @@ async function runBackgroundToolCheck(): Promise<void> {
             committed.some(
               (tool) =>
                 tool.name === "opencode" &&
+                !toolManagementState.hiddenApps.has("opencode") &&
                 isUpdateAvailable(tool.version, tool.latest_version),
             )
           ) {
@@ -649,13 +716,19 @@ async function runBackgroundToolCheck(): Promise<void> {
   }
 }
 
+/** 导航只订阅隐藏偏好，不随每个探测结果更新。 */
+export function useHiddenApps() {
+  return useSyncExternalStore(
+    subscribeToolManagement,
+    () => toolManagementState.hiddenApps,
+  );
+}
+
 /** 只读模块缓存里的安装分布与版本探测结果（不触发版本命令检查）。 */
 export function useToolInstallState() {
-  const { installReports, overviews, toolVersionsCache } = useSyncExternalStore(
-    subscribeToolManagement,
-    getToolManagementState,
-  );
-  return { installReports, overviews, toolVersionsCache };
+  const { installReports, overviews, toolVersionsCache, hiddenApps } =
+    useSyncExternalStore(subscribeToolManagement, getToolManagementState);
+  return { installReports, overviews, toolVersionsCache, hiddenApps };
 }
 
 /** 仅在本机定位 CLI 安装分布（不跑命令、不联网），供侧栏与应用配置页复用。 */
@@ -670,13 +743,12 @@ export function ensureInstallReportsLoaded(): Promise<void> {
 export function useToolUpdatesAvailable(
   qoderTool: QoderTool = "qoder",
 ): boolean {
-  const { toolVersionsCache, installReports, overviews } = useSyncExternalStore(
-    subscribeToolManagement,
-    getToolManagementState,
-  );
+  const { toolVersionsCache, installReports, overviews, hiddenApps } =
+    useSyncExternalStore(subscribeToolManagement, getToolManagementState);
   return (
     toolVersionsCache?.data.some(
       (tool) =>
+        !hiddenApps.has(TOOL_APP_IDS[tool.name as ToolName]) &&
         !isOtherQoderEdition(tool.name as ToolName, qoderTool) &&
         !isDesktopManagedTool(tool.name, overviews) &&
         !tool.desktop_managed &&
@@ -692,6 +764,7 @@ export function useToolManagement(
 ) {
   const { t } = useTranslation();
   const {
+    hiddenApps,
     toolVersionsCache,
     failedToolProbes,
     pendingToolVersionRequests,
@@ -702,6 +775,8 @@ export function useToolManagement(
     overviews,
     installReports,
     installationReportsPending,
+    desktopCheckedAt,
+    desktopCheckPending,
   } = useSyncExternalStore(subscribeToolManagement, getToolManagementState);
   useEffect(ensureToolProgressListener, []);
   const toolVersions = toolVersionsCache?.data ?? EMPTY_TOOL_VERSIONS;
@@ -748,9 +823,10 @@ export function useToolManagement(
   const desktopCliReport = useDesktopCliInstallations(
     "codex",
     lastCheckedAt,
-    desktopCodex && !installReports?.codex,
+    !hiddenApps.has("codex") && desktopCodex && !installReports?.codex,
   );
-  const installationInputs = TOOL_NAMES.map((tool) => {
+  const activeTools = visibleTools();
+  const installationInputs = activeTools.map((tool) => {
     const info = toolVersionByName.get(tool);
     const report = installReports?.[tool];
     const usesWsl = info?.env_type === "wsl";
@@ -812,7 +888,7 @@ export function useToolManagement(
       updates: (typeof installationUpdates)[number];
     }
   >;
-  const batchEntries = TOOL_NAMES.flatMap((tool) => {
+  const batchEntries = activeTools.flatMap((tool) => {
     const info = toolVersionByName.get(tool);
     if (
       isOtherQoderEdition(tool, qoderTool) ||
@@ -901,7 +977,7 @@ export function useToolManagement(
     ({ tool, usesWsl, checkIndependentUpdates, updates }) =>
       !isOtherQoderEdition(tool, qoderTool) &&
       ((checkIndependentUpdates && updates.isFetching) ||
-        (installationReportsPending &&
+        (installationReportsPending.has(tool) &&
           !usesWsl &&
           isPrereleaseVersion(toolVersionByName.get(tool)?.latest_version))),
   );
@@ -1057,36 +1133,76 @@ export function useToolManagement(
   };
 
   const loadInstallations = useCallback(
-    async (options?: { force?: boolean }) => {
+    async (options?: { force?: boolean; names?: ToolName[] }) => {
+      const names = options?.names ?? visibleTools();
+      if (!names.length) return;
       const overview = loadInstallReports(options);
+      const missing = names.filter(
+        (name) =>
+          options?.force ||
+          (!loadedDetails.has(name) && !inflightInstallationDetails.has(name)),
+      );
       if (
-        typeof settingsApi.getToolInstallationReports === "function" &&
-        (options?.force ||
-          (!installReportsComplete && !inflightInstallationDetails))
+        missing.length &&
+        typeof settingsApi.getToolInstallationReports === "function"
       ) {
         const requestId = ++toolInstallationRequestSequence;
-        updateToolManagementState({ installationReportsPending: true });
         let details!: Promise<void>;
         details = settingsApi
-          .getToolInstallationReports([...TOOL_NAMES])
+          .getToolInstallationReports(missing)
           .then((reports) => {
-            commitInstallReports(reports, requestId);
+            const current = missing.filter(
+              (name) =>
+                inflightInstallationDetails.get(name) === details &&
+                isAfterRestore(name, requestId),
+            );
+            commitInstallReports(
+              reports.filter((report) =>
+                current.includes(report.tool as ToolName),
+              ),
+              requestId,
+            );
+            for (const name of current) loadedDetails.add(name);
           })
-          .catch((error) =>
+          .catch((error) => {
             console.error(
               "[useToolManagement] getToolInstallationReports failed",
               error,
-            ),
-          )
-          .finally(() => {
-            if (inflightInstallationDetails === details) {
-              inflightInstallationDetails = null;
-              updateToolManagementState({ installationReportsPending: false });
+            );
+            for (const name of missing) {
+              if (inflightInstallationDetails.get(name) !== details) continue;
+              inflightInstallationDetails.delete(name);
+              if (!isAfterRestore(name, requestId)) continue;
+              loadedDetails.delete(name);
+              const overview = toolManagementState.overviews?.[name];
+              const overviewRequest = appliedToolOverviewRequests.get(name);
+              if (overview && overviewRequest)
+                commitInstallReports([overview], overviewRequest);
             }
+          })
+          .finally(() => {
+            for (const name of missing) {
+              if (inflightInstallationDetails.get(name) === details)
+                inflightInstallationDetails.delete(name);
+            }
+            updateToolManagementState({
+              installationReportsPending: new Set(
+                inflightInstallationDetails.keys(),
+              ),
+            });
           });
-        inflightInstallationDetails = details;
+        for (const name of missing)
+          inflightInstallationDetails.set(name, details);
+        updateToolManagementState({
+          installationReportsPending: new Set(
+            inflightInstallationDetails.keys(),
+          ),
+        });
       }
-      await Promise.all([overview, inflightInstallationDetails]);
+      await Promise.all([
+        overview,
+        ...names.map((name) => inflightInstallationDetails.get(name)),
+      ]);
     },
     [],
   );
@@ -1114,7 +1230,7 @@ export function useToolManagement(
 
   useEffect(() => {
     // 每次失败只做一次短延迟重试，避免对真正未安装的工具持续轮询。
-    const names = TOOL_NAMES.filter((name) => {
+    const names = visibleTools().filter((name) => {
       const failure = failedToolProbes.get(name);
       return (
         failure &&
@@ -1167,12 +1283,47 @@ export function useToolManagement(
       document.removeEventListener("visibilitychange", scheduleRetry);
     };
   }, [
+    hiddenApps,
     failedToolProbes,
     pendingToolVersionRequests,
     busyTools,
     refreshToolVersions,
     wslShellByTool,
   ]);
+
+  function saveHiddenApps(next: ReadonlySet<AppId>) {
+    if (next.size >= APP_IDS.length) return false;
+    if (
+      next.size === hiddenApps.size &&
+      [...next].every((app) => hiddenApps.has(app))
+    )
+      return true;
+    try {
+      localStorage.setItem(HIDDEN_APPS_KEY, JSON.stringify([...next]));
+    } catch {
+      toast.error(t("notifications.saveFailedGeneric"));
+      return false;
+    }
+    const restored = TOOL_NAMES.filter(
+      (tool) =>
+        hiddenApps.has(TOOL_APP_IDS[tool]) &&
+        !next.has(TOOL_APP_IDS[tool]) &&
+        !toolManagementState.busyTools.has(tool),
+    );
+    for (const name of restored) {
+      restoredAfter.set(name, toolInstallationRequestSequence);
+      loadedOverviews.delete(name);
+      loadedDetails.delete(name);
+    }
+    updateToolManagementState({ hiddenApps: next });
+    // 恢复时跳过 TTL，只重新探测刚恢复的应用（含 Qoder 的两个版本）。
+    if (restored.length) {
+      void loadInstallations({ force: true, names: restored });
+      for (const name of restored)
+        void refreshToolVersions([name], wslShellByTool);
+    }
+    return true;
+  }
 
   const checkForUpdates = useCallback(async () => {
     await Promise.all([
@@ -1193,6 +1344,11 @@ export function useToolManagement(
           : settingsApi.probeToolInstallations([toolName]));
         // 没拿到报告代表状态未知，不能把它当成「没有其他安装」。
         if (!report) return false;
+        if (
+          !isAfterRestore(toolName, requestId) ||
+          requestId <= (appliedToolInstallationRequests.get(toolName) ?? 0)
+        )
+          return true;
         // 同一份报告也是行上的路径 / 来源 / 「另有 N 处安装」：装完、升级完就刷新，
         // 不用等手动「检查更新」
         commitInstallReports([report], requestId);
@@ -1218,16 +1374,22 @@ export function useToolManagement(
     [],
   );
 
-  // 顶部按钮：一次性诊断全部 6 个工具，有冲突的写入各自卡片，
+  // 顶部按钮：一次性诊断当前显示的工具，有冲突的写入各自卡片，
   // 全部无冲突时给一条 info toast。后端逐工具枚举所有安装并判定分歧。
   const handleDiagnoseAll = useCallback(async () => {
+    const names = visibleTools();
+    if (!names.length) return;
     setIsDiagnosingAll(true);
     const requestId = ++toolInstallationRequestSequence;
+    const isCurrent = (name: string) => isAfterRestore(name, requestId);
     try {
-      const reports = await settingsApi.probeToolInstallations([...TOOL_NAMES]);
+      const reports = await settingsApi.probeToolInstallations(names);
+      const stillVisible = new Set(visibleTools());
       const next: Partial<Record<ToolName, ToolInstallation[]>> = {};
       let conflicts = 0;
       for (const report of reports) {
+        const tool = report.tool as ToolName;
+        if (!stillVisible.has(tool) || !isCurrent(tool)) continue;
         const officialDesktop =
           toolManagementState.toolVersionsCache?.data.some(
             (version) =>
@@ -1235,15 +1397,25 @@ export function useToolManagement(
           );
         if (report.is_conflict || officialDesktop) {
           if (report.installs.length > 0) {
-            next[report.tool as ToolName] = report.installs;
+            next[tool] = report.installs;
           }
           if (report.is_conflict) conflicts += 1;
         }
       }
       commitInstallReports(reports, requestId);
       setToolDiagnostics(next);
+      if (!names.some((name) => stillVisible.has(name) && isCurrent(name)))
+        return;
       if (conflicts === 0) {
-        toast.info(t("settings.toolDiagnoseNoConflict"), { closeButton: true });
+        if (
+          [...stillVisible].every(
+            (name) => names.includes(name) && isCurrent(name),
+          )
+        ) {
+          toast.info(t("settings.toolDiagnoseNoConflict"), {
+            closeButton: true,
+          });
+        }
       } else {
         // 冲突列表在对应行里展开（AppsPage 看 toolDiagnostics 自动展开），这里只说一句
         toast.warning(
@@ -1255,6 +1427,10 @@ export function useToolManagement(
       }
     } catch (error) {
       console.error("[useToolManagement] Diagnose all failed", error);
+      if (
+        !visibleTools().some((name) => names.includes(name) && isCurrent(name))
+      )
+        return;
       toast.error(t("settings.toolDiagnoseFailed"), {
         description: extractErrorMessage(error) || undefined,
         closeButton: true,
@@ -2207,6 +2383,8 @@ export function useToolManagement(
   const isAnyBusy = busyTools.size > 0;
 
   return {
+    hiddenApps,
+    saveHiddenApps,
     toolVersionByName,
     overviews,
     installReports,
@@ -2224,8 +2402,22 @@ export function useToolManagement(
     installationsByTool,
     toolDiagnostics,
     isDiagnosingAll,
+    hasVisibleTools: activeTools.length > 0,
     isAnyBusy,
     lastCheckedAt,
+    desktopCheckedAt,
+    desktopCheckPending,
+    beginDesktopCheck: () => {
+      if (toolManagementState.desktopCheckPending) return false;
+      updateToolManagementState({ desktopCheckPending: true });
+      return true;
+    },
+    finishDesktopCheck: (succeeded: boolean) => {
+      updateToolManagementState({
+        desktopCheckPending: false,
+        ...(succeeded && { desktopCheckedAt: Date.now() }),
+      });
+    },
     wslShellByTool,
     checkForUpdates,
     retryToolDetection: (toolName: ToolName) =>

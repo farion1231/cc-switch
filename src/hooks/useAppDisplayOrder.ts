@@ -254,10 +254,10 @@ export function useAppDisplayOrder(
     "appOrder" | "qoderEdition" | "workbuddyEdition" | "language"
   > | null,
   language?: string,
-  options?: { workbuddyStatusEnabled?: boolean },
+  options?: { workbuddyStatusEnabled?: boolean; excludeHidden?: boolean },
 ): AppDisplayOrderResult {
   const inTauri = typeof isTauri === "function" && isTauri();
-  const { installReports, overviews, toolVersionsCache } =
+  const { installReports, overviews, toolVersionsCache, hiddenApps } =
     useToolInstallState();
 
   useEffect(() => {
@@ -277,12 +277,13 @@ export function useAppDisplayOrder(
             configured: false,
           }),
     staleTime: 30_000,
-    enabled: inTauri,
+    enabled: inTauri && !hiddenApps.has("claude-desktop"),
   });
 
   const wbEdition = workbuddyEdition(settings, language);
   const workbuddyAllowed = options?.workbuddyStatusEnabled ?? true;
-  const workbuddyStatusEnabled = inTauri && workbuddyAllowed;
+  const workbuddyStatusEnabled =
+    inTauri && workbuddyAllowed && !hiddenApps.has("workbuddy");
 
   const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
     useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
@@ -291,7 +292,7 @@ export function useAppDisplayOrder(
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
     staleTime: 30_000,
-    enabled: inTauri,
+    enabled: inTauri && !hiddenApps.has("zcode"),
   });
 
   const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
@@ -302,7 +303,7 @@ export function useAppDisplayOrder(
           ? settingsApi.getOfficialClaudeDesktopInstallation()
           : Promise.resolve(null),
       staleTime: 30_000,
-      enabled: inTauri,
+      enabled: inTauri && !hiddenApps.has("claude-desktop"),
     },
   );
 
@@ -319,7 +320,7 @@ export function useAppDisplayOrder(
               installPath: null,
             }),
       staleTime: 30_000,
-      enabled: inTauri,
+      enabled: inTauri && !hiddenApps.has("agy"),
     });
 
   const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
@@ -327,14 +328,19 @@ export function useAppDisplayOrder(
       queryKey: ["dsh-desktop-status"],
       queryFn: () => settingsApi.getDshDesktopStatus(),
       staleTime: 30_000,
-      enabled: inTauri,
+      enabled: inTauri && !hiddenApps.has("dsh"),
     });
 
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
   const appOrder = settings?.appOrder;
 
-  const baseOrder = useMemo(() => orderAppIds(appOrder), [appOrder]);
+  const baseOrder = useMemo(() => {
+    const order = orderAppIds(appOrder);
+    return options?.excludeHidden
+      ? order.filter((app) => !hiddenApps.has(app))
+      : order;
+  }, [appOrder, hiddenApps, options?.excludeHidden]);
 
   const toolVersionByName = useMemo(
     () =>
@@ -402,9 +408,13 @@ export function useAppDisplayOrder(
   ]);
 
   const liveResolvedKey = useMemo(() => {
-    if (baseOrder.some((app) => liveMap[app] === null)) return null;
-    return baseOrder.map((app) => `${app}:${liveMap[app] ? 1 : 0}`).join(",");
-  }, [baseOrder, liveMap]);
+    if (baseOrder.some((app) => !hiddenApps.has(app) && liveMap[app] === null))
+      return null;
+    return baseOrder
+      .filter((app) => !hiddenApps.has(app))
+      .map((app) => `${app}:${liveMap[app] ? 1 : 0}`)
+      .join(",");
+  }, [baseOrder, liveMap, hiddenApps]);
 
   const lastWrittenKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -412,12 +422,13 @@ export function useAppDisplayOrder(
       return;
     }
     lastWrittenKeyRef.current = liveResolvedKey;
-    const payload: Partial<Record<AppId, boolean>> = {};
+    const payload = { ...getInstalledAppsCacheSnapshot() };
     for (const app of baseOrder) {
+      if (hiddenApps.has(app)) continue;
       payload[app] = liveMap[app] === true;
     }
     writeInstalledAppsCache(payload);
-  }, [baseOrder, liveMap, liveResolvedKey]);
+  }, [baseOrder, liveMap, liveResolvedKey, hiddenApps]);
 
   const cachedInstalled = useSyncExternalStore(
     subscribeInstalledAppsCache,
@@ -433,9 +444,10 @@ export function useAppDisplayOrder(
   return useMemo(() => {
     const merged: Partial<Record<AppId, boolean>> = {};
     let allResolved = true;
-    for (const part of mergedCacheKey.split(",")) {
+    for (const part of mergedCacheKey ? mergedCacheKey.split(",") : []) {
       const [app, flag] = part.split(":") as [AppId, string];
       if (flag === "?") {
+        if (hiddenApps.has(app)) continue;
         allResolved = false;
         break;
       }
@@ -453,11 +465,13 @@ export function useAppDisplayOrder(
 
     const installedApps = baseOrder.filter((app) => merged[app] === true);
     const notInstalledApps = baseOrder.filter((app) => merged[app] === false);
+    // 隐藏的应用可能未检测，保留配置入口且不将其标成未安装。
+    const unknown = baseOrder.filter((app) => merged[app] === undefined);
     return {
-      orderedApps: [...installedApps, ...notInstalledApps],
+      orderedApps: [...installedApps, ...notInstalledApps, ...unknown],
       installedApps,
       notInstalledApps,
-      hasInstalledGrouping: true,
+      hasInstalledGrouping: unknown.length === 0,
     };
-  }, [baseOrder, mergedCacheKey]);
+  }, [baseOrder, mergedCacheKey, hiddenApps]);
 }
