@@ -1751,8 +1751,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       apiKey: "",
       models: [
         {
-          ...piModel("longcat/longcat-2.0", {
-            id: "LongCat-2.0",
+          ...piModel("longcat/longcat-2.5", {
+            id: "LongCat-2.5",
             thinkingProfile: "offHighOnly",
           }),
           // LongCat supports a thinking.type toggle, not reasoning_effort.

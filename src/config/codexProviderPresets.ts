@@ -3220,7 +3220,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "longcat",
       "https://api.longcat.chat/openai/v1",
-      "LongCat-2.0",
+      "LongCat-2.5",
     ),
     endpointCandidates: ["https://api.longcat.chat/openai/v1"],
     // 美团 LongCat 官方 Codex 文档用 wire_api=responses 对自家 base_url，原生 Responses，无需路由接管转换
@@ -3229,8 +3229,8 @@ requires_openai_auth = true`,
     // 注：LongCat 的 /responses 工具类型契约文档化程度最低，建议真机冒烟一次
     modelCatalog: modelCatalog([
       {
-        model: "LongCat-2.0",
-        displayName: "LongCat 2.0",
+        model: "LongCat-2.5",
+        displayName: "LongCat 2.5",
         contextWindow: 1048576,
         // LongCat 无档位可调：全站唯一 effort 证据=官方 Codex 示例的 high；
         // 关思考走另一字段 thinking:{type:disabled}（effort 拼写无文档），

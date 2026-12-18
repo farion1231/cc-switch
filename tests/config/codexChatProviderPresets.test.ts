@@ -264,7 +264,7 @@ describe("Codex Chat provider presets", () => {
           },
         },
       ],
-      ["Longcat", { contextWindows: { "LongCat-2.0": 1048576 } }],
+      ["Longcat", { contextWindows: { "LongCat-2.5": 1048576 } }],
       [
         "MiniMax",
         {

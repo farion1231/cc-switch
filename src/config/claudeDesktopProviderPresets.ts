@@ -1796,9 +1796,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     modelRoutes: brandedRoutes(
-      "LongCat-2.0",
-      "LongCat-2.0",
-      "LongCat-2.0",
+      "LongCat-2.5",
+      "LongCat-2.5",
+      "LongCat-2.5",
       true,
     ),
     icon: "longcat",

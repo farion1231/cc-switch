@@ -3341,8 +3341,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "LongCat-2.0": {
-          name: "LongCat 2.0",
+        "LongCat-2.5": {
+          name: "LongCat 2.5",
           options: { thinking: { type: "disabled" } },
         },
       },

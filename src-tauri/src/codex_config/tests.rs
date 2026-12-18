@@ -2027,7 +2027,7 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
     for (model, host) in [
         ("mimo-v2.5-pro", "https://api.xiaomimimo.com/v1"),
         ("mimo-v2.5", "https://token-plan-cn.xiaomimimo.com/v1"),
-        ("LongCat-2.0", "https://api.longcat.chat/openai/v1"),
+        ("LongCat-2.5", "https://api.longcat.chat/openai/v1"),
         // Use an alias to exercise host detection independently of the
         // MiMo model-prefix fallback.
         ("custom-model", "https://api.xiaomimimo.com/v1"),

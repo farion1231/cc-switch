@@ -4414,14 +4414,14 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       authHeader: true,
       models: [
         {
-          id: "LongCat-2.0",
-          name: "LongCat 2.0",
+          id: "LongCat-2.5",
+          name: "LongCat 2.5",
           reasoning: false,
-          input: ["text"],
+          input: ["text", "image"],
           contextWindow: 1048576,
-          maxTokens: 131072,
+          maxTokens: 262144,
           compat: { maxTokensField: "max_tokens" },
-          cost: { input: 0.75, output: 2.95, cacheRead: 0.015 },
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.006 },
         },
       ],
     },
@@ -4442,8 +4442,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "longcat/LongCat-2.0" },
-      modelCatalog: { "longcat/LongCat-2.0": { alias: "LongCat" } },
+      model: { primary: "longcat/LongCat-2.5" },
+      modelCatalog: { "longcat/LongCat-2.5": { alias: "LongCat" } },
     },
   },
   {

@@ -98,16 +98,17 @@ export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
   {
     // https://longcat.chat/platform/docs/code-buddy
     name: "LongCat",
-    providerKey: "LongCat-2.5-Preview",
+    providerKey: "LongCat-2.5",
     websiteUrl: "https://longcat.chat/platform",
     category: "cn_official",
     icon: "longcat",
     settingsConfig: {
-      name: "LongCat-2.5-Preview",
+      name: "LongCat-2.5",
       vendor: "LongCat",
       url: "https://api.longcat.chat/openai/v1/chat/completions",
       apiKey: "",
       supportsToolCall: true,
+      supportsImages: true,
       supportsReasoning: true,
     },
   },
