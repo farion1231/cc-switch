@@ -161,14 +161,10 @@ fn is_warmup_request(body: &Value, has_anthropic_beta: bool, is_compact: bool) -
     let Some([message]) = body["messages"].as_array().map(Vec::as_slice) else {
         return false;
     };
-    // Claude Code 启动检查发送 "."，模型校验发送带临时缓存标记的 "Hi"。
-    match &message["content"] {
-        Value::String(text) => text == ".",
-        Value::Array(blocks) => matches!(blocks.as_slice(), [block]
-            if block["type"] == "text" && block["text"] == "Hi"
-                && block["cache_control"]["type"] == "ephemeral"),
-        _ => false,
-    }
+    // Claude Code 启动检查发送 "."。`/model` 的模型校验探针（带临时缓存标记的 "Hi"）
+    // 不降级：它要确认的正是用户选的模型，换成别的模型会让校验失真，降级模型下线时
+    // 还会让每次切换都失败（#10726）。
+    message["content"] == "."
 }
 
 /// 检测是否为 Claude Code 上下文压缩/compact 请求。
@@ -822,7 +818,7 @@ mod tests {
                 false,
             ),
             (
-                "warmup_model_validation_probe",
+                "not_warmup_model_validation_probe",
                 json!({
                     "max_tokens": 1,
                     "messages": [{"role": "user", "content": [
@@ -831,7 +827,17 @@ mod tests {
                 }),
                 true,
                 "user",
+                false,
+            ),
+            (
+                "not_warmup_dot_in_text_block",
+                json!({
+                    "max_tokens": 1,
+                    "messages": [{"role": "user", "content": [{"type": "text", "text": "."}]}]
+                }),
                 true,
+                "user",
+                false,
             ),
             (
                 "not_warmup_normal_max_tokens",
