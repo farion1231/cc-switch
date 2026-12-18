@@ -7,12 +7,13 @@ use std::{fs, path::Path, sync::Mutex};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 const TRANSPORT_FIELDS: [&str; 6] = ["command", "args", "env", "url", "headers", "type"];
-const UNSUPPORTED_HTTP_AUTH_FIELDS: [&str; 5] = [
+const UNSUPPORTED_HTTP_AUTH_FIELDS: [&str; 6] = [
     "http_headers_helper",
     "headersHelper",
     "headers_helper",
     "bearer_token_env_var",
     "env_http_headers",
+    "auth_provider_type",
 ];
 
 fn is_configured_field_value(value: &Value) -> bool {
@@ -363,6 +364,14 @@ mod tests {
                     "headersHelper": "/usr/local/bin/helper"
                 }),
                 "headersHelper",
+            ),
+            (
+                json!({
+                    "type": "http",
+                    "url": "https://example.test/mcp",
+                    "auth_provider_type": "google_credentials"
+                }),
+                "auth_provider_type",
             ),
         ] {
             let err = sync_file(&path, "m", AgyChange::Upsert(&spec)).unwrap_err();

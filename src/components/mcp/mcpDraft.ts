@@ -78,6 +78,7 @@ const UNSUPPORTED_DYNAMIC_HTTP_AUTH_FIELDS = [
   "headers_helper",
   "bearer_token_env_var",
   "env_http_headers",
+  "auth_provider_type",
 ] as const;
 
 function isConfiguredFieldValue(value: unknown): boolean {
@@ -244,7 +245,8 @@ function looksLikeSpec(value: unknown): value is Record<string, unknown> {
     isObject(value) &&
     (typeof value.command === "string" ||
       Array.isArray(value.command) ||
-      typeof value.url === "string")
+      typeof value.url === "string" ||
+      typeof value.serverUrl === "string")
   );
 }
 

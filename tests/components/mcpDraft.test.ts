@@ -8,6 +8,7 @@ import {
   specOf,
   summaryOf,
   uniqueId,
+  unsupportedDynamicAuthFieldsOf,
   validateDraft,
 } from "@/components/mcp/mcpDraft";
 
@@ -107,6 +108,69 @@ describe("mcpDraft paste recognition", () => {
     const fragment = recognizePaste('"fetch": {"command": "uvx"}');
     expect(fragment && fragment.ok && fragment.format).toBe("named");
     expect(fragment && fragment.ok && fragment.items[0].name).toBe("fetch");
+  });
+
+  it("recognizes bare and named legacy serverUrl configs", () => {
+    const single = recognizePaste(
+      JSON.stringify({
+        serverUrl: "https://developerknowledge.googleapis.com/mcp",
+        authProviderType: "google_credentials",
+      }),
+    );
+    expect(single).toEqual({
+      ok: true,
+      format: "single",
+      items: [
+        {
+          name: "",
+          spec: {
+            type: "http",
+            url: "https://developerknowledge.googleapis.com/mcp",
+            authProviderType: "google_credentials",
+          },
+        },
+      ],
+    });
+
+    const named = recognizePaste(
+      JSON.stringify({
+        "google-developer-knowledge": {
+          serverUrl: "https://developerknowledge.googleapis.com/mcp",
+          authProviderType: "google_credentials",
+        },
+      }),
+    );
+    expect(named).toEqual({
+      ok: true,
+      format: "named",
+      items: [
+        {
+          name: "google-developer-knowledge",
+          spec: {
+            type: "http",
+            url: "https://developerknowledge.googleapis.com/mcp",
+            authProviderType: "google_credentials",
+          },
+        },
+      ],
+    });
+  });
+
+  it("allows Antigravity camelCase authProviderType while rejecting snake_case auth_provider_type", () => {
+    expect(
+      unsupportedDynamicAuthFieldsOf({
+        type: "http",
+        url: "https://developerknowledge.googleapis.com/mcp",
+        authProviderType: "google_credentials",
+      }),
+    ).toEqual([]);
+    expect(
+      unsupportedDynamicAuthFieldsOf({
+        type: "http",
+        url: "https://developerknowledge.googleapis.com/mcp",
+        auth_provider_type: "google_credentials",
+      }),
+    ).toEqual(["auth_provider_type"]);
   });
 
   it("maps streamable-http to http and reports unrecognized text", () => {

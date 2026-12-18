@@ -509,6 +509,16 @@ describe("McpFormModal (drawer)", () => {
     expect(
       screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
     ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://developerknowledge.googleapis.com/mcp","auth_provider_type":"google_credentials"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).toBeInTheDocument();
   });
 
   it("reports a save failure and keeps the drawer open", async () => {
