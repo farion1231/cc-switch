@@ -597,6 +597,9 @@ describe("SwitchModePanel — Claude Desktop", () => {
     expect(
       screen.getByRole("button", { name: /mode\.names\.stack/ }),
     ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("combobox", { name: "Auto Mode 审查模型" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(failoverReads).toBe(0);
   });

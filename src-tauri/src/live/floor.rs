@@ -197,6 +197,9 @@ pub const DESKTOP_PROFILE_FLOOR: &[&str] = &[
     "inferenceGatewayApiKey",
     "inferenceGatewayAuthScheme",
     "inferenceModels",
+    // Auto Mode 审查模型：由 CC Switch 按当前供应商的模型映射解析写入；不设时要清掉，
+    // 不能把上一家的发布 ID 留给 Desktop。
+    "autoModeClassifierModel",
     // 路由 / 聚合模式写 true（只为让本地 /v1/models 补上模型说明），直连模式清掉
     "modelDiscoveryEnabled",
 ];
@@ -279,6 +282,13 @@ mod tests {
         ] {
             assert!(!claude_floor_top(key), "{key} must stay a user key");
         }
+    }
+
+    #[test]
+    fn desktop_floor_covers_auto_mode_classifier() {
+        assert!(desktop_profile_floor("autoModeClassifierModel"));
+        assert!(desktop_profile_floor("inferenceModels"));
+        assert!(!desktop_profile_floor("userAutoMode"));
     }
 
     #[test]

@@ -645,6 +645,11 @@ pub struct AppSettings {
     /// slug 还在合并目录里时写进目录行，规则同子 agent 模型。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_stack_auto_review_model: Option<String>,
+    /// Claude Desktop 3P 配置档的 Auto Mode 审查模型档位（`"sonnet"` / `"opus"` /
+    /// `"fable"` / `"haiku"`）。不设时不写 `autoModeClassifierModel`，沿用 Desktop 默认；
+    /// 设置后按当前供应商的模型映射解析成实际发布给 Desktop 的 route ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_desktop_auto_mode_classifier: Option<String>,
     /// User has confirmed the failover toggle first-run notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failover_confirmed: Option<bool>,
@@ -891,6 +896,7 @@ impl Default for AppSettings {
             codex_stack_subagent_model: None,
             codex_stack_subagent_reasoning_effort: None,
             codex_stack_auto_review_model: None,
+            claude_desktop_auto_mode_classifier: None,
             failover_confirmed: None,
             first_run_notice_confirmed: None,
             onboarding_tour_seen: None,
@@ -1640,6 +1646,16 @@ pub fn codex_stack_auto_review_model() -> Option<String> {
         .as_deref()
         .map(str::trim)
         .filter(|model| !model.is_empty())
+        .map(str::to_string)
+}
+
+/// Claude Desktop 3P 配置档的 Auto Mode 审查模型档位，空串当作没设。
+pub fn claude_desktop_auto_mode_classifier() -> Option<String> {
+    read_settings()
+        .claude_desktop_auto_mode_classifier
+        .as_deref()
+        .map(str::trim)
+        .filter(|tier| !tier.is_empty())
         .map(str::to_string)
 }
 

@@ -134,6 +134,8 @@ pub async fn save_settings(
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
+    let desktop_classifier_changed =
+        merged.claude_desktop_auto_mode_classifier != existing.claude_desktop_auto_mode_classifier;
     let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
     let next_qoder_edition = crate::qoder_config::edition_for(&merged);
     let qoder_edition_changed = next_qoder_edition != prev_qoder_edition;
@@ -247,6 +249,40 @@ pub async fn save_settings(
             return Err(format!(
                 "「非接管切换时保留官方登录」未生效（Codex 配置重写失败） (\"Keep official login for direct switches\" did not take effect: rewriting the Codex config failed): {err}"
             ));
+        }
+    }
+
+    // Claude Desktop 的 Auto Mode 审查模型变更时立即重写当前配置档，不必等下一次切换；
+    // 失败时回滚设置，免得界面显示已改好、profile 仍是旧值。
+    if desktop_classifier_changed {
+        let desktop = crate::app_config::AppType::ClaudeDesktop;
+        let has_desktop_profile = crate::mode::current::is_proxy(&desktop)
+            || crate::mode::current::provider_in_use(state.db.as_ref(), &desktop)
+                .ok()
+                .flatten()
+                .is_some_and(|provider| {
+                    !crate::claude_desktop_config::is_official_provider(&provider)
+                });
+        if has_desktop_profile {
+            if let Err(err) =
+                crate::services::provider::ProviderService::sync_current_provider_for_app(
+                    state.inner(),
+                    desktop,
+                )
+            {
+                log::warn!(
+                    "Claude Desktop Auto Mode 审查模型变更后重写配置档失败，回滚设置: {err}"
+                );
+                let mut rollback = crate::settings::get_settings();
+                rollback.claude_desktop_auto_mode_classifier =
+                    existing.claude_desktop_auto_mode_classifier.clone();
+                if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+                    log::error!("回滚 Claude Desktop Auto Mode 审查模型设置失败: {rollback_err}");
+                }
+                return Err(format!(
+                    "Claude Desktop Auto Mode 审查模型设置未生效（配置档重写失败） (The Claude Desktop Auto Mode classifier setting did not take effect: rewriting the profile failed): {err}"
+                ));
+            }
         }
     }
 

@@ -134,6 +134,12 @@ export interface ClaudeDesktopModelRoute {
   supports1m?: boolean;
 }
 
+export type ClaudeDesktopAutoModeClassifier =
+  | "sonnet"
+  | "opus"
+  | "fable"
+  | "haiku";
+
 export type CodexChatThinkingParam =
   | "none"
   | "thinking"
@@ -504,6 +510,10 @@ export interface Settings {
   // Codex aggregation: Auto Review (approval reviewer) model, a published
   // `ccs-<key>/<model>` id. Unset = Codex's default reviewer.
   codexStackAutoReviewModel?: string;
+  // Claude Desktop 3P: Auto Mode classifier tier. Unset = do not write
+  // `autoModeClassifierModel` (Desktop default). CC Switch resolves the tier
+  // through the current provider's mapping to the published route ID.
+  claudeDesktopAutoModeClassifier?: ClaudeDesktopAutoModeClassifier;
   // User has confirmed the failover toggle first-run notice
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice

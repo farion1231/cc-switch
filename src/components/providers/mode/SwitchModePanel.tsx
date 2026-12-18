@@ -56,6 +56,7 @@ import {
 } from "./StackSubagentFields";
 import { RouteSettingsSheet } from "./RouteSettingsSheet";
 import { StackSettingsSheet } from "./StackSettingsSheet";
+import { ClaudeDesktopAutoModeClassifierField } from "./ClaudeDesktopAutoModeClassifierField";
 import { useCodexPauseOfficialLogin } from "./CodexPauseOfficialLogin";
 import { useDesktopConfigMessages } from "./useDesktopConfigMessages";
 import { type AppIdWith, appHas } from "@/config/appSpecs";
@@ -660,6 +661,7 @@ export function SwitchModePanel({
         id="main-content"
         className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-3"
       >
+        {app === "claude-desktop" && <ClaudeDesktopAutoModeClassifierField />}
         {notices.length > 0 && (
           <div role="status" className="mb-3 flex flex-col gap-2">
             {notices}

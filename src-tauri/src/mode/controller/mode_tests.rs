@@ -4437,6 +4437,135 @@ async fn claude_desktop_stack_mode_lists_the_members_after_the_default() {
 
 #[tokio::test]
 #[serial]
+async fn claude_desktop_auto_mode_classifier_follows_modes_and_setting_changes() {
+    let home = Home::new();
+    let _dirs = DesktopDirs::under(&home);
+    seed_settings(USER_SETTINGS);
+    let mut settings = crate::settings::get_settings();
+    settings.claude_desktop_auto_mode_classifier = Some("haiku".to_string());
+    crate::settings::update_settings(settings).expect("save classifier tier");
+
+    let desktop = AppType::ClaudeDesktop;
+    let route = |route_id: &str, upstream: &str| {
+        (
+            route_id.to_string(),
+            crate::provider::ClaudeDesktopModelRoute {
+                model: upstream.to_string(),
+                label_override: None,
+                supports_1m: None,
+            },
+        )
+    };
+    let mapping = |id: &str, routes: &[(&str, &str)]| {
+        let mut card = desktop_card(id, true);
+        if let Some(meta) = card.meta.as_mut() {
+            meta.claude_desktop_model_routes = routes
+                .iter()
+                .map(|(route_id, upstream)| route(route_id, upstream))
+                .collect();
+        }
+        card
+    };
+    let mut direct = desktop_card("direct-haiku", false);
+    if let Some(meta) = direct.meta.as_mut() {
+        meta.claude_desktop_model_routes = [route("claude-haiku-4-5", "claude-haiku-4-5")]
+            .into_iter()
+            .collect();
+    }
+    let map_a = mapping(
+        "map-a",
+        &[
+            ("claude-sonnet-5", "claude-sonnet-5.5"),
+            ("claude-haiku-4-5", "codex-auto-review"),
+        ],
+    );
+    let map_b = mapping(
+        "map-b",
+        &[("claude-haiku-4-5", "claude-haiku-4-5-20251001")],
+    );
+    let other = mapping("other", &[("claude-fable-5", "glm-5")]);
+    let state = state_with(
+        desktop.clone(),
+        &[direct.clone(), map_a, map_b, other],
+        &direct.id,
+    )
+    .await;
+
+    // 路由模式：Haiku 键 claude-haiku-4-5 发布给 Desktop 的是 claude-haiku-5-5。
+    enter_with_route(&state, &desktop, false, Some("map-a"))
+        .await
+        .expect("enter route map-a");
+    assert_eq!(
+        desktop_profile()["autoModeClassifierModel"],
+        json!("claude-haiku-5-5")
+    );
+
+    // 换路由供应商：按新映射更新发布 ID（目标为旧 Haiku 时保留 claude-haiku-4-5）。
+    enter_with_route(&state, &desktop, false, Some("map-b"))
+        .await
+        .expect("route map-b");
+    assert_eq!(
+        desktop_profile()["autoModeClassifierModel"],
+        json!("claude-haiku-4-5")
+    );
+
+    // 聚合模式：取默认那家的发布档位，不取聚合成员的占位 id。
+    enter_with_route(&state, &desktop, true, Some("map-a"))
+        .await
+        .expect("enter stack map-a");
+    set_stack_member(&state, &desktop, "other", true)
+        .await
+        .expect("add other member");
+    let profile = desktop_profile();
+    assert_eq!(
+        profile["autoModeClassifierModel"],
+        json!("claude-haiku-5-5")
+    );
+    assert!(profile["inferenceModels"]
+        .as_array()
+        .expect("models")
+        .iter()
+        .any(|model| model
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with("claude-fable-ccs-"))));
+
+    // 改档位后立即重写当前聚合配置档（save_settings 走同一条同步路径）。
+    let mut settings = crate::settings::get_settings();
+    settings.claude_desktop_auto_mode_classifier = Some("sonnet".to_string());
+    crate::settings::update_settings(settings).expect("save sonnet tier");
+    ProviderService::sync_current_provider_for_app(&state, desktop.clone())
+        .expect("resync desktop profile");
+    assert_eq!(
+        desktop_profile()["autoModeClassifierModel"],
+        json!("claude-sonnet-5-5")
+    );
+
+    // 回到直连：直连卡只有 Haiku 档，Sonnet 选择解析不到时不写字段。
+    exit(&state, &desktop).await.expect("exit desktop");
+    assert!(desktop_profile().get("autoModeClassifierModel").is_none());
+
+    // 直连卡有 Haiku 档时按直连发布的 route 名解析；改回不设置后清掉。
+    let mut settings = crate::settings::get_settings();
+    settings.claude_desktop_auto_mode_classifier = Some("haiku".to_string());
+    crate::settings::update_settings(settings).expect("save haiku tier");
+    ProviderService::sync_current_provider_for_app(&state, desktop.clone())
+        .expect("resync direct profile");
+    assert_eq!(
+        desktop_profile()["autoModeClassifierModel"],
+        json!("claude-haiku-4-5")
+    );
+
+    let mut settings = crate::settings::get_settings();
+    settings.claude_desktop_auto_mode_classifier = None;
+    crate::settings::update_settings(settings).expect("clear tier");
+    ProviderService::sync_current_provider_for_app(&state, desktop.clone())
+        .expect("resync direct default");
+    assert!(desktop_profile().get("autoModeClassifierModel").is_none());
+}
+
+#[tokio::test]
+#[serial]
 async fn claude_desktop_on_a_mapping_card_starts_in_route_mode_after_upgrade() {
     let home = Home::new();
     let _dirs = DesktopDirs::under(&home);

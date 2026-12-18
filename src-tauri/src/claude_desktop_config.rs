@@ -48,6 +48,8 @@ const LEGACY_OPUS_ROUTE_ID: &str = "claude-opus-4-8";
 /// 发布成 [`CURRENT_HAIKU_ROUTE_ID`]。
 const LEGACY_HAIKU_ROUTE_ID: &str = "claude-haiku-4-5";
 const CURRENT_HAIKU_ROUTE_ID: &str = "claude-haiku-5-5";
+/// Auto Mode 审查模型可选的档位（与模型映射的固定档位一致；顺序同前端）。
+const AUTO_MODE_CLASSIFIER_ROLES: [&str; 4] = ["sonnet", "opus", "fable", "haiku"];
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1030,6 +1032,52 @@ fn claude_role_keyword(model: &str) -> Option<&'static str> {
     }
 }
 
+fn auto_mode_classifier_role(raw: Option<&str>) -> Option<&'static str> {
+    let normalized = raw?.trim().to_ascii_lowercase();
+    AUTO_MODE_CLASSIFIER_ROLES
+        .into_iter()
+        .find(|role| *role == normalized.as_str())
+}
+
+fn default_route_id_for_role(role: &str) -> Option<&'static str> {
+    DEFAULT_PROXY_ROUTES
+        .iter()
+        .find(|route| claude_role_keyword(route.route_id) == Some(role))
+        .map(|route| route.route_id)
+}
+
+/// 直连模式下 Desktop 直接收到映射表里的 route 名；没有显式模型列表时 Desktop 自己
+/// 发现 `/v1/models`，按默认档位 route ID 解析。
+fn resolve_direct_auto_mode_classifier(
+    raw: Option<&str>,
+    specs: &[InferenceModelSpec],
+) -> Option<String> {
+    let role = auto_mode_classifier_role(raw)?;
+    if let Some(spec) = specs
+        .iter()
+        .find(|spec| claude_role_keyword(&spec.name) == Some(role))
+    {
+        return Some(spec.name.clone());
+    }
+    if specs.is_empty() {
+        return default_route_id_for_role(role).map(str::to_string);
+    }
+    None
+}
+
+/// 路由 / 聚合模式下用路由那家的已发布 route ID（`published_route_id` 修复后的名字，
+/// 即真正写进 profile 的模型名）。
+fn resolve_proxy_auto_mode_classifier(
+    raw: Option<&str>,
+    routes: &[ResolvedModelRoute],
+) -> Option<String> {
+    let role = auto_mode_classifier_role(raw)?;
+    routes
+        .iter()
+        .find(|route| claude_role_keyword(&route.route_id) == Some(role))
+        .map(|route| route.route_id.clone())
+}
+
 /// 档位输出顺序：与前端表单固定档位顺序一致（sonnet → opus → fable → haiku，
 /// 见前端 ROLE_ORDER），未命中角色词的条目排在最后。
 /// inferenceModels 与本地 /v1/models 都按此序输出，Claude Desktop 模型菜单
@@ -1173,14 +1221,26 @@ pub fn proxy_gateway_base_url_from_db(db: &Database) -> Result<String, AppError>
 
 /// 直连那家的网关 profile：地址和 Key 直接写进去。模型映射卡、托管 OAuth 要经路由，拒绝。
 fn direct_profile(provider: &Provider) -> Result<Value, AppError> {
+    let classifier_tier = crate::settings::claude_desktop_auto_mode_classifier();
+    direct_profile_with_tier(provider, classifier_tier.as_deref())
+}
+
+fn direct_profile_with_tier(
+    provider: &Provider,
+    classifier_tier: Option<&str>,
+) -> Result<Value, AppError> {
     validate_direct_provider(provider)?;
     let credentials = direct_gateway_credentials(provider)?;
     let model_specs = direct_inference_model_specs(provider)?;
-    Ok(build_gateway_profile(
+    let mut profile = build_gateway_profile(
         &credentials.base_url,
         &credentials.api_key,
         (!model_specs.is_empty()).then_some(model_specs.as_slice()),
-    ))
+    );
+    if let Some(model) = resolve_direct_auto_mode_classifier(classifier_tier, &model_specs) {
+        profile["autoModeClassifierModel"] = json!(model);
+    }
+    Ok(profile)
 }
 
 /// 本地路由的 `/claude-desktop` 入口。`proxy_url` 是路由服务的地址（不带路径）。
@@ -1208,6 +1268,17 @@ pub fn route_profile(
     proxy_url: &str,
     stack: &[DesktopStackModel],
 ) -> Result<Value, AppError> {
+    let classifier_tier = crate::settings::claude_desktop_auto_mode_classifier();
+    route_profile_with_tier(db, route, proxy_url, stack, classifier_tier.as_deref())
+}
+
+fn route_profile_with_tier(
+    db: &Database,
+    route: &Provider,
+    proxy_url: &str,
+    stack: &[DesktopStackModel],
+    classifier_tier: Option<&str>,
+) -> Result<Value, AppError> {
     if is_official_provider(route) {
         return Err(AppError::localized(
             "claude_desktop.provider.official_not_routable",
@@ -1216,7 +1287,12 @@ pub fn route_profile(
         ));
     }
     validate_proxy_provider(route)?;
-    let mut model_specs = proxy_model_routes(route)?
+    let routes = proxy_model_routes(route)?;
+    // Auto Mode 审查模型只看路由那家的档位，不把聚合成员的 `claude-fable-ccs-*` 之类
+    // 当成档位；发布 ID 用经过 published_route_id / 修复后的结果（如 Haiku 可能是
+    // claude-haiku-5-5）。
+    let classifier_model = resolve_proxy_auto_mode_classifier(classifier_tier, &routes);
+    let mut model_specs = routes
         .into_iter()
         .map(|route| InferenceModelSpec {
             name: route.route_id,
@@ -1242,6 +1318,9 @@ pub fn route_profile(
         Some(model_specs.as_slice()),
     );
     profile["modelDiscoveryEnabled"] = json!(true);
+    if let Some(model) = classifier_model {
+        profile["autoModeClassifierModel"] = json!(model);
+    }
     Ok(profile)
 }
 
@@ -2095,6 +2174,29 @@ mod tests {
                     supports_1m: Some(true),
                 },
             )]),
+            ..Default::default()
+        });
+        provider
+    }
+
+    fn desktop_route(model: &str) -> ClaudeDesktopModelRoute {
+        ClaudeDesktopModelRoute {
+            model: model.to_string(),
+            label_override: None,
+            supports_1m: None,
+        }
+    }
+
+    fn mapping_provider(id: &str, routes: &[(&str, &str)]) -> Provider {
+        let mut provider = direct_provider(id);
+        provider.name = id.to_string();
+        provider.meta = Some(ProviderMeta {
+            claude_desktop_mode: Some(ClaudeDesktopMode::Proxy),
+            api_format: Some("openai_chat".to_string()),
+            claude_desktop_model_routes: routes
+                .iter()
+                .map(|(route_id, model)| (route_id.to_string(), desktop_route(model)))
+                .collect(),
             ..Default::default()
         });
         provider
@@ -3294,6 +3396,257 @@ mod tests {
             profile.get("inferenceModels").is_none(),
             "the previous provider's models must not linger"
         );
+    }
+
+    #[test]
+    fn auto_mode_classifier_resolves_published_route_ids() {
+        let proxy = mapping_provider(
+            "proxy",
+            &[
+                ("claude-sonnet-5", "claude-sonnet-5.5"),
+                ("claude-opus-5", "claude-opus-5-5"),
+                ("claude-fable-5", "claude-fable-5.2"),
+                ("claude-haiku-4-5", "codex-auto-review"),
+            ],
+        );
+        let routes = proxy_model_routes(&proxy).expect("proxy routes");
+        for (tier, expected) in [
+            ("sonnet", "claude-sonnet-5-5"),
+            ("opus", "claude-opus-5-5"),
+            ("fable", "claude-fable-5-2"),
+            ("haiku", "claude-haiku-5-5"),
+            (" HAIKU ", "claude-haiku-5-5"),
+        ] {
+            assert_eq!(
+                resolve_proxy_auto_mode_classifier(Some(tier), &routes).as_deref(),
+                Some(expected),
+                "{tier}"
+            );
+        }
+        assert_eq!(resolve_proxy_auto_mode_classifier(None, &routes), None);
+        assert_eq!(
+            resolve_proxy_auto_mode_classifier(Some("unknown"), &routes),
+            None
+        );
+
+        let native = direct_provider("native");
+        let default_routes = proxy_model_routes(&native).expect("default routes");
+        assert_eq!(
+            resolve_proxy_auto_mode_classifier(Some("haiku"), &default_routes).as_deref(),
+            Some("claude-haiku-4-5")
+        );
+
+        let sonnet_only = mapping_provider("sonnet-only", &[("claude-sonnet-5", "upstream")]);
+        let routes = proxy_model_routes(&sonnet_only).expect("sonnet route");
+        assert_eq!(
+            resolve_proxy_auto_mode_classifier(Some("haiku"), &routes),
+            None
+        );
+    }
+
+    #[test]
+    fn auto_mode_classifier_resolves_direct_ids_and_aggregation_routes() {
+        let specs =
+            direct_inference_model_specs(&direct_provider_with_models("direct")).expect("specs");
+        assert_eq!(
+            resolve_direct_auto_mode_classifier(Some("sonnet"), &specs).as_deref(),
+            Some("claude-sonnet-4-6")
+        );
+        assert_eq!(
+            resolve_direct_auto_mode_classifier(Some("haiku"), &specs),
+            None
+        );
+
+        let empty_specs: Vec<InferenceModelSpec> = Vec::new();
+        for (tier, expected) in [
+            ("sonnet", "claude-sonnet-5"),
+            ("opus", "claude-opus-5"),
+            ("fable", "claude-fable-5"),
+            ("haiku", "claude-haiku-4-5"),
+        ] {
+            assert_eq!(
+                resolve_direct_auto_mode_classifier(Some(tier), &empty_specs).as_deref(),
+                Some(expected),
+                "{tier}"
+            );
+        }
+        assert_eq!(
+            resolve_direct_auto_mode_classifier(None, &empty_specs),
+            None
+        );
+
+        // 聚合模式：审查模型只取路由那家的发布档位，不取聚合成员的数字 id。
+        let route = mapping_provider(
+            "route",
+            &[
+                ("claude-haiku-4-5", "codex-auto-review"),
+                ("claude-fable-5", "claude-fable-5.2"),
+            ],
+        );
+        let stack = vec![DesktopStackModel {
+            id: "claude-fable-ccs-123456".to_string(),
+            upstream: "glm-5".to_string(),
+            label: "Other / GLM-5".to_string(),
+            provider_name: "Other".to_string(),
+            supports_1m: false,
+        }];
+        let profile = route_profile_with_tier(
+            &test_db(),
+            &route,
+            "http://127.0.0.1:15721",
+            &stack,
+            Some("fable"),
+        )
+        .expect("aggregated profile");
+        assert_eq!(
+            profile["autoModeClassifierModel"],
+            json!("claude-fable-5-2")
+        );
+        assert!(profile["inferenceModels"]
+            .as_array()
+            .expect("models")
+            .iter()
+            .any(|model| model.get("name").and_then(Value::as_str)
+                == Some("claude-fable-ccs-123456")));
+
+        let profile = route_profile_with_tier(
+            &test_db(),
+            &route,
+            "http://127.0.0.1:15721",
+            &stack,
+            Some("haiku"),
+        )
+        .expect("aggregated haiku profile");
+        assert_eq!(
+            profile["autoModeClassifierModel"],
+            json!("claude-haiku-5-5")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn claude_desktop_auto_mode_classifier_follows_setting_mapping_and_provider_switches() {
+        let home = crate::test_support::TestHome::new();
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let db = test_db();
+        let set_tier = |tier: Option<&str>| {
+            let mut settings = crate::settings::get_settings();
+            settings.claude_desktop_auto_mode_classifier = tier.map(str::to_string);
+            crate::settings::update_settings(settings).expect("save tier");
+        };
+
+        let proxy_a = mapping_provider(
+            "proxy-a",
+            &[
+                ("claude-sonnet-5", "claude-sonnet-5.5"),
+                ("claude-opus-5", "claude-opus-5-5"),
+                ("claude-fable-5", "claude-fable-5.2"),
+                ("claude-haiku-4-5", "codex-auto-review"),
+            ],
+        );
+        let proxy_b = mapping_provider(
+            "proxy-b",
+            &[("claude-haiku-4-5", "claude-haiku-4-5-20251001")],
+        );
+        let proxy_sonnet_only = mapping_provider(
+            "proxy-sonnet-only",
+            &[("claude-sonnet-5", "claude-sonnet-5.5")],
+        );
+
+        // 用户级 ~/.claude/settings.json 里的同名 env 不会影响 profile 的字段；
+        // Desktop 实际注入给子进程的是 profile 里的 autoModeClassifierModel。
+        let user_claude_dir = home.path().join(".claude");
+        fs::create_dir_all(&user_claude_dir).expect("create claude home");
+        fs::write(
+            user_claude_dir.join("settings.json"),
+            json!({"env": {"CLAUDE_CODE_AUTO_MODE_MODEL": "claude-sonnet-old"}}).to_string(),
+        )
+        .expect("write user claude settings");
+
+        set_tier(Some("haiku"));
+
+        // 已有 profile 里手动写过的旧值会被解析后的发布 ID 覆盖；用户自己的设置保留。
+        write_json_file(
+            &paths.profile_path,
+            &json!({
+                "autoModeClassifierModel": "claude-sonnet-old",
+                "userAutoMode": true,
+                "coworkEgressAllowedHosts": ["corp.example"]
+            }),
+        )
+        .expect("seed profile");
+        apply_provider_to_paths(&db, &proxy_a, &paths).expect("apply proxy a");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert_eq!(
+            profile["autoModeClassifierModel"],
+            json!("claude-haiku-5-5")
+        );
+        assert_eq!(profile["userAutoMode"], json!(true));
+        assert_eq!(profile["coworkEgressAllowedHosts"], json!(["corp.example"]));
+
+        // 换到 Haiku 发布名未改写的供应商：字段跟着新映射更新。
+        apply_provider_to_paths(&db, &proxy_b, &paths).expect("apply proxy b");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert_eq!(
+            profile["autoModeClassifierModel"],
+            json!("claude-haiku-4-5")
+        );
+
+        // 新供应商映射里没有 Haiku 档：旧值不能留着（沿用 Desktop 默认）。
+        apply_provider_to_paths(&db, &proxy_sonnet_only, &paths).expect("apply sonnet only");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert!(profile.get("autoModeClassifierModel").is_none());
+
+        // 换回有 Haiku 档的供应商，选择保留、ID 重新解析。
+        apply_provider_to_paths(&db, &proxy_a, &paths).expect("apply proxy a again");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert_eq!(
+            profile["autoModeClassifierModel"],
+            json!("claude-haiku-5-5")
+        );
+
+        set_tier(Some("opus"));
+        apply_provider_to_paths(&db, &proxy_a, &paths).expect("apply proxy a opus");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert_eq!(profile["autoModeClassifierModel"], json!("claude-opus-5-5"));
+
+        set_tier(None);
+        apply_provider_to_paths(&db, &proxy_a, &paths).expect("apply proxy a default");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert!(profile.get("autoModeClassifierModel").is_none());
+
+        // 直连：显式模型列表按 route 名解析；空列表按默认档位 route ID 解析。
+        set_tier(Some("haiku"));
+        let mut direct_haiku = direct_provider("direct-haiku");
+        direct_haiku.meta = Some(ProviderMeta {
+            claude_desktop_mode: Some(ClaudeDesktopMode::Direct),
+            api_format: Some("anthropic".to_string()),
+            claude_desktop_model_routes: std::collections::HashMap::from([(
+                "claude-haiku-4-5".to_string(),
+                desktop_route("claude-haiku-4-5"),
+            )]),
+            ..Default::default()
+        });
+        apply_provider_to_paths(&db, &direct_haiku, &paths).expect("apply direct haiku");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert_eq!(
+            profile["autoModeClassifierModel"],
+            json!("claude-haiku-4-5")
+        );
+
+        apply_provider_to_paths(&db, &direct_provider("direct-empty"), &paths)
+            .expect("apply direct default");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert_eq!(
+            profile["autoModeClassifierModel"],
+            json!("claude-haiku-4-5")
+        );
+
+        // 切回官方清掉关键字段（含 autoModeClassifierModel）。
+        restore_official(&paths).expect("restore official");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert!(profile.get("autoModeClassifierModel").is_none());
     }
 
     #[test]
