@@ -6,7 +6,6 @@
 //! - CSV 仅含请求日志，UTF-8 带 BOM，文本字段做公式注入防护；
 //! - XLSX 是原生 Open XML 工作簿（`zip` + 手写最小 OOXML），包含多个工作表。
 
-use std::fs::File;
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -150,27 +149,59 @@ pub fn export_usage_data(
     spec: &UsageExportSpec,
 ) -> Result<UsageExportResult, AppError> {
     let now = Local::now();
+    // Fix the upper bound at export start so every sheet and query sees the same
+    // window, including "all history" exports and CSV on an active database.
+    let mut filters = spec.filters.clone();
+    if filters.end_date.is_none() {
+        filters.end_date = Some(now.timestamp());
+    }
     let meta = ExportMeta {
         exported_at: now,
         scope_all: spec.scope == UsageExportScope::All,
-        filters: &spec.filters,
+        filters: &filters,
     };
+    // Validate before creating any file so an over-limit/erroring export never
+    // truncates the destination the user picked.
+    let log_count = db.count_request_logs_for_export(&filters)?;
+    if spec.format == UsageExportFormat::Xlsx {
+        ensure_xlsx_row_limit(log_count)?;
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| AppError::io(path, e))?;
     let record_count = match spec.format {
         UsageExportFormat::Xlsx => {
-            let file = File::create(path).map_err(|e| AppError::io(path, e))?;
-            write_xlsx(BufWriter::new(file), db, &spec.filters, &meta)?
+            let writer = BufWriter::new(temp.as_file_mut());
+            write_xlsx(writer, db, &filters, &meta, log_count)?
         }
         UsageExportFormat::Csv => {
-            let file = File::create(path).map_err(|e| AppError::io(path, e))?;
-            let mut writer = BufWriter::new(file);
-            write_csv(&mut writer, db, &spec.filters)?
+            let mut writer = BufWriter::new(temp.as_file_mut());
+            let count = write_csv(&mut writer, db, &filters)?;
+            writer.flush().map_err(write_failure)?;
+            count
         }
     };
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| AppError::io(path, error))?;
+    temp.persist(path)
+        .map_err(|error| AppError::io(path, error.error))?;
     Ok(UsageExportResult {
         file_path: path.to_string_lossy().into_owned(),
         format: spec.format.as_str().to_string(),
         record_count,
     })
+}
+
+fn ensure_xlsx_row_limit(log_count: u64) -> Result<(), AppError> {
+    if log_count > MAX_XLSX_DATA_ROWS {
+        return Err(AppError::Message(format!(
+            "请求日志共 {log_count} 行，超过 Excel 单工作表上限（{MAX_XLSX_DATA_ROWS} 行）；请缩小时间范围，或改用 CSV 导出"
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) struct ExportMeta<'a> {
@@ -186,6 +217,8 @@ pub(crate) enum ExportCell {
     Text(String),
     Integer(u64),
     Decimal(f64),
+    /// 倍率 / 速度等以两位小数展示的数值。
+    Decimal2(f64),
     /// 0–1 的比例，Excel 里以百分比格式显示，CSV 里写小数。
     Percent(f64),
     Bool(bool),
@@ -280,6 +313,7 @@ fn write_csv_row(out: &mut String, cells: &[ExportCell]) {
             ExportCell::Text(text) => out.push_str(&csv_text_field(text)),
             ExportCell::Integer(value) => out.push_str(&value.to_string()),
             ExportCell::Decimal(value) => out.push_str(&format_number(*value)),
+            ExportCell::Decimal2(value) => out.push_str(&format_number(*value)),
             ExportCell::Percent(value) => out.push_str(&format!("{value:.6}")),
             ExportCell::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
         }
@@ -355,6 +389,14 @@ fn decimal_cell(raw: &str) -> ExportCell {
     match trimmed.parse::<f64>() {
         Ok(value) if value.is_finite() => ExportCell::Decimal(value),
         _ => ExportCell::Text(raw.to_string()),
+    }
+}
+
+/// 解析数值并标记为 Excel 两位小数展示（CSV 仍写原始数值）。
+fn decimal2_cell(raw: &str) -> ExportCell {
+    match decimal_cell(raw) {
+        ExportCell::Decimal(value) => ExportCell::Decimal2(value),
+        other => other,
     }
 }
 
@@ -449,7 +491,7 @@ fn request_log_cells(log: &RequestLogDetail) -> ExportRow {
         optional_text(log.pricing_model.as_deref()),
         optional_text(log.pricing_tier.as_deref()),
         optional_text(log.reasoning_effort.as_deref()),
-        decimal_cell(&log.cost_multiplier),
+        decimal2_cell(&log.cost_multiplier),
         ExportCell::Integer(u64::from(log.input_tokens)),
         ExportCell::Text(input_token_semantics_label(log).to_string()),
         ExportCell::Integer(u64::from(log.fresh_input_tokens)),
@@ -467,7 +509,11 @@ fn request_log_cells(log: &RequestLogDetail) -> ExportRow {
         decimal_cell(&log.cache_read_cost_usd),
         decimal_cell(&log.cache_creation_cost_usd),
         decimal_cell(&log.total_cost_usd),
-        ExportCell::Integer(log.latency_ms),
+        if log.latency_ms > 0 {
+            ExportCell::Integer(log.latency_ms)
+        } else {
+            ExportCell::Empty
+        },
         log.duration_ms
             .map(ExportCell::Integer)
             .unwrap_or(ExportCell::Empty),
@@ -475,7 +521,7 @@ fn request_log_cells(log: &RequestLogDetail) -> ExportRow {
             .map(ExportCell::Integer)
             .unwrap_or(ExportCell::Empty),
         output_speed(log)
-            .map(ExportCell::Decimal)
+            .map(ExportCell::Decimal2)
             .unwrap_or(ExportCell::Empty),
         ExportCell::Bool(is_session_log(log)),
         ExportCell::Integer(u64::from(log.status_code)),
@@ -502,23 +548,32 @@ static SECRET_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| 
             "${1}[REDACTED]",
         ),
         (
-            Regex::new(r"(?i)\bsk-[A-Za-z0-9_-]{6,}").expect("valid sk regex"),
+            Regex::new(r"(?i)\bsk-[A-Za-z0-9_-]{6,}\b").expect("valid sk regex"),
             "[REDACTED]",
         ),
         (
-            Regex::new(r"(?i)((?:proxy-)?authorization\s*[:=]\s*)[^\r\n;]+")
+            Regex::new(r"\bAIza[0-9A-Za-z_-]{20,}\b").expect("valid gemini key regex"),
+            "[REDACTED]",
+        ),
+        (
+            Regex::new(
+                r#"(?i)((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token|digest|negotiate)\s+)?)[^\r\n"',;}]+"#,
+            )
                 .expect("valid authorization regex"),
             "${1}[REDACTED]",
         ),
         (
             Regex::new(
-                r#"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|x-api-key|token|secret|password)\s*[=:]\s*)[^\s,;&"]+"#,
+                r#"(?i)(["']?\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|x-api-key|client[_-]?secret|id[_-]?token|token|secret|password|key)\b["']?\s*[=:]\s*["']?)[^\s"',;&}]+"#,
             )
             .expect("valid credential regex"),
             "${1}[REDACTED]",
         ),
     ]
 });
+
+static URL_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"https?://[^\s"'<>]+"#).expect("valid url regex"));
 
 /// 对错误信息做必要脱敏：去掉可能携带的 Bearer / sk- 密钥与常见凭据参数。
 fn redact_error_message(message: Option<&str>) -> Option<String> {
@@ -527,6 +582,11 @@ fn redact_error_message(message: Option<&str>) -> Option<String> {
     for (pattern, replacement) in SECRET_PATTERNS.iter() {
         redacted = pattern.replace_all(&redacted, *replacement).into_owned();
     }
+    redacted = URL_PATTERN
+        .replace_all(&redacted, |captures: &regex::Captures| {
+            crate::redact_url_for_log(&captures[0])
+        })
+        .into_owned();
     Some(redacted)
 }
 
@@ -566,10 +626,14 @@ struct SheetTable {
     rows: Vec<ExportRow>,
 }
 
-enum SheetContent {
-    Table(SheetTable),
-    RequestLogs,
-}
+const SHEET_NAMES: [&str; 6] = [
+    "Overview",
+    "Request Logs",
+    "Provider Statistics",
+    "Model Statistics",
+    "Daily Statistics",
+    "Export Information",
+];
 
 /// 写原生 XLSX 到任意可 seek writer。
 pub(crate) fn write_xlsx<W: Write + Seek>(
@@ -577,13 +641,9 @@ pub(crate) fn write_xlsx<W: Write + Seek>(
     db: &Database,
     filters: &LogFilters,
     meta: &ExportMeta,
+    log_count: u64,
 ) -> Result<u64, AppError> {
-    let log_count = db.count_request_logs_for_export(filters)?;
-    if log_count > MAX_XLSX_DATA_ROWS {
-        return Err(AppError::Message(format!(
-            "请求日志共 {log_count} 行，超过 Excel 单工作表上限（{MAX_XLSX_DATA_ROWS} 行）；请缩小时间范围，或改用 CSV 导出"
-        )));
-    }
+    ensure_xlsx_row_limit(log_count)?;
 
     let summary = db.get_usage_summary(
         filters.start_date,
@@ -608,25 +668,6 @@ pub(crate) fn write_xlsx<W: Write + Seek>(
     )?;
     let daily = collect_daily_stats(db, filters, meta.exported_at)?;
 
-    let sheets = [
-        ("Overview", SheetContent::Table(overview_table(&summary))),
-        ("Request Logs", SheetContent::RequestLogs),
-        (
-            "Provider Statistics",
-            SheetContent::Table(provider_table(&providers)),
-        ),
-        (
-            "Model Statistics",
-            SheetContent::Table(model_table(&models)),
-        ),
-        ("Daily Statistics", SheetContent::Table(daily_table(&daily))),
-        (
-            "Export Information",
-            SheetContent::Table(export_info_table(meta, log_count)),
-        ),
-    ];
-    let sheet_names: Vec<&str> = sheets.iter().map(|(name, _)| *name).collect();
-
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
@@ -634,45 +675,39 @@ pub(crate) fn write_xlsx<W: Write + Seek>(
     write_static_entry(
         &mut zip,
         "[Content_Types].xml",
-        &content_types_xml(sheets.len()),
+        &content_types_xml(SHEET_NAMES.len()),
         options,
     )?;
     write_static_entry(&mut zip, "_rels/.rels", ROOT_RELS_XML, options)?;
     write_static_entry(
         &mut zip,
         "xl/workbook.xml",
-        &workbook_xml(&sheet_names),
+        &workbook_xml(&SHEET_NAMES),
         options,
     )?;
     write_static_entry(
         &mut zip,
         "xl/_rels/workbook.xml.rels",
-        &workbook_rels_xml(sheets.len()),
+        &workbook_rels_xml(SHEET_NAMES.len()),
         options,
     )?;
     write_static_entry(&mut zip, "xl/styles.xml", STYLES_XML, options)?;
 
-    let mut actual_log_count = 0u64;
-    for (index, (_, content)) in sheets.iter().enumerate() {
-        let sheet_number = index + 1;
-        match content {
-            SheetContent::Table(table) => {
-                write_table_sheet(&mut zip, sheet_number, table, options)?;
-            }
-            SheetContent::RequestLogs => {
-                actual_log_count = write_request_logs_sheet(
-                    &mut zip,
-                    sheet_number,
-                    db,
-                    filters,
-                    log_count,
-                    options,
-                )?;
-            }
-        }
-    }
-    zip.finish()
+    write_table_sheet(&mut zip, 1, &overview_table(&summary), options)?;
+    let actual_log_count = write_request_logs_sheet(&mut zip, 2, db, filters, options)?;
+    write_table_sheet(&mut zip, 3, &provider_table(&providers), options)?;
+    write_table_sheet(&mut zip, 4, &model_table(&models), options)?;
+    write_table_sheet(&mut zip, 5, &daily_table(&daily), options)?;
+    write_table_sheet(
+        &mut zip,
+        6,
+        &export_info_table(meta, actual_log_count),
+        options,
+    )?;
+    let mut finished = zip
+        .finish()
         .map_err(|error| AppError::Message(format!("写入导出文件失败: {error}")))?;
+    finished.flush().map_err(write_failure)?;
     Ok(actual_log_count)
 }
 
@@ -697,7 +732,7 @@ fn write_table_sheet<W: Write + Seek>(
     zip.start_file(entry, options)
         .map_err(|error| AppError::Message(format!("写入导出文件失败: {error}")))?;
     let row_count = table.rows.len() as u64 + 1;
-    zip.write_all(worksheet_prefix(table.headers.len(), row_count, table.widths).as_bytes())
+    zip.write_all(worksheet_prefix(table.headers.len(), table.widths, Some(row_count)).as_bytes())
         .map_err(write_failure)?;
     let headers: ExportRow = table
         .headers
@@ -721,17 +756,15 @@ fn write_request_logs_sheet<W: Write + Seek>(
     sheet_number: usize,
     db: &Database,
     filters: &LogFilters,
-    expected_count: u64,
     options: SimpleFileOptions,
 ) -> Result<u64, AppError> {
     let entry = format!("xl/worksheets/sheet{sheet_number}.xml");
     zip.start_file(entry, options)
         .map_err(|error| AppError::Message(format!("写入导出文件失败: {error}")))?;
-    let row_count = expected_count + 1;
-    zip.write_all(
-        worksheet_prefix(REQUEST_LOG_HEADERS.len(), row_count, REQUEST_LOG_WIDTHS).as_bytes(),
-    )
-    .map_err(write_failure)?;
+    // Streaming sheets omit the optional <dimension> so it cannot disagree with
+    // rows written while the database changes concurrently.
+    zip.write_all(worksheet_prefix(REQUEST_LOG_HEADERS.len(), REQUEST_LOG_WIDTHS, None).as_bytes())
+        .map_err(write_failure)?;
     let headers: ExportRow = REQUEST_LOG_HEADERS
         .iter()
         .map(|header| ExportCell::Text((*header).to_string()))
@@ -740,27 +773,31 @@ fn write_request_logs_sheet<W: Write + Seek>(
 
     let mut actual = 0u64;
     db.visit_request_logs_for_export(filters, |log| {
-        actual += 1;
+        let next = actual + 1;
+        ensure_xlsx_row_limit(next)?;
+        actual = next;
         write_row_xml(&mut *zip, actual + 1, &request_log_cells(&log), false).map_err(write_failure)
     })?;
     let tail = format!(
         "</sheetData><autoFilter ref=\"A1:{}{}\"/></worksheet>",
         col_letter(REQUEST_LOG_HEADERS.len()),
-        row_count
+        actual + 1
     );
     zip.write_all(tail.as_bytes()).map_err(write_failure)?;
     Ok(actual)
 }
 
-fn worksheet_prefix(col_count: usize, row_count: u64, widths: &[f64]) -> String {
+fn worksheet_prefix(col_count: usize, widths: &[f64], row_count: Option<u64>) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
     );
-    xml.push_str(&format!(
-        "<dimension ref=\"A1:{}{}\"/>",
-        col_letter(col_count),
-        row_count.max(1)
-    ));
+    if let Some(row_count) = row_count {
+        xml.push_str(&format!(
+            "<dimension ref=\"A1:{}{}\"/>",
+            col_letter(col_count),
+            row_count.max(1)
+        ));
+    }
     xml.push_str(
         "<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>",
     );
@@ -802,6 +839,14 @@ fn write_row_xml<W: Write>(
             }
             ExportCell::Decimal(value) => {
                 let style = if header { " s=\"1\"" } else { " s=\"3\"" };
+                write!(
+                    writer,
+                    "<c r=\"{reference}\"{style}><v>{}</v></c>",
+                    format_number(*value)
+                )?;
+            }
+            ExportCell::Decimal2(value) => {
+                let style = if header { " s=\"1\"" } else { " s=\"5\"" };
                 write!(
                     writer,
                     "<c r=\"{reference}\"{style}><v>{}</v></c>",
@@ -905,7 +950,7 @@ fn workbook_rels_xml(sheet_count: usize) -> String {
 
 const ROOT_RELS_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
 
-const STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"0.000000\"/></numFmts><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE8E8E8\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"5\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/><xf numFmtId=\"3\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"10\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>";
+const STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"0.000000\"/></numFmts><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE8E8E8\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"6\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/><xf numFmtId=\"3\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"10\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"2\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>";
 
 // ─── 各工作表 ────────────────────────────────────────────────
 
@@ -980,7 +1025,7 @@ fn aggregate_speed(output_tokens: u64, duration_ms: u64) -> ExportCell {
     if output_tokens == 0 || duration_ms == 0 {
         return ExportCell::Empty;
     }
-    ExportCell::Decimal(output_tokens as f64 / (duration_ms as f64 / 1000.0))
+    ExportCell::Decimal2(output_tokens as f64 / (duration_ms as f64 / 1000.0))
 }
 
 fn rate_cell(numerator: u64, denominator: u64) -> ExportCell {
@@ -1018,7 +1063,7 @@ fn provider_table(stats: &[ProviderStats]) -> SheetTable {
                 avg_cost,
                 success_rate,
                 rate_cell(stat.cache_read_tokens, stat.cacheable_input_tokens),
-                if stat.request_count > 0 {
+                if stat.request_count > 0 && stat.avg_latency_ms > 0 {
                     ExportCell::Integer(stat.avg_latency_ms)
                 } else {
                     ExportCell::Empty
@@ -1197,6 +1242,10 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
                 .status_code
                 .map(|code| code.to_string())
                 .unwrap_or_else(|| "All".to_string()),
+        ),
+        (
+            "Status Code Notes",
+            "Status Code Filter applies only to Request Logs; Overview, Provider, Model and Daily statistics follow the usage page and ignore it".to_string(),
         ),
         ("Currency", "USD".to_string()),
         (

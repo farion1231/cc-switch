@@ -571,7 +571,7 @@ export function UsageDashboard({
         <button
           type="button"
           aria-haspopup="dialog"
-          className="inline-flex items-center gap-1.5 border-s border-border px-2.5 text-body font-medium text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap border-s border-border px-2.5 text-body font-medium text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={() => setExportOpen(true)}
         >
           <Download aria-hidden="true" className="h-3.5 w-3.5 text-fg-2" />
