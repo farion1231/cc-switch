@@ -118,8 +118,9 @@ vi.mock("@/components/providers/AddProviderDialog", () => ({
 }));
 
 vi.mock("@/components/providers/EditProviderDialog", async () => {
-  const { FullScreenPanel } =
-    await import("@/components/common/FullScreenPanel");
+  const { FullScreenPanel } = await import(
+    "@/components/common/FullScreenPanel"
+  );
   const Body = ({ provider, onSubmit, onOpenChange }: any) => (
     <FullScreenPanel
       isOpen
