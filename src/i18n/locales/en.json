@@ -2915,6 +2915,7 @@
       "cost": "Cost",
       "requestsLegend": "Requests",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "granularity": "Granularity",
       "hourly": "hourly",
       "daily": "daily"
     },

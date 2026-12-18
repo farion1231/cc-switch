@@ -2915,6 +2915,7 @@
       "cost": "コスト",
       "requestsLegend": "リクエスト数",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "granularity": "粒度",
       "hourly": "1 時間ごと",
       "daily": "1 日ごと"
     },

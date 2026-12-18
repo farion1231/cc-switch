@@ -2828,6 +2828,7 @@
       "cost": "Maliyet",
       "requestsLegend": "İstekler",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "granularity": "Ayrıntı düzeyi",
       "hourly": "Saatlik",
       "daily": "Günlük"
     },

@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resolveUsageRange } from "@/lib/usageRange";
+import {
+  canToggleUsageTrendGranularity,
+  isWithinUsageRawRetention,
+  resolveUsageRange,
+} from "@/lib/usageRange";
 
 function localStart(nowMs: number, preset: "7d" | "14d" | "30d"): string {
   const { startDate } = resolveUsageRange({ preset }, nowMs);
@@ -48,5 +52,49 @@ describe("resolveUsageRange multi-day presets across DST", () => {
     const now = new Date(2026, 2, 9, 0, 30).getTime();
     const { startDate, endDate } = resolveUsageRange({ preset: "1d" }, now);
     expect(endDate - startDate).toBe(24 * 60 * 60);
+  });
+});
+
+describe("usage trend hourly granularity eligibility", () => {
+  const DAY = 24 * 60 * 60;
+
+  it("allows hourly only above 24h and up to 7d", () => {
+    const now = new Date(2026, 11, 18, 12, 0).getTime();
+    const nowSec = Math.floor(now / 1000);
+    expect(canToggleUsageTrendGranularity(nowSec - DAY, nowSec, now)).toBe(
+      false,
+    );
+    expect(canToggleUsageTrendGranularity(nowSec - DAY - 1, nowSec, now)).toBe(
+      true,
+    );
+    expect(canToggleUsageTrendGranularity(nowSec - 7 * DAY, nowSec, now)).toBe(
+      true,
+    );
+    expect(
+      canToggleUsageTrendGranularity(nowSec - 7 * DAY - 1, nowSec, now),
+    ).toBe(false);
+    expect(canToggleUsageTrendGranularity(nowSec - 14 * DAY, nowSec, now)).toBe(
+      false,
+    );
+  });
+
+  it("disables hourly outside the 30-day raw detail retention window", () => {
+    const now = new Date(2026, 11, 31, 12, 0).getTime();
+    const archivedStart = Math.floor(
+      new Date(2026, 11, 1, 10, 0).getTime() / 1000,
+    );
+    const recentStart = Math.floor(
+      new Date(2026, 11, 2, 10, 0).getTime() / 1000,
+    );
+    const end = archivedStart + 26 * 60 * 60;
+    const recentEnd = recentStart + 26 * 60 * 60;
+
+    expect(isWithinUsageRawRetention(archivedStart, now)).toBe(false);
+    expect(canToggleUsageTrendGranularity(archivedStart, end, now)).toBe(false);
+
+    expect(isWithinUsageRawRetention(recentStart, now)).toBe(true);
+    expect(canToggleUsageTrendGranularity(recentStart, recentEnd, now)).toBe(
+      true,
+    );
   });
 });

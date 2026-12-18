@@ -2910,6 +2910,7 @@
       "cost": "비용",
       "requestsLegend": "요청 수",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "granularity": "집계 단위",
       "hourly": "매시간",
       "daily": "일일"
     },

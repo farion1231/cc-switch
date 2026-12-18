@@ -1,11 +1,11 @@
 import type { ComponentProps, ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import {
   createTestQueryClient,
   renderWithQueryClient as render,
 } from "../utils/testQueryClient";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageTrendChart } from "@/components/usage/UsageTrendChart";
 
 vi.mock("recharts", async (importOriginal) => {
@@ -39,9 +39,10 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("@/lib/query/usage", () => ({
-  useUsageTrends: () => ({
-    data: [
+const hoisted = vi.hoisted(() => ({
+  result: {
+    granularity: "daily" as "hourly" | "daily",
+    points: [
       {
         date: "2026-09-30T00:00:00Z",
         requestCount: 12,
@@ -52,9 +53,45 @@ vi.mock("@/lib/query/usage", () => ({
         totalCost: "0.01",
       },
     ],
-    isLoading: false,
-  }),
+  },
+  granularities: [] as Array<string | undefined>,
 }));
+
+vi.mock("@/lib/query/usage", () => ({
+  useUsageTrends: (
+    _range: unknown,
+    _filters: unknown,
+    options?: { granularity?: string },
+  ) => {
+    hoisted.granularities.push(options?.granularity);
+    return {
+      data: hoisted.result,
+      isLoading: false,
+    };
+  },
+}));
+
+function defaultResult() {
+  return {
+    granularity: "daily" as "hourly" | "daily",
+    points: [
+      {
+        date: "2026-09-30T00:00:00Z",
+        requestCount: 12,
+        totalInputTokens: 100,
+        totalOutputTokens: 50,
+        totalCacheCreationTokens: 0,
+        totalCacheReadTokens: 0,
+        totalCost: "0.01",
+      },
+    ],
+  };
+}
+
+beforeEach(() => {
+  hoisted.result = defaultResult();
+  hoisted.granularities.length = 0;
+});
 
 describe("UsageTrendChart (single metric)", () => {
   it("titles the chart with the metric picked on the metric strip", () => {
@@ -84,6 +121,132 @@ describe("UsageTrendChart (single metric)", () => {
     expect(
       screen.getByRole("heading", { name: "usage.trend.titleMetric" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("UsageTrendChart granularity switch", () => {
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const renderChart = (
+    range: ComponentProps<typeof UsageTrendChart>["range"],
+  ) =>
+    render(
+      <UsageTrendChart range={range} metric="tokens" refreshIntervalMs={0} />,
+    );
+
+  it("shows the switch only for 24h–7d ranges within raw detail retention", () => {
+    const { rerender } = renderChart({ preset: "7d" });
+    expect(
+      screen.getByRole("button", { name: "usage.trend.hourly" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "usage.trend.daily" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    rerender(
+      <UsageTrendChart
+        range={{ preset: "1d" }}
+        metric="tokens"
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "usage.trend.hourly" }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <UsageTrendChart
+        range={{ preset: "30d" }}
+        metric="tokens"
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "usage.trend.hourly" }),
+    ).not.toBeInTheDocument();
+
+    const archivedStart = nowSec() - 41 * 24 * 60 * 60;
+    rerender(
+      <UsageTrendChart
+        range={{
+          preset: "custom",
+          customStartDate: archivedStart,
+          customEndDate: archivedStart + 26 * 60 * 60,
+          liveEndTime: false,
+        }}
+        metric="tokens"
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "usage.trend.hourly" }),
+    ).not.toBeInTheDocument();
+
+    const recentEnd = nowSec();
+    rerender(
+      <UsageTrendChart
+        range={{
+          preset: "custom",
+          customStartDate: recentEnd - 26 * 60 * 60,
+          customEndDate: recentEnd,
+          liveEndTime: false,
+        }}
+        metric="tokens"
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "usage.trend.hourly" }),
+    ).toBeInTheDocument();
+  });
+
+  it("requests hourly after toggling and follows the returned effective granularity", () => {
+    const end = nowSec();
+    renderChart({
+      preset: "custom",
+      customStartDate: end - 26 * 60 * 60,
+      customEndDate: end,
+      liveEndTime: false,
+    });
+    expect(hoisted.granularities.at(-1)).toBe("daily");
+    expect(
+      screen.getByRole("button", { name: "usage.trend.daily" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    hoisted.result = {
+      granularity: "hourly",
+      points: [
+        {
+          ...defaultResult().points[0],
+          date: new Date((end - 26 * 60 * 60) * 1000).toISOString(),
+        },
+      ],
+    };
+    fireEvent.click(screen.getByRole("button", { name: "usage.trend.hourly" }));
+    expect(hoisted.granularities.at(-1)).toBe("hourly");
+    expect(
+      screen.getByRole("button", { name: "usage.trend.hourly" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: "usage.trend.daily" }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps daily selected when hourly is requested but the backend falls back", () => {
+    const end = nowSec();
+    renderChart({
+      preset: "custom",
+      customStartDate: end - 26 * 60 * 60,
+      customEndDate: end,
+      liveEndTime: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "usage.trend.hourly" }));
+    expect(hoisted.granularities.at(-1)).toBe("hourly");
+    expect(
+      screen.getByRole("button", { name: "usage.trend.daily" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: "usage.trend.hourly" }),
+    ).toHaveAttribute("aria-pressed", "false");
   });
 });
 

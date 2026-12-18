@@ -34,7 +34,7 @@ vi.mock("@/lib/query/usage", () => ({
   }),
   useUsageTrends: () => ({
     isLoading: false,
-    data: hoisted.trends,
+    data: { granularity: "daily", points: hoisted.trends },
   }),
 }));
 

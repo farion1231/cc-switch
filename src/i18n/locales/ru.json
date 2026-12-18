@@ -2914,6 +2914,7 @@
       "cost": "Стоимость",
       "requestsLegend": "Запросы",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "granularity": "Детализация",
       "hourly": "по часам",
       "daily": "по дням"
     },

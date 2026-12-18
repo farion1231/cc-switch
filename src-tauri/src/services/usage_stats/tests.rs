@@ -8,6 +8,19 @@ fn local_ts(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32
     }
 }
 
+fn local_day_ts(day: NaiveDate, hour: u32, minute: u32, second: u32) -> i64 {
+    match Local.from_local_datetime(&day.and_hms_opt(hour, minute, second).expect("valid time")) {
+        chrono::LocalResult::Single(dt) => dt.timestamp(),
+        chrono::LocalResult::Ambiguous(earliest, _) => earliest.timestamp(),
+        chrono::LocalResult::None => panic!("valid local datetime"),
+    }
+}
+
+fn local_days_before(day: NaiveDate, days: i64) -> NaiveDate {
+    day.checked_sub_signed(chrono::Duration::days(days))
+        .expect("valid date")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn insert_usage_log(
     conn: &Connection,
@@ -2245,8 +2258,10 @@ fn test_provider_and_model_filters_cover_detail_and_rollup() -> Result<(), AppEr
     // ⑧ 趋势（>24h 走天分桶 + rollup 分支）。
     let t_start = local_ts(2026, 6, 8, 0, 0, 0);
     let t_end = local_ts(2026, 6, 10, 23, 59, 0);
-    let trends = db.get_daily_trends(Some(t_start), Some(t_end), None, Some("Packy"), None)?;
-    let total_req: u64 = trends.iter().map(|d| d.request_count).sum();
+    let trends =
+        db.get_daily_trends(Some(t_start), Some(t_end), None, Some("Packy"), None, None)?;
+    assert_eq!(trends.granularity, TrendGranularity::Daily);
+    let total_req: u64 = trends.points.iter().map(|d| d.request_count).sum();
     assert_eq!(total_req, 7, "明细 2 + rollup 5");
 
     // ⑨ 趋势 ≤24h 走小时分桶分支（?1/?2/?3 编号参数与追加过滤混用的路径），
@@ -2259,8 +2274,10 @@ fn test_provider_and_model_filters_cover_detail_and_rollup() -> Result<(), AppEr
         None,
         Some("Packy"),
         Some("claude-sonnet-4-6"),
+        None,
     )?;
-    let hourly_req: u64 = hourly.iter().map(|d| d.request_count).sum();
+    assert_eq!(hourly.granularity, TrendGranularity::Hourly);
+    let hourly_req: u64 = hourly.points.iter().map(|d| d.request_count).sum();
     assert_eq!(hourly_req, 1, "仅 a-1 命中（a-2 计价模型不同）");
 
     // ⑩ 请求日志列表与下拉同口径：精确名 + 有效计价模型。
@@ -2468,8 +2485,15 @@ fn test_effective_usage_dedup_prefers_proxy_for_session_sources() -> Result<(), 
     let expected_hit_rate = 60.0_f64 / 682.0_f64;
     assert!((summary.cache_hit_rate - expected_hit_rate).abs() < 1e-9);
 
-    let trends = db.get_daily_trends(Some(0), Some(40_000), None, None, None)?;
-    assert_eq!(trends.iter().map(|stat| stat.request_count).sum::<u64>(), 4);
+    let trends = db.get_daily_trends(Some(0), Some(40_000), None, None, None, None)?;
+    assert_eq!(
+        trends
+            .points
+            .iter()
+            .map(|stat| stat.request_count)
+            .sum::<u64>(),
+        4
+    );
 
     let provider_stats = db.get_provider_stats(None, None, None, None, None)?;
     assert_eq!(
@@ -3539,18 +3563,19 @@ fn hourly_trends_keep_last_hour_usage_when_a_request_lands_at_the_inclusive_end(
         }
     }
     let summary = db.get_usage_summary(Some(start), Some(end), Some("claude"), None, None)?;
-    let trend = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None)?;
+    let trend = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None, None)?;
     assert_eq!(summary.total_requests, 4);
     assert_eq!(
         trend
+            .points
             .iter()
             .map(|point| point.request_count)
             .collect::<Vec<_>>(),
         [1, 3]
     );
-    assert_eq!(trend[1].total_input_tokens, 90);
-    assert_eq!(trend[1].total_output_tokens, 90);
-    assert_eq!(trend[1].total_cost, "0.900000");
+    assert_eq!(trend.points[1].total_input_tokens, 90);
+    assert_eq!(trend.points[1].total_output_tokens, 90);
+    assert_eq!(trend.points[1].total_cost, "0.900000");
     assert_eq!(summary.total_cost, "1.000000");
     Ok(())
 }
@@ -3582,9 +3607,17 @@ fn test_get_daily_trends_respects_shorter_than_24_hours() -> Result<(), AppError
         )?;
     }
 
-    let stats = db.get_daily_trends(Some(0), Some(15 * 60 * 60), Some("claude"), None, None)?;
-    assert_eq!(stats.len(), 15);
-    assert_eq!(stats[3].request_count, 1);
+    let stats = db.get_daily_trends(
+        Some(0),
+        Some(15 * 60 * 60),
+        Some("claude"),
+        None,
+        None,
+        None,
+    )?;
+    assert_eq!(stats.granularity, TrendGranularity::Hourly);
+    assert_eq!(stats.points.len(), 15);
+    assert_eq!(stats.points[3].request_count, 1);
 
     Ok(())
 }
@@ -3658,14 +3691,435 @@ fn test_get_daily_trends_groups_ranges_longer_than_24_hours_by_local_day() -> Re
         )?;
     }
 
-    let stats = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None)?;
-    assert_eq!(stats.len(), 3);
-    assert_eq!(stats[0].request_count, 1);
-    assert_eq!(stats[0].total_tokens, 150);
-    assert_eq!(stats[1].request_count, 4);
-    assert_eq!(stats[1].total_tokens, 600);
-    assert_eq!(stats[2].request_count, 1);
-    assert_eq!(stats[2].total_tokens, 275);
+    let stats = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None, None)?;
+    assert_eq!(stats.granularity, TrendGranularity::Daily);
+    assert_eq!(stats.points.len(), 3);
+    assert_eq!(stats.points[0].request_count, 1);
+    assert_eq!(stats.points[0].total_tokens, 150);
+    assert_eq!(stats.points[1].request_count, 4);
+    assert_eq!(stats.points[1].total_tokens, 600);
+    assert_eq!(stats.points[2].request_count, 1);
+    assert_eq!(stats.points[2].total_tokens, 275);
+
+    Ok(())
+}
+
+#[test]
+fn test_get_daily_trends_hourly_supports_26_hour_range_across_midnight() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let today = Local::now().date_naive();
+    let yesterday = today.pred_opt().expect("yesterday");
+    let end = local_day_ts(today, 12, 0, 0);
+    let start = end - 26 * 60 * 60;
+    let midnight = local_day_ts(today, 0, 0, 0);
+
+    {
+        let conn = lock_conn!(db.conn);
+        // 区间外各一条，不应计入任何视图。
+        insert_usage_log(
+            &conn,
+            "before-start",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            start - 60,
+            999,
+            0,
+            0,
+            0,
+            200,
+            "0.009",
+        )?;
+        // 第一天两条、不同小时：60 + 72 = 132 token、40 微美元。
+        insert_usage_log(
+            &conn,
+            "day1-a",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            start + 30 * 60,
+            60,
+            0,
+            0,
+            0,
+            200,
+            "0.000020",
+        )?;
+        insert_usage_log(
+            &conn,
+            "day1-b",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            start + 5 * 60 * 60 + 30 * 60,
+            72,
+            0,
+            0,
+            0,
+            200,
+            "0.000020",
+        )?;
+        // 第二天零点 600 token，结束前 1 秒 50 token，结束整点 51 token。
+        insert_usage_log(
+            &conn, "midnight", "claude", "p1", "claude-3", "proxy", midnight, 600, 0, 0, 0, 200,
+            "0.000150",
+        )?;
+        insert_usage_log(
+            &conn,
+            "end-1s",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            end - 1,
+            50,
+            0,
+            0,
+            0,
+            200,
+            "0.000030",
+        )?;
+        insert_usage_log(
+            &conn, "end", "claude", "p1", "claude-3", "proxy", end, 51, 0, 0, 0, 200, "0.000030",
+        )?;
+        insert_usage_log(
+            &conn,
+            "after-end",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            end + 1,
+            777,
+            0,
+            0,
+            0,
+            200,
+            "0.007",
+        )?;
+    }
+
+    // 默认 >24h 仍按本地自然日聚合：两个自然日分别 132 和 701 token。
+    let daily = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None, None)?;
+    assert_eq!(daily.granularity, TrendGranularity::Daily);
+    assert_eq!(daily.points.len(), 2);
+    assert_eq!(daily.points[0].date, local_day_start_rfc3339(yesterday));
+    assert_eq!(daily.points[1].date, local_day_start_rfc3339(today));
+    assert_eq!(daily.points[0].request_count, 2);
+    assert_eq!(daily.points[0].total_tokens, 132);
+    assert_eq!(daily.points[1].request_count, 3);
+    assert_eq!(daily.points[1].total_tokens, 701);
+    assert_eq!(
+        daily.points.iter().map(|p| p.total_tokens).sum::<u64>(),
+        833
+    );
+    assert_eq!(
+        daily
+            .points
+            .iter()
+            .map(|p| p.total_cost.parse::<f64>().unwrap())
+            .sum::<f64>(),
+        0.000250
+    );
+
+    // 显式请求按小时：从区间起点切成 26 个小时桶，零点落在对应小时桶里。
+    let hourly = db.get_daily_trends(
+        Some(start),
+        Some(end),
+        Some("claude"),
+        None,
+        None,
+        Some(TrendGranularity::Hourly),
+    )?;
+    assert_eq!(hourly.granularity, TrendGranularity::Hourly);
+    assert_eq!(hourly.points.len(), 26);
+    for (index, point) in hourly.points.iter().enumerate() {
+        let bucket_start = chrono::DateTime::parse_from_rfc3339(&point.date)
+            .expect("RFC3339 bucket timestamp")
+            .timestamp();
+        assert_eq!(bucket_start, start + index as i64 * 60 * 60);
+    }
+    let midnight_index = ((midnight - start) / (60 * 60)) as usize;
+    let non_empty: Vec<usize> = hourly
+        .points
+        .iter()
+        .enumerate()
+        .filter(|(_, point)| point.request_count > 0)
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(non_empty.len(), 4);
+    assert_eq!(non_empty, vec![0, 5, midnight_index, 25]);
+    assert_eq!(hourly.points[midnight_index].total_tokens, 600);
+    assert_eq!(hourly.points[midnight_index].request_count, 1);
+    assert_eq!(hourly.points[25].request_count, 2);
+    assert_eq!(hourly.points[25].total_tokens, 101);
+    assert_eq!(hourly.points[25].total_cost, "0.000060");
+    assert_eq!(
+        hourly.points.iter().map(|p| p.total_tokens).sum::<u64>(),
+        833
+    );
+    assert_eq!(
+        hourly.points.iter().map(|p| p.request_count).sum::<u64>(),
+        5
+    );
+    assert_eq!(
+        hourly
+            .points
+            .iter()
+            .map(|p| p.total_cost.parse::<f64>().unwrap())
+            .sum::<f64>(),
+        0.000250
+    );
+
+    Ok(())
+}
+
+#[test]
+fn test_get_daily_trends_24_hour_boundary_keeps_default_and_allows_hourly() -> Result<(), AppError>
+{
+    let db = Database::memory()?;
+    let today = Local::now().date_naive();
+    let end = local_day_ts(today, 12, 0, 0);
+    let start = end - DAY_SECONDS;
+
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "boundary-early",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            start + 60 * 60,
+            300,
+            0,
+            0,
+            0,
+            200,
+            "0.000300",
+        )?;
+        insert_usage_log(
+            &conn,
+            "boundary-end",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            end,
+            432,
+            0,
+            0,
+            0,
+            200,
+            "0.000432",
+        )?;
+    }
+
+    let exactly_24h =
+        db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None, None)?;
+    assert_eq!(exactly_24h.granularity, TrendGranularity::Hourly);
+    assert_eq!(exactly_24h.points.len(), 24);
+    assert_eq!(
+        exactly_24h
+            .points
+            .iter()
+            .map(|p| p.total_tokens)
+            .sum::<u64>(),
+        732
+    );
+    assert_eq!(exactly_24h.points[23].request_count, 1);
+    assert_eq!(exactly_24h.points[23].total_tokens, 432);
+
+    // 结束时间只加 1 秒且没有新请求：默认规则仍是 >24h 按天（2 个自然日点），总量不变。
+    let over_24h =
+        db.get_daily_trends(Some(start), Some(end + 1), Some("claude"), None, None, None)?;
+    assert_eq!(over_24h.granularity, TrendGranularity::Daily);
+    assert_eq!(over_24h.points.len(), 2);
+    assert_eq!(
+        over_24h.points.iter().map(|p| p.total_tokens).sum::<u64>(),
+        732
+    );
+
+    // 显式请求按小时则跨过 24 小时后仍可按小时展示，结束整点落在最后一个桶。
+    let over_24h_hourly = db.get_daily_trends(
+        Some(start),
+        Some(end + 1),
+        Some("claude"),
+        None,
+        None,
+        Some(TrendGranularity::Hourly),
+    )?;
+    assert_eq!(over_24h_hourly.granularity, TrendGranularity::Hourly);
+    assert_eq!(over_24h_hourly.points.len(), 25);
+    assert_eq!(over_24h_hourly.points[24].request_count, 1);
+    assert_eq!(over_24h_hourly.points[24].total_tokens, 432);
+    assert_eq!(
+        over_24h_hourly
+            .points
+            .iter()
+            .map(|p| p.total_tokens)
+            .sum::<u64>(),
+        732
+    );
+
+    // 显式按天在 <=24h 范围也生效，未指定时继续保持按小时。
+    let daily_under_24h = db.get_daily_trends(
+        Some(start),
+        Some(end),
+        Some("claude"),
+        None,
+        None,
+        Some(TrendGranularity::Daily),
+    )?;
+    assert_eq!(daily_under_24h.granularity, TrendGranularity::Daily);
+    assert_eq!(daily_under_24h.points.len(), 2);
+    assert_eq!(
+        daily_under_24h
+            .points
+            .iter()
+            .map(|p| p.total_tokens)
+            .sum::<u64>(),
+        732
+    );
+
+    Ok(())
+}
+
+#[test]
+fn test_get_daily_trends_hourly_falls_back_beyond_7_days_and_archived_rollups(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let today = Local::now().date_naive();
+
+    // 恰好 7 天（且在明细保留期内）允许按小时，共 168 个小时桶。
+    let seven_day_start = local_day_ts(local_days_before(today, 8), 12, 0, 0);
+    let seven_day_end = seven_day_start + USAGE_HOURLY_MAX_RANGE_SECONDS;
+    let seven_day_hourly = db.get_daily_trends(
+        Some(seven_day_start),
+        Some(seven_day_end),
+        Some("claude"),
+        None,
+        None,
+        Some(TrendGranularity::Hourly),
+    )?;
+    assert_eq!(seven_day_hourly.granularity, TrendGranularity::Hourly);
+    assert_eq!(seven_day_hourly.points.len(), 168);
+    let first_bucket = chrono::DateTime::parse_from_rfc3339(&seven_day_hourly.points[0].date)
+        .expect("RFC3339 bucket timestamp")
+        .timestamp();
+    assert_eq!(first_bucket, seven_day_start);
+
+    // 超过 7 天 1 秒：按小时请求自动回退按天。
+    let beyond_week = db.get_daily_trends(
+        Some(seven_day_start),
+        Some(seven_day_end + 1),
+        Some("claude"),
+        None,
+        None,
+        Some(TrendGranularity::Hourly),
+    )?;
+    assert_eq!(beyond_week.granularity, TrendGranularity::Daily);
+    assert!(beyond_week.points.len() >= 7);
+
+    // 保留期内若区间包含已归档的整日汇总，按小时请求也回退按天。
+    let yesterday = today.pred_opt().expect("yesterday");
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                yesterday.format("%Y-%m-%d").to_string(),
+                "claude",
+                "p1",
+                "claude-3",
+                2,
+                2,
+                300,
+                100,
+                0,
+                0,
+                "0.20",
+                100
+            ],
+        )?;
+    }
+    let recent_start = local_day_ts(yesterday, 0, 0, 0);
+    let recent_end = local_day_ts(today, 0, 30, 0);
+    let recent_fallback = db.get_daily_trends(
+        Some(recent_start),
+        Some(recent_end),
+        Some("claude"),
+        None,
+        None,
+        Some(TrendGranularity::Hourly),
+    )?;
+    assert_eq!(recent_fallback.granularity, TrendGranularity::Daily);
+    assert_eq!(recent_fallback.points.len(), 2);
+    assert_eq!(recent_fallback.points[0].request_count, 2);
+    assert_eq!(recent_fallback.points[0].total_tokens, 400);
+
+    // 超出 30 天原始明细保留期的区间，即使请求按小时也强制按天并带上归档汇总。
+    let archived_day_a = local_days_before(today, 41);
+    let archived_day_b = local_days_before(today, 40);
+    {
+        let conn = lock_conn!(db.conn);
+        for (date, requests, input_tokens, output_tokens, cost) in [
+            (archived_day_a, 2, 300, 100, "0.20"),
+            (archived_day_b, 3, 500, 200, "0.50"),
+        ] {
+            conn.execute(
+                "INSERT INTO usage_daily_rollups (
+                        date, app_type, provider_id, model,
+                        request_count, success_count, input_tokens, output_tokens,
+                        cache_read_tokens, cache_creation_tokens, total_cost_usd, avg_latency_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    date.format("%Y-%m-%d").to_string(),
+                    "claude",
+                    "p1",
+                    "claude-3",
+                    requests,
+                    requests,
+                    input_tokens,
+                    output_tokens,
+                    0,
+                    0,
+                    cost,
+                    100
+                ],
+            )?;
+        }
+    }
+    let archived = db.get_daily_trends(
+        Some(local_day_ts(archived_day_a, 0, 0, 0)),
+        Some(local_day_ts(archived_day_b, 23, 59, 59)),
+        Some("claude"),
+        None,
+        None,
+        Some(TrendGranularity::Hourly),
+    )?;
+    assert_eq!(archived.granularity, TrendGranularity::Daily);
+    assert_eq!(archived.points.len(), 2);
+    assert_eq!(archived.points[0].request_count, 2);
+    assert_eq!(archived.points[0].total_tokens, 400);
+    assert_eq!(archived.points[1].request_count, 3);
+    assert_eq!(archived.points[1].total_tokens, 700);
+    assert_eq!(
+        archived.points[0].date,
+        local_day_start_rfc3339(archived_day_a)
+    );
+    assert_eq!(
+        archived.points[1].date,
+        local_day_start_rfc3339(archived_day_b)
+    );
 
     Ok(())
 }
@@ -5257,10 +5711,24 @@ fn test_merged_reasoning_models_keep_totals_filters_and_pooled_medians() -> Resu
         Some("agy"),
         None,
         model,
+        None,
     )?;
-    assert_eq!(trends.iter().map(|t| t.request_count).sum::<u64>(), 8);
-    let hourly = db.get_daily_trends(Some(ts - 3600), Some(ts + 1), Some("agy"), None, model)?;
-    assert_eq!(hourly.iter().map(|t| t.request_count).sum::<u64>(), 6);
+    assert_eq!(
+        trends.points.iter().map(|t| t.request_count).sum::<u64>(),
+        8
+    );
+    let hourly = db.get_daily_trends(
+        Some(ts - 3600),
+        Some(ts + 1),
+        Some("agy"),
+        None,
+        model,
+        None,
+    )?;
+    assert_eq!(
+        hourly.points.iter().map(|t| t.request_count).sum::<u64>(),
+        6
+    );
     let logs = db.get_request_logs(
         &LogFilters {
             model: model.map(str::to_string),

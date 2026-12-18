@@ -118,6 +118,14 @@ export interface DailyStats {
   totalCacheReadTokens: number;
 }
 
+export type UsageTrendGranularity = "hourly" | "daily";
+
+/** 趋势图查询结果：`granularity` 是后端实际生效的粒度（请求按小时但回退时会是 daily） */
+export interface UsageTrends {
+  granularity: UsageTrendGranularity;
+  points: DailyStats[];
+}
+
 export interface ProviderStats {
   providerId: string;
   appType: string;

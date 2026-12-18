@@ -39,18 +39,21 @@ vi.mock("@/lib/api", async (importOriginal) => ({
       realTotalTokens: 150,
       cacheHitRate: 0,
     }),
-    getUsageTrends: vi.fn().mockImplementation(async (start: number) => [
-      {
-        date: new Date((start + 60) * 1000).toISOString(),
-        requestCount: 3,
-        totalCost: "1.5",
-        totalTokens: 150,
-        totalInputTokens: 100,
-        totalOutputTokens: 50,
-        totalCacheCreationTokens: 0,
-        totalCacheReadTokens: 0,
-      },
-    ]),
+    getUsageTrends: vi.fn().mockImplementation(async (start: number) => ({
+      granularity: "hourly",
+      points: [
+        {
+          date: new Date((start + 60) * 1000).toISOString(),
+          requestCount: 3,
+          totalCost: "1.5",
+          totalTokens: 150,
+          totalInputTokens: 100,
+          totalOutputTokens: 50,
+          totalCacheCreationTokens: 0,
+          totalCacheReadTokens: 0,
+        },
+      ],
+    })),
   },
 }));
 

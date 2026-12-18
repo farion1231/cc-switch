@@ -9,6 +9,7 @@ import { pricingSyncConfigQueryOptions } from "@/lib/modelsDevAutoSync";
 import { resolveUsageRange } from "@/lib/usageRange";
 import type {
   LogFilters,
+  UsageTrendGranularity,
   UsageRangeSelection,
   UsageScopeFilters,
 } from "@/types/usage";
@@ -84,6 +85,7 @@ export const usageKeys = {
     customEndDate: number | undefined,
     filters?: UsageScopeFilters,
     liveEndTime?: boolean,
+    granularity?: UsageTrendGranularity,
   ) =>
     [
       ...usageKeys.all,
@@ -95,6 +97,7 @@ export const usageKeys = {
       filters?.appType ?? null,
       filters?.providerName ?? null,
       filters?.model ?? null,
+      granularity ?? "auto",
     ] as const,
   firstDate: (filters?: UsageScopeFilters) =>
     [
@@ -236,12 +239,18 @@ export function useUsageSummaryByApp(
   });
 }
 
+type UsageTrendsQueryOptions = UsageQueryOptions & {
+  /** 不传时保持后端原有规则：<=24h 按小时，>24h 按天 */
+  granularity?: UsageTrendGranularity;
+};
+
 export function useUsageTrends(
   range: UsageRangeSelection,
   filters?: UsageScopeFilters,
-  options?: UsageQueryOptions,
+  options?: UsageTrendsQueryOptions,
 ) {
   const effective = normalizeScopeFilters(filters);
+  const granularity = options?.granularity;
   return useQuery({
     queryKey: usageKeys.trends(
       range.preset,
@@ -249,6 +258,7 @@ export function useUsageTrends(
       range.customEndDate,
       effective,
       range.liveEndTime,
+      granularity,
     ),
     queryFn: () => {
       const { startDate, endDate } = resolveUsageRange(range);
@@ -258,6 +268,7 @@ export function useUsageTrends(
         effective.appType,
         effective.providerName,
         effective.model,
+        granularity,
       );
     },
     enabled: options?.enabled ?? true,

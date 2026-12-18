@@ -72,18 +72,21 @@ describe("UsageDashboard (smoke)", () => {
     usageApiMock.getUsageSummaryByApp.mockResolvedValue([
       { appType: "claude", summary },
     ]);
-    usageApiMock.getUsageTrends.mockResolvedValue([
-      {
-        date: "2026-09-30T00:00:00+08:00",
-        requestCount: 290,
-        totalCost: "4.1",
-        totalTokens: 1_800_000,
-        totalInputTokens: 100_000,
-        totalOutputTokens: 50_000,
-        totalCacheCreationTokens: 10_000,
-        totalCacheReadTokens: 1_640_000,
-      },
-    ]);
+    usageApiMock.getUsageTrends.mockResolvedValue({
+      granularity: "daily",
+      points: [
+        {
+          date: "2026-09-30T00:00:00+08:00",
+          requestCount: 290,
+          totalCost: "4.1",
+          totalTokens: 1_800_000,
+          totalInputTokens: 100_000,
+          totalOutputTokens: 50_000,
+          totalCacheCreationTokens: 10_000,
+          totalCacheReadTokens: 1_640_000,
+        },
+      ],
+    });
     usageApiMock.getProviderStats.mockResolvedValue([
       {
         providerId: "p1",

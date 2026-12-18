@@ -29,7 +29,11 @@ import {
   formatUsageTrendTokenTickLabel,
   type UsageTrendChartPoint,
 } from "@/components/usage/UsageTrendChart";
-import type { DailyStats, UsageSummary } from "@/types/usage";
+import type {
+  DailyStats,
+  UsageSummary,
+  UsageTrendGranularity,
+} from "@/types/usage";
 import { cn } from "@/lib/utils";
 
 const RANGES = ["today", "7d", "30d", "all"] as const;
@@ -70,6 +74,7 @@ function remember(key: string, value: string) {
 interface UsageData {
   summary: UsageSummary | null;
   trends: DailyStats[];
+  granularity: UsageTrendGranularity;
   startDate: number;
   endDate: number;
 }
@@ -81,7 +86,14 @@ async function loadUsage(range: Range): Promise<UsageData> {
   const { endDate } = resolved;
   if (range === "all") {
     const first = await usageApi.getUsageFirstDate();
-    if (!first) return { summary: null, trends: [], startDate, endDate };
+    if (!first)
+      return {
+        summary: null,
+        trends: [],
+        granularity: "daily",
+        startDate,
+        endDate,
+      };
     const [y, m, d] = first.split("-").map(Number);
     startDate = Math.floor(new Date(y, m - 1, d).getTime() / 1000);
     // 不到一天时后端会按小时分桶，至少给满一天按天显示
@@ -91,7 +103,13 @@ async function loadUsage(range: Range): Promise<UsageData> {
     usageApi.getUsageSummary(startDate, endDate),
     usageApi.getUsageTrends(startDate, endDate),
   ]);
-  return { summary, trends, startDate, endDate };
+  return {
+    summary,
+    trends: trends.points,
+    granularity: trends.granularity,
+    startDate,
+    endDate,
+  };
 }
 
 /** 相邻几根并成一根，标签用第一根的。 */
@@ -231,7 +249,7 @@ export function UsageTab({
   const chartData = useMemo(() => {
     if (!data) return [];
     const points = buildUsageTrendChartData(data.trends, {
-      isHourly: data.endDate - data.startDate <= DAY_SECONDS,
+      isHourly: data.granularity === "hourly",
       dateLocale: locale,
       startDate: data.startDate,
       endDate: data.endDate,

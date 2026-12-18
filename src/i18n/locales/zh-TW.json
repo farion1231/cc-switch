@@ -2915,6 +2915,7 @@
       "cost": "成本",
       "requestsLegend": "請求數",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "granularity": "粒度",
       "hourly": "按小時",
       "daily": "按天"
     },

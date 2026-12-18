@@ -84,7 +84,8 @@ pub async fn get_usage_trends(
     app_type: Option<String>,
     provider_name: Option<String>,
     model: Option<String>,
-) -> Result<Vec<DailyStats>, AppError> {
+    granularity: Option<TrendGranularity>,
+) -> Result<UsageTrends, AppError> {
     run_db_query(&state, move |db| {
         db.get_daily_trends(
             start_date,
@@ -92,6 +93,7 @@ pub async fn get_usage_trends(
             app_type.as_deref(),
             provider_name.as_deref(),
             model.as_deref(),
+            granularity,
         )
     })
     .await

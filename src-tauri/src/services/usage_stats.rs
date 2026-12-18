@@ -114,6 +114,31 @@ pub struct DailyStats {
     pub total_cache_read_tokens: u64,
 }
 
+/// 趋势图的分桶粒度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrendGranularity {
+    Hourly,
+    Daily,
+}
+
+/// 趋势图查询结果：`granularity` 是实际生效的粒度，`points` 是对应的桶数据。
+///
+/// 请求 `hourly` 但范围超过 7 天或触及已归档的每日汇总时，会回退为 `daily`，
+/// 前端据此同步标题、坐标轴和悬浮提示，避免对不上桶的时间戳。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageTrends {
+    pub granularity: TrendGranularity,
+    pub points: Vec<DailyStats>,
+}
+
+/// 原始明细保留天数，与 `Database::rollup_and_prune(30)` 对齐。
+const USAGE_RAW_RETENTION_DAYS: i64 = 30;
+/// 允许按小时查看趋势的最长范围：7 天。
+const USAGE_HOURLY_MAX_RANGE_SECONDS: i64 = 7 * 24 * 60 * 60;
+const DAY_SECONDS: i64 = 24 * 60 * 60;
+
 /// Provider 统计
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1266,6 +1291,80 @@ fn local_day_start_rfc3339(day: NaiveDate) -> String {
     local_midnight.to_rfc3339()
 }
 
+/// 区间起点所在本地自然日是否还在原始明细保留期内。
+///
+/// 与 `rollup_and_prune(30)` 的本地午夜截断对齐：最近 30 个本地自然日
+/// （今天往前 29 天到今天）的明细都还在库里。
+fn is_within_usage_raw_retention(start_ts: i64) -> Result<bool, AppError> {
+    let start_day = local_datetime_from_timestamp(start_ts)?.date_naive();
+    let today = Local::now().date_naive();
+    Ok(today.signed_duration_since(start_day).num_days() < USAGE_RAW_RETENTION_DAYS)
+}
+
+/// 范围里是否有完整本地自然日已经归档到每日汇总表（或被范围选中）。
+///
+/// 旧区间即使请求按小时，也只能展示按天汇总，否则会漏掉已剪枝的明细。
+fn range_uses_rollups(
+    conn: &Connection,
+    filter: &UsageFilter,
+    start_ts: i64,
+    end_ts: i64,
+) -> Result<bool, AppError> {
+    let bounds = compute_rollup_date_bounds(Some(start_ts), Some(end_ts))?;
+    if bounds.is_empty {
+        return Ok(false);
+    }
+    let mut conditions = SqlWhere::default();
+    push_rollup_date_filters(&mut conditions, "r.date", &bounds);
+    filter.push_to(conn, &mut conditions, "r", "p2")?;
+    let (where_clause, params) = conditions.into_where();
+    let join = filter.join("r", "p2");
+    let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    let exists: i64 = conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM usage_daily_rollups r {join} {where_clause})"),
+        param_refs.as_slice(),
+        |row| row.get(0),
+    )?;
+    Ok(exists != 0)
+}
+
+/// 解析本次趋势查询实际生效的粒度。
+///
+/// - 未指定粒度时保持原有规则：`<= 24h` 按小时，`> 24h` 按天。
+/// - 显式 `daily` 始终按天。
+/// - 显式 `hourly`：`<= 24h` 保持按小时；`24h < 范围 <= 7d` 且完全落在
+///   原始明细保留期内、没有命中已归档的每日汇总时按小时；否则回退按天。
+fn resolve_trend_granularity(
+    conn: &Connection,
+    filter: &UsageFilter,
+    start_ts: i64,
+    end_ts: i64,
+    requested: Option<TrendGranularity>,
+) -> Result<TrendGranularity, AppError> {
+    let duration = end_ts - start_ts;
+    match requested {
+        Some(TrendGranularity::Daily) => Ok(TrendGranularity::Daily),
+        Some(TrendGranularity::Hourly) => {
+            if duration <= DAY_SECONDS {
+                return Ok(TrendGranularity::Hourly);
+            }
+            let allowed = duration <= USAGE_HOURLY_MAX_RANGE_SECONDS
+                && is_within_usage_raw_retention(start_ts)?
+                && !range_uses_rollups(conn, filter, start_ts, end_ts)?;
+            Ok(if allowed {
+                TrendGranularity::Hourly
+            } else {
+                TrendGranularity::Daily
+            })
+        }
+        None => Ok(if duration <= DAY_SECONDS {
+            TrendGranularity::Hourly
+        } else {
+            TrendGranularity::Daily
+        }),
+    }
+}
+
 impl Database {
     /// 获取使用量汇总
     pub fn get_usage_summary(
@@ -1503,7 +1602,11 @@ impl Database {
         Ok(summaries)
     }
 
-    /// 获取每日趋势（滑动窗口，<=24h 按小时，>24h 按天，窗口与汇总一致）
+    /// 获取趋势数据（窗口与汇总一致）。
+    ///
+    /// 默认粒度保持原有规则：`<= 24h` 按小时、`> 24h` 按天；
+    /// 显式传入 `granularity` 时按 [`resolve_trend_granularity`] 解析，
+    /// 返回值携带实际生效的粒度，超出明细保留期或超过 7 天时自动回退按天。
     pub fn get_daily_trends(
         &self,
         start_date: Option<i64>,
@@ -1511,7 +1614,8 @@ impl Database {
         app_type: Option<&str>,
         provider_name: Option<&str>,
         model: Option<&str>,
-    ) -> Result<Vec<DailyStats>, AppError> {
+        granularity: Option<TrendGranularity>,
+    ) -> Result<UsageTrends, AppError> {
         let conn = lock_conn!(self.conn);
         let filter = UsageFilter {
             app_type,
@@ -1527,8 +1631,9 @@ impl Database {
             start_ts = end_ts - 24 * 60 * 60;
         }
 
+        let effective = resolve_trend_granularity(&conn, &filter, start_ts, end_ts, granularity)?;
         let duration = end_ts - start_ts;
-        if duration <= 24 * 60 * 60 {
+        if effective == TrendGranularity::Hourly {
             let bucket_seconds: i64 = 60 * 60;
             let mut bucket_count: i64 = if duration <= 0 {
                 1
@@ -1623,7 +1728,10 @@ impl Database {
                 }
             }
 
-            return Ok(stats);
+            return Ok(UsageTrends {
+                granularity: TrendGranularity::Hourly,
+                points: stats,
+            });
         }
 
         let start_day = local_datetime_from_timestamp(start_ts)?.date_naive();
@@ -1776,7 +1884,10 @@ impl Database {
             current_day = current_day.succ_opt().unwrap_or(current_day);
         }
 
-        Ok(stats)
+        Ok(UsageTrends {
+            granularity: TrendGranularity::Daily,
+            points: stats,
+        })
     }
 
     /// 最早有用量记录的那一天（本地日期 `YYYY-MM-DD`），明细和日聚合一起看；没有记录时为 `None`。

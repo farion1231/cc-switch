@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   UsageSummary,
   UsageSummaryByApp,
-  DailyStats,
+  UsageTrendGranularity,
+  UsageTrends,
   ProviderStats,
   ModelStats,
   RequestLog,
@@ -92,13 +93,15 @@ export const usageApi = {
     appType?: string,
     providerName?: string,
     model?: string,
-  ): Promise<DailyStats[]> => {
+    granularity?: UsageTrendGranularity,
+  ): Promise<UsageTrends> => {
     return invoke("get_usage_trends", {
       startDate,
       endDate,
       appType,
       providerName,
       model,
+      granularity,
     });
   },
 

@@ -20,10 +20,14 @@ import {
   parseFiniteNumber,
   resolveTrendChartType,
 } from "./format";
-import { resolveUsageRange } from "@/lib/usageRange";
-import type { UsageRangeSelection } from "@/types/usage";
+import {
+  canToggleUsageTrendGranularity,
+  resolveUsageRange,
+} from "@/lib/usageRange";
+import type { UsageRangeSelection, UsageTrendGranularity } from "@/types/usage";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { UsageMetric } from "./rememberedChoice";
 
 interface UsageTrendChartProps {
@@ -296,16 +300,34 @@ export function UsageTrendChart({
   const { data: settings } = useSettingsQuery();
   const chartType = resolveTrendChartType(settings?.usageDisplay);
   const { startDate, endDate } = resolveUsageRange(range);
-  const { data: trends, isLoading } = useUsageTrends(
+  const [granularityChoice, setGranularityChoice] =
+    useState<UsageTrendGranularity | null>(null);
+  const durationSeconds = Math.max(endDate - startDate, 0);
+  const canToggleGranularity = canToggleUsageTrendGranularity(
+    startDate,
+    endDate,
+  );
+  // 24h~7d 且未超出明细保留期时提供按小时/按天切换；默认仍保持原行为按天。
+  // 其他范围不传粒度，由后端按原规则决定（<=24h 按小时，其余按天）。
+  const requestedGranularity: UsageTrendGranularity | undefined =
+    canToggleGranularity ? (granularityChoice ?? "daily") : undefined;
+  const { data: trendsResult, isLoading } = useUsageTrends(
     range,
     { appType, providerName, model },
     {
+      granularity: requestedGranularity,
       refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     },
   );
 
-  const durationSeconds = Math.max(endDate - startDate, 0);
-  const isHourly = durationSeconds <= 24 * 60 * 60;
+  // 以后端返回的实际生效粒度为准：请求按小时但范围触及归档数据时会回退按天，
+  // 标题、坐标轴和悬浮提示都跟着有效结果走。
+  const effectiveGranularity: UsageTrendGranularity =
+    trendsResult?.granularity ??
+    requestedGranularity ??
+    (durationSeconds <= 24 * 60 * 60 ? "hourly" : "daily");
+  const isHourly = effectiveGranularity === "hourly";
+  const trendPoints = trendsResult?.points;
   const language = i18n.resolvedLanguage || i18n.language || "en";
   const dateLocale = getLocaleFromLanguage(language);
   const tokenTickFormatter = useMemo(
@@ -315,13 +337,13 @@ export function UsageTrendChart({
 
   const chartData = useMemo(
     () =>
-      buildUsageTrendChartData(trends, {
+      buildUsageTrendChartData(trendPoints, {
         isHourly,
         dateLocale,
         startDate,
         endDate,
       }),
-    [trends, isHourly, dateLocale, startDate, endDate],
+    [trendPoints, isHourly, dateLocale, startDate, endDate],
   );
 
   // 单指标：图只画指标条选中的那一个，单 Y 轴，标题和 tooltip 跟着走。
@@ -390,17 +412,32 @@ export function UsageTrendChart({
       aria-labelledby={titleId}
       className={embedded ? "pt-2" : "px-4 pb-2.5 pt-5"}
     >
-      <h2
-        id={titleId}
-        className="m-0 min-h-7 whitespace-nowrap text-caption font-semibold leading-7 text-fg-2"
-      >
-        {t("usage.trend.titleMetric", {
-          metric: metricLabel,
-          granularity: isHourly
-            ? t("usage.trend.hourly")
-            : t("usage.trend.daily"),
-        })}
-      </h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2
+          id={titleId}
+          className="m-0 min-h-7 whitespace-nowrap text-caption font-semibold leading-7 text-fg-2"
+        >
+          {t("usage.trend.titleMetric", {
+            metric: metricLabel,
+            granularity: isHourly
+              ? t("usage.trend.hourly")
+              : t("usage.trend.daily"),
+          })}
+        </h2>
+        {canToggleGranularity && (
+          <SegmentedControl
+            size="sm"
+            className="shrink-0"
+            aria-label={t("usage.trend.granularity")}
+            value={effectiveGranularity}
+            onValueChange={setGranularityChoice}
+            items={[
+              { value: "hourly", label: t("usage.trend.hourly") },
+              { value: "daily", label: t("usage.trend.daily") },
+            ]}
+          />
+        )}
+      </div>
 
       <div ref={chartBoxRef} className="mt-1 h-[132px] w-full">
         {isLoading ? (
