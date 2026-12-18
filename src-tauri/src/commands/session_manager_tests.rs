@@ -113,3 +113,54 @@ fn resume_command_carries_the_global_proxy() {
         "codex resume x"
     );
 }
+
+#[test]
+#[serial_test::serial]
+fn persisted_session_list_mirrors_the_last_scan_and_never_writes() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let _home = crate::commands::startup_tests::TestHome::new();
+    let index = session_manager::search::index_path();
+
+    // 从未扫描过：返回空列表，也不建库
+    let empty = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap();
+    assert!(empty.is_empty());
+    assert!(!index.exists());
+
+    let root = crate::config::get_claude_settings_path()
+        .parent()
+        .unwrap()
+        .join("projects/persisted");
+    std::fs::create_dir_all(&root).unwrap();
+    let record = json!({"type":"user", "uuid":"u1", "sessionId":"persisted",
+        "cwd":"/work/persisted", "timestamp":"2026-06-15T04:00:00Z",
+        "message":{"role":"user", "content":"上次的会话"}});
+    std::fs::write(root.join("persisted.jsonl"), format!("{record}\n")).unwrap();
+
+    // 真实扫描写快照后，读到的是同一份列表
+    let scanned = tauri::async_runtime::block_on(list_sessions()).unwrap();
+    assert!(scanned
+        .iter()
+        .any(|s| s.provider_id == "claude" && s.session_id == "persisted"));
+    let persisted = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap();
+    let by_key = |sessions: &[session_manager::SessionMeta]| {
+        let mut values: Vec<Value> = sessions
+            .iter()
+            .map(|s| serde_json::to_value(s).unwrap())
+            .collect();
+        values.sort_by_key(|v| format!("{}\u{0}{}", v["providerId"], v["sourcePath"]));
+        values
+    };
+    assert_eq!(by_key(&persisted), by_key(&scanned));
+
+    // 格式版本更高的库：报错（前端不显示占位），且读取不改动库文件
+    rusqlite::Connection::open(&index)
+        .unwrap()
+        .pragma_update(None, "user_version", 6)
+        .unwrap();
+    let before = std::fs::read(&index).unwrap();
+    let error = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap_err();
+    assert!(error.contains('6'), "{error}");
+    assert_eq!(std::fs::read(&index).unwrap(), before);
+}

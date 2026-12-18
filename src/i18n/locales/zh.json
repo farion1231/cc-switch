@@ -1668,6 +1668,8 @@
     "moreActions": "会话的更多操作",
     "refreshList": "刷新列表",
     "listRefreshed": "已刷新会话列表",
+    "savedListRefreshing": "正在刷新会话列表，先显示上次保存的列表",
+    "savedListRefreshFailed": "刷新会话列表失败，显示的是上次保存的列表",
     "selectMany": "选择多个",
     "preferredTerminal": "首选终端",
     "whereMenu": "会话记录在哪里",

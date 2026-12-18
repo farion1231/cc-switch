@@ -21,6 +21,20 @@ pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String
     Ok(sessions)
 }
 
+/// 读上次完整扫描保存的会话列表（spec「设计 3」），只供会话页冷启动时占位显示，
+/// 真实列表仍以 [`list_sessions`] 为准。不扫描、不写入、不看正文开关；库文件或元数据表
+/// 不存在时返回空列表，格式版本更高等读取失败时报错（前端按「没有占位列表」处理）。
+#[tauri::command]
+pub async fn list_persisted_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        session_manager::meta::read_sessions(&session_manager::meta::MetaFilter::default())
+            .map(|list| list.sessions)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Failed to read persisted sessions: {e}"))?
+}
+
 /// 在后台把会话正文索引同步到当前会话列表；进度通过 `session-index-status` 事件推送。
 /// 已在同步时只排一次重跑，立即返回当前进度。
 #[tauri::command]

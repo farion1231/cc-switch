@@ -11,6 +11,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 vi.mock("@/lib/api/sessions", () => ({
   sessionsApi: {
     list: vi.fn(),
+    listPersisted: vi.fn(async () => []),
     syncContentIndex: vi.fn(),
     searchContent: vi.fn(),
   },

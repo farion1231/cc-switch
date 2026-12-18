@@ -1668,6 +1668,8 @@
     "moreActions": "추가 세션 작업",
     "refreshList": "목록 새로 고침",
     "listRefreshed": "세션 목록이 새로 고쳐졌습니다.",
+    "savedListRefreshing": "세션 목록을 새로 고치는 중입니다. 지난번에 저장한 목록을 표시합니다",
+    "savedListRefreshFailed": "세션 목록을 새로 고치지 못했습니다. 지난번에 저장한 목록을 표시합니다",
     "selectMany": "여러 개 선택",
     "preferredTerminal": "선호하는 터미널",
     "whereMenu": "세션이 저장되는 위치",

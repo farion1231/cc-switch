@@ -205,6 +205,8 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/open_external`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/list_sessions`, () => success(listSessions())),
+  // 默认没有上次保存的列表（与从未扫描过一样）；要测占位列表的用例自己 mock
+  http.post(`${TAURI_ENDPOINT}/list_persisted_sessions`, () => success([])),
 
   http.post(`${TAURI_ENDPOINT}/sync_session_index`, () => {
     const total = listSessions().length;

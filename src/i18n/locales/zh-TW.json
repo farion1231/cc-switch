@@ -1668,6 +1668,8 @@
     "moreActions": "工作階段的更多操作",
     "refreshList": "重新整理列表",
     "listRefreshed": "已重新整理工作階段列表",
+    "savedListRefreshing": "正在重新整理工作階段列表，先顯示上次儲存的列表",
+    "savedListRefreshFailed": "重新整理工作階段列表失敗，顯示的是上次儲存的列表",
     "selectMany": "選擇多個",
     "preferredTerminal": "偏好終端機",
     "whereMenu": "工作階段記錄在哪裡",

@@ -1581,6 +1581,8 @@
     "moreActions": "Daha fazla oturum eylemi",
     "refreshList": "Listeyi yenile",
     "listRefreshed": "Oturum listesi yenilendi",
+    "savedListRefreshing": "Oturum listesi yenileniyor. Son kaydedilen liste gösteriliyor",
+    "savedListRefreshFailed": "Oturum listesi yenilenemedi. Son kaydedilen liste gösteriliyor",
     "selectMany": "Birden fazla seç",
     "preferredTerminal": "Tercih edilen terminal",
     "whereMenu": "Oturumların depolandığı yer",

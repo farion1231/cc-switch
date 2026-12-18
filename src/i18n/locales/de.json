@@ -1668,6 +1668,8 @@
     "moreActions": "Weitere Sitzungsaktionen",
     "refreshList": "Liste aktualisieren",
     "listRefreshed": "Sitzungsliste aktualisiert",
+    "savedListRefreshing": "Sitzungsliste wird aktualisiert. Angezeigt wird die zuletzt gespeicherte Liste",
+    "savedListRefreshFailed": "Sitzungsliste konnte nicht aktualisiert werden. Angezeigt wird die zuletzt gespeicherte Liste",
     "selectMany": "Mehrere auswählen",
     "preferredTerminal": "Bevorzugtes Terminal",
     "whereMenu": "Speicherorte der Sitzungen",
