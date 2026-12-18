@@ -579,6 +579,42 @@ describe("SessionManagerPage", () => {
     searchSpy.mockRestore();
   });
 
+  it("tells the user to upgrade, without a retry, when the text index is a newer format", async () => {
+    const searchSpy = vi
+      .spyOn(sessionsApi, "searchContent")
+      .mockRejectedValue(
+        "index_newer: Session index was created by a newer version of CC Switch; please upgrade",
+      );
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    const box = screen.getByRole("textbox", { name: "搜索会话" });
+    const upgradeNotice =
+      "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响";
+
+    // 标题有命中：列表照常显示，上方提示升级，不给重试，也不露出原始错误
+    fireEvent.change(box, { target: { value: "Alpha" } });
+    expect(await screen.findByText(upgradeNotice)).toBeInTheDocument();
+    expect(
+      within(sessionList()).getAllByRole("button", { name: /Alpha Session/ })
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByText(/index_newer/)).toBeNull();
+    expect(
+      screen.queryByText("正文搜索失败，暂时只能按标题、目录和首末消息查找"),
+    ).toBeNull();
+
+    // 标题也没有命中：空状态承载同样的说明，同样没有重试
+    fireEvent.change(box, { target: { value: "const a" } });
+    expect(await screen.findByText(upgradeNotice)).toBeInTheDocument();
+    expect(
+      screen.queryByText("没有会话的标题、目录或消息正文包含“const a”"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByText(/index_newer/)).toBeNull();
+    searchSpy.mockRestore();
+  });
+
   it("keeps message text search off by default and offers it from an empty search", async () => {
     setSettings({ sessionContentSearchEnabled: undefined });
     const sync = vi.spyOn(sessionsApi, "syncContentIndex");
