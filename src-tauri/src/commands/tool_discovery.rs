@@ -1514,6 +1514,15 @@ pub(super) fn desktop_managed_agy_cli(tool: &str, launcher: &Path, real: &Path) 
     launcher == expected || real == expected_real || real == expected
 }
 
+pub(super) fn desktop_managed_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
+    match tool {
+        "codex" => desktop_managed_codex_cli(tool, real),
+        "agy" => desktop_managed_agy_cli(tool, launcher, real),
+        "dsh" => is_dsh_desktop_cli(tool, real),
+        _ => false,
+    }
+}
+
 /// DeepSeek Harness 桌面版自带的命令行，由桌面应用自己更新：macOS 是
 /// `<App>.app/Contents/Resources/runtime/cli/bin/dsh`（经 `/usr/local/bin/dsh` 软链暴露），
 /// Windows 是 `<install>/resources/runtime/cli/bin/dsh.cmd`。同级要有它的
@@ -2896,6 +2905,8 @@ pub(super) fn enumerate_tool_installations_at(
 #[derive(Debug, serde::Serialize)]
 pub(super) struct ToolInstallLocation {
     path: String,
+    #[serde(serialize_with = "serialize_installation_path")]
+    real_path: std::path::PathBuf,
     source: &'static str,
     is_path_default: bool,
 }
@@ -2917,10 +2928,12 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
         locations.push(ToolInstallLocation {
             source: infer_install_source_for_tool(tool, &default, &default),
             path: shown.display().to_string(),
+            real_path: default,
             is_path_default: true,
         });
     }
     locations.extend(located.into_iter().map(|install| ToolInstallLocation {
+        real_path: install.real,
         path: install.path.display().to_string(),
         source: install.source,
         is_path_default: install.is_path_default,

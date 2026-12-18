@@ -1726,7 +1726,60 @@ pub fn desktop_status() -> crate::desktop_app::DesktopAppStatus {
             .filter(|dir| dir.is_absolute())
             .unwrap_or_else(|| get_home_dir().join(".local/share")),
     );
-    crate::desktop_app::DesktopAppStatus::from_detected(detected)
+    let status = crate::desktop_app::DesktopAppStatus::from_detected(detected);
+    #[cfg(any(target_os = "macos", windows))]
+    let status = crate::desktop_app::DesktopAppStatus {
+        bundled_cli_path: status
+            .install_path
+            .as_deref()
+            .and_then(|path| dsh_desktop_cli_path(Path::new(path))),
+        #[cfg(target_os = "macos")]
+        bundled_cli_version: status
+            .install_path
+            .as_deref()
+            .and_then(|path| dsh_desktop_cli_version(Path::new(path))),
+        ..status
+    };
+    status
+}
+
+// 与 ToolInstallation.real_path 使用相同的解析方式，保留原安装路径用于展示。
+#[cfg(any(target_os = "macos", windows, test))]
+fn dsh_desktop_cli_path(app: &Path) -> Option<String> {
+    let launcher = if app.is_dir() {
+        app.join("Contents/Resources/runtime/cli/bin/dsh")
+    } else {
+        app.parent()?.join("resources/runtime/cli/bin/dsh.cmd")
+    };
+    fs::canonicalize(launcher)
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+/// 仅展示随包分发的 CLI 版本，不将它注册为 PATH 上的独立安装。
+#[cfg(any(target_os = "macos", test))]
+fn dsh_desktop_cli_version(bundle: &Path) -> Option<String> {
+    let resources = bundle.join("Contents/Resources");
+    let cli = resources.join("runtime/cli");
+    if !cli.join("bin/dsh").is_file() || !cli.join("command-manager.js").is_file() {
+        return None;
+    }
+    // 跟随 Desktop 启动脚本的入口优先级，不能混用不同副本的入口和版本。
+    let modules = ["app.asar", "app.asar.unpacked", "app"]
+        .iter()
+        .map(|dir| resources.join(dir).join("dsh/node_modules/@deepseek-ai"))
+        .find(|modules| modules.join("dsh-desktop-host/lib/cli.js").is_file())?;
+    let package = modules.join("dsh");
+    let manifest = package.join("package.json");
+    if !package.join("lib/bin.js").is_file() || !manifest.is_file() {
+        return None;
+    }
+    let text = crate::codex_config::read_limited_string(&manifest, 128 * 1024).ok()?;
+    let metadata: Value = serde_json::from_str(&text).ok()?;
+    if metadata["name"] != "@deepseek-ai/dsh" {
+        return None;
+    }
+    crate::desktop_app::sanitize_version(metadata["version"].as_str()?)
 }
 
 /// Linux 桌面版只有 AppImage，放在哪由用户定；它每次启动都把 `deepseek-harness/launch`
@@ -1746,6 +1799,81 @@ mod tests {
 
     fn editor_config() -> Value {
         json!({"name":"Gateway","api":"openai-responses","options":{"baseURL":"https://gateway.example/v1","apiKey":"test-value","headers":{"X-Client":"cc-switch"}},"models":{"test-model":{"name":"Model","limit":{"context":100000,"output":1000},"modalities":{"input":["text","image"],"output":["text"]},"reasoningEfforts":{"off":null,"high":"high"},"compat":{"supportsStore":false}}}})
+    }
+
+    #[test]
+    fn desktop_cli_identity_resolves_the_launcher_for_both_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        for (app, entry) in [
+            ("DSH.app", "DSH.app/Contents/Resources/runtime/cli/bin/dsh"),
+            ("DSH.exe", "resources/runtime/cli/bin/dsh.cmd"),
+        ] {
+            let launcher = dir.path().join(entry);
+            fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+            fs::write(&launcher, "").unwrap();
+            let app = dir.path().join(app);
+            let expected = fs::canonicalize(&launcher).unwrap();
+            assert_eq!(dsh_desktop_cli_path(&app).as_deref(), expected.to_str());
+            #[cfg(unix)]
+            if app.is_dir() {
+                let alias = dir.path().join("Alias.app");
+                std::os::unix::fs::symlink(&app, &alias).unwrap();
+                assert_eq!(dsh_desktop_cli_path(&alias).as_deref(), expected.to_str());
+            }
+        }
+    }
+
+    #[test]
+    fn dsh_desktop_cli_version_requires_a_matching_package_and_launcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("DeepSeek Harness.app");
+        let resources = bundle.join("Contents/Resources");
+        let cli = resources.join("runtime/cli");
+        let package = resources.join("app/dsh/node_modules/@deepseek-ai/dsh");
+        fs::create_dir_all(cli.join("bin")).unwrap();
+        fs::create_dir_all(package.join("lib")).unwrap();
+        let manifest = package.join("package.json");
+        fs::write(
+            &manifest,
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.0-rc.3"}"#,
+        )
+        .unwrap();
+        fs::write(cli.join("command-manager.js"), "").unwrap();
+        fs::write(package.join("lib/bin.js"), "").unwrap();
+        assert_eq!(dsh_desktop_cli_version(&bundle), None);
+        fs::write(cli.join("bin/dsh"), "").unwrap();
+        assert_eq!(dsh_desktop_cli_version(&bundle), None);
+        let host = package.parent().unwrap().join("dsh-desktop-host/lib");
+        fs::create_dir_all(&host).unwrap();
+        fs::write(host.join("cli.js"), "").unwrap();
+        assert_eq!(
+            dsh_desktop_cli_version(&bundle).as_deref(),
+            Some("0.3.0-rc.3")
+        );
+        let unpacked = resources.join("app.asar.unpacked/dsh/node_modules/@deepseek-ai");
+        let host = unpacked.join("dsh-desktop-host/lib");
+        fs::create_dir_all(&host).unwrap();
+        fs::write(host.join("cli.js"), "").unwrap();
+        // 首选入口不完整时，不能从旧的 app/ 目录拿版本。
+        assert_eq!(dsh_desktop_cli_version(&bundle), None);
+        let package = unpacked.join("dsh");
+        fs::create_dir_all(package.join("lib")).unwrap();
+        fs::write(package.join("lib/bin.js"), "").unwrap();
+        let manifest = package.join("package.json");
+        fs::write(
+            &manifest,
+            r#"{"name":"@deepseek-ai/dsh","version":"1.2.3"}"#,
+        )
+        .unwrap();
+        assert_eq!(dsh_desktop_cli_version(&bundle).as_deref(), Some("1.2.3"));
+        for invalid in [
+            r#"{"name":"other","version":"1.0"}"#,
+            r#"{"name":"@deepseek-ai/dsh","version":"unknown"}"#,
+            "{",
+        ] {
+            fs::write(&manifest, invalid).unwrap();
+            assert_eq!(dsh_desktop_cli_version(&bundle), None);
+        }
     }
 
     #[test]

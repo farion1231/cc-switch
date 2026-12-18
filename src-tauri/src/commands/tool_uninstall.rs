@@ -85,9 +85,7 @@ fn plan_and_removals(
     tool: &str,
     inst: &ToolInstallation,
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
-    if desktop_managed_codex_cli(tool, &inst.real)
-        || desktop_managed_agy_cli(tool, Path::new(&inst.path), &inst.real)
-    {
+    if desktop_managed_cli(tool, Path::new(&inst.path), &inst.real) {
         return Err("This CLI is managed by the desktop application.".to_string());
     }
     let mut removals = Vec::new();

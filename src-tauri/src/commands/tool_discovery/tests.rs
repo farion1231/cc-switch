@@ -2077,12 +2077,14 @@ fn dsh_desktop_cli_is_recognized_and_never_upgraded_here() {
         std::fs::create_dir_all(real.parent().unwrap()).unwrap();
         std::fs::write(&real, "#!/bin/sh\n").unwrap();
         let launcher = dir.path().join("usr/local/bin/dsh");
+        assert!(!desktop_managed_cli("dsh", &launcher, &real));
         assert_ne!(
             infer_install_source_for_tool("dsh", &launcher, &real),
             "desktop"
         );
 
         std::fs::write(cli.join("command-manager.js"), "").unwrap();
+        assert!(desktop_managed_cli("dsh", &launcher, &real));
         assert_eq!(
             infer_install_source_for_tool("dsh", &launcher, &real),
             "desktop"
