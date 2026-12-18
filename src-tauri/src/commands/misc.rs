@@ -1948,19 +1948,55 @@ fn push_dot_and_underscore_curlrc(candidates: &mut Vec<PathBuf>, dir: &Path) {
 }
 
 #[cfg(any(target_os = "windows", test))]
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.iter().any(|existing| existing == &dir) {
+        dirs.push(dir);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn scoop_shim_target_dir(shim_path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(shim_path).ok()?;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("path") {
+            let target = value.trim().trim_matches('"');
+            if !target.is_empty() {
+                let target_path = Path::new(target);
+                let resolved = if target_path.is_absolute() {
+                    target_path.to_path_buf()
+                } else {
+                    shim_path.parent()?.join(target_path)
+                };
+                return resolved
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .map(windows_shell_compatible_path);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn find_curl_exe_dirs_in_path(path_env: &str) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for dir in std::env::split_paths(path_env) {
+        if !dir.is_absolute() {
+            continue;
+        }
         let candidate = dir.join("curl.exe");
         if candidate.is_file() {
-            dirs.push(dir.clone());
+            push_unique_dir(&mut dirs, dir.clone());
             if let Ok(real) = candidate.canonicalize() {
                 if let Some(real_dir) = real.parent() {
-                    let real_dir = windows_shell_compatible_path(real_dir);
-                    if !dirs.iter().any(|existing| existing == &real_dir) {
-                        dirs.push(real_dir);
-                    }
+                    push_unique_dir(&mut dirs, windows_shell_compatible_path(real_dir));
                 }
+            }
+            if let Some(shim_dir) = scoop_shim_target_dir(&dir.join("curl.shim")) {
+                push_unique_dir(&mut dirs, shim_dir);
             }
             break;
         }
@@ -4241,14 +4277,15 @@ mod tests {
             Some(up_dir.join("_curlrc"))
         );
 
-        // Directory containing `curl.exe` on PATH is checked last for `.curlrc` / `_curlrc`.
+        // Directory containing `curl.exe` on PATH is checked last for `.curlrc` / `_curlrc`,
+        // skipping relative/empty PATH entries and following a Scoop `curl.shim` target dir.
         let curl_bin = root.path().join("curl_bin");
         let script_exe = root.path().join("script_exe");
         std::fs::create_dir_all(&curl_bin).unwrap();
         std::fs::create_dir_all(&script_exe).unwrap();
         std::fs::write(curl_bin.join("curl.exe"), b"").unwrap();
         std::fs::write(curl_bin.join("_curlrc"), "proxy = http://127.0.0.1:9999\n").unwrap();
-        let path_env = std::env::join_paths([&curl_bin]).unwrap();
+        let path_env = std::env::join_paths([Path::new(""), Path::new("."), &curl_bin]).unwrap();
         let exe_dirs = find_curl_exe_dirs_in_path(&path_env.to_string_lossy());
         let exe_candidates =
             build_windows_curlrc_candidates(None, None, None, None, None, &exe_dirs);
@@ -4259,6 +4296,26 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(script_exe.join("_curlrc")).unwrap(),
             "proxy = http://127.0.0.1:9999\nssl-revoke-best-effort\n"
+        );
+
+        let scoop_shims = root.path().join("scoop_shims");
+        let scoop_real = root.path().join("scoop_curl_bin");
+        std::fs::create_dir_all(&scoop_shims).unwrap();
+        std::fs::create_dir_all(&scoop_real).unwrap();
+        std::fs::write(scoop_shims.join("curl.exe"), b"").unwrap();
+        std::fs::write(
+            scoop_shims.join("curl.shim"),
+            format!("path = \"{}\"\n", scoop_real.join("curl.exe").display()),
+        )
+        .unwrap();
+        std::fs::write(scoop_real.join("_curlrc"), "proxy = http://scoop-curl\n").unwrap();
+        let scoop_path = std::env::join_paths([&scoop_shims]).unwrap();
+        let scoop_dirs = find_curl_exe_dirs_in_path(&scoop_path.to_string_lossy());
+        let scoop_candidates =
+            build_windows_curlrc_candidates(None, None, None, None, None, &scoop_dirs);
+        assert_eq!(
+            find_existing_windows_curlrc(&scoop_candidates),
+            Some(scoop_real.join("_curlrc"))
         );
 
         let explicit_home = root.path().join("explicit_home");
