@@ -4,7 +4,9 @@
 //! 放不进前端内存，这里在 Rust 侧维护一份 SQLite FTS5 索引：
 //!
 //! - 独立文件 `~/.cc-switch/session-index.db`，不进主库，不参与备份与云同步。它只是
-//!   缓存，删掉后下次打开会话页会重建；关掉「搜索消息正文」时整个文件一起删除
+//!   缓存，删掉后下次打开会话页会重建；关掉「搜索消息正文」时在库内清空正文，
+//!   会话元数据（`session_meta`）与库内状态保留。同一个文件可能同时被别的进程打开，
+//!   所以清空与损坏修复都优先在库内完成，删文件只是最后手段（spec「设计 4」）
 //! - 每条消息一行，只收用户与 Agent 的正文（Text 块）；思考、工具参数与输出、
 //!   注入内容（AGENTS.md、system-reminder…）不收
 //! - trigram 支持长词子串匹配；无正文、无位置信息的短词索引收录一字/两字，避免正文扫描
@@ -16,11 +18,11 @@
 
 use crate::sync_utils::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
@@ -30,9 +32,12 @@ use super::cache::{self, Fingerprint};
 use super::content;
 use super::index_lock::{self, WriterLease};
 use super::model::{SessionBlock, SessionMessage};
+use super::schema::{self, KnownTable, SCHEMA};
 
 const INDEX_FILE: &str = "session-index.db";
-/// 索引格式版本；表结构或收录规则变了就加一，旧索引整体重建
+/// 正文索引的格式版本（两层版本策略的第一层，存在 `user_version`）。只在正文索引的格式变化时
+/// 加一：FTS 表结构、分词方式、收录规则、rowid 编码。格式版本更低的库由有写入权的进程重建正文，
+/// 更高的库不读不写。其余改动（加列、加表、加 `index_state` 的 key）走 `schema` 的加列式迁移
 const INDEX_VERSION: i64 = 5;
 /// rowid 里留给消息序号的位数（单个会话最多 1600 万条消息，超出部分不收）
 const ROW_SHIFT: u32 = 24;
@@ -68,6 +73,10 @@ const BUSY_RETRY_DELAYS: [Duration; 3] = [
 const BUSY_RETRY_BUDGET: Duration = Duration::from_secs(5);
 /// 一轮正文同步取写入租约的等待上限；取不到就推迟
 const SYNC_LEASE_WAIT: Duration = Duration::from_secs(5);
+/// 清空正文时取写入租约的等待上限：另一个进程最多再写完手头一个来源就会让出
+const CLEAR_LEASE_WAIT: Duration = Duration::from_secs(30);
+/// 取进程内共享的写入租约时，两次尝试之间的间隔
+const LEASE_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 
 /// 一条命中消息的摘录
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -333,18 +342,221 @@ fn short_query(query: &str) -> String {
     }
 }
 
+/// 索引操作的失败。格式版本更高、索引未建立、只读、取不到租约各有自己的值，调用方据此区分
+/// 处理（CLI 映射到不同的退出码，GUI 提示升级），不必解析错误文字。
+#[derive(Debug)]
+pub enum IndexError {
+    /// 库的格式版本比本程序高：不读不写，库里的一切原样保留
+    Newer { found: i64, supported: i64 },
+    /// 正文索引还没按当前格式建立（文件不存在或格式版本更低），本进程又没有写入权去建
+    NotBuilt,
+    /// 本进程没有写入权：不打开写连接，不建表、迁移、重建、清空、删文件
+    ReadOnly,
+    /// 在等待上限内取不到写入租约（另一个进程在写）
+    Busy,
+    /// 「搜索消息正文」开关已关闭；功能关掉不是失败
+    Disabled,
+    /// 搜索请求已被取消
+    Cancelled,
+    /// SQLite 报错；`context` 说明是在做什么时出的错
+    Sqlite {
+        context: &'static str,
+        source: rusqlite::Error,
+    },
+    /// 文件操作失败
+    Io {
+        context: &'static str,
+        source: std::io::Error,
+    },
+}
+
+const OPEN_FAILED: &str = "Failed to open session index";
+const INDEX_FAILED: &str = "Session index error";
+const LEASE_FAILED: &str = "Failed to acquire the session index writer lease";
+const REBUILD_FAILED: &str = "Failed to rebuild the corrupt session index";
+const REMOVE_FAILED: &str = "Failed to remove the corrupt session index";
+
+impl IndexError {
+    fn open_failed(source: rusqlite::Error) -> Self {
+        Self::Sqlite {
+            context: OPEN_FAILED,
+            source,
+        }
+    }
+
+    /// 损坏类错误（`DatabaseCorrupt` / `NotADatabase`）：只有它们会触发库内重建或删文件
+    pub fn is_corruption(&self) -> bool {
+        matches!(self, Self::Sqlite { source, .. } if is_corruption(source))
+    }
+}
+
+impl From<rusqlite::Error> for IndexError {
+    fn from(source: rusqlite::Error) -> Self {
+        Self::Sqlite {
+            context: INDEX_FAILED,
+            source,
+        }
+    }
+}
+
+impl fmt::Display for IndexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Newer { found, supported } => write!(
+                f,
+                "Session index was created by a newer version of CC Switch \
+                 (index format {found}, this version supports {supported}); please upgrade"
+            ),
+            Self::NotBuilt => f.write_str("Session content index has not been built yet"),
+            Self::ReadOnly => f.write_str("Session index is read-only in this process"),
+            Self::Busy => f.write_str("Another process is writing the session index"),
+            Self::Disabled => f.write_str(DISABLED),
+            Self::Cancelled => f.write_str(SEARCH_CANCELLED),
+            Self::Sqlite { context, source } => write!(f, "{context}: {source}"),
+            Self::Io { context, source } => write!(f, "{context}: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for IndexError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Sqlite { source, .. } => Some(source),
+            Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// 调用方对索引的写入权（spec「设计 4」）。GUI 进程一律是 [`Access::Writer`]；
+/// 其他进程按心跳的写入判定决定传哪个。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// 不打开写连接；遇到需要建表、迁移、重建、清空、修复的情况只报错
+    // 心跳判定（T06）接入前只有测试会构造它
+    #[cfg_attr(not(test), allow(dead_code))]
+    ReadOnly,
+    /// 可以写。需要写入租约的操作（格式重建、加列迁移、清空正文、损坏后的库内重建或删文件）
+    /// 在 `lease_wait` 内取租约，取不到就不做并报 [`IndexError::Busy`]
+    Writer { lease_wait: Duration },
+}
+
+/// GUI 进程的写入权：它独占写入，取租约的等待上限与同步相同
+const APP_ACCESS: Access = Access::Writer {
+    lease_wait: SYNC_LEASE_WAIT,
+};
+
+/// 本进程持有的写入租约，clone 即共享，最后一份 drop 时释放。
+///
+/// 租约管的是进程之间：同一进程里的线程共用一份（按锁库路径），线程之间的先后仍由
+/// `INDEX_LIFETIME`、索引槽和 `RUNNING` / `RERUN` 负责。这样一轮同步持有租约期间，
+/// 同一进程里要租约的操作（打开时的迁移、损坏修复、清空）不会去等自己进程释放。
+/// 本进程里凡是要取租约的地方都走这里，不直接用 [`WriterLease`]。
+#[derive(Clone)]
+pub struct ProcessLease {
+    _lease: Arc<Mutex<WriterLease>>,
+}
+
+static PROCESS_LEASES: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<WriterLease>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+impl ProcessLease {
+    /// 本进程已持有 `lock` 的租约就直接共用；否则在 `wait` 内反复尝试取得。
+    /// 等满上限仍被别的进程占着时返回 `Ok(None)`；锁库打不开等其他失败返回 `Err`。
+    pub fn acquire(lock: &Path, wait: Duration) -> rusqlite::Result<Option<Self>> {
+        let deadline = Instant::now().checked_add(wait);
+        loop {
+            {
+                let mut held = PROCESS_LEASES.lock_recover();
+                if let Some(lease) = held.get(lock).and_then(Weak::upgrade) {
+                    return Ok(Some(Self { _lease: lease }));
+                }
+                if let Some(lease) = WriterLease::acquire(lock, Duration::ZERO)? {
+                    let lease = Arc::new(Mutex::new(lease));
+                    held.retain(|_, weak| weak.strong_count() > 0);
+                    held.insert(lock.to_path_buf(), Arc::downgrade(&lease));
+                    return Ok(Some(Self { _lease: lease }));
+                }
+            }
+            let remaining = match deadline {
+                Some(deadline) => deadline.saturating_duration_since(Instant::now()),
+                None => LEASE_RETRY_INTERVAL,
+            };
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            std::thread::sleep(LEASE_RETRY_INTERVAL.min(remaining));
+        }
+    }
+}
+
+/// 按调用方的写入权取 `path` 这个索引的写入租约。
+fn lease_for(path: &Path, access: Access) -> Result<ProcessLease, IndexError> {
+    let Access::Writer { lease_wait } = access else {
+        return Err(IndexError::ReadOnly);
+    };
+    match ProcessLease::acquire(&index_lock::lock_path(path), lease_wait) {
+        Ok(Some(lease)) => Ok(lease),
+        Ok(None) => Err(IndexError::Busy),
+        Err(source) => Err(IndexError::Sqlite {
+            context: LEASE_FAILED,
+            source,
+        }),
+    }
+}
+
+fn format_version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+fn refuse_newer(found: i64) -> Result<(), IndexError> {
+    if found > INDEX_VERSION {
+        return Err(IndexError::Newer {
+            found,
+            supported: INDEX_VERSION,
+        });
+    }
+    Ok(())
+}
+
+/// 只读连接的格式检查：更高的不读，更低的（含新建的 0）按「未建立」处理
+fn check_reader_format(conn: &Connection) -> Result<(), IndexError> {
+    let found = format_version(conn)?;
+    refuse_newer(found)?;
+    if found < INDEX_VERSION {
+        return Err(IndexError::NotBuilt);
+    }
+    Ok(())
+}
+
 pub struct SessionIndex {
     conn: Connection,
     generation: Arc<()>,
 }
 
 impl SessionIndex {
-    pub fn open(path: &Path) -> rusqlite::Result<Self> {
-        let conn = Connection::open(path)?;
-        conn.busy_timeout(WRITE_BUSY_TIMEOUT)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Self::init(conn)
+    /// 以 GUI 的写入权打开写连接，见 [`Self::open_with`]
+    #[cfg(test)]
+    pub fn open(path: &Path) -> Result<Self, IndexError> {
+        Self::open_with(path, SCHEMA, APP_ACCESS)
+    }
+
+    /// 打开写连接，并按两层版本策略检查：格式版本更高就拒绝（连日志模式都不改）；更低就持
+    /// 租约重建正文；相同就检查 `schema` 里的已知列、表、索引，缺了才持租约补上。
+    /// [`Access::ReadOnly`] 不打开写连接，直接返回 [`IndexError::ReadOnly`]。
+    fn open_with(path: &Path, schema: &[KnownTable], access: Access) -> Result<Self, IndexError> {
+        if access == Access::ReadOnly {
+            return Err(IndexError::ReadOnly);
+        }
+        let conn = Connection::open(path).map_err(IndexError::open_failed)?;
+        conn.busy_timeout(WRITE_BUSY_TIMEOUT)
+            .map_err(IndexError::open_failed)?;
+        refuse_newer(format_version(&conn).map_err(IndexError::open_failed)?)?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(IndexError::open_failed)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(IndexError::open_failed)?;
+        Self::init(conn, schema, || lease_for(path, access).map(Some))
     }
 
     fn open_reader(path: &Path) -> rusqlite::Result<Self> {
@@ -360,74 +572,48 @@ impl SessionIndex {
     }
 
     #[cfg(test)]
-    pub fn open_in_memory() -> rusqlite::Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+    pub fn open_in_memory() -> Result<Self, IndexError> {
+        let conn = Connection::open_in_memory().map_err(IndexError::open_failed)?;
+        Self::init(conn, SCHEMA, || Ok(None))
     }
 
-    fn init(conn: Connection) -> rusqlite::Result<Self> {
-        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version != INDEX_VERSION {
-            conn.execute_batch(
-                "DROP TABLE IF EXISTS message_short;
-                 DROP TABLE IF EXISTS message_text;
-                 DROP TABLE IF EXISTS message_body;
-                 DROP TABLE IF EXISTS indexed_sources;
-                 DROP TABLE IF EXISTS session_meta;
-                 DROP TABLE IF EXISTS index_state;",
-            )?;
+    /// 两层版本策略（spec「设计 4」）。不需要改动时不写库、不取租约；需要时先用 `take_lease`
+    /// 取租约，持租约后重新检查一遍（等租约期间别的进程可能已经做完），再在一个事务里：
+    /// 格式版本更低就删掉正文相关表、按当前格式重建并写版本号，`session_meta` 与
+    /// `index_state` 保留（删掉描述旧正文的 `content_synced_at`）；然后补齐缺的表、列、索引。
+    fn init(
+        conn: Connection,
+        schema: &[KnownTable],
+        take_lease: impl FnOnce() -> Result<Option<ProcessLease>, IndexError>,
+    ) -> Result<Self, IndexError> {
+        let found = format_version(&conn).map_err(IndexError::open_failed)?;
+        refuse_newer(found)?;
+        let up_to_date = found == INDEX_VERSION
+            && schema::missing(&conn, schema)
+                .map_err(IndexError::open_failed)?
+                .is_empty();
+        if !up_to_date {
+            let _lease = take_lease()?;
+            let found = format_version(&conn).map_err(IndexError::open_failed)?;
+            refuse_newer(found)?;
+            write_transaction(&conn, |conn| {
+                if found < INDEX_VERSION {
+                    schema::drop_content_tables(conn, schema)?;
+                }
+                schema::add_missing(conn, &schema::missing(conn, schema)?)?;
+                if found < INDEX_VERSION {
+                    if schema::table_exists(conn, "index_state")? {
+                        conn.execute(
+                            "DELETE FROM index_state WHERE key = ?1",
+                            [schema::CONTENT_SYNCED_AT],
+                        )?;
+                    }
+                    conn.pragma_update(None, "user_version", INDEX_VERSION)?;
+                }
+                Ok(())
+            })
+            .map_err(IndexError::open_failed)?;
         }
-        conn.execute_batch(
-            "-- 会话列表元数据：不受「搜索消息正文」开关控制
-             CREATE TABLE IF NOT EXISTS session_meta (
-                 provider_id     TEXT NOT NULL,
-                 session_id      TEXT NOT NULL,
-                 source_path     TEXT NOT NULL DEFAULT '',
-                 title           TEXT,
-                 summary         TEXT,
-                 project_dir     TEXT,
-                 created_at      INTEGER,
-                 last_active_at  INTEGER,
-                 resume_command  TEXT,
-                 list_modified_ns INTEGER,
-                 list_len         INTEGER,
-                 PRIMARY KEY (provider_id, session_id, source_path)
-             ) WITHOUT ROWID;
-             CREATE INDEX IF NOT EXISTS session_meta_source
-                 ON session_meta (provider_id, source_path);
-             CREATE INDEX IF NOT EXISTS session_meta_active ON session_meta (last_active_at DESC);
-
-             -- 正文来源与正文指纹
-             CREATE TABLE IF NOT EXISTS indexed_sources (
-                 id INTEGER PRIMARY KEY,
-                 provider_id TEXT NOT NULL,
-                 source_path TEXT NOT NULL,
-                 modified_ns INTEGER,
-                 len INTEGER NOT NULL,
-                 UNIQUE (provider_id, source_path)
-             );
-
-             -- 正文只存一份原文；id 与两张 FTS 表的 rowid 相同
-             CREATE TABLE IF NOT EXISTS message_body (
-                 id   INTEGER PRIMARY KEY,
-                 role TEXT NOT NULL,
-                 text TEXT NOT NULL
-             );
-
-             -- contentless：只建倒排，不存 normalized
-             CREATE VIRTUAL TABLE IF NOT EXISTS message_text USING fts5(
-                 normalized, content='', contentless_delete=1,
-                 tokenize='trigram case_sensitive 1');
-
-             CREATE VIRTUAL TABLE IF NOT EXISTS message_short USING fts5(
-                 grams, content='', contentless_delete=1, detail=none, tokenize='ascii');
-
-             -- 库内状态；不认识的 key 一律忽略、不删除
-             CREATE TABLE IF NOT EXISTS index_state (
-                 key TEXT PRIMARY KEY,
-                 value INTEGER NOT NULL
-             ) WITHOUT ROWID;",
-        )?;
-        conn.pragma_update(None, "user_version", INDEX_VERSION)?;
         Ok(Self {
             conn,
             generation: Arc::new(()),
@@ -1057,16 +1243,32 @@ fn with_index<T>(f: impl FnOnce(&mut SessionIndex) -> rusqlite::Result<T>) -> Re
     with_index_in(&INDEX, &index_path(), enabled, f)
 }
 
-/// [`with_index`] 的实现，索引槽、路径、开关可替换（测试用）。
-///
-/// 开关必须在持有锁之后检查：关闭功能时 [`clear`] 在同一把锁里删除索引文件，
-/// 锁外检查的话，已经通过检查、正在等锁的后台写入会在清理之后把文件重新建出来
+/// [`with_index`] 的实现，索引槽、路径、开关可替换（测试用）；以 GUI 的写入权执行，
+/// 错误转成文字。要区分错误种类或换写入权时用 [`with_index_access`]。
 fn with_index_in<T>(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
     is_enabled: impl Fn() -> bool,
     f: impl FnOnce(&mut SessionIndex) -> rusqlite::Result<T>,
 ) -> Result<T, String> {
+    with_index_access(slot, path, is_enabled, APP_ACCESS, f).map_err(|error| error.to_string())
+}
+
+/// 用常驻写连接执行 `f`，必要时先打开（按两层版本策略检查，见 [`SessionIndex::open_with`]）。
+/// [`Access::ReadOnly`] 不打开写连接，直接返回 [`IndexError::ReadOnly`]。
+///
+/// 开关必须在持有锁之后检查：关闭功能时 [`clear`] 在同一把锁里清空正文，
+/// 锁外检查的话，已经通过检查、正在等锁的后台写入会在清空之后把正文重新写进去
+fn with_index_access<T>(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    is_enabled: impl Fn() -> bool,
+    access: Access,
+    f: impl FnOnce(&mut SessionIndex) -> rusqlite::Result<T>,
+) -> Result<T, IndexError> {
+    if access == Access::ReadOnly {
+        return Err(IndexError::ReadOnly);
+    }
     let mut shared = Some(
         INDEX_LIFETIME
             .read()
@@ -1074,7 +1276,7 @@ fn with_index_in<T>(
     );
     let exclusive = if slot.lock_recover().is_none() {
         drop(shared.take());
-        // Initial schema setup may replace the file. Ordinary writes and
+        // Initial schema setup may rebuild tables. Ordinary writes and
         // compaction keep sharing the lifetime guard with independent readers.
         Some(
             INDEX_LIFETIME
@@ -1086,21 +1288,13 @@ fn with_index_in<T>(
     };
     let mut guard = slot.lock_recover();
     if !is_enabled() {
-        return Err(DISABLED.to_string());
+        return Err(IndexError::Disabled);
     }
     if guard.is_none() {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let open =
-            || SessionIndex::open(path).map_err(|e| format!("Failed to open session index: {e}"));
-        let index = open().or_else(|first| {
-            // 索引只是缓存：打不开（损坏、格式不认识）就删掉重建
-            log::warn!("会话正文索引无法打开，重建: {first}");
-            remove_index_files(path).map_err(|e| e.to_string())?;
-            open()
-        });
-        *guard = Some(index?);
+        *guard = Some(open_or_recover(path, access)?);
     }
     let index = guard.as_mut().expect("index opened above");
     let generation = Arc::clone(&index.generation);
@@ -1116,9 +1310,29 @@ fn with_index_in<T>(
     drop(shared);
     drop(exclusive);
     if result.as_ref().err().is_some_and(is_corruption) {
-        discard_corrupt_index(slot, path, Some(generation));
+        discard_corrupt_index(slot, path, Some(generation), access);
     }
-    result.map_err(|error| format!("Session index error: {error}"))
+    result.map_err(IndexError::from)
+}
+
+/// 打开写连接；报损坏时持租约修复后再打开一次（见 [`recover_corrupt_index`]）。
+/// 只有损坏类错误才修复：权限不足、磁盘满、被占用等原样上报，不删任何东西。
+/// 取不到租约时只报原来的错误，文件不动，留给有写入权的进程处理。
+fn open_or_recover(path: &Path, access: Access) -> Result<SessionIndex, IndexError> {
+    let first = match SessionIndex::open_with(path, SCHEMA, access) {
+        Err(error) if error.is_corruption() => error,
+        other => return other,
+    };
+    let _lease = match lease_for(path, access) {
+        Ok(lease) => lease,
+        Err(why) => {
+            log::warn!("会话正文索引已损坏，但不做修复（{why}）: {first}");
+            return Err(first);
+        }
+    };
+    log::warn!("会话正文索引无法打开，修复: {first}");
+    recover_corrupt_index(path)?;
+    SessionIndex::open_with(path, SCHEMA, access)
 }
 
 fn is_corruption(error: &rusqlite::Error) -> bool {
@@ -1128,12 +1342,64 @@ fn is_corruption(error: &rusqlite::Error) -> bool {
     )
 }
 
+/// 损坏后的恢复（spec「清空与损坏处理」）。调用方必须持有写入租约，并已关掉本进程的写连接。
+///
+/// 先库内重建：删掉全部表后按当前格式重建。库内重建也因损坏失败（文件已经无法作为数据库
+/// 使用）才删除文件。库内重建遇到的非损坏类错误原样上报，不删任何东西。
+fn recover_corrupt_index(path: &Path) -> Result<(), IndexError> {
+    match rebuild_in_place(path) {
+        Ok(()) => Ok(()),
+        Err(error) if is_corruption(&error) => {
+            log::warn!("会话正文索引无法在库内重建，删除文件: {error}");
+            remove_index_files(path).map_err(|source| IndexError::Io {
+                context: REMOVE_FAILED,
+                source,
+            })
+        }
+        Err(source) => Err(IndexError::Sqlite {
+            context: REBUILD_FAILED,
+            source,
+        }),
+    }
+}
+
+/// 在一个事务里删掉全部表（包括不认识的）并按当前格式重建，写上格式版本；
+/// 之后 VACUUM，把被删表占过的页（可能正是坏页）一起丢掉。
+fn rebuild_in_place(path: &Path) -> rusqlite::Result<()> {
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(WRITE_BUSY_TIMEOUT)?;
+    write_transaction(&conn, |conn| {
+        schema::drop_everything(conn)?;
+        schema::add_missing(conn, &schema::missing(conn, SCHEMA)?)?;
+        conn.pragma_update(None, "user_version", INDEX_VERSION)
+    })?;
+    match conn.execute_batch("VACUUM") {
+        Err(error) if is_corruption(&error) => Err(error),
+        Err(error) => {
+            log::warn!("整理库内重建后的会话正文索引失败: {error}");
+            Ok(())
+        }
+        Ok(()) => Ok(()),
+    }
+}
+
+/// 查询或写入报损坏后调用：关掉本进程的写连接并按 [`recover_corrupt_index`] 修复。
+/// 取不到租约（或没有写入权）时只记日志，什么都不动。
 fn discard_corrupt_index(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
     generation: Option<Arc<()>>,
+    access: Access,
 ) {
-    // Both readers and writers must close before unlinking the cache or its WAL.
+    // 租约在生命周期锁之前取，与同步（先租约、后生命周期锁）的顺序一致
+    let _lease = match lease_for(path, access) {
+        Ok(lease) => lease,
+        Err(why) => {
+            log::warn!("会话正文索引已损坏，但不做修复（{why}），留给有写入权的进程处理");
+            return;
+        }
+    };
+    // Both readers and writers must close before rebuilding or unlinking the cache.
     let _lifetime = INDEX_LIFETIME
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1143,12 +1409,12 @@ fn discard_corrupt_index(
         (None, None) => true,
         _ => false,
     };
-    // Another failed query may already have removed and rebuilt this cache
+    // Another failed query may already have rebuilt this cache
     // while we were waiting for the exclusive guard.
     if same_generation {
         *guard = None;
-        if let Err(cleanup) = remove_index_files(path) {
-            log::warn!("清理损坏的会话正文索引失败: {cleanup}");
+        if let Err(error) = recover_corrupt_index(path) {
+            log::warn!("修复损坏的会话正文索引失败: {error}");
         }
     }
 }
@@ -1203,27 +1469,129 @@ fn release_idle_connection_in(
     *guard = None;
 }
 
-/// 删除整个索引文件（关闭功能时调用）
+/// 库内清空正文（关闭「搜索消息正文」时调用），见 [`clear_in`]
 pub fn clear() -> Result<(), String> {
     for task in SEARCH_REQUESTS.lock_recover().active.values() {
         task.cancel();
     }
-    let _lifetime = INDEX_LIFETIME
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    clear_in(&INDEX, &STATUS, &index_path())
+    clear_in(
+        &INDEX,
+        &STATUS,
+        &index_path(),
+        Access::Writer {
+            lease_wait: CLEAR_LEASE_WAIT,
+        },
+    )
+    .map_err(|error| error.to_string())
 }
 
+/// 库内清空正文（spec「清空与损坏处理」）：持写入租约，在一个事务里清空 `indexed_sources`、
+/// `message_body`、`message_text`、`message_short` 并删掉 `content_synced_at`；
+/// `session_meta`、心跳和不认识的表、列、key 都不动，文件也不删。提交后尽力 VACUUM 一次，
+/// 失败只记日志。库文件不存在时什么也不做；格式版本更高时报 [`IndexError::Newer`]，不改动。
+/// 常驻写连接一并关掉（功能关闭后不再需要），同步进度复位。
 fn clear_in(
     slot: &Mutex<Option<SessionIndex>>,
     status: &Mutex<IndexStatus>,
     path: &Path,
-) -> Result<(), String> {
+    access: Access,
+) -> Result<(), IndexError> {
+    // 租约在生命周期锁之前取：同进程的同步持有租约时直接共用，不会互等
+    let _lease = lease_for(path, access)?;
+    let _lifetime = INDEX_LIFETIME
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut guard = slot.lock_recover();
     *guard = None;
-    let result = remove_index_files(path);
     *status.lock_recover() = IndexStatus::default();
-    result.map_err(|e| e.to_string())
+    if !path.exists() {
+        return Ok(());
+    }
+    let cleared = SessionIndex::open_with(path, SCHEMA, access).and_then(|index| {
+        write_transaction(&index.conn, clear_content)?;
+        Ok(index)
+    });
+    match cleared {
+        Ok(index) => {
+            if let Err(error) = index.conn.execute_batch("VACUUM") {
+                log::warn!("清空会话正文后整理索引失败: {error}");
+            }
+            Ok(())
+        }
+        Err(error) if error.is_corruption() => {
+            log::warn!("清空会话正文时发现索引损坏，修复: {error}");
+            recover_corrupt_index(path)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// [`clear_in`] 的事务体：只动四张正文表和 `content_synced_at`
+fn clear_content(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "DELETE FROM indexed_sources;
+         DELETE FROM message_body;
+         INSERT INTO message_text (message_text) VALUES ('delete-all');
+         INSERT INTO message_short (message_short) VALUES ('delete-all');",
+    )?;
+    conn.execute(
+        "DELETE FROM index_state WHERE key = ?1",
+        [schema::CONTENT_SYNCED_AT],
+    )?;
+    Ok(())
+}
+
+/// GUI 启动时的自愈（spec「清空与损坏处理」）：开关关闭而库里还有正文，就库内清空一次。
+/// 覆盖「别的进程在开关关闭后仍写入了正文」的残余情况。返回是否清空了。
+// GUI 的启动流程（T06）接入前没有调用方；测试走 clear_leftover_content_in
+#[allow(dead_code)]
+pub fn clear_leftover_content() -> Result<bool, IndexError> {
+    clear_leftover_content_in(
+        &INDEX,
+        &STATUS,
+        &index_path(),
+        enabled,
+        Access::Writer {
+            lease_wait: CLEAR_LEASE_WAIT,
+        },
+    )
+}
+
+/// [`clear_leftover_content`] 的实现，索引槽、路径、开关、写入权可替换（测试用）。
+/// 先用只读连接看有没有正文，有才取租约清空，没有就不碰写连接。
+#[cfg_attr(not(test), allow(dead_code))]
+fn clear_leftover_content_in(
+    slot: &Mutex<Option<SessionIndex>>,
+    status: &Mutex<IndexStatus>,
+    path: &Path,
+    is_enabled: impl Fn() -> bool,
+    access: Access,
+) -> Result<bool, IndexError> {
+    if is_enabled() || !path.exists() || !has_content(path)? {
+        return Ok(false);
+    }
+    clear_in(slot, status, path, access)?;
+    Ok(true)
+}
+
+/// 只读地看库里有没有正文。各个格式版本的正文来源与正文都在这两张普通表里；
+/// 格式版本更高时不读，报 [`IndexError::Newer`]。
+#[cfg_attr(not(test), allow(dead_code))]
+fn has_content(path: &Path) -> Result<bool, IndexError> {
+    let conn = SessionIndex::open_reader(path)?.conn;
+    refuse_newer(format_version(&conn)?)?;
+    for table in ["indexed_sources", "message_body"] {
+        if schema::table_exists(&conn, table)?
+            && conn.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table})"),
+                [],
+                |row| row.get(0),
+            )?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// 会话删除后同步移除索引行；索引没开或功能关闭时什么也不做
@@ -1244,10 +1612,21 @@ pub fn search(
     limit: usize,
     request: SearchRequest,
 ) -> Result<ContentSearchResult, String> {
-    search_in_with_task(
+    try_search(query, providers, limit, request).map_err(|error| error.to_string())
+}
+
+/// 同 [`search`]，错误保留种类（例如 [`IndexError::Newer`]），供要区分处理的调用方使用
+pub fn try_search(
+    query: &str,
+    providers: Option<Vec<String>>,
+    limit: usize,
+    request: SearchRequest,
+) -> Result<ContentSearchResult, IndexError> {
+    search_access(
         &INDEX,
         &index_path(),
         enabled,
+        APP_ACCESS,
         query,
         providers,
         limit,
@@ -1276,6 +1655,8 @@ fn search_in(
     )
 }
 
+/// 以 GUI 的写入权执行 [`search_access`]，错误转成文字（测试用）
+#[cfg(test)]
 fn search_in_with_task(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
@@ -1285,8 +1666,28 @@ fn search_in_with_task(
     limit: usize,
     task: &SearchTask,
 ) -> Result<ContentSearchResult, String> {
+    search_access(
+        slot, path, is_enabled, APP_ACCESS, query, providers, limit, task,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// 正文搜索。有写入权时，索引还没打开就先经 [`with_index_access`] 打开（必要时建库、迁移、
+/// 修复），损坏时修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
+/// [`IndexError::NotBuilt`]，损坏只报错。两种情况下格式版本更高都报 [`IndexError::Newer`]。
+#[allow(clippy::too_many_arguments)]
+fn search_access(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    is_enabled: impl Fn() -> bool,
+    access: Access,
+    query: &str,
+    providers: Option<Vec<String>>,
+    limit: usize,
+    task: &SearchTask,
+) -> Result<ContentSearchResult, IndexError> {
     if task.is_cancelled() {
-        return Err(SEARCH_CANCELLED.to_string());
+        return Err(IndexError::Cancelled);
     }
     let mut lifetime = INDEX_LIFETIME
         .read()
@@ -1302,53 +1703,60 @@ fn search_in_with_task(
     if !is_enabled() || query.trim().is_empty() {
         return Ok(empty());
     }
-    // Initialize or rebuild before opening a reader, but never wait for a
-    // running writer just to check whether the index is already open.
-    let needs_open = match slot.try_lock() {
-        Ok(guard) => guard.is_none(),
-        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner().is_none(),
-        Err(std::sync::TryLockError::WouldBlock) => false,
-    };
-    if needs_open || !path.exists() {
-        drop(lifetime);
-        if let Err(error) = with_index_in(slot, path, &is_enabled, |_| Ok(())) {
-            if error == DISABLED {
+    if access == Access::ReadOnly {
+        if !path.exists() {
+            return Err(IndexError::NotBuilt);
+        }
+    } else {
+        // Initialize or rebuild before opening a reader, but never wait for a
+        // running writer just to check whether the index is already open.
+        let needs_open = match slot.try_lock() {
+            Ok(guard) => guard.is_none(),
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner().is_none(),
+            Err(std::sync::TryLockError::WouldBlock) => false,
+        };
+        if needs_open || !path.exists() {
+            drop(lifetime);
+            match with_index_access(slot, path, &is_enabled, access, |_| Ok(())) {
+                Ok(()) => {}
+                Err(IndexError::Disabled) => return Ok(empty()),
+                Err(error) => {
+                    log::warn!("会话正文搜索失败: {error}");
+                    return Err(error);
+                }
+            }
+            lifetime = INDEX_LIFETIME
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !is_enabled() {
                 return Ok(empty());
             }
-            log::warn!("会话正文搜索失败: {error}");
-            return Err(error);
-        }
-        lifetime = INDEX_LIFETIME
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !is_enabled() {
-            return Ok(empty());
         }
     }
     if task.is_cancelled() {
-        return Err(SEARCH_CANCELLED.to_string());
+        return Err(IndexError::Cancelled);
     }
     let providers: Option<HashSet<String>> = providers.map(|list| list.into_iter().collect());
-    let result = SessionIndex::open_reader(path).and_then(|index| {
-        task.run(&index.conn, || {
-            index.search_cancellable(query, providers.as_ref(), limit.min(DEFAULT_LIMIT), task)
-        })
-    });
-    if result.as_ref().err().is_some_and(is_corruption) {
+    let result = SessionIndex::open_reader(path)
+        .map_err(IndexError::from)
+        .and_then(|index| {
+            check_reader_format(&index.conn)?;
+            task.run(&index.conn, || {
+                index.search_cancellable(query, providers.as_ref(), limit.min(DEFAULT_LIMIT), task)
+            })
+            .map_err(IndexError::from)
+        });
+    if access != Access::ReadOnly && result.as_ref().err().is_some_and(IndexError::is_corruption) {
         let generation = slot
             .lock_recover()
             .as_ref()
             .map(|index| Arc::clone(&index.generation));
         drop(lifetime);
-        discard_corrupt_index(slot, path, generation);
+        discard_corrupt_index(slot, path, generation, access);
     }
     let found = result
-        .map_err(|error| {
-            let error = format!("Session index error: {error}");
-            log::warn!("会话正文搜索失败: {error}");
-            error
-        })?
-        .ok_or_else(|| SEARCH_CANCELLED.to_string())?;
+        .inspect_err(|error| log::warn!("会话正文搜索失败: {error}"))?
+        .ok_or(IndexError::Cancelled)?;
     Ok(ContentSearchResult {
         hits: found.hits,
         status,
@@ -1424,10 +1832,11 @@ fn run_sync(on_status: &dyn Fn(IndexStatus)) -> SyncOutcome {
     )
 }
 
-/// 持有写入租约执行 `round`（整轮，含整理与检查点），结束后释放。
+/// 持有写入租约执行 `round`（整轮，含整理与检查点），结束后释放。租约是进程内共享的
+/// [`ProcessLease`]：这一轮里打开索引时的迁移、损坏修复直接共用它。
 /// 等待上限内取不到租约（或锁库打不开）时不执行，返回 [`SyncOutcome::Deferred`]。
 fn run_leased(lock: &Path, wait: Duration, round: impl FnOnce()) -> SyncOutcome {
-    let lease = match WriterLease::acquire(lock, wait) {
+    let lease = match ProcessLease::acquire(lock, wait) {
         Ok(Some(lease)) => lease,
         Ok(None) => {
             log::info!("另一个进程正在写会话正文索引，本轮同步推迟");
@@ -1461,14 +1870,24 @@ fn sync_round(on_status: &dyn Fn(IndexStatus)) {
     };
     set_status(status, on_status);
 
-    let initially_empty = with_index(|index| {
-        index.conn.query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM indexed_sources)",
-            [],
-            |row| row.get(0),
-        )
-    })
-    .unwrap_or(false);
+    let initially_empty =
+        match with_index_access(&INDEX, &index_path(), enabled, APP_ACCESS, |index| {
+            index.conn.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM indexed_sources)",
+                [],
+                |row| row.get(0),
+            )
+        }) {
+            Ok(empty) => empty,
+            // 格式版本更高的库不读不写：这一轮什么也做不了，别再逐个解析会话
+            Err(error @ IndexError::Newer { .. }) => {
+                log::warn!("会话正文索引不可用，本轮不同步: {error}");
+                status.running = false;
+                set_status(status, on_status);
+                return;
+            }
+            Err(_) => false,
+        };
     if let Err(e) = with_index(|index| index.retain_sources(&seen, &scan.complete_providers)) {
         log::warn!("清理会话正文索引失败: {e}");
     }
@@ -2029,7 +2448,7 @@ mod tests {
             INSERT INTO message_text(text) VALUES ('stale'); PRAGMA user_version=1;",
         )
         .unwrap();
-        let mut index = SessionIndex::init(conn).unwrap();
+        let mut index = SessionIndex::init(conn, SCHEMA, || Ok(None)).unwrap();
         assert_eq!(
             index
                 .conn
@@ -2406,7 +2825,7 @@ mod tests {
     fn clear_failure_drops_index_resets_status_and_keeps_disabled_writers_out() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(INDEX_FILE);
-        // 目录无法用 remove_file 删除，避免依赖 chmod 或测试进程的权限。
+        // 索引位置被目录占着：打不开（非损坏类错误），清空失败，而且什么都不能删
         fs::create_dir(&path).unwrap();
         for suffix in ["-wal", "-shm"] {
             fs::write(dir.path().join(format!("{INDEX_FILE}{suffix}")), b"fixture").unwrap();
@@ -2419,11 +2838,14 @@ mod tests {
         });
         let enabled = AtomicBool::new(false);
 
-        assert!(clear_in(&slot, &status, &path).is_err());
+        assert!(clear_in(&slot, &status, &path, APP_ACCESS).is_err());
         assert!(slot.lock_recover().is_none());
         assert_eq!(*status.lock_recover(), IndexStatus::default());
-        assert!(!dir.path().join(format!("{INDEX_FILE}-wal")).exists());
-        assert!(!dir.path().join(format!("{INDEX_FILE}-shm")).exists());
+        // 清空是库内操作：失败时不删除任何文件
+        for suffix in ["-wal", "-shm"] {
+            let file = dir.path().join(format!("{INDEX_FILE}{suffix}"));
+            assert_eq!(fs::read(&file).unwrap(), b"fixture", "{suffix}");
+        }
         assert!(
             with_index_in(&slot, &path, || enabled.load(Ordering::SeqCst), |_| Ok(())).is_err()
         );
@@ -2486,10 +2908,12 @@ mod tests {
         let slot = Mutex::new(Some(index));
         assert!(search_in(&slot, &path, || true, query, None, 10).is_err());
         assert!(slot.lock_recover().is_none());
-        assert!(
-            !path.exists(),
-            "corrupt cache must be removed before releasing the lock"
-        );
+        // 损坏的正文在释放锁之前就已在库内重建掉（文件保留），下一次搜索不再报错
+        assert!(path.exists(), "the corrupt cache is rebuilt in place");
+        assert!(search_in(&slot, &path, || true, query, None, 10)
+            .unwrap()
+            .hits
+            .is_empty());
         with_index_in(
             &slot,
             &path,
@@ -2516,7 +2940,9 @@ mod tests {
         let index = SessionIndex::open(&path).unwrap();
         let generation = Arc::clone(&index.generation);
         let slot = Mutex::new(Some(index));
-        discard_corrupt_index(&slot, &path, Some(Arc::clone(&generation)));
+        discard_corrupt_index(&slot, &path, Some(Arc::clone(&generation)), APP_ACCESS);
+        assert!(slot.lock_recover().is_none());
+        assert!(path.exists(), "corruption is repaired in place");
         with_index_in(
             &slot,
             &path,
@@ -2524,7 +2950,11 @@ mod tests {
             |index| index.replace_source("codex", "/synthetic", fp(1), &rows(&["needle"])),
         )
         .unwrap();
-        discard_corrupt_index(&slot, &path, Some(generation));
+        discard_corrupt_index(&slot, &path, Some(generation), APP_ACCESS);
+        assert!(
+            slot.lock_recover().is_some(),
+            "a stale cleanup keeps the new connection"
+        );
         assert!(path.exists());
         assert_eq!(
             search_in(&slot, &path, || true, "needle", None, 10)
@@ -2675,17 +3105,27 @@ mod tests {
     }
 
     #[test]
-    fn disabling_while_a_writer_waits_for_the_lock_keeps_the_index_deleted() {
+    fn disabling_while_a_writer_waits_for_the_lock_keeps_content_out() {
         use std::sync::atomic::AtomicBool;
         use std::sync::Arc;
 
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(INDEX_FILE);
         let slot: Arc<Mutex<Option<SessionIndex>>> = Arc::new(Mutex::new(None));
         let enabled = Arc::new(AtomicBool::new(true));
+        with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| index.replace_source("codex", "/old.jsonl", fp(1), &rows(&["old words"])),
+        )
+        .unwrap();
 
-        // 模拟 clear：持锁期间关闭开关、删文件；写入线程此时已经在等锁
-        let guard = slot.lock_recover();
+        // 模拟 clear：持锁期间关闭开关、库内清空正文；写入线程此时已经在等锁
+        let mut guard = slot.lock_recover();
         let writer = {
             let slot = Arc::clone(&slot);
             let enabled = Arc::clone(&enabled);
@@ -2701,11 +3141,18 @@ mod tests {
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
         enabled.store(false, Ordering::SeqCst);
-        remove_index_files(&path).unwrap();
+        write_transaction(&guard.as_mut().unwrap().conn, clear_content).unwrap();
         drop(guard);
 
-        assert!(writer.join().unwrap().is_err());
-        assert!(!path.exists());
+        assert_eq!(
+            writer.join().unwrap().unwrap_err(),
+            IndexError::Disabled.to_string()
+        );
+        assert!(path.exists(), "clearing keeps the file");
+        let index = SessionIndex::open(&path).unwrap();
+        assert_eq!(index.stored_fingerprint("codex", "/a.jsonl").unwrap(), None);
+        assert!(index.search("secret", None, 10).unwrap().is_empty());
+        assert!(index.search("old words", None, 10).unwrap().is_empty());
     }
 
     fn source_id(index: &SessionIndex, source_path: &str) -> i64 {
@@ -2988,31 +3435,761 @@ mod tests {
         }
     }
 
+    // ── 两层版本策略、库内清空与损坏恢复（spec「设计 4」）──────────────────
+
+    /// 取租约只等 100ms 的写入权，用来验证「取不到租约就不做」
+    const SHORT_WAIT: Access = Access::Writer {
+        lease_wait: Duration::from_millis(100),
+    };
+
+    /// 另一个进程持有的写入租约：直接取锁库，不经过本进程的共享登记
+    fn foreign_lease(path: &Path) -> WriterLease {
+        WriterLease::acquire(&index_lock::lock_path(path), Duration::ZERO)
+            .unwrap()
+            .expect("the lease is free")
+    }
+
+    fn count(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    fn state(conn: &Connection, key: &str) -> Option<i64> {
+        conn.query_row(
+            "SELECT value FROM index_state WHERE key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap()
+    }
+
+    fn set_state(conn: &Connection, key: &str, value: i64) {
+        conn.execute(
+            "INSERT INTO index_state (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+        .unwrap();
+    }
+
+    fn insert_meta(conn: &Connection, session_id: &str, title: &str) {
+        conn.execute(
+            "INSERT INTO session_meta (provider_id, session_id, source_path, title)
+             VALUES ('codex', ?1, ?2, ?3)",
+            params![session_id, format!("/{session_id}.jsonl"), title],
+        )
+        .unwrap();
+    }
+
+    fn meta_titles(conn: &Connection) -> Vec<(String, Option<String>)> {
+        let mut stmt = conn
+            .prepare("SELECT session_id, title FROM session_meta ORDER BY session_id")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn version_of(path: &Path) -> i64 {
+        format_version(&SessionIndex::open_reader(path).unwrap().conn).unwrap()
+    }
+
+    fn column_names(conn: &Connection, table: &str) -> Vec<String> {
+        columns(conn, table).into_iter().map(|c| c.0).collect()
+    }
+
+    /// 四张正文表各有几行
+    fn content_counts(conn: &Connection) -> [i64; 4] {
+        [
+            "SELECT count(*) FROM indexed_sources",
+            "SELECT count(*) FROM message_body",
+            "SELECT count(*) FROM message_text",
+            "SELECT count(*) FROM message_short",
+        ]
+        .map(|sql| count(conn, sql))
+    }
+
+    /// 库文件的身份：在原处重建时不变，删掉重建后改变（只在 Unix 上可比较）
+    #[cfg(unix)]
+    fn file_id(path: &Path) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        Some(fs::metadata(path).unwrap().ino())
+    }
+
+    #[cfg(not(unix))]
+    fn file_id(_path: &Path) -> Option<u64> {
+        None
+    }
+
+    fn search_as(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        access: Access,
+        query: &str,
+    ) -> Result<ContentSearchResult, IndexError> {
+        search_access(
+            slot,
+            path,
+            || true,
+            access,
+            query,
+            None,
+            10,
+            &SearchTask::default(),
+        )
+    }
+
+    /// 写一份带正文、元数据、心跳与 content_synced_at 的索引，然后关闭
+    fn populated_index(path: &Path) {
+        let mut index = SessionIndex::open(path).unwrap();
+        index
+            .replace_source("codex", "/a.jsonl", fp(1), &rows(&["persisted needle"]))
+            .unwrap();
+        insert_meta(&index.conn, "a", "First");
+        set_state(&index.conn, "app_heartbeat_at", 111);
+        set_state(&index.conn, schema::CONTENT_SYNCED_AT, 222);
+    }
+
     #[test]
-    fn reopening_with_another_version_rebuilds_the_index() {
+    fn opening_a_newer_format_refuses_reads_and_writes_and_keeps_its_data() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(INDEX_FILE);
+        populated_index(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", INDEX_VERSION + 1)
+                .unwrap();
+            conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        }
+        let before = fs::read(&path).unwrap();
+        let is_newer = |error: &IndexError| {
+            matches!(
+                error,
+                IndexError::Newer { found, supported }
+                    if *found == INDEX_VERSION + 1 && *supported == INDEX_VERSION
+            )
+        };
+
+        let slot = Mutex::new(None);
+        let write = with_index_access(
+            &slot,
+            &path,
+            || true,
+            APP_ACCESS,
+            |index| index.replace_source("codex", "/b.jsonl", fp(1), &rows(&["new text"])),
+        );
+        assert!(is_newer(&write.unwrap_err()));
+        assert!(slot.lock_recover().is_none());
+        for access in [APP_ACCESS, Access::ReadOnly] {
+            assert!(is_newer(
+                &search_as(&slot, &path, access, "needle").unwrap_err()
+            ));
+            assert!(is_newer(
+                &search_as(&slot, &path, access, "ne").unwrap_err()
+            ));
+        }
+        assert!(is_newer(
+            &clear_in(&slot, &IndexStatus::default().into(), &path, APP_ACCESS).unwrap_err()
+        ));
+        assert!(is_newer(
+            &clear_leftover_content_in(
+                &slot,
+                &IndexStatus::default().into(),
+                &path,
+                || false,
+                APP_ACCESS
+            )
+            .unwrap_err()
+        ));
+        assert!(is_newer(&SessionIndex::open(&path).err().unwrap()));
+        // GUI 拿到的文字说明了原因
+        let message = with_index_in(&slot, &path, || true, |_| Ok(())).unwrap_err();
+        assert!(message.contains("newer version"), "{message}");
+
+        // 库里的一切原样保留：文件逐字节不变（连日志模式都没改）
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(format_version(&conn).unwrap(), INDEX_VERSION + 1);
+        assert_eq!(content_counts(&conn), [1, 1, 1, 1]);
+        assert_eq!(meta_titles(&conn), [("a".into(), Some("First".into()))]);
+        assert_eq!(state(&conn, schema::CONTENT_SYNCED_AT), Some(222));
+    }
+
+    #[test]
+    fn reopening_with_an_older_format_rebuilds_content_and_keeps_meta() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        populated_index(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            set_state(&conn, "future_key", 7);
+            conn.pragma_update(None, "user_version", INDEX_VERSION - 1)
+                .unwrap();
+        }
+        let slot = Mutex::new(None);
+
+        // 没有写入权：按「未建立」处理，什么都不改
+        assert!(matches!(
+            search_as(&slot, &path, Access::ReadOnly, "needle"),
+            Err(IndexError::NotBuilt)
+        ));
+        assert!(matches!(
+            with_index_access(&slot, &path, || true, Access::ReadOnly, |_| Ok(())),
+            Err(IndexError::ReadOnly)
+        ));
+        // 有写入权但取不到租约：不重建
+        let held = foreign_lease(&path);
+        assert!(matches!(
+            with_index_access(&slot, &path, || true, SHORT_WAIT, |_| Ok(())),
+            Err(IndexError::Busy)
+        ));
+        drop(held);
+        assert_eq!(version_of(&path), INDEX_VERSION - 1);
+        assert_eq!(
+            content_counts(&SessionIndex::open_reader(&path).unwrap().conn),
+            [1, 1, 1, 1]
+        );
+
+        // 持租约重建：正文清空、格式版本写上；元数据与库内状态保留，只删 content_synced_at
+        let index = SessionIndex::open(&path).unwrap();
+        assert_eq!(format_version(&index.conn).unwrap(), INDEX_VERSION);
+        assert!(index.search("persisted", None, 10).unwrap().is_empty());
+        assert_eq!(index.stored_fingerprint("codex", "/a.jsonl").unwrap(), None);
+        assert_eq!(content_counts(&index.conn), [0, 0, 0, 0]);
+        assert_eq!(
+            meta_titles(&index.conn),
+            [("a".into(), Some("First".into()))]
+        );
+        assert_eq!(state(&index.conn, "app_heartbeat_at"), Some(111));
+        assert_eq!(state(&index.conn, "future_key"), Some(7));
+        assert_eq!(state(&index.conn, schema::CONTENT_SYNCED_AT), None);
+    }
+
+    #[test]
+    fn unknown_columns_tables_and_keys_are_ignored_and_preserved() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        populated_index(&path);
+        // 更新的程序在同一格式版本下加了列、表、key
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "ALTER TABLE session_meta ADD COLUMN pinned INTEGER;
+                 UPDATE session_meta SET pinned = 7;
+                 ALTER TABLE indexed_sources ADD COLUMN origin TEXT;
+                 UPDATE indexed_sources SET origin = 'newer program';
+                 CREATE TABLE future_table (note TEXT);
+                 INSERT INTO future_table (note) VALUES ('kept');",
+            )
+            .unwrap();
+            set_state(&conn, "future_key", 42);
+        }
+        let unknown_survives = |conn: &Connection| {
+            assert_eq!(format_version(conn).unwrap(), INDEX_VERSION);
+            assert_eq!(count(conn, "SELECT pinned FROM session_meta"), 7);
+            assert_eq!(meta_titles(conn), [("a".into(), Some("First".into()))]);
+            assert!(column_names(conn, "indexed_sources").contains(&"origin".into()));
+            assert_eq!(
+                conn.query_row("SELECT note FROM future_table", [], |row| row
+                    .get::<_, String>(0))
+                    .unwrap(),
+                "kept"
+            );
+            assert_eq!(state(conn, "future_key"), Some(42));
+            assert_eq!(state(conn, "app_heartbeat_at"), Some(111));
+        };
+
+        // 同步：更新已有来源只改已知列，新来源照常插入
+        let slot = Mutex::new(None);
+        with_index_access(
+            &slot,
+            &path,
+            || true,
+            APP_ACCESS,
+            |index| {
+                index.replace_source("codex", "/a.jsonl", fp(2), &rows(&["updated needle"]))?;
+                index.replace_source("codex", "/b.jsonl", fp(1), &rows(&["second needle"]))?;
+                unknown_survives(&index.conn);
+                let origins: Vec<Option<String>> = {
+                    let mut stmt = index
+                        .conn
+                        .prepare("SELECT origin FROM indexed_sources ORDER BY source_path")?;
+                    let rows = stmt.query_map([], |row| row.get(0))?;
+                    rows.collect::<rusqlite::Result<_>>()?
+                };
+                assert_eq!(origins, [Some("newer program".into()), None]);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            search_as(&slot, &path, APP_ACCESS, "needle")
+                .unwrap()
+                .hits
+                .len(),
+            2
+        );
+
+        // 清空正文：陌生内容都还在
+        clear_in(&slot, &IndexStatus::default().into(), &path, APP_ACCESS).unwrap();
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(content_counts(&conn), [0, 0, 0, 0]);
+        unknown_survives(&conn);
+        drop(conn);
+
+        // 重新打开（检测已知列）也不碰陌生内容
+        let index = SessionIndex::open(&path).unwrap();
+        unknown_survives(&index.conn);
+    }
+
+    /// 测试专用的「已知列」清单：模拟一个更新的程序，它在 session_meta 上多认识两列、
+    /// 多认识一张带索引的表
+    fn newer_schema() -> Vec<KnownTable> {
+        let leak = |columns: Vec<schema::KnownColumn>| -> &'static [schema::KnownColumn] {
+            Box::leak(columns.into_boxed_slice())
+        };
+        let mut tables: Vec<KnownTable> = SCHEMA.to_vec();
+        let meta = tables
+            .iter_mut()
+            .find(|table| table.name == "session_meta")
+            .unwrap();
+        let mut columns = meta.columns.to_vec();
+        columns.push(schema::KnownColumn {
+            name: "pinned",
+            definition: "INTEGER NOT NULL DEFAULT 0",
+            default: "0",
+        });
+        columns.push(schema::KnownColumn {
+            name: "branch",
+            definition: "TEXT",
+            default: "NULL",
+        });
+        meta.columns = leak(columns);
+        tables.push(KnownTable {
+            name: "session_tag",
+            create: "CREATE TABLE IF NOT EXISTS session_tag (
+                 session_id TEXT NOT NULL,
+                 tag TEXT NOT NULL
+             );",
+            columns: leak(vec![
+                schema::KnownColumn {
+                    name: "session_id",
+                    definition: "TEXT NOT NULL",
+                    default: "NULL",
+                },
+                schema::KnownColumn {
+                    name: "tag",
+                    definition: "TEXT NOT NULL",
+                    default: "NULL",
+                },
+            ]),
+            indexes: Box::leak(Box::new([schema::KnownIndex {
+                name: "session_tag_by_tag",
+                create: "CREATE INDEX IF NOT EXISTS session_tag_by_tag ON session_tag (tag);",
+            }])),
+            content: false,
+        });
+        tables
+    }
+
+    #[test]
+    fn missing_known_columns_are_added_on_write_open() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        populated_index(&path);
+        let newer = newer_schema();
+        let body_ids = |conn: &Connection| -> String {
+            conn.query_row("SELECT group_concat(id) FROM message_body", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        };
+        let original_columns = column_names(
+            &SessionIndex::open_reader(&path).unwrap().conn,
+            "session_meta",
+        );
+
+        // 什么都不缺时不需要租约：别的进程持着租约也能照常打开
+        let held = foreign_lease(&path);
+        SessionIndex::open_with(&path, SCHEMA, SHORT_WAIT).unwrap();
+        // 缺列要持租约才补；取不到就不补
+        assert!(matches!(
+            SessionIndex::open_with(&path, &newer, SHORT_WAIT),
+            Err(IndexError::Busy)
+        ));
+        drop(held);
+        assert!(matches!(
+            SessionIndex::open_with(&path, &newer, Access::ReadOnly),
+            Err(IndexError::ReadOnly)
+        ));
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(column_names(&conn, "session_meta"), original_columns);
+        assert!(!schema::table_exists(&conn, "session_tag").unwrap());
+        let ids_before = body_ids(&conn);
+        drop(conn);
+
+        let index = SessionIndex::open_with(&path, &newer, APP_ACCESS).unwrap();
+        let mut expected = original_columns.clone();
+        expected.extend(["pinned".to_string(), "branch".to_string()]);
+        assert_eq!(column_names(&index.conn, "session_meta"), expected);
+        assert_eq!(
+            index
+                .conn
+                .query_row(
+                    "SELECT title, pinned, branch FROM session_meta WHERE session_id = 'a'",
+                    [],
+                    |row| Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<String>>(2)?
+                    )),
+                )
+                .unwrap(),
+            ("First".into(), 0, None)
+        );
+        assert!(schema::table_exists(&index.conn, "session_tag").unwrap());
+        assert_eq!(
+            count(
+                &index.conn,
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'session_tag_by_tag'"
+            ),
+            1
+        );
+        assert!(schema::missing(&index.conn, &newer).unwrap().is_empty());
+        // 格式版本不变，正文没有被重建
+        assert_eq!(format_version(&index.conn).unwrap(), INDEX_VERSION);
+        assert_eq!(body_ids(&index.conn), ids_before);
+        assert_eq!(
+            index.stored_fingerprint("codex", "/a.jsonl").unwrap(),
+            Some(fp(1))
+        );
+        assert_eq!(index.search("persisted", None, 10).unwrap().len(), 1);
+        assert_eq!(state(&index.conn, schema::CONTENT_SYNCED_AT), Some(222));
+        drop(index);
+
+        // 补过的库在当前程序看来只是多了不认识的列与表，照常打开
+        let index = SessionIndex::open(&path).unwrap();
+        assert_eq!(index.search("persisted", None, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reader_tolerates_missing_known_columns() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        populated_index(&path);
+        let newer = newer_schema();
+        let meta = newer.iter().find(|t| t.name == "session_meta").unwrap();
+        let tags = newer.iter().find(|t| t.name == "session_tag").unwrap();
+
+        // 只读连接（写连接全部关闭之后才打开）
+        let reader = SessionIndex::open_reader(&path).unwrap();
+        let list = schema::select_list(&reader.conn, meta).unwrap().unwrap();
+        assert!(list.ends_with("0 AS pinned, NULL AS branch"), "{list}");
+        let row: (String, String, Option<String>, i64, Option<String>) = reader
+            .conn
+            .query_row(
+                &format!("SELECT {list} FROM session_meta WHERE session_id = 'a'"),
+                [],
+                |row| {
+                    Ok((
+                        row.get("session_id")?,
+                        row.get("source_path")?,
+                        row.get("title")?,
+                        row.get("pinned")?,
+                        row.get("branch")?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            ("a".into(), "/a.jsonl".into(), Some("First".into()), 0, None)
+        );
+        // 缺整张表时按「没有数据」处理
+        assert_eq!(schema::select_list(&reader.conn, tags).unwrap(), None);
+        // 只读路径的正文搜索也照常
+        let slot = Mutex::new(None);
+        let hits = search_as(&slot, &path, Access::ReadOnly, "needle")
+            .unwrap()
+            .hits;
+        assert_eq!(hits.len(), 1);
+        assert!(
+            slot.lock_recover().is_none(),
+            "no writer connection was opened"
+        );
+        // 读取没有改动库
+        assert_eq!(column_names(&reader.conn, "session_meta").len(), 11);
+        assert!(!schema::missing(&reader.conn, &newer).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clear_truncates_content_in_place_and_keeps_meta() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let status = Mutex::new(IndexStatus {
+            running: true,
+            processed: 1,
+            total: 2,
+        });
+        // 库文件不存在时什么也不做，也不创建文件
+        clear_in(&Mutex::new(None), &status, &path, APP_ACCESS).unwrap();
+        assert!(!path.exists());
+
+        populated_index(&path);
+        let slot = Mutex::new(None);
+        with_index_access(
+            &slot,
+            &path,
+            || true,
+            APP_ACCESS,
+            |index| index.replace_source("codex", "/b.jsonl", fp(1), &rows(&["other 代理"])),
+        )
+        .unwrap();
+        let id = file_id(&path);
+
+        // 没有写入权或取不到租约：不清空
+        assert!(matches!(
+            clear_in(&slot, &status, &path, Access::ReadOnly),
+            Err(IndexError::ReadOnly)
+        ));
+        let held = foreign_lease(&path);
+        assert!(matches!(
+            clear_in(&slot, &status, &path, SHORT_WAIT),
+            Err(IndexError::Busy)
+        ));
+        drop(held);
+        assert!(slot.lock_recover().is_some());
+        assert_eq!(
+            search_as(&slot, &path, APP_ACCESS, "needle")
+                .unwrap()
+                .hits
+                .len(),
+            1
+        );
+
+        *status.lock_recover() = IndexStatus {
+            running: true,
+            processed: 1,
+            total: 2,
+        };
+        clear_in(&slot, &status, &path, APP_ACCESS).unwrap();
+        assert!(slot.lock_recover().is_none());
+        assert_eq!(*status.lock_recover(), IndexStatus::default());
+        assert!(path.exists(), "clearing keeps the file");
+        assert_eq!(file_id(&path), id, "the same file is truncated in place");
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(content_counts(&conn), [0, 0, 0, 0]);
+        assert_eq!(meta_titles(&conn), [("a".into(), Some("First".into()))]);
+        assert_eq!(state(&conn, "app_heartbeat_at"), Some(111));
+        assert_eq!(state(&conn, schema::CONTENT_SYNCED_AT), None);
+        assert_eq!(format_version(&conn).unwrap(), INDEX_VERSION);
+        drop(conn);
+        for query in ["needle", "代理", "代"] {
+            assert!(search_as(&slot, &path, APP_ACCESS, query)
+                .unwrap()
+                .hits
+                .is_empty());
+        }
+        // 清空后照常写入
+        with_index_access(
+            &slot,
+            &path,
+            || true,
+            APP_ACCESS,
+            |index| index.replace_source("codex", "/c.jsonl", fp(1), &rows(&["fresh needle"])),
+        )
+        .unwrap();
+        assert_eq!(
+            search_as(&slot, &path, APP_ACCESS, "needle")
+                .unwrap()
+                .hits
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn startup_clears_leftover_content_when_the_switch_is_off() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let status = Mutex::new(IndexStatus::default());
+        let leftover = |enabled: bool| {
+            clear_leftover_content_in(&slot, &status, &path, || enabled, APP_ACCESS).unwrap()
+        };
+
+        // 没有库文件：什么也不做，也不创建
+        assert!(!leftover(false));
+        assert!(!path.exists());
+
+        populated_index(&path);
+        // 开关开着：正文是正常的，不动
+        assert!(!leftover(true));
+        assert_eq!(
+            content_counts(&SessionIndex::open_reader(&path).unwrap().conn),
+            [1, 1, 1, 1]
+        );
+        // 开关关着而正文非空：清空一次；元数据和心跳保留
+        assert!(leftover(false));
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(content_counts(&conn), [0, 0, 0, 0]);
+        assert_eq!(meta_titles(&conn), [("a".into(), Some("First".into()))]);
+        assert_eq!(state(&conn, "app_heartbeat_at"), Some(111));
+        drop(conn);
+        // 正文已经是空的：不再清空，也不需要写入权
+        assert!(
+            !clear_leftover_content_in(&slot, &status, &path, || false, Access::ReadOnly).unwrap()
+        );
+
+        // 旧格式留下的正文同样清掉（重建成当前格式）
         {
             let mut index = SessionIndex::open(&path).unwrap();
             index
-                .replace_source("codex", "/a.jsonl", fp(1), &rows(&["persisted text"]))
+                .replace_source("codex", "/old.jsonl", fp(1), &rows(&["old needle"]))
                 .unwrap();
-            index.compact().unwrap();
-        }
-        {
-            let index = SessionIndex::open(&path).unwrap();
-            assert_eq!(index.search("persisted", None, 10).unwrap().len(), 1);
             index
                 .conn
-                .pragma_update(None, "user_version", INDEX_VERSION + 1)
+                .pragma_update(None, "user_version", INDEX_VERSION - 1)
                 .unwrap();
         }
-        let index = SessionIndex::open(&path).unwrap();
-        assert!(index.search("persisted", None, 10).unwrap().is_empty());
-        assert_eq!(index.stored_fingerprint("codex", "/a.jsonl").unwrap(), None);
+        assert!(leftover(false));
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(format_version(&conn).unwrap(), INDEX_VERSION);
+        assert_eq!(content_counts(&conn), [0, 0, 0, 0]);
+        assert_eq!(meta_titles(&conn), [("a".into(), Some("First".into()))]);
+    }
+
+    #[test]
+    fn corrupt_index_is_rebuilt_in_place_and_file_is_removed_only_as_last_resort() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+
+        // 1. 能打开、但 FTS 段损坏：先库内重建
+        populated_index(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "UPDATE message_text_data SET block = x'00' WHERE id > 10",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        }
+        let corrupt = fs::read(&path).unwrap();
+        let id = file_id(&path);
+        let slot = Mutex::new(None);
+        // 没有写入权：只报错，文件原样保留
+        let error = search_as(&slot, &path, Access::ReadOnly, "needle").unwrap_err();
+        assert!(error.is_corruption(), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), corrupt);
+        // 有写入权但取不到租约：同样只报错
+        let held = foreign_lease(&path);
+        let error = search_as(&slot, &path, SHORT_WAIT, "needle").unwrap_err();
+        assert!(error.is_corruption(), "{error}");
+        drop(held);
+        assert!(slot.lock_recover().take().is_some());
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(content_counts(&conn), [1, 1, 1, 1]);
+        assert_eq!(meta_titles(&conn).len(), 1);
+        drop(conn);
+        // 持租约：库内重建（删掉全部表后按当前格式重建），文件还是原来那个
+        let error = search_as(&slot, &path, APP_ACCESS, "needle").unwrap_err();
+        assert!(error.is_corruption(), "{error}");
+        assert!(slot.lock_recover().is_none());
+        assert!(path.exists());
+        assert_eq!(file_id(&path), id, "rebuilt in place, not deleted");
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(format_version(&conn).unwrap(), INDEX_VERSION);
+        assert_eq!(content_counts(&conn), [0, 0, 0, 0]);
+        assert!(schema::missing(&conn, SCHEMA).unwrap().is_empty());
+        drop(conn);
+        assert!(search_as(&slot, &path, APP_ACCESS, "needle")
+            .unwrap()
+            .hits
+            .is_empty());
+        with_index_access(
+            &slot,
+            &path,
+            || true,
+            APP_ACCESS,
+            |index| index.replace_source("codex", "/a.jsonl", fp(1), &rows(&["repaired needle"])),
+        )
+        .unwrap();
+        assert_eq!(
+            search_as(&slot, &path, APP_ACCESS, "needle")
+                .unwrap()
+                .hits
+                .len(),
+            1
+        );
+        *slot.lock_recover() = None;
+
+        // 2. 文件已经不是数据库：库内重建做不到，持租约时才删除文件
+        let garbage = b"this file is not a SQLite database at all".repeat(200);
+        fs::write(&path, &garbage).unwrap();
+        let garbage_id = file_id(&path);
+        assert!(matches!(
+            with_index_access(&slot, &path, || true, Access::ReadOnly, |_| Ok(())),
+            Err(IndexError::ReadOnly)
+        ));
+        let error = search_as(&slot, &path, Access::ReadOnly, "needle").unwrap_err();
+        assert!(error.is_corruption(), "{error}");
+        let held = foreign_lease(&path);
+        let error = with_index_access(&slot, &path, || true, SHORT_WAIT, |_| Ok(())).unwrap_err();
+        assert!(error.is_corruption(), "{error}");
+        let error = search_as(&slot, &path, SHORT_WAIT, "needle").unwrap_err();
+        assert!(error.is_corruption(), "{error}");
+        drop(held);
+        assert_eq!(fs::read(&path).unwrap(), garbage, "kept without the lease");
+        assert!(slot.lock_recover().is_none());
+
+        with_index_access(
+            &slot,
+            &path,
+            || true,
+            APP_ACCESS,
+            |index| index.replace_source("codex", "/a.jsonl", fp(1), &rows(&["new needle"])),
+        )
+        .unwrap();
+        if garbage_id.is_some() {
+            assert_ne!(file_id(&path), garbage_id, "the unusable file was replaced");
+        }
+        assert_eq!(version_of(&path), INDEX_VERSION);
+        assert_eq!(
+            search_as(&slot, &path, APP_ACCESS, "needle")
+                .unwrap()
+                .hits
+                .len(),
+            1
+        );
+
+        // 非损坏类错误不删任何东西（见 non_corruption_errors_preserve_the_index、
+        // search_reports_index_failures_instead_of_empty_hits）
     }
 
     #[test]

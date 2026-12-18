@@ -5,6 +5,7 @@ pub(crate) mod hermes_wsl;
 pub(crate) mod index_lock;
 pub mod model;
 pub mod providers;
+mod schema;
 pub mod search;
 mod search_revision;
 pub mod terminal;
