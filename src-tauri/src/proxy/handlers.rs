@@ -2521,6 +2521,7 @@ async fn handle_codex_gemini_to_responses_transform(
             .or_else(|| ctx.outbound_model.clone())
             .unwrap_or_else(|| ctx.request_model.clone());
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         let outbound_model = ctx
             .outbound_model
             .clone()
@@ -2542,6 +2543,7 @@ async fn handle_codex_gemini_to_responses_transform(
                     &model,
                     &request_model,
                     &outbound_model,
+                    reasoning_effort.as_deref(),
                     usage,
                     latency_ms,
                     None,
