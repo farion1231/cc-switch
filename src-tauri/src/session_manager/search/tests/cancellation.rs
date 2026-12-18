@@ -93,7 +93,7 @@ fn cancellation_is_checked_before_snippet_generation_without_a_progress_handler(
         if matches!(
             context.action,
             AuthAction::Read {
-                table_name: "message_text",
+                table_name: "message_body",
                 column_name: "text"
             }
         ) {
@@ -285,7 +285,7 @@ fn benchmark_search_cancellation() {
         &"a cancellation benchmark 的会话搜索正文 repeated dense matches. ".repeat(40),
         1024,
     );
-    let fixture: Vec<_> = (0..ROWS_PER_SOURCE).map(|i| (i, text.clone())).collect();
+    let fixture: Vec<_> = (0..ROWS_PER_SOURCE).map(|i| row(i, text.clone())).collect();
     let build = Instant::now();
     for source in 0..SOURCES {
         index
@@ -342,7 +342,7 @@ fn benchmark_search_cancellation() {
                                     if matches!(
                                         context.action,
                                         AuthAction::Read {
-                                            table_name: "message_text",
+                                            table_name: "message_body",
                                             column_name: "text"
                                         }
                                     ) {

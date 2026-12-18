@@ -10,8 +10,9 @@
 //! - trigram 支持长词子串匹配；无正文、无位置信息的短词索引收录一字/两字，避免正文扫描
 //! - 增量：文件使用 `(mtime, len)`，SQLite 使用会话原始行 revision；没变的会话不再解析
 //!
-//! FTS 行的 rowid 由「源 id × 2^24 + 消息序号」组成，重建一个会话时按 rowid 区间删除，
-//! 不必扫全表。
+//! 原文只在 `message_body` 存一份；`message_text`（trigram）与 `message_short`（短词）
+//! 都是 contentless 表，只存倒排。三张表共用同一个 id：「源 id × 2^24 + 消息序号」，
+//! 重建一个会话时三张表按这个区间一起删除，不必扫全表。
 
 use crate::sync_utils::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -31,7 +32,7 @@ use super::model::{SessionBlock, SessionMessage};
 
 const INDEX_FILE: &str = "session-index.db";
 /// 索引格式版本；表结构或收录规则变了就加一，旧索引整体重建
-const INDEX_VERSION: i64 = 4;
+const INDEX_VERSION: i64 = 5;
 /// rowid 里留给消息序号的位数（单个会话最多 1600 万条消息，超出部分不收）
 const ROW_SHIFT: u32 = 24;
 const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
@@ -118,16 +119,30 @@ impl From<Fingerprint> for StoredFingerprint {
     }
 }
 
+/// 收录进索引的一条消息
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRow {
+    /// 消息在会话里的序号（与 `load_messages` 的下标一致）
+    pub index: usize,
+    /// `user` 或 `assistant`
+    pub role: &'static str,
+    /// 截断到 `MAX_ROW_CHARS` 的原文
+    pub text: String,
+}
+
 /// 一条消息的收录文本：用户与 Agent 的 Text 块，跳过注入内容
-pub fn message_rows(messages: &[SessionMessage]) -> Vec<(usize, String)> {
+pub fn message_rows(messages: &[SessionMessage]) -> Vec<MessageRow> {
     messages
         .iter()
         .enumerate()
         .take(MAX_MESSAGES_PER_SOURCE)
-        .filter(|(_, message)| {
-            !message.injected && matches!(message.role.as_str(), "user" | "assistant")
-        })
+        .filter(|(_, message)| !message.injected)
         .filter_map(|(index, message)| {
+            let role = match message.role.as_str() {
+                "user" => "user",
+                "assistant" => "assistant",
+                _ => return None,
+            };
             let text = if message.blocks.is_empty() {
                 message.content.clone()
             } else {
@@ -145,7 +160,11 @@ pub fn message_rows(messages: &[SessionMessage]) -> Vec<(usize, String)> {
             if text.is_empty() {
                 return None;
             }
-            Some((index, truncate_chars(text, MAX_ROW_CHARS)))
+            Some(MessageRow {
+                index,
+                role,
+                text: truncate_chars(text, MAX_ROW_CHARS),
+            })
         })
         .collect()
 }
@@ -321,11 +340,34 @@ impl SessionIndex {
             conn.execute_batch(
                 "DROP TABLE IF EXISTS message_short;
                  DROP TABLE IF EXISTS message_text;
-                 DROP TABLE IF EXISTS indexed_sources;",
+                 DROP TABLE IF EXISTS message_body;
+                 DROP TABLE IF EXISTS indexed_sources;
+                 DROP TABLE IF EXISTS session_meta;
+                 DROP TABLE IF EXISTS index_state;",
             )?;
         }
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS indexed_sources (
+            "-- 会话列表元数据：不受「搜索消息正文」开关控制
+             CREATE TABLE IF NOT EXISTS session_meta (
+                 provider_id     TEXT NOT NULL,
+                 session_id      TEXT NOT NULL,
+                 source_path     TEXT NOT NULL DEFAULT '',
+                 title           TEXT,
+                 summary         TEXT,
+                 project_dir     TEXT,
+                 created_at      INTEGER,
+                 last_active_at  INTEGER,
+                 resume_command  TEXT,
+                 list_modified_ns INTEGER,
+                 list_len         INTEGER,
+                 PRIMARY KEY (provider_id, session_id, source_path)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS session_meta_source
+                 ON session_meta (provider_id, source_path);
+             CREATE INDEX IF NOT EXISTS session_meta_active ON session_meta (last_active_at DESC);
+
+             -- 正文来源与正文指纹
+             CREATE TABLE IF NOT EXISTS indexed_sources (
                  id INTEGER PRIMARY KEY,
                  provider_id TEXT NOT NULL,
                  source_path TEXT NOT NULL,
@@ -333,10 +375,27 @@ impl SessionIndex {
                  len INTEGER NOT NULL,
                  UNIQUE (provider_id, source_path)
              );
-             CREATE VIRTUAL TABLE IF NOT EXISTS message_text
-                 USING fts5(text UNINDEXED, normalized, tokenize = 'trigram case_sensitive 1');
+
+             -- 正文只存一份原文；id 与两张 FTS 表的 rowid 相同
+             CREATE TABLE IF NOT EXISTS message_body (
+                 id   INTEGER PRIMARY KEY,
+                 role TEXT NOT NULL,
+                 text TEXT NOT NULL
+             );
+
+             -- contentless：只建倒排，不存 normalized
+             CREATE VIRTUAL TABLE IF NOT EXISTS message_text USING fts5(
+                 normalized, content='', contentless_delete=1,
+                 tokenize='trigram case_sensitive 1');
+
              CREATE VIRTUAL TABLE IF NOT EXISTS message_short USING fts5(
-                 grams, content='', contentless_delete=1, detail=none, tokenize='ascii');",
+                 grams, content='', contentless_delete=1, detail=none, tokenize='ascii');
+
+             -- 库内状态；不认识的 key 一律忽略、不删除
+             CREATE TABLE IF NOT EXISTS index_state (
+                 key TEXT PRIMARY KEY,
+                 value INTEGER NOT NULL
+             ) WITHOUT ROWID;",
         )?;
         conn.pragma_update(None, "user_version", INDEX_VERSION)?;
         Ok(Self {
@@ -371,7 +430,7 @@ impl SessionIndex {
         provider_id: &str,
         source_path: &str,
         fingerprint: StoredFingerprint,
-        rows: &[(usize, String)],
+        rows: &[MessageRow],
     ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         let existing: Option<i64> = tx
@@ -405,22 +464,25 @@ impl SessionIndex {
             }
         };
         {
-            let mut insert = tx.prepare(
-                "INSERT INTO message_text (rowid, text, normalized) VALUES (?1, ?2, ?3)",
-            )?;
+            let mut body_insert =
+                tx.prepare("INSERT INTO message_body (id, role, text) VALUES (?1, ?2, ?3)")?;
+            let mut text_insert =
+                tx.prepare("INSERT INTO message_text (rowid, normalized) VALUES (?1, ?2)")?;
             let mut short_insert =
                 tx.prepare("INSERT INTO message_short (rowid, grams) VALUES (?1, ?2)")?;
-            for (index, text) in rows {
-                let rowid = (id << ROW_SHIFT) + *index as i64;
-                let normalized = text.to_lowercase();
-                insert.execute(params![rowid, text, normalized])?;
+            for row in rows {
+                let rowid = (id << ROW_SHIFT) + row.index as i64;
+                let normalized = row.text.to_lowercase();
+                body_insert.execute(params![rowid, row.role, row.text])?;
+                text_insert.execute(params![rowid, normalized])?;
                 short_insert.execute(params![rowid, short_grams(&normalized)])?;
             }
         }
         tx.commit()
     }
 
-    /// 合并 FTS 段并 VACUUM（会持锁数秒，只在大批量重建后调用）
+    /// 合并两张 FTS 表的段并 VACUUM（`message_body` 是普通表，由 VACUUM 整理；
+    /// 会持锁数秒，只在大批量重建后调用）
     pub fn compact(&self) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT INTO message_text (message_text) VALUES ('optimize')",
@@ -576,10 +638,11 @@ impl SessionIndex {
         // too, so this also works with SQLite's conservative variable limit.
         for chunk in selected.chunks(900) {
             task.check()?;
+            // 两张 FTS 表都是 contentless，原文只在 message_body 里
             let sql = format!(
-                "SELECT m.rowid, m.text, s.id, s.provider_id, s.source_path
-                 FROM message_text m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
-                 WHERE m.rowid IN ({})",
+                "SELECT b.id, b.text, s.id, s.provider_id, s.source_path
+                 FROM message_body b JOIN indexed_sources s ON s.id = (b.id >> {ROW_SHIFT})
+                 WHERE b.id IN ({})",
                 vec!["?"; chunk.len()].join(",")
             );
             let mut stmt = snapshot.prepare(&sql)?;
@@ -633,15 +696,16 @@ impl SessionIndex {
     }
 }
 
+/// 删除一个来源在三张正文表里的全部行（同一个 rowid 区间）
 fn delete_rows(conn: &Connection, source_id: i64) -> rusqlite::Result<()> {
-    conn.execute(
+    let (start, end) = (source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT);
+    for sql in [
         "DELETE FROM message_short WHERE rowid >= ?1 AND rowid < ?2",
-        params![source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT],
-    )?;
-    conn.execute(
         "DELETE FROM message_text WHERE rowid >= ?1 AND rowid < ?2",
-        params![source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT],
-    )?;
+        "DELETE FROM message_body WHERE id >= ?1 AND id < ?2",
+    ] {
+        conn.execute(sql, params![start, end])?;
+    }
     Ok(())
 }
 
@@ -1223,7 +1287,7 @@ fn index_changed_source(
     stored: Option<StoredFingerprint>,
     fingerprint: StoredFingerprint,
     load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
-    replace: impl FnOnce(&[(usize, String)]) -> Result<(), String>,
+    replace: impl FnOnce(&[MessageRow]) -> Result<(), String>,
 ) -> bool {
     if stored == Some(fingerprint) {
         return false;
@@ -1260,11 +1324,19 @@ mod tests {
         }
     }
 
-    fn rows(texts: &[&str]) -> Vec<(usize, String)> {
+    fn row(index: usize, text: impl Into<String>) -> MessageRow {
+        MessageRow {
+            index,
+            role: "user",
+            text: text.into(),
+        }
+    }
+
+    fn rows(texts: &[&str]) -> Vec<MessageRow> {
         texts
             .iter()
             .enumerate()
-            .map(|(i, text)| (i, text.to_string()))
+            .map(|(i, text)| row(i, *text))
             .collect()
     }
 
@@ -1615,9 +1687,21 @@ mod tests {
         assert_eq!(
             message_rows(&messages),
             vec![
-                (0, "问一下跑马灯".to_string()),
-                (2, "第一段\n第二段".to_string()),
-                (4, "旧格式正文".to_string()),
+                MessageRow {
+                    index: 0,
+                    role: "user",
+                    text: "问一下跑马灯".to_string()
+                },
+                MessageRow {
+                    index: 2,
+                    role: "assistant",
+                    text: "第一段\n第二段".to_string()
+                },
+                MessageRow {
+                    index: 4,
+                    role: "assistant",
+                    text: "旧格式正文".to_string()
+                },
             ]
         );
     }
@@ -1630,7 +1714,10 @@ mod tests {
             None,
             vec![SessionBlock::text(long)],
         )];
-        assert_eq!(message_rows(&messages)[0].1.chars().count(), MAX_ROW_CHARS);
+        assert_eq!(
+            message_rows(&messages)[0].text.chars().count(),
+            MAX_ROW_CHARS
+        );
     }
 
     #[test]
@@ -1664,10 +1751,9 @@ mod tests {
     #[test]
     fn unicode_nonmatches_do_not_exhaust_the_hit_budget() {
         let mut index = SessionIndex::open_in_memory().unwrap();
-        let mut messages: Vec<(usize, String)> = (0..MAX_HIT_ROWS as usize)
-            .map(|i| (i, "ſabc".into()))
-            .collect();
-        messages.push((MAX_HIT_ROWS as usize, "sab target".into()));
+        let mut messages: Vec<MessageRow> =
+            (0..MAX_HIT_ROWS as usize).map(|i| row(i, "ſabc")).collect();
+        messages.push(row(MAX_HIT_ROWS as usize, "sab target"));
         index
             .replace_source("codex", "/synthetic", fp(1), &messages)
             .unwrap();
@@ -1898,8 +1984,8 @@ mod tests {
                 &rows(&["needle xy Éclair target"]),
             )
             .unwrap();
-        let noise: Vec<(usize, String)> = (0..MAX_HIT_ROWS as usize + 5)
-            .map(|i| (i, "needle xy Éclair".to_string()))
+        let noise: Vec<MessageRow> = (0..MAX_HIT_ROWS as usize + 5)
+            .map(|i| row(i, "needle xy Éclair"))
             .collect();
         index
             .replace_source("claude", "/claude.jsonl", fp(1), &noise)
@@ -2103,7 +2189,7 @@ mod tests {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        for table in ["message_short", "message_text"] {
+        for table in ["message_short", "message_body"] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(INDEX_FILE);
             let mut index = SessionIndex::open(&path).unwrap();
@@ -2149,7 +2235,7 @@ mod tests {
         index
             .conn
             .execute(
-                "DELETE FROM message_text WHERE rowid = (SELECT MAX(rowid) FROM message_text)",
+                "DELETE FROM message_body WHERE id = (SELECT MAX(id) FROM message_body)",
                 [],
             )
             .unwrap();
@@ -2260,15 +2346,53 @@ mod tests {
         assert!(!path.exists());
     }
 
+    fn source_id(index: &SessionIndex, source_path: &str) -> i64 {
+        index
+            .conn
+            .query_row(
+                "SELECT id FROM indexed_sources WHERE source_path = ?1",
+                [source_path],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    /// 一个来源在 message_body、message_text、message_short 里各有几行
+    fn content_rows(index: &SessionIndex, source_id: i64) -> [i64; 3] {
+        [
+            "SELECT count(*) FROM message_body WHERE id >= ?1 AND id < ?2",
+            "SELECT count(*) FROM message_text WHERE rowid >= ?1 AND rowid < ?2",
+            "SELECT count(*) FROM message_short WHERE rowid >= ?1 AND rowid < ?2",
+        ]
+        .map(|sql| {
+            index
+                .conn
+                .query_row(
+                    sql,
+                    params![source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        })
+    }
+
     #[test]
     fn replace_and_remove_only_touch_one_source() {
         let mut index = SessionIndex::open_in_memory().unwrap();
         index
-            .replace_source("codex", "/a.jsonl", fp(1), &rows(&["old words"]))
+            .replace_source(
+                "codex",
+                "/a.jsonl",
+                fp(1),
+                &rows(&["old words", "old filler"]),
+            )
             .unwrap();
         index
             .replace_source("codex", "/b.jsonl", fp(1), &rows(&["old words too"]))
             .unwrap();
+        let (a, b) = (source_id(&index, "/a.jsonl"), source_id(&index, "/b.jsonl"));
+        assert_eq!(content_rows(&index, a), [2, 2, 2]);
+        assert_eq!(content_rows(&index, b), [1, 1, 1]);
 
         index
             .replace_source("codex", "/a.jsonl", fp(2), &rows(&["new words"]))
@@ -2277,19 +2401,229 @@ mod tests {
             index.stored_fingerprint("codex", "/a.jsonl").unwrap(),
             Some(fp(2))
         );
+        // 三张表里 /a 的旧行一起换掉，/b 原样不动
+        assert_eq!(content_rows(&index, a), [1, 1, 1]);
+        assert_eq!(content_rows(&index, b), [1, 1, 1]);
+        let body: Vec<String> = {
+            let mut stmt = index
+                .conn
+                .prepare("SELECT text FROM message_body ORDER BY id")
+                .unwrap();
+            let texts = stmt.query_map([], |row| row.get(0)).unwrap();
+            texts.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(body, ["new words", "old words too"]);
         let hits = index.search("old words", None, 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].source_path, "/b.jsonl");
+        let hits = index.search("ol", None, 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].source_path, "/b.jsonl");
 
         index.remove_source("codex", "/b.jsonl").unwrap();
         assert!(index.search("old words", None, 10).unwrap().is_empty());
         assert_eq!(index.stored_fingerprint("codex", "/b.jsonl").unwrap(), None);
+        assert_eq!(content_rows(&index, a), [1, 1, 1]);
+        assert_eq!(content_rows(&index, b), [0, 0, 0]);
 
         let keep: HashSet<(String, String)> = HashSet::new();
         index
             .retain_sources(&keep, &HashSet::from(["claude".into(), "codex".into()]))
             .unwrap();
         assert!(index.search("new words", None, 10).unwrap().is_empty());
+        assert_eq!(content_rows(&index, a), [0, 0, 0]);
+    }
+
+    /// `PRAGMA table_info` 里每列的（名字、类型、NOT NULL、主键序号）
+    fn columns(conn: &Connection, table: &str) -> Vec<(String, String, bool, i64)> {
+        let mut stmt = conn
+            .prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")
+            .unwrap();
+        let columns = stmt
+            .query_map([table], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap();
+        columns.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn schema_v5_stores_body_once_and_indexes_normalized_first() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        let version: i64 = index
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 5);
+
+        let messages = vec![
+            SessionMessage::from_blocks("user", None, vec![SessionBlock::text("Deploy 代理 ΟΣ")]),
+            SessionMessage {
+                role: "tool".into(),
+                content: "工具输出".into(),
+                ..SessionMessage::default()
+            },
+            SessionMessage::from_blocks("assistant", None, vec![SessionBlock::text("Done 完成")]),
+        ];
+        index
+            .replace_source("codex", "/a.jsonl", fp(1), &message_rows(&messages))
+            .unwrap();
+        let id = source_id(&index, "/a.jsonl");
+
+        // 正文只在 message_body 里存一份：每条消息一行，带角色，原文不做大小写折叠
+        let body: Vec<(i64, String, String)> = {
+            let mut stmt = index
+                .conn
+                .prepare("SELECT id, role, text FROM message_body ORDER BY id")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(
+            body,
+            [
+                (id << ROW_SHIFT, "user".into(), "Deploy 代理 ΟΣ".into()),
+                (
+                    (id << ROW_SHIFT) + 2,
+                    "assistant".into(),
+                    "Done 完成".into()
+                ),
+            ]
+        );
+
+        // message_text 是 contentless 表，只有 normalized 一列（被索引列就是首列）
+        assert_eq!(
+            columns(&index.conn, "message_text"),
+            [("normalized".into(), String::new(), false, 0)]
+        );
+        let tables: HashSet<String> = {
+            let mut stmt = index
+                .conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+                .unwrap();
+            let names = stmt.query_map([], |row| row.get(0)).unwrap();
+            names.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        for shadow in ["message_text_content", "message_short_content"] {
+            assert!(!tables.contains(shadow), "{shadow} must not exist");
+        }
+        let stored: Vec<Option<String>> = {
+            let mut stmt = index
+                .conn
+                .prepare("SELECT normalized FROM message_text ORDER BY rowid")
+                .unwrap();
+            let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(stored, [None, None], "contentless FTS keeps no text");
+        // 三张正文表的 rowid 一致
+        for table in ["message_text", "message_short"] {
+            let rowids: Vec<i64> = {
+                let mut stmt = index
+                    .conn
+                    .prepare(&format!("SELECT rowid FROM {table} ORDER BY rowid"))
+                    .unwrap();
+                let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+                rows.collect::<rusqlite::Result<_>>().unwrap()
+            };
+            assert_eq!(rowids, [id << ROW_SHIFT, (id << ROW_SHIFT) + 2], "{table}");
+        }
+
+        // 搜索仍按 normalized 匹配，摘录来自 message_body 的原文
+        let hits = index.search("deploy 代理 ος", None, 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].snippets[0].text, "Deploy 代理 ΟΣ");
+        let hits = index.search("完成", None, 10).unwrap();
+        assert_eq!(hits[0].snippets[0].message_index, 2);
+        assert_eq!(hits[0].snippets[0].text, "Done 完成");
+
+        // 其余各表的列与 spec「设计 1」一致
+        let column = |name: &str, ty: &str, not_null: bool, pk: i64| {
+            (name.to_string(), ty.to_string(), not_null, pk)
+        };
+        assert_eq!(
+            columns(&index.conn, "message_body"),
+            [
+                column("id", "INTEGER", false, 1),
+                column("role", "TEXT", true, 0),
+                column("text", "TEXT", true, 0),
+            ]
+        );
+        assert_eq!(
+            columns(&index.conn, "indexed_sources"),
+            [
+                column("id", "INTEGER", false, 1),
+                column("provider_id", "TEXT", true, 0),
+                column("source_path", "TEXT", true, 0),
+                column("modified_ns", "INTEGER", false, 0),
+                column("len", "INTEGER", true, 0),
+            ]
+        );
+        assert_eq!(
+            columns(&index.conn, "session_meta"),
+            [
+                column("provider_id", "TEXT", true, 1),
+                column("session_id", "TEXT", true, 2),
+                column("source_path", "TEXT", true, 3),
+                column("title", "TEXT", false, 0),
+                column("summary", "TEXT", false, 0),
+                column("project_dir", "TEXT", false, 0),
+                column("created_at", "INTEGER", false, 0),
+                column("last_active_at", "INTEGER", false, 0),
+                column("resume_command", "TEXT", false, 0),
+                column("list_modified_ns", "INTEGER", false, 0),
+                column("list_len", "INTEGER", false, 0),
+            ]
+        );
+        assert_eq!(
+            columns(&index.conn, "index_state"),
+            [
+                column("key", "TEXT", true, 1),
+                column("value", "INTEGER", true, 0),
+            ]
+        );
+        let source_path_default: Option<String> = index
+            .conn
+            .query_row(
+                "SELECT dflt_value FROM pragma_table_info('session_meta')
+                 WHERE name = 'source_path'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(source_path_default.as_deref(), Some("''"));
+        let indexes: Vec<(String, String)> = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT name, sql FROM sqlite_master
+                     WHERE type = 'index' AND tbl_name = 'session_meta' AND sql IS NOT NULL
+                     ORDER BY name",
+                )
+                .unwrap();
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(indexes.len(), 2);
+        assert_eq!(indexes[0].0, "session_meta_active");
+        assert!(indexes[0].1.contains("(last_active_at DESC)"));
+        assert_eq!(indexes[1].0, "session_meta_source");
+        assert!(indexes[1].1.contains("(provider_id, source_path)"));
+        for (table, without_rowid) in [("session_meta", true), ("index_state", true)] {
+            let sql: String = index
+                .conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(sql.contains("WITHOUT ROWID"), without_rowid, "{table}");
+        }
     }
 
     #[test]
@@ -2445,7 +2779,7 @@ mod tests {
         let mut index = SessionIndex::open_in_memory().unwrap();
         let rows: Vec<_> = (0..5000)
             .map(|i| {
-                (
+                row(
                     i,
                     format!(
                         "{} {}",
@@ -2468,7 +2802,7 @@ mod tests {
             let count: i64 = index
                 .conn
                 .query_row(
-                    "SELECT count(*) FROM message_text WHERE instr(normalized, '代理') > 0",
+                    "SELECT count(*) FROM message_body WHERE instr(text, '代理') > 0",
                     [],
                     |row| row.get(0),
                 )
@@ -2495,5 +2829,142 @@ mod tests {
             "compacted pages (4096 bytes): with short index {with_short}, trigram only {}",
             pages()
         );
+    }
+
+    /// 合成正文：中英混排、长短不一，固定种子保证 v4 与 v5 用的是同一批数据。
+    /// 词频按偏斜分布抽取，消息平均约 300 字符（实测数据为 30.4MB / 110,099 条）。
+    fn synthetic_sessions(sessions: usize, messages: usize) -> Vec<Vec<MessageRow>> {
+        const CHINESE: &str =
+            "的 是 在 不 了 有 和 我们 这个 需要 一下 可以 没有 什么 问题 现在 已经 然后 \
+            因为 所以 如果 但是 还是 修改 文件 代码 函数 测试 构建 部署 配置 模型 会话 索引 搜索 \
+            正文 数据 数据库 表结构 版本 迁移 重建 缓存 请求 响应 超时 重试 错误 日志 提交 分支 \
+            合并 发布 用户 界面 设置 开关 权限 路径 目录 命令 参数 结果 返回 检查 验证 优化 方案 \
+            性能 体积 压缩 查询 排序 截断 摘录 高亮 进程 线程 事务 锁 租约 心跳 同步 增量 全量";
+        const ENGLISH: &str = "the to a of and is in it for that this on with be you can \
+            fn let mut pub impl struct use self return if else match Ok Err Some None \
+            Result Option String Vec deploy session index search config provider error build \
+            release commit branch merge test cargo rust tauri sqlite query token model claude \
+            codex proxy request response timeout retry cache schema version migration async await";
+        let chinese: Vec<&str> = CHINESE.split_whitespace().collect();
+        let english: Vec<&str> = ENGLISH.split_whitespace().collect();
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % bound as u64) as usize
+        };
+        (0..sessions)
+            .map(|_| {
+                (0..messages)
+                    .map(|index| {
+                        // 大多数消息很短，少数很长
+                        let target = match next(10) {
+                            0..=5 => 10 + next(140),
+                            6..=8 => 150 + next(450),
+                            _ => 600 + next(1900),
+                        };
+                        let mut text = String::new();
+                        while text.chars().count() < target {
+                            // 两个均匀数相乘再缩放：靠前的词更常见
+                            let (words, separator) = if next(3) == 0 {
+                                (&chinese, "")
+                            } else {
+                                (&english, " ")
+                            };
+                            let n = words.len();
+                            text.push_str(words[next(n) * next(n) / n]);
+                            text.push_str(separator);
+                            match next(40) {
+                                0 => write!(text, "{} ", next(10_000)).unwrap(),
+                                1 => text.push('\n'),
+                                2 => text.push('，'),
+                                _ => {}
+                            }
+                        }
+                        MessageRow {
+                            index,
+                            role: if index % 2 == 0 { "user" } else { "assistant" },
+                            text,
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "manual index size benchmark"]
+    fn benchmark_index_size() {
+        let sessions = synthetic_sessions(250, 100);
+        let chars: usize = sessions.iter().flatten().map(|row| row.text.len()).sum();
+
+        // v4 结构：正文与 normalized 都存进 message_text，normalized 不在首列
+        let v4 = Connection::open_in_memory().unwrap();
+        v4.execute_batch(
+            "CREATE TABLE indexed_sources (
+                 id INTEGER PRIMARY KEY,
+                 provider_id TEXT NOT NULL,
+                 source_path TEXT NOT NULL,
+                 modified_ns INTEGER,
+                 len INTEGER NOT NULL,
+                 UNIQUE (provider_id, source_path)
+             );
+             CREATE VIRTUAL TABLE message_text
+                 USING fts5(text UNINDEXED, normalized, tokenize = 'trigram case_sensitive 1');
+             CREATE VIRTUAL TABLE message_short USING fts5(
+                 grams, content='', contentless_delete=1, detail=none, tokenize='ascii');",
+        )
+        .unwrap();
+        for (source, rows) in sessions.iter().enumerate() {
+            v4.execute(
+                "INSERT INTO indexed_sources (provider_id, source_path, modified_ns, len)
+                 VALUES ('codex', ?1, 1, 1)",
+                [format!("/bench/{source}")],
+            )
+            .unwrap();
+            let id = v4.last_insert_rowid();
+            for row in rows {
+                let rowid = (id << ROW_SHIFT) + row.index as i64;
+                let normalized = row.text.to_lowercase();
+                v4.execute(
+                    "INSERT INTO message_text (rowid, text, normalized) VALUES (?1, ?2, ?3)",
+                    params![rowid, row.text, normalized],
+                )
+                .unwrap();
+                v4.execute(
+                    "INSERT INTO message_short (rowid, grams) VALUES (?1, ?2)",
+                    params![rowid, short_grams(&normalized)],
+                )
+                .unwrap();
+            }
+        }
+        v4.execute_batch(
+            "INSERT INTO message_text (message_text) VALUES ('optimize');
+             INSERT INTO message_short (message_short) VALUES ('optimize');
+             VACUUM;",
+        )
+        .unwrap();
+
+        let mut v5 = SessionIndex::open_in_memory().unwrap();
+        for (source, rows) in sessions.iter().enumerate() {
+            v5.replace_source("codex", &format!("/bench/{source}"), fp(1), rows)
+                .unwrap();
+        }
+        v5.compact().unwrap();
+
+        let pages = |conn: &Connection| {
+            conn.query_row("PRAGMA page_count", [], |row| row.get::<_, u64>(0))
+                .unwrap()
+        };
+        let (v4_pages, v5_pages) = (pages(&v4), pages(&v5.conn));
+        eprintln!(
+            "{} sessions, {} messages, {chars} bytes of text; compacted pages (4096 bytes): \
+             v4 {v4_pages}, v5 {v5_pages} ({:.1}% of v4)",
+            sessions.len(),
+            sessions.iter().map(Vec::len).sum::<usize>(),
+            v5_pages as f64 * 100.0 / v4_pages as f64
+        );
+        assert!(v5_pages * 4 <= v4_pages * 3, "v5 must be at most 75% of v4");
     }
 }
