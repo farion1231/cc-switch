@@ -335,6 +335,26 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
                     defaultValue: "设置开机自启失败",
                   }),
                 );
+                const prevLaunchOnStartup =
+                  prevSettings?.launchOnStartup ?? false;
+                const revertedPayload: Settings = {
+                  ...payload,
+                  launchOnStartup: prevLaunchOnStartup,
+                };
+                try {
+                  await saveMutation.mutateAsync(revertedPayload);
+                  latestAutoSaveRef.current = {
+                    ...mergedSettings,
+                    launchOnStartup: prevLaunchOnStartup,
+                  };
+                  lastPersistedRef.current = revertedPayload;
+                  updateSettings({ launchOnStartup: prevLaunchOnStartup });
+                } catch (revertError) {
+                  console.error(
+                    "Failed to revert launchOnStartup:",
+                    revertError,
+                  );
+                }
               }
             }
 
@@ -422,6 +442,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       saveMutation,
       syncClaudePluginIfChanged,
       t,
+      updateSettings,
     ],
   );
 
@@ -467,7 +488,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         // 只在开机自启状态真正改变时调用系统 API
         if (
           payload.launchOnStartup !== undefined &&
-          payload.launchOnStartup !== data?.launchOnStartup
+          payload.launchOnStartup !== prevSettings?.launchOnStartup
         ) {
           try {
             await settingsApi.setAutoLaunch(payload.launchOnStartup);
@@ -478,6 +499,18 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
                 defaultValue: "设置开机自启失败",
               }),
             );
+            const prevLaunchOnStartup = prevSettings?.launchOnStartup ?? false;
+            const revertedPayload: Settings = {
+              ...payload,
+              launchOnStartup: prevLaunchOnStartup,
+            };
+            try {
+              await saveMutation.mutateAsync(revertedPayload);
+              lastPersistedRef.current = revertedPayload;
+              updateSettings({ launchOnStartup: prevLaunchOnStartup });
+            } catch (revertError) {
+              console.error("Failed to revert launchOnStartup:", revertError);
+            }
           }
         }
 
@@ -663,6 +696,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       setRequiresRestart,
       syncClaudePluginIfChanged,
       t,
+      updateSettings,
     ],
   );
 
