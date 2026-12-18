@@ -293,6 +293,19 @@ describe("UsageHeatmap inline drawer & Shift+click range selection", () => {
     expect(screen.getByText("usage.heatmap.rangeHint")).toBeInTheDocument();
   });
 
+  it("shows small USD costs consistently in the tooltip and drawer", () => {
+    hoisted.trends = [makeStat(recentA, { totalCost: "0.000012" })];
+    render(<UsageHeatmap metric="cost" refreshIntervalMs={0} />);
+
+    const cell = getDayCell(recentA);
+    fireEvent.mouseEnter(cell);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("$0.000012");
+    fireEvent.click(cell);
+    expect(screen.getByTestId("usage-heatmap-drawer")).toHaveTextContent(
+      "$0.000012",
+    );
+  });
+
   it("expands inline drawer on day click and toggles closed on second click", () => {
     render(<UsageHeatmap metric="tokens" refreshIntervalMs={0} />);
 

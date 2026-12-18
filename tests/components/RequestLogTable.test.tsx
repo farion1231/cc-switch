@@ -482,7 +482,7 @@ describe("RequestLogTable optional columns", () => {
     expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
   });
 
-  it("renders cache write, hit rate, total time and status code", () => {
+  it("renders six-decimal costs, cache write, hit rate, total time and status code", () => {
     useRequestLogsMock.mockReturnValue({
       data: {
         data: [
@@ -495,6 +495,7 @@ describe("RequestLogTable optional columns", () => {
             freshInputTokens: 200,
             cacheCreationTokens: 800,
             cacheReadTokens: 9_000,
+            totalCostUsd: "0.0000126",
             latencyMs: 12_340,
             statusCode: 200,
           },
@@ -554,6 +555,7 @@ describe("RequestLogTable optional columns", () => {
     }
 
     const claude = cellsOf("claude");
+    expect(claude("usage.cost")).toHaveTextContent("$0.000013");
     expect(claude("usage.logColumns.cacheWrite")).toHaveTextContent("800");
     expect(claude("usage.logColumns.hitRate")).toHaveTextContent("90.0%");
     expect(claude("usage.logColumns.duration")).toHaveTextContent("12.3s");

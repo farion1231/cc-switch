@@ -117,7 +117,7 @@ function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
 function useDetailSections(request: RequestLog) {
   const { t, i18n } = useTranslation();
   const { money, moneyTitle } = useMoneyFormat();
-  const usd = (value: string) => money(value, 4);
+  const usd = (value: string) => money(value, 6);
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
   const freshInput = request.freshInputTokens;
   const isCacheInclusive = request.inputTokens !== freshInput;

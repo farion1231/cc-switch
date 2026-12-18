@@ -688,7 +688,7 @@ export function UsageHeatmap({
       : "";
   const drawerCostDigits =
     drawerSummary && drawerSummary.cost > 0 && drawerSummary.cost < 0.01
-      ? 4
+      ? 6
       : 2;
 
   return (
@@ -790,7 +790,7 @@ export function UsageHeatmap({
                         isDayInHeatmapRange(cell.date, previewRange) &&
                         !isSelected;
                       const cellCostDigits =
-                        cell.cost > 0 && cell.cost < 0.01 ? 4 : 2;
+                        cell.cost > 0 && cell.cost < 0.01 ? 6 : 2;
                       return (
                         <button
                           key={cell.key}

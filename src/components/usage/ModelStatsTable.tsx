@@ -117,7 +117,7 @@ export function ModelStatsTable({
                       usageTable.groupGap,
                       "font-medium",
                     )}
-                    title={`${moneyTitle(stat.totalCost, 6)} · ${t("usage.avgCost")} ${money(stat.avgCostPerRequest, 4)}`}
+                    title={`${moneyTitle(stat.totalCost, 6)} · ${t("usage.avgCost")} ${money(stat.avgCostPerRequest, 6)}`}
                   >
                     {money(stat.totalCost, 2)}
                   </td>
