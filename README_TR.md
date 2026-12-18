@@ -90,6 +90,11 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
+<td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için ModelGo'ya teşekkürler! ModelGo, tek noktadan hizmet veren bir yapay zeka model toplama platformudur. Tek bir API anahtarıyla Claude, GPT, Gemini, DeepSeek ve diğer popüler modellerin yanı sıra görsel, ses ve video modellerine de erişirsiniz. OpenAI ve Anthropic protokolleriyle uyumludur; Claude Code, Codex ve Cursor gibi araçlara sorunsuz bağlanır. %99,99 hizmet erişilebilirliği ve 7/24 teknik destek sunar. Her çağrının ücreti tek tek görüntülenebilir; görsel bir gösterge paneli ile bütçe ve harcama limiti yönetimi de vardır. 🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">Bu bağlantı</a> üzerinden kaydolun, en yeni DeepSeek V4.1 Flash'ı (1214 sürümü) %50 indirimle kullanın ve ilk yüklemenizde 25 $'a varan bonus kazanın!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için OpenModel'e teşekkürler! OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan istemciye özel indirimler sunar ve geliştiricilerin çalışma biçimlerini değiştirmeden API maliyetlerini düşürmesine yardımcı olur. OpenModel API anahtarınızı bağlayın ve Codex ya da Claude Code'u her zamanki gibi kullanmaya devam edin — desteklenen istemciler otomatik algılanır ve indirimli rotalar, ek parametre ya da elle yönlendirme gerekmeden uygulanır. Ayrıca API anahtarı başına yedek davranışı da yapılandırabilir; indirimli bir rota geçici olarak kullanılamadığında standart fiyatla devam etmeyi ya da durmayı seçebilirsiniz. CC Switch kullanıcıları <a href="https://www.openmodel.ai?ref=cc-switch">bu bağlantıdan</a> kayıt olup <strong>"cc-switch"</strong> promosyon kodunu kullanarak ilk yüklemelerinde %10 indirim kazanabilir.</td>
 </tr>
@@ -217,11 +222,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için Right Code'a teşekkürler! Right Code; Claude Code, Codex ve Gemini gibi modeller için güvenilir biçimde yönlendirme hizmeti sunar ve kullandıkça öde ile aylık abonelik faturalandırma seçenekleri vardır. Yükleme sonrası fatura kesilebilir; kurumsal ve ekip kullanıcıları birebir özel destek alabilir. Right Code ayrıca CC Switch kullanıcılarına özel bir indirim sunar: <a href="https://www.rightapi.ai/register?aff=CCSWITCH">bu bağlantıdan</a> kayıt olun; her yüklemede ödediğiniz tutarın %5'ine denk gelen kullandıkça öde kredisi kazanırsınız.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için Cubence'e teşekkürler! Cubence; Claude Code, Codex, Gemini ve daha fazlası için aktarma hizmeti sunan, kullandıkça öde ve aylık planlar gibi esnek faturalandırma seçenekleri bulunan güvenilir ve verimli bir API aktarma hizmeti sağlayıcısıdır. Cubence, CC Switch kullanıcılarına özel indirimler sunar: <a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">bu bağlantıyı</a> kullanarak kayıt olun ve yükleme sırasında "CCSWITCH" promosyon kodunu girerek her yüklemede %10 indirim kazanın!</td>
 </tr>
@@ -229,11 +229,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 <tr>
 <td width="180"><a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch"><img src="assets/partners/logos/crazyrouter.png" alt="Crazyrouter" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için Crazyrouter'a teşekkürler! Crazyrouter, yüksek performanslı bir yapay zeka API toplama platformudur — Claude Code, Codex, Gemini CLI ve daha fazlası dahil 300'den fazla model için tek API anahtarı. Tüm modeller resmi fiyatın %55'i oranında; otomatik yük devri, akıllı yönlendirme ve sınırsız eşzamanlılıkla. Crazyrouter, CC Switch kullanıcılarına özel bir fırsat sunar: <a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch">bu bağlantıdan</a> kayıt olun ve <strong>2 $ ücretsiz kredi</strong> almak için müşteri desteğiyle iletişime geçin; ayrıca ilk yüklemenizde `CCSWITCH` promosyon kodunu girerek ekstra <strong>%30 bonus kredi</strong> kazanın! </td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://www.dmxapi.cn/register?aff=bUHu"><img src="assets/partners/logos/dmx-en.jpg" alt="DMXAPI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için DMXAPI'ye teşekkürler! DMXAPI, 200'den fazla kurumsal kullanıcıya küresel büyük model API hizmetleri sunar. Tüm küresel modeller için tek API anahtarı. Özellikler: anında fatura, sınırsız eşzamanlılık, 0,15 $'dan başlayan fiyatlar, 7/24 teknik destek. GPT/Claude/Gemini hepsinde %32 indirim, yerli modellerde %20-50 indirim, Claude Code'a özel modellerde %66 indirim! <a href="https://www.dmxapi.cn/register?aff=bUHu">Buradan kayıt olun</a></td>
 </tr>
 
 </table>

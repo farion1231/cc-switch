@@ -265,7 +265,10 @@ impl ApiFormat {
                 AppType::Claude | AppType::ClaudeDesktop | AppType::Codex | AppType::GrokBuild,
                 OpenAiResponses,
             ) => Some("openai_responses"),
-            (AppType::Claude | AppType::ClaudeDesktop, GeminiNative) => Some("gemini_native"),
+            (
+                AppType::Claude | AppType::ClaudeDesktop | AppType::Codex | AppType::GrokBuild,
+                GeminiNative,
+            ) => Some("gemini_native"),
             (AppType::Codex | AppType::GrokBuild, Anthropic) => Some("anthropic"),
             (AppType::Gemini, GeminiNative) => Some("gemini_native"),
             (AppType::Agy, GeminiNative) => Some(crate::live::project::agy::WIRE_GENAI),

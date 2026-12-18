@@ -8,6 +8,7 @@
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::codex_config::{
     active_provider_str, extract_codex_base_url, is_anthropic_wire_api, is_chat_wire_api,
+    is_gemini_native_wire_api,
 };
 use crate::provider::{CodexChatReasoningConfig, Provider};
 use crate::proxy::error::ProxyError;
@@ -196,14 +197,47 @@ pub fn codex_provider_uses_anthropic(provider: &Provider) -> bool {
 }
 
 pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint: &str) -> bool {
-    let path = endpoint
-        .split_once('?')
-        .map_or(endpoint, |(path, _query)| path);
+    is_codex_responses_endpoint(endpoint) && codex_provider_uses_anthropic(provider)
+}
 
-    matches!(
-        path,
-        "/responses" | "/v1/responses" | "/responses/compact" | "/v1/responses/compact"
-    ) && codex_provider_uses_anthropic(provider)
+/// Whether this Codex provider's real upstream speaks the Gemini Native
+/// `generateContent` protocol. Determined solely from explicit config
+/// (`apiFormat` / `wire_api`); no base_url guessing.
+pub fn codex_provider_uses_gemini_native(provider: &Provider) -> bool {
+    if let Some(api_format) = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.api_format.as_deref())
+        .or_else(|| {
+            provider
+                .settings_config
+                .get("api_format")
+                .and_then(|v| v.as_str())
+        })
+        .or_else(|| {
+            provider
+                .settings_config
+                .get("apiFormat")
+                .and_then(|v| v.as_str())
+        })
+    {
+        return is_gemini_native_wire_api(api_format);
+    }
+
+    provider
+        .settings_config
+        .get("config")
+        .and_then(|v| v.as_str())
+        .and_then(extract_codex_wire_api_from_toml)
+        .map(|wire_api| is_gemini_native_wire_api(&wire_api))
+        .unwrap_or(false)
+}
+
+pub fn should_convert_codex_responses_to_gemini_native(
+    provider: &Provider,
+    endpoint: &str,
+) -> bool {
+    is_codex_responses_endpoint(endpoint) && codex_provider_uses_gemini_native(provider)
 }
 
 /// Whether a native-Responses Codex upstream needs Codex `namespace`/plugin
@@ -472,6 +506,9 @@ pub fn resolve_codex_catalog_tool_profile(
     }
     if codex_provider_uses_anthropic(provider) {
         return CodexCatalogToolProfile::Anthropic;
+    }
+    if codex_provider_uses_gemini_native(provider) {
+        return CodexCatalogToolProfile::GeminiNative;
     }
 
     // Defensive fallback for providers saved in SQLite before their preset
@@ -1130,6 +1167,7 @@ impl CodexAdapter {
         if let Some(env) = provider.settings_config.get("env") {
             if let Some(key) = env
                 .get("OPENAI_API_KEY")
+                .or_else(|| env.get("GEMINI_API_KEY"))
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
@@ -1141,6 +1179,14 @@ impl CodexAdapter {
         // 2. 尝试从 auth 中获取 (Codex CLI 格式)
         if let Some(auth) = provider.settings_config.get("auth") {
             if let Some(key) = crate::codex_config::extract_codex_auth_api_key(auth) {
+                return Some(key.to_string());
+            }
+            if let Some(key) = auth
+                .get("GEMINI_API_KEY")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+            {
                 return Some(key.to_string());
             }
         }
@@ -1283,6 +1329,19 @@ impl ProviderAdapter for CodexAdapter {
             ));
         }
 
+        if codex_provider_uses_gemini_native(provider) {
+            let key = self.extract_key(provider)?;
+            if key.starts_with("ya29.") || key.starts_with('{') {
+                return match super::gemini::GeminiAdapter::new().parse_oauth_credentials(&key) {
+                    Some(creds) if !creds.access_token.is_empty() => {
+                        Some(AuthInfo::with_access_token(key, creds.access_token))
+                    }
+                    _ => Some(AuthInfo::new(key, AuthStrategy::GoogleOAuth)),
+                };
+            }
+            return Some(AuthInfo::new(key, AuthStrategy::Google));
+        }
+
         // Anthropic upstream: the auth field is chosen by the user in the UI (meta.apiKeyField).
         //   ANTHROPIC_API_KEY    → x-api-key (AuthStrategy::Anthropic)
         //   ANTHROPIC_AUTH_TOKEN → Authorization: Bearer (default, AuthStrategy::Bearer)
@@ -1356,6 +1415,25 @@ impl ProviderAdapter for CodexAdapter {
                 http::HeaderName::from_static("x-api-key"),
                 auth_header_value(&auth.api_key)?,
             )]);
+        }
+        if auth.strategy == AuthStrategy::Google {
+            return Ok(vec![(
+                http::HeaderName::from_static("x-goog-api-key"),
+                auth_header_value(&auth.api_key)?,
+            )]);
+        }
+        if auth.strategy == AuthStrategy::GoogleOAuth {
+            let token = auth.access_token.as_ref().unwrap_or(&auth.api_key);
+            return Ok(vec![
+                (
+                    http::HeaderName::from_static("authorization"),
+                    auth_header_value(&format!("Bearer {token}"))?,
+                ),
+                (
+                    http::HeaderName::from_static("x-goog-api-client"),
+                    http::HeaderValue::from_static("GeminiCLI/1.0"),
+                ),
+            ]);
         }
         Ok(vec![(
             http::HeaderName::from_static("authorization"),

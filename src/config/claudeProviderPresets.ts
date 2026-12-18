@@ -386,6 +386,29 @@ export const providerPresets: ProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 官方 CC Switch 接入文档（modelgo.ai/docs/agents/cc-switch）：base 用根地址，
+    // 不带 /v1。目录里 Claude ID 用点号（claude-sonnet-5.5，非 5-5），没有 Haiku
+    // （modelgo.ai/models，2026-12-16），故四档全部写明、Haiku 指向 Sonnet
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.modelgo.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5.5",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
@@ -1053,8 +1076,6 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
   },
@@ -1110,8 +1131,6 @@ export const providerPresets: ProviderPreset[] = [
     // 请求地址候选（用于地址管理/测速），用户可自行选择/覆盖
     endpointCandidates: ["https://www.dmxapi.cn", "https://api.dmxapi.cn"],
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "dmxapi", // 促销信息 i18n key
     icon: "dmxapi",
   },
   {
@@ -2449,7 +2468,8 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_SONNET_MODEL: "muse-spark-1.3[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "muse-spark-1.3[1m]",
         CLAUDE_CODE_SUBAGENT_MODEL: "muse-spark-1.3[1m]",
-        // 非第一方 host 默认关闭 MCP 工具搜索，官方要求打开
+        // 官方文档要求打开 MCP 工具搜索：Claude Code 2.1.304 起已默认开启，
+        // 更早的版本在非第一方 host 下默认关闭
         ENABLE_TOOL_SEARCH: "true",
         // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理：两款模型
         // 窗口均为 1048576（dev.meta.ai/docs/models.md），各档带 [1m]（表单
@@ -3166,6 +3186,27 @@ export const providerPresets: ProviderPreset[] = [
     endpointCandidates: ["https://api.commandcode.ai/provider"],
     modelsUrl: "https://api.commandcode.ai/provider/v1/models",
     icon: "commandcode",
+  },
+  {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 官方指南 openkodo.ai/guides/claude-code：base 用根地址，不带 /v1。
+    // Claude 型号要 Go（仅 Haiku）/ Pro 才有，Lite 调用会 403，故四档都用
+    // 每档套餐都含的 DeepSeek V4.1 Flash；Lite 真 Key 实测通过（2026-12-16）
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.openkodo.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash-1214[1m]",
+      },
+    },
+    category: "third_party",
+    endpointCandidates: ["https://api.openkodo.ai"],
+    icon: "openkodo",
   },
   {
     name: "模力方舟",

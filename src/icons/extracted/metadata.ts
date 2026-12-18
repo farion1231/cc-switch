@@ -821,6 +821,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["chatglm", "glm"],
     defaultColor: "#0F62FE",
   },
+  openkodo: {
+    name: "openkodo",
+    displayName: "OpenKodo",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["openkodo", "open kodo", "kodo", "aggregator", "gateway"],
+    defaultColor: "currentColor",
+  },
   openrouter: {
     name: "openrouter",
     displayName: "OpenRouter",
@@ -1206,6 +1214,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     shape: "tile",
     keywords: ["modelflare", "model flare", "aggregator", "gateway", "relay"],
+    defaultColor: "currentColor",
+  },
+  modelgo: {
+    name: "modelgo",
+    displayName: "ModelGo",
+    category: "ai-provider",
+    keywords: ["modelgo", "model go", "aggregator", "gateway"],
     defaultColor: "currentColor",
   },
   dit: {

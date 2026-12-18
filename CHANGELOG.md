@@ -5,6 +5,82 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.57] - 2026-12-17
+
+Kimi presets move to K3.1 Pro before Kimi For Coding drops `k3` and `k3-256k` from its plan on 2026-12-18 20:00 (UTC+8); saved providers are not changed. Codex Persistent Mode no longer breaks the upstream prompt cache on Chat and Anthropic conversions. The Apps page updates CLIs in custom npm directories in place and detects DeepSeek Harness Desktop with its bundled CLI. Model prices and metadata can come from modelinfo.dev instead of models.dev, and the quota pace indicators can be turned off. Other changes remove two obsolete Claude Code toggles, add the ModelGo and OpenKodo presets, correct built-in Qwen and StepFun prices, read loosely typed usage numbers from Chat upstreams, stop replaying POST requests that may already have been delivered, and let long menus and dialogs scroll.
+
+**Stats**: 36 commits | 163 files changed | +9588 insertions | -1709 deletions
+
+### Added
+
+- **modelinfo.dev as a Pricing Source** (#10623; 8ffd326c0, cef2d73a7): A Pricing source selector on the Pricing tab switches manual import, automatic sync and model metadata completion between models.dev (default) and modelinfo.dev. Only the selected source is downloaded, and each keeps its own model selection. Models excluded from automatic sync stay excluded after switching, and cache prices modelinfo.dev does not publish keep the stored value instead of becoming 0.
+- **DeepSeek Harness Desktop** (#10598, fixes #10567; 90266a60a): The Apps page shows the desktop app's version and install path, and links to its download page. The `dsh` CLI bundled with it is recognized and no longer offered an npm upgrade or uninstall.
+- **Quota Pace Setting** (#10677, closes #10674; 7761fd228, c425ebb13): Settings → General → Appearance → Quota pace shows the pace badges and time markers everywhere (default), in the tray only, in the app only, or nowhere.
+- **ModelGo Presets** (89102015a, 193ac16b4, 56723a5f6): Added as a sponsor for every app except Gemini CLI. Antigravity uses the OpenAI wire protocol, because the Gemini models are served over Chat Completions only; this preset has not been verified with a real key.
+- **OpenKodo Presets and Plan Usage** (4af4b48d9, a40a62c92): Presets list only the models included in every plan, and provider cards can show the 5-hour, 7-day and monthly usage.
+
+### Changed
+
+- **Kimi Presets** (b69c327f7): Codex presets for Kimi For Coding replace `k3` and `k3-256k` with `k3.1-pro` and `k3.1-pro-highspeed`; `kimi-for-coding` stays the default. Codex presets for the open platform default to `kimi-k3.1-pro`, add the HighSpeed model and keep `kimi-k3`. Open platform presets in the other apps drop the K2 models that Kimi retires at the end of December. MiniMax Code gains the Kimi K3 models.
+- **Claude Code Toggles Removed** (209cfa552, 40ada7228, refs #9442): The Tool Search and Artifact toggles no longer change anything useful, because Claude Code loads MCP tools on demand since 2.1.304 and fixed the Artifact schema in 2.1.268. Existing values are kept and stay provider-specific. The auto mode toggle now says that Claude Code's local check ends by February 16, 2027.
+- **DMXAPI Sponsorship Removed** (bd448f2ff): The README entries, promotion copy and partner flag are gone; the presets and saved providers are unchanged.
+- **Built-in Prices** (2926565cf): New rows for `mistral-large-4`, `deepseek-v4.1-flash-1214`, `minimax-m4-highspeed` and `step-5`. Several Qwen and StepFun rows are corrected to the official list prices. Prices edited by users are kept.
+- **Docs** (#10662; 15eeacc03): CONTRIBUTING lists `pnpm knip` among the pre-submit checks and the current Node version, and the Chinese manual describes where third-party Codex keys are stored correctly. The manual covers the Pricing source and Quota pace settings.
+- **Tests** (b19e77be5): The install command tests no longer depend on machine speed.
+
+### Fixed
+
+- **Prompt Cache in Codex Persistent Mode** (#10650, fixes #10649; b29d60af5): The `<current_time_reminder>` message Codex adds before nearly every request was merged into the system prompt on Chat and Anthropic conversions, which invalidated the cached prefix each time. It now stays where it appeared. Measured cache hit rate after the first request went from 35% to 95% on DeepSeek V4 Pro and from 56% to 94% on Kimi K3.
+- **Codex Replies Failing with "null"** (a6bae867c): Chat Completions chunks that carry `"error": null` are no longer treated as an upstream failure.
+- **Zero Usage from Chat Upstreams** (#10673, fixes #8791; aa8d9da17): Streamed usage written as strings, floats or null is parsed when converting Chat Completions to the Anthropic format instead of dropping the whole chunk, and an all-zero trailing chunk no longer replaces earlier usage.
+- **Tool Search in Aggregation Mode** (98567666f, refs #9442): `ENABLE_TOOL_SEARCH` set to `"false"` on any aggregated provider now turns Tool Search off for the whole list; it used to be dropped.
+- **Leftover Empty Claude Environment Variables** (f22d739bc, refs #10625): Removing the keys blanked by a switch is retried after 2, 10, 60 and 300 seconds when `settings.json` cannot be replaced, which happens on Windows while the file is in use.
+- **CLI Updates on the Apps Page** (#10630, fixes #10626; 94ce2d697, 901a45bc8, 5f62d5ee4): CLIs in custom npm prefixes and Yarn global installs are updated in place instead of getting a second copy in the default prefix. GitHub Copilot CLI pre-release versions, the official MSI and native installs are recognized, with a WinGet pre-release channel; MSI copies show the Update guide instead of an Update button. Hermes' launcher and Windows directory are recognized, mise shims are resolved, and OpenClaw installed with Homebrew shows new versions.
+- **Automatic Sync Skipped Common GPT Models** (70b2b0b65): `-healthcare` and `-legal` editions no longer take up the six slots per model family. They still sync when selected explicitly.
+- **Antigravity Quota Opened a Browser** (#10246, refs #10066; 1442f297c): When agy cannot refresh its sign-in, the background quota query no longer opens a browser or waits for the 30-second timeout; it reports the sign-in as expired.
+- **Repeated POST Requests** (#10642; 17aca2bed): On direct upstream connections, a POST that may already have been delivered is no longer sent again at the transport level. Provider failover is unchanged.
+- **Stalled Upstream Error Bodies** (#10641; 334d06ff2): Reading an upstream error body is limited to 10 seconds, so a stalled body no longer blocks failover.
+- **Status Codes from Local Routing** (#10661; eb04ad7d5): Request bodies that are not valid JSON return 400 instead of 500, and logged statuses for oversized bodies match the actual response.
+- **Universal Provider Sync Failures** (#10664; 815d27005, 0cefa5d9d): When duplicating or editing a universal provider saves but fails to sync, a warning is shown and the list is refreshed, instead of reporting that the whole action failed.
+- **Database Restore** (#10643; 792a5afbe, ea7bd2f57): A restore that succeeds but cannot sync to the app configs shows a warning with the safety backup ID, and toasts keep their line breaks.
+- **Long Menus and Dialogs** (a66f88621, c0ec2d700, refs #10631, #10652): Dropdown menus taller than the window scroll, and the prompt copy and session delete dialogs keep their buttons visible in short windows.
+
+## [4.0.56] - 2026-12-15
+
+The Apps page now installs CLIs from any official channel and manages each installed copy on its own: it shows where every copy came from, lets you choose the copy CC Switch uses, and upgrades or uninstalls it with the package manager that installed it. Provider forms no longer grey out Save; they mark every problem at once and ask before saving something that will probably not work. Accounts can hide and reorder its services. Codex keeps Persistent Mode when a model row sets reasoning levels, rereads the official model list after Codex is upgraded, and no longer breaks a session on strict Chat upstreams when a message lands while a tool is running. Upstream failures wrapped in an HTTP 200 are reported with the upstream's own error. Other changes cover Markdown export that follows the current view, editable Pi and Oh My Pi provider keys, and a scrollable session source dialog.
+
+**Stats**: 27 commits | 213 files changed | +29387 insertions | -6044 deletions
+
+### Added
+
+- **Install Channels and CLI Copies on the Apps Page** (#9781, #10591, #10595, refs #8354; 4da6f08a5, 2e51075bd, 397b719c0): "Install" opens a searchable dialog listing each app's official channels (curl, Homebrew, npm, pnpm, Yarn, Bun, PowerShell, WinGet and others, filtered by platform) with the command, a copy button, a direct install button where the package manager is available, and links to the official site and docs. "Manage" lists every installed copy with its channel, version and path, and upgrades or uninstalls each one; with several copies, nine CLIs (Claude Code, Codex, Grok Build, OpenCode, OpenClaw, Pi, MiniMax Code, Antigravity, Qoder) let you pick the one CC Switch calls. "Open terminal" is not affected. Version, update hint and upgrade follow the selected copy; pnpm, Bun, Yarn and Vite+ copies are upgraded and removed by their own manager instead of getting a second npm copy, including the pnpm 9 to 12 global layouts. Codex can return to the official client's bundled CLI on macOS when a standalone CLI exists. Claude Desktop, WorkBuddy and ZCode gain official download links, WorkBuddy is detected per edition, Qoder has separate international and China commands, and OpenCode shows a v2 migration notice. Apps sort A to Z unless a drag order was saved. On Windows, silent PowerShell installs handle prompts, CLIXML noise, the system proxy and Git Bash.
+- **Customize Accounts** (#10543, refs #9657, #10031; f9cd0c736): A Customize dialog hides services and reorders them by dragging, with a reset. Hidden services are not polled and do not count toward the sidebar badge.
+- **Editable Pi and Oh My Pi Provider Keys** (#7172; ceca75fd4): The key can be changed once the provider is out of the live config. The rename replaces the provider row, endpoints and health records in one transaction and never touches live files; keys already in use are rejected.
+- **Cost Multiplier for Antigravity and Claude Desktop** (fe15958fa): Both forms gain the provider cost multiplier, applied to requests sent through local routing.
+
+### Changed
+
+- **Provider Form Validation** (85febea07, 344071905, 019dfc0e9, 6edfdddcd, 7b88b07cc, e8fe1baf2): Save stays clickable. Saving marks every failing field, expands its section and focuses the first one; savable but doubtful values are listed in a single "Save anyway" dialog. The provider name is required. Empty or duplicate model IDs stay on screen in red and block saving. Copilot confirms an empty key, Oh My Pi requires an address and key unless auth is none or oauth, and broken Codex config.toml or auth JSON blocks saving.
+- **Context Window and Max Output Inputs** (4096ec373): Twelve forms share one input that keeps positive integers and expands `128k` / `1.5M`. Grok Build falls back to 500000 when the field is empty.
+- **Fetching Models in Provider Forms** (fe15958fa): OpenCode, MiniMax Code and DeepSeek Harness send the auth header of the selected API format. Claude Desktop honours the full-URL switch and reports an empty list as information instead of success.
+- **Markdown Copy and Export Follow the View** (2f4ed00fa, refs #10596): Copying or exporting a session includes only what the current view (All, Chat or Changes) shows, and is disabled when the view is empty.
+- **LongCat on Pi** (#7201; 20edb1bc8): The preset declares thinking as off / high only and a 1048576 context window.
+- **RightCode Sponsorship Removed** (19d8b21d2): The README entries, promotion copy and partner flag are gone; the presets and saved providers are unchanged.
+- **Docs** (#8133; d5330db33, 2f4ed00fa): Manual 5.3 states that provider imports need an endpoint and a non-empty API key; manual 3.4 describes view-based export. Manual 1.2, 1.3 and 1.5 cover the new Apps page and Accounts options.
+- **Build and Tests** (#7193, #10609; 2cc9b262f, 788c88aff): tsconfig drops `baseUrl` for TypeScript 7, and the Qoder form tests run faster.
+
+### Fixed
+
+- **Codex Persistent Mode** (1c79a9ec8, refs #10489): Levels set on a model row replaced the whole official list and dropped the `persistent` entry, so the ∞ control disappeared. Native Responses rows now keep it when the matching official entry has it. Chat-converted rows do not, because the conversion reads `effort: "disabled"` as thinking off.
+- **Codex Model Catalog after an Upgrade** (bc3d5340e, refs #10608): The official list bundled with Codex was read once per CC Switch run, so a newly supported model stayed on the generic template without tool search and sent every MCP tool definition with the first request. The list is read again after CC Switch starts and after Codex is upgraded from the Apps page, and the catalog is rewritten when it changed. Direct mode writes only the catalog file. A Codex upgraded elsewhere is picked up at the next CC Switch start.
+- **Codex Sessions on Strict Chat Upstreams** (26ade86e8, refs #10599): A user message recorded between a tool call and its result is moved after that batch's results, so DeepSeek and similar upstreams no longer reject every later request in the session with a 400. Histories without this pattern convert to the same bytes.
+- **Codex Old-configuration Notice** (05d978b50, refs #10602): The notice is checked again when the CC Switch window regains focus, so it clears after Codex is restarted.
+- **Upstream Errors inside HTTP 200** (#7787, fixes #7581; 9187b1522): A failure reported inside a 200 body or event stream is returned as a 502 with the upstream's error type and message instead of a 422 format conversion error. Encrypted-content rejections are still rectified and retried, and a rectified retry that fails this way moves on to the next provider.
+- **Edits Lost in Provider Forms** (344071905, 019dfc0e9, fe15958fa): Grok Build no longer drops other global settings while config.toml cannot be parsed, and does not ask for a key when the card uses `env_key`. Renaming an OpenCode or ZCode model onto an existing ID no longer overwrites that model. Gemini CLI and Antigravity block saving invalid settings.json instead of silently keeping the old one. WorkBuddy accepts `${VAR}` in the endpoint URL again.
+- **ZCode Card Names** (cef52bfce): Importing providers at startup keeps the name of an existing card.
+- **Session Source Dialog** (#10601; 57eda6c55): The "Where sessions are stored" dialog scrolls instead of running past the window.
+- **Empty Codex Model Catalog Logging** (#7811; 34cfb606e): The log says why the catalog is empty.
+
 ## [4.0.55] - 2026-12-14
 
 A maintenance release. Older databases whose `proxy_config` rows hold NULLs no longer fail the upgrade migration and leave the app unable to start. Antigravity accounts work with Unified Google Session, forked conversations stop double-counting their parent's steps, and non-marketplace plugins no longer claim to be up to date. Codex keeps declared audio input in its model catalog and the Chat conversion now carries audio attachments; the web_search reject list was re-audited, the Linux desktop CLI version is read for the official model list, and the tray shows Codex OAuth quota outside the Codex app. Other fixes cover deep-link cold starts with silent startup, ZCode links that carry config, a leftover Claude Desktop data directory on Windows, same-frame settings auto-saves, pasted OpenCode V1 declarations, the Qianwen Token Plan preset on OpenClaw, unpriced preset model IDs, PowerShell paths with apostrophes, and macOS clipboard writes and external links. The user manual, README and deep-link generator now cover all 19 apps.

@@ -314,7 +314,7 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     config: generateThirdPartyConfig(
       "kimi",
       "https://api.moonshot.cn/v1",
-      "kimi-k3",
+      "kimi-k3.1-pro",
     ),
     endpointCandidates: ["https://api.moonshot.cn/v1"],
     // 原生 Responses 直连（不需要本地路由接管）：官方 Codex 接入文档
@@ -326,39 +326,41 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     // auto、支持 prompt_cache_key，usage 带 cached_tokens）。2026-09-09 真
     // Key 探针：Codex 0.153.4 的全量请求形态（include
     // reasoning.encrypted_content + reasoning.summary + text.verbosity）与
-    // 流式事件序列均 200；kimi-k2.7-code 亦 200——文档只列 kimi-k3，属未文
-    // 档化能力，厂商若收回从 catalog 删行即可。存量 openai_chat 卡片的
+    // 流式事件序列均 200（当时测的是 kimi-k3）。存量 openai_chat 卡片的
     // thinking/reasoning_effort 注入来自卡片自身 meta.codexChatReasoning
     //（预设已不再携带），那条路径的 Kimi 400 仍首查该注入
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
-      // 首行 = 默认模型（catalog[0] 须与 config.toml 的 model 一致）：
-      // kimi-k3 是官方 Codex 文档与 Responses OpenAPI 唯一列出的模型
-      //（Jason 2026-09-10 拍板，推翻 07-17「k3 排在 k2.7-code 之后」的旧序）。
-      // 档位照抄官方参数文档（2026-08-15 盘点，2026-09-09 复核）：k3 不可关
-      // 思考、reasoning.effort 三档官方默认 max；k2.7-code 始终思考、官方标注
-      // 不支持 reasoning_effort → 单档 high（防模板假差异档，LongCat 先例）。
-      // 两模型都关不掉思考，none 一律不列。k3 不声明 default：native 模板
-      // 默认 high ∈ 子集 → 后端保留 high，与本预设 config.toml 顶层
-      // model_reasoning_effort = "high"（实际下发值）一致；catalog 默认只
-      // 标记 Codex /model 选择器，声明 max 会展示一个实际不下发的默认值。
-      // supportsParallelToolCalls 两行填 true：Kimi Code 官方 catalog 对同一
-      // K3 明写 true，且探针里两端点都把 parallel_tool_calls 回显为 true；
-      // 不填会让 Codex ≤0.148 用户从 ProxyChat 模板的 true 退化成 native
+      // 首行 = 默认模型（catalog[0] 须与 config.toml 的 model 一致）。
+      // 2026-12-17 核对官方文档：Codex 接入教程改用 kimi-k3.1-pro，Responses
+      // 接口支持的就是下面三个；K2 系列 2026-12 月底下线，已删。
+      // 三个模型都关不掉思考，档位 low/high/max，none 不列。不声明 default：
+      // native 模板默认 high ∈ 子集 → 后端保留 high，与本预设 config.toml 顶层
+      // model_reasoning_effort = "high"（实际下发值）一致；声明官方默认的 max
+      // 会在 /model 选择器里展示一个实际不下发的默认值。
+      // supportsParallelToolCalls 填 true：Kimi Code 官方 catalog 同系模型明写
+      // true；不填会让 Codex ≤0.148 用户从 ProxyChat 模板的 true 退化成 native
       // 模板的 false（0.153.4 起该字段已不存在，填了无害）
+      {
+        model: "kimi-k3.1-pro",
+        displayName: "Kimi K3.1 Pro",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "high", "max"],
+      },
+      {
+        model: "kimi-k3.1-pro-highspeed",
+        displayName: "Kimi K3.1 Pro HighSpeed",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "high", "max"],
+      },
       {
         model: "kimi-k3",
         displayName: "Kimi K3",
         contextWindow: 1048576,
         supportsParallelToolCalls: true,
         reasoningLevels: ["low", "high", "max"],
-      },
-      {
-        model: "kimi-k2.7-code",
-        displayName: "Kimi K2.7 Code",
-        contextWindow: 262144,
-        supportsParallelToolCalls: true,
-        reasoningLevels: ["high"],
       },
     ]),
     category: "cn_official",
@@ -380,24 +382,31 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     config: generateThirdPartyConfig(
       "kimi",
       "https://api.moonshot.ai/v1",
-      "kimi-k3",
+      "kimi-k3.1-pro",
     ),
     endpointCandidates: ["https://api.moonshot.ai/v1"],
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
+      {
+        model: "kimi-k3.1-pro",
+        displayName: "Kimi K3.1 Pro",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "high", "max"],
+      },
+      {
+        model: "kimi-k3.1-pro-highspeed",
+        displayName: "Kimi K3.1 Pro HighSpeed",
+        contextWindow: 1048576,
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "high", "max"],
+      },
       {
         model: "kimi-k3",
         displayName: "Kimi K3",
         contextWindow: 1048576,
         supportsParallelToolCalls: true,
         reasoningLevels: ["low", "high", "max"],
-      },
-      {
-        model: "kimi-k2.7-code",
-        displayName: "Kimi K2.7 Code",
-        contextWindow: 262144,
-        supportsParallelToolCalls: true,
-        reasoningLevels: ["high"],
       },
     ]),
     category: "cn_official",
@@ -434,7 +443,9 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     modelCatalog: modelCatalog([
       // 官方 Codex 指南（2026-09-15）：kimi-for-coding 已升级 K2.8 Preview，
       // 最高 1M 上下文、low/high/max。高速版仍为 256K，独立保留其档位。
-      // k3 的 1M 权限取决于会员档位，k3-256k 固定 256K。
+      // k3 / k3-256k 于 2026-12-18 20:00（UTC+8）从套餐下线，换成 k3.1-pro 两款，
+      // 参数照官方 Codex 教程的 models.json。Plus / Moderato 的 k3.1-pro 只有
+      // 256K（超出报 403），官方示例仍统一写 1M。
       {
         model: "kimi-for-coding",
         displayName: "Kimi For Coding (K2.8 Preview)",
@@ -452,18 +463,20 @@ export const codexProviderPresets: CodexProviderPreset[] = [
         reasoningLevels: ["high"],
       },
       {
-        model: "k3",
-        displayName: "Kimi K3",
+        model: "k3.1-pro",
+        displayName: "Kimi K3.1 Pro",
         contextWindow: 1048576,
         supportsParallelToolCalls: true,
+        inputModalities: ["text", "image"],
         reasoningLevels: ["low", "high", "max"],
         defaultReasoningLevel: "high",
       },
       {
-        model: "k3-256k",
-        displayName: "Kimi K3 256K",
-        contextWindow: 262144,
+        model: "k3.1-pro-highspeed",
+        displayName: "Kimi K3.1 Pro HighSpeed",
+        contextWindow: 1048576,
         supportsParallelToolCalls: true,
+        inputModalities: ["text", "image"],
         reasoningLevels: ["low", "high", "max"],
         defaultReasoningLevel: "high",
       },
@@ -506,18 +519,20 @@ export const codexProviderPresets: CodexProviderPreset[] = [
         reasoningLevels: ["high"],
       },
       {
-        model: "k3",
-        displayName: "Kimi K3",
+        model: "k3.1-pro",
+        displayName: "Kimi K3.1 Pro",
         contextWindow: 1048576,
         supportsParallelToolCalls: true,
+        inputModalities: ["text", "image"],
         reasoningLevels: ["low", "high", "max"],
         defaultReasoningLevel: "high",
       },
       {
-        model: "k3-256k",
-        displayName: "Kimi K3 256K",
-        contextWindow: 262144,
+        model: "k3.1-pro-highspeed",
+        displayName: "Kimi K3.1 Pro HighSpeed",
+        contextWindow: 1048576,
         supportsParallelToolCalls: true,
+        inputModalities: ["text", "image"],
         reasoningLevels: ["low", "high", "max"],
         defaultReasoningLevel: "high",
       },
@@ -697,6 +712,24 @@ requires_openai_auth = true`,
     isPartner: true,
     partnerPromotionKey: "runapi",
     icon: "runapi",
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    // 文档 modelgo.ai/docs/agents/codex：base_url 带 /v1、wire_api=responses；
+    // gpt-6.2-sol 的模型页声明支持 Responses（2026-12-16），未用真 Key 验证
+    config: generateThirdPartyConfig(
+      "modelgo",
+      "https://api.modelgo.ai/v1",
+      "gpt-6.2-sol",
+    ),
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
   },
   {
     name: "OpenModel",
@@ -1556,8 +1589,6 @@ requires_openai_auth = true`,
       "gpt-6.2-sol",
     ),
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
   },
@@ -1610,8 +1641,6 @@ requires_openai_auth = true`,
       "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://www.dmxapi.cn/v1"],
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "dmxapi", // 促销信息 i18n key
     icon: "dmxapi",
   },
   {
@@ -4997,6 +5026,33 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     ]),
     category: "third_party",
     icon: "commandcode",
+  },
+  {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    category: "third_party",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "openkodo",
+      "https://api.openkodo.ai/v1",
+      "deepseek-v4.1-flash-1214",
+    ),
+    endpointCandidates: ["https://api.openkodo.ai/v1"],
+    // 官方指南 openkodo.ai/guides/codex：原生 Responses，请求原样转给上游。
+    // 目录只列带 responses 能力标记、且每档套餐都含的型号（GLM / 混元没有该标记，
+    // GPT 仅 Pro）；档位同 DeepSeek 官方 catalog。Lite 真 Key 实测通过（2026-12-16）
+    apiFormat: "openai_responses",
+    modelCatalog: modelCatalog([
+      {
+        model: "deepseek-v4.1-flash-1214",
+        displayName: "DeepSeek V4.1 Flash",
+        inputModalities: ["text", "image"],
+        contextWindow: 1000000,
+        reasoningLevels: ["low", "high", "max"],
+      },
+    ]),
+    icon: "openkodo",
   },
   {
     name: "模力方舟",

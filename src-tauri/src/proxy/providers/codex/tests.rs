@@ -543,10 +543,63 @@ fn test_anthropic_and_chat_are_mutually_exclusive() {
     let anth = create_provider(json!({ "apiFormat": "anthropic" }));
     assert!(codex_provider_uses_anthropic(&anth));
     assert!(!codex_provider_uses_chat_completions(&anth));
+    assert!(!codex_provider_uses_gemini_native(&anth));
 
     let chat = create_provider(json!({ "apiFormat": "openai_chat" }));
     assert!(codex_provider_uses_chat_completions(&chat));
     assert!(!codex_provider_uses_anthropic(&chat));
+    assert!(!codex_provider_uses_gemini_native(&chat));
+
+    let gemini = create_provider(json!({ "apiFormat": "gemini_native" }));
+    assert!(codex_provider_uses_gemini_native(&gemini));
+    assert!(!codex_provider_uses_chat_completions(&gemini));
+    assert!(!codex_provider_uses_anthropic(&gemini));
+    assert!(should_convert_codex_responses_to_gemini_native(
+        &gemini,
+        "/responses"
+    ));
+    assert!(!should_convert_codex_responses_to_gemini_native(
+        &gemini,
+        "/chat/completions"
+    ));
+}
+
+#[test]
+fn test_codex_gemini_native_auth_and_catalog_profile() {
+    use crate::codex_config::CodexCatalogToolProfile;
+
+    let mut provider = create_provider(json!({
+        "auth": { "OPENAI_API_KEY": "AIza-test-key" }
+    }));
+    provider.meta = Some(crate::provider::ProviderMeta {
+        api_format: Some("gemini_native".to_string()),
+        ..Default::default()
+    });
+    assert_eq!(
+        resolve_codex_catalog_tool_profile(&provider),
+        CodexCatalogToolProfile::GeminiNative
+    );
+
+    let adapter = CodexAdapter::new();
+    let auth = adapter.extract_auth(&provider).expect("gemini auth");
+    assert_eq!(auth.strategy, AuthStrategy::Google);
+    let headers = adapter.get_auth_headers(&auth).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].0.as_str(), "x-goog-api-key");
+    assert_eq!(headers[0].1.to_str().unwrap(), "AIza-test-key");
+
+    let mut oauth_provider = create_provider(json!({
+        "auth": { "OPENAI_API_KEY": "ya29.oauth-token" }
+    }));
+    oauth_provider.meta = provider.meta.clone();
+    let oauth_auth = adapter.extract_auth(&oauth_provider).expect("oauth auth");
+    assert_eq!(oauth_auth.strategy, AuthStrategy::GoogleOAuth);
+    let oauth_headers = adapter.get_auth_headers(&oauth_auth).unwrap();
+    assert_eq!(oauth_headers[0].0.as_str(), "authorization");
+    assert_eq!(
+        oauth_headers[0].1.to_str().unwrap(),
+        "Bearer ya29.oauth-token"
+    );
 }
 
 #[test]

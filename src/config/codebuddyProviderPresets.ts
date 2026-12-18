@@ -111,4 +111,47 @@ export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
       supportsReasoning: true,
     },
   },
+  {
+    // https://modelgo.ai/docs/agents/codebuddy
+    name: "ModelGo",
+    providerKey: "gpt-6.2-sol",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    settingsConfig: {
+      name: "GPT-6.2 Sol",
+      vendor: "ModelGo",
+      url: "https://api.modelgo.ai/v1/chat/completions",
+      apiKey: "",
+      maxInputTokens: 272000,
+      maxOutputTokens: 128000,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+    },
+  },
+  {
+    // https://openkodo.ai/docs/api
+    name: "OpenKodo",
+    providerKey: "deepseek-v4.1-flash-1214",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    category: "third_party",
+    icon: "openkodo",
+    settingsConfig: {
+      name: "DeepSeek V4.1 Flash",
+      vendor: "OpenKodo",
+      url: "https://api.openkodo.ai/v1/chat/completions",
+      apiKey: "",
+      maxInputTokens: 1000000,
+      maxOutputTokens: 65536,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+    },
+  },
 ];

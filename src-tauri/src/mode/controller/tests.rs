@@ -93,24 +93,53 @@ fn stack_does_not_take_a_member_switch_that_keeps_the_feature_on() {
 fn stack_keeps_a_feature_on_only_when_every_member_turns_it_on() {
     let route = stack_member(
         "eflow",
-        json!({ "ANTHROPIC_MODEL": "m-1", "ENABLE_TOOL_SEARCH": "true" }),
+        json!({ "ANTHROPIC_MODEL": "m-1", "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT": "1" }),
     );
     let with = stack_member(
         "with",
-        json!({ "ANTHROPIC_MODEL": "m-2", "ENABLE_TOOL_SEARCH": "1" }),
+        json!({ "ANTHROPIC_MODEL": "m-2", "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT": "true" }),
     );
     let without = stack_member("without", json!({ "ANTHROPIC_MODEL": "m-3" }));
 
     assert_env_str(
         &stack_exclusive(&route, &[&with]),
-        "ENABLE_TOOL_SEARCH",
-        Some("true"),
+        "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
+        Some("1"),
     );
     assert_env_str(
         &stack_exclusive(&route, &[&with, &without]),
-        "ENABLE_TOOL_SEARCH",
+        "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
         None,
     );
+}
+
+/// Tool Search 默认开，不写等于开：有一家写了 "false" 就要写 "false"，不能删键（#9442）。
+#[test]
+fn stack_turns_off_tool_search_when_any_member_does() {
+    let off = stack_member(
+        "llama",
+        json!({ "ANTHROPIC_MODEL": "m-1", "ENABLE_TOOL_SEARCH": "false" }),
+    );
+    let on = stack_member(
+        "eflow",
+        json!({ "ANTHROPIC_MODEL": "m-2", "ENABLE_TOOL_SEARCH": "true" }),
+    );
+    let unset = stack_member("unset", json!({ "ANTHROPIC_MODEL": "m-3" }));
+    let tool_search = |route: &Provider, others: &[&Provider], expected: Option<&str>| {
+        assert_env_str(
+            &stack_exclusive(route, others),
+            "ENABLE_TOOL_SEARCH",
+            expected,
+        );
+    };
+
+    // 默认那家要关、别家要关，都算；默认那家写了 "true" 也让步。
+    tool_search(&off, &[&unset], Some("false"));
+    tool_search(&unset, &[&on, &off], Some("false"));
+    tool_search(&on, &[&off], Some("false"));
+    // 没有哪家要关：只看默认那家自己写没写。
+    tool_search(&on, &[&unset], Some("true"));
+    tool_search(&unset, &[&on], None);
 }
 
 #[test]

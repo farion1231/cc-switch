@@ -60,6 +60,64 @@ pub(super) async fn selected_npm_update_node_gap(
     node_gap_for_version(client, package, target, current).await
 }
 
+fn node_gap_error(tool: &str, target: &str, gap: NodeRequirementGap) -> String {
+    let name = tool_spec(tool).display_name;
+    format!(
+        "{name} {target} requires Node {}, but this installation runs on Node {}. Upgrade Node first, then update {name}.",
+        gap.required, gap.current
+    )
+}
+
+pub(super) async fn ensure_selected_update_node(plan: &ToolUpdatePlan) -> Result<(), String> {
+    if plan.source != "npm" {
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    if wsl_distro_for_tool(&plan.tool).is_some() {
+        return Ok(());
+    }
+    let tool = plan.tool.clone();
+    let launcher = PathBuf::from(&plan.path);
+    let real = PathBuf::from(&plan.real_path);
+    let client = crate::proxy::http_client::get();
+    let target = match plan.target_version.clone() {
+        Some(target) => target,
+        None => {
+            let package = tokio::task::spawn_blocking(move || {
+                let (_, manifest) =
+                    npm_global_package(&tool, &launcher, &real, cfg!(target_os = "windows"))?;
+                let name = manifest.get("name")?.as_str()?;
+                npm_package_candidates(&tool).find(|candidate| *candidate == name)
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some(package) = package else {
+                return Ok(());
+            };
+            let Some(latest) = fetch_npm_dist_tags(&client, package)
+                .await
+                .and_then(|tags| tags.get("latest")?.as_str().map(str::to_string))
+            else {
+                return Ok(());
+            };
+            latest
+        }
+    };
+    match selected_npm_update_node_gap(
+        &client,
+        &plan.tool,
+        PathBuf::from(&plan.path),
+        PathBuf::from(&plan.real_path),
+        &target,
+    )
+    .await
+    {
+        Some(gap) => Err(node_gap_error(&plan.tool, &target, gap)),
+        None => Ok(()),
+    }
+}
+
 async fn node_gap_for_version(
     client: &reqwest::Client,
     package: &str,
@@ -98,13 +156,7 @@ pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
         return Ok(());
     };
     match update_node_gap(&client, tool, package, &latest).await {
-        Some(gap) => {
-            let name = tool_spec(tool).display_name;
-            Err(format!(
-                "{name} {latest} requires Node {}, but this installation runs on Node {}. Upgrade Node first, then update {name}.",
-                gap.required, gap.current
-            ))
-        }
+        Some(gap) => Err(node_gap_error(tool, &latest, gap)),
         None => Ok(()),
     }
 }
