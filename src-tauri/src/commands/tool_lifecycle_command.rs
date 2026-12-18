@@ -2908,11 +2908,20 @@ fn find_manager_in_dir(dir: &Path, manager: &str) -> Option<PathBuf> {
     None
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_MANAGER_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Resolve the manager executable alongside this installation (or on PATH).
 pub(super) fn selected_manager_executable(launcher: &Path, manager: &str) -> Option<PathBuf> {
     let bin = launcher.parent()?;
     if let Some(candidate) = find_manager_in_dir(bin, manager) {
         return Some(candidate);
+    }
+    #[cfg(test)]
+    if let Some(dir) = TEST_MANAGER_DIR.with_borrow(Clone::clone) {
+        return find_manager_in_dir(&dir, manager);
     }
     locate_default_tool(
         manager,
@@ -5637,44 +5646,36 @@ mod tests {
                 source: "npm".into(),
                 is_path_default: true,
             };
-            let has_host_npm = locate_default_tool(
-                "npm",
-                CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
-            )
-            .is_ok();
-            if has_host_npm {
-                let plan = plan_selected_tool_update(tool, &inst)
-                    .unwrap_or_else(|| panic!("{tool} custom prefix plan should exist"));
-                assert_eq!(plan.source, "npm");
-                assert!(
-                    plan.command.contains("--prefix"),
-                    "{tool}: {}",
-                    plan.command
-                );
-                assert!(
-                    plan.command.contains(&prefix.display().to_string()),
-                    "{tool}: {}",
-                    plan.command
-                );
-                assert_eq!(
-                    resolve_update_command(tool, std::slice::from_ref(&inst)),
-                    UpdateCommand::Anchored(plan.command)
-                );
-            } else {
-                assert_eq!(
-                    resolve_update_command(tool, std::slice::from_ref(&inst)),
-                    UpdateCommand::Unmanaged
-                );
-            }
+            // Keep every lookup on the same fixture PATH, independent of host npm and shell timeouts.
+            let host = prefix.join("host");
+            std::fs::create_dir(&host).unwrap();
+            TEST_MANAGER_DIR.set(Some(host.clone()));
+            assert!(plan_selected_tool_update(tool, &inst).is_none());
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged
+            );
 
-            // Also verify with a sibling npm present so the --prefix path is guaranteed
-            // even in minimal environments without a host npm on PATH.
+            let npm = host.join(if cfg!(windows) { "npm.cmd" } else { "npm" });
+            std::fs::write(&npm, "fixture npm").unwrap();
+            let plan = plan_selected_tool_update(tool, &inst).unwrap();
+            assert_eq!(plan.source, "npm");
+            assert!(plan.command.contains(&npm.display().to_string()));
+            assert!(plan.command.contains("--prefix"));
+            assert!(plan.command.contains(&prefix.display().to_string()));
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Anchored(plan.command)
+            );
+
             std::fs::write(
                 bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
                 "fixture npm",
             )
             .unwrap();
             let sibling_plan = plan_selected_tool_update(tool, &inst).unwrap();
+            TEST_MANAGER_DIR.set(None);
+            assert!(!sibling_plan.command.contains(&npm.display().to_string()));
             assert!(sibling_plan.command.contains("--prefix"));
             assert!(sibling_plan.command.contains(&prefix.display().to_string()));
             assert_eq!(
