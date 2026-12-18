@@ -36,6 +36,21 @@ vi.mock("@/hooks/useSidebarStatus", () => ({
   }),
 }));
 
+const scope = vi.hoisted(() => ({ hidden: new Set<string>() }));
+vi.mock("@/components/apps/useToolManagement", async (importOriginal) => {
+  const original =
+    await importOriginal<
+      typeof import("@/components/apps/useToolManagement")
+    >();
+  return {
+    ...original,
+    useToolInstallState: () => ({
+      ...original.useToolInstallState(),
+      hiddenApps: scope.hidden,
+    }),
+  };
+});
+
 const renderSidebar = (
   settings: Partial<Settings>,
   visibleApps: VisibleApps = DEFAULT_VISIBLE_APPS,
@@ -65,7 +80,40 @@ describe("Sidebar app ordering", () => {
   });
 
   afterEach(() => {
+    scope.hidden = new Set();
     localStorage.removeItem("cc-switch-sidebar-collapsed");
+  });
+
+  it("shows the intersection of the Apps selection and saved sidebar switches, including after restore", () => {
+    const switches = { ...DEFAULT_VISIBLE_APPS, dsh: false };
+    scope.hidden = new Set(
+      APP_IDS.filter((id) => id !== "codex" && id !== "dsh"),
+    );
+    const sidebar = renderSidebar({}, switches);
+    const ids = () =>
+      Array.from(
+        screen
+          .getByRole("group", { name: "nav.appsGroup" })
+          .querySelectorAll("[data-app-glyph]"),
+        (element) => element.getAttribute("data-app-glyph"),
+      );
+    expect(ids()).toEqual(["codex"]);
+    sidebar.unmount();
+    scope.hidden = new Set();
+    renderSidebar({}, switches);
+    expect(ids()).toContain("claude");
+    expect(ids()).not.toContain("dsh");
+  });
+
+  it("keeps the Apps entry available with an empty app list", () => {
+    scope.hidden = new Set(APP_IDS);
+    renderSidebar({});
+    expect(
+      within(
+        screen.getByRole("group", { name: "nav.appsGroup" }),
+      ).queryAllByRole("button"),
+    ).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "nav.apps" })).toBeEnabled();
   });
 
   it("matches AppsPage order: installed visible apps first in appOrder, then uninstalled visible apps", () => {

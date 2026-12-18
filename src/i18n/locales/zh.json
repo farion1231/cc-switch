@@ -4589,6 +4589,12 @@
     "plugins": "插件"
   },
   "appsPage": {
+    "clearSelection": "全不选",
+    "manageVisibility": "管理显示的应用",
+    "visibilityHint": "取消勾选后，应用会从应用页和侧栏隐藏，并跳过自动检测。原有配置和「显示」开关保持不变，MCP、Skills 和提示词仍按原设置显示。",
+    "selectAll": "全选",
+    "selectionCount": "已选 {{selected}} / {{total}}",
+    "selectAtLeastOne": "请至少选择一个应用",
     "showInSidebar": "在侧栏显示 {{name}}",
     "lastChecked": "上次检查 {{time}}",
     "neverChecked": "还没检查过更新",

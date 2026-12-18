@@ -4589,6 +4589,12 @@
     "plugins": "Plugins"
   },
   "appsPage": {
+    "clearSelection": "Deselect all",
+    "manageVisibility": "Manage visible apps",
+    "visibilityHint": "Unchecked apps are hidden from Apps and the sidebar and skipped during automatic checks. Your configuration and Show switches stay unchanged. MCP, Skills, and Prompts keep their existing visibility settings.",
+    "selectAll": "Select all",
+    "selectionCount": "{{selected}} / {{total}} selected",
+    "selectAtLeastOne": "Select at least one app",
     "showInSidebar": "Show {{name}} in the sidebar",
     "lastChecked": "Last checked {{time}}",
     "neverChecked": "Not checked for updates yet",

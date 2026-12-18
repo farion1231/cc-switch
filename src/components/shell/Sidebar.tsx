@@ -230,7 +230,9 @@ function MainDirectory({
     todayHitRate,
     authNeedsAttention,
   } = useSidebarStatus();
-  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
+  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language, {
+    excludeHidden: true,
+  });
   // 顺序跟应用页一致（已安装优先，再按拖动后的 appOrder）
   const apps = orderedApps.filter((app) => visibleApps[app]);
   const onAppPage = isAppPage(view);

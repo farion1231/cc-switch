@@ -110,6 +110,7 @@ import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuot
 import { AuthSectionsControl } from "@/components/settings/auth/AuthSectionsControl";
 import {
   checkToolUpdatesInBackground,
+  useHiddenApps,
   useToolUpdatesAvailable,
 } from "@/components/apps/useToolManagement";
 import { EnvWarningBanner } from "@/components/env/EnvWarningBanner";
@@ -138,7 +139,11 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  countSidebarApps,
+  DEFAULT_VISIBLE_APPS,
+  orderAppIds,
+} from "@/config/appConfig";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
@@ -306,7 +311,7 @@ function App() {
     storeView(currentView);
   }, [currentView]);
 
-  const { data: settingsData } = useSettingsQuery();
+  const { data: settingsData, isPending: settingsPending } = useSettingsQuery();
   useCopilotVscodeSyncNotifications(settingsData?.copilotVscode);
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
@@ -319,18 +324,28 @@ function App() {
     [settingsData?.visibleApps],
   );
 
-  const getFirstVisibleApp = (): AppId => {
-    return (
-      orderAppIds(settingsData?.appOrder).find((app) => visibleApps[app]) ??
-      "claude"
-    );
-  };
-
+  const hiddenApps = useHiddenApps();
+  // 托盘和命令面板可以明确打开侧栏中隐藏的应用。
+  const explicitScope = useRef<ReadonlySet<AppId> | null>(null);
+  const needsAppFallback =
+    !visibleApps[activeApp] ||
+    (hiddenApps.has(activeApp) && explicitScope.current !== hiddenApps);
   useEffect(() => {
-    if (!visibleApps[activeApp]) {
-      setActiveApp(getFirstVisibleApp());
-    }
-  }, [visibleApps, activeApp]);
+    if (settingsPending || !needsAppFallback) return;
+    const next = orderAppIds(settingsData?.appOrder).find(
+      (app) => visibleApps[app] && !hiddenApps.has(app),
+    );
+    if (next) setActiveApp(next);
+    // 两种显示设置可能没有交集。保留全局页面和重新选择应用的入口。
+    else if (isAppPage(currentView)) setCurrentView("apps");
+  }, [
+    visibleApps,
+    hiddenApps,
+    needsAppFallback,
+    settingsData?.appOrder,
+    settingsPending,
+    currentView,
+  ]);
 
   // 启动后把其他可见应用的供应商列表预取进缓存：第一次切过去直接有数据，不先画骨架
   const providersPrefetchedRef = useRef(false);
@@ -1022,6 +1037,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => selectApp(app))) return;
     closeProviderPanels();
+    explicitScope.current = hiddenApps;
     setActiveApp(app);
     localStorage.setItem(APP_STORAGE_KEY, app);
     setCurrentView("providers");
@@ -1460,9 +1476,9 @@ function App() {
     }
   };
 
+  const canHideActiveApp = countSidebarApps(visibleApps, hiddenApps) > 1;
   const handleHideActiveApp = async () => {
-    const visibleCount = Object.values(visibleApps).filter(Boolean).length;
-    if (visibleCount <= 1) return;
+    if (!canHideActiveApp) return;
     try {
       const current = await settingsApi.get();
       await settingsApi.save({
@@ -1532,7 +1548,7 @@ function App() {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          disabled={Object.values(visibleApps).filter(Boolean).length <= 1}
+          disabled={!canHideActiveApp}
           onSelect={() => void handleHideActiveApp()}
         >
           {t("appPage.hideFromSidebar")}
@@ -1953,6 +1969,7 @@ function App() {
   };
 
   const renderContent = () => {
+    if (isAppPage(currentView) && needsAppFallback) return <PageLoading />;
     if (currentView === "settings") {
       return (
         <SettingsPage
@@ -2130,6 +2147,13 @@ function App() {
       <DeepLinkImportDialog />
       <FirstRunNoticeDialog
         onBeforeOpen={() => {
+          explicitScope.current = hiddenApps;
+          if (!visibleApps[activeApp]) {
+            const target = orderAppIds(settingsData?.appOrder).find(
+              (app) => visibleApps[app],
+            );
+            if (target) setActiveApp(target);
+          }
           // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
           closeProviderPanels();
           setCurrentView("providers");

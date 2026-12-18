@@ -4589,6 +4589,12 @@
     "plugins": "プラグイン"
   },
   "appsPage": {
+    "clearSelection": "すべて解除",
+    "manageVisibility": "表示するアプリを管理",
+    "visibilityHint": "選択を外すと、アプリ画面とサイドバーで非表示になり、自動検出の対象から外れます。既存の設定や「表示」スイッチは変わりません。MCP、Skills、プロンプトでは従来の表示設定が適用されます。",
+    "selectAll": "すべて選択",
+    "selectionCount": "{{selected}} / {{total}} 件選択中",
+    "selectAtLeastOne": "アプリを1つ以上選択してください",
     "showInSidebar": "{{name}} をサイドバーに表示",
     "lastChecked": "最終確認 {{time}}",
     "neverChecked": "まだ更新を確認していません",
