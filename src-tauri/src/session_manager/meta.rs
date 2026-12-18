@@ -5,6 +5,8 @@
 //!
 //! - 不受「搜索消息正文」开关约束：开关关闭时照常建库、写入、读取；清空正文不动它
 //! - 写快照是一个幂等的整事务，BUSY 时整体重试；GUI 写快照不取写入租约
+//! - GUI 的列表读取不等快照：交给后台线程写，只保留最新一份（[`SnapshotWriter`]）；
+//!   正文开关关闭时写完就释放写连接
 //! - 只对扫描完整的来源删除本轮没扫到的行，扫描不完整的来源保留旧行
 //! - 更新已有行时只更新本程序认识的列（冲突时更新），不认识的列保持原值
 //! - 格式版本更高的库不读不写，返回 [`IndexError::Newer`]，由调用方回退到真实扫描
@@ -12,7 +14,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::Value;
@@ -24,6 +26,7 @@ use super::search::{
     self, Access, IndexError, SessionIndex, StoredFingerprint, APP_ACCESS, INDEX, INDEX_LIFETIME,
 };
 use super::{SessionMeta, SessionScan};
+use crate::sync_utils::MutexExt;
 
 /// `index_state` 里「最近一次元数据快照写入时间」（毫秒）
 pub(super) const META_SCANNED_AT: &str = "meta_scanned_at";
@@ -203,11 +206,150 @@ fn filter_condition(filter: &MetaFilter) -> (String, Vec<Value>) {
     (clauses.join(" AND "), values)
 }
 
-/// GUI 的快照写入：以 GUI 的写入权写（不取租约；打开库时需要迁移才取），失败只记日志，
-/// 不影响扫描结果的返回。
+/// GUI 的快照同步写入：以 GUI 的写入权写（不取租约；打开库时需要迁移才取），写完才返回，
+/// 失败只记日志，不影响扫描结果的返回。正文同步自己触发的扫描走这里（它本来就在后台线程里）；
+/// GUI 的列表读取走 [`APP_SNAPSHOTS`]，不等快照。
 pub(super) fn record_app_snapshot(scan: &SessionScan) {
     if let Err(error) = record_snapshot(scan, APP_ACCESS) {
         log::warn!("写入会话列表元数据快照失败: {error}");
+    }
+}
+
+/// GUI 列表读取的后台快照写入者（spec「设计 3」，D31、D36）：以 GUI 的写入权写，
+/// 写完后正文开关关闭就释放常驻写连接（[`search::release_idle_connection`]，
+/// 有同步在跑或有读者时跳过，不等待）。
+pub(super) static APP_SNAPSHOTS: LazyLock<Arc<SnapshotWriter>> = LazyLock::new(|| {
+    Arc::new(SnapshotWriter::new(
+        |scan| record_snapshot(scan, APP_ACCESS).map(|_| ()),
+        search::enabled,
+        search::release_idle_connection,
+    ))
+});
+
+/// 等本进程交给 [`APP_SNAPSHOTS`] 的快照都写完（测试用：GUI 的列表读取不等快照，
+/// 测试要读到刚扫描的列表时先调用它）
+#[cfg(test)]
+pub(crate) fn wait_for_app_snapshots() {
+    APP_SNAPSHOTS.wait_idle();
+}
+
+type WriteSnapshot = dyn Fn(&SessionScan) -> Result<(), IndexError> + Send + Sync;
+
+/// 在后台线程里写元数据快照，调用方不等写完。
+///
+/// - 同一时间只有一个线程在写；写的过程中又交来的扫描结果只保留最新一份，
+///   写完当前这份后接着写它，中间那些直接丢弃（快照是整体替换，旧的写了也会被覆盖）
+/// - 没有待写的结果时线程退出，下次交来时再起一个
+/// - 每写完一份、且没有新的待写结果时，正文开关关闭就释放写连接；开关开启时保留
+/// - 写入失败只记日志
+///
+/// 写入、查开关、释放连接都在不持有内部锁的情况下进行；内部锁只保护「待写的一份」和
+/// 「是否有线程在写」两项，不会在持锁时等待任何东西。
+pub(super) struct SnapshotWriter {
+    state: Mutex<WriterState>,
+    /// 写入线程退出（`running` 变回 false）时通知，测试用它确定地等到写完
+    idle: Condvar,
+    write: Box<WriteSnapshot>,
+    content_enabled: Box<dyn Fn() -> bool + Send + Sync>,
+    release: Box<dyn Fn() + Send + Sync>,
+}
+
+#[derive(Default)]
+struct WriterState {
+    /// 还没开始写的最新一份扫描结果
+    pending: Option<SessionScan>,
+    /// 有写入线程在跑（它会在退出前取走 `pending`）
+    running: bool,
+}
+
+impl SnapshotWriter {
+    /// `write` 写一份快照；`content_enabled` 读正文开关；`release` 释放空闲的写连接
+    pub(super) fn new(
+        write: impl Fn(&SessionScan) -> Result<(), IndexError> + Send + Sync + 'static,
+        content_enabled: impl Fn() -> bool + Send + Sync + 'static,
+        release: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            state: Mutex::new(WriterState::default()),
+            idle: Condvar::new(),
+            write: Box::new(write),
+            content_enabled: Box::new(content_enabled),
+            release: Box::new(release),
+        }
+    }
+
+    /// 交一份扫描结果去写，立即返回。已有线程在写时只替换待写的那一份。
+    pub(super) fn submit(self: &Arc<Self>, scan: SessionScan) {
+        let mut state = self.state.lock_recover();
+        state.pending = Some(scan);
+        if state.running {
+            return;
+        }
+        // 持锁起线程：新线程要先拿到这把锁才能取走待写的结果，`running` 与线程是否存在始终一致
+        let writer = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("session-meta-snapshot".into())
+            .spawn(move || writer.drain());
+        match spawned {
+            Ok(_) => state.running = true,
+            // 待写的结果留着，下次交来时连同新的一份再试
+            Err(error) => log::warn!("启动会话列表元数据快照线程失败: {error}"),
+        }
+    }
+
+    /// 写入线程：一份接一份写，直到没有待写的结果
+    fn drain(&self) {
+        let _exit = PanicExit(self);
+        while let Some(scan) = self.take_pending() {
+            if let Err(error) = (self.write)(&scan) {
+                log::warn!("写入会话列表元数据快照失败: {error}");
+            }
+            // 后面还有要写的就先不释放，免得马上又重开
+            let drained = self.state.lock_recover().pending.is_none();
+            if drained && !(self.content_enabled)() {
+                (self.release)();
+            }
+        }
+    }
+
+    /// 取走待写的一份；没有了就在同一次持锁里标记线程退出，不会漏掉退出前刚交来的结果
+    fn take_pending(&self) -> Option<SessionScan> {
+        let mut state = self.state.lock_recover();
+        let scan = state.pending.take();
+        if scan.is_none() {
+            state.running = false;
+            self.idle.notify_all();
+        }
+        scan
+    }
+
+    /// 等到写入线程退出（交来的结果都写完）；等太久视为测试失败
+    #[cfg(test)]
+    pub(super) fn wait_idle(&self) {
+        let state = self.state.lock_recover();
+        let (state, timeout) = self
+            .idle
+            .wait_timeout_while(state, std::time::Duration::from_secs(10), |state| {
+                state.running
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            !timeout.timed_out() && !state.running,
+            "background snapshot writer did not finish"
+        );
+    }
+}
+
+/// 写入线程因 panic 退出时把 `running` 复位，下次交来的结果能另起线程写，等待者也不会卡住
+struct PanicExit<'a>(&'a SnapshotWriter);
+
+impl Drop for PanicExit<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let mut state = self.0.state.lock_recover();
+            state.running = false;
+            self.0.idle.notify_all();
+        }
     }
 }
 
@@ -940,6 +1082,133 @@ mod tests {
         assert_eq!(list.sessions[0].title.as_deref(), Some("New"));
         assert_eq!(list.sessions[0].last_active_at, Some(2));
         assert_eq!(list.scanned_at, Some(2));
+    }
+
+    #[test]
+    fn pending_snapshots_collapse_to_the_latest_scan() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        // 每次写入开始时报出写的是哪份，然后等测试放行
+        let (started_tx, started_rx) = mpsc::channel::<String>();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+        let finish_rx = Mutex::new(finish_rx);
+        let written = Arc::new(Mutex::new(Vec::<String>::new()));
+        let writer = {
+            let written = Arc::clone(&written);
+            Arc::new(SnapshotWriter::new(
+                move |scan: &SessionScan| {
+                    let id = scan.sessions[0].session_id.clone();
+                    started_tx.send(id.clone()).unwrap();
+                    finish_rx.lock_recover().recv().unwrap();
+                    written.lock_recover().push(id);
+                    Ok(())
+                },
+                || true,
+                || {},
+            ))
+        };
+        let one = |id: &str| scan(vec![session("codex", id, None, None, None)], &["codex"]);
+        let started = || started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        // 第一份在写；写的过程中又来了两份，只留下最新的那份
+        writer.submit(one("first"));
+        assert_eq!(started(), "first");
+        writer.submit(one("second"));
+        writer.submit(one("third"));
+        finish_tx.send(()).unwrap();
+        assert_eq!(started(), "third");
+        finish_tx.send(()).unwrap();
+        writer.wait_idle();
+        assert_eq!(*written.lock_recover(), ["first", "third"]);
+
+        // 写入线程空闲退出后，再交来的结果另起线程照常写
+        writer.submit(one("fourth"));
+        assert_eq!(started(), "fourth");
+        finish_tx.send(()).unwrap();
+        writer.wait_idle();
+        assert_eq!(*written.lock_recover(), ["first", "third", "fourth"]);
+        assert!(started_rx.try_recv().is_err(), "nothing else was written");
+    }
+
+    /// 用真实的快照写入与给定开关的后台写入者；释放连接时清空测试自己的索引槽并计数
+    fn background_writer(
+        slot: &Arc<Mutex<Option<SessionIndex>>>,
+        path: &Path,
+        content_enabled: bool,
+        released: &Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Arc<SnapshotWriter> {
+        let write_slot = Arc::clone(slot);
+        let write_path = path.to_path_buf();
+        let release_slot = Arc::clone(slot);
+        let released = Arc::clone(released);
+        Arc::new(SnapshotWriter::new(
+            move |scan: &SessionScan| {
+                record_snapshot_in(&write_slot, &write_path, scan, APP_ACCESS, 7).map(|_| ())
+            },
+            move || content_enabled,
+            move || {
+                released.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                *release_slot.lock_recover() = None;
+            },
+        ))
+    }
+
+    #[test]
+    fn write_connection_is_released_after_the_snapshot_when_the_switch_is_off() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Arc::new(Mutex::new(None));
+        let released = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writer = background_writer(&slot, &path, false, &released);
+
+        writer.submit(scan(
+            vec![session("codex", "a", None, None, Some(1))],
+            &["codex"],
+        ));
+        writer.wait_idle();
+        let list = read_all(&path);
+        assert_eq!(keys(&list), [pair("codex", "a")]);
+        assert_eq!(list.scanned_at, Some(7));
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(slot.lock_recover().is_none(), "write connection released");
+
+        // 释放后再写：按需重开，写完再释放一次
+        writer.submit(scan(
+            vec![session("codex", "b", None, None, Some(2))],
+            &["codex"],
+        ));
+        writer.wait_idle();
+        assert_eq!(keys(&read_all(&path)), [pair("codex", "b")]);
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(slot.lock_recover().is_none());
+    }
+
+    #[test]
+    fn write_connection_is_kept_after_the_snapshot_when_the_switch_is_on() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Arc::new(Mutex::new(None));
+        let released = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writer = background_writer(&slot, &path, true, &released);
+
+        writer.submit(scan(
+            vec![session("codex", "a", None, None, Some(1))],
+            &["codex"],
+        ));
+        writer.wait_idle();
+        assert_eq!(keys(&read_all(&path)), [pair("codex", "a")]);
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(
+            slot.lock_recover().is_some(),
+            "write connection kept for sync"
+        );
     }
 
     #[test]

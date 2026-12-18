@@ -138,11 +138,12 @@ fn persisted_session_list_mirrors_the_last_scan_and_never_writes() {
         "message":{"role":"user", "content":"上次的会话"}});
     std::fs::write(root.join("persisted.jsonl"), format!("{record}\n")).unwrap();
 
-    // 真实扫描写快照后，读到的是同一份列表
+    // 真实扫描后快照在后台写，等它写完，读到的是同一份列表
     let scanned = tauri::async_runtime::block_on(list_sessions()).unwrap();
     assert!(scanned
         .iter()
         .any(|s| s.provider_id == "claude" && s.session_id == "persisted"));
+    session_manager::meta::wait_for_app_snapshots();
     let persisted = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap();
     let by_key = |sessions: &[session_manager::SessionMeta]| {
         let mut values: Vec<Value> = sessions

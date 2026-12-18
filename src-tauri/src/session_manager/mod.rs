@@ -67,10 +67,26 @@ pub struct DeleteSessionOutcome {
     pub error: Option<String>,
 }
 
+/// GUI 的列表读取：完整扫描后立即返回，快照交给后台线程写（spec「设计 3」，D31）
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let scan = scan_and_record();
+    scan_sessions_in(
+        scan_sessions_with_status,
+        &RECENT_SCAN,
+        &meta::APP_SNAPSHOTS,
+    )
+}
+
+/// [`scan_sessions`] 的实现，扫描、复用槽、快照写入者可替换（测试用）。扫描结果照常登记给
+/// 紧接着的正文同步复用；快照只交给写入者，不等它写完。
+fn scan_sessions_in(
+    scan: impl FnOnce() -> SessionScan,
+    recent: &Mutex<Option<(Instant, SessionScan)>>,
+    snapshots: &Arc<meta::SnapshotWriter>,
+) -> Vec<SessionMeta> {
+    let scan = scan();
+    snapshots.submit(scan.clone());
     let sessions = scan.sessions.clone();
-    *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
+    *recent.lock_recover() = Some((Instant::now(), scan));
     sessions
 }
 
@@ -84,8 +100,9 @@ pub(crate) fn scan_for_index() -> SessionScan {
     take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_and_record)
 }
 
-/// 完整扫描，结束后写一次元数据快照（spec「设计 3」）。快照以 GUI 的写入权写，
-/// 不受正文开关约束；写入失败只记日志，扫描结果照常返回。
+/// 完整扫描，结束后同步写一次元数据快照（spec「设计 3」），写完才返回。正文同步没有可复用的
+/// 扫描时用它（同步本来就在后台线程里）；GUI 的列表读取不走这里，见 [`scan_sessions`]。
+/// 快照以 GUI 的写入权写，不受正文开关约束；写入失败只记日志，扫描结果照常返回。
 fn scan_and_record() -> SessionScan {
     let scan = scan_sessions_with_status();
     meta::record_app_snapshot(&scan);
@@ -102,6 +119,7 @@ fn take_recent_scan(
         .map(|(_, scan)| scan)
 }
 
+#[derive(Clone)]
 pub(crate) struct SessionScan {
     pub sessions: Vec<SessionMeta>,
     pub complete_providers: HashSet<String>,
@@ -455,6 +473,63 @@ mod tests {
             take_recent_scan(&slot, now + SCAN_REUSE_WINDOW + Duration::from_secs(1)).is_none()
         );
         assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn list_sessions_returns_before_the_snapshot_is_written() {
+        use std::sync::mpsc;
+
+        let scanned = SessionScan {
+            sessions: vec![SessionMeta {
+                provider_id: "codex".into(),
+                session_id: "listed".into(),
+                title: None,
+                summary: None,
+                project_dir: None,
+                created_at: None,
+                last_active_at: Some(1),
+                source_path: None,
+                resume_command: None,
+            }],
+            complete_providers: HashSet::from(["codex".into()]),
+        };
+        // 写入者开始写后卡住，直到测试放行
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+        let finish_rx = Mutex::new(finish_rx);
+        let written = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let writer = {
+            let written = Arc::clone(&written);
+            Arc::new(meta::SnapshotWriter::new(
+                move |scan: &SessionScan| {
+                    started_tx.send(()).unwrap();
+                    finish_rx.lock_recover().recv().unwrap();
+                    written
+                        .lock_recover()
+                        .push(scan.sessions.iter().map(|s| s.session_id.clone()).collect());
+                    Ok(())
+                },
+                || true,
+                || {},
+            ))
+        };
+        let recent = Mutex::new(None);
+
+        let sessions = scan_sessions_in(|| scanned.clone(), &recent, &writer);
+        assert_eq!(sessions, scanned.sessions);
+        // 列表已返回，而快照还卡在写入中
+        started_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("snapshot write started");
+        assert!(written.lock_recover().is_empty());
+        // 扫描结果照常登记给正文同步复用
+        let reused = take_recent_scan(&recent, Instant::now()).expect("scan offered to index");
+        assert_eq!(reused.sessions, scanned.sessions);
+        assert_eq!(reused.complete_providers, scanned.complete_providers);
+
+        finish_tx.send(()).unwrap();
+        writer.wait_idle();
+        assert_eq!(*written.lock_recover(), [vec!["listed".to_string()]]);
     }
 
     fn write_codex_session(path: &Path, session_id: &str) {
