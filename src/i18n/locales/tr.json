@@ -1542,6 +1542,7 @@
     "contentSearchToggleFailed": "Mesaj metni arama ayarı değiştirilemedi: {{error}}",
     "contentIndexing": "Mesaj metni dizinleniyor ({{processed}}/{{total}}). Metin eşleşmeleri eksik olabilir",
     "contentSearchFailed": "Metin araması başarısız oldu; şu anda yalnızca başlık, klasör ve ilk/son mesajlarda arama yapılabiliyor",
+    "contentIndexNewer": "Metin dizini CC Switch'in daha yeni bir sürümü tarafından oluşturuldu ve bu sürümde kullanılamıyor. Mesaj metninde aramak için yükseltin; başlık ve klasör araması çalışmaya devam eder",
     "contentHitPrefix": "Metin: ",
     "contentHitMore": " ({{count}} mesaj eşleşiyor)",
     "moreContentHits": "Daha fazla metin eşleşmesi",

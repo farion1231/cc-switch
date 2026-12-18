@@ -301,6 +301,7 @@ export function SessionManagerPage({
     status: indexStatus,
     isSearching: isSearchingContent,
     error: contentSearchError,
+    indexNewer: contentIndexNewer,
     retry: retryContentSearch,
   } = useSessionContentSearch({
     query,
@@ -1061,14 +1062,26 @@ export function SessionManagerPage({
       if (contentSearchEnabled && contentSearchError) {
         return (
           <EmptyState
-            title={t("sessionManager.contentSearchFailed", {
-              defaultValue: "正文搜索失败，暂时只能按标题、目录和首末消息查找",
-            })}
-            hint={contentSearchError}
-            primaryAction={{
-              label: t("common.retry", { defaultValue: "重试" }),
-              onClick: retryContentSearch,
-            }}
+            title={
+              contentIndexNewer
+                ? t("sessionManager.contentIndexNewer", {
+                    defaultValue:
+                      "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响",
+                  })
+                : t("sessionManager.contentSearchFailed", {
+                    defaultValue:
+                      "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+                  })
+            }
+            hint={contentIndexNewer ? undefined : contentSearchError}
+            primaryAction={
+              contentIndexNewer
+                ? undefined
+                : {
+                    label: t("common.retry", { defaultValue: "重试" }),
+                    onClick: retryContentSearch,
+                  }
+            }
             action={t("sessionManager.clearSearchAction", {
               defaultValue: "清除搜索",
             })}
@@ -1499,21 +1512,30 @@ export function SessionManagerPage({
               <div role="status" className="mx-6 mt-2 shrink-0">
                 <Notice
                   tone="warning"
-                  title={t("sessionManager.contentSearchFailed", {
-                    defaultValue:
-                      "正文搜索失败，暂时只能按标题、目录和首末消息查找",
-                  })}
+                  title={
+                    contentIndexNewer
+                      ? t("sessionManager.contentIndexNewer", {
+                          defaultValue:
+                            "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响",
+                        })
+                      : t("sessionManager.contentSearchFailed", {
+                          defaultValue:
+                            "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+                        })
+                  }
                   actions={
-                    <Button
-                      variant="neutral"
-                      size="compact"
-                      onClick={retryContentSearch}
-                    >
-                      {t("common.retry", { defaultValue: "重试" })}
-                    </Button>
+                    contentIndexNewer ? undefined : (
+                      <Button
+                        variant="neutral"
+                        size="compact"
+                        onClick={retryContentSearch}
+                      >
+                        {t("common.retry", { defaultValue: "重试" })}
+                      </Button>
+                    )
                   }
                 >
-                  {contentSearchError}
+                  {contentIndexNewer ? null : contentSearchError}
                 </Notice>
               </div>
             )}

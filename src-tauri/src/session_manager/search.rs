@@ -1632,16 +1632,7 @@ pub fn forget_source(provider_id: &str, source_path: &str) {
 
 /// 在消息正文里搜索。索引打不开或查询失败时上报错误，不返回空结果：
 /// 空结果会被界面当成「正文里没有这个词」，而索引只是缓存，坏了是可以修的。
-pub fn search(
-    query: &str,
-    providers: Option<Vec<String>>,
-    limit: usize,
-    request: SearchRequest,
-) -> Result<ContentSearchResult, String> {
-    try_search(query, providers, limit, request).map_err(|error| error.to_string())
-}
-
-/// 同 [`search`]，错误保留种类（例如 [`IndexError::Newer`]），供要区分处理的调用方使用
+/// 错误保留种类（例如 [`IndexError::Newer`]），供要区分处理的调用方使用。
 pub fn try_search(
     query: &str,
     providers: Option<Vec<String>>,

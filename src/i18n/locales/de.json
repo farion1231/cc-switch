@@ -1629,6 +1629,7 @@
     "contentSearchToggleFailed": "Die Einstellung für die Nachrichtentextsuche konnte nicht geändert werden: {{error}}",
     "contentIndexing": "Nachrichtentext wird indiziert ({{processed}}/{{total}}). Texttreffer sind möglicherweise unvollständig",
     "contentSearchFailed": "Textsuche fehlgeschlagen; derzeit kann nur in Titeln, Ordnern und der ersten/letzten Nachricht gesucht werden",
+    "contentIndexNewer": "Der Textindex wurde von einer neueren Version von CC Switch erstellt und kann in dieser Version nicht verwendet werden. Bitte aktualisieren, um den Nachrichtentext zu durchsuchen; die Suche nach Titeln und Ordnern funktioniert weiterhin",
     "contentHitPrefix": "Text: ",
     "contentHitMore": " ({{count}} Nachrichten passen)",
     "moreContentHits": "Weitere Texttreffer",

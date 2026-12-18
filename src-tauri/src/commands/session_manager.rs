@@ -49,12 +49,19 @@ pub async fn search_session_content(
         requestId.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
     );
     tauri::async_runtime::spawn_blocking(move || {
-        session_manager::search::search(
+        session_manager::search::try_search(
             &query,
             providerIds,
             limit.unwrap_or(session_manager::search::DEFAULT_LIMIT),
             request,
         )
+        .map_err(|error| match error {
+            // 带稳定前缀，前端据此提示升级而不是提供重试（见 useSessionContentSearch）
+            session_manager::search::IndexError::Newer { .. } => {
+                format!("index_newer: {error}")
+            }
+            other => other.to_string(),
+        })
     })
     .await
     .map_err(|e| format!("Failed to search session content: {e}"))?
