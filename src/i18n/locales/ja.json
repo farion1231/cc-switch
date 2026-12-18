@@ -5306,6 +5306,20 @@
       "selectionAlreadyOff": "選択した {{count}} 件の Skill はどれも {{app}} で有効ではありません",
       "disabledSelection": "{{app}} で {{count}} 件の {{noun}} をオフにしました"
     },
+    "tasks": {
+      "title": "インストール状況",
+      "selectAll": "インストール可能な項目をすべて選択",
+      "install": "選択項目をインストール（{{count}}）",
+      "summary": "成功 {{success}} · 一部成功 {{partial}} · 失敗 {{failed}}",
+      "clear": "終了した項目をクリア",
+      "retryApps": "失敗したアプリのみ再試行",
+      "waiting": "待機中",
+      "installing": "ダウンロード・インストール中",
+      "enabling": "有効化中",
+      "success": "インストール済み",
+      "partial": "有効化に失敗",
+      "failed": "インストールに失敗"
+    },
     "installTo": {
       "prefix": "インストール先：",
       "button": "インストール先：{{apps}}",

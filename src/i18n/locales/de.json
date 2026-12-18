@@ -5306,6 +5306,20 @@
       "selectionAlreadyOff": "Keiner der {{count}} ausgewählten Skills ist in {{app}} aktiviert",
       "disabledSelection": "{{count}} {{noun}} in {{app}} ausgeschaltet"
     },
+    "tasks": {
+      "title": "Installationen",
+      "selectAll": "Alle verfügbaren auswählen",
+      "install": "Auswahl installieren ({{count}})",
+      "summary": "{{success}} installiert · {{partial}} teilweise · {{failed}} fehlgeschlagen",
+      "clear": "Beendete entfernen",
+      "retryApps": "Fehlgeschlagene Apps erneut versuchen",
+      "waiting": "Wartet",
+      "installing": "Download und Installation",
+      "enabling": "Wird aktiviert",
+      "success": "Installiert",
+      "partial": "Aktivierung fehlgeschlagen",
+      "failed": "Installation fehlgeschlagen"
+    },
     "installTo": {
       "prefix": "Installieren für: ",
       "button": "Installieren für: {{apps}}",

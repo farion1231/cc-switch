@@ -5219,6 +5219,20 @@
       "selectionAlreadyOff": "Seçilen {{count}} Becerilerinden hiçbiri {{app}}'de etkin değil",
       "disabledSelection": "{{app}}'de {{count}} {{noun}} kapatıldı"
     },
+    "tasks": {
+      "title": "Kurulumlar",
+      "selectAll": "Kurulabilir olanları seç",
+      "install": "Seçilenleri kur ({{count}})",
+      "summary": "{{success}} başarılı · {{partial}} kısmen başarılı · {{failed}} başarısız",
+      "clear": "Bitenleri temizle",
+      "retryApps": "Başarısız uygulamaları yeniden dene",
+      "waiting": "Bekliyor",
+      "installing": "İndiriliyor ve kuruluyor",
+      "enabling": "Etkinleştiriliyor",
+      "success": "Kuruldu",
+      "partial": "Etkinleştirilemedi",
+      "failed": "Kurulamadı"
+    },
     "installTo": {
       "prefix": "Şuraya yükleyin:",
       "button": "Şuraya yükleyin: {{apps}}",

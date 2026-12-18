@@ -26,7 +26,6 @@ import {
   useAddSkillRepo,
   useDiscoverableSkills,
   useDiscoverableSkillsFailures,
-  useInstallSkill,
   useInstalledSkills,
   useRefreshDiscoverableSkills,
   useRemoveSkillRepo,
@@ -41,10 +40,12 @@ import type {
   SkillRepoFailure,
   SkillsShDiscoverableSkill,
 } from "@/lib/api/skills";
+import { skillErrorReason } from "@/lib/errors/skillErrorParser";
 import {
-  formatSkillError,
-  skillErrorReason,
-} from "@/lib/errors/skillErrorParser";
+  installKey,
+  isPendingTask,
+  type SkillInstallQueue,
+} from "./useSkillInstallQueue";
 import { cn } from "@/lib/utils";
 import { MatrixSearch } from "@/components/mcp/AppMatrix";
 import { CHECKBOX_CLASS } from "@/components/mcp/formBits";
@@ -56,14 +57,6 @@ import { APP_IDS_WITH } from "@/config/appSpecs";
 /** 发现列表每行高度（h-14），虚拟化按这个算 */
 const ROW_HEIGHT = 56;
 export type SkillsPageSource = "repos" | "skillssh";
-
-type InstallRunner = <T extends { id: string }>(
-  install: (firstApp: AppId) => Promise<T[]>,
-  apps?: AppId[],
-) => Promise<{
-  installed: T[];
-  failures: Array<{ id: string; app: AppId; error: unknown }>;
-}>;
 
 const SKILLSSH_PAGE_SIZE = 20;
 const POPOVER_CLASS =
@@ -134,16 +127,12 @@ interface SkillsPageProps {
   visibleAppIds: AppId[];
   installTargets: AppId[];
   onInstallTargetsChange: (apps: AppId[]) => void;
-  installTo: InstallRunner;
+  queue: SkillInstallQueue;
   /** 「已安装 · 3 个应用 ›」：切到已安装段并定位到那一行 */
   onShowInstalled: (skillId: string) => void;
   onOpenRepoManager: () => void;
   /** 没配置仓库时在空状态提供切到 skills.sh 的入口 */
   onOpenSkillsSh?: () => void;
-  /** 安装后有应用没能启用：交给已安装段标 ⚠ */
-  onEnableFailures: (
-    failures: Array<{ id: string; app: AppId; error: unknown }>,
-  ) => void;
   /** 把 skills.sh 的刷新状态同步给外层页头统一的刷新按钮 */
   onSkillsShRefreshChange?: (handle: SkillsShRefreshHandle) => void;
   initialQuery?: string;
@@ -208,11 +197,10 @@ export function SkillsPage({
   visibleAppIds,
   installTargets,
   onInstallTargetsChange,
-  installTo,
+  queue,
   onShowInstalled,
   onOpenRepoManager,
   onOpenSkillsSh,
-  onEnableFailures,
   onSkillsShRefreshChange,
   initialQuery = "",
 }: SkillsPageProps) {
@@ -226,8 +214,7 @@ export function SkillsPage({
   const [skillsShPages, setSkillsShPages] = useState<
     Map<number, SkillsShDiscoverableSkill[]>
   >(() => new Map());
-  const [installing, setInstalling] = useState<Set<string>>(new Set());
-  const [failed, setFailed] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState(new Set<string>());
 
   const {
     data: discoverable,
@@ -253,7 +240,6 @@ export function SkillsPage({
     dataUpdatedAt: skillsShUpdatedAt,
     refetch: refetchSkillsSh,
   } = useSearchSkillsSh(skillsShQuery, SKILLSSH_PAGE_SIZE, skillsShOffset);
-  const installMutation = useInstallSkill();
   const { setRepoEnabled } = useSkillRepoActions();
 
   // 按 offset 存每一页：同一页后台重拉（窗口聚焦/重连）时原地替换，不重复追加；
@@ -472,52 +458,24 @@ export function SkillsPage({
   const names = (apps: AppId[]) =>
     apps.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
-  const handleInstall = async (row: DiscoverRow) => {
-    if (installing.has(row.key)) return;
-    setInstalling((prev) => new Set(prev).add(row.key));
-    setFailed((prev) => {
-      const next = { ...prev };
-      delete next[row.key];
+  const available = visibleRows.filter(
+    (row) =>
+      row.repoOwner &&
+      statusOf(row).kind === "available" &&
+      !isPendingTask(queue.tasks.get(installKey(row.skill))),
+  );
+  const chosen = available.filter((row) => selected.has(installKey(row.skill)));
+  const allSelected = chosen.length > 0 && chosen.length === available.length;
+  const submit = (rows: DiscoverRow[]) => {
+    queue.enqueue(
+      rows.map((row) => row.skill),
+      installTargets,
+    );
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const row of rows) next.delete(installKey(row.skill));
       return next;
     });
-    try {
-      const { failures } = await installTo(async (firstApp) => [
-        await installMutation.mutateAsync({
-          skill: row.skill,
-          currentApp: firstApp,
-        }),
-      ]);
-      toast.success(
-        t("skillsPage.toast.installed", {
-          name: row.name,
-          apps: names(installTargets),
-        }),
-        { closeButton: true },
-      );
-      if (failures.length) {
-        onEnableFailures(failures);
-        toast.warning(
-          t("skillsPage.toast.enableFailed", {
-            apps: names(failures.map((failure) => failure.app)),
-          }),
-          { closeButton: true },
-        );
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const { title, description } = formatSkillError(
-        message,
-        t,
-        "skills.installFailed",
-      );
-      setFailed((prev) => ({ ...prev, [row.key]: description || title }));
-    } finally {
-      setInstalling((prev) => {
-        const next = new Set(prev);
-        next.delete(row.key);
-        return next;
-      });
-    }
   };
 
   const reload = () => {
@@ -732,6 +690,40 @@ export function SkillsPage({
             </span>
           )}
         <div className="flex-1" />
+        {!!available.length && (
+          <label className="flex items-center gap-1.5 text-caption text-fg-2">
+            <input
+              type="checkbox"
+              className={CHECKBOX_CLASS}
+              checked={allSelected}
+              ref={(el) => {
+                if (el) el.indeterminate = chosen.length > 0 && !allSelected;
+              }}
+              onChange={() =>
+                setSelected((prev) => {
+                  const next = new Set(prev);
+                  for (const row of available) {
+                    const key = installKey(row.skill);
+                    if (allSelected) next.delete(key);
+                    else next.add(key);
+                  }
+                  return next;
+                })
+              }
+            />
+            {t("skillsPage.tasks.selectAll")}
+          </label>
+        )}
+        {!!chosen.length && (
+          <Button
+            type="button"
+            variant="solid"
+            size="compact"
+            onClick={() => submit(chosen)}
+          >
+            {t("skillsPage.tasks.install", { count: chosen.length })}
+          </Button>
+        )}
         <InstallToPopover
           label={installToLabel}
           fullLabel={t("skillsPage.installTo.button", {
@@ -794,8 +786,10 @@ export function SkillsPage({
                   const index = item.index;
                   const row = visibleRows[index];
                   const status = statusOf(row);
-                  const isInstalling = installing.has(row.key);
-                  const failure = failed[row.key];
+                  const key = installKey(row.skill);
+                  const task = queue.tasks.get(key);
+                  const isInstalling = isPendingTask(task);
+                  const failure = task?.error;
                   const line2Id = `sk-d-${index}-line2`;
                   const repo = `${row.repoOwner}/${row.repoName}`;
                   const docsUrl = discoverDocsUrl(row);
@@ -810,6 +804,31 @@ export function SkillsPage({
                       )}
                       style={{ transform: `translateY(${item.start}px)` }}
                     >
+                      <input
+                        type="checkbox"
+                        className={CHECKBOX_CLASS}
+                        aria-label={t("skillsPage.selectAria", {
+                          name: row.name,
+                        })}
+                        disabled={
+                          !row.repoOwner ||
+                          status.kind !== "available" ||
+                          isInstalling
+                        }
+                        checked={
+                          status.kind === "available" &&
+                          !isInstalling &&
+                          selected.has(key)
+                        }
+                        onChange={() =>
+                          setSelected((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(key)) next.delete(key);
+                            else next.add(key);
+                            return next;
+                          })
+                        }
+                      />
                       <div className="flex min-w-0 flex-1 flex-col">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span className="min-w-0 truncate text-body font-medium">
@@ -931,7 +950,11 @@ export function SkillsPage({
                                   })
                             }
                             aria-describedby={failure ? line2Id : undefined}
-                            onClick={() => void handleInstall(row)}
+                            onClick={() =>
+                              failure && task
+                                ? queue.retry(task)
+                                : submit([row])
+                            }
                           >
                             {failure ? t("common.retry") : t("skills.install")}
                           </Button>
