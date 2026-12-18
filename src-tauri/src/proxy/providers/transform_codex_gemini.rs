@@ -143,6 +143,12 @@ pub fn responses_request_to_gemini_with_shadow(
     provider_id: Option<&str>,
     session_id: Option<&str>,
 ) -> Result<Value, ProxyError> {
+    // Codex Desktop can wedge developer notices (e.g. `<image_resize_notice>`)
+    // between the outputs of a parallel tool batch. Gemini requires the turn after
+    // a `functionCall` turn to carry every matching `functionResponse`, so move
+    // those notices after the batch first.
+    let mut body = body;
+    super::transform_codex_responses_reorder::normalize_tool_output_grouping(&mut body);
     let tool_context = build_codex_tool_context_from_request(&body);
     let model = body
         .get("model")
@@ -1466,6 +1472,39 @@ mod tests {
         assert_eq!(
             g2["contents"][2]["parts"][0]["text"],
             "<turn_budget>12000</turn_budget>"
+        );
+    }
+
+    #[test]
+    fn keeps_parallel_function_responses_together_around_wedged_notices() {
+        let png = "data:image/png;base64,iVBORw0KGgo=";
+        let request = json!({
+            "model": "gemini-3-pro",
+            "input": [
+                { "type": "message", "role": "user", "content": "look" },
+                { "type": "function_call", "call_id": "call_0", "name": "view_image", "arguments": "{\"path\":\"a.png\"}" },
+                { "type": "function_call", "call_id": "call_1", "name": "view_image", "arguments": "{\"path\":\"b.png\"}" },
+                { "type": "function_call_output", "call_id": "call_0", "output": [{ "type": "input_image", "image_url": png }] },
+                { "type": "message", "role": "developer", "content": [{ "type": "input_text", "text": "<image_resize_notice>resized</image_resize_notice>" }] },
+                { "type": "function_call_output", "call_id": "call_1", "output": [{ "type": "input_image", "image_url": png }] }
+            ]
+        });
+
+        let contents = responses_request_to_gemini_with_shadow(request, None, None, None).unwrap()
+            ["contents"]
+            .clone();
+        let contents = contents.as_array().unwrap();
+        assert_eq!(contents.len(), 4);
+        assert_eq!(contents[1]["role"], "model");
+        assert_eq!(contents[1]["parts"].as_array().unwrap().len(), 2);
+        let responses = contents[2]["parts"].as_array().unwrap();
+        assert_eq!(responses.len(), 2);
+        assert!(responses
+            .iter()
+            .all(|part| part.get("functionResponse").is_some()));
+        assert_eq!(
+            contents[3]["parts"][0]["text"],
+            "<image_resize_notice>resized</image_resize_notice>"
         );
     }
 
