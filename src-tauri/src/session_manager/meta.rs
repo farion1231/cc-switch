@@ -28,8 +28,9 @@ use super::{SessionMeta, SessionScan};
 /// `index_state` 里「最近一次元数据快照写入时间」（毫秒）
 pub(super) const META_SCANNED_AT: &str = "meta_scanned_at";
 
-/// 取会话活跃时间的表达式：`last_active_at`，取不到用 `created_at`。时间过滤与排序都用它
-const ACTIVE_AT: &str = "COALESCE(last_active_at, created_at)";
+/// 取会话活跃时间的表达式：`last_active_at`，取不到用 `created_at`。时间过滤与排序都用它；
+/// 正文搜索的时间过滤与最近活跃排序也用它
+pub(super) const ACTIVE_AT: &str = "COALESCE(last_active_at, created_at)";
 
 /// 读取持久化列表的条件。全部为空时返回全部会话。
 #[derive(Debug, Clone, Default)]
@@ -84,7 +85,7 @@ pub(super) fn project_dir_matches(column: &str, base: &str) -> String {
     )
 }
 
-fn meta_table() -> &'static KnownTable {
+pub(super) fn meta_table() -> &'static KnownTable {
     SCHEMA
         .iter()
         .find(|table| table.name == "session_meta")

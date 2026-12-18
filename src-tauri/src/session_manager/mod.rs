@@ -26,7 +26,7 @@ use providers::{
     openclaw, opencode, pi, qoder, workbuddy, zcode,
 };
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     pub provider_id: String,

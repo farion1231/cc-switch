@@ -646,6 +646,8 @@ export interface SessionTextRange {
 export interface SessionContentSnippet {
   /** 摘录所在消息在会话里的序号 */
   messageIndex: number;
+  /** 这条消息是谁说的 */
+  role?: "user" | "assistant";
   /** 命中词附近的纯文本，空白已压缩 */
   text: string;
   /** 按完整消息匹配后映射到最终 text 的位置，避免截断改变上下文小写规则。 */

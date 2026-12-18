@@ -101,7 +101,9 @@ fn cancellation_is_checked_before_snippet_generation_without_a_progress_handler(
         }
         Authorization::Allow
     }));
-    let error = index.search_cancellable("的", None, 10, &task).unwrap_err();
+    let error = index
+        .search_cancellable("的", &SearchFilter::default(), 10, &task)
+        .unwrap_err();
     assert!(task.is_cancelled());
     assert_eq!(
         error.sqlite_error_code(),
@@ -234,7 +236,12 @@ impl BenchTask {
             _ => self
                 .search
                 .run(&index.conn, || {
-                    index.search_cancellable(query, None, DEFAULT_LIMIT, &self.search)
+                    index.search_cancellable(
+                        query,
+                        &SearchFilter::default(),
+                        DEFAULT_LIMIT,
+                        &self.search,
+                    )
                 })
                 .map(|found| found.map(|found| found.hits)),
         };

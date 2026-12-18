@@ -31,8 +31,10 @@ use serde::Serialize;
 use super::cache::{self, Fingerprint};
 use super::content;
 use super::index_lock::{self, WriterLease};
+use super::meta;
 use super::model::{SessionBlock, SessionMessage};
 use super::schema::{self, KnownTable, SCHEMA};
+use super::SessionMeta;
 
 const INDEX_FILE: &str = "session-index.db";
 /// 正文索引的格式版本（两层版本策略的第一层，存在 `user_version`）。只在正文索引的格式变化时
@@ -84,6 +86,8 @@ const LEASE_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 pub struct ContentSnippet {
     /// 摘录所在消息在会话里的序号（与 `load_messages` 的下标一致）
     pub message_index: usize,
+    /// 这条消息是谁说的：`user` 或 `assistant`（`message_body.role`）
+    pub role: String,
     /// 命中词附近的一段正文（纯文本，空白已压缩）
     pub text: String,
     /// 摘录内的高亮范围，UTF-16 半开区间；来自完整正文，不能对裁剪后的文本重新匹配。
@@ -105,6 +109,41 @@ pub struct ContentHit {
     pub snippets: Vec<ContentSnippet>,
     /// 命中的消息条数
     pub match_count: usize,
+    /// 该来源在 `session_meta` 里的元数据；元数据表里没有这个来源时为 `None`。
+    /// 供带完整条件的搜索入口（[`search_filtered`]）的调用方填会话字段；GUI 的结果不序列化它。
+    #[serde(skip)]
+    pub session: Option<SessionMeta>,
+}
+
+/// 会话的排序方式（spec「设计 2」的排序表）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchRank {
+    /// 最近活跃的会话在前：`last_active_at` 降序，取不到用 `created_at`，再取不到用来源 id
+    /// 降序；会话内摘录按消息序号降序（最近的在前）。CLI 的默认值
+    Recent,
+    /// 会话里最相关那一行的 rank 升序；会话内摘录按 rank 升序。GUI 的排序，保持现状。
+    /// 1–2 字的查询没有 bm25 可用，按 [`SearchRank::Recent`] 处理
+    #[default]
+    Bm25,
+}
+
+/// 正文搜索的查询条件。全部为空时与 GUI 现有的搜索相同（不过滤，按 bm25 排序）。
+/// 过滤在按会话聚合时生效，先于按 `limit` 截断。
+#[derive(Debug, Clone, Default)]
+pub struct SearchFilter {
+    /// 只要这些应用的会话；`None` 为不过滤，空列表匹配不到任何会话
+    pub providers: Option<Vec<String>>,
+    /// `project_dir` 等于该目录或在其下；规则与会话列表的读取相同（[`meta::project_dir_matches`]）
+    pub project_dir: Option<String>,
+    /// 活跃时间（毫秒，`last_active_at`，取不到用 `created_at`）不早于它
+    pub since: Option<i64>,
+    /// 活跃时间不晚于它
+    pub until: Option<i64>,
+    /// 与会话的 `session_id` 或 `source_path` 完全相等的会话不返回
+    pub exclude_sessions: Vec<String>,
+    /// 请求的排序；实际用的排序见结果里的 `rank`
+    pub rank: SearchRank,
 }
 
 /// 索引进度；`running` 为 false 时 `processed == total` 表示索引已是最新
@@ -129,13 +168,34 @@ pub struct ContentSearchResult {
     pub truncated: bool,
 }
 
-/// 一次正文查询的结果：截断后的命中与截断前的统计
+/// 带完整条件的正文搜索（[`search_filtered`]）的结果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilteredSearchResult {
+    /// 截断到 `limit` 个会话后的命中，按 `rank` 排好序；每个命中带上它的元数据（`session`）
+    pub hits: Vec<ContentHit>,
+    /// 符合条件的会话总数（按 `limit` 截断前）
+    pub total_sessions: usize,
+    /// 符合条件的会话里命中的消息总数
+    pub total_matches: usize,
+    /// 会话数超过 `limit`、`hits` 只是其中一部分时为 true
+    pub truncated: bool,
+    /// 实际使用的排序（1–2 字查询请求 bm25 时是 [`SearchRank::Recent`]）
+    pub rank: SearchRank,
+    /// 正文索引最近一次完整同步的时间（`index_state.content_synced_at`，毫秒）；从未完整同步过时为 `None`
+    pub synced_at: Option<i64>,
+}
+
+/// 一次正文查询的结果：截断后的命中与截断前的统计，以及同一快照里读到的同步时间
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SearchHits {
     hits: Vec<ContentHit>,
     total_sessions: usize,
     total_matches: usize,
     truncated: bool,
+    /// 实际使用的排序
+    rank: SearchRank,
+    /// `index_state.content_synced_at`
+    synced_at: Option<i64>,
 }
 
 /// 存进索引的指纹：mtime（纳秒，取不到为 None）+ 长度
@@ -727,33 +787,64 @@ impl SessionIndex {
         providers: Option<&HashSet<String>>,
         limit: usize,
     ) -> rusqlite::Result<SearchHits> {
-        self.search_cancellable(query, providers, limit, &SearchTask::default())
+        let filter = SearchFilter {
+            providers: providers.map(|set| set.iter().cloned().collect()),
+            ..SearchFilter::default()
+        };
+        self.search_cancellable(query, &filter, limit, &SearchTask::default())
     }
 
     /// 先按会话聚合全部命中，再排序截断到 `limit` 个会话，最后只为留下的会话取摘录。
-    /// 三步在同一个读事务快照里；排序仍是现状：3 字以上按 rank，1–2 字按来源 id 降序。
+    /// 三步与 `content_synced_at` 都在同一个读事务快照里。排序见 [`SearchRank`]：
+    /// 1–2 字的查询没有 bm25 可用，一律按最近活跃排序，实际用的排序记在结果的 `rank` 里。
+    ///
+    /// 过滤在聚合阶段生效（先于截断）。项目、时间与按 `session_id` 排除都看 `session_meta`：
+    /// `indexed_sources` 里有、`session_meta` 里没有的来源，没有项目或时间条件时照常返回，
+    /// 带项目或时间条件时不返回。一个来源在 `session_meta` 里有多行时，取活跃时间最近的那行
+    /// 作为它的元数据（过滤、排序与结果里的 `session` 都用这一行）；按 `session_id` 排除时
+    /// 任一行的 `session_id` 相等就排除。
     fn search_cancellable(
         &self,
         query: &str,
-        providers: Option<&HashSet<String>>,
+        filter: &SearchFilter,
         limit: usize,
         task: &SearchTask,
     ) -> rusqlite::Result<SearchHits> {
         task.check()?;
         let query = query.trim();
-        if query.is_empty() || limit == 0 {
-            return Ok(SearchHits::default());
-        }
-
-        if providers.is_some_and(HashSet::is_empty) {
-            return Ok(SearchHits::default());
-        }
-        // A read transaction keeps the aggregation, the snippet row IDs, source
-        // metadata and message bodies on one WAL snapshot while replace_source
-        // commits on the writer.
-        let snapshot = self.conn.unchecked_transaction()?;
         let normalized = query.to_lowercase();
         let short = normalized.chars().count() < MIN_MATCH_CHARS;
+        let rank = if short {
+            SearchRank::Recent
+        } else {
+            filter.rank
+        };
+        // A read transaction keeps the aggregation, the snippet row IDs, source
+        // metadata, message bodies and content_synced_at on one WAL snapshot while
+        // replace_source commits on the writer.
+        let snapshot = self.conn.unchecked_transaction()?;
+        let synced_at = if schema::table_exists(&snapshot, "index_state")? {
+            snapshot
+                .query_row(
+                    "SELECT value FROM index_state WHERE key = ?1",
+                    [schema::CONTENT_SYNCED_AT],
+                    |row| row.get(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        let empty = SearchHits {
+            rank,
+            synced_at,
+            ..SearchHits::default()
+        };
+        if query.is_empty() || limit == 0 {
+            return Ok(empty);
+        }
+        if filter.providers.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(empty);
+        }
         let table = if short {
             "message_short"
         } else {
@@ -765,36 +856,11 @@ impl SessionIndex {
             match_expression(&normalized)
         };
 
-        // 1. 聚合：每个会话的命中消息数与排序键，应用过滤在这里生效（先于截断）。
+        // 1. 聚合：每个会话的命中消息数与排序键，过滤在这里生效（先于截断）。
         //    不限制命中行数，一个命中很多的会话不会挤掉其他会话。
-        let mut arguments: Vec<rusqlite::types::Value> = vec![expression.clone().into()];
-        let filter = if let Some(providers) = providers {
-            arguments.extend(providers.iter().cloned().map(Into::into));
-            format!(
-                "AND s.provider_id IN ({})",
-                (2..2 + providers.len())
-                    .map(|i| format!("?{i}"))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        } else {
-            String::new()
-        };
-        // 3 字以上：会话里最相关那一行的 rank；1–2 字：来源 id 降序（与原先按 rowid
-        // 降序取行后按首次出现排序的结果相同）。同 rank 时较新的来源在前。
-        let (best, ordering) = if short {
-            ("NULL", "source_id DESC")
-        } else {
-            ("MIN(m.rank)", "best, source_id DESC")
-        };
-        let sql = format!(
-            "SELECT s.id AS source_id, COUNT(*), {best} AS best
-             FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
-             WHERE {table} MATCH ?1 {filter}
-             GROUP BY s.id ORDER BY {ordering}"
-        );
-        // 2. 排序并截断：统计覆盖全部会话，只留下前 limit 个会话的 id 与命中数
-        let mut order: Vec<(i64, usize)> = Vec::new();
+        let (sql, arguments) = aggregate_sql(&snapshot, table, expression.clone(), filter, rank)?;
+        // 2. 排序并截断：统计覆盖全部会话，只留下前 limit 个会话的 id、命中数与元数据
+        let mut order: Vec<(i64, usize, Option<SessionMeta>)> = Vec::new();
         let mut total_sessions = 0;
         let mut total_matches = 0;
         {
@@ -807,19 +873,36 @@ impl SessionIndex {
                 total_sessions += 1;
                 total_matches += count;
                 if order.len() < limit {
-                    order.push((row.get(0)?, count));
+                    let session = match row.get::<_, Option<String>>(2)? {
+                        Some(session_id) => Some(SessionMeta {
+                            provider_id: row.get(9)?,
+                            session_id,
+                            title: row.get(3)?,
+                            summary: row.get(4)?,
+                            project_dir: row.get(5)?,
+                            created_at: row.get(6)?,
+                            last_active_at: row.get(7)?,
+                            source_path: Some(row.get(10)?),
+                            resume_command: row.get(8)?,
+                        }),
+                        None => None,
+                    };
+                    order.push((row.get(0)?, count, session));
                 }
             }
         }
         if order.is_empty() {
-            return Ok(SearchHits::default());
+            return Ok(SearchHits {
+                total_sessions,
+                total_matches,
+                ..empty
+            });
         }
 
-        // 3. 只为留下的会话取摘录行：每个会话按相关度（短查询按消息序号倒序）取前几行
-        let row_order = if short {
-            "m.rowid DESC"
-        } else {
-            "m.rank, m.rowid"
+        // 3. 只为留下的会话取摘录行：每个会话按相关度（最近活跃排序时按消息序号倒序）取前几行
+        let row_order = match rank {
+            SearchRank::Recent => "m.rowid DESC",
+            SearchRank::Bm25 => "m.rank, m.rowid",
         };
         let mut top: HashMap<i64, Vec<i64>> = HashMap::with_capacity(order.len());
         for chunk in order.chunks(900) {
@@ -834,7 +917,7 @@ impl SessionIndex {
                 vec!["?"; chunk.len()].join(",")
             );
             let mut arguments: Vec<rusqlite::types::Value> = vec![expression.clone().into()];
-            arguments.extend(chunk.iter().map(|(source_id, _)| (*source_id).into()));
+            arguments.extend(chunk.iter().map(|(source_id, _, _)| (*source_id).into()));
             let mut stmt = snapshot.prepare(&sql)?;
             let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
             loop {
@@ -847,7 +930,7 @@ impl SessionIndex {
 
         let selected: Vec<i64> = order
             .iter()
-            .flat_map(|(id, _)| top.get(id).into_iter().flatten().copied())
+            .flat_map(|(id, _, _)| top.get(id).into_iter().flatten().copied())
             .collect();
         let mut snippets_by_row = HashMap::with_capacity(selected.len());
         let mut sources = HashMap::with_capacity(order.len());
@@ -857,7 +940,7 @@ impl SessionIndex {
             task.check()?;
             // 两张 FTS 表都是 contentless，原文只在 message_body 里
             let sql = format!(
-                "SELECT b.id, b.text, s.id, s.provider_id, s.source_path
+                "SELECT b.id, b.text, s.id, s.provider_id, s.source_path, b.role
                  FROM message_body b JOIN indexed_sources s ON s.id = (b.id >> {ROW_SHIFT})
                  WHERE b.id IN ({})",
                 vec!["?"; chunk.len()].join(",")
@@ -877,6 +960,7 @@ impl SessionIndex {
                     rowid,
                     ContentSnippet {
                         message_index: (rowid & ((1 << ROW_SHIFT) - 1)) as usize,
+                        role: row.get(5)?,
                         text,
                         highlights,
                     },
@@ -889,7 +973,7 @@ impl SessionIndex {
             }
         }
         let mut hits = Vec::with_capacity(order.len());
-        for (source_id, match_count) in order {
+        for (source_id, match_count, session) in order {
             // 同一快照里聚合到的会话必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
             let rowids = top
                 .remove(&source_id)
@@ -910,6 +994,7 @@ impl SessionIndex {
                 source_path: source_path.clone(),
                 snippets,
                 match_count,
+                session,
             });
         }
         Ok(SearchHits {
@@ -917,8 +1002,125 @@ impl SessionIndex {
             total_sessions,
             total_matches,
             truncated: total_sessions > limit,
+            rank,
+            synced_at,
         })
     }
+}
+
+/// 聚合查询（[`SessionIndex::search_cancellable`] 的第 1 步）的 SQL 与按序号绑定的参数
+/// （`?1` 是 MATCH 表达式）。每行：来源 id、命中消息数、该来源的元数据（`session_id`、
+/// `title`、`summary`、`project_dir`、`created_at`、`last_active_at`、`resume_command`，
+/// 没有元数据时都是 NULL）、`provider_id`、`source_path`，已按 `rank` 排好序。
+///
+/// 元数据按 `(provider_id, source_path)` 与 `indexed_sources` 关联（两表之间没有外键）。
+/// `session_meta` 缺已知列时按默认值读（[`schema::select_list`]），整张表不存在时按没有元数据处理。
+fn aggregate_sql(
+    conn: &Connection,
+    table: &str,
+    expression: String,
+    filter: &SearchFilter,
+    rank: SearchRank,
+) -> rusqlite::Result<(String, Vec<rusqlite::types::Value>)> {
+    use rusqlite::types::Value;
+    fn bind(values: &mut Vec<Value>, value: Value) -> String {
+        values.push(value);
+        format!("?{}", values.len())
+    }
+    let mut values = vec![Value::Text(expression)];
+
+    // 按应用过滤放在命中行上，与原来相同
+    let providers = match &filter.providers {
+        Some(providers) => {
+            let marks: Vec<String> = providers
+                .iter()
+                .map(|provider| bind(&mut values, Value::Text(provider.clone())))
+                .collect();
+            format!("AND s.provider_id IN ({})", marks.join(", "))
+        }
+        None => String::new(),
+    };
+
+    let meta_table = meta::meta_table();
+    let meta_rows = match schema::select_list(conn, meta_table)? {
+        Some(columns) => format!("SELECT {columns} FROM session_meta WHERE source_path <> ''"),
+        None => format!(
+            "SELECT {} WHERE 0",
+            meta_table
+                .columns
+                .iter()
+                .map(|column| format!("{} AS {}", column.default, column.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+
+    // 其余条件看元数据，放在按会话聚合之后、排序截断之前
+    let mut conditions = Vec::new();
+    if let Some(dir) = &filter.project_dir {
+        let base = bind(&mut values, Value::Text(meta::project_dir_base(dir)));
+        conditions.push(meta::project_dir_matches("meta.project_dir", &base));
+    }
+    if let Some(since) = filter.since {
+        let mark = bind(&mut values, Value::Integer(since));
+        conditions.push(format!("meta.active >= {mark}"));
+    }
+    if let Some(until) = filter.until {
+        let mark = bind(&mut values, Value::Integer(until));
+        conditions.push(format!("meta.active <= {mark}"));
+    }
+    if !filter.exclude_sessions.is_empty() {
+        let marks: Vec<String> = filter
+            .exclude_sessions
+            .iter()
+            .map(|id| bind(&mut values, Value::Text(id.clone())))
+            .collect();
+        let marks = marks.join(", ");
+        conditions.push(format!(
+            "h.source_path NOT IN ({marks}) AND NOT EXISTS (
+                 SELECT 1 FROM meta_rows x
+                 WHERE x.provider_id = h.provider_id AND x.source_path = h.source_path
+                   AND x.session_id IN ({marks}))"
+        ));
+    }
+    let conditions = if conditions.is_empty() {
+        "1".to_string()
+    } else {
+        conditions.join(" AND ")
+    };
+
+    let short = table == "message_short";
+    let best = if short { "NULL" } else { "MIN(m.rank)" };
+    // 同 rank、同活跃时间时较新的来源在前
+    let ordering = match rank {
+        SearchRank::Recent => "meta.active IS NULL, meta.active DESC, h.source_id DESC",
+        SearchRank::Bm25 => "h.best, h.source_id DESC",
+    };
+    let active = meta::ACTIVE_AT;
+    let sql = format!(
+        "WITH meta_rows AS ({meta_rows}),
+         meta AS (
+             SELECT * FROM (
+                 SELECT meta_rows.*, {active} AS active, ROW_NUMBER() OVER (
+                     PARTITION BY provider_id, source_path
+                     ORDER BY {active} IS NULL, {active} DESC, session_id) AS pick
+                 FROM meta_rows)
+             WHERE pick = 1),
+         hits AS (
+             SELECT s.id AS source_id, s.provider_id, s.source_path,
+                    COUNT(*) AS matches, {best} AS best
+             FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
+             WHERE {table} MATCH ?1 {providers}
+             GROUP BY s.id)
+         SELECT h.source_id, h.matches, meta.session_id, meta.title, meta.summary,
+                meta.project_dir, meta.created_at, meta.last_active_at, meta.resume_command,
+                h.provider_id, h.source_path
+         FROM hits h LEFT JOIN meta
+              ON meta.provider_id = h.provider_id AND meta.source_path = h.source_path
+         WHERE {conditions}
+         ORDER BY {ordering}"
+    );
+    Ok((sql, values))
 }
 
 /// 删除一个来源在三张正文表里的全部行（同一个 rowid 区间）
@@ -1635,22 +1837,80 @@ pub fn forget_source(provider_id: &str, source_path: &str) {
 /// 在消息正文里搜索。索引打不开或查询失败时上报错误，不返回空结果：
 /// 空结果会被界面当成「正文里没有这个词」，而索引只是缓存，坏了是可以修的。
 /// 错误保留种类（例如 [`IndexError::Newer`]），供要区分处理的调用方使用。
+///
+/// GUI 的入口：只按应用过滤，请求 bm25 排序（1–2 字查询按最近活跃）；功能关闭时返回空结果。
 pub fn try_search(
     query: &str,
     providers: Option<Vec<String>>,
     limit: usize,
     request: SearchRequest,
 ) -> Result<ContentSearchResult, IndexError> {
-    search_access(
+    let filter = SearchFilter {
+        providers,
+        ..SearchFilter::default()
+    };
+    app_search(
         &INDEX,
         &index_path(),
         enabled,
         APP_ACCESS,
         query,
-        providers,
+        &filter,
         limit,
         &request.task,
     )
+}
+
+/// 带完整查询条件的正文搜索（CLI 用）：按应用、项目、时间过滤，排除指定会话，按 `filter.rank`
+/// 排序（1–2 字查询请求 bm25 时按最近活跃，实际排序见结果的 `rank`），命中带上元数据，
+/// 结果带出 `content_synced_at`。`limit` 最大 [`DEFAULT_LIMIT`]。
+///
+/// `access` 为调用方的写入权（见 `ownership::decide_write`）：有写入权时同 [`try_search`]，
+/// 必要时建库、迁移、修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
+/// [`IndexError::NotBuilt`]。「搜索消息正文」开关关闭时报 [`IndexError::Disabled`]，
+/// 不返回空结果（D18）；格式版本更高时报 [`IndexError::Newer`]。
+// CLI（T09）接入前没有调用方
+#[allow(dead_code)]
+pub fn search_filtered(
+    query: &str,
+    filter: &SearchFilter,
+    limit: usize,
+    access: Access,
+) -> Result<FilteredSearchResult, IndexError> {
+    search_filtered_in(
+        &INDEX,
+        &index_path(),
+        enabled,
+        access,
+        query,
+        filter,
+        limit,
+        &SearchTask::default(),
+    )
+}
+
+/// [`search_filtered`] 的实现，索引槽、路径、开关可替换（测试用）
+#[allow(clippy::too_many_arguments)]
+fn search_filtered_in(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    is_enabled: impl Fn() -> bool,
+    access: Access,
+    query: &str,
+    filter: &SearchFilter,
+    limit: usize,
+    task: &SearchTask,
+) -> Result<FilteredSearchResult, IndexError> {
+    let found = search_access(slot, path, is_enabled, access, query, filter, limit, task)?
+        .ok_or(IndexError::Disabled)?;
+    Ok(FilteredSearchResult {
+        hits: found.hits,
+        total_sessions: found.total_sessions,
+        total_matches: found.total_matches,
+        truncated: found.truncated,
+        rank: found.rank,
+        synced_at: found.synced_at,
+    })
 }
 
 /// [`search`] 的实现，索引槽、路径、开关可替换（测试用）。
@@ -1674,7 +1934,7 @@ fn search_in(
     )
 }
 
-/// 以 GUI 的写入权执行 [`search_access`]，错误转成文字（测试用）
+/// 以 GUI 的写入权执行 [`app_search`]，错误转成文字（测试用）
 #[cfg(test)]
 fn search_in_with_task(
     slot: &Mutex<Option<SessionIndex>>,
@@ -1685,15 +1945,44 @@ fn search_in_with_task(
     limit: usize,
     task: &SearchTask,
 ) -> Result<ContentSearchResult, String> {
-    search_access(
-        slot, path, is_enabled, APP_ACCESS, query, providers, limit, task,
+    let filter = SearchFilter {
+        providers,
+        ..SearchFilter::default()
+    };
+    app_search(
+        slot, path, is_enabled, APP_ACCESS, query, &filter, limit, task,
     )
     .map_err(|error| error.to_string())
+}
+
+/// GUI 形式的结果：带当前同步进度；功能关闭或查询为空时是空结果
+#[allow(clippy::too_many_arguments)]
+fn app_search(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    is_enabled: impl Fn() -> bool,
+    access: Access,
+    query: &str,
+    filter: &SearchFilter,
+    limit: usize,
+    task: &SearchTask,
+) -> Result<ContentSearchResult, IndexError> {
+    let status = status();
+    let found = search_access(slot, path, is_enabled, access, query, filter, limit, task)?
+        .unwrap_or_default();
+    Ok(ContentSearchResult {
+        hits: found.hits,
+        status,
+        total_sessions: found.total_sessions,
+        total_matches: found.total_matches,
+        truncated: found.truncated,
+    })
 }
 
 /// 正文搜索。有写入权时，索引还没打开就先经 [`with_index_access`] 打开（必要时建库、迁移、
 /// 修复），损坏时修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
 /// [`IndexError::NotBuilt`]，损坏只报错。两种情况下格式版本更高都报 [`IndexError::Newer`]。
+/// 「搜索消息正文」开关关闭时返回 `None`；查询为空时返回空结果，不碰库。
 #[allow(clippy::too_many_arguments)]
 fn search_access(
     slot: &Mutex<Option<SessionIndex>>,
@@ -1701,26 +1990,21 @@ fn search_access(
     is_enabled: impl Fn() -> bool,
     access: Access,
     query: &str,
-    providers: Option<Vec<String>>,
+    filter: &SearchFilter,
     limit: usize,
     task: &SearchTask,
-) -> Result<ContentSearchResult, IndexError> {
+) -> Result<Option<SearchHits>, IndexError> {
     if task.is_cancelled() {
         return Err(IndexError::Cancelled);
     }
     let mut lifetime = INDEX_LIFETIME
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let status = status();
-    let empty = || ContentSearchResult {
-        hits: Vec::new(),
-        status,
-        total_sessions: 0,
-        total_matches: 0,
-        truncated: false,
-    };
-    if !is_enabled() || query.trim().is_empty() {
-        return Ok(empty());
+    if !is_enabled() {
+        return Ok(None);
+    }
+    if query.trim().is_empty() {
+        return Ok(Some(SearchHits::default()));
     }
     if access == Access::ReadOnly {
         if !path.exists() {
@@ -1738,7 +2022,7 @@ fn search_access(
             drop(lifetime);
             match with_index_access(slot, path, &is_enabled, access, |_| Ok(())) {
                 Ok(()) => {}
-                Err(IndexError::Disabled) => return Ok(empty()),
+                Err(IndexError::Disabled) => return Ok(None),
                 Err(error) => {
                     log::warn!("会话正文搜索失败: {error}");
                     return Err(error);
@@ -1748,20 +2032,19 @@ fn search_access(
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !is_enabled() {
-                return Ok(empty());
+                return Ok(None);
             }
         }
     }
     if task.is_cancelled() {
         return Err(IndexError::Cancelled);
     }
-    let providers: Option<HashSet<String>> = providers.map(|list| list.into_iter().collect());
     let result = SessionIndex::open_reader(path)
         .map_err(IndexError::from)
         .and_then(|index| {
             check_reader_format(&index.conn)?;
             task.run(&index.conn, || {
-                index.search_cancellable(query, providers.as_ref(), limit.min(DEFAULT_LIMIT), task)
+                index.search_cancellable(query, filter, limit.min(DEFAULT_LIMIT), task)
             })
             .map_err(IndexError::from)
         });
@@ -1776,13 +2059,7 @@ fn search_access(
     let found = result
         .inspect_err(|error| log::warn!("会话正文搜索失败: {error}"))?
         .ok_or(IndexError::Cancelled)?;
-    Ok(ContentSearchResult {
-        hits: found.hits,
-        status,
-        total_sessions: found.total_sessions,
-        total_matches: found.total_matches,
-        truncated: found.truncated,
-    })
+    Ok(Some(found))
 }
 
 /// 在后台线程里把索引同步到当前的会话列表；已经在跑时只记一次「跑完再来一遍」。
@@ -2948,6 +3225,478 @@ mod tests {
         assert!(!exact.truncated);
     }
 
+    /// 给一个来源写一行 `session_meta`（标题固定为 `title <session_id>`）
+    fn put_meta(
+        conn: &Connection,
+        provider_id: &str,
+        session_id: &str,
+        source_path: &str,
+        project_dir: Option<&str>,
+        created_at: Option<i64>,
+        last_active_at: Option<i64>,
+    ) {
+        conn.execute(
+            "INSERT INTO session_meta (provider_id, session_id, source_path, title,
+                                       project_dir, created_at, last_active_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                provider_id,
+                session_id,
+                source_path,
+                format!("title {session_id}"),
+                project_dir,
+                created_at,
+                last_active_at
+            ],
+        )
+        .unwrap();
+    }
+
+    fn search_by(
+        index: &SessionIndex,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+    ) -> SearchHits {
+        index
+            .search_cancellable(query, filter, limit, &SearchTask::default())
+            .unwrap()
+    }
+
+    fn hit_paths(result: &SearchHits) -> Vec<&str> {
+        result
+            .hits
+            .iter()
+            .map(|hit| hit.source_path.as_str())
+            .collect()
+    }
+
+    fn recent() -> SearchFilter {
+        SearchFilter {
+            rank: SearchRank::Recent,
+            ..SearchFilter::default()
+        }
+    }
+
+    #[test]
+    fn search_orders_by_last_active_when_ranked_recent() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        // 来源 id 按写入顺序 1..=5；bm25 下正文越短越靠前，与活跃时间的顺序故意不同
+        let sources: [(&str, &[&str]); 5] = [
+            ("/a.jsonl", &["needle one", "needle two", "needle three"]),
+            (
+                "/b.jsonl",
+                &["needle with a much longer body than the others here"],
+            ),
+            ("/c.jsonl", &["needle"]),
+            ("/d.jsonl", &["needle in a source without metadata"]),
+            ("/e.jsonl", &["needle in a source without any time"]),
+        ];
+        for (path, texts) in sources {
+            index
+                .replace_source("codex", path, fp(1), &rows(texts))
+                .unwrap();
+        }
+        put_meta(
+            &index.conn,
+            "codex",
+            "a",
+            "/a.jsonl",
+            Some("/w"),
+            Some(10),
+            Some(300),
+        );
+        // 没有 last_active_at 时按 created_at
+        put_meta(&index.conn, "codex", "b", "/b.jsonl", None, Some(500), None);
+        put_meta(&index.conn, "codex", "c", "/c.jsonl", None, None, Some(100));
+        // d 不在 session_meta；e 在但两个时间都没有：都排在有时间的会话之后，按来源 id 降序
+        put_meta(&index.conn, "codex", "e", "/e.jsonl", None, None, None);
+
+        let result = search_by(&index, "needle", &recent(), 10);
+        assert_eq!(result.rank, SearchRank::Recent);
+        assert_eq!(
+            hit_paths(&result),
+            ["/b.jsonl", "/a.jsonl", "/c.jsonl", "/e.jsonl", "/d.jsonl"]
+        );
+        assert_eq!(result.total_sessions, 5);
+        assert_eq!(result.total_matches, 7);
+        assert!(!result.truncated);
+        // 会话内摘录按消息序号降序（最近的在前）
+        let a = &result.hits[1];
+        let indexes: Vec<usize> = a.snippets.iter().map(|s| s.message_index).collect();
+        assert_eq!(indexes, vec![2, 1, 0]);
+        assert_eq!(a.match_count, 3);
+        // 命中带上元数据；元数据表里没有的来源为 None
+        let session = a.session.as_ref().unwrap();
+        assert_eq!(session.session_id, "a");
+        assert_eq!(session.provider_id, "codex");
+        assert_eq!(session.title.as_deref(), Some("title a"));
+        assert_eq!(session.project_dir.as_deref(), Some("/w"));
+        assert_eq!(session.created_at, Some(10));
+        assert_eq!(session.last_active_at, Some(300));
+        assert_eq!(session.source_path.as_deref(), Some("/a.jsonl"));
+        assert!(result.hits[4].session.is_none());
+
+        // 截断在排序之后：留下最近活跃的两个，统计覆盖全部
+        let top = search_by(&index, "needle", &recent(), 2);
+        assert_eq!(hit_paths(&top), ["/b.jsonl", "/a.jsonl"]);
+        assert_eq!(top.total_sessions, 5);
+        assert_eq!(top.total_matches, 7);
+        assert!(top.truncated);
+
+        // bm25（GUI 的排序）不受元数据影响：短正文在前，摘录按 rank
+        let bm25 = search_by(&index, "needle", &SearchFilter::default(), 10);
+        assert_eq!(bm25.rank, SearchRank::Bm25);
+        assert_eq!(bm25.hits[0].source_path, "/c.jsonl");
+        assert_ne!(hit_paths(&bm25), hit_paths(&result));
+        assert_eq!(
+            bm25,
+            index.search_with_totals("needle", None, 10).unwrap(),
+            "the default filter is the GUI search"
+        );
+    }
+
+    #[test]
+    fn short_query_falls_back_to_recent_rank() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        {
+            let mut index = SessionIndex::open(&path).unwrap();
+            // 先写的来源 id 小，但最近活跃；按原来的来源 id 降序它会排在后面
+            index
+                .replace_source("codex", "/old-id.jsonl", fp(1), &rows(&["xy 1", "xy 2"]))
+                .unwrap();
+            index
+                .replace_source("codex", "/new-id.jsonl", fp(1), &rows(&["xy"]))
+                .unwrap();
+            put_meta(
+                &index.conn,
+                "codex",
+                "old",
+                "/old-id.jsonl",
+                None,
+                None,
+                Some(2_000),
+            );
+            put_meta(
+                &index.conn,
+                "codex",
+                "new",
+                "/new-id.jsonl",
+                None,
+                None,
+                Some(1_000),
+            );
+            set_state(&index.conn, schema::CONTENT_SYNCED_AT, 222);
+        }
+        let slot = Mutex::new(None);
+        let search = |query: &str, rank: SearchRank, access: Access| {
+            search_filtered_in(
+                &slot,
+                &path,
+                || true,
+                access,
+                query,
+                &SearchFilter {
+                    rank,
+                    ..SearchFilter::default()
+                },
+                10,
+                &SearchTask::default(),
+            )
+        };
+
+        for access in [Access::ReadOnly, APP_ACCESS] {
+            for query in ["xy", "x"] {
+                let result = search(query, SearchRank::Bm25, access).unwrap();
+                assert_eq!(result.rank, SearchRank::Recent, "query {query}");
+                let paths: Vec<&str> = result.hits.iter().map(|h| h.source_path.as_str()).collect();
+                assert_eq!(paths, ["/old-id.jsonl", "/new-id.jsonl"], "query {query}");
+                // 摘录也按最近活跃的规则：消息序号降序
+                let indexes: Vec<usize> = result.hits[0]
+                    .snippets
+                    .iter()
+                    .map(|s| s.message_index)
+                    .collect();
+                assert_eq!(indexes, vec![1, 0], "query {query}");
+                assert_eq!(result.synced_at, Some(222), "query {query}");
+                assert_eq!(result.total_sessions, 2);
+                assert_eq!(result.total_matches, 3);
+            }
+            // 3 字以上照常用请求的排序
+            let long = search("xy 1", SearchRank::Bm25, access).unwrap();
+            assert_eq!(long.rank, SearchRank::Bm25);
+            assert_eq!(long.hits.len(), 1);
+            assert_eq!(long.synced_at, Some(222));
+        }
+
+        // 无命中时也带出同步时间与实际排序
+        let none = search("zz", SearchRank::Bm25, Access::ReadOnly).unwrap();
+        assert!(none.hits.is_empty());
+        assert_eq!((none.rank, none.synced_at), (SearchRank::Recent, Some(222)));
+
+        // 开关关闭时报错，不返回空结果（D18）；GUI 的入口照旧返回空结果
+        let disabled = search_filtered_in(
+            &slot,
+            &path,
+            || false,
+            Access::ReadOnly,
+            "xy",
+            &SearchFilter::default(),
+            10,
+            &SearchTask::default(),
+        );
+        assert!(
+            matches!(disabled, Err(IndexError::Disabled)),
+            "{disabled:?}"
+        );
+        let gui = search_in(&slot, &path, || false, "xy", None, 10).unwrap();
+        assert!(gui.hits.is_empty());
+
+        // 从未完整同步过时 synced_at 为 None
+        let missing = dir.path().join("fresh.db");
+        SessionIndex::open(&missing)
+            .unwrap()
+            .replace_source("codex", "/a.jsonl", fp(1), &rows(&["xy"]))
+            .unwrap();
+        let fresh = search_filtered_in(
+            &Mutex::new(None),
+            &missing,
+            || true,
+            Access::ReadOnly,
+            "xy",
+            &SearchFilter::default(),
+            10,
+            &SearchTask::default(),
+        )
+        .unwrap();
+        assert_eq!(fresh.hits.len(), 1);
+        assert_eq!(fresh.synced_at, None);
+    }
+
+    #[test]
+    fn search_filters_by_project_time_and_excluded_sessions() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        let sources = [
+            ("codex", "/p1.jsonl"),
+            ("codex", "/p2.jsonl"),
+            ("claude", "/p3.jsonl"),
+            ("codex", "/p4.jsonl"),
+            ("codex", "/orphan.jsonl"),
+        ];
+        for (provider, path) in sources {
+            index
+                .replace_source(provider, path, fp(1), &rows(&["needle here"]))
+                .unwrap();
+        }
+        put_meta(
+            &index.conn,
+            "codex",
+            "s1",
+            "/p1.jsonl",
+            Some("/w/app"),
+            None,
+            Some(1_000),
+        );
+        put_meta(
+            &index.conn,
+            "codex",
+            "s2",
+            "/p2.jsonl",
+            Some("/w/app/sub"),
+            None,
+            Some(2_000),
+        );
+        put_meta(
+            &index.conn,
+            "claude",
+            "s3",
+            "/p3.jsonl",
+            Some("/w/apple"),
+            None,
+            Some(3_000),
+        );
+        // 没有 last_active_at：时间条件按 created_at
+        put_meta(
+            &index.conn,
+            "codex",
+            "s4",
+            "/p4.jsonl",
+            Some("/w/app/"),
+            Some(1_500),
+            None,
+        );
+        // 同一来源的另一行元数据（更早）：只用最近那一行过滤和排序，按 session_id 排除时也算
+        put_meta(
+            &index.conn,
+            "codex",
+            "s1-old",
+            "/p1.jsonl",
+            Some("/x"),
+            None,
+            Some(10),
+        );
+        // /orphan.jsonl 只在 indexed_sources 里
+
+        let filter = |edit: &dyn Fn(&mut SearchFilter)| {
+            let mut filter = recent();
+            edit(&mut filter);
+            filter
+        };
+        for query in ["needle", "ne"] {
+            let check = |filter: SearchFilter, expected: &[&str]| {
+                let result = search_by(&index, query, &filter, 10);
+                assert_eq!(hit_paths(&result), expected, "query {query}, {filter:?}");
+                assert_eq!(result.total_sessions, expected.len(), "query {query}");
+                assert_eq!(result.total_matches, expected.len(), "query {query}");
+                assert!(!result.truncated);
+            };
+            // 没有条件：元数据表里没有的来源照常返回（没有时间，排在最后）
+            check(
+                recent(),
+                &[
+                    "/p3.jsonl",
+                    "/p2.jsonl",
+                    "/p4.jsonl",
+                    "/p1.jsonl",
+                    "/orphan.jsonl",
+                ],
+            );
+            // 项目：等于该目录或在其下，结尾分隔符无关；/w/apple 不算；没有元数据的不返回
+            for dir in ["/w/app", "/w/app/"] {
+                check(
+                    filter(&|f| f.project_dir = Some(dir.into())),
+                    &["/p2.jsonl", "/p4.jsonl", "/p1.jsonl"],
+                );
+            }
+            check(filter(&|f| f.project_dir = Some("/x".into())), &[]);
+            // 时间：两端都含，取不到 last_active_at 用 created_at
+            check(
+                filter(&|f| f.since = Some(1_500)),
+                &["/p3.jsonl", "/p2.jsonl", "/p4.jsonl"],
+            );
+            check(
+                filter(&|f| f.until = Some(1_500)),
+                &["/p4.jsonl", "/p1.jsonl"],
+            );
+            check(
+                filter(&|f| {
+                    f.since = Some(1_500);
+                    f.until = Some(1_500);
+                }),
+                &["/p4.jsonl"],
+            );
+            // 排除：session_id 或 source_path 完全相等；同一来源任一行的 session_id 都算
+            check(
+                filter(&|f| f.exclude_sessions = vec!["s2".into(), "/p3.jsonl".into()]),
+                &["/p4.jsonl", "/p1.jsonl", "/orphan.jsonl"],
+            );
+            check(
+                filter(&|f| f.exclude_sessions = vec!["s1-old".into(), "/orphan.jsonl".into()]),
+                &["/p3.jsonl", "/p2.jsonl", "/p4.jsonl"],
+            );
+            check(
+                filter(&|f| f.exclude_sessions = vec!["s".into(), "/p1".into()]),
+                &[
+                    "/p3.jsonl",
+                    "/p2.jsonl",
+                    "/p4.jsonl",
+                    "/p1.jsonl",
+                    "/orphan.jsonl",
+                ],
+            );
+            // 组合：应用 + 项目 + 时间 + 排除
+            check(
+                filter(&|f| {
+                    f.providers = Some(vec!["codex".into()]);
+                    f.project_dir = Some("/w".into());
+                    f.since = Some(1_000);
+                    f.exclude_sessions = vec!["s4".into()];
+                }),
+                &["/p2.jsonl", "/p1.jsonl"],
+            );
+            check(filter(&|f| f.providers = Some(Vec::new())), &[]);
+
+            // 过滤先于截断：不过滤时第一名是 /w/apple 的会话，过滤后截断仍留下目录下最近的会话
+            let result = search_by(
+                &index,
+                query,
+                &filter(&|f| f.project_dir = Some("/w/app".into())),
+                1,
+            );
+            assert_eq!(hit_paths(&result), ["/p2.jsonl"], "query {query}");
+            assert_eq!(result.total_sessions, 3);
+            assert_eq!(result.total_matches, 3);
+            assert!(result.truncated);
+            // bm25 排序时过滤同样生效
+            let result = search_by(
+                &index,
+                query,
+                &SearchFilter {
+                    since: Some(2_000),
+                    ..SearchFilter::default()
+                },
+                10,
+            );
+            let mut paths = hit_paths(&result);
+            paths.sort_unstable();
+            assert_eq!(paths, ["/p2.jsonl", "/p3.jsonl"], "query {query}");
+        }
+    }
+
+    #[test]
+    fn snippets_carry_the_message_role() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        let rows = vec![
+            MessageRow {
+                index: 0,
+                role: "user",
+                text: "how do I deploy xy".into(),
+            },
+            MessageRow {
+                index: 1,
+                role: "assistant",
+                text: "run the deploy script for xy".into(),
+            },
+        ];
+        index
+            .replace_source("codex", "/a.jsonl", fp(1), &rows)
+            .unwrap();
+
+        for (query, filter) in [
+            ("deploy", SearchFilter::default()),
+            ("deploy", recent()),
+            ("xy", SearchFilter::default()),
+        ] {
+            let result = search_by(&index, query, &filter, 10);
+            let mut roles: Vec<(usize, &str)> = result.hits[0]
+                .snippets
+                .iter()
+                .map(|s| (s.message_index, s.role.as_str()))
+                .collect();
+            roles.sort_unstable();
+            assert_eq!(roles, [(0, "user"), (1, "assistant")], "query {query}");
+        }
+
+        // GUI 收到的 JSON：摘录多了 role，命中不带元数据
+        let hit = &search_by(&index, "deploy", &recent(), 10).hits[0];
+        let json = serde_json::to_value(hit).unwrap();
+        assert_eq!(json["snippets"][0]["role"], "assistant");
+        assert_eq!(json["snippets"][0]["messageIndex"], 1);
+        assert!(json.get("session").is_none(), "{json}");
+        assert_eq!(
+            serde_json::to_value(SearchRank::Recent).unwrap(),
+            serde_json::json!("recent")
+        );
+        assert_eq!(
+            serde_json::to_value(SearchRank::Bm25).unwrap(),
+            serde_json::json!("bm25")
+        );
+    }
+
     #[test]
     fn provider_filter_applies_before_the_hit_row_cap() {
         // 截断现在按会话数：其他应用的会话排在前面并超过 limit，
@@ -3751,13 +4500,13 @@ mod tests {
         access: Access,
         query: &str,
     ) -> Result<ContentSearchResult, IndexError> {
-        search_access(
+        app_search(
             slot,
             path,
             || true,
             access,
             query,
-            None,
+            &SearchFilter::default(),
             10,
             &SearchTask::default(),
         )
