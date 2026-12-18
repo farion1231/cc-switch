@@ -30,6 +30,7 @@ mod opencode_tests;
 mod pi;
 mod pi_family;
 pub(crate) mod qoder;
+pub(crate) mod site_icon;
 mod usage;
 
 use indexmap::IndexMap;

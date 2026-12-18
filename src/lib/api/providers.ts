@@ -109,6 +109,14 @@ export const providersApi = {
     return await invoke("get_current_provider", { app: appId });
   },
 
+  /**
+   * 按官网地址发现并下载图标，返回核对过类型的 data URI（尚未缩成 96×96 PNG）。
+   * 失败时错误信息是 `providerIcon.*` i18n key；只在用户点击「获取网站图标」时调用。
+   */
+  async fetchSiteIcon(url: string): Promise<string> {
+    return await invoke("fetch_site_icon", { url });
+  },
+
   async add(
     provider: Provider,
     appId: AppId,

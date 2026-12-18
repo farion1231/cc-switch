@@ -4044,7 +4044,14 @@
     "preview": "プレビュー",
     "clickToChange": "クリックでアイコンを変更",
     "clickToSelect": "クリックでアイコンを選択",
-    "change": "アイコンを変更"
+    "change": "アイコンを変更",
+    "fetchWebsiteIcon": "ウェブサイトのアイコンを取得",
+    "fetching": "取得中...",
+    "fetchedPreview": "ウェブサイトのアイコンのプレビュー",
+    "applyFetchedIcon": "このアイコンを使用",
+    "invalidUrl": "有効な https のウェブサイトアドレスを入力してください",
+    "notFound": "使用できるウェブサイトのアイコンが見つかりません",
+    "fetchFailed": "ウェブサイトのアイコンの取得に失敗しました"
   },
   "migration": {
     "success": "設定の移行が完了しました",

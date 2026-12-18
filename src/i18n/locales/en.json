@@ -4044,7 +4044,14 @@
     "preview": "Preview",
     "clickToChange": "Click to change icon",
     "clickToSelect": "Click to select icon",
-    "change": "Change icon"
+    "change": "Change icon",
+    "fetchWebsiteIcon": "Fetch website icon",
+    "fetching": "Fetching...",
+    "fetchedPreview": "Website icon preview",
+    "applyFetchedIcon": "Use this icon",
+    "invalidUrl": "Enter a valid https website address",
+    "notFound": "No usable website icon found",
+    "fetchFailed": "Failed to fetch the website icon"
   },
   "migration": {
     "success": "Configuration migrated successfully",

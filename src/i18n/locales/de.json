@@ -4044,7 +4044,14 @@
     "preview": "Vorschau",
     "clickToChange": "Klicken, um das Symbol zu ändern",
     "clickToSelect": "Klicken, um ein Symbol auszuwählen",
-    "change": "Symbol ändern"
+    "change": "Symbol ändern",
+    "fetchWebsiteIcon": "Website-Symbol abrufen",
+    "fetching": "Wird abgerufen...",
+    "fetchedPreview": "Vorschau des Website-Symbols",
+    "applyFetchedIcon": "Dieses Symbol verwenden",
+    "invalidUrl": "Bitte eine gültige https-Website-Adresse eingeben",
+    "notFound": "Kein verwendbares Website-Symbol gefunden",
+    "fetchFailed": "Website-Symbol konnte nicht abgerufen werden"
   },
   "migration": {
     "success": "Konfiguration erfolgreich migriert",

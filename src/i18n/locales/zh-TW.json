@@ -4044,7 +4044,14 @@
     "preview": "預覽",
     "clickToChange": "點擊更換圖示",
     "clickToSelect": "點擊選擇圖示",
-    "change": "更換圖示"
+    "change": "更換圖示",
+    "fetchWebsiteIcon": "取得網站圖示",
+    "fetching": "取得中...",
+    "fetchedPreview": "網站圖示預覽",
+    "applyFetchedIcon": "使用此圖示",
+    "invalidUrl": "請輸入有效的 https 網站位址",
+    "notFound": "找不到可用的網站圖示",
+    "fetchFailed": "取得網站圖示失敗"
   },
   "migration": {
     "success": "設定遷移成功",

@@ -173,7 +173,7 @@ fn parse_provider_deeplink(
     // 不让整条链接失败
     let icon_url = params
         .get("iconUrl")
-        .and_then(|v| super::icon_fetch::parse_icon_url(v))
+        .and_then(|v| crate::icon_fetch::parse_icon_url(v))
         .map(|url| url.to_string());
     let config = params.get("config").cloned();
     let config_format = params.get("configFormat").cloned();

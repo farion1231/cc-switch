@@ -3957,7 +3957,14 @@
     "preview": "Önizleme",
     "clickToChange": "Simgeyi değiştirmek için tıklayın",
     "clickToSelect": "Simgeyi seçmek için tıklayın",
-    "change": "Simgeyi değiştir"
+    "change": "Simgeyi değiştir",
+    "fetchWebsiteIcon": "Web sitesi simgesini getir",
+    "fetching": "Getiriliyor...",
+    "fetchedPreview": "Web sitesi simgesi önizlemesi",
+    "applyFetchedIcon": "Bu simgeyi kullan",
+    "invalidUrl": "Geçerli bir https web sitesi adresi girin",
+    "notFound": "Kullanılabilir web sitesi simgesi bulunamadı",
+    "fetchFailed": "Web sitesi simgesi alınamadı"
   },
   "migration": {
     "success": "Yapılandırma başarıyla taşındı",

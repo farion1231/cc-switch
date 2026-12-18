@@ -4044,7 +4044,14 @@
     "preview": "预览",
     "clickToChange": "点击更换图标",
     "clickToSelect": "点击选择图标",
-    "change": "更换图标"
+    "change": "更换图标",
+    "fetchWebsiteIcon": "获取网站图标",
+    "fetching": "获取中...",
+    "fetchedPreview": "网站图标预览",
+    "applyFetchedIcon": "使用此图标",
+    "invalidUrl": "请输入有效的 https 网站地址",
+    "notFound": "未找到可用的网站图标",
+    "fetchFailed": "获取网站图标失败"
   },
   "migration": {
     "success": "配置迁移成功",

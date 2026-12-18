@@ -113,6 +113,8 @@ export const handlers = [
   ),
   // 默认下载失败：确认框退回内置图标或首字母
   http.post(`${TAURI_ENDPOINT}/fetch_deeplink_icon`, () => success(null)),
+  // 默认没有可用图标：表单提示未找到，保留当前图标
+  http.post(`${TAURI_ENDPOINT}/fetch_site_icon`, () => success(null)),
   http.post(`${TAURI_ENDPOINT}/ack_pending_deeplink`, async ({ request }) => {
     const { id } = await withJson<{ id: number }>(request);
     ackPendingDeepLink(id);

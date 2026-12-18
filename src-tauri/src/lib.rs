@@ -30,6 +30,7 @@ mod grok_auth;
 mod grok_config;
 pub mod hermes_config;
 mod host_open;
+mod icon_fetch;
 mod init_status;
 mod jsonc_document;
 mod kimi_config;
@@ -1960,6 +1961,7 @@ pub fn run() {
             commands::add_custom_icon,
             commands::rename_custom_icon,
             commands::delete_custom_icon,
+            commands::fetch_site_icon,
             // ZCode specific
             commands::import_zcode_providers_from_live,
             commands::get_zcode_live_provider_ids,

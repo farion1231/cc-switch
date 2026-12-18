@@ -1,18 +1,18 @@
-//! 深链接 `iconUrl` 的下载。
+//! 从不可信地址下载图标与页面文档。
 //!
-//! 链接可以来自任意网页，下载地址就等于由对方指定，所以按不可信的服务端请求处理：
+//! 地址可能来自任意网页（深链接 `iconUrl`）或用户填写的供应商官网，所以按不可信的服务端请求处理：
 //! - 只允许 https、默认端口、域名主机，不收 IP 字面量和带账号密码的地址；
 //! - 解析出的地址必须全部是公网地址（拒绝私网、回环、链路本地、CGNAT、ULA 等），
 //!   再把连接钉在这些已核对的地址上，防止 DNS 重绑定在核对之后换成内网地址
 //!   （fake-ip 网段是例外，见 `is_public_ipv4`）；
 //! - 不跟随自动重定向，手动最多跟 3 跳，每一跳重新核对；
 //! - 不走系统代理（代理替我们解析域名，核对过的地址就不算数了），不带 Cookie / Referer；
-//! - 整个过程 5 秒超时，响应体流式读取，超过 256 KB 立即放弃；
-//! - Content-Type 和文件头必须一致且是 PNG / JPEG / WebP / SVG 之一，位图再读出宽高核对。
+//! - 每次请求 5 秒超时，响应体流式读取，超过调用方给的上限立即放弃；
+//! - 图标的 Content-Type 和文件头必须一致且是允许的图片格式之一，位图再读出宽高核对。
 //!
-//! 这里只负责把字节安全地拿回来，返回带核对过类型的 data URI；前端在 canvas 上重新编码成
-//! 96×96 PNG 之后才会存进供应商，保存时后端再按自定义图标的规则完整校验一次。
-//! 下载失败不报错给用户，确认框退回首字母或链接里的内置图标。
+//! 这里只负责把字节安全地拿回来。深链接图标和官网图标都返回带核对过类型的 data URI，
+//! 前端在 canvas 上重新编码成 96×96 PNG 之后才会存进供应商，保存时后端再按自定义图标的
+//! 规则完整校验一次。深链接下载失败不报错给用户，确认框退回首字母或链接里的内置图标。
 
 use base64::Engine;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -25,6 +25,10 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REDIRECTS: usize = 3;
 /// 解码前的宽高上限，和前端 `customIcon.ts` 的 `MAX_SOURCE_DIMENSION` 一致
 const MAX_SOURCE_DIMENSION: u32 = 4096;
+/// ICO 目录条目上限：正常图标最多十几个尺寸，留足余量又能挡住畸形文件
+const MAX_ICO_ENTRIES: usize = 64;
+const ACCEPT_IMAGE: &str = "image/png,image/jpeg,image/webp,image/svg+xml";
+const ACCEPT_IMAGE_WITH_ICO: &str = "image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IconFormat {
@@ -32,6 +36,7 @@ enum IconFormat {
     Jpeg,
     Webp,
     Svg,
+    Ico,
 }
 
 impl IconFormat {
@@ -42,6 +47,7 @@ impl IconFormat {
             "image/jpeg" | "image/jpg" => Some(Self::Jpeg),
             "image/webp" => Some(Self::Webp),
             "image/svg+xml" => Some(Self::Svg),
+            "image/x-icon" | "image/vnd.microsoft.icon" | "image/ico" => Some(Self::Ico),
             _ => None,
         }
     }
@@ -52,11 +58,12 @@ impl IconFormat {
             Self::Jpeg => "image/jpeg",
             Self::Webp => "image/webp",
             Self::Svg => "image/svg+xml",
+            Self::Ico => "image/x-icon",
         }
     }
 }
 
-/// 链接里的 `iconUrl` 形状是否可用：https、域名主机、默认端口、没有账号密码。
+/// 链接里的 `iconUrl` 或官网地址形状是否可用：https、域名主机、默认端口、没有账号密码。
 /// 解析阶段用它过滤，下载时每一跳重定向也再过一遍。
 pub(crate) fn parse_icon_url(raw: &str) -> Option<Url> {
     let raw = raw.trim();
@@ -152,6 +159,10 @@ fn sniff_format(bytes: &[u8]) -> Option<IconFormat> {
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some(IconFormat::Webp);
     }
+    // ICO：保留字段 0、类型 1（图标）
+    if bytes.len() >= 6 && bytes[..4] == [0, 0, 1, 0] {
+        return Some(IconFormat::Ico);
+    }
     // SVG 是文本：去掉 BOM 和空白后以 `<` 开头（`<?xml`、`<!--`、`<svg`），开头 1 KB 内出现 `<svg`
     let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let text = &text[text.iter().take_while(|b| b.is_ascii_whitespace()).count()..];
@@ -176,11 +187,16 @@ fn read_dimensions(format: IconFormat, bytes: &[u8]) -> Option<(u32, u32)> {
         IconFormat::Jpeg => jpeg_dimensions(bytes),
         IconFormat::Webp => webp_dimensions(bytes),
         IconFormat::Svg => None,
+        IconFormat::Ico => ico_dimensions(bytes),
     }
 }
 
 fn be_u32(bytes: &[u8]) -> u32 {
     u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+fn le_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
 fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -249,11 +265,79 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// 核对 ICO 目录和每一张内嵌图片的宽高。目录里的宽高只有 1 字节（0 表示 256），
+/// 但内嵌 PNG / BMP 的真实尺寸可能大得多，必须按图片本体再核对一次。
+fn ico_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    if count == 0 || count > MAX_ICO_ENTRIES {
+        return None;
+    }
+    let directory_end = 6usize.checked_add(count.checked_mul(16)?)?;
+    if directory_end > bytes.len() {
+        return None;
+    }
+    let mut max_width = 0u32;
+    let mut max_height = 0u32;
+    for index in 0..count {
+        let entry = &bytes[6 + index * 16..6 + index * 16 + 16];
+        let dir_width = if entry[0] == 0 { 256 } else { entry[0] as u32 };
+        let dir_height = if entry[1] == 0 { 256 } else { entry[1] as u32 };
+        let size = le_u32(&entry[8..12]) as usize;
+        let offset = le_u32(&entry[12..16]) as usize;
+        let end = offset.checked_add(size)?;
+        if size < 4 || offset < directory_end || end > bytes.len() {
+            return None;
+        }
+        let payload = &bytes[offset..end];
+        let (width, height) = if payload.starts_with(b"\x89PNG\r\n\x1a\n") {
+            if payload.len() < 24 || &payload[12..16] != b"IHDR" {
+                return None;
+            }
+            (be_u32(&payload[16..20]), be_u32(&payload[20..24]))
+        } else {
+            // BITMAPINFOHEADER：头部长度 + 宽、高（ICO 里 BMP 高度含 XOR 和 AND 两张图）
+            if payload.len() < 40 {
+                return None;
+            }
+            let header_size = le_u32(&payload[0..4]) as usize;
+            if header_size < 40 || header_size > payload.len() {
+                return None;
+            }
+            let width = i32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+            let height = i32::from_le_bytes([payload[8], payload[9], payload[10], payload[11]]);
+            if width <= 0 || height == 0 {
+                return None;
+            }
+            (width as u32, height.unsigned_abs() / 2)
+        };
+        if width == 0
+            || height == 0
+            || width > MAX_SOURCE_DIMENSION
+            || height > MAX_SOURCE_DIMENSION
+        {
+            return None;
+        }
+        max_width = max_width.max(width.max(dir_width));
+        max_height = max_height.max(height.max(dir_height));
+    }
+    Some((max_width, max_height))
+}
+
 /// 核对下载到的内容，合格就转成 data URI
-fn body_to_data_uri(content_type: Option<&str>, bytes: &[u8]) -> Result<String, String> {
+fn body_to_data_uri(
+    content_type: Option<&str>,
+    bytes: &[u8],
+    allow_ico: bool,
+) -> Result<String, String> {
     let declared = content_type
         .and_then(IconFormat::from_content_type)
         .ok_or_else(|| format!("unsupported content type {content_type:?}"))?;
+    if declared == IconFormat::Ico && !allow_ico {
+        return Err("ICO is not allowed for this request".to_string());
+    }
     let actual = sniff_format(bytes).ok_or("content is not a supported image")?;
     if declared != actual {
         return Err(format!(
@@ -321,7 +405,18 @@ async fn resolve_public(url: &Url) -> Result<(String, Vec<SocketAddr>), String> 
     Ok((domain, addrs))
 }
 
-async fn fetch_unbounded(raw_url: &str) -> Result<String, String> {
+/// 下载到的文档：正文、Content-Type，以及跟完重定向后的最终地址（相对路径按它解析）。
+pub(crate) struct FetchedDocument {
+    pub final_url: Url,
+    pub content_type: Option<String>,
+    pub body: Vec<u8>,
+}
+
+async fn fetch_unbounded(
+    raw_url: &str,
+    accept: &str,
+    max_bytes: usize,
+) -> Result<FetchedDocument, String> {
     let mut url = parse_icon_url(raw_url).ok_or("URL is not an allowed https address")?;
     for _ in 0..=MAX_REDIRECTS {
         let (domain, addrs) = resolve_public(&url).await?;
@@ -337,10 +432,7 @@ async fn fetch_unbounded(raw_url: &str) -> Result<String, String> {
             .map_err(|e| format!("failed to build client: {}", describe_request_error(e)))?;
         let mut response = client
             .get(url.clone())
-            .header(
-                reqwest::header::ACCEPT,
-                "image/png,image/jpeg,image/webp,image/svg+xml",
-            )
+            .header(reqwest::header::ACCEPT, accept)
             .send()
             .await
             .map_err(|e| format!("request failed: {}", describe_request_error(e)))?;
@@ -363,9 +455,9 @@ async fn fetch_unbounded(raw_url: &str) -> Result<String, String> {
         }
         if response
             .content_length()
-            .is_some_and(|length| length > MAX_ICON_BYTES as u64)
+            .is_some_and(|length| length > max_bytes as u64)
         {
-            return Err("response is larger than 256 KB".to_string());
+            return Err(format!("response is larger than {max_bytes} bytes"));
         }
         let content_type = response
             .headers()
@@ -378,23 +470,47 @@ async fn fetch_unbounded(raw_url: &str) -> Result<String, String> {
             .await
             .map_err(|e| format!("failed to read body: {}", describe_request_error(e)))?
         {
-            if body.len() + chunk.len() > MAX_ICON_BYTES {
-                return Err("response is larger than 256 KB".to_string());
+            if body.len() + chunk.len() > max_bytes {
+                return Err(format!("response is larger than {max_bytes} bytes"));
             }
             body.extend_from_slice(&chunk);
         }
-        return body_to_data_uri(content_type.as_deref(), &body);
+        return Ok(FetchedDocument {
+            final_url: url,
+            content_type,
+            body,
+        });
     }
     Err("too many redirects".to_string())
 }
 
-/// 下载链接里的图标，返回带核对过类型的 data URI。失败原因只进日志。
-pub async fn fetch_deeplink_icon(raw_url: &str) -> Option<String> {
-    let result = match tokio::time::timeout(FETCH_TIMEOUT, fetch_unbounded(raw_url)).await {
+/// 安全地 GET 一个文档（HTML、manifest 等）：每次调用最长 5 秒，正文超过 `max_bytes` 立即放弃。
+pub(crate) async fn fetch_document(
+    raw_url: &str,
+    accept: &str,
+    max_bytes: usize,
+) -> Result<FetchedDocument, String> {
+    match tokio::time::timeout(FETCH_TIMEOUT, fetch_unbounded(raw_url, accept, max_bytes)).await {
         Ok(result) => result,
         Err(_) => Err("timed out".to_string()),
+    }
+}
+
+/// 下载一张图标并核对类型与尺寸，返回带核对过类型的 data URI。
+/// `allow_ico` 只为官网 favicon 回退打开（`/favicon.ico` 常见是 ICO），深链接保持原来的格式限制。
+pub(crate) async fn fetch_icon_data_uri(raw_url: &str, allow_ico: bool) -> Result<String, String> {
+    let accept = if allow_ico {
+        ACCEPT_IMAGE_WITH_ICO
+    } else {
+        ACCEPT_IMAGE
     };
-    match result {
+    let document = fetch_document(raw_url, accept, MAX_ICON_BYTES).await?;
+    body_to_data_uri(document.content_type.as_deref(), &document.body, allow_ico)
+}
+
+/// 下载链接里的图标，返回带核对过类型的 data URI。失败原因只进日志。
+pub async fn fetch_deeplink_icon(raw_url: &str) -> Option<String> {
+    match fetch_icon_data_uri(raw_url, false).await {
         Ok(data_uri) => Some(data_uri),
         Err(reason) => {
             log::info!(
@@ -533,6 +649,27 @@ mod tests {
         bytes
     }
 
+    /// 单条目 ICO：目录声明 16×16，内嵌给定的图片数据
+    fn ico_bytes(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0, 0, 1, 0, 1, 0];
+        bytes.extend_from_slice(&[16, 16, 0, 0, 1, 0, 32, 0]);
+        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&22u32.to_le_bytes());
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+
+    fn ico_bmp_payload(width: u32, height: u32) -> Vec<u8> {
+        let mut payload = vec![0u8; 40];
+        payload[0..4].copy_from_slice(&40u32.to_le_bytes());
+        payload[4..8].copy_from_slice(&(width as i32).to_le_bytes());
+        // ICO 的 BMP 高度含 XOR 与 AND 两张位图，是实际高度的两倍
+        payload[8..12].copy_from_slice(&((height * 2) as i32).to_le_bytes());
+        payload[12..14].copy_from_slice(&1u16.to_le_bytes());
+        payload[14..16].copy_from_slice(&32u16.to_le_bytes());
+        payload
+    }
+
     #[test]
     fn reads_dimensions_of_each_bitmap_format() {
         assert_eq!(
@@ -560,34 +697,83 @@ mod tests {
     #[test]
     fn body_must_match_its_content_type_and_size_limits() {
         let png = png_bytes(64, 64);
-        let uri = body_to_data_uri(Some("image/png; charset=binary"), &png).unwrap();
+        let uri = body_to_data_uri(Some("image/png; charset=binary"), &png, false).unwrap();
         assert!(uri.starts_with("data:image/png;base64,"));
 
         // 类型和内容对不上
-        assert!(body_to_data_uri(Some("image/jpeg"), &png).is_err());
-        assert!(body_to_data_uri(Some("application/octet-stream"), &png).is_err());
-        assert!(body_to_data_uri(None, &png).is_err());
+        assert!(body_to_data_uri(Some("image/jpeg"), &png, false).is_err());
+        assert!(body_to_data_uri(Some("application/octet-stream"), &png, false).is_err());
+        assert!(body_to_data_uri(None, &png, false).is_err());
         // 声明 PNG、实际是 GIF
-        assert!(body_to_data_uri(Some("image/png"), b"GIF89a\x00\x02\x00\x02").is_err());
+        assert!(body_to_data_uri(Some("image/png"), b"GIF89a\x00\x02\x00\x02", false).is_err());
         // 体积小、宽高巨大
-        assert!(body_to_data_uri(Some("image/png"), &png_bytes(50_000, 50_000)).is_err());
-        assert!(body_to_data_uri(Some("image/png"), &png_bytes(0, 10)).is_err());
-        assert!(body_to_data_uri(Some("image/webp"), &webp_vp8x(5000, 10)).is_err());
-        assert!(body_to_data_uri(Some("image/jpeg"), &jpeg_bytes(300, 200)).is_ok());
+        assert!(body_to_data_uri(Some("image/png"), &png_bytes(50_000, 50_000), false).is_err());
+        assert!(body_to_data_uri(Some("image/png"), &png_bytes(0, 10), false).is_err());
+        assert!(body_to_data_uri(Some("image/webp"), &webp_vp8x(5000, 10), false).is_err());
+        assert!(body_to_data_uri(Some("image/jpeg"), &jpeg_bytes(300, 200), false).is_ok());
         // 文件头被截断
-        assert!(body_to_data_uri(Some("image/png"), &png[..20]).is_err());
+        assert!(body_to_data_uri(Some("image/png"), &png[..20], false).is_err());
+    }
+
+    #[test]
+    fn ico_is_only_accepted_when_allowed_and_must_be_well_formed() {
+        // PNG 内嵌的 ICO
+        let png_ico = ico_bytes(&png_bytes(64, 64));
+        assert!(body_to_data_uri(Some("image/x-icon"), &png_ico, true)
+            .unwrap()
+            .starts_with("data:image/x-icon;base64,"));
+        assert!(body_to_data_uri(Some("image/vnd.microsoft.icon"), &png_ico, true).is_ok());
+        // 深链接保持原有格式限制
+        assert!(body_to_data_uri(Some("image/x-icon"), &png_ico, false).is_err());
+        // 类型和内容对不上
+        assert!(body_to_data_uri(Some("image/png"), &png_ico, true).is_err());
+
+        // BMP 内嵌的 ICO
+        let bmp_ico = ico_bytes(&ico_bmp_payload(48, 32));
+        assert!(body_to_data_uri(Some("image/x-icon"), &bmp_ico, true).is_ok());
+
+        // 目录或数据损坏
+        assert!(body_to_data_uri(Some("image/x-icon"), &png_ico[..10], true).is_err());
+        let mut out_of_bounds = png_ico.clone();
+        out_of_bounds[18..22].copy_from_slice(&9_999_999u32.to_le_bytes());
+        assert!(body_to_data_uri(Some("image/x-icon"), &out_of_bounds, true).is_err());
+        let mut zero_entries = png_ico.clone();
+        zero_entries[4] = 0;
+        zero_entries[5] = 0;
+        assert!(body_to_data_uri(Some("image/x-icon"), &zero_entries, true).is_err());
+        // 内嵌 PNG 的真实尺寸超限（目录里写的还是 16×16）
+        assert!(body_to_data_uri(
+            Some("image/x-icon"),
+            &ico_bytes(&png_bytes(50_000, 16)),
+            true
+        )
+        .is_err());
+        // BMP 本体高度超限
+        assert!(body_to_data_uri(
+            Some("image/x-icon"),
+            &ico_bytes(&ico_bmp_payload(16, 50_000)),
+            true
+        )
+        .is_err());
+        // 不是 ICO 却声称是
+        assert!(body_to_data_uri(Some("image/x-icon"), b"\x00\x00\x02\x00", true).is_err());
     }
 
     #[test]
     fn svg_is_recognized_only_as_svg_text() {
         let svg =
             b"\xef\xbb\xbf\n<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
-        assert!(body_to_data_uri(Some("image/svg+xml"), svg)
+        assert!(body_to_data_uri(Some("image/svg+xml"), svg, false)
             .unwrap()
             .starts_with("data:image/svg+xml;base64,"));
-        assert!(body_to_data_uri(Some("image/svg+xml"), b"<html><body>hi</body></html>").is_err());
-        assert!(body_to_data_uri(Some("text/html"), b"<svg/>").is_err());
-        assert!(body_to_data_uri(Some("image/svg+xml"), b"<svg \xff\xfe/>").is_err());
+        assert!(body_to_data_uri(
+            Some("image/svg+xml"),
+            b"<html><body>hi</body></html>",
+            false
+        )
+        .is_err());
+        assert!(body_to_data_uri(Some("text/html"), b"<svg/>", false).is_err());
+        assert!(body_to_data_uri(Some("image/svg+xml"), b"<svg \xff\xfe/>", false).is_err());
     }
 
     #[tokio::test]
@@ -613,5 +799,8 @@ mod tests {
         assert_eq!(fetch_deeplink_icon("http://example.com/a.png").await, None);
         assert_eq!(fetch_deeplink_icon("https://127.0.0.1/a.png").await, None);
         assert_eq!(fetch_deeplink_icon("https://localhost/a.png").await, None);
+        assert!(fetch_icon_data_uri("https://localhost/a.png", true)
+            .await
+            .is_err());
     }
 }

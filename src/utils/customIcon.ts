@@ -189,11 +189,21 @@ export async function normalizeIconFile(file: File): Promise<string> {
 const MAX_DOWNLOADED_DATA_URI_LENGTH = Math.ceil((256 * 1024 * 4) / 3) + 64;
 
 /**
- * 把深链接 `iconUrl` 下载回来的图片（后端 `fetch_deeplink_icon` 核对过类型的 data URI）
+ * 后端下载接口（深链接 `iconUrl` / 官网 favicon）可能返回的类型。
+ * 官网回退的 `/favicon.ico` 常见是 ICO，只允许从这里进入，上传文件仍只收 ACCEPTED_TYPES。
+ */
+const DOWNLOADED_TYPES = {
+  ...ACCEPTED_TYPES,
+  "image/x-icon": "ico",
+  "image/vnd.microsoft.icon": "ico",
+};
+
+/**
+ * 把后端下载回来的图片（`fetch_deeplink_icon` / `fetch_site_icon` 核对过类型的 data URI）
  * 转成可以存进 `provider.icon` 的 PNG data URI，流程和上传一样。
  */
 export async function normalizeIconDataUri(dataUri: string): Promise<string> {
-  const accepted = Object.keys(ACCEPTED_TYPES).some((type) =>
+  const accepted = Object.keys(DOWNLOADED_TYPES).some((type) =>
     dataUri.startsWith(`data:${type};base64,`),
   );
   if (!accepted) throw new CustomIconError("unsupported");

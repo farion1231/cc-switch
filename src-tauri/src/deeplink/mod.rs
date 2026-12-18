@@ -10,7 +10,6 @@
 
 mod codex_link;
 mod grok_link;
-mod icon_fetch;
 mod mcp;
 mod parser;
 mod prompt;
@@ -27,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 // Re-export public API
-pub use icon_fetch::fetch_deeplink_icon;
+pub use crate::icon_fetch::fetch_deeplink_icon;
 pub use mcp::import_mcp_from_deeplink;
 pub use parser::parse_deeplink_url;
 pub use prompt::import_prompt_from_deeplink;
