@@ -18,6 +18,12 @@ pub(crate) const LIST_DEFAULT_LIMIT: usize = 50;
 pub(crate) const SEARCH_DEFAULT_LIMIT: usize = 20;
 /// `search --limit` 的上限
 pub(crate) const SEARCH_MAX_LIMIT: usize = 200;
+/// `show -n` 的默认值：配 `--around` 时前后各取几条
+pub(crate) const SHOW_AROUND_DEFAULT_N: usize = 3;
+/// `show -n` 的默认值：不配 `--around` 时一页几条
+pub(crate) const SHOW_PAGE_DEFAULT_N: usize = 20;
+/// `show --max-chars` 的默认值
+pub(crate) const SHOW_DEFAULT_MAX_CHARS: usize = 4000;
 /// `search --sync-timeout` 的默认值
 pub(crate) const DEFAULT_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -31,6 +37,7 @@ Commands:
   list                 List sessions from the saved session list
   sync                 Rescan sessions and update the index
   search <query>       Search message text (substring match)
+  show                 Read messages of one session (does not use the content index)
 
 Global options:
   --config-dir <dir>   CC Switch config directory (default: same as the app)
@@ -54,6 +61,15 @@ search options:
   --exclude-session <id>   Skip the session with this id or source path (repeatable)
   --no-sync            Do not update the index before searching
   --sync-timeout <s>   Time limit for updating the index first (default 10)
+
+show options (name the session with --provider and --source, or with --session):
+  --provider <id>      Provider of the session (with --session: narrows the lookup)
+  --source <path>      sourcePath from a list or search result
+  --session <id>       Session id, looked up in the saved session list
+  --around <index>     Centre on this messageIndex (the next visible message if it is hidden)
+  -n <n>               With --around: messages on each side (default 3); otherwise page size (default 20)
+  --offset <k>         Without --around: first message of the page, counted over visible messages
+  --max-chars <n>      Cut each message to n characters, 0 for no limit (default 4000)
 ";
 
 /// 解析结果
@@ -78,6 +94,7 @@ pub(crate) enum Command {
     List(ListArgs),
     Sync,
     Search(SearchArgs),
+    Show(ShowArgs),
 }
 
 /// `list` 与 `search` 共有的过滤条件
@@ -111,6 +128,33 @@ pub(crate) struct SearchArgs {
     pub sync_timeout: Duration,
 }
 
+/// `show` 要读的会话
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ShowTarget {
+    /// `--provider` 加 `--source`
+    Source {
+        provider_id: String,
+        source_path: String,
+    },
+    /// `--session`，可加 `--provider` 消歧
+    Session {
+        session_id: String,
+        provider_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShowArgs {
+    pub target: ShowTarget,
+    /// 以这条消息（原始序号）为中心
+    pub around: Option<usize>,
+    /// 已按有无 `--around` 取了默认值
+    pub n: usize,
+    pub offset: usize,
+    /// 0 为不截断
+    pub max_chars: usize,
+}
+
 /// 解析时用到的外部状态
 pub(crate) struct ParseContext<'a> {
     /// 当前目录；取不到时相对路径报 `usage`
@@ -134,6 +178,12 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--exclude-session", true),
     ("--no-sync", false),
     ("--sync-timeout", true),
+    ("--source", true),
+    ("--session", true),
+    ("--around", true),
+    ("-n", true),
+    ("--offset", true),
+    ("--max-chars", true),
 ];
 
 /// 各子命令接受的参数（全局参数之外）
@@ -155,6 +205,15 @@ const SEARCH_OPTIONS: &[&str] = &[
     "--exclude-session",
     "--no-sync",
     "--sync-timeout",
+];
+const SHOW_OPTIONS: &[&str] = &[
+    "--provider",
+    "--source",
+    "--session",
+    "--around",
+    "-n",
+    "--offset",
+    "--max-chars",
 ];
 /// 可以重复给的参数
 const REPEATABLE: &[&str] = &["--provider", "--exclude-session"];
@@ -209,16 +268,17 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
         .transpose()?;
     let Some(subcommand) = tokens.subcommand.clone() else {
         return Err(CliError::usage(
-            "missing command; expected one of: list, sync, search",
+            "missing command; expected one of: list, sync, search, show",
         ));
     };
     let allowed: &[&str] = match subcommand.as_str() {
         "list" => LIST_OPTIONS,
         "sync" => &[],
         "search" => SEARCH_OPTIONS,
+        "show" => SHOW_OPTIONS,
         other => {
             return Err(CliError::usage(format!(
-                "unknown command `{other}`; expected one of: list, sync, search"
+                "unknown command `{other}`; expected one of: list, sync, search, show"
             )))
         }
     };
@@ -242,6 +302,10 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
         "sync" => {
             expect_positionals(&tokens, &subcommand, 0)?;
             Command::Sync
+        }
+        "show" => {
+            expect_positionals(&tokens, &subcommand, 0)?;
+            Command::Show(show_args(&tokens)?)
         }
         _ => {
             expect_positionals(&tokens, &subcommand, 1)?;
@@ -282,6 +346,88 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
         format,
         command,
     }))
+}
+
+fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
+    let providers = tokens.values("--provider");
+    if providers.len() > 1 {
+        return Err(CliError::usage("--provider is given more than once"));
+    }
+    let provider_id = providers.into_iter().next();
+    let source = tokens.single("--source");
+    let session = tokens.single("--session");
+    let target = match (provider_id, source, session) {
+        (provider_id, None, Some(session_id)) => {
+            if session_id.trim().is_empty() {
+                return Err(CliError::usage("--session needs a session id"));
+            }
+            ShowTarget::Session {
+                session_id,
+                provider_id,
+            }
+        }
+        (Some(provider_id), Some(source_path), None) => {
+            if source_path.trim().is_empty() {
+                return Err(CliError::usage("--source needs a source path"));
+            }
+            ShowTarget::Source {
+                provider_id,
+                source_path,
+            }
+        }
+        (None, Some(_), None) => {
+            return Err(CliError::usage("--source needs --provider"));
+        }
+        (_, Some(_), Some(_)) => {
+            return Err(CliError::usage(
+                "--session cannot be used together with --source",
+            ));
+        }
+        (_, None, None) => {
+            return Err(CliError::usage(
+                "`show` needs --provider and --source, or --session",
+            ));
+        }
+    };
+    let around = number_option(tokens, "--around")?;
+    let offset = number_option(tokens, "--offset")?;
+    if around.is_some() && offset.is_some() {
+        return Err(CliError::usage(
+            "--around and --offset cannot be used together",
+        ));
+    }
+    let n = match number_option(tokens, "-n")? {
+        Some(n) => n,
+        None if around.is_some() => SHOW_AROUND_DEFAULT_N,
+        None => SHOW_PAGE_DEFAULT_N,
+    };
+    if around.is_none() && n == 0 {
+        return Err(CliError::usage("-n must be at least 1 without --around"));
+    }
+    Ok(ShowArgs {
+        target,
+        around,
+        n,
+        offset: offset.unwrap_or(0),
+        max_chars: number_option(tokens, "--max-chars")?.unwrap_or(SHOW_DEFAULT_MAX_CHARS),
+    })
+}
+
+/// 非负整数参数；没给为 `None`
+fn number_option(tokens: &Tokens, name: &str) -> Result<Option<usize>, CliError> {
+    tokens
+        .single(name)
+        .map(|raw| {
+            raw.parse::<usize>()
+                .ok()
+                .filter(|_| raw.bytes().all(|b| b.is_ascii_digit()))
+                .ok_or_else(|| {
+                    CliError::usage(format!(
+                        "invalid {name} `{raw}`; expected a non-negative integer"
+                    ))
+                })
+        })
+        .transpose()
 }
 
 fn tokenize(args: Vec<String>) -> Result<Tokens, CliError> {

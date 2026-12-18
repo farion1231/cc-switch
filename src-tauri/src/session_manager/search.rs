@@ -228,40 +228,49 @@ pub struct MessageRow {
     pub text: String,
 }
 
-/// 一条消息的收录文本：用户与 Agent 的 Text 块，跳过注入内容
+/// 一条消息的可见文本（不截断）：用户与 Agent 的 Text 块，跳过注入内容。
+/// 不可见（注入、其他角色、没有文本）返回 `None`。索引（`message_rows`）与 CLI 的 `show` 共用。
+pub fn visible_message(message: &SessionMessage) -> Option<(&'static str, String)> {
+    if message.injected {
+        return None;
+    }
+    let role = match message.role.as_str() {
+        "user" => "user",
+        "assistant" => "assistant",
+        _ => return None,
+    };
+    let text = if message.blocks.is_empty() {
+        message.content.clone()
+    } else {
+        message
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                SessionBlock::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some((role, text.to_string()))
+}
+
+/// 一条消息的收录文本：[`visible_message`] 截断到 `MAX_ROW_CHARS`
 pub fn message_rows(messages: &[SessionMessage]) -> Vec<MessageRow> {
     messages
         .iter()
         .enumerate()
         .take(MAX_MESSAGES_PER_SOURCE)
-        .filter(|(_, message)| !message.injected)
         .filter_map(|(index, message)| {
-            let role = match message.role.as_str() {
-                "user" => "user",
-                "assistant" => "assistant",
-                _ => return None,
-            };
-            let text = if message.blocks.is_empty() {
-                message.content.clone()
-            } else {
-                message
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        SessionBlock::Text { text, .. } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            let text = text.trim();
-            if text.is_empty() {
-                return None;
-            }
+            let (role, text) = visible_message(message)?;
             Some(MessageRow {
                 index,
                 role,
-                text: truncate_chars(text, MAX_ROW_CHARS),
+                text: truncate_chars(&text, MAX_ROW_CHARS),
             })
         })
         .collect()

@@ -11,6 +11,7 @@ mod config_dir;
 mod list;
 mod output;
 mod search;
+mod show;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -99,6 +100,7 @@ where
         Command::List(list_args) => list::run(list_args, env).map(Output::List),
         Command::Sync => sync::run(env).map(Output::Sync),
         Command::Search(search_args) => search::run(search_args, env).map(Output::Search),
+        Command::Show(show_args) => show::run(show_args).map(Output::Show),
     };
     // 一次性进程用不着常驻的写连接；也让同一进程里的下一次调用（测试）按新的配置目录重新打开
     super::search::release_idle_connection();

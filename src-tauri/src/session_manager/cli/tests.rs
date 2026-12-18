@@ -31,6 +31,8 @@ use super::output::{SyncState, SCHEMA_VERSION};
 use super::{list, run_with, search, Env};
 use crate::test_support::TestHome;
 
+mod show;
+
 // ── 夹具 ────────────────────────────────────────────────────────────────
 
 /// 一个夹具会话：元数据与写进临时 home 的 Claude 会话文件

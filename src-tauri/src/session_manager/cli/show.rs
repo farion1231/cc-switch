@@ -1,0 +1,199 @@
+//! `show`：读取一个会话的正文片段，不依赖正文索引（spec「设计 6」，决策 D24）。
+//!
+//! - 会话由 `--provider` 加 `--source` 直接指定，或由 `--session` 在 `session_meta` 里按
+//!   `session_id` 查（多于一个匹配报 `ambiguous_session`，没有匹配报 `not_found`）。
+//! - 来源先经 `content::validate_source` 校验，不通过一律报 `not_found`，消息里不带校验细节；
+//!   通过后经 `load_transcript` 直接解析会话文件。不读正文索引、不写库、不看正文开关，
+//!   GUI 在运行时也照常工作。
+//! - 可见消息与正文索引的收录范围用的是同一个判断（`search::visible_message`）：用户与 Agent
+//!   的 Text 块，跳过注入内容。`messageIndex` 是消息在整个会话里的原始序号，与搜索结果里的
+//!   是同一个编号。
+//! - `--around <index>`：以该序号的消息为中心，前后各取 `-n` 条；它不是可见消息时，以它之后
+//!   最近的一条可见消息为中心，之后没有可见消息报 `not_found`。窗口在会话开头、结尾处收窄。
+//!   否则按可见消息分页：从第 `--offset` 条起取 `-n` 条，后面还有时给出 `nextOffset`。
+
+use super::super::meta::{self, MetaFilter};
+use super::super::search::{visible_message, IndexError};
+use super::super::{content, load_transcript, SessionMeta};
+use super::args::{ShowArgs, ShowTarget};
+use super::output::{
+    BareSession, CliError, MessageOut, SessionOut, ShowOut, ShowSession, ShowSummary,
+};
+
+pub(crate) fn run(args: &ShowArgs) -> Result<ShowOut, CliError> {
+    let (provider_id, source_path, known) = resolve(&args.target)?;
+    // 校验不通过一律是 not_found，不把校验失败的原因（含路径）带出去
+    if content::validate_source(&provider_id, &source_path).is_err() {
+        log::debug!("show: source of provider {provider_id} failed validation");
+        return Err(CliError::not_found(format!(
+            "no readable session source for provider `{provider_id}` with the given source path"
+        )));
+    }
+    let loaded = load_transcript(&provider_id, &source_path)
+        .map_err(|error| CliError::internal(format!("failed to read the session: {error}")))?;
+    let transcript = &loaded.transcript;
+    // 与正文索引同一个可见性判断，但不按索引的 20,000 字符截断
+    let rows: Vec<VisibleRow> = transcript
+        .messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| {
+            let (role, text) = visible_message(message)?;
+            Some(VisibleRow {
+                index,
+                role,
+                text,
+                ts: message.ts,
+            })
+        })
+        .collect();
+    let (start, end, next_offset) = window(&rows, args)?;
+    let messages = rows[start..end]
+        .iter()
+        .map(|row| {
+            let (text, truncated) = cut(&row.text, args.max_chars);
+            MessageOut {
+                message_index: row.index,
+                role: row.role,
+                text,
+                ts: row.ts,
+                truncated,
+            }
+        })
+        .collect();
+    let session = match known {
+        Some(known) => ShowSession::Known(SessionOut::from(known)),
+        None => ShowSession::Bare(BareSession {
+            provider_id,
+            source_path,
+        }),
+    };
+    Ok(ShowOut {
+        session,
+        messages,
+        summary: ShowSummary {
+            total_messages: rows.len(),
+            next_offset,
+        },
+    })
+}
+
+/// 一条可见消息：原始序号、角色、完整正文
+struct VisibleRow {
+    index: usize,
+    role: &'static str,
+    text: String,
+    ts: Option<i64>,
+}
+
+/// 要显示的区间 `[start, end)`（可见消息的下标）与下一页的起点
+fn window(rows: &[VisibleRow], args: &ShowArgs) -> Result<(usize, usize, Option<usize>), CliError> {
+    match args.around {
+        Some(around) => {
+            // 它之后（含它）最近的一条可见消息
+            let center = rows.partition_point(|row| row.index < around);
+            if center == rows.len() {
+                return Err(CliError::not_found(format!(
+                    "no visible message at or after messageIndex {around}"
+                )));
+            }
+            let start = center.saturating_sub(args.n);
+            let end = center
+                .saturating_add(args.n)
+                .saturating_add(1)
+                .min(rows.len());
+            Ok((start, end, None))
+        }
+        None => {
+            let start = args.offset.min(rows.len());
+            let end = start.saturating_add(args.n).min(rows.len());
+            Ok((start, end, (end < rows.len()).then_some(end)))
+        }
+    }
+}
+
+/// 取前 `max_chars` 个字符；0 不截断。返回文本与是否被截断。
+fn cut(text: &str, max_chars: usize) -> (String, bool) {
+    if max_chars == 0 {
+        return (text.to_string(), false);
+    }
+    match text.char_indices().nth(max_chars) {
+        Some((at, _)) => (text[..at].to_string(), true),
+        None => (text.to_string(), false),
+    }
+}
+
+/// 解析出要读的来源，以及 `session_meta` 里已知的会话信息（`--source` 时查不到不算错）
+fn resolve(target: &ShowTarget) -> Result<(String, String, Option<SessionMeta>), CliError> {
+    match target {
+        ShowTarget::Source {
+            provider_id,
+            source_path,
+        } => {
+            let known = match stored_sessions(Some(provider_id)) {
+                Ok(sessions) => sessions
+                    .into_iter()
+                    .find(|session| session.source_path.as_deref() == Some(source_path.as_str())),
+                // 元数据只是附带信息，`show` 不依赖它
+                Err(error) => {
+                    log::warn!("读取会话列表元数据失败，show 不带会话信息: {error}");
+                    None
+                }
+            };
+            Ok((provider_id.clone(), source_path.clone(), known))
+        }
+        ShowTarget::Session {
+            session_id,
+            provider_id,
+        } => {
+            let mut matches: Vec<SessionMeta> = stored_sessions(provider_id.as_ref())
+                .map_err(CliError::from)?
+                .into_iter()
+                .filter(|session| {
+                    session.session_id == *session_id
+                        && session
+                            .source_path
+                            .as_deref()
+                            .is_some_and(|p| !p.is_empty())
+                })
+                .collect();
+            match matches.len() {
+                0 => Err(CliError::not_found(format!(
+                    "no session with id `{session_id}` in the saved session list; \
+                     run `cc-switch-sessions list --refresh` or pass --provider and --source"
+                ))),
+                1 => {
+                    let session = matches.remove(0);
+                    let source_path = session.source_path.clone().unwrap_or_default();
+                    Ok((session.provider_id.clone(), source_path, Some(session)))
+                }
+                count => {
+                    let candidates: Vec<String> = matches
+                        .iter()
+                        .map(|session| {
+                            format!(
+                                "providerId={} sourcePath={}",
+                                session.provider_id,
+                                session.source_path.as_deref().unwrap_or_default()
+                            )
+                        })
+                        .collect();
+                    Err(CliError::ambiguous_session(format!(
+                        "session id `{session_id}` matches {count} sessions; \
+                         pass --provider and --source to pick one: {}",
+                        candidates.join("; ")
+                    )))
+                }
+            }
+        }
+    }
+}
+
+/// `session_meta` 里（可选地限定来源）的全部会话
+fn stored_sessions(provider_id: Option<&String>) -> Result<Vec<SessionMeta>, IndexError> {
+    let filter = MetaFilter {
+        providers: provider_id.map(|id| vec![id.clone()]),
+        ..MetaFilter::default()
+    };
+    meta::read_sessions(&filter).map(|list| list.sessions)
+}

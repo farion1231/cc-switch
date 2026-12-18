@@ -32,6 +32,8 @@ pub(crate) enum ErrorCode {
     Usage,
     ContentSearchDisabled,
     IndexNotBuilt,
+    NotFound,
+    AmbiguousSession,
     IndexOwnedByApp,
     IndexBusy,
     IndexNewer,
@@ -44,6 +46,8 @@ impl ErrorCode {
             Self::Usage => "usage",
             Self::ContentSearchDisabled => "content_search_disabled",
             Self::IndexNotBuilt => "index_not_built",
+            Self::NotFound => "not_found",
+            Self::AmbiguousSession => "ambiguous_session",
             Self::IndexOwnedByApp => "index_owned_by_app",
             Self::IndexBusy => "index_busy",
             Self::IndexNewer => "index_newer",
@@ -55,6 +59,7 @@ impl ErrorCode {
             Self::Internal => 1,
             Self::Usage => 2,
             Self::ContentSearchDisabled | Self::IndexNotBuilt => 3,
+            Self::NotFound | Self::AmbiguousSession => 4,
             Self::IndexOwnedByApp | Self::IndexBusy => 5,
             Self::IndexNewer => 6,
         }
@@ -101,6 +106,14 @@ impl CliError {
 
     pub(crate) fn not_built() -> Self {
         Self::new(ErrorCode::IndexNotBuilt, NOT_BUILT_MESSAGE)
+    }
+
+    pub(crate) fn not_found(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, message)
+    }
+
+    pub(crate) fn ambiguous_session(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::AmbiguousSession, message)
     }
 
     pub(crate) fn owned_by_app() -> Self {
@@ -382,6 +395,64 @@ struct SyncDoc<'a> {
     body: &'a SyncOut,
 }
 
+// ── show ────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MessageOut {
+    pub message_index: usize,
+    pub role: &'static str,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ts: Option<i64>,
+    /// 文本被 `--max-chars` 截断
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShowSummary {
+    /// 可见消息总数
+    pub total_messages: usize,
+    /// 还有下一页时给出
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+}
+
+/// `show` 的 `session`：元数据表里查得到时是完整的会话对象；用 `--source` 且查不到时，只含
+/// `providerId` 与 `sourcePath`
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub(crate) enum ShowSession {
+    Known(SessionOut),
+    Bare(BareSession),
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BareSession {
+    pub provider_id: String,
+    pub source_path: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ShowOut {
+    pub session: ShowSession,
+    pub messages: Vec<MessageOut>,
+    pub summary: ShowSummary,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShowDoc<'a> {
+    schema_version: u32,
+    session: &'a ShowSession,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    messages: Option<&'a [MessageOut]>,
+    #[serde(flatten)]
+    summary: &'a ShowSummary,
+}
+
 // ── 写出 ────────────────────────────────────────────────────────────────
 
 /// 一次成功调用的输出
@@ -389,6 +460,7 @@ struct SyncDoc<'a> {
 pub(crate) enum Output {
     List(ListOut),
     Search(SearchOut),
+    Show(ShowOut),
     Sync(SyncOut),
 }
 
@@ -446,6 +518,29 @@ impl Output {
                         head: &search.head,
                         hits: None,
                         tail: &search.tail,
+                    },
+                )
+            }
+            (Self::Show(show), Format::Json) => write_line(
+                out,
+                &ShowDoc {
+                    schema_version: SCHEMA_VERSION,
+                    session: &show.session,
+                    messages: Some(&show.messages),
+                    summary: &show.summary,
+                },
+            ),
+            (Self::Show(show), Format::Jsonl) => {
+                for message in &show.messages {
+                    write_line(out, message)?;
+                }
+                write_line(
+                    out,
+                    &ShowDoc {
+                        schema_version: SCHEMA_VERSION,
+                        session: &show.session,
+                        messages: None,
+                        summary: &show.summary,
                     },
                 )
             }
