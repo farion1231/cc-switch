@@ -231,9 +231,12 @@ impl BenchTask {
         }
         let result = match mode {
             BenchMode::Baseline => index.search(query, None, DEFAULT_LIMIT).map(Some),
-            _ => self.search.run(&index.conn, || {
-                index.search_cancellable(query, None, DEFAULT_LIMIT, &self.search)
-            }),
+            _ => self
+                .search
+                .run(&index.conn, || {
+                    index.search_cancellable(query, None, DEFAULT_LIMIT, &self.search)
+                })
+                .map(|found| found.map(|found| found.hits)),
         };
         self.interrupt.lock_recover().take();
         result.unwrap()
@@ -293,7 +296,7 @@ fn benchmark_search_cancellation() {
             .unwrap();
     }
     index.compact().unwrap();
-    println!("fixture: {SOURCES} sessions x {ROWS_PER_SOURCE} rows x {} chars; {} dense matching rows; cap={MAX_HIT_ROWS}; limit={DEFAULT_LIMIT}; progress_ops={SEARCH_PROGRESS_OPS}; samples={SAMPLES}; build={:.3}s; debug_assertions={}",
+    println!("fixture: {SOURCES} sessions x {ROWS_PER_SOURCE} rows x {} chars; {} dense matching rows; limit={DEFAULT_LIMIT}; progress_ops={SEARCH_PROGRESS_OPS}; samples={SAMPLES}; build={:.3}s; debug_assertions={}",
         text.chars().count(), SOURCES * ROWS_PER_SOURCE, build.elapsed().as_secs_f64(), cfg!(debug_assertions));
     drop(index);
     let mut index = SessionIndex::open_reader(&path).unwrap();

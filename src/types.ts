@@ -671,6 +671,12 @@ export interface SessionIndexStatus {
 export interface SessionContentSearchResult {
   hits: SessionContentHit[];
   status: SessionIndexStatus;
+  /** 符合条件的会话总数（按 limit 截断前） */
+  totalSessions?: number;
+  /** 符合条件的会话里命中的消息总数 */
+  totalMatches?: number;
+  /** 会话数超过 limit、hits 只是其中一部分时为 true */
+  truncated?: boolean;
 }
 
 export interface SessionMeta {

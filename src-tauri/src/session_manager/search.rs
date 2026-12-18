@@ -38,8 +38,6 @@ const ROW_SHIFT: u32 = 24;
 const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
 /// 单条消息收录的最大字符数
 const MAX_ROW_CHARS: usize = 20_000;
-/// 一次查询最多取的命中行数（按会话聚合前）
-const MAX_HIT_ROWS: i64 = 20_000;
 /// 一次查询最多返回的会话数
 pub const DEFAULT_LIMIT: usize = 200;
 /// 每个会话最多给几条摘录
@@ -98,6 +96,21 @@ pub struct IndexStatus {
 pub struct ContentSearchResult {
     pub hits: Vec<ContentHit>,
     pub status: IndexStatus,
+    /// 符合条件的会话总数（按 `limit` 截断前）
+    pub total_sessions: usize,
+    /// 符合条件的会话里命中的消息总数
+    pub total_matches: usize,
+    /// 会话数超过 `limit`、`hits` 只是其中一部分时为 true
+    pub truncated: bool,
+}
+
+/// 一次正文查询的结果：截断后的命中与截断前的统计
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SearchHits {
+    hits: Vec<ContentHit>,
+    total_sessions: usize,
+    total_matches: usize,
+    truncated: bool,
 }
 
 /// 存进索引的指纹：mtime（纳秒，取不到为 None）+ 长度
@@ -547,27 +560,42 @@ impl SessionIndex {
         providers: Option<&HashSet<String>>,
         limit: usize,
     ) -> rusqlite::Result<Vec<ContentHit>> {
+        self.search_with_totals(query, providers, limit)
+            .map(|result| result.hits)
+    }
+
+    /// 同 [`Self::search`]，另带截断前的会话总数、命中消息总数与截断标记。
+    #[cfg(test)]
+    fn search_with_totals(
+        &self,
+        query: &str,
+        providers: Option<&HashSet<String>>,
+        limit: usize,
+    ) -> rusqlite::Result<SearchHits> {
         self.search_cancellable(query, providers, limit, &SearchTask::default())
     }
 
+    /// 先按会话聚合全部命中，再排序截断到 `limit` 个会话，最后只为留下的会话取摘录。
+    /// 三步在同一个读事务快照里；排序仍是现状：3 字以上按 rank，1–2 字按来源 id 降序。
     fn search_cancellable(
         &self,
         query: &str,
         providers: Option<&HashSet<String>>,
         limit: usize,
         task: &SearchTask,
-    ) -> rusqlite::Result<Vec<ContentHit>> {
+    ) -> rusqlite::Result<SearchHits> {
         task.check()?;
         let query = query.trim();
         if query.is_empty() || limit == 0 {
-            return Ok(Vec::new());
+            return Ok(SearchHits::default());
         }
 
         if providers.is_some_and(HashSet::is_empty) {
-            return Ok(Vec::new());
+            return Ok(SearchHits::default());
         }
-        // A read transaction keeps row IDs, source metadata and snippets on the
-        // same WAL snapshot while replace_source commits on the writer.
+        // A read transaction keeps the aggregation, the snippet row IDs, source
+        // metadata and message bodies on one WAL snapshot while replace_source
+        // commits on the writer.
         let snapshot = self.conn.unchecked_transaction()?;
         let normalized = query.to_lowercase();
         let short = normalized.chars().count() < MIN_MATCH_CHARS;
@@ -581,13 +609,15 @@ impl SessionIndex {
         } else {
             match_expression(&normalized)
         };
-        let mut arguments: Vec<rusqlite::types::Value> =
-            vec![expression.into(), MAX_HIT_ROWS.into()];
+
+        // 1. 聚合：每个会话的命中消息数与排序键，应用过滤在这里生效（先于截断）。
+        //    不限制命中行数，一个命中很多的会话不会挤掉其他会话。
+        let mut arguments: Vec<rusqlite::types::Value> = vec![expression.clone().into()];
         let filter = if let Some(providers) = providers {
             arguments.extend(providers.iter().cloned().map(Into::into));
             format!(
                 "AND s.provider_id IN ({})",
-                (3..3 + providers.len())
+                (2..2 + providers.len())
                     .map(|i| format!("?{i}"))
                     .collect::<Vec<_>>()
                     .join(",")
@@ -595,42 +625,74 @@ impl SessionIndex {
         } else {
             String::new()
         };
-        let ordering = if short { "m.rowid DESC" } else { "m.rank" };
-        let sql = format!(
-            "SELECT m.rowid FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
-             WHERE {table} MATCH ?1 {filter} ORDER BY {ordering} LIMIT ?2"
-        );
-        let rowids = {
-            let mut stmt = snapshot.prepare(&sql)?;
-            let rows = stmt.query_map(params_from_iter(arguments.iter()), |row| {
-                row.get::<_, i64>(0)
-            })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        // 3 字以上：会话里最相关那一行的 rank；1–2 字：来源 id 降序（与原先按 rowid
+        // 降序取行后按首次出现排序的结果相同）。同 rank 时较新的来源在前。
+        let (best, ordering) = if short {
+            ("NULL", "source_id DESC")
+        } else {
+            ("MIN(m.rank)", "best, source_id DESC")
         };
-        if rowids.is_empty() {
-            return Ok(Vec::new());
+        let sql = format!(
+            "SELECT s.id AS source_id, COUNT(*), {best} AS best
+             FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
+             WHERE {table} MATCH ?1 {filter}
+             GROUP BY s.id ORDER BY {ordering}"
+        );
+        // 2. 排序并截断：统计覆盖全部会话，只留下前 limit 个会话的 id 与命中数
+        let mut order: Vec<(i64, usize)> = Vec::new();
+        let mut total_sessions = 0;
+        let mut total_matches = 0;
+        {
+            let mut stmt = snapshot.prepare(&sql)?;
+            let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
+            loop {
+                task.check()?;
+                let Some(row) = rows.next()? else { break };
+                let count = row.get::<_, i64>(1)? as usize;
+                total_sessions += 1;
+                total_matches += count;
+                if order.len() < limit {
+                    order.push((row.get(0)?, count));
+                }
+            }
+        }
+        if order.is_empty() {
+            return Ok(SearchHits::default());
         }
 
-        // 按会话聚合：保留最先出现（最相关）的几行，累计命中条数
-        let mut order: Vec<i64> = Vec::new();
-        let mut best: HashMap<i64, (Vec<i64>, usize)> = HashMap::new();
-        for rowid in rowids {
+        // 3. 只为留下的会话取摘录行：每个会话按相关度（短查询按消息序号倒序）取前几行
+        let row_order = if short {
+            "m.rowid DESC"
+        } else {
+            "m.rank, m.rowid"
+        };
+        let mut top: HashMap<i64, Vec<i64>> = HashMap::with_capacity(order.len());
+        for chunk in order.chunks(900) {
             task.check()?;
-            let source_id = rowid >> ROW_SHIFT;
-            let (top, count) = best.entry(source_id).or_insert_with(|| {
-                order.push(source_id);
-                (Vec::new(), 0)
-            });
-            *count += 1;
-            if top.len() < MAX_SNIPPETS_PER_SESSION {
-                top.push(rowid);
+            let sql = format!(
+                "SELECT rowid FROM (
+                     SELECT m.rowid AS rowid, ROW_NUMBER() OVER (
+                         PARTITION BY m.rowid >> {ROW_SHIFT} ORDER BY {row_order}) AS n
+                     FROM {table} m
+                     WHERE {table} MATCH ?1 AND (m.rowid >> {ROW_SHIFT}) IN ({}))
+                 WHERE n <= {MAX_SNIPPETS_PER_SESSION} ORDER BY n",
+                vec!["?"; chunk.len()].join(",")
+            );
+            let mut arguments: Vec<rusqlite::types::Value> = vec![expression.clone().into()];
+            arguments.extend(chunk.iter().map(|(source_id, _)| (*source_id).into()));
+            let mut stmt = snapshot.prepare(&sql)?;
+            let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
+            loop {
+                task.check()?;
+                let Some(row) = rows.next()? else { break };
+                let rowid: i64 = row.get(0)?;
+                top.entry(rowid >> ROW_SHIFT).or_default().push(rowid);
             }
         }
 
-        order.truncate(limit);
         let selected: Vec<i64> = order
             .iter()
-            .flat_map(|id| best[id].0.iter().copied())
+            .flat_map(|(id, _)| top.get(id).into_iter().flatten().copied())
             .collect();
         let mut snippets_by_row = HashMap::with_capacity(selected.len());
         let mut sources = HashMap::with_capacity(order.len());
@@ -671,13 +733,16 @@ impl SessionIndex {
                 }
             }
         }
-        let mut hits = Vec::new();
-        for source_id in order {
-            let (top, match_count) = &best[&source_id];
+        let mut hits = Vec::with_capacity(order.len());
+        for (source_id, match_count) in order {
+            // 同一快照里聚合到的会话必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
+            let rowids = top
+                .remove(&source_id)
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
             let (provider_id, source_path) = sources
                 .get(&source_id)
                 .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-            let snippets = top
+            let snippets = rowids
                 .iter()
                 .map(|rowid| {
                     snippets_by_row
@@ -689,10 +754,15 @@ impl SessionIndex {
                 provider_id: provider_id.clone(),
                 source_path: source_path.clone(),
                 snippets,
-                match_count: *match_count,
+                match_count,
             });
         }
-        Ok(hits)
+        Ok(SearchHits {
+            hits,
+            total_sessions,
+            total_matches,
+            truncated: total_sessions > limit,
+        })
     }
 }
 
@@ -1101,6 +1171,9 @@ fn search_in_with_task(
     let empty = || ContentSearchResult {
         hits: Vec::new(),
         status,
+        total_sessions: 0,
+        total_matches: 0,
+        truncated: false,
     };
     if !is_enabled() || query.trim().is_empty() {
         return Ok(empty());
@@ -1145,14 +1218,20 @@ fn search_in_with_task(
         drop(lifetime);
         discard_corrupt_index(slot, path, generation);
     }
-    let hits = result
+    let found = result
         .map_err(|error| {
             let error = format!("Session index error: {error}");
             log::warn!("会话正文搜索失败: {error}");
             error
         })?
         .ok_or_else(|| SEARCH_CANCELLED.to_string())?;
-    Ok(ContentSearchResult { hits, status })
+    Ok(ContentSearchResult {
+        hits: found.hits,
+        status,
+        total_sessions: found.total_sessions,
+        total_matches: found.total_matches,
+        truncated: found.truncated,
+    })
 }
 
 /// 在后台线程里把索引同步到当前的会话列表；已经在跑时只记一次「跑完再来一遍」。
@@ -1331,6 +1410,9 @@ mod tests {
             text: text.into(),
         }
     }
+
+    /// 已删除的命中行数上限（`MAX_HIT_ROWS`）原来的值；测试数据要超过它才能覆盖旧问题
+    const OLD_HIT_ROW_CAP: usize = 20_000;
 
     fn rows(texts: &[&str]) -> Vec<MessageRow> {
         texts
@@ -1751,9 +1833,8 @@ mod tests {
     #[test]
     fn unicode_nonmatches_do_not_exhaust_the_hit_budget() {
         let mut index = SessionIndex::open_in_memory().unwrap();
-        let mut messages: Vec<MessageRow> =
-            (0..MAX_HIT_ROWS as usize).map(|i| row(i, "ſabc")).collect();
-        messages.push(row(MAX_HIT_ROWS as usize, "sab target"));
+        let mut messages: Vec<MessageRow> = (0..OLD_HIT_ROW_CAP).map(|i| row(i, "ſabc")).collect();
+        messages.push(row(OLD_HIT_ROW_CAP, "sab target"));
         index
             .replace_source("codex", "/synthetic", fp(1), &messages)
             .unwrap();
@@ -1761,7 +1842,7 @@ mod tests {
             let hits = index.search(query, None, 10).unwrap();
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].match_count, 1);
-            assert_eq!(hits[0].snippets[0].message_index, MAX_HIT_ROWS as usize);
+            assert_eq!(hits[0].snippets[0].message_index, OLD_HIT_ROW_CAP);
         }
     }
 
@@ -1972,10 +2053,90 @@ mod tests {
         assert_eq!(hits[0].snippets.len(), MAX_SNIPPETS_PER_SESSION);
     }
 
+    /// 一个会话 30,000 条命中，另有 50 个会话各 1 条。大会话最后写入（来源 id 最大），
+    /// 消息也更短（bm25 更好），所以无论按 rank 还是按 rowid 降序，它的全部命中都排在
+    /// 最前面：旧的命中行数上限会让它吃光预算，只剩一个会话。
+    fn index_with_one_dominant_session() -> SessionIndex {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        for i in 0..50 {
+            index
+                .replace_source(
+                    "codex",
+                    &format!("/small/{i}.jsonl"),
+                    fp(1),
+                    &rows(&["needle xy appears once in this much longer message body"]),
+                )
+                .unwrap();
+        }
+        let big: Vec<MessageRow> = (0..30_000).map(|i| row(i, "needle xy")).collect();
+        index
+            .replace_source("claude", "/big.jsonl", fp(1), &big)
+            .unwrap();
+        index
+    }
+
+    #[test]
+    fn search_keeps_every_session_when_hits_exceed_the_old_row_cap() {
+        let index = index_with_one_dominant_session();
+        // 3 字以上走 trigram（按 rank），2 字走短词索引（按 rowid 降序）
+        for query in ["needle", "xy"] {
+            let result = index
+                .search_with_totals(query, None, DEFAULT_LIMIT)
+                .unwrap();
+            assert_eq!(result.hits.len(), 51, "query {query}");
+            assert_eq!(result.total_sessions, 51, "query {query}");
+            assert_eq!(result.total_matches, 30_050, "query {query}");
+            assert!(!result.truncated, "query {query}");
+            let big = &result.hits[0];
+            assert_eq!(big.source_path, "/big.jsonl", "query {query}");
+            assert_eq!(big.match_count, 30_000, "query {query}");
+            assert_eq!(
+                big.snippets.len(),
+                MAX_SNIPPETS_PER_SESSION,
+                "query {query}"
+            );
+            assert!(
+                result.hits[1..]
+                    .iter()
+                    .all(|hit| hit.match_count == 1 && hit.snippets.len() == 1),
+                "query {query}"
+            );
+            let sessions: HashSet<&str> = result
+                .hits
+                .iter()
+                .map(|hit| hit.source_path.as_str())
+                .collect();
+            assert_eq!(sessions.len(), 51, "query {query}");
+        }
+        // 短查询的摘录按消息序号倒序（最近的在前）
+        let short = index.search("xy", None, DEFAULT_LIMIT).unwrap();
+        let indexes: Vec<usize> = short[0].snippets.iter().map(|s| s.message_index).collect();
+        assert_eq!(indexes, vec![29_999, 29_998, 29_997]);
+    }
+
+    #[test]
+    fn search_truncates_sessions_after_aggregation() {
+        let index = index_with_one_dominant_session();
+        for query in ["needle", "xy"] {
+            let result = index.search_with_totals(query, None, 10).unwrap();
+            assert_eq!(result.hits.len(), 10, "query {query}");
+            assert_eq!(result.total_sessions, 51, "query {query}");
+            assert_eq!(result.total_matches, 30_050, "query {query}");
+            assert!(result.truncated, "query {query}");
+            assert_eq!(result.hits[0].match_count, 30_000, "query {query}");
+        }
+        // 恰好等于 limit 时不算截断
+        let exact = index.search_with_totals("needle", None, 51).unwrap();
+        assert_eq!(exact.hits.len(), 51);
+        assert!(!exact.truncated);
+    }
+
     #[test]
     fn provider_filter_applies_before_the_hit_row_cap() {
+        // 截断现在按会话数：其他应用的会话排在前面并超过 limit，
+        // 选中应用的唯一会话仍要在过滤后留下来，统计也只算过滤后的会话。
         let mut index = SessionIndex::open_in_memory().unwrap();
-        // 先插入选中应用的唯一命中，再让其他应用占满候选上限（短词路径按 rowid 倒序）
+        // 先插入选中应用的会话（短词路径按来源 id 倒序，它排在最后），正文更长（rank 更差）
         index
             .replace_source(
                 "codex",
@@ -1984,24 +2145,50 @@ mod tests {
                 &rows(&["needle xy Éclair target"]),
             )
             .unwrap();
-        let noise: Vec<MessageRow> = (0..MAX_HIT_ROWS as usize + 5)
+        let noise: Vec<MessageRow> = (0..OLD_HIT_ROW_CAP + 5)
             .map(|i| row(i, "needle xy Éclair"))
             .collect();
         index
             .replace_source("claude", "/claude.jsonl", fp(1), &noise)
             .unwrap();
+        for i in 0..12 {
+            index
+                .replace_source(
+                    "claude",
+                    &format!("/claude/{i}.jsonl"),
+                    fp(1),
+                    &rows(&["needle xy Éclair"]),
+                )
+                .unwrap();
+        }
 
         let only_codex: HashSet<String> = ["codex".to_string()].into_iter().collect();
         for query in ["needle", "xy", "éc"] {
-            let hits = index.search(query, Some(&only_codex), 10).unwrap();
-            assert_eq!(hits.len(), 1, "query {query}");
-            assert_eq!(hits[0].provider_id, "codex", "query {query}");
+            // 不过滤时选中应用的会话被截掉，说明下面的结果确实依赖「先过滤再截断」
+            let all = index.search_with_totals(query, None, 10).unwrap();
+            assert_eq!(all.total_sessions, 14, "query {query}");
+            assert!(all.truncated, "query {query}");
+            assert!(
+                all.hits.iter().all(|hit| hit.provider_id == "claude"),
+                "query {query}"
+            );
+
+            let result = index
+                .search_with_totals(query, Some(&only_codex), 10)
+                .unwrap();
+            assert_eq!(result.hits.len(), 1, "query {query}");
+            assert_eq!(result.hits[0].provider_id, "codex", "query {query}");
+            assert_eq!(result.total_sessions, 1, "query {query}");
+            assert_eq!(result.total_matches, 1, "query {query}");
+            assert!(!result.truncated, "query {query}");
         }
         let nobody: HashSet<String> = ["gemini".to_string()].into_iter().collect();
-        assert!(index
-            .search("needle", Some(&nobody), 10)
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            index
+                .search_with_totals("needle", Some(&nobody), 10)
+                .unwrap(),
+            SearchHits::default()
+        );
     }
 
     #[test]
