@@ -35,6 +35,8 @@ pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 pub const HEARTBEAT_TTL: Duration = Duration::from_secs(30);
 /// GUI 后台增量同步的间隔（开关开启时）
 pub const BACKGROUND_SYNC_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// GUI 启动后首次后台同步的延迟（避开启动高峰，又不让 CLI 长时间面对旧索引）
+pub const FIRST_BACKGROUND_SYNC_DELAY: Duration = Duration::from_secs(30);
 /// 非 GUI 写者取写入租约的等待上限：另一个 CLI 持有超过这么久就按只读处理
 pub const WRITER_LEASE_WAIT: Duration = Duration::from_secs(5);
 /// 正常退出时删除心跳最多花这么久。心跳连接本身不等锁，这里按短间隔重试
@@ -170,7 +172,19 @@ impl WriteDecision {
 /// [`WRITER_LEASE_WAIT`] 内取写入租约，取不到按只读（[`ReadOnlyReason::Busy`]）；取得后再读
 /// 一次心跳，这时新鲜就释放租约、只读。格式版本更高时报 [`IndexError::Newer`]。
 pub fn decide_write() -> Result<WriteDecision, IndexError> {
-    decide_write_at(&search::index_path(), WRITER_LEASE_WAIT, now_ms, || {})
+    decide_write_within(WRITER_LEASE_WAIT)
+}
+
+/// 同 [`decide_write`]，但取租约最多等 `max_wait`；大于 [`WRITER_LEASE_WAIT`] 时按 5 秒。
+/// 由搜索前同步（T19）接入。
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn decide_write_within(max_wait: Duration) -> Result<WriteDecision, IndexError> {
+    decide_write_at(
+        &search::index_path(),
+        max_wait.min(WRITER_LEASE_WAIT),
+        now_ms,
+        || {},
+    )
 }
 
 /// [`decide_write`] 的实现，路径、等待上限、时钟可替换；`after_lease` 在取得租约之后、复查
@@ -312,7 +326,7 @@ fn remove_heartbeat_in(stopped: &Mutex<bool>, path: &Path) -> bool {
 /// GUI 启动时调用一次：标记本进程是 GUI，起一个后端线程负责心跳与后台同步（不依赖前端窗口，
 /// 轻量模式下照常运行）。立即写第一次心跳；库或 `index_state` 还不存在时先经写入路径建库
 /// （必要时持租约）。第一次心跳之后在另一个线程里做启动自愈：开关关闭而正文非空就清空一次。
-/// 之后每 10 秒刷新心跳；开关开启时每 10 分钟启动一次后台增量同步（已有同步在跑就跳过），
+/// 之后每 10 秒刷新心跳；开关开启时启动约 30 秒后先做一次后台增量同步，之后每 10 分钟一次（已有同步在跑就跳过），
 /// 上一轮因取不到租约而推迟的同步在下一次心跳时重试。`on_status` 收到后台同步的进度。
 pub fn start_app_owner<F>(on_status: F)
 where
@@ -325,6 +339,15 @@ where
         .spawn(move || app_owner_loop(on_status));
     if let Err(error) = spawned {
         log::warn!("启动会话索引心跳线程失败: {error}");
+    }
+}
+
+/// 此刻是否该启动后台同步：从未同步过时，启动满 [`FIRST_BACKGROUND_SYNC_DELAY`] 即到期；
+/// 之后距上次满 [`BACKGROUND_SYNC_INTERVAL`] 到期。时间由调用方给，便于测试。
+fn background_sync_due(started: Instant, last_sync: Option<Instant>, now: Instant) -> bool {
+    match last_sync {
+        None => now.saturating_duration_since(started) >= FIRST_BACKGROUND_SYNC_DELAY,
+        Some(last) => now.saturating_duration_since(last) >= BACKGROUND_SYNC_INTERVAL,
     }
 }
 
@@ -341,16 +364,18 @@ fn app_owner_loop(on_status: Arc<dyn Fn(IndexStatus) + Send + Sync>) {
         log::warn!("启动残留正文检查线程失败: {error}");
     }
 
-    let mut last_sync = Instant::now();
+    let started = Instant::now();
+    let mut last_sync: Option<Instant> = None;
     loop {
         std::thread::sleep(HEARTBEAT_INTERVAL);
         if *HEARTBEAT_STOPPED.lock_recover() {
             return;
         }
         app_beat();
-        let due = last_sync.elapsed() >= BACKGROUND_SYNC_INTERVAL;
+        let now = Instant::now();
+        let due = background_sync_due(started, last_sync, now);
         if due {
-            last_sync = Instant::now();
+            last_sync = Some(now);
         }
         let on_status = Arc::clone(&on_status);
         search::start_background_sync(due, move |status| on_status(status));
@@ -458,6 +483,63 @@ mod tests {
         WriterLease::acquire(&index_lock::lock_path(path), Duration::ZERO)
             .unwrap()
             .is_some()
+    }
+
+    #[test]
+    fn first_background_sync_runs_about_thirty_seconds_after_start() {
+        let started = Instant::now();
+        let at = |secs| started + Duration::from_secs(secs);
+        assert!(!background_sync_due(started, None, at(0)));
+        assert!(!background_sync_due(started, None, at(20)));
+        assert!(background_sync_due(started, None, at(30)));
+        assert!(background_sync_due(started, None, at(40)));
+    }
+
+    #[test]
+    fn later_background_syncs_keep_the_ten_minute_interval() {
+        let started = Instant::now();
+        let first = started + Duration::from_secs(30);
+        let at = |secs| first + Duration::from_secs(secs);
+        assert!(!background_sync_due(started, Some(first), at(10)));
+        assert!(!background_sync_due(started, Some(first), at(599)));
+        assert!(background_sync_due(started, Some(first), at(600)));
+    }
+
+    #[test]
+    fn write_decision_gives_up_within_the_given_wait() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = index_in(&dir);
+        populated_index(&path);
+        let _held = WriterLease::acquire(&index_lock::lock_path(&path), Duration::ZERO)
+            .unwrap()
+            .unwrap();
+        let started = Instant::now();
+        let decision = decide_write_at(&path, Duration::ZERO, now_ms, || {}).unwrap();
+        assert!(matches!(
+            decision,
+            WriteDecision::ReadOnly(ReadOnlyReason::Busy)
+        ));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "waited {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn write_decision_wait_is_capped_at_five_seconds() {
+        assert_eq!(
+            Duration::from_secs(60).min(WRITER_LEASE_WAIT),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            Duration::from_secs(1).min(WRITER_LEASE_WAIT),
+            Duration::from_secs(1)
+        );
+        assert_eq!(WRITER_LEASE_WAIT, Duration::from_secs(5));
     }
 
     #[test]
