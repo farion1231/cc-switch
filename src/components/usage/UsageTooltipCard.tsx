@@ -21,7 +21,7 @@ export function UsageTooltipCard({
   hitRate,
 }: UsageTooltipCardProps) {
   const { t, i18n } = useTranslation();
-  const { money } = useMoneyFormat();
+  const { currency, money } = useMoneyFormat();
   const language = i18n.resolvedLanguage || i18n.language || "en";
   const rows = [
     {
@@ -34,7 +34,7 @@ export function UsageTooltipCard({
     },
     {
       label: t("usage.trend.cost"),
-      value: cost == null ? "—" : money(cost, 2),
+      value: cost == null ? "—" : money(cost, currency === "USD" ? 6 : 2),
     },
     ...(hitRate === undefined
       ? []

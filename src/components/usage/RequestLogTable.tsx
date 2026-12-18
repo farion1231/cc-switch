@@ -557,7 +557,7 @@ export function RequestLogTable({
               .join(" · ") || undefined
           }
         >
-          {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+          {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 6)}
         </td>
       ),
       speed: (
