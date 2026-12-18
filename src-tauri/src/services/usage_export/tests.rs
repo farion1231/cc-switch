@@ -565,6 +565,7 @@ fn request_log_cells_leave_unavailable_values_blank() {
     assert_eq!(value("Requested Model"), ExportCell::Empty);
     assert_eq!(value("Pricing Model"), ExportCell::Empty);
     assert_eq!(value("Pricing Tier"), ExportCell::Empty);
+    assert_eq!(value("Latency (ms)"), ExportCell::Empty);
     assert_eq!(value("Time to First Token (ms)"), ExportCell::Empty);
     assert_eq!(value("Request Duration (ms)"), ExportCell::Empty);
     assert_eq!(value("Output Speed (tokens/s)"), ExportCell::Empty);
@@ -590,6 +591,32 @@ fn redacts_common_secret_forms_in_error_messages() {
     assert!(redacted.contains("[REDACTED]"));
     assert_eq!(redact_error_message(Some("")), None);
     assert_eq!(redact_error_message(None), None);
+}
+
+#[test]
+fn redacts_json_quoted_credentials_gemini_keys_and_embedded_urls() {
+    let redacted = redact_error_message(Some(
+        r#"{"api_key":"jsonsecret","client_secret":"clientsecret","token":"tok123","Authorization":"Basic dXNlcjpwYXNz"} api_key="quoted-secret" 'token': 'single-secret' https://user:pass@api.example.com/v1?key=AIzaSyDummyKey1234567890ABCDEFG tokenizer unaffected"#,
+    ))
+    .expect("redacted");
+    for secret in [
+        "jsonsecret",
+        "clientsecret",
+        "tok123",
+        "dXNlcjpwYXNz",
+        "quoted-secret",
+        "single-secret",
+        "user:pass",
+        "AIzaSyDummyKey1234567890ABCDEFG",
+    ] {
+        assert!(
+            !redacted.contains(secret),
+            "leaked secret {secret}: {redacted}"
+        );
+    }
+    assert!(redacted.contains("tokenizer unaffected"));
+    assert!(redacted.contains("https://api.example.com/v1"));
+    assert!(redacted.contains("[REDACTED]"));
 }
 
 #[test]
@@ -676,7 +703,8 @@ fn write_xlsx_bytes(
         filters,
     };
     let mut cursor = Cursor::new(Vec::new());
-    let count = write_xlsx(&mut cursor, db, filters, &meta).unwrap();
+    let log_count = db.count_request_logs_for_export(filters).unwrap();
+    let count = write_xlsx(&mut cursor, db, filters, &meta, log_count).unwrap();
     (count, read_zip_entries(cursor.into_inner()))
 }
 
@@ -731,6 +759,8 @@ fn xlsx_workbook_has_all_sheets_and_typed_cells() {
     assert!(entries["[Content_Types].xml"].contains("/xl/worksheets/sheet6.xml"));
     assert!(entries["xl/styles.xml"].contains("formatCode=\"0.000000\""));
     assert!(entries["xl/styles.xml"].contains("numFmtId=\"10\""));
+    assert!(entries["xl/styles.xml"].contains("numFmtId=\"2\""));
+    assert!(entries["xl/styles.xml"].contains("cellXfs count=\"6\""));
 
     let overview = &entries["xl/worksheets/sheet1.xml"];
     assert!(overview.contains("Total Requests"));
@@ -746,6 +776,12 @@ fn xlsx_workbook_has_all_sheets_and_typed_cells() {
     assert!(logs.contains("t=\"b\""));
     assert!(logs.contains("[REDACTED]"));
     assert!(!logs.contains("supersecret"));
+    assert!(!logs.contains("<dimension"));
+    assert!(logs.contains("<autoFilter ref=\"A1:AH3\"/>"));
+    assert!(
+        logs.contains("s=\"5\""),
+        "multiplier/speed use 2-decimal style"
+    );
     assert!(
         !logs.contains("<f>"),
         "cells must never be written as formulas"
@@ -768,6 +804,7 @@ fn xlsx_workbook_has_all_sheets_and_typed_cells() {
     assert!(info.contains("CC Switch"));
     assert!(info.contains(env!("CARGO_PKG_VERSION")));
     assert!(info.contains("Coverage Notes"));
+    assert!(info.contains("Status Code Notes"));
     assert!(info.contains("Exported Request Records"));
     assert!(info.contains("Records matching the current filters"));
 }
@@ -781,6 +818,7 @@ fn xlsx_export_handles_empty_database() {
     assert!(entries.contains_key("xl/worksheets/sheet6.xml"));
     let logs = &entries["xl/worksheets/sheet2.xml"];
     assert!(logs.contains("Request ID"));
+    assert!(logs.contains("<autoFilter ref=\"A1:AH1\"/>"));
     assert!(!logs.contains("<row r=\"2\">"));
     let daily = &entries["xl/worksheets/sheet5.xml"];
     assert!(daily.contains("Date / Time"));
@@ -832,11 +870,129 @@ fn export_usage_data_writes_files_for_both_formats() {
         )
         .unwrap();
         let path = dir.path().join(format!("usage-export.{extension}"));
+        std::fs::write(&path, b"old archive content").unwrap();
         let result = export_usage_data(&db, &path, &spec).unwrap();
         assert_eq!(result.format, format);
         assert_eq!(result.record_count, 1);
         assert_eq!(result.file_path, path.to_string_lossy().into_owned());
         let bytes = std::fs::read(&path).unwrap();
-        assert!(!bytes.is_empty(), "{format} export must not be empty");
+        assert_ne!(bytes.as_slice(), b"old archive content".as_slice());
+        if format == "xlsx" {
+            assert!(bytes.starts_with(b"PK"), "xlsx must be a zip archive");
+        } else {
+            assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+        }
     }
+    // Atomic write leaves no temporary files behind.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn export_failure_preserves_existing_destination_and_leaves_no_temp_files() {
+    let db = Database::memory().unwrap();
+    {
+        let conn = db.conn.lock().expect("lock test database");
+        conn.execute_batch("DROP TABLE proxy_request_logs").unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.csv");
+    std::fs::write(&path, b"keep me").unwrap();
+    let spec = UsageExportSpec::new(
+        "csv",
+        "filtered",
+        Some(LogFilters {
+            app_type: Some("claude".into()),
+            ..LogFilters::default()
+        }),
+    )
+    .unwrap();
+    let error = export_usage_data(&db, &path, &spec).unwrap_err();
+    assert!(!error.to_string().is_empty());
+    assert_eq!(
+        std::fs::read(&path).unwrap().as_slice(),
+        b"keep me".as_slice()
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    assert!(ensure_xlsx_row_limit(MAX_XLSX_DATA_ROWS).is_ok());
+    assert!(ensure_xlsx_row_limit(MAX_XLSX_DATA_ROWS + 1).is_err());
+}
+
+#[test]
+fn all_history_export_fixes_cutoff_at_export_start() {
+    let db = Database::memory().unwrap();
+    insert_log(
+        &db,
+        &LogFixture {
+            request_id: "future-row",
+            created_at: Local::now().timestamp() + 3_600,
+            ..LogFixture::default()
+        },
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("all.csv");
+    let spec = UsageExportSpec::new("csv", "all", None).unwrap();
+    let result = export_usage_data(&db, &path, &spec).unwrap();
+    assert_eq!(result.record_count, 0);
+    let bytes = std::fs::read(&path).unwrap();
+    let text = std::str::from_utf8(&bytes[3..]).unwrap();
+    assert!(!text.contains("future-row"));
+    assert_eq!(text.matches("\r\n").count(), 1, "only the header row");
+}
+
+#[test]
+fn export_visits_more_than_one_batch_in_stable_order() {
+    let db = Database::memory().unwrap();
+    let base = local_ts(2026, 12, 4, 0, 0, 0);
+    for index in 0..1_250 {
+        let request_id = format!("batch-{index:04}");
+        insert_log(
+            &db,
+            &LogFixture {
+                request_id: &request_id,
+                created_at: base + index,
+                ..LogFixture::default()
+            },
+        );
+    }
+    let mut bytes = Vec::new();
+    let count = write_csv(&mut bytes, &db, &LogFilters::default()).unwrap();
+    assert_eq!(count, 1_250);
+    let (headers, rows) = csv_rows(&bytes);
+    assert_eq!(rows.len(), 1_250);
+    assert_eq!(row_value(&headers, &rows[0], "Request ID"), "batch-1249");
+    assert_eq!(
+        row_value(&headers, &rows[1_249], "Request ID"),
+        "batch-0000"
+    );
+    let mut ids: Vec<&str> = rows
+        .iter()
+        .map(|row| row_value(&headers, row, "Request ID"))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 1_250);
+}
+
+#[test]
+fn export_visitor_runs_without_holding_database_lock() {
+    let db = Database::memory().unwrap();
+    insert_log(&db, &claude_ok_fixture());
+    insert_log(&db, &claude_fail_fixture());
+    let filters = LogFilters {
+        app_type: Some("claude".to_string()),
+        ..LogFilters::default()
+    };
+    let mut visited = 0u64;
+    let count = db
+        .visit_request_logs_for_export(&filters, |_| {
+            // Re-acquiring the global connection lock inside the visitor must
+            // not deadlock.
+            db.get_first_usage_date(None, None, None)?;
+            visited += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(visited, 2);
 }

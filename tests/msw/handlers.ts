@@ -74,6 +74,15 @@ export const handlers = [
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_migration_result`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/export_usage_data`, async ({ request }) => {
+    const { format } = await withJson<{ format?: string }>(request);
+    const resolved = format === "csv" ? "csv" : "xlsx";
+    return success({
+      filePath: `/tmp/cc-switch-usage.${resolved}`,
+      format: resolved,
+      recordCount: 0,
+    });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),
   ),

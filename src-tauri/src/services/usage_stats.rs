@@ -2369,12 +2369,21 @@ impl Database {
     where
         F: FnMut(RequestLogDetail) -> Result<(), AppError>,
     {
-        let conn = lock_conn!(self.conn);
-        let conditions = build_request_log_conditions(&conn, filters)?;
-        let (where_clause, params) = conditions.into_where();
+        const BATCH_SIZE: i64 = 1_000;
+        // 条件与绑定参数只算一次；随后按 (created_at, request_id) 游标分批读取，
+        // 每批取完立刻释放全局连接锁，在锁外完成格式化与写盘。
+        let (base_where, base_params) = {
+            let conn = lock_conn!(self.conn);
+            build_request_log_conditions(&conn, filters)?.into_where()
+        };
+        let where_clause = if base_where.is_empty() {
+            "WHERE 1 = 1".to_string()
+        } else {
+            base_where
+        };
         let pname = provider_name_coalesce("l", "p");
         let fresh_input = fresh_input_sql("l");
-        let sql = format!(
+        let select_prefix = format!(
             "SELECT l.request_id, l.provider_id, {pname} as provider_name, l.app_type, l.model,
                     l.request_model, l.cost_multiplier,
                     l.input_tokens, l.output_tokens, l.cache_read_tokens, l.cache_creation_tokens,
@@ -2385,17 +2394,54 @@ impl Database {
                     l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
-             {where_clause}
-             ORDER BY l.created_at DESC, l.request_id DESC"
+             {where_clause}"
         );
-        let mut stmt = conn.prepare(&sql)?;
-        let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        let mut rows = stmt.query(refs.as_slice())?;
+        let first_sql =
+            format!("{select_prefix} ORDER BY l.created_at DESC, l.request_id DESC LIMIT ?");
+        let next_sql = format!(
+            "{select_prefix} AND (l.created_at < ? OR (l.created_at = ? AND l.request_id < ?)) \
+             ORDER BY l.created_at DESC, l.request_id DESC LIMIT ?"
+        );
         let mut count = 0u64;
-        while let Some(row) = rows.next()? {
-            let log = row_to_request_log_detail(row)?;
-            visitor(log)?;
-            count += 1;
+        let mut cursor: Option<(i64, String)> = None;
+        loop {
+            let batch: Vec<RequestLogDetail> = {
+                let conn = lock_conn!(self.conn);
+                let mut stmt = conn.prepare(if cursor.is_some() {
+                    &next_sql
+                } else {
+                    &first_sql
+                })?;
+                let limit = BATCH_SIZE;
+                let mut refs: Vec<&dyn rusqlite::ToSql> =
+                    base_params.iter().map(|param| param.as_ref()).collect();
+                if let Some((created_at, request_id)) = cursor.as_ref() {
+                    refs.push(created_at);
+                    refs.push(created_at);
+                    refs.push(request_id);
+                }
+                refs.push(&limit);
+                let mut rows = stmt.query(refs.as_slice())?;
+                let mut batch = Vec::with_capacity(BATCH_SIZE as usize);
+                while let Some(row) = rows.next()? {
+                    batch.push(row_to_request_log_detail(row)?);
+                }
+                batch
+            };
+            if batch.is_empty() {
+                break;
+            }
+            let full_batch = batch.len() == BATCH_SIZE as usize;
+            if let Some(last) = batch.last() {
+                cursor = Some((last.created_at, last.request_id.clone()));
+            }
+            for log in batch {
+                visitor(log)?;
+                count += 1;
+            }
+            if !full_batch {
+                break;
+            }
         }
         Ok(count)
     }
