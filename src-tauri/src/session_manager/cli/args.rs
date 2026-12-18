@@ -50,7 +50,7 @@ list options:
   --provider <id>      Only this provider (repeatable)
   --project <dir>      Project directory or one below it (relative to the current directory)
   --since <time>       Active at or after: RFC 3339, YYYY-MM-DD, or 30m / 24h / 7d ago
-  --until <time>       Active at or before (same formats)
+  --until <time>       Active at or before (same formats; a bare YYYY-MM-DD includes that whole day)
   --limit <n>          At most n sessions (default 50)
   --refresh            Rescan before listing
 
@@ -526,10 +526,15 @@ fn limit(tokens: &Tokens, default: usize) -> Result<usize, CliError> {
 }
 
 fn time_option(tokens: &Tokens, name: &str, now_ms: i64) -> Result<Option<i64>, CliError> {
+    let bound = if name == "--until" {
+        TimeBound::End
+    } else {
+        TimeBound::Start
+    };
     tokens
         .single(name)
         .map(|raw| {
-            parse_time(&raw, now_ms).ok_or_else(|| {
+            parse_time(&raw, now_ms, bound).ok_or_else(|| {
                 CliError::usage(format!(
                     "invalid {name} `{raw}`; expected RFC 3339 (2026-03-06T21:50:00Z), \
                      YYYY-MM-DD, or a relative time such as 30m, 24h, 7d"
@@ -542,19 +547,20 @@ fn time_option(tokens: &Tokens, name: &str, now_ms: i64) -> Result<Option<i64>, 
 /// 时间参数的三种写法，结果是毫秒时间戳：
 ///
 /// - RFC 3339，带时区：`2026-03-06T21:50:00Z`、`2026-03-06T21:50:00+08:00`
-/// - `YYYY-MM-DD`：本地时区当天 0 点
+/// - `YYYY-MM-DD`：本地时区当天 0 点（`bound` 为 [`TimeBound::Start`]，`--since`），或当天结束，
+///   即次日 0 点前一毫秒（[`TimeBound::End`]，`--until`，含当天）
 /// - 相对值 `<n>m` / `<n>h` / `<n>d`：`now_ms` 往前这么久
-pub(crate) fn parse_time(raw: &str, now_ms: i64) -> Option<i64> {
+pub(crate) fn parse_time(raw: &str, now_ms: i64, bound: TimeBound) -> Option<i64> {
     let raw = raw.trim();
     if let Ok(time) = DateTime::parse_from_rfc3339(raw) {
         return Some(time.timestamp_millis());
     }
     if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-        let midnight = date.and_hms_opt(0, 0, 0)?;
-        return Local
-            .from_local_datetime(&midnight)
-            .earliest()
-            .map(|time| time.timestamp_millis());
+        return match bound {
+            TimeBound::Start => local_midnight_ms(date),
+            // 按本地时区的次日 0 点算，不用固定 24 小时（夏令时切换日不是 24 小时）
+            TimeBound::End => local_midnight_ms(date.succ_opt()?).map(|next| next - 1),
+        };
     }
     let unit_ms: i64 = match raw.chars().last()? {
         'm' => 60_000,
@@ -568,6 +574,24 @@ pub(crate) fn parse_time(raw: &str, now_ms: i64) -> Option<i64> {
     }
     let amount: i64 = digits.parse().ok()?;
     now_ms.checked_sub(amount.checked_mul(unit_ms)?)
+}
+
+/// 时间参数是区间的起点（`--since`）还是终点（`--until`），只影响只写日期的写法
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimeBound {
+    Start,
+    End,
+}
+
+/// 本地时区某天 0 点的毫秒时间戳；0 点不存在（夏令时在 0 点跳过）时取当天第一个存在的整点
+fn local_midnight_ms(date: NaiveDate) -> Option<i64> {
+    (0..4).find_map(|hour| {
+        let time = date.and_hms_opt(hour, 0, 0)?;
+        Local
+            .from_local_datetime(&time)
+            .earliest()
+            .map(|time| time.timestamp_millis())
+    })
 }
 
 /// 非负的秒数，可带小数

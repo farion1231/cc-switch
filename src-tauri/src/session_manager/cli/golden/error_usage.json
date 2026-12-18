@@ -1,1 +1,1 @@
-{"schemaVersion":1,"error":{"code":"usage","message":"missing <query> for `search`"}}
+{"schemaVersion":2,"error":{"code":"usage","message":"missing <query> for `search`"}}

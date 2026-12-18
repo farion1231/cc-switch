@@ -18,18 +18,27 @@ use super::Env;
 
 pub(crate) fn run(args: &ListArgs, env: &Env<'_>) -> Result<ListOut, CliError> {
     let filter = meta_filter(&args.filters, args.limit);
-    if !args.refresh {
-        match meta::read_sessions(&filter) {
-            Ok(list) if list.scanned_at.is_some() => return Ok(list_out(list)),
-            Ok(_) => {}
-            Err(error @ IndexError::Newer { .. }) => return Err(error.into()),
-            Err(error) => log::warn!("读取会话列表元数据失败，改为扫描: {error}"),
-        }
-    }
-    refresh(&filter, env)
+    let list = if args.refresh {
+        refresh(&filter, env)?
+    } else {
+        read_or_scan(&filter, env)?
+    };
+    Ok(list_out(list))
 }
 
-fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<ListOut, CliError> {
+/// 读 `session_meta`；元数据从未写入过（或读不出来）时自动扫描一次，等同 `--refresh`。
+/// `show --session` 与 `list` 共用。
+pub(super) fn read_or_scan(filter: &MetaFilter, env: &Env<'_>) -> Result<MetaList, CliError> {
+    match meta::read_sessions(filter) {
+        Ok(list) if list.scanned_at.is_some() => return Ok(list),
+        Ok(_) => {}
+        Err(error @ IndexError::Newer { .. }) => return Err(error.into()),
+        Err(error) => log::warn!("读取会话列表元数据失败，改为扫描: {error}"),
+    }
+    refresh(filter, env)
+}
+
+fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<MetaList, CliError> {
     let scan = (env.scan)();
     let scanned_at = (env.now_ms)();
     let decision = match ownership::decide_write() {
@@ -45,7 +54,7 @@ fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<ListOut, CliError> {
             Ok(_) => {
                 drop(grant);
                 match meta::read_sessions(filter) {
-                    Ok(list) => return Ok(list_out(list)),
+                    Ok(list) => return Ok(list),
                     Err(error @ IndexError::Newer { .. }) => return Err(error.into()),
                     Err(error) => log::warn!("读取刚写入的会话列表元数据失败: {error}"),
                 }
@@ -54,7 +63,7 @@ fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<ListOut, CliError> {
             Err(error) => log::warn!("写入会话列表元数据快照失败: {error}"),
         }
     }
-    Ok(list_out(filter_scan(scan, filter, scanned_at)))
+    Ok(filter_scan(scan, filter, scanned_at))
 }
 
 fn meta_filter(filters: &Filters, limit: usize) -> MetaFilter {

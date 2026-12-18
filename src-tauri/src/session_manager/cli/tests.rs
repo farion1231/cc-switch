@@ -863,6 +863,88 @@ fn list_and_search_filter_by_provider_time_and_limit() {
     assert_eq!(recent.json()["total"], 0);
 }
 
+#[test]
+#[serial]
+fn until_with_a_bare_date_includes_that_whole_day_and_since_starts_at_midnight() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let midnight = local_midnight(2026, 3, 6);
+    let next_midnight = local_midnight(2026, 3, 7);
+    let late = |id: &'static str, at: i64| Session {
+        id,
+        project_dir: "/w/day",
+        title: id,
+        last_active_at: at,
+        lines: &[("user", "daybound rollout")],
+    };
+    fx.add(&late("before", midnight - 60_000));
+    fx.add(&late("day_start", midnight));
+    fx.add(&late("day_end", next_midnight - 60_000));
+    fx.add(&late("next_day", next_midnight + 60_000));
+    fx.sync();
+    let project = ["--project", "/w/day"];
+    let ids = |run: Run| {
+        let mut ids = run.session_ids("sessions");
+        ids.sort();
+        ids
+    };
+    let until = fx.run(&["list", "--until", "2026-03-06", project[0], project[1]]);
+    assert_eq!(ids(until), ["before", "day_end", "day_start"]);
+    let since = fx.run(&["list", "--since", "2026-03-06", project[0], project[1]]);
+    assert_eq!(ids(since), ["day_end", "day_start", "next_day"]);
+    // 带具体时间的 --until 按该时间
+    let at = chrono::DateTime::from_timestamp_millis(midnight + 1_000)
+        .unwrap()
+        .to_rfc3339();
+    let timed = fx.run(&["list", "--until", &at, project[0], project[1]]);
+    assert_eq!(ids(timed), ["before", "day_start"]);
+    // search 与 list 同一套解析
+    let search = fx.run(&[
+        "search",
+        "daybound",
+        "--no-sync",
+        "--until",
+        "2026-03-06",
+        project[0],
+        project[1],
+    ]);
+    let mut hits = search.session_ids("hits");
+    hits.sort();
+    assert_eq!(hits, ["before", "day_end", "day_start"]);
+}
+
+#[test]
+#[serial]
+fn a_hit_without_metadata_has_no_session_id_but_is_counted() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    let conn = Connection::open(fx.index_path()).expect("open index");
+    conn.execute("DELETE FROM session_meta WHERE session_id = 'gamma'", [])
+        .expect("drop meta row");
+    drop(conn);
+    let run = fx.run(&["search", "rollout", "--no-sync"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let doc = run.json();
+    assert_eq!(doc["totalSessions"], 3);
+    let hits = doc["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 3);
+    let bare: Vec<&Value> = hits
+        .iter()
+        .filter(|hit| hit.get("sessionId").is_none())
+        .collect();
+    assert_eq!(bare.len(), 1, "{}", run.stdout);
+    assert_eq!(bare[0]["providerId"], "claude");
+    assert!(bare[0]["sourcePath"].as_str().is_some());
+    // list 的元素仍然一定有 sessionId
+    let list = fx.run(&["list"]);
+    assert_eq!(list.session_ids("sessions").len(), 2);
+}
+
 // ── list 的扫描与写入归属 ───────────────────────────────────────────────
 
 #[test]
@@ -1065,18 +1147,29 @@ fn parse(args: &[&str], cwd: &Path, now_ms: i64) -> Result<Parsed, super::output
     )
 }
 
+fn local_midnight(year: i32, month: u32, day: u32) -> i64 {
+    chrono::NaiveDate::from_ymd_opt(year, month, day)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_local_timezone(chrono::Local)
+        .earliest()
+        .unwrap()
+        .timestamp_millis()
+}
+
 #[test]
 fn time_arguments_accept_rfc3339_dates_and_relative_values() {
     let now = 1_772_000_000_000;
     assert_eq!(
-        args::parse_time("2026-02-25T06:13:20Z", now),
+        args::parse_time("2026-02-25T06:13:20Z", now, args::TimeBound::Start),
         Some(1_772_000_000_000)
     );
     assert_eq!(
-        args::parse_time("2026-02-25T14:13:20+08:00", now),
+        args::parse_time("2026-02-25T14:13:20+08:00", now, args::TimeBound::Start),
         Some(1_772_000_000_000)
     );
-    let local_midnight = chrono::NaiveDate::from_ymd_opt(2026, 2, 25)
+    let midnight_0225 = chrono::NaiveDate::from_ymd_opt(2026, 2, 25)
         .unwrap()
         .and_hms_opt(0, 0, 0)
         .unwrap()
@@ -1084,10 +1177,36 @@ fn time_arguments_accept_rfc3339_dates_and_relative_values() {
         .earliest()
         .unwrap()
         .timestamp_millis();
-    assert_eq!(args::parse_time("2026-02-25", now), Some(local_midnight));
-    assert_eq!(args::parse_time("30m", now), Some(now - 30 * 60_000));
-    assert_eq!(args::parse_time("24h", now), Some(now - 24 * 3_600_000));
-    assert_eq!(args::parse_time("7d", now), Some(now - 7 * 86_400_000));
+    assert_eq!(
+        args::parse_time("2026-02-25", now, args::TimeBound::Start),
+        Some(midnight_0225)
+    );
+    assert_eq!(
+        args::parse_time("30m", now, args::TimeBound::Start),
+        Some(now - 30 * 60_000)
+    );
+    assert_eq!(
+        args::parse_time("24h", now, args::TimeBound::Start),
+        Some(now - 24 * 3_600_000)
+    );
+    assert_eq!(
+        args::parse_time("7d", now, args::TimeBound::Start),
+        Some(now - 7 * 86_400_000)
+    );
+    // `--until` 只写日期：包含当天，到次日本地 0 点前一毫秒；带时间的写法不变
+    let day_end = local_midnight(2026, 2, 26) - 1;
+    assert_eq!(
+        args::parse_time("2026-02-25", now, args::TimeBound::End),
+        Some(day_end)
+    );
+    assert_eq!(
+        args::parse_time("2026-02-25T06:13:20Z", now, args::TimeBound::End),
+        Some(1_772_000_000_000)
+    );
+    assert_eq!(
+        args::parse_time("30m", now, args::TimeBound::End),
+        Some(now - 30 * 60_000)
+    );
     for bad in [
         "",
         "d",
@@ -1099,7 +1218,11 @@ fn time_arguments_accept_rfc3339_dates_and_relative_values() {
         "2026-02-25T06:13:20",
         "tomorrow",
     ] {
-        assert_eq!(args::parse_time(bad, now), None, "{bad}");
+        assert_eq!(
+            args::parse_time(bad, now, args::TimeBound::Start),
+            None,
+            "{bad}"
+        );
     }
 
     let cwd = Path::new("/work");

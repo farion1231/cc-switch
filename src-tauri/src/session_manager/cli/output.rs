@@ -11,7 +11,7 @@ use super::super::search::{ContentHit, IndexError};
 use super::super::SessionMeta;
 
 /// 输出契约的版本，每个文档顶层的 `schemaVersion`。只在这里定义。
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// 输出格式
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -182,7 +182,9 @@ fn write_line(out: &mut dyn Write, value: &impl Serialize) -> io::Result<()> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionOut {
     pub provider_id: String,
-    pub session_id: String,
+    /// `list`、`show` 里一定有；搜索命中在元数据表里查不到时省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,7 +205,7 @@ impl From<SessionMeta> for SessionOut {
     fn from(meta: SessionMeta) -> Self {
         Self {
             provider_id: meta.provider_id,
-            session_id: meta.session_id,
+            session_id: Some(meta.session_id),
             title: meta.title,
             summary: meta.summary,
             project_dir: meta.project_dir,
@@ -269,11 +271,11 @@ pub(crate) struct HitOut {
 
 impl From<ContentHit> for HitOut {
     /// 会话字段取自命中带出的元数据；来源与应用以命中本身为准。元数据表里没有这个来源时
-    /// 只有 `providerId`、`sourcePath`，`sessionId` 为空字符串。
+    /// 只有 `providerId`、`sourcePath`，不出现 `sessionId`。
     fn from(hit: ContentHit) -> Self {
         let mut session = hit.session.map(SessionOut::from).unwrap_or(SessionOut {
             provider_id: String::new(),
-            session_id: String::new(),
+            session_id: None,
             title: None,
             summary: None,
             project_dir: None,

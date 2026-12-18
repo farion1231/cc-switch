@@ -44,7 +44,7 @@ Lists sessions from the saved session list, newest activity first.
 | `--provider <id>` | all | Only this provider. Repeatable. |
 | `--project <dir>` | none | Sessions whose project directory is this directory or below it. A relative path is resolved against the current directory. |
 | `--since <time>` | none | Last active at or after this time. |
-| `--until <time>` | none | Last active at or before this time. |
+| `--until <time>` | none | Last active at or before this time. A bare `YYYY-MM-DD` includes that whole day (until the end of it in the local time zone); a time of day or a relative value is used as given. `--since` with a bare date starts at 0:00 of that day. |
 | `--limit <n>` | 50 | Maximum number of sessions. |
 | `--refresh` | off | Rescan the sessions first. |
 
@@ -78,7 +78,7 @@ Reads the messages of one session directly from its file. It does not need the c
 | Option | Default | Meaning |
 |---|---|---|
 | `--provider <id>` with `--source <sourcePath>` | | Name the session by the `providerId` and `sourcePath` of a `list` or `search` result. |
-| `--session <id>` | | Name the session by `sessionId`, looked up in the saved session list. `--provider` narrows the lookup. Do not combine with `--source`. |
+| `--session <id>` | | Name the session by `sessionId`, looked up in the saved session list (scanned once first if the list was never written). `--provider` narrows the lookup. Do not combine with `--source`. |
 | `--around <messageIndex>` | none | Return a window centred on this message. If it is not a visible message, the next visible one is used. Cannot be combined with `--offset`. |
 | `-n <n>` | 3 with `--around`, 20 otherwise | With `--around`: messages on each side. Otherwise: page size (at least 1). |
 | `--offset <k>` | 0 | Without `--around`: index of the first message of the page, counted over visible messages. |
@@ -90,7 +90,7 @@ Visible messages are the user and assistant text messages (the same set that `se
 
 Every JSON document has `schemaVersion`.
 
-Current schema version: `1`
+Current schema version: `2`
 
 Compatible additions (new optional fields) do not change it; it changes whenever a field is removed or retyped or its meaning changes. Check it and fail loudly if it is not the one you were written for.
 
@@ -109,7 +109,7 @@ Used by `list` (each element of `sessions`), by `search` (the base of each eleme
 | Field | Type | Meaning |
 |---|---|---|
 | `providerId` | string | The agent: for example `claude`, `codex`, `gemini`. |
-| `sessionId` | string | The agent's own session id. |
+| `sessionId` | string, optional | The agent's own session id. Always present in `list` and `show --session`; a `search` hit whose session is not in the saved list has none (the key is absent), so identify it by `providerId` and `sourcePath`. |
 | `title` | string, optional | |
 | `summary` | string, optional | |
 | `projectDir` | string, optional | Directory the session ran in. |
@@ -182,7 +182,7 @@ For `show --provider ... --source ...` on a session that is not in the saved lis
 
 ## Errors and exit codes
 
-On failure stdout holds `{"schemaVersion":1,"error":{"code":"...","message":"..."}}`. `message` is for humans; branch on `code` or on the exit code.
+On failure stdout holds `{"schemaVersion":2,"error":{"code":"...","message":"..."}}`. `message` is for humans; branch on `code` or on the exit code.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -257,3 +257,8 @@ cc-switch-sessions search "rollout"
 ### Reading `stale`
 
 If `stale` is true, the newest messages may be missing. The text of `sync` says why: `timed_out` (the update did not finish in `--sync-timeout`; run `sync` or raise the limit), `skipped_busy` (another process is updating), `skipped_app_running` (the app is responsible for the index and may lag by minutes), `skipped_flag` (you passed `--no-sync`). If a recent conversation is what you need and the result is stale, say so to the user instead of concluding that nothing was discussed, or read the session you suspect directly with `show`.
+
+## Version history
+
+- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`.
+- `1`: first version.

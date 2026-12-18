@@ -1,1 +1,1 @@
-{"schemaVersion":1,"error":{"code":"not_found","message":"no session with id `nope` in the saved session list; run `cc-switch-sessions list --refresh` or pass --provider and --source"}}
+{"schemaVersion":2,"error":{"code":"not_found","message":"no session with id `nope` in the saved session list; run `cc-switch-sessions list --refresh` or pass --provider and --source"}}

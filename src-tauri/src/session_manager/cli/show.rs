@@ -1,7 +1,8 @@
 //! `show`：读取一个会话的正文片段，不依赖正文索引（spec「设计 6」，决策 D24）。
 //!
 //! - 会话由 `--provider` 加 `--source` 直接指定，或由 `--session` 在 `session_meta` 里按
-//!   `session_id` 查（多于一个匹配报 `ambiguous_session`，没有匹配报 `not_found`）。
+//!   `session_id` 查（多于一个匹配报 `ambiguous_session`，没有匹配报 `not_found`）；元数据表
+//!   从未写入过时先像 `list` 那样自动扫描一次（有写入权才入库），仍查不到才报 `not_found`。
 //! - 来源先经 `content::validate_source` 校验，不通过一律报 `not_found`，消息里不带校验细节；
 //!   通过后经 `load_transcript` 直接解析会话文件。不读正文索引、不写库、不看正文开关，
 //!   GUI 在运行时也照常工作。
@@ -16,12 +17,14 @@ use super::super::meta::{self, MetaFilter};
 use super::super::search::{visible_message, IndexError};
 use super::super::{content, load_transcript, SessionMeta};
 use super::args::{ShowArgs, ShowTarget};
+use super::list;
 use super::output::{
     BareSession, CliError, MessageOut, SessionOut, ShowOut, ShowSession, ShowSummary,
 };
+use super::Env;
 
-pub(crate) fn run(args: &ShowArgs) -> Result<ShowOut, CliError> {
-    let (provider_id, source_path, known) = resolve(&args.target)?;
+pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
+    let (provider_id, source_path, known) = resolve(&args.target, env)?;
     // 校验不通过一律是 not_found，不把校验失败的原因（含路径）带出去
     if content::validate_source(&provider_id, &source_path).is_err() {
         log::debug!("show: source of provider {provider_id} failed validation");
@@ -124,7 +127,10 @@ fn cut(text: &str, max_chars: usize) -> (String, bool) {
 }
 
 /// 解析出要读的来源，以及 `session_meta` 里已知的会话信息（`--source` 时查不到不算错）
-fn resolve(target: &ShowTarget) -> Result<(String, String, Option<SessionMeta>), CliError> {
+fn resolve(
+    target: &ShowTarget,
+    env: &Env<'_>,
+) -> Result<(String, String, Option<SessionMeta>), CliError> {
     match target {
         ShowTarget::Source {
             provider_id,
@@ -146,8 +152,13 @@ fn resolve(target: &ShowTarget) -> Result<(String, String, Option<SessionMeta>),
             session_id,
             provider_id,
         } => {
-            let mut matches: Vec<SessionMeta> = stored_sessions(provider_id.as_ref())
-                .map_err(CliError::from)?
+            // 元数据从未写入过时先扫描一次（与 `list` 一致），仍查不到才是 not_found
+            let filter = MetaFilter {
+                providers: provider_id.as_ref().map(|id| vec![id.clone()]),
+                ..MetaFilter::default()
+            };
+            let mut matches: Vec<SessionMeta> = list::read_or_scan(&filter, env)?
+                .sessions
                 .into_iter()
                 .filter(|session| {
                     session.session_id == *session_id

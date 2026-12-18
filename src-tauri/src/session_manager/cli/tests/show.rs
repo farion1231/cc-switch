@@ -153,7 +153,7 @@ fn show_outputs_match_golden() {
     assert_eq!(lines[0]["messageIndex"], 5);
     assert_eq!(lines[1]["totalMessages"], 6);
     assert_eq!(lines[1]["nextOffset"], 5);
-    assert_eq!(lines[1]["schemaVersion"], 1);
+    assert_eq!(lines[1]["schemaVersion"], 2);
     assert!(lines[1].get("messages").is_none());
 }
 
@@ -368,6 +368,30 @@ fn a_session_id_matching_several_sessions_exits_4_listing_the_candidates() {
     assert_eq!(picked.code, 0, "{}", picked.stdout);
     assert_eq!(picked.json()["messages"][0]["text"], "from a");
     assert_eq!(picked.json()["session"]["sessionId"], "dup");
+}
+
+#[test]
+#[serial]
+fn show_by_session_scans_once_when_the_list_was_never_written() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_delta(&fx);
+    // 从未扫描、从未同步：先自动扫描（有写入权，入库），再查到
+    assert!(!fx.index_path().exists());
+    let run = fx.run(&["show", "--session", "delta", "--around", "4", "-n", "0"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json()["session"]["sessionId"], "delta");
+    let stored = crate::session_manager::meta::read_sessions(&Default::default()).unwrap();
+    assert!(stored.scanned_at.is_some());
+    assert_eq!(stored.total, 4);
+
+    // 扫描后仍没有：not_found
+    let fresh = Fixture::new();
+    fresh
+        .run(&["show", "--session", "nope"])
+        .assert_error("not_found", 4);
 }
 
 #[test]
