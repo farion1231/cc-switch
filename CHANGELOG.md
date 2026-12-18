@@ -5,6 +5,41 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.58] - 2026-12-18
+
+Codex and Grok Build can use a Gemini Native (generateContent) upstream in routing and aggregation modes. The request log records each request's reasoning effort and marks Codex Fast and long-context pricing. Claude Code's `/model` works again on GitHub Copilot providers, Skills synced to Antigravity are copied on every platform because agy 1.5.29 no longer reads outside links, and multi-source version checks on the Apps page no longer stall on restricted networks. Other changes make quota pace badges easier to read, let DeepSeek Harness pre-releases update in one click, default the LongCat presets to LongCat-2.5, price Mistral Small 4 and LongCat, and fix fresh Oh My Pi installs, valid TOML with smart quotes, duplicate CLI rows under NVM for Windows 2.x and SQL export cancellation.
+
+**Stats**: 21 commits | 111 files changed | +9283 insertions | -743 deletions
+
+### Added
+
+- **Gemini Native Upstream for Codex and Grok Build** (#10368, closes #10300; 2f4b9abbe): Gemini Native (generateContent / streamGenerateContent) is available as an upstream protocol in routing and aggregation modes, with Responses ↔ Gemini conversion, thoughtSignature replay, usage and cache accounting, and standalone compaction.
+- **Per-Request Reasoning Effort** (#8220, refs #8206; ae62da59a): The reasoning effort of each request is recorded from routed traffic and session logs (Codex, Claude, Grok Build, Kimi, OpenCode, Pi) and shown on hover over the model name and in the request details. Retained session rows are backfilled once. The new nullable columns do not bump the schema version.
+- **Codex Fast and Long-Context Labels** (c38262344): A nullable `proxy_request_logs.pricing_tier` column (fast / long_context) is written by routed requests, Codex session imports and the legacy repricing pass. Fast is stacked onto the provider multiplier inside `log_with_calculation`. The request log shows a lightning bolt after the model name for Fast requests and a long-context tag next to the cost, and the detail panel splits the cost into long-context rates, Fast ×2 and the provider multiplier. Older session rows get labels at query time; older routed rows stay unlabelled.
+
+### Changed
+
+- **Quota Pace Badges** (f1b8f3f6a): Roomy and on-pace badges show the word alone; fast and rapid badges show when the quota runs out at the window's average burn rate ("Out in ~40m"), counted from the query time. Untouched tiers without a reset time count as roomy and draw no pace marker. The card's quota column lays its rows out as one aligned table.
+- **DeepSeek Codex Catalog** (#10687; e2bb4567a): The bundled catalog follows DeepSeek's official Codex setup script v1.7.0; DeepSeek V4 Flash uses the new instructions template and native tool search again.
+- **LongCat Presets** (9f8bed5d2): Claude Code, Claude Desktop, Codex, Hermes, OpenCode, OpenClaw, Pi (and the apps derived from Pi) default to `LongCat-2.5` instead of `LongCat-2.0`, and CodeBuddy instead of `LongCat-2.5-Preview`. Image input and a 262144 output limit are declared where the app needs it; OpenClaw's cost block matches the official price. Saved providers are unchanged.
+- **Built-in Prices** (60eb38811, refs #10574): Added `mistral-small-2603`, `longcat-2.5` and `longcat-2.0` (0.30/1.20/0.006), and corrected `mistral-small-4` to 0.15/0.60 with cache read at 0.015; a repair entry updates rows still on the old values.
+- **Usage Help Tooltips** (#10728; 0629b22c8): The speed and first-token help cards on the Usage page give a one-line definition plus separate "Routed" and "≈ Estimated" rows in all eight locales, keeping every threshold and caveat.
+- **Docs** (#10639; 217361c76): The contributing guides state that CI runs Rust tests with cargo-nextest while local development uses cargo test. The manual covers the Gemini Native upstream for Codex, the Fast and long-context labels, the pace badges and Antigravity Skills sync.
+
+### Fixed
+
+- **Claude Code `/model` on Copilot** (fixes #10726; d4e8b7cf6): The Copilot optimizer treated Claude Code's one-token "Hi" model validation probe as warmup and rewrote it to the retired `gpt-5-mini`, so every switch failed with "model not changed". Only the "." startup probe is still treated as warmup; the validation probe goes to the selected model at the cost of one premium request per switch.
+- **Non-String Tool Enums on Gemini** (refs #10706; 1822a96fe): `enum` counts as a simple keyword only when all values are strings; other tool declarations are sent through `parametersJsonSchema`, so tools with integer or boolean enums no longer make Gemini reject every turn. String-only enums produce the same request bytes as before.
+- **Antigravity Skills** (b82ef6082): agy 1.5.29 blocks Skills in `~/.gemini/config/skills` that link outside it. Skills are now copied into Antigravity on every platform, and the startup repair converts links left by earlier versions into copies everywhere. Links pointing anywhere other than the managed copy are left alone.
+- **Version Checks** (#10695, #10713, #10721, fixes #10692; 4b7132360, 23b86b1d6, 1e39b90f1): CLIs with a fallback source give the official source a 2 s head start, then query the fallback within a 15 s overall cap. OpenCode npm and Hermes prefer the primary result whenever it arrives within the cap, with the fallback prefetched after 2 s.
+- **Windows Installs** (#10695, #10713, #10721): Silent installs pass `ssl-revoke-best-effort` to curl.exe through a per-run `CURL_HOME`, honour the user's curlrc in the locations curl reads (including Scoop shims), and the CLIXML cleaner keeps plain-text errors outside the `<Objs>` block.
+- **NVM for Windows 2.x Duplicates** (refs #10710; 71f10f083): A launcher byte-identical to the nvm root's `proxy.exe` is resolved to the single installed version it forwards to before deduplication, so claude, codex, opencode, dsh and copilot are no longer listed twice with an uninstallable "Unknown source" row.
+- **npm Pre-Release Updates** (fc43d2b0d): An npm pre-release copy may update when the plan pins an exact pre-release version, so DeepSeek Harness (rc-only) gets one-click updates. Unpinned plans, stable targets and Volta stay manual. "Update guide" is renamed "Update manually" in all eight locales.
+- **Stale Codex Model Notice** (#10679; 1ec76c073): Dismissal is remembered outside the mode panel and keyed by `staleRevision`, so switching apps no longer brings the notice back while a real catalog round trip or account change still does.
+- **Fresh Oh My Pi Installs** (#10699, fixes #10696; c85273670): A `providers: {}` header in models.yml is treated like a null header, so enabling the first provider no longer fails with "cannot safely edit".
+- **TOML Smart Quotes** (#10636, refs #8559; 348e90d86): Documents that already parse as valid TOML are returned unchanged, and a single-line ASCII-quoted string starting with smart quotes is no longer mistaken for a triple-quoted delimiter.
+- **SQL Export Cancellation** (#10640; 74b260e0e): Cancelling the save dialog ends the export quietly; dialog and write failures are still reported.
+
 ## [4.0.57] - 2026-12-17
 
 Kimi presets move to K3.1 Pro before Kimi For Coding drops `k3` and `k3-256k` from its plan on 2026-12-18 20:00 (UTC+8); saved providers are not changed. Codex Persistent Mode no longer breaks the upstream prompt cache on Chat and Anthropic conversions. The Apps page updates CLIs in custom npm directories in place and detects DeepSeek Harness Desktop with its bundled CLI. Model prices and metadata can come from modelinfo.dev instead of models.dev, and the quota pace indicators can be turned off. Other changes remove two obsolete Claude Code toggles, add the ModelGo and OpenKodo presets, correct built-in Qwen and StepFun prices, read loosely typed usage numbers from Chat upstreams, stop replaying POST requests that may already have been delivered, and let long menus and dialogs scroll.
