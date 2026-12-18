@@ -212,6 +212,11 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     dynamicAuthFields.length > 0
       ? DYNAMIC_AUTH_REJECTED_APPS.filter((app) => apps[app])
       : [];
+  const onlyAuthProviderTypeCase =
+    dynamicAuthFields.length > 0 &&
+    dynamicAuthFields.every(
+      (field) => field.toLowerCase() === "auth_provider_type",
+    );
   const appNames = (list: AppIdWith<"mcp">[]) =>
     list.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
@@ -1297,13 +1302,20 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
             {dynamicAuthRejectedApps.length > 0 && (
               <Notice
                 tone="warning"
-                title={t("mcpPage.drawer.dynamicAuthRejectedTitle", {
-                  apps: appNames(dynamicAuthRejectedApps),
-                })}
+                title={t(
+                  onlyAuthProviderTypeCase
+                    ? "mcpPage.drawer.authProviderTypeCaseTitle"
+                    : "mcpPage.drawer.dynamicAuthRejectedTitle",
+                  {
+                    apps: appNames(dynamicAuthRejectedApps),
+                  },
+                )}
               >
-                {t("mcpPage.drawer.dynamicAuthRejectedBody", {
-                  fields: dynamicAuthFields.join(", "),
-                })}
+                {onlyAuthProviderTypeCase
+                  ? t("mcpPage.drawer.authProviderTypeCaseBody")
+                  : t("mcpPage.drawer.dynamicAuthRejectedBody", {
+                      fields: dynamicAuthFields.join(", "),
+                    })}
               </Notice>
             )}
           </div>

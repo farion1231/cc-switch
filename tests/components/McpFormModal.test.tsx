@@ -517,7 +517,7 @@ describe("McpFormModal (drawer)", () => {
       },
     });
     expect(
-      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+      screen.getByText("mcpPage.drawer.authProviderTypeCaseTitle"),
     ).toBeInTheDocument();
   });
 

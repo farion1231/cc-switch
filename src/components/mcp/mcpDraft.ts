@@ -220,7 +220,7 @@ export function normalizeSpec(value: Record<string, unknown>): McpServerSpec {
   }
   const spec = JSON.parse(JSON.stringify(value)) as McpServerSpec;
   if (typeof spec.serverUrl === "string") {
-    if (typeof spec.url !== "string" || !spec.url.trim()) {
+    if (spec.url === undefined) {
       spec.url = spec.serverUrl;
     }
     delete spec.serverUrl;

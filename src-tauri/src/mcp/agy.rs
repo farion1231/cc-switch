@@ -112,8 +112,16 @@ fn sync_file(path: &Path, id: &str, change: AgyChange<'_>) -> Result<(), AppErro
         }
         let unsupported_auth = unsupported_http_auth_fields(&normalized);
         if !unsupported_auth.is_empty() {
+            if unsupported_auth
+                .iter()
+                .all(|field| field.eq_ignore_ascii_case("auth_provider_type"))
+            {
+                return Err(AppError::Config(
+                    "Antigravity uses camelCase authProviderType, not auth_provider_type".into(),
+                ));
+            }
             return Err(AppError::Config(format!(
-                "Antigravity does not support dynamic HTTP auth fields ({}); configure static headers instead",
+                "Antigravity does not support dynamic HTTP auth fields ({}); configure static headers or authProviderType instead",
                 unsupported_auth.join(", ")
             )));
         }
@@ -125,6 +133,11 @@ fn sync_file(path: &Path, id: &str, change: AgyChange<'_>) -> Result<(), AppErro
             object.remove(field);
         }
         object.extend(normalized.as_object().unwrap().clone());
+        object.retain(|key, _| {
+            !UNSUPPORTED_HTTP_AUTH_FIELDS
+                .iter()
+                .any(|blocked| key.eq_ignore_ascii_case(blocked))
+        });
         object.remove("enabled");
         object.remove("disabled");
         object.remove("serverUrl");
@@ -371,7 +384,7 @@ mod tests {
                     "url": "https://example.test/mcp",
                     "auth_provider_type": "google_credentials"
                 }),
-                "auth_provider_type",
+                "authProviderType",
             ),
         ] {
             let err = sync_file(&path, "m", AgyChange::Upsert(&spec)).unwrap_err();
@@ -381,6 +394,31 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
         }
+    }
+    #[test]
+    fn agy_upsert_strips_stale_unsupported_auth_fields_from_existing_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp_config.json");
+        fs::write(
+            &path,
+            r#"{"mcpServers":{"m":{"url":"https://example.test/mcp","http_headers_helper":"/path/to/helper.py","timeout":3000,"disabled":false}}}"#,
+        )
+        .unwrap();
+        sync_file(
+            &path,
+            "m",
+            AgyChange::Upsert(&json!({
+                "type": "http",
+                "url": "https://example.test/mcp",
+                "headers": { "Authorization": "Bearer static" }
+            })),
+        )
+        .unwrap();
+        let server = &read(&path).unwrap()["mcpServers"]["m"];
+        assert!(server.get("http_headers_helper").is_none());
+        assert_eq!(server["headers"]["Authorization"], "Bearer static");
+        assert_eq!(server["timeout"], 3000);
+        assert_eq!(server["disabled"], false);
     }
     #[test]
     fn agy_accepts_and_preserves_google_auth_provider_type() {

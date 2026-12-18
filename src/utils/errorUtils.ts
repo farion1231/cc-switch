@@ -119,6 +119,13 @@ export const translateMcpBackendError = (
   if (msg.includes("Antigravity supports stdio and streamable HTTP, not SSE")) {
     return t("mcp.error.agySseUnsupported");
   }
+  if (
+    msg.includes(
+      "Antigravity uses camelCase authProviderType, not auth_provider_type",
+    )
+  ) {
+    return t("mcp.error.agyAuthProviderTypeCase");
+  }
   const agyDynamicAuth = msg.match(
     /Antigravity does not support dynamic HTTP auth fields \(([^)]+)\)/,
   );

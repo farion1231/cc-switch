@@ -74,7 +74,13 @@ describe("error utilities", () => {
     ).toBe("mcp.error.agySseUnsupported");
     expect(
       translateMcpBackendError(
-        "配置错误: Antigravity does not support dynamic HTTP auth fields (http_headers_helper, env_http_headers); configure static headers instead",
+        "配置错误: Antigravity uses camelCase authProviderType, not auth_provider_type",
+        t,
+      ),
+    ).toBe("mcp.error.agyAuthProviderTypeCase");
+    expect(
+      translateMcpBackendError(
+        "配置错误: Antigravity does not support dynamic HTTP auth fields (http_headers_helper, env_http_headers); configure static headers or authProviderType instead",
         t,
       ),
     ).toBe(
