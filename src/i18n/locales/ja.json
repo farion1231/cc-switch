@@ -4706,6 +4706,8 @@
     "routeSettingsTitle": "ルーティング設定",
     "moreRouteSettings": "その他のルーティング設定",
     "stackSettings": {
+      "modelIds": "モデル ID",
+      "modelIdCopied": "モデル ID をコピーしました",
       "title": "集約設定",
       "subagentDescription": "サブエージェントは既定でメインモデルに従います。集約内のモデルを選ぶと、メインエージェントが起動するサブエージェントは既定でそのモデルを使います（起動時にメインエージェントがモデルを指定した場合を除く）。Codex の再起動は不要で、新しく開いた会話から反映されます。開いたままの会話は以前の設定のままです。",
       "subagentModel": "サブエージェントのモデル",

@@ -4706,6 +4706,8 @@
     "routeSettingsTitle": "路由設定",
     "moreRouteSettings": "更多路由設定",
     "stackSettings": {
+      "modelIds": "模型 ID",
+      "modelIdCopied": "已複製模型 ID",
       "title": "聚合設定",
       "subagentDescription": "子代理預設跟隨主模型。選一個聚合裡的模型後，主代理派出的子代理預設使用它（主代理派單時自己指定了模型的除外）。不用重新啟動 Codex，新開的對話就會用上；已經開著的對話仍按原來的設定。",
       "subagentModel": "子代理模型",
