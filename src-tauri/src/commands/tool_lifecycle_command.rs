@@ -1511,21 +1511,24 @@ fn pi_install_text(path: &Path, limit: u64) -> Option<String> {
     (text.len() as u64 <= limit).then_some(text)
 }
 
-/// 含空格才用 POSIX 单引号包一层,否则保持裸路径——命令展示更干净。
-/// claude / brew / volta / bun / npm 五个锚定分支共用,避免"含空格"判定漂移。
-///
-/// **仅按空格判定,不防其他 shell 元字符**(`$` / `` ` `` / `'` / `"` / `;` 等)。
-/// 调用方传入的是探测得到的可执行路径(`enumerate_tool_installations` 里来源于
-/// `Path::display()`),实际 macOS/Linux 上 home dir 名几乎不允许这类字符、
-/// npm/brew/volta/bun 也不会装到含这类字符的路径,与 diff 前内联在 npm 分支里的
-/// `if npm.contains(' ')` 实现等价。若未来要扩广,改成 `shell_single_quote` 无条件
-/// 包裹即可,但会失去"无空格时的清洁展示"。
-#[cfg(not(target_os = "windows"))]
+/// 路径只包含 POSIX shell 安全字符白名单时保持裸路径（命令展示更干净），
+/// 只要出现空串或白名单外的任何字符（空格、`(`、`)`、`$`、`` ` ``、`'`、`"`、`;`、`&`、
+/// `~`、非 ASCII 字符等）就用 `shell_single_quote` 包裹，防止在 `sh -c`/`bash -c` 中断裂或展开。
+/// claude / brew / volta / bun / pnpm / npm 锚定分支共用,避免引用判定漂移。
+#[cfg(any(not(target_os = "windows"), test))]
+fn is_safe_unquoted_posix_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'@')
+        })
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
 fn quote_path_if_spaced(p: &str) -> String {
-    if p.contains(' ') {
-        shell_single_quote(p)
-    } else {
+    if is_safe_unquoted_posix_path(p) {
         p.to_string()
+    } else {
+        shell_single_quote(p)
     }
 }
 
@@ -6252,6 +6255,31 @@ mod tests {
                 cmd,
                 mcode_installer_update_command(&clean_root.to_string_lossy())
             );
+        }
+    }
+
+    #[test]
+    fn quote_path_if_spaced_quotes_posix_shell_metacharacters_and_keeps_safe_paths_bare() {
+        for safe in [
+            "/opt/homebrew/bin/brew",
+            "/Users/me/.nvm/versions/node/v22.23.3/bin/npm",
+            "/home/user/.local/share/pnpm/@anthropic-ai/bin+1/claude",
+        ] {
+            assert_eq!(quote_path_if_spaced(safe), safe, "{safe}");
+        }
+
+        for (unsafe_path, expected) in [
+            ("", "''"),
+            ("/Users/my name/bin/npm", "'/Users/my name/bin/npm'"),
+            ("/Users/me/tools(dev)/npm", "'/Users/me/tools(dev)/npm'"),
+            ("/Users/me/$HOME/npm", "'/Users/me/$HOME/npm'"),
+            ("/Users/me/$(id)/npm", "'/Users/me/$(id)/npm'"),
+            ("/Users/me/a&b;c/npm", "'/Users/me/a&b;c/npm'"),
+            ("/Users/me/o'reilly/npm", r#"'/Users/me/o'"'"'reilly/npm'"#),
+            ("~user/bin/npm", "'~user/bin/npm'"),
+            ("/Users/测试/bin/npm", "'/Users/测试/bin/npm'"),
+        ] {
+            assert_eq!(quote_path_if_spaced(unsafe_path), expected, "{unsafe_path}");
         }
     }
 }
