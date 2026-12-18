@@ -358,6 +358,19 @@ describe("RequestLogTable", () => {
       screen.getByRole("columnheader", { name: /usage.speed/ }),
     ).toBeInTheDocument();
 
+    const speedHelpBtn = screen.getByRole("button", {
+      name: "usage.speedHelpTitle",
+    });
+    expect(speedHelpBtn).toHaveAccessibleDescription(
+      "usage.speedHelp usage.metricHelpRoutedLabel usage.speedHelpRouted usage.metricHelpEstimatedLabel usage.speedHelpEstimated",
+    );
+    const firstTokenHelpBtn = screen.getByRole("button", {
+      name: "usage.firstTokenHelpTitle",
+    });
+    expect(firstTokenHelpBtn).toHaveAccessibleDescription(
+      "usage.firstTokenHelp usage.metricHelpRoutedLabel usage.firstTokenHelpRouted usage.metricHelpEstimatedLabel usage.firstTokenHelpEstimated",
+    );
+
     fireEvent.click(rows[1]);
     expect(onOpenDetail).toHaveBeenCalledWith("short");
   });
