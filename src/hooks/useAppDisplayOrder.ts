@@ -223,15 +223,11 @@ function resolveAppInstalledStatus(
 
   const cliInstalled = resolveCliInstalledStatus(tool, ctx);
 
-  if (tool === "agy") {
-    if (cliInstalled === true) return true;
-    if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
-    return ctx.agyDesktopInstalled;
-  }
-  if (tool === "dsh") {
-    if (cliInstalled === true) return true;
-    if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
-    return ctx.dshDesktopInstalled;
+  if (tool === "agy" || tool === "dsh") {
+    const desktop =
+      tool === "agy" ? ctx.agyDesktopInstalled : ctx.dshDesktopInstalled;
+    if (cliInstalled || desktop) return true;
+    return desktop === null ? null : cliInstalled;
   }
   return cliInstalled;
 }

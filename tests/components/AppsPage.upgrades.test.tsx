@@ -378,7 +378,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(2);
     expect(updateButton("Claude Code")).toBeDisabled();
     expect(updateButton("Codex")).toBeDisabled();
-    expect(updateButton("Gemini CLI")).toBeEnabled();
+    expect(updateButton("Gemini")).toBeEnabled();
 
     await act(async () => codexRun.resolve());
     expect(isReady("Codex")).toBe(true);
@@ -424,7 +424,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
       runs.get("gemini")!.resolve();
       runs.get("codex")!.resolve();
     });
-    expect(isReady("Gemini CLI")).toBe(true);
+    expect(isReady("Gemini")).toBe(true);
     expect(isReady("Codex")).toBe(true);
     expect(updateButton("Claude Code")).toBeDisabled();
     await act(async () => runs.get("claude")!.resolve());
@@ -621,10 +621,10 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(updateAll).toHaveAttribute("aria-busy", "true");
     expect(isReady("Codex")).toBe(true);
     expect(updateButton("Claude Code")).toHaveAttribute("aria-busy", "true");
-    expect(updateButton("Gemini CLI")).toBeDisabled();
+    expect(updateButton("Gemini")).toBeDisabled();
 
     await act(async () => runs.get("gemini")!.resolve());
-    expect(isReady("Gemini CLI")).toBe(true);
+    expect(isReady("Gemini")).toBe(true);
     expect(updateButton("Claude Code")).toBeDisabled();
     expect(updateAll).toHaveAttribute("aria-busy", "true");
     await act(async () => runs.get("claude")!.resolve());
@@ -718,7 +718,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
     expect(mocks.info).toHaveBeenCalledTimes(1);
     expect(isReady("Codex")).toBe(true);
-    expect(isReady("Gemini CLI")).toBe(true);
+    expect(isReady("Gemini")).toBe(true);
     expect(mocks.warning).not.toHaveBeenCalled();
     expect(mocks.error).not.toHaveBeenCalled();
   });
@@ -1066,9 +1066,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
             "appsPage.installAlreadyInstalled",
           )[0];
           expect(
-            within(status.parentElement!).getByText(
-              "appsPage.installedFromOfficialClient",
-            ),
+            within(status.parentElement!).getByText("Desktop"),
           ).toBeVisible();
         }
         const install = dialog.getByRole("button", {
@@ -1114,9 +1112,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
           channels.getByText(method === "homebrew" ? "Homebrew" : "curl"),
         ).toBeVisible();
         if (withDesktop) {
-          expect(
-            channels.getByText("appsPage.installedFromOfficialClient"),
-          ).toBeVisible();
+          expect(channels.getByText("Desktop")).toBeVisible();
         }
         expect(
           dialog.getByRole("button", { name: `common.copy ${label}` }),
@@ -1127,18 +1123,18 @@ describe("AppsPage concurrent CLI upgrades", () => {
         );
         fireEvent.click(dialog.getByRole("button", { name: "common.close" }));
         if (withDesktop) {
-          fireEvent.click(
-            card("Codex").getByRole("button", {
-              name: "appsPage.otherInstalls",
+          expect(
+            await card("Codex").findByRole("region", {
+              name: "appsPage.inspectInstallations",
             }),
-          );
+          ).toBeVisible();
         }
         expect(
           (await card("Codex").findAllByText(newPath)).length,
         ).toBeGreaterThan(0);
         expect(
           card("Codex").getByRole("button", {
-            name: "appPage.moreActions",
+            name: "Codex",
           }),
         ).toBeInTheDocument();
         expect(
@@ -1178,7 +1174,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(card("Claude Code").getByText("appsPage.toolElapsed")).toBeVisible();
     expect(card("Claude Code").getByText("==> [4/5] Installing")).toBeVisible();
     expect(card("Codex").getByText("appsPage.toolQueued")).toBeVisible();
-    expect(card("Gemini CLI").queryByText("stray line")).toBeNull();
+    expect(card("Gemini").queryByText("stray line")).toBeNull();
 
     await act(async () => claudeRun.resolve());
     await waitFor(() => expect(isReady("Claude Code")).toBe(true));
@@ -1234,7 +1230,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     // 不然机器慢时这几行还在加载
     await waitFor(() => {
       expect(updateButton("Codex")).toBeEnabled();
-      expect(updateButton("Gemini CLI")).toBeEnabled();
+      expect(updateButton("Gemini")).toBeEnabled();
     });
     fireEvent.click(updateAllButton());
     await waitFor(() =>
@@ -1268,7 +1264,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     await renderApps();
     fireEvent.click(updateAllButton());
     await waitFor(() => expect(isReady("Codex")).toBe(true));
-    expect(isReady("Gemini CLI")).toBe(true);
+    expect(isReady("Gemini")).toBe(true);
     expect(updateButton("Claude Code")).toBeEnabled();
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
@@ -1523,7 +1519,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
     expect(
       card("OpenCode").queryByRole("button", { name: /settings\.toolUpdate/ }),
     ).toBeNull();
-    expect(card("OpenCode").getByText("OpenCode Desktop")).toBeInTheDocument();
+    expect(card("OpenCode").getByText("Desktop")).toBeInTheDocument();
 
     // 「全部更新」只预检其余过期的工具
     fireEvent.click(updateAllButton());

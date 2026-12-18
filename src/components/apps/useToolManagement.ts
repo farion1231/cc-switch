@@ -1179,6 +1179,16 @@ export function useToolManagement(
       loadAllToolVersions({ force: true }),
       loadInstallations({ force: true }),
     ]);
+    // The macOS bulk report skips Codex when ChatGPT is installed. Recheck
+    // an empty overview after the package-manager paths have been refreshed.
+    const { overviews, installReports, busyTools } = toolManagementState;
+    if (
+      overviews?.codex?.desktop_installed &&
+      !busyTools.has("codex") &&
+      !installReports?.codex?.installs.some((copy) => copy.source !== "desktop")
+    ) {
+      await refreshToolInstallations(["codex"]);
+    }
   }, [loadAllToolVersions, loadInstallations]);
 
   // 升级后自动补诊单个工具：静默后台执行。有冲突写入结果；无冲突则清掉该工具可能残留
@@ -2220,6 +2230,8 @@ export function useToolManagement(
     updatableCount,
     batchPreviews,
     updatableDefaultToolNames,
+    updateCountFor: (tool: ToolName) =>
+      batchEntries.find((entry) => entry.tool === tool)?.updateCount ?? 0,
     checkingIndependentUpdates,
     installationsByTool,
     toolDiagnostics,

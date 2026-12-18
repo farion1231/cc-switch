@@ -21,9 +21,9 @@ import {
   upgraded,
   outdated,
   card,
+  toggleManagement,
   updateButton,
   renderApps,
-  rowMenu,
   mountApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -52,7 +52,7 @@ describe("AppsPage installation channels", () => {
     expect(card("Claude Code").getByText("2.0.0")).toBeInTheDocument();
   });
 
-  it.each(["codex", "opencode"] as const)(
+  it.each(["codex", "opencode", "dsh", "agy"] as const)(
     "checks the lone standalone %s when a Windows desktop CLI is default",
     async (tool) => {
       outdated.clear();
@@ -111,6 +111,17 @@ describe("AppsPage installation channels", () => {
         ),
       );
       await waitFor(() => expect(updateAllButton()).toBeEnabled());
+      if (tool === "dsh" || tool === "agy") {
+        const name = tool === "agy" ? "Antigravity" : "DeepSeek Harness";
+        const row = card(name);
+        expect(row.getByText("appsPage.componentUpdates")).toBeVisible();
+        await toggleManagement(name);
+        expect(row.getByText("appsPage.componentBundled")).toBeVisible();
+        expect(row.getByText(standalone.path)).toBeVisible();
+        expect(
+          row.getAllByRole("button", { name: "settings.toolUpdate" }),
+        ).toHaveLength(1);
+      }
     },
   );
 
@@ -134,12 +145,7 @@ describe("AppsPage installation channels", () => {
     const app = card("OpenCode");
     await waitFor(() => expect(app.getByText("Homebrew")).toBeInTheDocument());
     const user = userEvent.setup();
-    await user.click(app.getByRole("button", { name: "appPage.moreActions" }));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await user.click(app.getByTitle("appsPage.manageInstallations"));
     const selector = await app.findByRole("combobox");
     expect(selector).toHaveTextContent("appsPage.cliDefaultUnavailable");
     expect(app.getByText("appsPage.cliUsingAutomatic")).toBeInTheDocument();
@@ -312,9 +318,7 @@ describe("AppsPage installation channels", () => {
     await waitFor(() => {
       expect(app.getAllByText("appsPage.newVersion")).toHaveLength(1);
     });
-    await userEvent.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await userEvent.click(app.getByRole("button", { name: "OpenCode" }));
     const details = within(
       app.getByRole("region", { name: "appsPage.inspectInstallations" }),
     );
@@ -482,7 +486,7 @@ describe("AppsPage installation channels", () => {
       const codex = card("Codex");
       await userEvent.click(
         await codex.findByRole("button", {
-          name: "appsPage.otherInstalls",
+          name: "Codex",
         }),
       );
       const details = within(
@@ -512,11 +516,7 @@ describe("AppsPage installation channels", () => {
       expect(mocks.runToolLifecycleAction.mock.calls[0]?.[6]).toEqual(curlPlan);
       return;
     }
-    await userEvent.click(
-      await card("Codex").findByRole("button", {
-        name: "appsPage.otherInstalls",
-      }),
-    );
+    await toggleManagement("Codex");
     const codexDetails = within(
       card("Codex").getByRole("region", {
         name: "appsPage.inspectInstallations",
@@ -646,7 +646,7 @@ describe("AppsPage installation channels", () => {
     );
 
     await renderApps();
-    expect(card("Codex").getAllByText("Official").length).toBeGreaterThan(0);
+    expect(card("Codex").getAllByText("Desktop").length).toBeGreaterThan(0);
     expect(card("Codex").getByText(desktop.version)).toBeInTheDocument();
     expect(card("Codex").getByText(desktop.path)).toBeInTheDocument();
     expect(card("Codex").queryByText("appsPage.notRunnable")).toBeNull();
@@ -676,7 +676,7 @@ describe("AppsPage installation channels", () => {
     );
     await waitFor(() => expect(updateButton("Codex")).toBeEnabled());
     expect(card("Codex").getByText("1.0.0")).toBeInTheDocument();
-    expect(card("Codex").queryByText("Official")).toBeNull();
+    expect(card("Codex").queryByText("Desktop")).toBeNull();
   });
 
   it("shows the desktop and terminal roles and pins repair to the selected npm installation", async () => {
@@ -726,14 +726,11 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      codex.getByRole("button", { name: "appPage.moreActions" }),
+    expect(codex.getByRole("button", { name: "Codex" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
     );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await toggleManagement("Codex");
     expect(
       await codex.findByText("appsPage.desktopSelfUpdates"),
     ).toBeInTheDocument();
@@ -749,7 +746,7 @@ describe("AppsPage installation channels", () => {
         codex.getByRole("region", { name: "appsPage.inspectInstallations" }),
       ).getByText("0.170.0"),
     ).toBeInTheDocument();
-    expect(codex.getAllByText("Official").length).toBeGreaterThan(0);
+    expect(codex.getAllByText("Desktop").length).toBeGreaterThan(0);
     expect(codex.getAllByText("npm").length).toBeGreaterThan(0);
     await user.click(
       codex.getByRole("button", { name: "appsPage.repairInstallation" }),
@@ -775,13 +772,26 @@ describe("AppsPage installation channels", () => {
     );
   });
 
-  it("keeps the Official row clear when using the bundled CLI", async () => {
+  it("offers standalone Codex through one disclosure only after a successful check", async ({
+    onTestFinished,
+  }) => {
+    const agent = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh; Intel Mac OS X");
+    const platform = vi
+      .spyOn(navigator, "platform", "get")
+      .mockReturnValue("MacIntel");
+    onTestFinished(() => {
+      agent.mockRestore();
+      platform.mockRestore();
+    });
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
       ((await getVersions(tools)) as ToolVersions).map((tool) =>
         tool.name === "codex"
           ? {
               ...tool,
+              env_type: "macos",
               version: null,
               desktop_managed: true,
               desktop_installation: {
@@ -812,6 +822,40 @@ describe("AppsPage installation channels", () => {
     expect(
       codex.queryByRole("combobox", { name: "appsPage.cliVersionChoice" }),
     ).toBeNull();
+    expect(
+      codex.queryByRole("button", { name: "appPage.moreActions" }),
+    ).toBeNull();
+    const user = userEvent.setup();
+    const toggle = codex.getByRole("button", { name: "Codex" });
+    mocks.getToolInstallationUpdates.mockRejectedValueOnce(
+      new Error("probe failed"),
+    );
+    toggle.focus();
+    await user.keyboard("{Enter}");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      document.getElementById(toggle.getAttribute("aria-controls")!),
+    ).toBeVisible();
+    expect(codex.getByTitle("appsPage.componentCli")).toBeVisible();
+    expect(await codex.findByText("appsPage.componentUnknown")).toBeVisible();
+    expect(codex.queryByText("common.notInstalled")).toBeNull();
+    expect(
+      codex.queryByRole("button", { name: "settings.toolInstall" }),
+    ).toBeNull();
+    await user.click(codex.getByRole("button", { name: "common.retry" }));
+    expect(await codex.findByText("common.notInstalled")).toBeVisible();
+    expect(codex.getByRole("button", { name: "Codex Desktop" })).toBeVisible();
+    await user.click(
+      await codex.findByRole("button", { name: "settings.toolInstall" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("Desktop")).toBeVisible();
+    expect(dialog.queryByText("26.1117.41037")).toBeNull();
+    expect(dialog.getByRole("heading", { name: "Codex" })).toBeVisible();
+    expect(
+      dialog.getByRole("button", { name: "common.copy npm" }),
+    ).toBeVisible();
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
   it("lets Codex choose between curl and its bundled CLI, and falls back to Official", async () => {
@@ -887,9 +931,7 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      await codex.findByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await toggleManagement("Codex");
     expect(
       (await codex.findAllByText("appsPage.newVersion")).length,
     ).toBeGreaterThan(0);
@@ -908,13 +950,13 @@ describe("AppsPage installation channels", () => {
       await user.click(picker);
       await user.click(await screen.findByRole("option", { name }));
     };
-    await choose("Official");
+    await choose("Desktop");
     expect(mocks.setPreferredToolInstallation).toHaveBeenLastCalledWith(
       "codex",
       "bundled",
       undefined,
     );
-    expect(picker).toHaveTextContent(/^Official$/);
+    expect(picker).toHaveTextContent(/^Desktop$/);
     await choose("curl");
     expect(mocks.setPreferredToolInstallation).toHaveBeenLastCalledWith(
       "codex",
@@ -938,8 +980,10 @@ describe("AppsPage installation channels", () => {
         screen.getByRole("button", { name: "appsPage.checkUpdates" }),
       ).toBeEnabled(),
     );
-    const badge = within(codex.getByText("Codex").parentElement!);
-    expect(await badge.findByText("Official")).toBeInTheDocument();
+    const badge = within(
+      codex.getByRole("button", { name: "Codex" }).parentElement!,
+    );
+    expect(await badge.findByText("Desktop")).toBeInTheDocument();
     expect(
       await codex.findByText("appsPage.cliUsingAutomatic"),
     ).toBeInTheDocument();
@@ -950,7 +994,7 @@ describe("AppsPage installation channels", () => {
       }),
     );
     expect(
-      await screen.findByRole("option", { name: "Official" }),
+      await screen.findByRole("option", { name: "Desktop" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "curl" })).toBeNull();
     await user.keyboard("{Escape}");
@@ -1008,9 +1052,7 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const app = card("OpenCode");
     const user = userEvent.setup();
-    await user.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await user.click(app.getByRole("button", { name: "OpenCode" }));
     expect(await app.findByText("appsPage.newVersion")).toBeInTheDocument();
     const picker = await app.findByRole("combobox", {
       name: "appsPage.cliVersionChoice",
@@ -1130,7 +1172,9 @@ describe("AppsPage installation channels", () => {
     expect(await codex.findByText("1.0.0")).toBeInTheDocument();
     expect(codex.queryByText(npm.path)).toBeNull();
     const user = userEvent.setup();
-    const nameAndBadge = within(codex.getByText("Codex").parentElement!);
+    const nameAndBadge = within(
+      codex.getByRole("button", { name: "Codex" }).parentElement!,
+    );
     expect(nameAndBadge.getByText("Homebrew")).toBeInTheDocument();
     expect(nameAndBadge.queryByText("npm")).toBeNull();
     expect(
@@ -1140,9 +1184,7 @@ describe("AppsPage installation channels", () => {
       codex.queryByRole("region", { name: "appsPage.inspectInstallations" }),
     ).toBeNull();
 
-    await user.click(
-      codex.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await user.click(codex.getByRole("button", { name: "Codex" }));
     const details = codex.getByRole("region", {
       name: "appsPage.inspectInstallations",
     });
@@ -1256,17 +1298,16 @@ describe("AppsPage installation channels", () => {
     expect(await opencode.findByText("2.3.2")).toBeInTheDocument();
     expect(opencode.queryByText("1.19.6")).toBeNull();
     expect(opencode.getAllByText("mise")).toHaveLength(1);
-    fireEvent.click(
-      opencode.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    fireEvent.click(opencode.getByRole("button", { name: "OpenCode" }));
     const details = within(
       await opencode.findByRole("region", {
         name: "appsPage.inspectInstallations",
       }),
     );
-    expect(
-      opencode.getByRole("button", { name: "appPage.moreActions" }),
-    ).toHaveAttribute("aria-busy", "true");
+    expect(opencode.getByRole("button", { name: "OpenCode" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
     expect(details.queryByText("common.loading")).toBeNull();
     await act(async () => metadata.resolve([]));
     expect(
@@ -1330,9 +1371,27 @@ describe("AppsPage installation channels", () => {
       opencode.queryByRole("combobox", { name: "appsPage.cliVersionChoice" }),
     ).toBeNull();
     expect(opencode.queryByText("1.19.6")).toBeNull();
+    await toggleManagement("OpenCode");
     expect(
-      opencode.queryByRole("button", { name: "appsPage.manageInstallations" }),
-    ).toBeNull();
+      opencode.getByRole("button", { name: "settings.toolUninstall" }),
+    ).toBeEnabled();
+    expect(opencode.queryByText("npm")).toBeNull();
+    const wsl = {
+      ...uninstallPlan("opencode"),
+      path: "/usr/local/bin/opencode",
+      real_path: "/usr/local/bin/opencode",
+      command: "npm uninstall -g opencode-ai",
+      wsl_distro: "Ubuntu",
+    };
+    mocks.prepareToolUninstall.mockResolvedValueOnce([candidate(wsl)]);
+    await userEvent.click(
+      opencode.getByRole("button", { name: "settings.toolUninstall" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText("WSL: Ubuntu")).toBeVisible();
+    expect(dialog.getByText(wsl.path)).toBeVisible();
+    expect(dialog.queryByText("C:/bin/opencode.exe")).toBeNull();
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
   it("covers the installation channel catalog for all apps across macOS, Linux and Windows", async () => {
@@ -1682,14 +1741,8 @@ describe("AppsPage installation channels", () => {
       if (tool !== "claude") {
         expect(app.getByText(platforms[tool].path)).toBeInTheDocument();
       }
-      await user.click(
-        app.getByRole("button", { name: "appPage.moreActions" }),
-      );
-      await user.click(
-        await screen.findByRole("menuitem", {
-          name: "appsPage.manageInstallations",
-        }),
-      );
+
+      await user.click(app.getByTitle("appsPage.manageInstallations"));
       const management = within(
         await app.findByRole("region", {
           name: "appsPage.inspectInstallations",
@@ -1943,15 +1996,16 @@ describe("AppsPage installation channels", () => {
     expect(await codex.findByText("0.171.0")).toBeInTheDocument();
     expect(updateButton("Codex")).toBeEnabled();
 
+    expect(await codex.findByText("npm")).toBeVisible();
+    expect(codex.getByText("Desktop")).toBeVisible();
+
     const user = userEvent.setup();
-    await user.click(
-      await codex.findByRole("button", { name: "appsPage.otherInstalls" }),
-    );
+    await toggleManagement("Codex");
     const picker = await codex.findByRole("combobox", {
       name: "appsPage.cliVersionChoice",
     });
     await user.click(picker);
-    await user.click(await screen.findByRole("option", { name: "Official" }));
+    await user.click(await screen.findByRole("option", { name: "Desktop" }));
     expect(mocks.setPreferredToolInstallation).toHaveBeenLastCalledWith(
       "codex",
       "bundled",
@@ -1961,7 +2015,9 @@ describe("AppsPage installation channels", () => {
       expect(codex.getAllByText("26.1117.41037").length).toBeGreaterThan(0),
     );
     expect(
-      within(codex.getByText("Codex").parentElement!).getByText("Official"),
+      within(
+        codex.getByRole("button", { name: "Codex" }).parentElement!,
+      ).getByText("Desktop"),
     ).toBeInTheDocument();
     const details = codex.getByRole("region", {
       name: "appsPage.inspectInstallations",
@@ -2013,7 +2069,6 @@ describe("AppsPage installation channels", () => {
           : [],
     );
 
-    const user = userEvent.setup();
     await renderApps();
     const openclaw = card("OpenClaw");
     expect(
@@ -2024,12 +2079,7 @@ describe("AppsPage installation channels", () => {
       openclaw.queryByRole("button", { name: "settings.toolUpdate" }),
     ).toBeNull();
 
-    await user.click(rowMenu("OpenClaw"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await toggleManagement("OpenClaw");
     await openclaw.findByRole("region", {
       name: "appsPage.inspectInstallations",
     });

@@ -16,10 +16,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
+import { appListName, AppGlyph } from "@/components/shell/AppGlyph";
 import { settingsApi } from "@/lib/api";
 import { useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
-import type { InstallMethod, ToolInstallationReport } from "@/lib/api/settings";
+import type {
+  DesktopAppStatus,
+  InstallMethod,
+  ToolInstallationReport,
+} from "@/lib/api/settings";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { copyText } from "@/lib/clipboard";
 import { isLinux, isWindows } from "@/lib/platform";
@@ -55,12 +59,7 @@ const isTerminalInstallMethod = (
   method === "powershell" || method === "cmd";
 const matchesInstallApp = (left: InstallApp, right: InstallApp) =>
   left === right || (isQoderApp(left) && isQoderApp(right));
-const installAppName = (app: InstallApp) =>
-  isQoderApp(app)
-    ? APP_DISPLAY_NAME.qoder
-    : isDesktopInstallApp(app)
-      ? APP_DISPLAY_NAME[app]
-      : toolDisplayName(app);
+const installAppName = (app: InstallApp) => appListName(installAppId(app));
 const INSTALL_APPS: InstallApp[] = [
   ...TOOL_NAMES,
   "workbuddy",
@@ -78,10 +77,11 @@ export function InstallCommandsDialog({
   manualUpdateRequested = false,
   preferredTerminal = "cmd",
   onClose,
+  onRestoreFocus,
   toolVersionByName,
   installationReports,
   lastCheckedAt = null,
-  officialClaudeDesktop = false,
+  desktopStatuses,
   isAppInstalled,
   onInstall,
   isInstallBusy,
@@ -93,12 +93,15 @@ export function InstallCommandsDialog({
   manualUpdateRequested?: boolean;
   preferredTerminal?: string | null;
   onClose: () => void;
+  onRestoreFocus?: () => void;
   toolVersionByName: ReadonlyMap<string, ToolVersion>;
   installationReports?: Partial<
     Record<ToolName, ToolInstallationReport>
   > | null;
   lastCheckedAt?: number | null;
-  officialClaudeDesktop?: boolean;
+  desktopStatuses?: Partial<
+    Record<"agy" | "dsh", DesktopAppStatus | undefined>
+  >;
   isAppInstalled?: (app: Exclude<InstallApp, "workbuddy">) => boolean;
   onInstall: (app: InstallApp, method: InstallMethod) => Promise<void>;
   isInstallBusy: (app: InstallApp) => boolean;
@@ -175,7 +178,9 @@ export function InstallCommandsDialog({
   const visibleTools = INSTALL_APPS.filter(
     (name) =>
       (!(name === "qoder" || name === "qodercn") || name === qoderTool) &&
-      displayAppName(name).toLowerCase().includes(query),
+      (displayAppName(name).toLowerCase().includes(query) ||
+        (!isDesktopInstallApp(name) &&
+          toolDisplayName(name).toLowerCase().includes(query))),
   );
   const environment = toolVersionByName.get(tool);
   const canSelectEnvironment = isWindows() && !isDesktopInstallApp(tool);
@@ -225,23 +230,27 @@ export function InstallCommandsDialog({
     downloadEdition,
     tool === "workbuddy",
   );
+  const companion =
+    !isWsl && (tool === "dsh" || tool === "agy")
+      ? desktopStatuses?.[tool]
+      : undefined;
+  const desktop = !isWsl ? environment?.desktop_installation : undefined;
   const installed =
     tool === "workbuddy"
       ? workbuddyStatus?.appFound
-      : detectedInSelectedEnvironment &&
-        (isAppInstalled?.(tool) ??
-          Boolean(
-            environment?.version ||
-              environment?.installed_but_broken ||
-              environment?.desktop_installation,
-          ));
-  const report = isDesktopInstallApp(tool)
-    ? undefined
-    : installationReports?.[tool];
+      : companion?.installed ||
+        (detectedInSelectedEnvironment &&
+          (isAppInstalled?.(tool) ??
+            Boolean(
+              environment?.version ||
+                environment?.installed_but_broken ||
+                desktop,
+            )));
+
   const desktopCliEnabled =
     Boolean(environment?.desktop_installation) &&
     detectedInSelectedEnvironment &&
-    !report;
+    !dialogReport;
   const desktopCliReport = useDesktopCliInstallations(
     tool,
     lastCheckedAt,
@@ -256,7 +265,7 @@ export function InstallCommandsDialog({
     (isOpenCodeV2Version(environment?.version) ||
       isOpenCodeV2Version(environment?.desktop_installation?.version) ||
       (!isWsl &&
-        (report?.installs ?? desktopCliInstalls ?? []).some(
+        (dialogReport?.installs ?? desktopCliInstalls ?? []).some(
           (copy) => copy.runnable && isOpenCodeV2Version(copy.version),
         )));
   const showOpenCodeV2Notice =
@@ -264,28 +273,20 @@ export function InstallCommandsDialog({
     !waitingForEnvironment &&
     !prereleaseUpdate &&
     !hasOpenCodeV2;
-  const officialClient = Boolean(
-    environment?.desktop_installation ||
-      (tool === "claude-desktop" && officialClaudeDesktop) ||
-      (tool === "workbuddy" && workbuddyStatus?.official),
-  );
-  const installedChannels = installed
-    ? [
-        ...new Set(
-          [
-            ...(officialClient ? ["Official"] : []),
-            ...(report?.installs ?? desktopCliInstalls ?? []).map(
-              ({ source }) =>
-                source === "desktop"
-                  ? officialClient
-                    ? "Official"
-                    : t("appsPage.desktopInstallation")
-                  : getToolInstallSourceLabel(source),
-            ),
-          ].filter((channel): channel is string => Boolean(channel)),
-        ),
-      ]
+  const copies = detectedInSelectedEnvironment
+    ? (dialogReport?.installs ?? desktopCliInstalls ?? [])
     : [];
+  const installedChannels = new Set<string>();
+  if (desktop || companion?.installed || isDesktopInstallApp(tool)) {
+    installedChannels.add("Desktop");
+  }
+  for (const { source } of copies) {
+    const label =
+      source === "desktop" || source === "official"
+        ? "Desktop"
+        : getToolInstallSourceLabel(source);
+    if (label) installedChannels.add(label);
+  }
   const channels = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
   const activeTerminal = preferredTerminal?.trim() || null;
   const canInstallMethod = (method: InstallMethod | undefined) => {
@@ -359,7 +360,14 @@ export function InstallCommandsDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="h-[min(600px,82vh)] max-w-3xl overflow-hidden">
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (!onRestoreFocus) return;
+          event.preventDefault();
+          onRestoreFocus();
+        }}
+        className="h-[min(600px,82vh)] max-w-3xl overflow-hidden"
+      >
         <DialogHeader>
           <DialogTitle>{t("appsPage.manualCommands")}</DialogTitle>
           <DialogDescription>
@@ -540,14 +548,12 @@ export function InstallCommandsDialog({
             {installed && !waitingForEnvironment && (
               <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 text-caption text-fg-2">
                 <span>{t("appsPage.installAlreadyInstalled")}</span>
-                {installedChannels.map((channel) => (
+                {[...installedChannels].map((channel) => (
                   <span
                     key={channel}
                     className="rounded-full border border-border-strong px-1.5 text-badge"
                   >
-                    {channel === "Official"
-                      ? t("appsPage.installedFromOfficialClient")
-                      : channel}
+                    {channel}
                   </span>
                 ))}
               </div>
@@ -632,7 +638,7 @@ export function InstallCommandsDialog({
                     const alreadyInstalled = Boolean(
                       detectedSource &&
                         installed &&
-                        (report?.installs ?? desktopCliInstalls ?? []).some(
+                        copies.some(
                           (copy) =>
                             copy.runnable &&
                             copy.source === detectedSource &&

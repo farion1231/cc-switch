@@ -10,6 +10,7 @@ import type { ToolUninstallCandidate } from "@/lib/api/settings";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
   mocks,
+  mockToolInstallations,
   deferred,
   report,
   uninstallPlan,
@@ -17,7 +18,8 @@ import {
   upgraded,
   missing,
   card,
-  rowMenu,
+  toggleManagement,
+  uninstallButton,
   openUninstall,
   updateButton,
   rowApps,
@@ -64,6 +66,38 @@ describe("AppsPage uninstall flows", () => {
         plan,
       ),
     );
+  });
+
+  it("rechecks a single CLI when the installation report is missing", async () => {
+    mocks.getToolInstallationReports.mockResolvedValue([]);
+    await renderApps();
+    await openUninstall("Claude Code");
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText(uninstallPlan("claude").path)).toBeVisible();
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+  });
+
+  it("keeps the manual commands reachable for a Bun copy without an automatic plan", async () => {
+    const bun = candidate(null, { source: "bun", path: "/tmp/.bun/bin/codex" });
+    mockToolInstallations("codex", [bun]);
+    mocks.prepareToolUninstall.mockResolvedValueOnce([
+      bun,
+      candidate(uninstallPlan("codex")),
+    ]);
+    await renderApps();
+    await openUninstall("Codex");
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText(bun.path)).toBeVisible();
+    expect(
+      dialog.queryByRole("button", { name: "settings.toolUninstall" }),
+    ).toBeNull();
+    await userEvent.click(
+      dialog.getByRole("button", { name: "settings.manualUninstallCommands" }),
+    );
+    expect(
+      await screen.findByText("bun remove -g @openai/codex"),
+    ).toBeVisible();
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
   it("offers only manual uninstall when a plan cannot be prepared", async () => {
@@ -135,6 +169,9 @@ describe("AppsPage uninstall flows", () => {
     await openUninstall("Grok Build");
     const dialog = within(screen.getByRole("dialog"));
     const npmRadio = await dialog.findByRole("radio", { name: npm.path });
+    expect(dialog.getByText("settings.toolUninstallConfirmHint")).toBeVisible();
+    expect(dialog.getByText(npm.path)).toBeVisible();
+    expect(dialog.getByText(native.path)).toBeVisible();
     const nativeRadio = dialog.getByRole("radio", { name: native.path });
     const manualRadio = dialog.getByRole("radio", { name: "/opt/tools/grok" });
     expect(nativeRadio).not.toBeChecked();
@@ -192,14 +229,9 @@ describe("AppsPage uninstall flows", () => {
     );
     const user = userEvent.setup();
     await renderApps();
-    await user.click(rowMenu("Qoder CLI CN"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await toggleManagement("Qoder CN");
     const details = within(
-      await card("Qoder CLI CN").findByRole("region", {
+      await card("Qoder CN").findByRole("region", {
         name: "appsPage.inspectInstallations",
       }),
     );
@@ -302,7 +334,7 @@ describe("AppsPage uninstall flows", () => {
       },
     );
     const view = await renderApps();
-    const uninstall = () => rowMenu("Claude Code");
+    const uninstall = () => uninstallButton("Claude Code");
     await openUninstall("Claude Code");
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
     fireEvent.click(
@@ -331,12 +363,13 @@ describe("AppsPage uninstall flows", () => {
     expect(updateButton("Codex")).toBeEnabled();
     view.unmount();
     await renderApps();
+    await toggleManagement("Claude Code");
     expect(uninstall()).toBeDisabled();
     expect(uninstall()).toHaveAttribute("aria-busy", "true");
     await act(async () => running.resolve());
     expect(
       card("Claude Code").queryByRole("button", {
-        name: "appPage.moreActions",
+        name: "settings.toolUninstall",
       }),
     ).toBeNull();
     expect(
@@ -363,9 +396,10 @@ describe("AppsPage uninstall flows", () => {
       })),
     );
     await renderApps();
+    await toggleManagement("Claude Code");
     expect(
       card("Claude Code").getByRole("button", {
-        name: "appPage.moreActions",
+        name: "settings.toolUninstall",
       }),
     ).toBeEnabled();
     expect(
@@ -373,6 +407,12 @@ describe("AppsPage uninstall flows", () => {
         name: "settings.toolInstall",
       }),
     ).toBeNull();
+    await openUninstall("Claude Code");
+    expect(
+      await within(screen.getByRole("dialog")).findByText(
+        uninstallPlan("claude").path,
+      ),
+    ).toBeVisible();
   });
 
   it("reports uninstall failure and unlocks the tool for retry", async () => {
@@ -399,7 +439,7 @@ describe("AppsPage uninstall flows", () => {
       );
       expect(
         card("Claude Code").getByRole("button", {
-          name: "appPage.moreActions",
+          name: "settings.toolUninstall",
         }),
       ).toBeEnabled();
       expect(updateButton("Claude Code")).toBeEnabled();
@@ -487,7 +527,7 @@ describe("AppsPage uninstall flows", () => {
         expect(mocks.success).not.toHaveBeenCalled();
         expect(
           card("Claude Code").getByRole("button", {
-            name: "appPage.moreActions",
+            name: "settings.toolUninstall",
           }),
         ).toBeEnabled();
       } finally {
@@ -590,14 +630,7 @@ describe("AppsPage uninstall flows", () => {
     await renderApps();
     const app = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      await app.findByRole("button", { name: "appPage.moreActions" }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await toggleManagement("Codex");
     await user.click(
       await within(
         app.getByRole("region", { name: "appsPage.inspectInstallations" }),
@@ -652,22 +685,16 @@ describe("AppsPage uninstall flows", () => {
         },
       ),
     );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitForOverlayTransition();
+    await toggleManagement("Claude Code");
     expect(
       card("Claude Code").getByText("C:/remaining/claude.exe"),
     ).toBeInTheDocument();
     expect(
       card("Claude Code").queryByText("appsPage.installSourceUnknown"),
     ).toBeNull();
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitForOverlayTransition();
-    await waitFor(() => expect(rowMenu("Claude Code")).toBeEnabled());
-    const user = userEvent.setup();
-    await user.click(rowMenu("Claude Code"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await toggleManagement("Claude Code");
     const details = within(
       await card("Claude Code").findByRole("region", {
         name: "appsPage.inspectInstallations",
