@@ -48,6 +48,9 @@ pub(super) struct KnownIndex {
 /// `index_state` 里「最近一次正文同步完整结束的时间」；正文被清空或重建时删除。
 pub(super) const CONTENT_SYNCED_AT: &str = "content_synced_at";
 
+/// `index_state` 里「最近一次完整同步里被跳过的来源数」；与 `content_synced_at` 一起写入、一起删除。
+pub(super) const CONTENT_SKIPPED_SOURCES: &str = "content_skipped_sources";
+
 const fn column(
     name: &'static str,
     definition: &'static str,

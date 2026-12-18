@@ -183,9 +183,12 @@ pub struct FilteredSearchResult {
     pub rank: SearchRank,
     /// 正文索引最近一次完整同步的时间（`index_state.content_synced_at`，毫秒）；从未完整同步过时为 `None`
     pub synced_at: Option<i64>,
+    /// 最近一次完整同步里被跳过的来源数（`index_state.content_skipped_sources`），与 `synced_at`
+    /// 在同一个读快照里取；没有记录时为 0
+    pub skipped_sources: usize,
 }
 
-/// 一次正文查询的结果：截断后的命中与截断前的统计，以及同一快照里读到的同步时间
+/// 一次正文查询的结果：截断后的命中与截断前的统计，以及同一快照里读到的同步状态
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SearchHits {
     hits: Vec<ContentHit>,
@@ -196,6 +199,8 @@ struct SearchHits {
     rank: SearchRank,
     /// `index_state.content_synced_at`
     synced_at: Option<i64>,
+    /// `index_state.content_skipped_sources`，没有时为 0
+    skipped_sources: usize,
 }
 
 /// 存进索引的指纹：mtime（纳秒，取不到为 None）+ 长度
@@ -647,7 +652,8 @@ impl SessionIndex {
     /// 两层版本策略（spec「设计 4」）。不需要改动时不写库、不取租约；需要时先用 `take_lease`
     /// 取租约，持租约后重新检查一遍（等租约期间别的进程可能已经做完），再在一个事务里：
     /// 格式版本更低就删掉正文相关表、按当前格式重建并写版本号，`session_meta` 与
-    /// `index_state` 保留（删掉描述旧正文的 `content_synced_at`）；然后补齐缺的表、列、索引。
+    /// `index_state` 保留（删掉描述旧正文的 `content_synced_at` 与 `content_skipped_sources`）；
+    /// 然后补齐缺的表、列、索引。
     fn init(
         conn: Connection,
         schema: &[KnownTable],
@@ -670,10 +676,7 @@ impl SessionIndex {
                 schema::add_missing(conn, &schema::missing(conn, schema)?)?;
                 if found < INDEX_VERSION {
                     if schema::table_exists(conn, "index_state")? {
-                        conn.execute(
-                            "DELETE FROM index_state WHERE key = ?1",
-                            [schema::CONTENT_SYNCED_AT],
-                        )?;
+                        delete_content_sync_state(conn)?;
                     }
                     conn.pragma_update(None, "user_version", INDEX_VERSION)?;
                 }
@@ -829,23 +832,31 @@ impl SessionIndex {
             filter.rank
         };
         // A read transaction keeps the aggregation, the snippet row IDs, source
-        // metadata, message bodies and content_synced_at on one WAL snapshot while
-        // replace_source commits on the writer.
+        // metadata, message bodies, content_synced_at and content_skipped_sources on
+        // one WAL snapshot while replace_source commits on the writer.
         let snapshot = self.conn.unchecked_transaction()?;
-        let synced_at = if schema::table_exists(&snapshot, "index_state")? {
-            snapshot
-                .query_row(
-                    "SELECT value FROM index_state WHERE key = ?1",
-                    [schema::CONTENT_SYNCED_AT],
-                    |row| row.get(0),
-                )
-                .optional()?
+        let (synced_at, skipped_sources) = if schema::table_exists(&snapshot, "index_state")? {
+            let read = |key: &str| -> rusqlite::Result<Option<i64>> {
+                snapshot
+                    .query_row(
+                        "SELECT value FROM index_state WHERE key = ?1",
+                        [key],
+                        |row| row.get(0),
+                    )
+                    .optional()
+            };
+            let skipped = read(schema::CONTENT_SKIPPED_SOURCES)?.unwrap_or(0);
+            (
+                read(schema::CONTENT_SYNCED_AT)?,
+                usize::try_from(skipped).unwrap_or(0),
+            )
         } else {
-            None
+            (None, 0)
         };
         let empty = SearchHits {
             rank,
             synced_at,
+            skipped_sources,
             ..SearchHits::default()
         };
         if query.is_empty() || limit == 0 {
@@ -1013,6 +1024,7 @@ impl SessionIndex {
             truncated: total_sessions > limit,
             rank,
             synced_at,
+            skipped_sources,
         })
     }
 }
@@ -1729,7 +1741,8 @@ pub fn clear() -> Result<(), String> {
 }
 
 /// 库内清空正文（spec「清空与损坏处理」）：持写入租约，在一个事务里清空 `indexed_sources`、
-/// `message_body`、`message_text`、`message_short` 并删掉 `content_synced_at`；
+/// `message_body`、`message_text`、`message_short` 并删掉 `content_synced_at` 与
+/// `content_skipped_sources`；
 /// `session_meta`、心跳和不认识的表、列、key 都不动，文件也不删。提交后尽力 VACUUM 一次，
 /// 失败只记日志。库文件不存在时什么也不做；格式版本更高时报 [`IndexError::Newer`]，不改动。
 /// 常驻写连接一并关掉（功能关闭后不再需要），同步进度复位。
@@ -1769,7 +1782,7 @@ pub(super) fn clear_in(
     }
 }
 
-/// [`clear_in`] 的事务体：只动四张正文表和 `content_synced_at`
+/// [`clear_in`] 的事务体：只动四张正文表和描述正文同步的两个 `index_state` key
 fn clear_content(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "DELETE FROM indexed_sources;
@@ -1777,9 +1790,15 @@ fn clear_content(conn: &Connection) -> rusqlite::Result<()> {
          INSERT INTO message_text (message_text) VALUES ('delete-all');
          INSERT INTO message_short (message_short) VALUES ('delete-all');",
     )?;
+    delete_content_sync_state(conn)
+}
+
+/// 删掉描述正文同步的 `index_state` key（`content_synced_at`、`content_skipped_sources`）：
+/// 正文被清空或按新格式重建后它们不再成立。其余 key 不动。
+fn delete_content_sync_state(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
-        "DELETE FROM index_state WHERE key = ?1",
-        [schema::CONTENT_SYNCED_AT],
+        "DELETE FROM index_state WHERE key IN (?1, ?2)",
+        [schema::CONTENT_SYNCED_AT, schema::CONTENT_SKIPPED_SOURCES],
     )?;
     Ok(())
 }
@@ -1872,7 +1891,7 @@ pub fn try_search(
 
 /// 带完整查询条件的正文搜索（CLI 用）：按应用、项目、时间过滤，排除指定会话，按 `filter.rank`
 /// 排序（1–2 字查询请求 bm25 时按最近活跃，实际排序见结果的 `rank`），命中带上元数据，
-/// 结果带出 `content_synced_at`。`limit` 最大 [`DEFAULT_LIMIT`]。
+/// 结果带出 `content_synced_at` 与 `content_skipped_sources`。`limit` 最大 [`DEFAULT_LIMIT`]。
 ///
 /// `access` 为调用方的写入权（见 `ownership::decide_write`）：有写入权时同 [`try_search`]，
 /// 必要时建库、迁移、修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
@@ -1917,6 +1936,7 @@ fn search_filtered_in(
         truncated: found.truncated,
         rank: found.rank,
         synced_at: found.synced_at,
+        skipped_sources: found.skipped_sources,
     })
 }
 
@@ -2199,7 +2219,8 @@ fn run_leased(lock: &Path, wait: Duration, round: impl FnOnce()) -> SyncOutcome 
 /// 一轮同步怎么结束的
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncEnd {
-    /// 所有来源都处理过了（单个来源失败只跳过），并记下了 `content_synced_at`
+    /// 所有来源都处理过了（单个来源失败只跳过），并记下了 `content_synced_at` 与
+    /// `content_skipped_sources`
     Completed,
     /// 非 GUI 进程在来源之间看到了 GUI 的新鲜心跳，停下把写入交还 GUI
     Yielded,
@@ -2210,7 +2231,7 @@ pub enum SyncEnd {
 }
 
 /// 一轮同步的结果。中途停下（让出、超时、开关关闭）时已写入的来源保留，
-/// `content_synced_at` 不更新，下一轮按指纹接着做
+/// `content_synced_at` 与 `content_skipped_sources` 不更新，下一轮按指纹接着做
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncReport {
     pub end: SyncEnd,
@@ -2220,6 +2241,19 @@ pub struct SyncReport {
     pub processed: usize,
     /// 本轮扫描到的来源总数
     pub total: usize,
+    /// 本轮已处理的来源里被跳过的数目（校验不通过、取指纹、读取或写入失败），见 [`SourceSync`]
+    pub skipped: usize,
+}
+
+/// 同步一个来源的结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceSync {
+    /// 指纹没变，没动
+    Unchanged,
+    /// 正文已按最新内容重建
+    Rebuilt,
+    /// 来源校验不通过、取指纹失败、读取失败或写入失败：保留旧正文与旧指纹，下一轮照常重试
+    Skipped,
 }
 
 /// 来源之间的停止原因
@@ -2321,7 +2355,7 @@ fn sync_round_in(
     path: &Path,
     is_enabled: &dyn Fn() -> bool,
     scan: super::SessionScan,
-    index_one: &mut dyn FnMut(&str, &str) -> bool,
+    index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
     interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     report: &dyn Fn(IndexStatus),
 ) -> Result<SyncReport, IndexError> {
@@ -2364,6 +2398,7 @@ fn sync_round_in(
     }
 
     let mut changed = 0;
+    let mut skipped = 0;
     let mut end = SyncEnd::Completed;
     for (provider_id, source_path) in &sources {
         if !is_enabled() {
@@ -2382,8 +2417,10 @@ fn sync_round_in(
             }
             None => {}
         }
-        if index_one(provider_id, source_path) {
-            changed += 1;
+        match index_one(provider_id, source_path) {
+            SourceSync::Unchanged => {}
+            SourceSync::Rebuilt => changed += 1,
+            SourceSync::Skipped => skipped += 1,
         }
         status.processed += 1;
         if status.processed % PROGRESS_EVERY == 0 {
@@ -2391,16 +2428,23 @@ fn sync_round_in(
         }
     }
 
-    // 中途停下时尽快结束并释放租约：不整理，也不记同步完成时间
+    // 中途停下时尽快结束并释放租约：不整理，也不记同步完成时间与跳过数
     if end == SyncEnd::Completed {
+        let synced_at = super::ownership::now_ms();
+        let skipped_sources = i64::try_from(skipped).unwrap_or(i64::MAX);
         if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
             index.idempotent_write(|conn| {
-                conn.execute(
-                    "INSERT INTO index_state (key, value) VALUES (?1, ?2)
-                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                    params![schema::CONTENT_SYNCED_AT, super::ownership::now_ms()],
-                )
-                .map(|_| ())
+                for (key, value) in [
+                    (schema::CONTENT_SYNCED_AT, synced_at),
+                    (schema::CONTENT_SKIPPED_SOURCES, skipped_sources),
+                ] {
+                    conn.execute(
+                        "INSERT INTO index_state (key, value) VALUES (?1, ?2)
+                         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                        params![key, value],
+                    )?;
+                }
+                Ok(())
             })
         }) {
             log::warn!("记录会话正文同步完成时间失败: {e}");
@@ -2422,6 +2466,7 @@ fn sync_round_in(
         changed,
         processed: status.processed,
         total,
+        skipped,
     })
 }
 
@@ -2430,14 +2475,19 @@ fn should_compact(initially_empty: bool, changed: usize) -> bool {
     initially_empty && changed >= COMPACT_AFTER_CHANGES
 }
 
-/// 指纹没变就跳过；变了（或从没收录过）就重新解析并替换。返回是否重建过
+/// 指纹没变就不动；变了（或从没收录过）就重新解析并替换。来源校验不通过、取指纹失败、
+/// 读取或写入失败时报 [`SourceSync::Skipped`]，旧正文与旧指纹保留
 fn index_source(
     provider_id: &str,
     source_path: &str,
     revisions: &mut super::search_revision::SqliteRevisions,
-) -> bool {
-    let Ok(source) = content::validate_source(provider_id, source_path) else {
-        return false;
+) -> SourceSync {
+    let source = match content::validate_source(provider_id, source_path) {
+        Ok(source) => source,
+        Err(e) => {
+            log::warn!("会话正文索引源校验不通过，跳过: {e}");
+            return SourceSync::Skipped;
+        }
     };
     let fingerprint = match &source.location {
         content::SourceLocation::Sqlite { .. } => revisions.fingerprint(&source),
@@ -2445,8 +2495,12 @@ fn index_source(
             .map(StoredFingerprint::from)
             .map_err(|e| e.to_string()),
     };
-    let Ok(fingerprint) = fingerprint else {
-        return false;
+    let fingerprint = match fingerprint {
+        Ok(fingerprint) => fingerprint,
+        Err(e) => {
+            log::warn!("读取会话正文索引源指纹失败，跳过: {e}");
+            return SourceSync::Skipped;
+        }
     };
     let stored = with_index(|index| index.stored_fingerprint(provider_id, source_path))
         .ok()
@@ -2466,24 +2520,24 @@ fn index_changed_source(
     fingerprint: StoredFingerprint,
     load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
     replace: impl FnOnce(&[MessageRow]) -> Result<(), String>,
-) -> bool {
+) -> SourceSync {
     if stored == Some(fingerprint) {
-        return false;
+        return SourceSync::Unchanged;
     }
     // 读取失败可能只是暂时的：保留旧索引和指纹，让下次同步重试。
     let messages = match load() {
         Ok(messages) => messages,
         Err(e) => {
             log::warn!("读取会话正文索引源失败: {e}");
-            return false;
+            return SourceSync::Skipped;
         }
     };
     let rows = message_rows(&messages);
     match replace(&rows) {
-        Ok(()) => true,
+        Ok(()) => SourceSync::Rebuilt,
         Err(e) => {
             log::warn!("写入会话正文索引失败: {e}");
-            false
+            SourceSync::Skipped
         }
     }
 }
@@ -2525,7 +2579,7 @@ mod tests {
         index: &mut SessionIndex,
         fingerprint: StoredFingerprint,
         load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
-    ) -> bool {
+    ) -> SourceSync {
         let stored = index.stored_fingerprint("codex", "/a.jsonl").unwrap();
         index_changed_source(stored, fingerprint, load, |rows| {
             index
@@ -2585,30 +2639,32 @@ mod tests {
                     };
                     let fingerprint = revisions.fingerprint(&source).unwrap();
                     let stored = index.stored_fingerprint(provider, &id).unwrap();
-                    changed += usize::from(index_changed_source(
-                        stored,
-                        fingerprint,
-                        || {
-                            loads += 1;
-                            let body: String = conn
-                                .query_row(
-                                    &format!("SELECT content FROM {table} WHERE session_id=?1"),
-                                    [&id],
-                                    |row| row.get(0),
-                                )
-                                .unwrap();
-                            Ok(vec![SessionMessage::from_blocks(
-                                "user",
-                                None,
-                                vec![SessionBlock::text(body)],
-                            )])
-                        },
-                        |rows| {
-                            index
-                                .replace_source(provider, &id, fingerprint, rows)
-                                .map_err(|e| e.to_string())
-                        },
-                    ));
+                    changed += usize::from(
+                        index_changed_source(
+                            stored,
+                            fingerprint,
+                            || {
+                                loads += 1;
+                                let body: String = conn
+                                    .query_row(
+                                        &format!("SELECT content FROM {table} WHERE session_id=?1"),
+                                        [&id],
+                                        |row| row.get(0),
+                                    )
+                                    .unwrap();
+                                Ok(vec![SessionMessage::from_blocks(
+                                    "user",
+                                    None,
+                                    vec![SessionBlock::text(body)],
+                                )])
+                            },
+                            |rows| {
+                                index
+                                    .replace_source(provider, &id, fingerprint, rows)
+                                    .map_err(|e| e.to_string())
+                            },
+                        ) == SourceSync::Rebuilt,
+                    );
                 }
                 assert_eq!(
                     (loads, changed),
@@ -2687,20 +2743,26 @@ mod tests {
         // A fresh scan recovers normally, without losing the old fingerprint first.
         assert_eq!(retain_scanned_claude(&mut index, &root), (1, true));
         let stored = index.stored_fingerprint("claude", &source).unwrap();
-        assert!(!index_changed_source(
-            stored,
-            fp(1),
-            || panic!("unchanged source must not be reparsed"),
-            |_| panic!("unchanged source must not be rewritten")
-        ));
-        assert!(index_changed_source(
-            stored,
-            fp(2),
-            || super::super::providers::claude::load_messages(&path),
-            |rows| index
-                .replace_source("claude", &source, fp(2), rows)
-                .map_err(|error| error.to_string())
-        ));
+        assert_eq!(
+            index_changed_source(
+                stored,
+                fp(1),
+                || panic!("unchanged source must not be reparsed"),
+                |_| panic!("unchanged source must not be rewritten")
+            ),
+            SourceSync::Unchanged
+        );
+        assert_eq!(
+            index_changed_source(
+                stored,
+                fp(2),
+                || super::super::providers::claude::load_messages(&path),
+                |rows| index
+                    .replace_source("claude", &source, fp(2), rows)
+                    .map_err(|error| error.to_string())
+            ),
+            SourceSync::Rebuilt
+        );
         assert_eq!(index.search("recovered body", None, 10).unwrap().len(), 1);
 
         // A real external deletion, including deletion of the final session, still prunes.
@@ -2796,12 +2858,15 @@ mod tests {
         let first = sync_source(&mut index, fp(1), &mut load);
         let second = sync_source(&mut index, fp(1), &mut load);
         assert_eq!(attempts, 2, "failed loads must not cache the fingerprint");
-        assert!(!first);
-        assert!(second);
+        assert_eq!(first, SourceSync::Skipped);
+        assert_eq!(second, SourceSync::Rebuilt);
         assert_eq!(index.search("searchable", None, 10).unwrap().len(), 1);
-        assert!(!sync_source(&mut index, fp(1), || {
-            panic!("successfully indexed sources should still be skipped")
-        }));
+        assert_eq!(
+            sync_source(&mut index, fp(1), || {
+                panic!("successfully indexed sources should still be skipped")
+            }),
+            SourceSync::Unchanged
+        );
     }
 
     #[test]
@@ -2817,10 +2882,13 @@ mod tests {
             index.stored_fingerprint("codex", "/a.jsonl").unwrap(),
             Some(fp(1))
         );
-        assert!(!changed);
+        assert_eq!(changed, SourceSync::Skipped);
 
         // A successful empty source must still replace the old rows and fingerprint.
-        assert!(sync_source(&mut index, fp(2), || Ok(Vec::new())));
+        assert_eq!(
+            sync_source(&mut index, fp(2), || Ok(Vec::new())),
+            SourceSync::Rebuilt
+        );
         assert!(index.search("previous", None, 10).unwrap().is_empty());
         assert_eq!(
             index.stored_fingerprint("codex", "/a.jsonl").unwrap(),
@@ -5701,7 +5769,7 @@ mod tests {
     ) -> (SyncReport, Vec<String>) {
         let mut indexed = Vec::new();
         let mut count = 0;
-        let mut index_one = |provider_id: &str, source_path: &str| -> bool {
+        let mut index_one = |provider_id: &str, source_path: &str| -> SourceSync {
             count += 1;
             with_open_index(
                 slot,
@@ -5722,21 +5790,41 @@ mod tests {
                         indexed.push(source_path.to_string());
                     }
                     after(count, index);
-                    Ok(fresh)
+                    Ok(if fresh {
+                        SourceSync::Rebuilt
+                    } else {
+                        SourceSync::Unchanged
+                    })
                 },
             )
             .unwrap()
         };
+        let report = leased_round_with(slot, path, &|| true, ids, &mut index_one, &mut || {
+            interrupts.check()
+        });
+        (report, indexed)
+    }
+
+    /// 持有写入租约跑一轮 [`sync_round_in`]，单个来源的处理与来源之间的检查由调用方给出。
+    /// 返回本轮结果，并确认这一轮之后租约已释放。
+    fn leased_round_with(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        is_enabled: &dyn Fn() -> bool,
+        ids: &[&str],
+        index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
+        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    ) -> SyncReport {
         let mut report = None;
         let lock = index_lock::lock_path(path);
         let outcome = run_leased(&lock, Duration::ZERO, || {
             report = Some(sync_round_in(
                 slot,
                 path,
-                &|| true,
+                is_enabled,
                 scan_of(ids),
-                &mut index_one,
-                &mut || interrupts.check(),
+                index_one,
+                interrupt,
                 &|_| {},
             ));
         });
@@ -5748,7 +5836,7 @@ mod tests {
                 .is_some(),
             "the lease is released after the round"
         );
-        (report.unwrap().unwrap(), indexed)
+        report.unwrap().unwrap()
     }
 
     fn synced_at(path: &Path) -> Option<i64> {
@@ -5848,6 +5936,303 @@ mod tests {
         assert_eq!((report.processed, report.changed), (4, 3));
         assert_eq!(indexed, ["/s2.jsonl", "/s3.jsonl", "/s4.jsonl"]);
         assert!(synced_at(&path).is_some());
+    }
+
+    fn skipped_sources_of(path: &Path) -> Option<i64> {
+        state(
+            &SessionIndex::open_reader(path).unwrap().conn,
+            schema::CONTENT_SKIPPED_SOURCES,
+        )
+    }
+
+    /// 按 [`index_changed_source`] 收录一个来源（指纹固定为 `fp(1)`），正文由 `load` 给出
+    fn index_loaded(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        provider_id: &str,
+        source_path: &str,
+        load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
+    ) -> SourceSync {
+        with_open_index(
+            slot,
+            path,
+            APP_ACCESS,
+            || Ok(()),
+            |index| {
+                let stored = index.stored_fingerprint(provider_id, source_path)?;
+                Ok(index_changed_source(stored, fp(1), load, |rows| {
+                    index
+                        .replace_source(provider_id, source_path, fp(1), rows)
+                        .map_err(|e| e.to_string())
+                }))
+            },
+        )
+        .unwrap()
+    }
+
+    fn body_of(source_path: &str) -> Result<Vec<SessionMessage>, String> {
+        Ok(vec![SessionMessage::from_blocks(
+            "user",
+            None,
+            vec![SessionBlock::text(format!("needle in {source_path}"))],
+        )])
+    }
+
+    #[test]
+    fn sync_counts_skipped_sources_and_persists_the_count() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let ids = ["s1", "outside", "unreadable", "s4"];
+
+        // 第一轮：/outside.jsonl 不在 Codex 的会话目录下，来源校验不通过；
+        // /unreadable.jsonl 读取失败。两者都跳过，其余照常收录，这一轮仍算完整结束
+        let mut revisions = super::super::search_revision::SqliteRevisions::default();
+        let before = super::super::ownership::now_ms();
+        let report = leased_round_with(
+            &slot,
+            &path,
+            &|| true,
+            &ids,
+            &mut |provider_id, source_path| match source_path {
+                "/outside.jsonl" => index_source(provider_id, source_path, &mut revisions),
+                "/unreadable.jsonl" => index_loaded(&slot, &path, provider_id, source_path, || {
+                    Err("temporary read failure".into())
+                }),
+                _ => index_loaded(&slot, &path, provider_id, source_path, || {
+                    body_of(source_path)
+                }),
+            },
+            &mut || None,
+        );
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            (
+                report.processed,
+                report.changed,
+                report.skipped,
+                report.total
+            ),
+            (4, 2, 2, 4)
+        );
+        let first_synced = synced_at(&path).unwrap();
+        assert!(first_synced >= before);
+        assert_eq!(skipped_sources_of(&path), Some(2));
+        // 被跳过的来源指纹不更新，下一轮照常重试
+        assert_eq!(indexed_sources_of(&path), ["/s1.jsonl", "/s4.jsonl"]);
+
+        // 第二轮：全部成功。已收录的按指纹不动，上一轮跳过的这次收录，存的跳过数变回 0
+        let report = leased_round_with(
+            &slot,
+            &path,
+            &|| true,
+            &ids,
+            &mut |provider_id, source_path| {
+                index_loaded(&slot, &path, provider_id, source_path, || {
+                    body_of(source_path)
+                })
+            },
+            &mut || None,
+        );
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            (
+                report.processed,
+                report.changed,
+                report.skipped,
+                report.total
+            ),
+            (4, 2, 0, 4)
+        );
+        assert!(synced_at(&path).unwrap() >= first_synced);
+        assert_eq!(skipped_sources_of(&path), Some(0));
+        assert_eq!(
+            indexed_sources_of(&path),
+            [
+                "/outside.jsonl",
+                "/s1.jsonl",
+                "/s4.jsonl",
+                "/unreadable.jsonl"
+            ]
+        );
+
+        // 写入失败同样算跳过
+        assert_eq!(
+            index_changed_source(
+                None,
+                fp(2),
+                || body_of("/w.jsonl"),
+                |_| Err("disk full".into())
+            ),
+            SourceSync::Skipped
+        );
+    }
+
+    #[test]
+    fn interrupted_sync_does_not_update_the_skipped_count() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let ids = ["s1", "s2", "s3"];
+
+        // 先完整同步一轮，没有跳过：存下 0 与完成时间
+        let report = leased_round_with(
+            &slot,
+            &path,
+            &|| true,
+            &ids,
+            &mut |provider_id, source_path| {
+                index_loaded(&slot, &path, provider_id, source_path, || {
+                    body_of(source_path)
+                })
+            },
+            &mut || None,
+        );
+        assert_eq!((report.end, report.skipped), (SyncEnd::Completed, 0));
+        let synced = synced_at(&path).unwrap();
+        assert_eq!(skipped_sources_of(&path), Some(0));
+
+        // 每个来源都被跳过、处理完 2 个后停下：让出与超时都不写跳过数和完成时间
+        for (stop, end) in [
+            (Interrupt::Yield, SyncEnd::Yielded),
+            (Interrupt::Deadline, SyncEnd::TimedOut),
+        ] {
+            let mut checks = 0;
+            let report = leased_round_with(
+                &slot,
+                &path,
+                &|| true,
+                &ids,
+                &mut |_, _| SourceSync::Skipped,
+                &mut || {
+                    checks += 1;
+                    (checks > 2).then_some(stop)
+                },
+            );
+            assert_eq!(report.end, end);
+            assert_eq!((report.processed, report.skipped), (2, 2), "{end:?}");
+            assert_eq!(skipped_sources_of(&path), Some(0), "{end:?}");
+            assert_eq!(synced_at(&path), Some(synced), "{end:?}");
+        }
+
+        // 开关在同步途中被关掉：同样不写
+        let on = AtomicBool::new(true);
+        let report = leased_round_with(
+            &slot,
+            &path,
+            &|| on.load(Ordering::SeqCst),
+            &ids,
+            &mut |_, _| {
+                on.store(false, Ordering::SeqCst);
+                SourceSync::Skipped
+            },
+            &mut || None,
+        );
+        assert_eq!(report.end, SyncEnd::Disabled);
+        assert_eq!((report.processed, report.skipped), (1, 1));
+        assert_eq!(skipped_sources_of(&path), Some(0));
+        assert_eq!(synced_at(&path), Some(synced));
+    }
+
+    #[test]
+    fn clear_and_format_rebuild_remove_the_skipped_count() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let with_skipped = |name: &str| {
+            let path = dir.path().join(name);
+            populated_index(&path);
+            let conn = Connection::open(&path).unwrap();
+            set_state(&conn, schema::CONTENT_SKIPPED_SOURCES, 3);
+            set_state(&conn, "future_key", 7);
+            path
+        };
+
+        // 清空正文：两个描述正文同步的 key 一起删掉，其余 key 不动
+        let cleared = with_skipped("cleared.db");
+        clear_in(
+            &Mutex::new(None),
+            &IndexStatus::default().into(),
+            &cleared,
+            APP_ACCESS,
+        )
+        .unwrap();
+        let conn = SessionIndex::open_reader(&cleared).unwrap().conn;
+        assert_eq!(state(&conn, schema::CONTENT_SYNCED_AT), None);
+        assert_eq!(state(&conn, schema::CONTENT_SKIPPED_SOURCES), None);
+        assert_eq!(state(&conn, "app_heartbeat_at"), Some(111));
+        assert_eq!(state(&conn, "future_key"), Some(7));
+        drop(conn);
+
+        // 格式重建：同样只删这两个 key
+        let rebuilt = with_skipped("rebuilt.db");
+        Connection::open(&rebuilt)
+            .unwrap()
+            .pragma_update(None, "user_version", INDEX_VERSION - 1)
+            .unwrap();
+        let index = SessionIndex::open(&rebuilt).unwrap();
+        assert_eq!(format_version(&index.conn).unwrap(), INDEX_VERSION);
+        assert_eq!(state(&index.conn, schema::CONTENT_SYNCED_AT), None);
+        assert_eq!(state(&index.conn, schema::CONTENT_SKIPPED_SOURCES), None);
+        assert_eq!(state(&index.conn, "app_heartbeat_at"), Some(111));
+        assert_eq!(state(&index.conn, "future_key"), Some(7));
+    }
+
+    #[test]
+    fn filtered_search_reports_the_stored_skipped_count() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        SessionIndex::open(&path)
+            .unwrap()
+            .replace_source("codex", "/a.jsonl", fp(1), &rows(&["needle"]))
+            .unwrap();
+        let search = |access: Access, query: &str| {
+            search_filtered_in(
+                &Mutex::new(None),
+                &path,
+                || true,
+                access,
+                query,
+                &SearchFilter::default(),
+                10,
+                &SearchTask::default(),
+            )
+            .unwrap()
+        };
+
+        // 没有记录时按 0
+        for access in [Access::ReadOnly, APP_ACCESS] {
+            let found = search(access, "needle");
+            assert_eq!(found.hits.len(), 1);
+            assert_eq!((found.synced_at, found.skipped_sources), (None, 0));
+        }
+
+        {
+            let conn = Connection::open(&path).unwrap();
+            set_state(&conn, schema::CONTENT_SYNCED_AT, 222);
+            set_state(&conn, schema::CONTENT_SKIPPED_SOURCES, 4);
+        }
+        for access in [Access::ReadOnly, APP_ACCESS] {
+            // 有命中、无命中、短词查询都带出库里存的跳过数
+            for query in ["needle", "absent", "ne"] {
+                let found = search(access, query);
+                assert_eq!(
+                    (found.synced_at, found.skipped_sources),
+                    (Some(222), 4),
+                    "query {query}"
+                );
+            }
+        }
     }
 
     #[test]
