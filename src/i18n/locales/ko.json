@@ -4987,14 +4987,12 @@
       "ahead": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과)",
       "fast": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과, 과속)",
       "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)",
+      "notStarted": "아직 기간이 시작되지 않았습니다(미사용)",
       "badgeRoomy": "여유",
       "badgeNormal": "적정",
       "badgeAhead": "빠름",
       "badgeFast": "과속",
-      "targetRoomy": "여유 · {{target}}%",
-      "targetNormal": "적정 · {{target}}%",
-      "targetAhead": "빠름 · {{target}}%",
-      "targetFast": "과속 · {{target}}%"
+      "runsOutIn": "약 {{time}} 후 소진"
     }
   },
   "appMatrix": {

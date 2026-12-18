@@ -4987,14 +4987,12 @@
       "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
       "fast": "{{elapsed}}% elapsed ({{diff}}% over pace, rapid)",
       "onPace": "{{elapsed}}% elapsed (on pace)",
+      "notStarted": "Window not started yet; nothing used",
       "badgeRoomy": "Roomy",
       "badgeNormal": "OK",
       "badgeAhead": "Fast",
       "badgeFast": "Rapid",
-      "targetRoomy": "Roomy · {{target}}%",
-      "targetNormal": "OK · {{target}}%",
-      "targetAhead": "Fast · {{target}}%",
-      "targetFast": "Rapid · {{target}}%"
+      "runsOutIn": "Out in ~{{time}}"
     }
   },
   "appMatrix": {

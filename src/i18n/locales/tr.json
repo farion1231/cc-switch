@@ -4900,14 +4900,12 @@
       "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
       "fast": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde, çok hızlı)",
       "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)",
+      "notStarted": "Dönem henüz başlamadı, hiç kullanılmadı",
       "badgeRoomy": "Rahat",
       "badgeNormal": "Normal",
       "badgeAhead": "Hızlı",
       "badgeFast": "Aşırı",
-      "targetRoomy": "Rahat · %{{target}}",
-      "targetNormal": "Normal · %{{target}}",
-      "targetAhead": "Hızlı · %{{target}}",
-      "targetFast": "Aşırı · %{{target}}"
+      "runsOutIn": "~{{time}} içinde biter"
     }
   },
   "appMatrix": {

@@ -4987,14 +4987,12 @@
       "ahead": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo)",
       "fast": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo, sehr schnell)",
       "onPace": "{{elapsed}}% der Zeit vergangen (im Tempo)",
+      "notStarted": "Zeitraum noch nicht begonnen, nichts verbraucht",
       "badgeRoomy": "Locker",
       "badgeNormal": "OK",
       "badgeAhead": "Schnell",
       "badgeFast": "Rapide",
-      "targetRoomy": "Locker · {{target}}%",
-      "targetNormal": "OK · {{target}}%",
-      "targetAhead": "Schnell · {{target}}%",
-      "targetFast": "Rapide · {{target}}%"
+      "runsOutIn": "Leer in ~{{time}}"
     }
   },
   "appMatrix": {

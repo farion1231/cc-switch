@@ -4985,14 +4985,12 @@
       "ahead": "Прошло {{elapsed}}% времени (выше темпа на {{diff}}%)",
       "fast": "Прошло {{elapsed}}% времени (выше темпа на {{diff}}%, очень быстро)",
       "onPace": "Прошло {{elapsed}}% времени (в темпе)",
+      "notStarted": "Период ещё не начался, ничего не израсходовано",
       "badgeRoomy": "Запас",
       "badgeNormal": "Норма",
       "badgeAhead": "Быстро",
       "badgeFast": "Резко",
-      "targetRoomy": "Запас · {{target}}%",
-      "targetNormal": "Норма · {{target}}%",
-      "targetAhead": "Быстро · {{target}}%",
-      "targetFast": "Резко · {{target}}%"
+      "runsOutIn": "Хватит на ~{{time}}"
     }
   },
   "appMatrix": {
