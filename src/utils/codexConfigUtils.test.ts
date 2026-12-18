@@ -1,3 +1,4 @@
+import legacySaveCases from "../../tests/fixtures/codex-form-save-legacy-aliases.json";
 import { describe, expect, it } from "vitest";
 import {
   codexApiFormatFromWireApi,
@@ -7,9 +8,82 @@ import {
   extractCodexModelName,
   isCodexRemoteCompactionEnabled,
   setCodexBaseUrl,
+  mergeCodexSettingsConfigForSave,
   setCodexModelName,
   setCodexRemoteCompaction,
 } from "./codexConfigUtils";
+
+describe("Codex guided-form settings", () => {
+  it.each(legacySaveCases)(
+    "$name: removes aliases that override the saved endpoint or key",
+    (fixture) => {
+      const before = structuredClone(fixture.initial);
+      const saved = mergeCodexSettingsConfigForSave(
+        fixture.initial,
+        fixture.formAuth,
+        fixture.formConfig,
+      );
+      expect(saved).toEqual(fixture.saved);
+      expect(fixture.initial).toEqual(before);
+    },
+  );
+  it("removes an empty legacy credential environment without dropping independent settings", () => {
+    const saved = mergeCodexSettingsConfigForSave(
+      {
+        env: { OPENAI_API_KEY: "old-key" },
+        responsesCompatibility: { flattenNamespaces: true },
+      },
+      {},
+      "",
+    );
+    expect(saved).toEqual({
+      responsesCompatibility: { flattenNamespaces: true },
+      auth: {},
+      config: "",
+    });
+  });
+
+  it("preserves advanced settings while replacing form-owned fields", () => {
+    const saved = mergeCodexSettingsConfigForSave(
+      {
+        auth: { OPENAI_API_KEY: "old-key" },
+        config: "old-config",
+        modelCatalog: { models: [{ model: "old-model" }] },
+        responsesCompatibility: { flattenNamespaces: true },
+        customGatewayOption: "keep-me",
+      },
+      { OPENAI_API_KEY: "new-key" },
+      "new-config",
+    );
+
+    expect(saved).toEqual({
+      auth: { OPENAI_API_KEY: "new-key" },
+      config: "new-config",
+      responsesCompatibility: { flattenNamespaces: true },
+      customGatewayOption: "keep-me",
+    });
+  });
+  it("keeps advanced settings alongside the current catalog speed and review fields", () => {
+    const catalog = {
+      models: [{ model: "gpt-example" }],
+      autoReviewModel: "gpt-example",
+      officialSpeedTiers: true,
+    };
+    const saved = mergeCodexSettingsConfigForSave(
+      {
+        responsesCompatibility: { normalizeEncryptedInclude: true },
+        modelCatalog: { models: [] },
+      },
+      {},
+      "config",
+      catalog,
+    );
+    expect(saved.modelCatalog).toEqual(catalog);
+    expect(saved.responsesCompatibility).toEqual({
+      normalizeEncryptedInclude: true,
+    });
+  });
+});
 
 describe("Codex wire API helpers", () => {
   it("recognizes Anthropic Messages aliases", () => {

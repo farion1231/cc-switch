@@ -8,6 +8,51 @@ const isPlainObject = (value: unknown): value is Record<string, any> => {
   return Object.prototype.toString.call(value) === "[object Object]";
 };
 
+// The guided form owns auth/config/catalog and their legacy endpoint/key
+// aliases. Keep independent options, but remove aliases the proxy would read
+// ahead of (or fall back to after) the newly saved canonical fields.
+export const mergeCodexSettingsConfigForSave = (
+  initialSettingsConfig: Record<string, unknown> | undefined,
+  auth: unknown,
+  config: string,
+  modelCatalog?: unknown,
+): Record<string, unknown> => {
+  const preserved = isPlainObject(initialSettingsConfig)
+    ? Object.fromEntries(
+        Object.entries(initialSettingsConfig).filter(
+          ([key]) =>
+            ![
+              "auth",
+              "config",
+              "modelCatalog",
+              "base_url",
+              "baseURL",
+              "apiKey",
+              "api_key",
+            ].includes(key),
+        ),
+      )
+    : {};
+
+  // Preserve unrelated environment options and leave the input untouched.
+  if (isPlainObject(preserved.env)) {
+    const env = { ...preserved.env };
+    delete env.OPENAI_API_KEY;
+    if (Object.keys(env).length > 0) {
+      preserved.env = env;
+    } else {
+      delete preserved.env;
+    }
+  }
+
+  return {
+    ...preserved,
+    auth,
+    config,
+    ...(modelCatalog === undefined ? {} : { modelCatalog }),
+  };
+};
+
 // ========== Codex base_url utils ==========
 
 const TOML_SECTION_HEADER_PATTERN =
