@@ -44,9 +44,15 @@ export interface SkillApps {
   zcode?: boolean;
 }
 
+export interface RepoDownloadOptions {
+  authHeader: string;
+  archivePath: string;
+}
+
 /** 设置了访问令牌的主机（读私有仓库用，令牌本身不经前端读回） */
 export interface SkillRepoTokens {
   hosts: string[];
+  options?: Record<string, RepoDownloadOptions>;
   /** 令牌存在系统凭据存储里；false 时存在本机仅自己可读的文件里 */
   secureStorage: boolean;
 }
@@ -352,8 +358,12 @@ export const skillsApi = {
   },
 
   /** 保存（覆盖）一台主机的访问令牌，返回规范化后的主机名 */
-  async setRepoToken(host: string, token: string): Promise<string> {
-    return await invoke("set_skill_repo_token", { host, token });
+  async setRepoToken(
+    host: string,
+    token: string,
+    options?: RepoDownloadOptions,
+  ): Promise<string> {
+    return await invoke("set_skill_repo_token", { host, token, options });
   },
 
   /** 删除一台主机的访问令牌，返回规范化后的主机名 */

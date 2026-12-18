@@ -334,7 +334,7 @@ async fn run_branch_fallback(
 ) -> (Result<String>, Vec<String>) {
     let mut attempted = Vec::new();
     let platform = SkillService::default_platform(&repo.host);
-    let result = SkillService::try_repo_branches(repo, platform, false, |url| {
+    let result = SkillService::try_repo_branches(repo, platform, None, |url| {
         let branch = url
             .rsplit('/')
             .next()
@@ -579,12 +579,12 @@ fn build_archive_url_targets_the_gitlab_api_on_the_configured_host() {
     );
     // 项目路径是一段，`/` 编码成 %2F；分支在查询参数里，带 `/` 也不会混进路径
     assert_eq!(
-        SkillService::build_archive_url(&repo, RepoPlatform::GitLab, "feature/env", false).unwrap(),
+        SkillService::build_archive_url(&repo, RepoPlatform::GitLab, "feature/env", None).unwrap(),
         "https://gitlab.example.com:8443/api/v4/projects/group%2Fsubgroup%2Fskills/repository/archive.zip?sha=feature%2Fenv"
     );
     // 分支名允许 `&` `=`，不能让它们变成额外的查询参数
     assert_eq!(
-        SkillService::build_archive_url(&repo, RepoPlatform::GitLab, "a&ref=b", false).unwrap(),
+        SkillService::build_archive_url(&repo, RepoPlatform::GitLab, "a&ref=b", None).unwrap(),
         "https://gitlab.example.com:8443/api/v4/projects/group%2Fsubgroup%2Fskills/repository/archive.zip?sha=a%26ref%3Db"
     );
     // GitHub 的地址不变
@@ -593,25 +593,117 @@ fn build_archive_url_targets_the_gitlab_api_on_the_configured_host() {
             &branch_fallback_repo("main"),
             RepoPlatform::GitHub,
             "main",
-            false,
+            None,
         )
         .unwrap(),
         "https://github.com/acme/skills/archive/refs/heads/main.zip"
     );
 }
 
+fn test_token(host: &str) -> RepoToken {
+    RepoToken {
+        host: host.to_string(),
+        value: "test-secret".into(),
+        options: None,
+    }
+}
+
+#[test]
+fn custom_archive_encodes_refs_and_limits_sensitive_headers_to_the_saved_origin() {
+    let repo = gitlab_repo("git.example.com:8443", "team/sub", "skills", "fix/a&b=1");
+    let token = RepoToken {
+        options: RepoDownloadOptions {
+            auth_header: "X-Auth-Token".into(),
+            archive_path: "/gitlab/api/v4/projects/{project}/repository/archive.zip?sha={ref}"
+                .into(),
+        }
+        .validated(&repo.host)
+        .unwrap(),
+        ..test_token(&repo.host)
+    };
+    let url =
+        SkillService::build_archive_url(&repo, RepoPlatform::GitLab, &repo.branch, Some(&token))
+            .unwrap();
+    assert_eq!(url, "https://git.example.com:8443/gitlab/api/v4/projects/team%2Fsub%2Fskills/repository/archive.zip?sha=fix%2Fa%26b%3D1");
+    let request = SkillService::archive_request(&url, Some(&token))
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(request.headers()["x-auth-token"], "test-secret");
+    assert!(request.headers()["x-auth-token"].is_sensitive());
+    assert!(!request.headers().contains_key("authorization"));
+    assert!(!format!("{request:?}").contains("test-secret"));
+    for other in [
+        "http://git.example.com:8443/",
+        "https://git.example.com/",
+        "https://other.example.com:8443/",
+    ] {
+        assert!(SkillService::archive_request(other, Some(&token)).is_err());
+    }
+}
+
+#[test]
+fn custom_archive_path_and_auth_header_work_independently() {
+    let repo = gitlab_repo("git.example.com", "team", "skills", "main");
+    let mut token = test_token(&repo.host);
+    for (header, path, expected_url, name, value) in [
+        (
+            "X-API-Key",
+            "",
+            "https://git.example.com/api/v4/projects/team%2Fskills/repository/archive.zip?sha=main",
+            "x-api-key",
+            "test-secret",
+        ),
+        (
+            "",
+            "/zip/{project}/{ref}.zip",
+            "https://git.example.com/zip/team%2Fskills/main.zip",
+            "authorization",
+            "Bearer test-secret",
+        ),
+    ] {
+        token.options = RepoDownloadOptions {
+            auth_header: header.into(),
+            archive_path: path.into(),
+        }
+        .validated(&repo.host)
+        .unwrap();
+        let url =
+            SkillService::build_archive_url(&repo, RepoPlatform::GitLab, "main", Some(&token))
+                .unwrap();
+        assert_eq!(url, expected_url);
+        let request = SkillService::archive_request(&url, Some(&token))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()[name], value);
+    }
+}
+
 #[test]
 fn authenticated_github_downloads_go_through_the_api_zipball() {
     let repo = branch_fallback_repo("main");
     assert_eq!(
-        SkillService::build_archive_url(&repo, RepoPlatform::GitHub, "feature/x", true).unwrap(),
+        SkillService::build_archive_url(
+            &repo,
+            RepoPlatform::GitHub,
+            "feature/x",
+            Some(&test_token(GITHUB_HOST))
+        )
+        .unwrap(),
         "https://api.github.com/repos/acme/skills/zipball/refs/heads/feature/x"
     );
     // GitLab、Gitea 带不带令牌都是同一个 API 地址
     let gitlab = gitlab_repo("gitlab.example.com", "group", "skills", "main");
     assert_eq!(
-        SkillService::build_archive_url(&gitlab, RepoPlatform::GitLab, "main", true).unwrap(),
-        SkillService::build_archive_url(&gitlab, RepoPlatform::GitLab, "main", false).unwrap(),
+        SkillService::build_archive_url(
+            &gitlab,
+            RepoPlatform::GitLab,
+            "main",
+            Some(&test_token("gitlab.example.com"))
+        )
+        .unwrap(),
+        SkillService::build_archive_url(&gitlab, RepoPlatform::GitLab, "main", None).unwrap(),
     );
 
     let ok = "https://api.github.com/repos/acme/skills/zipball/refs/heads/main";
@@ -678,7 +770,7 @@ async fn set_and_delete_repo_token_reprobe_the_platform() {
     let stale_epoch = service.credential_epoch.load(Ordering::SeqCst);
 
     let host = service
-        .set_repo_token("Git.Example.com", "tok_123")
+        .set_repo_token("Git.Example.com", "tok_123", None)
         .unwrap();
     assert_eq!(host, "git.example.com");
     assert!(!service.platform_cache.lock_recover().contains_key(&host));
@@ -698,10 +790,15 @@ async fn set_and_delete_repo_token_reprobe_the_platform() {
         Some(RepoPlatform::Gitea)
     );
     assert_eq!(
-        service.repo_token(&host).await.unwrap().as_deref(),
+        service
+            .repo_token(&host)
+            .await
+            .unwrap()
+            .map(|t| t.value)
+            .as_deref(),
         Some("tok_123")
     );
-    assert_eq!(service.repo_token("github.com").await.unwrap(), None);
+    assert!(service.repo_token("github.com").await.unwrap().is_none());
     assert_eq!(
         service.repo_token_list().unwrap().hosts,
         vec!["git.example.com".to_string()]
@@ -713,7 +810,7 @@ async fn set_and_delete_repo_token_reprobe_the_platform() {
         .insert(host.clone(), RepoPlatform::Gitea);
     service.delete_repo_token(&host).unwrap();
     assert!(!service.platform_cache.lock_recover().contains_key(&host));
-    assert_eq!(service.repo_token(&host).await.unwrap(), None);
+    assert!(service.repo_token(&host).await.unwrap().is_none());
     assert!(secrets.entries.lock_recover().is_empty());
 }
 
@@ -721,7 +818,7 @@ async fn set_and_delete_repo_token_reprobe_the_platform() {
 async fn branch_fallback_walks_gitlab_branches_on_404() {
     let repo = gitlab_repo("gitlab.com", "group/sub", "skills", "develop");
     let mut attempted = Vec::new();
-    let result = SkillService::try_repo_branches(&repo, RepoPlatform::GitLab, false, |url| {
+    let result = SkillService::try_repo_branches(&repo, RepoPlatform::GitLab, None, |url| {
         let found = url.ends_with("?sha=master");
         attempted.push(url);
         async move {
@@ -852,7 +949,7 @@ async fn platform_lookup_never_probes_github_and_reuses_what_it_learned() {
 #[test]
 fn build_archive_url_targets_the_gitea_api() {
     let build = |repo: &SkillRepo, branch: &str| {
-        SkillService::build_archive_url(repo, RepoPlatform::Gitea, branch, false)
+        SkillService::build_archive_url(repo, RepoPlatform::Gitea, branch, None)
     };
     let repo = gitlab_repo("git.example.com:3000", "team", "skills", "main");
     assert_eq!(
@@ -884,7 +981,7 @@ fn build_archive_url_targets_the_gitea_api() {
 async fn branch_fallback_walks_gitea_branches_on_404() {
     let repo = gitlab_repo("codeberg.org", "team", "skills", "develop");
     let mut attempted = Vec::new();
-    let result = SkillService::try_repo_branches(&repo, RepoPlatform::Gitea, false, |url| {
+    let result = SkillService::try_repo_branches(&repo, RepoPlatform::Gitea, None, |url| {
         let found = url.ends_with("/master.zip");
         attempted.push(url);
         async move {
@@ -4267,15 +4364,21 @@ fn build_git_info_refs_and_commit_archive_urls_validate_host_and_sha() {
         "https://github.com/acme/skills.git/info/refs?service=git-upload-pack"
     );
     assert_eq!(
-        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, sha, false).unwrap(),
+        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, sha, None).unwrap(),
         format!("https://github.com/acme/skills/archive/{sha}.zip")
     );
     assert_eq!(
-        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, sha, true).unwrap(),
+        SkillService::build_commit_archive_url(
+            &gh,
+            RepoPlatform::GitHub,
+            sha,
+            Some(&test_token(GITHUB_HOST))
+        )
+        .unwrap(),
         format!("https://api.github.com/repos/acme/skills/zipball/{sha}")
     );
     assert!(
-        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, "not-a-sha", false)
+        SkillService::build_commit_archive_url(&gh, RepoPlatform::GitHub, "not-a-sha", None)
             .is_err()
     );
 
@@ -4285,7 +4388,7 @@ fn build_git_info_refs_and_commit_archive_urls_validate_host_and_sha() {
         "https://gitlab.example.com:8443/group/sub/skills.git/info/refs?service=git-upload-pack"
     );
     assert_eq!(
-        SkillService::build_commit_archive_url(&gitlab, RepoPlatform::GitLab, sha, false).unwrap(),
+        SkillService::build_commit_archive_url(&gitlab, RepoPlatform::GitLab, sha, None).unwrap(),
         format!("https://gitlab.example.com:8443/api/v4/projects/group%2Fsub%2Fskills/repository/archive.zip?sha={sha}")
     );
     assert!(SkillService::build_git_info_refs_url(&repo("bad owner!", "skills", true)).is_err());

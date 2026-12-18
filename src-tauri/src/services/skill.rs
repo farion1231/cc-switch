@@ -21,7 +21,9 @@ use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
 use crate::config::get_app_config_dir;
 use crate::database::Database;
 use crate::error::format_skill_error;
-use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
+use crate::services::skill_repo_tokens::{
+    RepoDownloadOptions, RepoToken, RepoTokenList, RepoTokenStore,
+};
 
 mod backup;
 mod discovery;
