@@ -29,34 +29,68 @@ fn resolve_linux_app_path(
     }
 }
 
-/// 解析 Linux XDG autostart 目录（`$XDG_CONFIG_HOME/autostart` 或 `$HOME/.config/autostart`）。
+/// 按 FreeDesktop Desktop Entry 规范转义 `Exec` 中的可执行文件路径参数。
+/// `auto-launch 0.5` 会直接拼接 `Exec={app_path} {args}`，不加引号或转义；
+/// 当 AppImage 位于包含空格或特殊字符的路径下时会导致自启项失效。
 #[cfg(target_os = "linux")]
-fn resolve_linux_autostart_dir(
-    xdg_config_home: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-) -> Option<std::path::PathBuf> {
-    if let Some(xdg) = xdg_config_home {
-        let xdg_path = std::path::PathBuf::from(xdg);
-        if xdg_path.is_absolute() {
-            return Some(xdg_path.join("autostart"));
-        }
+fn escape_linux_desktop_exec_arg(arg: &str) -> String {
+    let field_escaped = arg.replace('%', "%%");
+    let needs_quoting = field_escaped.chars().any(|c| {
+        matches!(
+            c,
+            ' ' | '\t'
+                | '\n'
+                | '\r'
+                | '"'
+                | '\''
+                | '\\'
+                | '>'
+                | '<'
+                | '~'
+                | '|'
+                | '&'
+                | ';'
+                | '$'
+                | '*'
+                | '?'
+                | '#'
+                | '('
+                | ')'
+                | '`'
+        )
+    });
+
+    if !needs_quoting {
+        return field_escaped;
     }
 
-    home.filter(|h| !h.is_empty()).map(|h| {
-        std::path::PathBuf::from(h)
-            .join(".config")
-            .join("autostart")
-    })
+    let mut quoted = String::with_capacity(field_escaped.len() + 2);
+    quoted.push('"');
+    for c in field_escaped.chars() {
+        match c {
+            '"' | '`' | '$' | '\\' => {
+                quoted.push('\\');
+                quoted.push(c);
+            }
+            _ => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
-/// 确保 Linux XDG autostart 目录存在；`auto-launch 0.5` 在目录缺失时会直接报错。
+/// 解析 Linux 自启目录，与 `auto-launch 0.5` 保持一致（`dirs::home_dir().join(".config/autostart")`）。
+/// 注意：`auto-launch 0.5` 不读取 `XDG_CONFIG_HOME`，且仅调用 `fs::create_dir` 而非 `create_dir_all`。
+#[cfg(target_os = "linux")]
+fn resolve_linux_autostart_dir(home: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    home.filter(|h| !h.as_os_str().is_empty())
+        .map(|h| h.join(".config").join("autostart"))
+}
+
+/// 确保 Linux 自启目录存在；`auto-launch 0.5` 在 `~/.config` 或 `~/.config/autostart` 缺失时会报错。
 #[cfg(target_os = "linux")]
 fn ensure_linux_autostart_dir() -> Result<(), AppError> {
-    let dir = resolve_linux_autostart_dir(
-        std::env::var_os("XDG_CONFIG_HOME"),
-        std::env::var_os("HOME"),
-    );
-    if let Some(autostart_dir) = dir {
+    if let Some(autostart_dir) = resolve_linux_autostart_dir(dirs::home_dir()) {
         std::fs::create_dir_all(&autostart_dir).map_err(|e| {
             AppError::Message(format!(
                 "创建自启目录失败 ({}): {e}",
@@ -86,10 +120,15 @@ fn get_auto_launch() -> Result<AutoLaunch, AppError> {
 
     // 使用 AutoLaunchBuilder 消除平台差异
     // macOS: 使用 AppleScript 方式（默认），需要 .app bundle 路径
-    // Windows/Linux: 使用注册表/XDG autostart
+    // Windows/Linux: 使用注册表/autostart `.desktop`
+    #[cfg(target_os = "linux")]
+    let app_path_arg = escape_linux_desktop_exec_arg(&app_path.to_string_lossy());
+    #[cfg(not(target_os = "linux"))]
+    let app_path_arg = app_path.to_string_lossy().into_owned();
+
     let auto_launch = AutoLaunchBuilder::new()
         .set_app_name(app_name)
-        .set_app_path(&app_path.to_string_lossy())
+        .set_app_path(&app_path_arg)
         .build()
         .map_err(|e| AppError::Message(format!("创建 AutoLaunch 失败: {e}")))?;
 
@@ -190,24 +229,8 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn test_resolve_linux_autostart_dir_prefers_xdg_config_home() {
-        let dir = resolve_linux_autostart_dir(
-            Some(std::ffi::OsString::from("/custom/config")),
-            Some(std::ffi::OsString::from("/home/user")),
-        );
-        assert_eq!(
-            dir,
-            Some(std::path::PathBuf::from("/custom/config/autostart"))
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn test_resolve_linux_autostart_dir_ignores_relative_xdg_config_home() {
-        let dir = resolve_linux_autostart_dir(
-            Some(std::ffi::OsString::from("relative/config")),
-            Some(std::ffi::OsString::from("/home/user")),
-        );
+    fn test_resolve_linux_autostart_dir_uses_home_config() {
+        let dir = resolve_linux_autostart_dir(Some(std::path::PathBuf::from("/home/user")));
         assert_eq!(
             dir,
             Some(std::path::PathBuf::from("/home/user/.config/autostart"))
@@ -217,13 +240,30 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_resolve_linux_autostart_dir_none_when_unset() {
-        assert_eq!(resolve_linux_autostart_dir(None, None), None);
+        assert_eq!(resolve_linux_autostart_dir(None), None);
         assert_eq!(
-            resolve_linux_autostart_dir(
-                Some(std::ffi::OsString::new()),
-                Some(std::ffi::OsString::new())
-            ),
+            resolve_linux_autostart_dir(Some(std::path::PathBuf::new())),
             None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_escape_linux_desktop_exec_arg_plain_path() {
+        let path = "/home/user/Applications/CC-Switch.AppImage";
+        assert_eq!(escape_linux_desktop_exec_arg(path), path);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_escape_linux_desktop_exec_arg_spaces_and_special_chars() {
+        assert_eq!(
+            escape_linux_desktop_exec_arg("/home/user/My Apps/CC-Switch.AppImage"),
+            "\"/home/user/My Apps/CC-Switch.AppImage\""
+        );
+        assert_eq!(
+            escape_linux_desktop_exec_arg("/home/user/100%/app$1\"`\\.AppImage"),
+            "\"/home/user/100%%/app\\$1\\\"\\`\\\\.AppImage\""
         );
     }
 }
