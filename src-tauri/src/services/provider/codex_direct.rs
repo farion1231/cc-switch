@@ -14,6 +14,8 @@
 //! 3. [`run`]：拿写锁，读 live 的 `auth.json` 决定它的去向（见 `codex_login`），再按
 //!    盘上有没有登录定下路由表的 `requires_openai_auth`，一起提交。
 
+pub(crate) mod identity;
+use identity::Selection;
 use serde_json::{Map, Value};
 use toml_edit::{Item, Table, Value as TomlValue};
 
@@ -146,6 +148,8 @@ impl<'a> Owner<'a> {
 /// 拿写锁之前准备好的托管账号凭据和官方模型行。
 #[derive(Default)]
 pub(crate) struct Prepared {
+    previous: Option<Selection>,
+    selection: Option<Selection>,
     /// 目标托管账号和它的登录。
     target_login: Option<(String, Value)>,
     /// 要切走的托管账号，和采纳 CLI 轮换后记下的盘上 refresh token。
@@ -177,7 +181,21 @@ pub(crate) fn prepare(
     owner: &Owner<'_>,
     target: &Target<'_>,
 ) -> Result<Prepared, AppError> {
-    let target_account = target_account(target);
+    prepare_selection(manager, owner, target, None)
+}
+
+fn prepare_selection(
+    manager: &Arc<CodexOAuthManager>,
+    owner: &Owner<'_>,
+    target: &Target<'_>,
+    requested: Option<Selection>,
+) -> Result<Prepared, AppError> {
+    let previous = identity::current()?;
+    let selection = identity::resolve(previous.as_ref(), target, requested)?;
+    let target_account = selection
+        .as_ref()
+        .and_then(|s| s.account.clone())
+        .or_else(|| target_account(target));
     let target_login = match &target_account {
         Some(account) => Some((
             account.clone(),
@@ -185,9 +203,7 @@ pub(crate) fn prepare(
         )),
         None => None,
     };
-    let outgoing = match owner
-        .provider()
-        .and_then(managed_account)
+    let outgoing = match identity::account(previous.as_ref(), owner)
         .filter(|account| target_account.as_ref() != Some(account))
     {
         Some(account) => {
@@ -200,6 +216,8 @@ pub(crate) fn prepare(
         None => None,
     };
     Ok(Prepared {
+        previous,
+        selection,
         target_login,
         outgoing,
         ..Prepared::default()
@@ -396,6 +414,7 @@ fn preserve_login(op_name: &str) -> bool {
 
 fn auth_target<'a>(goal: &'a AuthGoal, op_name: &str) -> AuthTarget<'a> {
     match goal {
+        AuthGoal::NoLogin => AuthTarget::ThirdParty { preserve: false },
         AuthGoal::ThirdParty => AuthTarget::ThirdParty {
             preserve: preserve_login(op_name),
         },
@@ -559,6 +578,7 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
 /// `auth.json` 的去向（拥有所有权的版本，[`run`] 里转成 `codex_login::AuthTarget`）。
 #[derive(Debug, Clone)]
 enum AuthGoal {
+    NoLogin,
     ThirdParty,
     /// 代理的第三方路由，或者没有直连供应商：不动原生登录，只清托管账号的登录。
     KeepNative,
@@ -637,6 +657,14 @@ pub(crate) fn plan(
             let auth = match &managed_login {
                 Some(login) => AuthGoal::Managed(login.clone()),
                 None if official => AuthGoal::Official(row_auth(provider)),
+                None if prepared
+                    .selection
+                    .as_ref()
+                    .is_some_and(|s| s.official.is_some()) =>
+                {
+                    AuthGoal::Official(Value::Null)
+                }
+                None if prepared.selection.is_some() => AuthGoal::NoLogin,
                 None => AuthGoal::ThirdParty,
             };
             match &projection.route {
@@ -1312,6 +1340,23 @@ pub(crate) fn run_with_edits(
         now: chrono::Utc::now().timestamp(),
     });
     let config_text = read_config_text();
+    if let Some(selection) = &prepared.selection {
+        if !auth_readable
+            || !matches!(
+                codex_config_auth_store_mode(&config_text),
+                CodexAuthStoreMode::File
+            )
+        {
+            return Err(AppError::Message(
+                "Remote identity requires readable file-based Codex authentication".into(),
+            ));
+        }
+        if selection.official.is_some() != auth_plan.login_on_disk {
+            return Err(AppError::Message(
+                "Sign in to ChatGPT on the local official card first".into(),
+            ));
+        }
+    }
     // 目录里的官方行是按拿锁前预测的登录取的：实际的目标登录换了人（Codex 恰好重新登录、
     // settle 补完了上一次操作），就停下，什么都不写。不能换成别的来源：目录已经算进契约。
     // 钥匙串用取完官方行后读到的那次（见 `prepare_official_rows`），不在锁里读。
@@ -1455,10 +1500,36 @@ pub(crate) fn run_with_edits(
         });
     }
 
+    let identity_patch = identity::patch(prepared, store)?;
+    if let Some(patch) = &identity_patch {
+        changes.push(FileChange {
+            file: LiveFile::private(store.file(identity::FILE)),
+            patch,
+        });
+    }
     let report = write.run(op, &changes, pending);
     // 按磁盘上的实际内容记新启动的 Codex 会读到的目录：失败时可能已经发布了一部分。
     super::codex_client_catalog::observe(store);
     report
+}
+
+pub(super) fn write_selection(
+    db: &Database,
+    manager: &Arc<CodexOAuthManager>,
+    owner: Owner<'_>,
+    provider: &Provider,
+    choice: Selection,
+) -> Result<OperationReport, AppError> {
+    let target = Target::Direct(Some(provider));
+    let prepared = prepare_selection(manager, &owner, &target, Some(choice))?;
+    let planned = plan(db, &owner, &target, &prepared)?;
+    run(
+        db,
+        op::SWITCH,
+        planned,
+        &prepared,
+        PendingTarget::pointer(Some(provider.id.clone())),
+    )
 }
 
 /// 直连写入：`prepare` → `plan` → `run`。

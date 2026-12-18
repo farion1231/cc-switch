@@ -1,4 +1,16 @@
 {
+  "codexIdentity": {
+    "title": "원격 제어 및 모델 공급자",
+    "account": "원격 제어 계정",
+    "off": "원격 제어 사용 안 함",
+    "model": "모델 공급자",
+    "follow": "선택한 계정 사용",
+    "choose": "공급자 선택",
+    "apply": "적용",
+    "applied": "적용했습니다. Codex 데몬과 데스크톱 앱을 다시 시작하세요.",
+    "missing": "계정을 다시 선택하세요",
+    "help": "공식 카드를 선택하거나 원격 제어를 꺼서 로컬 로그인을 임시 저장하세요. 별도 공급자에는 자체 API 키 및 Responses 직접 연결이 필요합니다. 전환 전에 Codex를 종료하세요."
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI용 종합 지원 도구"

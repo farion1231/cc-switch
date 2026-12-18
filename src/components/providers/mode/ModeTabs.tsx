@@ -48,6 +48,7 @@ interface ModeTabsProps {
     disabled?: boolean;
     onChange: (enabled: boolean) => void;
   };
+  directSettings?: React.ReactNode;
   onOpenRouteSettings?: () => void;
   /** Codex 聚合页签上的「聚合设置」（子代理模型、经典子代理） */
   onOpenStackSettings?: () => void;
@@ -66,6 +67,7 @@ export function ModeTabs({
   view,
   onView,
   failover,
+  directSettings,
   onOpenRouteSettings,
   onOpenStackSettings,
   searchSlotRef,
@@ -163,6 +165,7 @@ export function ModeTabs({
           </label>
         </HoverTip>
       )}
+      {directSettings}
       {onOpenRouteSettings && (
         <HoverTip content={t("mode.routeSettings")}>
           <Button

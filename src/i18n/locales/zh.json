@@ -1,4 +1,16 @@
 {
+  "codexIdentity": {
+    "title": "远控与模型来源",
+    "account": "远控账号",
+    "off": "无远控",
+    "model": "模型供应商",
+    "follow": "跟随远控账号",
+    "choose": "选择独立供应商",
+    "apply": "应用组合",
+    "applied": "已应用。请重启 Codex 后台服务和桌面端。",
+    "missing": "账号不可用，请重新选择",
+    "help": "选择官方卡片作为登录身份，或选无远控以暂存本机登录。独立供应商须使用自有密钥和 Responses 直连。更换身份前请先退出 Codex。"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI 全方位辅助工具"

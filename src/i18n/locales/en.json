@@ -1,4 +1,16 @@
 {
+  "codexIdentity": {
+    "title": "Remote Control and model source",
+    "account": "Remote Control account",
+    "off": "No Remote Control",
+    "model": "Model provider",
+    "follow": "Use the selected account",
+    "choose": "Choose a provider",
+    "apply": "Apply",
+    "applied": "Applied. Restart the Codex daemon and desktop app.",
+    "missing": "Account unavailable. Select again.",
+    "help": "Select an official card or disable Remote Control to park your local login. A separate provider needs its own API key and direct Responses support. Quit Codex before switching identities."
+  },
   "app": {
     "title": "CC Switch",
     "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI"

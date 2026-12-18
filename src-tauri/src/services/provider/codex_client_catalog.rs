@@ -329,7 +329,18 @@ fn current_login_fingerprint() -> Option<String> {
     if codex_config_auth_store_mode(&read_config_text()) != CodexAuthStoreMode::File {
         return None;
     }
-    let bytes = std::fs::read(get_codex_auth_path()).ok()?;
+    let bytes = match std::fs::read(get_codex_auth_path()) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Only an explicit sign-out is a known identity; a missing file alone is ambiguous.
+            return super::codex_direct::identity::current()
+                .ok()
+                .flatten()
+                .filter(|choice| choice.official.is_none())
+                .map(|_| sha256_hex(b"codex-direct:signed-out"));
+        }
+        Err(_) => return None,
+    };
     let auth: Value = serde_json::from_slice(&bytes).ok()?;
     let account = auth.pointer("/tokens/account_id")?.as_str()?;
     if account.trim().is_empty() {
@@ -1009,6 +1020,39 @@ mod tests {
                 unverified: false
             })
         );
+    }
+
+    #[test]
+    #[serial]
+    fn explicit_sign_out_invalidates_an_existing_daemon_even_with_the_same_catalog() {
+        let scope = Scope::new();
+        let store = scope.store();
+        let clock = Arc::new(AtomicU64::new(1_000_000));
+        let table = Arc::new(Mutex::new(String::new()));
+        let restarted = Arc::new(AtomicBool::new(false));
+        fake_env(clock.clone(), table.clone(), restarted.clone());
+        point_at_catalog(None);
+        write_file_login("a");
+        observe(&store);
+        clock.store(1_100_000, Ordering::SeqCst);
+        write_daemon_pid(59013);
+        *table.lock().unwrap() = format!("59013 00:30 {DAEMON} app-server --managed-daemon");
+        std::fs::remove_file(get_codex_auth_path()).unwrap();
+        assert_eq!(stale_clients(&store, false), None);
+        std::fs::write(
+            store.file("codex-direct-identity.json"),
+            r#"{"model":"relay","official":null}"#,
+        )
+        .unwrap();
+        observe(&store);
+        let notice = stale_clients(&store, false).unwrap();
+        assert!(notice.daemon && notice.auth);
+        assert!(!restarted.load(Ordering::SeqCst));
+        clock.store(1_200_000, Ordering::SeqCst);
+        assert_eq!(stale_clients(&store, false), None);
+        write_file_login("a");
+        observe(&store);
+        assert!(stale_clients(&store, false).unwrap().auth);
     }
 
     #[test]

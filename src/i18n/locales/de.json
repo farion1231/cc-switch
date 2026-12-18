@@ -1,4 +1,16 @@
 {
+  "codexIdentity": {
+    "title": "Fernsteuerung und Modellquelle",
+    "account": "Konto für Fernsteuerung",
+    "off": "Keine Fernsteuerung",
+    "model": "Modellanbieter",
+    "follow": "Gewähltes Konto verwenden",
+    "choose": "Anbieter wählen",
+    "apply": "Anwenden",
+    "applied": "Übernommen. Codex-Daemon und Desktop-App neu starten.",
+    "missing": "Konto nicht verfügbar. Bitte neu wählen.",
+    "help": "Offizielle Karte wählen oder Fernsteuerung deaktivieren, um die lokale Anmeldung zwischenzuspeichern. Andere Anbieter benötigen einen eigenen API-Schlüssel und direkten Responses-Zugriff. Codex vor dem Wechsel beenden."
+  },
   "app": {
     "title": "CC Switch",
     "description": "Der All-in-One-Assistent für Claude Code, Codex & Gemini CLI"
