@@ -337,23 +337,36 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
                 );
                 const prevLaunchOnStartup =
                   prevSettings?.launchOnStartup ?? false;
-                const revertedPayload: Settings = {
-                  ...payload,
-                  launchOnStartup: prevLaunchOnStartup,
-                };
-                try {
-                  await saveMutation.mutateAsync(revertedPayload);
-                  latestAutoSaveRef.current = {
-                    ...mergedSettings,
+                const latestPersisted =
+                  lastPersistedRef.current ??
+                  queryClient.getQueryData<Settings>(["settings"]) ??
+                  payload;
+                // 若并发保存已再次修改了 launchOnStartup，则不再覆盖更新的值
+                if (
+                  latestPersisted.launchOnStartup === payload.launchOnStartup
+                ) {
+                  const revertedPayload: Settings = {
+                    ...latestPersisted,
                     launchOnStartup: prevLaunchOnStartup,
                   };
-                  lastPersistedRef.current = revertedPayload;
-                  updateSettings({ launchOnStartup: prevLaunchOnStartup });
-                } catch (revertError) {
-                  console.error(
-                    "Failed to revert launchOnStartup:",
-                    revertError,
-                  );
+                  const revertedAutoSave = {
+                    ...(latestAutoSaveRef.current ?? latestPersisted),
+                    launchOnStartup: prevLaunchOnStartup,
+                  };
+                  try {
+                    await saveMutation.mutateAsync(revertedPayload);
+                    latestAutoSaveRef.current = revertedAutoSave;
+                    lastPersistedRef.current = revertedPayload;
+                    updateSettings({ launchOnStartup: prevLaunchOnStartup });
+                  } catch (revertError) {
+                    latestAutoSaveRef.current = revertedAutoSave;
+                    updateSettings({ launchOnStartup: prevLaunchOnStartup });
+                    console.error(
+                      "Failed to revert launchOnStartup:",
+                      revertError,
+                    );
+                    throw revertError;
+                  }
                 }
               }
             }
@@ -500,16 +513,25 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
               }),
             );
             const prevLaunchOnStartup = prevSettings?.launchOnStartup ?? false;
-            const revertedPayload: Settings = {
-              ...payload,
-              launchOnStartup: prevLaunchOnStartup,
-            };
-            try {
-              await saveMutation.mutateAsync(revertedPayload);
-              lastPersistedRef.current = revertedPayload;
-              updateSettings({ launchOnStartup: prevLaunchOnStartup });
-            } catch (revertError) {
-              console.error("Failed to revert launchOnStartup:", revertError);
+            const latestPersisted =
+              lastPersistedRef.current ??
+              queryClient.getQueryData<Settings>(["settings"]) ??
+              payload;
+            // 若并发保存已再次修改了 launchOnStartup，则不再覆盖更新的值
+            if (latestPersisted.launchOnStartup === payload.launchOnStartup) {
+              const revertedPayload: Settings = {
+                ...latestPersisted,
+                launchOnStartup: prevLaunchOnStartup,
+              };
+              try {
+                await saveMutation.mutateAsync(revertedPayload);
+                lastPersistedRef.current = revertedPayload;
+                updateSettings({ launchOnStartup: prevLaunchOnStartup });
+              } catch (revertError) {
+                updateSettings({ launchOnStartup: prevLaunchOnStartup });
+                console.error("Failed to revert launchOnStartup:", revertError);
+                throw revertError;
+              }
             }
           }
         }
