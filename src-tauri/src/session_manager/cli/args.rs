@@ -1,0 +1,475 @@
+//! 参数解析（手写，不引入 clap，决策 D21）。
+//!
+//! 全局参数（`--config-dir`、`--json`、`--jsonl`、`-h/--help`、`--version`）可以出现在任何位置；
+//! 第一个不是参数的词是子命令，子命令的参数跟在它后面。参数值写成 `--limit 5` 或 `--limit=5`；
+//! `--` 之后的词一律当作位置参数（查询以 `-` 开头时用）。
+
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
+
+use super::super::search::SearchRank;
+use super::output::{CliError, Format};
+
+/// `list --limit` 的默认值
+pub(crate) const LIST_DEFAULT_LIMIT: usize = 50;
+/// `search --limit` 的默认值
+pub(crate) const SEARCH_DEFAULT_LIMIT: usize = 20;
+/// `search --limit` 的上限
+pub(crate) const SEARCH_MAX_LIMIT: usize = 200;
+/// `search --sync-timeout` 的默认值
+pub(crate) const DEFAULT_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) const HELP: &str = "\
+cc-switch-sessions: search and list the local session history of AI coding agents.
+Output is JSON (or JSONL); see docs/agent-skills/cc-switch-sessions/SKILL.md.
+
+Usage: cc-switch-sessions [global options] <command> [options]
+
+Commands:
+  list                 List sessions from the saved session list
+  sync                 Rescan sessions and update the index
+  search <query>       Search message text (substring match)
+
+Global options:
+  --config-dir <dir>   CC Switch config directory (default: same as the app)
+  --json               Print one JSON document (default)
+  --jsonl              Print one JSON object per line, the summary last
+  -h, --help           Print this help
+  --version            Print the version
+
+list options:
+  --provider <id>      Only this provider (repeatable)
+  --project <dir>      Project directory or one below it (relative to the current directory)
+  --since <time>       Active at or after: RFC 3339, YYYY-MM-DD, or 30m / 24h / 7d ago
+  --until <time>       Active at or before (same formats)
+  --limit <n>          At most n sessions (default 50)
+  --refresh            Rescan before listing
+
+search options:
+  --provider, --project, --since, --until   As for list
+  --limit <n>          At most n sessions (default 20, at most 200)
+  --rank <recent|bm25> Session order (default recent)
+  --exclude-session <id>   Skip the session with this id or source path (repeatable)
+  --no-sync            Do not update the index before searching
+  --sync-timeout <s>   Time limit for updating the index first (default 10)
+";
+
+/// 解析结果
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Parsed {
+    Help,
+    Version,
+    Run(Invocation),
+}
+
+/// 一次要执行的调用
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Invocation {
+    /// `--config-dir`，相对路径已按当前目录解析
+    pub config_dir: Option<PathBuf>,
+    pub format: Format,
+    pub command: Command,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Command {
+    List(ListArgs),
+    Sync,
+    Search(SearchArgs),
+}
+
+/// `list` 与 `search` 共有的过滤条件
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Filters {
+    /// `None` 为全部来源
+    pub providers: Option<Vec<String>>,
+    /// 已解析成绝对路径的项目目录
+    pub project: Option<String>,
+    /// 毫秒
+    pub since: Option<i64>,
+    /// 毫秒
+    pub until: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ListArgs {
+    pub filters: Filters,
+    pub limit: usize,
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SearchArgs {
+    pub query: String,
+    pub filters: Filters,
+    pub limit: usize,
+    pub rank: SearchRank,
+    pub exclude_sessions: Vec<String>,
+    pub no_sync: bool,
+    pub sync_timeout: Duration,
+}
+
+/// 解析时用到的外部状态
+pub(crate) struct ParseContext<'a> {
+    /// 当前目录；取不到时相对路径报 `usage`
+    pub cwd: Option<&'a Path>,
+    /// 现在（毫秒），相对时间从它往前算
+    pub now_ms: i64,
+}
+
+/// 认识的参数：名字、是否带值
+const OPTIONS: &[(&str, bool)] = &[
+    ("--config-dir", true),
+    ("--json", false),
+    ("--jsonl", false),
+    ("--provider", true),
+    ("--project", true),
+    ("--since", true),
+    ("--until", true),
+    ("--limit", true),
+    ("--refresh", false),
+    ("--rank", true),
+    ("--exclude-session", true),
+    ("--no-sync", false),
+    ("--sync-timeout", true),
+];
+
+/// 各子命令接受的参数（全局参数之外）
+const LIST_OPTIONS: &[&str] = &[
+    "--provider",
+    "--project",
+    "--since",
+    "--until",
+    "--limit",
+    "--refresh",
+];
+const SEARCH_OPTIONS: &[&str] = &[
+    "--provider",
+    "--project",
+    "--since",
+    "--until",
+    "--limit",
+    "--rank",
+    "--exclude-session",
+    "--no-sync",
+    "--sync-timeout",
+];
+/// 可以重复给的参数
+const REPEATABLE: &[&str] = &["--provider", "--exclude-session"];
+
+/// 切分好的命令行：子命令、位置参数、按出现顺序的参数
+struct Tokens {
+    subcommand: Option<String>,
+    positionals: Vec<String>,
+    options: Vec<(&'static str, Option<String>)>,
+}
+
+impl Tokens {
+    fn values(&self, name: &str) -> Vec<String> {
+        self.options
+            .iter()
+            .filter(|(option, _)| *option == name)
+            .filter_map(|(_, value)| value.clone())
+            .collect()
+    }
+
+    fn single(&self, name: &str) -> Option<String> {
+        self.values(name).pop()
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.options.iter().any(|(option, _)| *option == name)
+    }
+}
+
+pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Parsed, CliError> {
+    // 帮助与版本优先：带着它们的命令行即使别处有错也照样输出帮助
+    for arg in args.iter().take_while(|arg| *arg != "--") {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Parsed::Help),
+            "--version" => return Ok(Parsed::Version),
+            _ => {}
+        }
+    }
+    let tokens = tokenize(args)?;
+    let format = match (tokens.flag("--json"), tokens.flag("--jsonl")) {
+        (true, true) => {
+            return Err(CliError::usage(
+                "--json and --jsonl cannot be used together",
+            ))
+        }
+        (_, true) => Format::Jsonl,
+        _ => Format::Json,
+    };
+    let config_dir = tokens
+        .single("--config-dir")
+        .map(|dir| resolve_dir("--config-dir", &dir, context.cwd))
+        .transpose()?;
+    let Some(subcommand) = tokens.subcommand.clone() else {
+        return Err(CliError::usage(
+            "missing command; expected one of: list, sync, search",
+        ));
+    };
+    let allowed: &[&str] = match subcommand.as_str() {
+        "list" => LIST_OPTIONS,
+        "sync" => &[],
+        "search" => SEARCH_OPTIONS,
+        other => {
+            return Err(CliError::usage(format!(
+                "unknown command `{other}`; expected one of: list, sync, search"
+            )))
+        }
+    };
+    for (option, _) in &tokens.options {
+        let global = matches!(*option, "--config-dir" | "--json" | "--jsonl");
+        if !global && !allowed.contains(option) {
+            return Err(CliError::usage(format!(
+                "{option} is not an option of `{subcommand}`"
+            )));
+        }
+    }
+    let command = match subcommand.as_str() {
+        "list" => {
+            expect_positionals(&tokens, &subcommand, 0)?;
+            Command::List(ListArgs {
+                filters: filters(&tokens, context)?,
+                limit: limit(&tokens, LIST_DEFAULT_LIMIT)?,
+                refresh: tokens.flag("--refresh"),
+            })
+        }
+        "sync" => {
+            expect_positionals(&tokens, &subcommand, 0)?;
+            Command::Sync
+        }
+        _ => {
+            expect_positionals(&tokens, &subcommand, 1)?;
+            let query = tokens.positionals[0].clone();
+            if query.trim().is_empty() {
+                return Err(CliError::usage("the search query is empty"));
+            }
+            let rank = match tokens.single("--rank").as_deref() {
+                None | Some("recent") => SearchRank::Recent,
+                Some("bm25") => SearchRank::Bm25,
+                Some(other) => {
+                    return Err(CliError::usage(format!(
+                        "invalid --rank `{other}`; expected recent or bm25"
+                    )))
+                }
+            };
+            let sync_timeout = match tokens.single("--sync-timeout") {
+                None => DEFAULT_SYNC_TIMEOUT,
+                Some(raw) => parse_seconds(&raw).ok_or_else(|| {
+                    CliError::usage(format!(
+                        "invalid --sync-timeout `{raw}`; expected a number of seconds"
+                    ))
+                })?,
+            };
+            Command::Search(SearchArgs {
+                query,
+                filters: filters(&tokens, context)?,
+                limit: limit(&tokens, SEARCH_DEFAULT_LIMIT)?.min(SEARCH_MAX_LIMIT),
+                rank,
+                exclude_sessions: tokens.values("--exclude-session"),
+                no_sync: tokens.flag("--no-sync"),
+                sync_timeout,
+            })
+        }
+    };
+    Ok(Parsed::Run(Invocation {
+        config_dir,
+        format,
+        command,
+    }))
+}
+
+fn tokenize(args: Vec<String>) -> Result<Tokens, CliError> {
+    let mut tokens = Tokens {
+        subcommand: None,
+        positionals: Vec::new(),
+        options: Vec::new(),
+    };
+    let mut args = args.into_iter();
+    let mut rest_positional = false;
+    while let Some(arg) = args.next() {
+        let is_option = !rest_positional && arg.starts_with('-') && arg != "-";
+        if !is_option {
+            if tokens.subcommand.is_none() {
+                tokens.subcommand = Some(arg);
+            } else {
+                tokens.positionals.push(arg);
+            }
+            continue;
+        }
+        if arg == "--" {
+            rest_positional = true;
+            continue;
+        }
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) => (name.to_string(), Some(value.to_string())),
+            None => (arg.clone(), None),
+        };
+        let Some(&(name, takes_value)) = OPTIONS.iter().find(|(known, _)| *known == name) else {
+            return Err(CliError::usage(format!("unknown option {name}")));
+        };
+        let value = if takes_value {
+            match inline {
+                Some(value) => Some(value),
+                None => Some(
+                    args.next()
+                        .ok_or_else(|| CliError::usage(format!("{name} needs a value")))?,
+                ),
+            }
+        } else {
+            if inline.is_some() {
+                return Err(CliError::usage(format!("{name} does not take a value")));
+            }
+            None
+        };
+        if !REPEATABLE.contains(&name) && tokens.options.iter().any(|(seen, _)| *seen == name) {
+            return Err(CliError::usage(format!("{name} is given more than once")));
+        }
+        tokens.options.push((name, value));
+    }
+    Ok(tokens)
+}
+
+fn expect_positionals(tokens: &Tokens, subcommand: &str, count: usize) -> Result<(), CliError> {
+    match tokens.positionals.len() {
+        n if n == count => Ok(()),
+        0 => Err(CliError::usage(format!(
+            "missing <query> for `{subcommand}`"
+        ))),
+        _ => Err(CliError::usage(format!(
+            "unexpected argument `{}` for `{subcommand}`",
+            tokens.positionals[count]
+        ))),
+    }
+}
+
+fn filters(tokens: &Tokens, context: &ParseContext<'_>) -> Result<Filters, CliError> {
+    let providers = tokens.values("--provider");
+    Ok(Filters {
+        providers: (!providers.is_empty()).then_some(providers),
+        project: tokens
+            .single("--project")
+            .map(|dir| {
+                resolve_dir("--project", &dir, context.cwd)
+                    .map(|path| path.to_string_lossy().into_owned())
+            })
+            .transpose()?,
+        since: time_option(tokens, "--since", context.now_ms)?,
+        until: time_option(tokens, "--until", context.now_ms)?,
+    })
+}
+
+fn limit(tokens: &Tokens, default: usize) -> Result<usize, CliError> {
+    match tokens.single("--limit") {
+        None => Ok(default),
+        Some(raw) => raw
+            .parse::<usize>()
+            .ok()
+            .filter(|_| raw.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| {
+                CliError::usage(format!(
+                    "invalid --limit `{raw}`; expected a non-negative integer"
+                ))
+            }),
+    }
+}
+
+fn time_option(tokens: &Tokens, name: &str, now_ms: i64) -> Result<Option<i64>, CliError> {
+    tokens
+        .single(name)
+        .map(|raw| {
+            parse_time(&raw, now_ms).ok_or_else(|| {
+                CliError::usage(format!(
+                    "invalid {name} `{raw}`; expected RFC 3339 (2026-03-06T21:50:00Z), \
+                     YYYY-MM-DD, or a relative time such as 30m, 24h, 7d"
+                ))
+            })
+        })
+        .transpose()
+}
+
+/// 时间参数的三种写法，结果是毫秒时间戳：
+///
+/// - RFC 3339，带时区：`2026-03-06T21:50:00Z`、`2026-03-06T21:50:00+08:00`
+/// - `YYYY-MM-DD`：本地时区当天 0 点
+/// - 相对值 `<n>m` / `<n>h` / `<n>d`：`now_ms` 往前这么久
+pub(crate) fn parse_time(raw: &str, now_ms: i64) -> Option<i64> {
+    let raw = raw.trim();
+    if let Ok(time) = DateTime::parse_from_rfc3339(raw) {
+        return Some(time.timestamp_millis());
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        let midnight = date.and_hms_opt(0, 0, 0)?;
+        return Local
+            .from_local_datetime(&midnight)
+            .earliest()
+            .map(|time| time.timestamp_millis());
+    }
+    let unit_ms: i64 = match raw.chars().last()? {
+        'm' => 60_000,
+        'h' => 3_600_000,
+        'd' => 86_400_000,
+        _ => return None,
+    };
+    let digits = &raw[..raw.len() - 1];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let amount: i64 = digits.parse().ok()?;
+    now_ms.checked_sub(amount.checked_mul(unit_ms)?)
+}
+
+/// 非负的秒数，可带小数
+fn parse_seconds(raw: &str) -> Option<Duration> {
+    let seconds: f64 = raw.trim().parse().ok()?;
+    if !seconds.is_finite() || seconds < 0.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(seconds).ok()
+}
+
+/// 目录参数：相对路径按当前目录解析，再按字面整理（去掉 `.`、按 `..` 回退、去掉结尾分隔符）；
+/// 不跟随符号链接，不要求目录存在。
+fn resolve_dir(name: &str, raw: &str, cwd: Option<&Path>) -> Result<PathBuf, CliError> {
+    if raw.trim().is_empty() {
+        return Err(CliError::usage(format!("{name} needs a directory")));
+    }
+    let path = Path::new(raw);
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.ok_or_else(|| {
+            CliError::usage(format!(
+                "{name} `{raw}` is relative but the current directory is unavailable"
+            ))
+        })?
+        .join(path)
+    };
+    Ok(normalize_lexically(&absolute))
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // 根之上没有可退的
+                let at_root = matches!(
+                    normalized.components().next_back(),
+                    None | Some(Component::RootDir | Component::Prefix(_))
+                );
+                if !at_root {
+                    normalized.pop();
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}

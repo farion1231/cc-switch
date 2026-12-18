@@ -137,8 +137,6 @@ pub struct WriteGrant {
     _lease: ProcessLease,
 }
 
-// CLI（T09）接入前只有测试使用
-#[cfg_attr(not(test), allow(dead_code))]
 impl WriteGrant {
     /// 持有这份写入权时的 [`Access`]。租约在本进程里共享，打开索引、迁移时直接共用，不等待
     pub fn access(&self) -> Access {
@@ -149,8 +147,6 @@ impl WriteGrant {
 }
 
 /// 非 GUI 调用方的写入判定结果
-// CLI（T09）接入前只有测试读取它的内容
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum WriteDecision {
     /// 不打开写连接，不做建表、迁移、同步、检查点
     ReadOnly(ReadOnlyReason),
@@ -158,6 +154,7 @@ pub enum WriteDecision {
     Writer(WriteGrant),
 }
 
+// CLI 按判定结果分支处理，只有测试直接取它的 Access
 #[cfg_attr(not(test), allow(dead_code))]
 impl WriteDecision {
     /// 按判定结果写入时用的 [`Access`]
@@ -172,8 +169,6 @@ impl WriteDecision {
 /// 非 GUI 调用方需要写索引前调用（spec「CLI 的写入判定」流程图）：心跳新鲜就只读；否则在
 /// [`WRITER_LEASE_WAIT`] 内取写入租约，取不到按只读（[`ReadOnlyReason::Busy`]）；取得后再读
 /// 一次心跳，这时新鲜就释放租约、只读。格式版本更高时报 [`IndexError::Newer`]。
-// CLI（T09）接入前没有调用方；测试走 decide_write_at
-#[allow(dead_code)]
 pub fn decide_write() -> Result<WriteDecision, IndexError> {
     decide_write_at(&search::index_path(), WRITER_LEASE_WAIT, now_ms, || {})
 }

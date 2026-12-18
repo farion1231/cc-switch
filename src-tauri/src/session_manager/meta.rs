@@ -48,8 +48,6 @@ pub struct MetaFilter {
 }
 
 /// 读到的持久化列表
-// GUI 的读取命令（T08）与 CLI（T09）接入前只有测试读它的字段
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Default)]
 pub struct MetaList {
     /// 按活跃时间降序（`last_active_at`，取不到用 `created_at`，都没有的排最后），截断到 `limit`
@@ -62,7 +60,6 @@ pub struct MetaList {
 
 impl MetaList {
     /// `sessions` 只是符合条件的一部分（被 `limit` 截断）
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn truncated(&self) -> bool {
         self.total > self.sessions.len()
     }
@@ -94,8 +91,6 @@ pub(super) fn meta_table() -> &'static KnownTable {
 
 /// 读持久化的会话列表（只读连接，不看开关，不创建库文件）。库文件不存在、或还没有
 /// `session_meta` 表时返回空列表；格式版本更高时返回 [`IndexError::Newer`]。
-// GUI 的读取命令（T08）与 CLI（T09）接入前没有调用方；测试走 read_sessions_at
-#[allow(dead_code)]
 pub fn read_sessions(filter: &MetaFilter) -> Result<MetaList, IndexError> {
     read_sessions_at(&search::index_path(), filter)
 }

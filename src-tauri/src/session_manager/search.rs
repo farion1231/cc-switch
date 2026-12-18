@@ -1869,8 +1869,6 @@ pub fn try_search(
 /// 必要时建库、迁移、修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
 /// [`IndexError::NotBuilt`]。「搜索消息正文」开关关闭时报 [`IndexError::Disabled`]，
 /// 不返回空结果（D18）；格式版本更高时报 [`IndexError::Newer`]。
-// CLI（T09）接入前没有调用方
-#[allow(dead_code)]
 pub fn search_filtered(
     query: &str,
     filter: &SearchFilter,
@@ -2263,8 +2261,6 @@ impl Interrupts {
 /// 就停下（[`SyncEnd::TimedOut`]）；正在处理的来源不会被打断。中途停下时已写入的来源保留，
 /// `content_synced_at` 不更新。开关关闭时报 [`IndexError::Disabled`]，格式版本更高时报
 /// [`IndexError::Newer`]，本进程已有一轮同步在跑时报 [`IndexError::Busy`]。
-// CLI（T09）接入前没有调用方；测试经 sync_round_in 覆盖它的各个部分
-#[allow(dead_code)]
 pub fn sync_blocking(
     _grant: &super::ownership::WriteGrant,
     deadline: Option<Instant>,

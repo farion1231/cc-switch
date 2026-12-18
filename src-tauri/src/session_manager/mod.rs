@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod cli;
 pub mod content;
 #[cfg(windows)]
 pub(crate) mod hermes_wsl;
@@ -106,37 +107,51 @@ pub(crate) struct SessionScan {
     pub complete_providers: HashSet<String>,
 }
 
+/// 交给下一次正文同步复用的扫描结果（见 [`scan_for_index`]）。CLI 自己扫描、写完元数据快照
+/// 之后调用，紧接着的同步就不再扫描一遍，也不会再以 GUI 的写入权写一次快照。
+fn offer_scan_to_index(scan: SessionScan) {
+    *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
+}
+
+type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
+
+/// 参与完整扫描的来源，按扫描结果里的顺序
+const SCANNERS: [(&str, Scanner); 18] = [
+    ("codex", codex::scan_sessions_with_status),
+    ("claude", claude::scan_sessions_with_status),
+    ("opencode", opencode::scan_sessions_with_status),
+    ("openclaw", openclaw::scan_sessions_with_status),
+    ("gemini", gemini::scan_sessions_with_status),
+    ("hermes", hermes::scan_sessions_with_status),
+    ("grokbuild", grokbuild::scan_sessions_with_status),
+    ("pi", pi::scan_sessions_with_status),
+    ("omp", omp::scan_sessions_with_status),
+    ("mcode", mcode::scan_sessions_with_status),
+    ("copilot", copilot::scan_sessions_with_status),
+    // 国际版和国内版的会话都归在 qoder 下
+    ("qoder", qoder::scan_sessions_with_status),
+    // 以下来源的扫描还不报告读取失败，按完整处理
+    ("kimi", |_| kimi::scan_sessions()),
+    ("dsh", |_| dsh::scan_sessions()),
+    ("agy", |_| agy::scan_sessions()),
+    ("workbuddy", |_| workbuddy::scan_sessions()),
+    ("codebuddy", |_| codebuddy::scan_sessions()),
+    ("zcode", |_| zcode::scan_sessions()),
+];
+
+/// 完整扫描涉及的全部来源 id（与 [`scan_sessions_with_status`] 用的是同一张表）
+pub(crate) fn scanned_providers() -> impl Iterator<Item = &'static str> {
+    SCANNERS.iter().map(|(provider, _)| *provider)
+}
+
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
-    type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 18] = [
-        ("codex", codex::scan_sessions_with_status),
-        ("claude", claude::scan_sessions_with_status),
-        ("opencode", opencode::scan_sessions_with_status),
-        ("openclaw", openclaw::scan_sessions_with_status),
-        ("gemini", gemini::scan_sessions_with_status),
-        ("hermes", hermes::scan_sessions_with_status),
-        ("grokbuild", grokbuild::scan_sessions_with_status),
-        ("pi", pi::scan_sessions_with_status),
-        ("omp", omp::scan_sessions_with_status),
-        ("mcode", mcode::scan_sessions_with_status),
-        ("copilot", copilot::scan_sessions_with_status),
-        // 国际版和国内版的会话都归在 qoder 下
-        ("qoder", qoder::scan_sessions_with_status),
-        // 以下来源的扫描还不报告读取失败，按完整处理
-        ("kimi", |_| kimi::scan_sessions()),
-        ("dsh", |_| dsh::scan_sessions()),
-        ("agy", |_| agy::scan_sessions()),
-        ("workbuddy", |_| workbuddy::scan_sessions()),
-        ("codebuddy", |_| codebuddy::scan_sessions()),
-        ("zcode", |_| zcode::scan_sessions()),
-    ];
     let mut scan = SessionScan {
         sessions: Vec::new(),
         complete_providers: HashSet::new(),
     };
     std::thread::scope(|scope| {
-        let handles: Vec<_> = scanners
+        let handles: Vec<_> = SCANNERS
             .into_iter()
             .map(|(provider, scanner)| {
                 (

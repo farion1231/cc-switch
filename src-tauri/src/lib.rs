@@ -106,6 +106,8 @@ pub use services::{
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
     ConfigService, McpService, PromptService, ProviderService, SkillService,
 };
+/// 会话检索 CLI `cc-switch-sessions` 的入口：传入参数（不含程序名）与输出流，返回退出码
+pub use session_manager::cli::run_sessions_cli;
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;

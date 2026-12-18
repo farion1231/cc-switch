@@ -1,0 +1,1 @@
+{"schemaVersion":1,"error":{"code":"index_not_built","message":"The session content index has not been fully built yet; run `cc-switch-sessions sync` first"}}

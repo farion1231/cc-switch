@@ -1,0 +1,116 @@
+//! 会话检索 CLI `cc-switch-sessions` 的全部逻辑（spec「设计 6」，决策 D15–D21、D30）。
+//!
+//! 逻辑都在 lib 里、不受 feature 控制，bin 只把进程参数与标准输出交给
+//! [`run_sessions_cli`]。不启动 Tauri 运行时，不打开 GUI 的主数据库，不写心跳；任何写入都先经过
+//! 写入判定（`ownership::decide_write`），判定为只读时不打开写连接。
+//!
+//! 输出只有 JSON / JSONL，字段与退出码见 [`output`]。
+
+mod args;
+mod config_dir;
+mod list;
+mod output;
+mod search;
+mod sync;
+#[cfg(test)]
+mod tests;
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::PathBuf;
+
+use super::SessionScan;
+use args::{Command, ParseContext, Parsed};
+use output::{CliError, Output};
+
+/// CLI 依赖的外部环境；测试替换扫描、当前目录与系统数据目录。
+pub(crate) struct Env<'a> {
+    /// 当前目录，解析相对路径用；取不到为 `None`
+    pub cwd: Option<PathBuf>,
+    /// 系统数据目录（Tauri Store 文件所在的 `<data_dir>/com.ccswitch.desktop/`）
+    pub data_dir: Option<PathBuf>,
+    /// 一次完整的会话扫描
+    pub scan: &'a dyn Fn() -> SessionScan,
+    /// 现在（毫秒）
+    pub now_ms: &'a dyn Fn() -> i64,
+}
+
+impl Env<'static> {
+    fn system() -> Self {
+        Self {
+            cwd: std::env::current_dir().ok(),
+            data_dir: dirs::data_dir(),
+            scan: &super::scan_sessions_with_status,
+            now_ms: &super::ownership::now_ms,
+        }
+    }
+}
+
+/// CLI 的入口：`args` 是命令行参数（不含程序名），成功的输出写到 `stdout`，出错时 `stdout`
+/// 写错误文档、`stderr` 写一行说明。返回进程退出码。
+pub fn run_sessions_cli<I, S>(args: I, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    run_with(&Env::system(), args, stdout, stderr)
+}
+
+pub(crate) fn run_with<I, S>(
+    env: &Env<'_>,
+    args: I,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    let args = match args
+        .into_iter()
+        .map(|arg| {
+            arg.into()
+                .into_string()
+                .map_err(|arg| CliError::usage(format!("argument {arg:?} is not valid UTF-8")))
+        })
+        .collect::<Result<Vec<String>, CliError>>()
+    {
+        Ok(args) => args,
+        Err(error) => return output::write_error(&error, stdout, stderr),
+    };
+    let context = ParseContext {
+        cwd: env.cwd.as_deref(),
+        now_ms: (env.now_ms)(),
+    };
+    let invocation = match args::parse(args, &context) {
+        Ok(Parsed::Help) => {
+            let _ = stdout.write_all(args::HELP.as_bytes());
+            return 0;
+        }
+        Ok(Parsed::Version) => {
+            let _ = writeln!(stdout, "cc-switch-sessions {}", env!("CARGO_PKG_VERSION"));
+            return 0;
+        }
+        Ok(Parsed::Run(invocation)) => invocation,
+        Err(error) => return output::write_error(&error, stdout, stderr),
+    };
+    config_dir::apply(invocation.config_dir.as_deref(), env.data_dir.as_deref());
+    let result = match &invocation.command {
+        Command::List(list_args) => list::run(list_args, env).map(Output::List),
+        Command::Sync => sync::run(env).map(Output::Sync),
+        Command::Search(search_args) => search::run(search_args, env).map(Output::Search),
+    };
+    // 一次性进程用不着常驻的写连接；也让同一进程里的下一次调用（测试）按新的配置目录重新打开
+    super::search::release_idle_connection();
+    match result {
+        Ok(output) => match output.write(invocation.format, stdout) {
+            Ok(()) => 0,
+            Err(error) => output::write_error(
+                &CliError::internal(format!("failed to write the output: {error}")),
+                &mut std::io::sink(),
+                stderr,
+            ),
+        },
+        Err(error) => output::write_error(&error, stdout, stderr),
+    }
+}
