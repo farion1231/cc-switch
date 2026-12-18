@@ -354,7 +354,7 @@ async fn wsl_latest_version(
                             local,
                         )
                     },
-                    LATE_FALLBACK_PREFETCH_DELAY,
+                    LATEST_PROBE_HEDGE_DELAY,
                     LATEST_PROBE_TIMEOUT,
                 )
                 .await
@@ -1023,12 +1023,10 @@ where
         .flatten()
 }
 
-/// 主源优先、兜底滞后预取：主源完整保留 `total_timeout`（绝不提前截断，避免慢网络下
+/// 主源优先、兜底后台预取：主源完整保留 `total_timeout`（绝不提前截断，避免慢网络下
 /// 误切滞后兜底或 npm 尚未同步版本引发 ETARGET）。仅当主源快速返回 `None` 时立即执行兜底；
-/// 若主源在 `prefetch_delay` 后仍未返回，则在后台预取兜底但仍继续等待主源，
+/// 若主源在 `prefetch_delay`（与 hedge 一致为 2s）后仍未返回，则在后台预取兜底但仍继续等待主源，
 /// 只有在主源返回 `None` 或总超时耗尽时才采用已预取的兜底结果，总耗时仍受 `total_timeout` 封顶。
-const LATE_FALLBACK_PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
-
 async fn prefer_primary_with_late_fallback<P, F, FutF>(
     primary: P,
     fallback: F,
@@ -1259,7 +1257,7 @@ async fn fetch_opencode_v2_npm_with_fallback(
     prefer_primary_with_late_fallback(
         fetch_npm_latest_for_tool(client, OPENCODE_V2_NPM_PACKAGE, "opencode", local),
         || async move { drop_latest_behind_local(fetch_opencode_v2_release(client).await, local) },
-        LATE_FALLBACK_PREFETCH_DELAY,
+        LATEST_PROBE_HEDGE_DELAY,
         LATEST_PROBE_TIMEOUT,
     )
     .await
@@ -1439,7 +1437,7 @@ async fn fetch_hermes_latest_version(
             let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
             drop_latest_behind_local(pypi, local_version)
         },
-        LATE_FALLBACK_PREFETCH_DELAY,
+        LATEST_PROBE_HEDGE_DELAY,
         LATEST_PROBE_TIMEOUT,
     )
     .await
@@ -2930,7 +2928,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
 
-        // Fast primary skips fallback completely.
+        // Fast primary (< 2s) skips fallback completely.
         let fallback_called = AtomicBool::new(false);
         let fast = prefer_primary_with_late_fallback(
             async {
@@ -2941,14 +2939,14 @@ mod tests {
                 fallback_called.store(true, Ordering::SeqCst);
                 async { Some("2.7.0".to_string()) }
             },
-            Duration::from_secs(10),
-            Duration::from_secs(15),
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
         )
         .await;
         assert_eq!(fast.as_deref(), Some("2.6.1"));
         assert!(!fallback_called.load(Ordering::SeqCst));
 
-        // Slow primary (12s, within 15s total budget) still wins even though fallback finishes at 10.2s.
+        // Slow primary (12s, within 15s total budget) still wins even though fallback finishes at 2.2s.
         let start = tokio::time::Instant::now();
         let slow_primary = prefer_primary_with_late_fallback(
             async {
@@ -2959,8 +2957,8 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 Some("0.19.0".to_string())
             },
-            Duration::from_secs(10),
-            Duration::from_secs(15),
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
         )
         .await;
         assert_eq!(slow_primary.as_deref(), Some("1.0.6"));
@@ -2977,14 +2975,15 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 Some("2.6.1".to_string())
             },
-            Duration::from_secs(10),
-            Duration::from_secs(15),
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
         )
         .await;
         assert_eq!(fast_fail.as_deref(), Some("2.6.1"));
         assert_eq!(start.elapsed(), Duration::from_millis(300));
 
-        // Primary stalled beyond 15s returns prefetched fallback at 15s without waiting 30s.
+        // Primary stalled beyond 15s still gets a slow fallback (> 5s, e.g. 8s) because
+        // background prefetch starts at 2s (finishing at 10s, well within the 15s budget).
         let start = tokio::time::Instant::now();
         let stalled_primary = prefer_primary_with_late_fallback(
             async {
@@ -2992,15 +2991,34 @@ mod tests {
                 Some("1.0.6".to_string())
             },
             || async {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                Some("0.19.0".to_string())
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                Some("2.6.1".to_string())
             },
-            Duration::from_secs(10),
-            Duration::from_secs(15),
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
         )
         .await;
-        assert_eq!(stalled_primary.as_deref(), Some("0.19.0"));
+        assert_eq!(stalled_primary.as_deref(), Some("2.6.1"));
         assert_eq!(start.elapsed(), Duration::from_secs(15));
+
+        // Primary failing at 5s reuses the in-flight fallback started at 2s (finishing at 10s,
+        // not 5s + 8s = 13s).
+        let start = tokio::time::Instant::now();
+        let late_fail = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                None
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                Some("2.6.1".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(late_fail.as_deref(), Some("2.6.1"));
+        assert_eq!(start.elapsed(), Duration::from_secs(10));
 
         // Both stalled beyond 15s return None at 15s.
         let start = tokio::time::Instant::now();
@@ -3013,8 +3031,8 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 Some("0.19.0".to_string())
             },
-            Duration::from_secs(10),
-            Duration::from_secs(15),
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
         )
         .await;
         assert_eq!(both_stalled, None);
