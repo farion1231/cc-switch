@@ -194,6 +194,19 @@ pub(super) async fn get_single_tool_version_impl(
             }
             let launcher = locate_default_tool(&tool, deadline).ok()?;
             let real = std::fs::canonicalize(&launcher).ok()?;
+            // NVM for Windows 2.x 的代理查不到 npm 包信息，按它转发到的那处查（#10710）。
+            #[cfg(target_os = "windows")]
+            if nvm_windows_proxy_root(&launcher, &real).is_some() {
+                if let Some(target) = nvm_windows_proxy_target(
+                    &tool,
+                    &launcher,
+                    &real,
+                    &build_tool_search_paths(&tool),
+                ) {
+                    let real = std::fs::canonicalize(&target).ok()?;
+                    return Some((target, real));
+                }
+            }
             Some((launcher, real))
         })
         .await
