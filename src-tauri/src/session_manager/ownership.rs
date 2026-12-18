@@ -176,8 +176,6 @@ pub fn decide_write() -> Result<WriteDecision, IndexError> {
 }
 
 /// 同 [`decide_write`]，但取租约最多等 `max_wait`；大于 [`WRITER_LEASE_WAIT`] 时按 5 秒。
-/// 由搜索前同步（T19）接入。
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn decide_write_within(max_wait: Duration) -> Result<WriteDecision, IndexError> {
     decide_write_at(
         &search::index_path(),

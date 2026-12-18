@@ -343,6 +343,8 @@ pub(crate) struct SearchTail {
     pub truncated: bool,
     pub sync: SyncState,
     pub stale: bool,
+    /// 最近一次完整同步里被跳过的来源数；0 也输出
+    pub skipped_sources: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub synced_at: Option<i64>,
 }
@@ -377,6 +379,9 @@ pub(crate) struct ContentOut {
     pub changed: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
+    /// 仅 `synced` 时：这一轮完整同步里被跳过的来源数（0 也输出）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_sources: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]

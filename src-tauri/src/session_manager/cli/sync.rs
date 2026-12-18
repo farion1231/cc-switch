@@ -4,6 +4,7 @@
 //! - GUI 在运行（心跳新鲜）：不写入，报 `index_owned_by_app`。
 //! - 另一个进程持有写入租约超过 5 秒：报 `index_busy`。
 //! - 同步途中 GUI 启动：在来源之间让出，以 `index_owned_by_app` 结束，已写入的部分保留。
+//! - 完整同步后 `content.skippedSources` 报出这一轮被跳过的来源数（D34）。
 //!
 //! 这里的扫描与 `search` 搜索前的同步共用 [`scan_and_record`]：CLI 自己扫描并以自己的写入权
 //! 写快照，再把这份扫描交给紧接着的正文同步复用，不重复扫描。
@@ -33,6 +34,7 @@ pub(crate) fn run(env: &Env<'_>) -> Result<SyncOut, CliError> {
                 status: "synced",
                 changed: Some(report.changed),
                 total: Some(report.total),
+                skipped_sources: Some(report.skipped),
             },
             SyncEnd::Yielded => {
                 return Err(CliError::new(
@@ -53,6 +55,7 @@ pub(crate) fn run(env: &Env<'_>) -> Result<SyncOut, CliError> {
             status: "disabled",
             changed: None,
             total: None,
+            skipped_sources: None,
         }
     };
     drop(grant);

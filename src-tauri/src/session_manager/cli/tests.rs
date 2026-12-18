@@ -12,7 +12,7 @@
 //! cd src-tauri && CC_SWITCH_UPDATE_GOLDEN=1 cargo nextest run --lib -E 'test(session_manager::cli::)'
 //! ```
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -27,7 +27,7 @@ use super::super::ownership::{self, HEARTBEAT_KEY};
 use super::super::search as index;
 use super::super::{SessionMeta, SessionScan};
 use super::args::{self, Command, Filters, ParseContext, Parsed};
-use super::output::{SyncState, SCHEMA_VERSION};
+use super::output::{SyncState, SCHEMA_VERSION, YIELDED_MESSAGE};
 use super::{list, run_with, search, Env};
 use crate::test_support::TestHome;
 
@@ -91,6 +91,11 @@ struct Fixture {
     /// 当前目录
     cwd: tempfile::TempDir,
     sessions: RefCell<Vec<SessionMeta>>,
+    /// 为 true 时扫描顺带写一个新鲜的 GUI 心跳：模拟 CLI 取得写入权之后、正文同步开始之前
+    /// GUI 启动
+    heartbeat_on_scan: Cell<bool>,
+    /// 扫描耗时：模拟扫描慢的机器
+    scan_delay: Cell<Duration>,
 }
 
 impl Fixture {
@@ -101,6 +106,8 @@ impl Fixture {
             data: tempfile::tempdir().expect("data dir"),
             cwd: tempfile::tempdir().expect("cwd"),
             sessions: RefCell::new(Vec::new()),
+            heartbeat_on_scan: Cell::new(false),
+            scan_delay: Cell::new(Duration::ZERO),
         };
         for session in [ALPHA, BETA, GAMMA] {
             fixture.add(&session);
@@ -153,6 +160,37 @@ impl Fixture {
         meta
     }
 
+    /// 加一个来源在 Claude 会话目录之外的会话：文件可读，但来源校验不通过，同步时被跳过
+    fn add_outside(&self) -> SessionMeta {
+        let path = self.cwd.path().join("outside.jsonl");
+        let line = serde_json::json!({
+            "sessionId": "outside",
+            "type": "user",
+            "message": { "role": "user", "content": "An outside rollout question" },
+        });
+        std::fs::write(&path, format!("{line}\n")).expect("write outside session");
+        let meta = SessionMeta {
+            provider_id: "claude".into(),
+            session_id: "outside".into(),
+            title: Some("Outside".into()),
+            summary: None,
+            project_dir: Some("/w/outside".into()),
+            created_at: Some(1_772_300_000_000),
+            last_active_at: Some(1_772_300_600_000),
+            source_path: Some(path.to_string_lossy().into_owned()),
+            resume_command: None,
+        };
+        self.sessions.borrow_mut().push(meta.clone());
+        meta
+    }
+
+    /// 让扫描不再返回这个会话
+    fn remove(&self, session_id: &str) {
+        self.sessions
+            .borrow_mut()
+            .retain(|meta| meta.session_id != session_id);
+    }
+
     fn set_enabled(&self, enabled: bool) {
         let mut settings = crate::settings::get_settings();
         settings.session_content_search_enabled = enabled;
@@ -160,6 +198,10 @@ impl Fixture {
     }
 
     fn scan(&self) -> SessionScan {
+        if self.heartbeat_on_scan.get() {
+            self.write_heartbeat();
+        }
+        std::thread::sleep(self.scan_delay.get());
         SessionScan {
             sessions: self.sessions.borrow().clone(),
             complete_providers: super::super::scanned_providers()
@@ -226,6 +268,16 @@ impl Fixture {
         let conn = Connection::open(lock).expect("open lock");
         conn.execute_batch("BEGIN IMMEDIATE").expect("hold lease");
         conn
+    }
+
+    /// 删掉 GUI 心跳（GUI 正常退出）
+    fn clear_heartbeat(&self) {
+        let conn = Connection::open(self.index_path()).expect("open index");
+        conn.execute(
+            "DELETE FROM index_state WHERE key = ?1",
+            params![HEARTBEAT_KEY],
+        )
+        .expect("delete heartbeat");
     }
 
     fn set_state(&self, key: &str, value: i64) {
@@ -376,6 +428,8 @@ fn sync_outputs_match_golden() {
     assert_eq!(doc["written"], true);
     assert_eq!(doc["content"]["status"], "synced");
     assert_eq!(doc["content"]["changed"], 3);
+    // 没有来源被跳过时也输出 0
+    assert_eq!(doc["content"]["skippedSources"], 0);
 
     // 第二轮没有变化；JSONL 下也是一行
     let again = fx.run(&["--jsonl", "sync"]);
@@ -388,6 +442,7 @@ fn sync_outputs_match_golden() {
     let disabled = fx.run(&["sync"]);
     assert_eq!(disabled.code, 0, "{}", disabled.stdout);
     fx.assert_golden("sync_content_disabled.json", &disabled);
+    assert!(disabled.json()["content"].get("skippedSources").is_none());
 }
 
 #[test]
@@ -424,6 +479,7 @@ fn search_outputs_match_golden() {
     let doc = run.json();
     assert_eq!(doc["sync"], "completed");
     assert_eq!(doc["stale"], false);
+    assert_eq!(doc["skippedSources"], 0);
     assert_eq!(doc["rank"], "recent");
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
     assert_eq!(doc["hits"][1]["matchCount"], 2);
@@ -756,19 +812,211 @@ fn search_skips_the_sync_while_another_writer_holds_the_lease() {
 }
 
 #[test]
-fn stale_follows_the_sync_state_and_the_age_of_the_index() {
+#[serial]
+fn search_with_a_zero_sync_timeout_gives_up_on_a_held_lease_within_a_second() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    let _lease = fx.hold_lease();
+    let started = Instant::now();
+    let run = fx.run(&["search", "rollout", "--sync-timeout", "0"]);
+    let elapsed = started.elapsed();
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json()["sync"], "skipped_busy");
+    assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
+    assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
+}
+
+#[test]
+#[serial]
+fn search_gives_up_on_a_held_lease_within_its_sync_timeout() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    let _lease = fx.hold_lease();
+    let started = Instant::now();
+    let run = fx.run(&["search", "rollout", "--sync-timeout", "1"]);
+    let elapsed = started.elapsed();
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json()["sync"], "skipped_busy");
+    assert!(elapsed >= Duration::from_secs(1), "took {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+}
+
+#[test]
+#[serial]
+fn time_spent_waiting_for_the_lease_counts_against_the_sync_timeout() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    fx.add(&Session {
+        id: "delta",
+        project_dir: "/w/app",
+        title: "New",
+        last_active_at: 1_772_200_000_000,
+        lines: &[("user", "A fresh rollout question")],
+    });
+    // 别的写者 300ms 后释放租约；扫描要 800ms。截止时间从搜索前同步开始算，租约到手后扫描
+    // 结束时已过 1 秒，第一个来源之前就停下。若等租约的时间不算在内，扫描之后还剩时间，同步
+    // 会完成
+    let lease = fx.hold_lease();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(lease);
+    });
+    fx.scan_delay.set(Duration::from_millis(800));
+    let started = Instant::now();
+    let run = fx.run(&["search", "rollout", "--sync-timeout", "1"]);
+    let elapsed = started.elapsed();
+    release.join().unwrap();
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let doc = run.json();
+    assert_eq!(doc["sync"], "timed_out");
+    assert_eq!(doc["stale"], true);
+    assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
+    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+}
+
+#[test]
+#[serial]
+fn sync_ends_with_index_owned_by_app_when_the_app_starts_midway() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    fx.add(&Session {
+        id: "delta",
+        project_dir: "/w/app",
+        title: "New",
+        last_active_at: 1_772_200_000_000,
+        lines: &[("user", "A fresh rollout question")],
+    });
+    // 取得写入权之后 GUI 启动：正文同步在第一个来源之前让出
+    fx.heartbeat_on_scan.set(true);
+    let run = fx.run(&["sync"]);
+    run.assert_error("index_owned_by_app", 5);
+    assert_eq!(run.json()["error"]["message"], YIELDED_MESSAGE);
+
+    // 元数据快照已写入并保留；正文没有收录新会话，也没有记下新的完整同步
+    let list = meta::read_sessions(&MetaFilter::default()).unwrap();
+    assert_eq!(list.total, 4);
+    fx.heartbeat_on_scan.set(false);
+    let search = fx.run(&["search", "fresh", "--no-sync"]);
+    assert_eq!(search.code, 0, "{}", search.stdout);
+    assert_eq!(search.json()["totalSessions"], 0);
+}
+
+#[test]
+#[serial]
+fn search_reports_skipped_app_running_when_the_app_starts_during_its_sync() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    fx.add(&Session {
+        id: "delta",
+        project_dir: "/w/app",
+        title: "New",
+        last_active_at: 1_772_200_000_000,
+        lines: &[("user", "A fresh rollout question")],
+    });
+    fx.heartbeat_on_scan.set(true);
+    let run = fx.run(&["search", "rollout"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let doc = run.json();
+    assert_eq!(doc["sync"], "skipped_app_running");
+    // 上一次完整同步是刚才的，也没有来源被跳过
+    assert_eq!(doc["stale"], false);
+    assert_eq!(doc["skippedSources"], 0);
+    // 在第一个来源之前就让出：新会话没收录
+    assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
+}
+
+// ── 被跳过的来源 ────────────────────────────────────────────────────────
+
+#[test]
+#[serial]
+fn skipped_sources_are_reported_by_sync_and_search_and_make_search_stale() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.add_outside();
+
+    // sync：校验不通过的来源计入 content.skippedSources，其余照常收录
+    let sync = fx.run(&["sync"]);
+    assert_eq!(sync.code, 0, "{}", sync.stdout);
+    let content = &sync.json()["content"];
+    assert_eq!(content["status"], "synced");
+    assert_eq!(content["total"], 4);
+    assert_eq!(content["changed"], 3);
+    assert_eq!(content["skippedSources"], 1);
+
+    // search 前的同步完成了，但有来源被跳过：stale
+    let completed = fx.run(&["search", "rollout"]);
+    assert_eq!(completed.code, 0, "{}", completed.stdout);
+    let doc = completed.json();
+    assert_eq!(doc["sync"], "completed");
+    assert_eq!(doc["skippedSources"], 1);
+    assert_eq!(doc["stale"], true);
+    assert_eq!(completed.session_ids("hits"), ["beta", "alpha", "gamma"]);
+
+    // 不同步时报出库里存的上一次完整同步的跳过数
+    let no_sync = fx.run(&["search", "rollout", "--no-sync"]);
+    assert_eq!(no_sync.json()["sync"], "skipped_flag");
+    assert_eq!(no_sync.json()["skippedSources"], 1);
+    assert_eq!(no_sync.json()["stale"], true);
+    fx.write_heartbeat();
+    let app_running = fx.run(&["--jsonl", "search", "rollout"]);
+    assert_eq!(app_running.code, 0, "{}", app_running.stdout);
+    let summary: Value = serde_json::from_str(app_running.stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(summary["sync"], "skipped_app_running");
+    assert_eq!(summary["skippedSources"], 1);
+    assert_eq!(summary["stale"], true);
+
+    // 下一轮完整同步全部成功后变回 0
+    fx.clear_heartbeat();
+    fx.remove("outside");
+    let clean = fx.run(&["sync"]);
+    assert_eq!(clean.code, 0, "{}", clean.stdout);
+    assert_eq!(clean.json()["content"]["skippedSources"], 0);
+    let fresh = fx.run(&["search", "rollout", "--no-sync"]);
+    assert_eq!(fresh.json()["skippedSources"], 0);
+    assert_eq!(fresh.json()["stale"], false);
+}
+
+#[test]
+fn stale_follows_the_sync_state_the_age_of_the_index_and_skipped_sources() {
     let now = 10 * search::STALE_AFTER.as_millis() as i64;
     let fresh = now - 60_000;
     let old = now - search::STALE_AFTER.as_millis() as i64 - 1;
-    assert!(search::is_stale(SyncState::TimedOut, now, now));
-    assert!(!search::is_stale(SyncState::Completed, old, now));
+    assert!(search::is_stale(SyncState::TimedOut, now, 0, now));
+    assert!(!search::is_stale(SyncState::Completed, old, 0, now));
     for state in [
         SyncState::SkippedAppRunning,
         SyncState::SkippedFlag,
         SyncState::SkippedBusy,
     ] {
-        assert!(!search::is_stale(state, fresh, now));
-        assert!(search::is_stale(state, old, now));
+        assert!(!search::is_stale(state, fresh, 0, now));
+        assert!(search::is_stale(state, old, 0, now));
+    }
+    // 有来源被跳过时，不论同步结果与索引新旧都是 stale
+    for state in [
+        SyncState::Completed,
+        SyncState::TimedOut,
+        SyncState::SkippedAppRunning,
+        SyncState::SkippedFlag,
+        SyncState::SkippedBusy,
+    ] {
+        assert!(search::is_stale(state, fresh, 1, now), "{state:?}");
     }
 }
 

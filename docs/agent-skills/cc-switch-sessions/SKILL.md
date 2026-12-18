@@ -67,7 +67,7 @@ Rescans the sessions and updates the saved list; when message content search is 
 | `--rank <recent\|bm25>` | `recent` | `recent` orders by last activity; `bm25` orders by text relevance. |
 | `--exclude-session <id>` | none | Drop the session whose `sessionId` or `sourcePath` equals this value exactly. Repeatable. |
 | `--no-sync` | off | Do not update the index before searching. |
-| `--sync-timeout <seconds>` | 10 | Time limit for the update before searching. The source being parsed when the limit is reached is finished first. |
+| `--sync-timeout <seconds>` | 10 | Time limit for the update before searching. The source being parsed when the limit is reached is finished first. Waiting for another writer to finish is also bounded by it (and by 5 seconds at most), so `--sync-timeout 0` never waits. |
 
 Searching requires "message content search" to be turned on in CC Switch (Sessions page). It cannot be turned on from the command line. Before searching, the command brings the index up to date when it can; the `sync` field of the result says what happened and `stale` says whether the result may be out of date.
 
@@ -149,9 +149,10 @@ For `show --provider ... --source ...` on a session that is not in the saved lis
 | `truncated` | boolean | True when `--limit` cut the hits. |
 | `sync` | string | What happened before searching: `completed`, `timed_out`, `skipped_app_running`, `skipped_flag` or `skipped_busy`. |
 | `stale` | boolean | The result may not include the newest messages. |
+| `skippedSources` | number | Sources (session files) that the last full sync of the content index had to skip because they failed validation or could not be read or written. Their messages are missing from the index or out of date. Always present, `0` when none. It comes from the last full sync stored in the index, so it is reported with `--no-sync` and while the app is running too. |
 | `syncedAt` | number, optional | When the content index was last fully synced (milliseconds). |
 
-`stale` is true when `sync` is `timed_out`, or when `sync` is not `completed` and `syncedAt` is more than 15 minutes old. An empty `hits` array with no error means no match in the indexed text.
+`stale` is true when `sync` is `timed_out`, when `sync` is not `completed` and `syncedAt` is more than 15 minutes old, or when `skippedSources` is greater than 0 (even if `sync` is `completed`). An empty `hits` array with no error means no match in the indexed text, which may not be the whole history when `skippedSources` is greater than 0.
 
 ### Output: show
 
@@ -178,6 +179,7 @@ For `show --provider ... --source ...` on a session that is not in the saved lis
 | `content.status` | `"synced"` or `"disabled"` | `disabled`: message content search is off, only the session list was updated. |
 | `content.changed` | number, only when `synced` | Sources whose content was re-read. |
 | `content.total` | number, only when `synced` | Sources in the content index. |
+| `content.skippedSources` | number, only when `synced` | Sources skipped in this sync because they failed validation or could not be read or written; `0` when none. Same meaning as `skippedSources` of `search`. |
 | `durationMs` | number | |
 
 ## Errors and exit codes
@@ -256,9 +258,11 @@ cc-switch-sessions search "rollout"
 
 ### Reading `stale`
 
-If `stale` is true, the newest messages may be missing. The text of `sync` says why: `timed_out` (the update did not finish in `--sync-timeout`; run `sync` or raise the limit), `skipped_busy` (another process is updating), `skipped_app_running` (the app is responsible for the index and may lag by minutes), `skipped_flag` (you passed `--no-sync`). If a recent conversation is what you need and the result is stale, say so to the user instead of concluding that nothing was discussed, or read the session you suspect directly with `show`.
+If `stale` is true, the newest messages may be missing. The text of `sync` says why: `timed_out` (the update did not finish in `--sync-timeout`; run `sync` or raise the limit), `skipped_busy` (another process is updating), `skipped_app_running` (the app is responsible for the index, or started during the update, and may lag by minutes), `skipped_flag` (you passed `--no-sync`). If a recent conversation is what you need and the result is stale, say so to the user instead of concluding that nothing was discussed, or read the session you suspect directly with `show`.
+
+If `skippedSources` is greater than 0, some sessions are not in the content index at all, however fresh it is: a search can miss them no matter which words you use. Tell the user that part of their history could not be indexed and suggest running `cc-switch-sessions sync` again; if the number stays above 0, suggest checking the agents' session directories (for example a directory linked in through a symbolic link, or files that cannot be read). `list` and `show` still reach those sessions, so read a suspected session with `show`.
 
 ## Version history
 
-- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`.
+- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`); `stale` is also true when `skippedSources` is greater than 0. `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`.
 - `1`: first version.

@@ -11,8 +11,13 @@
 //! | 取到租约，到了上限还没完成 | `timed_out` |
 //! | 取不到租约 | `skipped_busy` |
 //!
-//! 上限在来源之间检查，正在解析的来源不会被打断。同步之后以只读连接搜索。索引从未完整同步
-//! 过（没有 `content_synced_at`）时报 `index_not_built`，限时同步已写入的部分保留。
+//! 上限是整个搜索前同步（等租约、扫描、正文同步）的总耗时，从搜索前同步开始时算（D20、
+//! D46）：等租约最多用这段时间（不超过 5 秒），之后的扫描与正文同步用同一个截止时间。截止
+//! 时间在来源之间检查，正在解析的来源不会被打断。同步之后以只读连接搜索。索引从未完整同步过（没有 `content_synced_at`）时报
+//! `index_not_built`，限时同步已写入的部分保留。
+//!
+//! `skippedSources` 取库里存的最近一次完整同步的跳过数，与 `syncedAt` 同一个读快照，所以
+//! 带 `--no-sync`、GUI 在运行时也能报出；大于 0 时 `stale` 为 true（D34）。
 
 use std::time::{Duration, Instant};
 
@@ -58,23 +63,27 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
             total_matches: found.total_matches,
             truncated: found.truncated,
             sync,
-            stale: is_stale(sync, synced_at, (env.now_ms)()),
+            stale: is_stale(sync, synced_at, found.skipped_sources, (env.now_ms)()),
+            skipped_sources: found.skipped_sources,
             synced_at: Some(synced_at),
         },
     })
 }
 
 /// 搜索前的限时增量同步。持有写入权的只有这一段，返回前释放。
+///
+/// 截止时间从这里开始算：取租约最多等 `timeout` 与 5 秒中较小的（`decide_write_within`
+/// 自己封顶 5 秒），取到之后扫描与正文同步用同一个截止时间，所以等租约用掉的时间不会再给
+/// 同步一次。
 fn sync_before_search(timeout: Duration, env: &Env<'_>) -> Result<SyncState, CliError> {
-    let grant = match ownership::decide_write()? {
+    let deadline = Instant::now().checked_add(timeout);
+    let grant = match ownership::decide_write_within(timeout)? {
         WriteDecision::ReadOnly(ReadOnlyReason::AppRunning) => {
             return Ok(SyncState::SkippedAppRunning)
         }
         WriteDecision::ReadOnly(ReadOnlyReason::Busy) => return Ok(SyncState::SkippedBusy),
         WriteDecision::Writer(grant) => grant,
     };
-    // 上限从扫描开始算：扫描也是这次同步的一部分
-    let deadline = Instant::now().checked_add(timeout);
     let recorded = scan_and_record(env, &grant)?;
     let state = match sync_content(&grant, recorded.scan, deadline) {
         Ok(report) => match report.end {
@@ -91,8 +100,17 @@ fn sync_before_search(timeout: Duration, env: &Env<'_>) -> Result<SyncState, Cli
     Ok(state)
 }
 
-/// `stale`：`sync` 是 `timed_out`；或者 `sync` 不是 `completed` 且 `syncedAt` 距今超过 15 分钟
-pub(crate) fn is_stale(sync: SyncState, synced_at: i64, now_ms: i64) -> bool {
+/// `stale`：`sync` 是 `timed_out`；或者 `sync` 不是 `completed` 且 `syncedAt` 距今超过 15 分钟；
+/// 或者最近一次完整同步有来源被跳过（`skipped_sources` 大于 0）
+pub(crate) fn is_stale(
+    sync: SyncState,
+    synced_at: i64,
+    skipped_sources: usize,
+    now_ms: i64,
+) -> bool {
+    if skipped_sources > 0 {
+        return true;
+    }
     match sync {
         SyncState::TimedOut => true,
         SyncState::Completed => false,
