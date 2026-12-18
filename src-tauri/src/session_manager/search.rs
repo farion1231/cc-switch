@@ -38,7 +38,7 @@ const INDEX_FILE: &str = "session-index.db";
 /// 正文索引的格式版本（两层版本策略的第一层，存在 `user_version`）。只在正文索引的格式变化时
 /// 加一：FTS 表结构、分词方式、收录规则、rowid 编码。格式版本更低的库由有写入权的进程重建正文，
 /// 更高的库不读不写。其余改动（加列、加表、加 `index_state` 的 key）走 `schema` 的加列式迁移
-const INDEX_VERSION: i64 = 5;
+pub(super) const INDEX_VERSION: i64 = 5;
 /// rowid 里留给消息序号的位数（单个会话最多 1600 万条消息，超出部分不收）
 const ROW_SHIFT: u32 = 24;
 const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
@@ -433,8 +433,6 @@ impl std::error::Error for IndexError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// 不打开写连接；遇到需要建表、迁移、重建、清空、修复的情况只报错
-    // 心跳判定（T06）接入前只有测试会构造它
-    #[cfg_attr(not(test), allow(dead_code))]
     ReadOnly,
     /// 可以写。需要写入租约的操作（格式重建、加列迁移、清空正文、损坏后的库内重建或删文件）
     /// 在 `lease_wait` 内取租约，取不到就不做并报 [`IndexError::Busy`]
@@ -491,7 +489,7 @@ impl ProcessLease {
 }
 
 /// 按调用方的写入权取 `path` 这个索引的写入租约。
-fn lease_for(path: &Path, access: Access) -> Result<ProcessLease, IndexError> {
+pub(super) fn lease_for(path: &Path, access: Access) -> Result<ProcessLease, IndexError> {
     let Access::Writer { lease_wait } = access else {
         return Err(IndexError::ReadOnly);
     };
@@ -1007,7 +1005,7 @@ fn remove_source_rows(
 /// 写事务原语：以 `BEGIN IMMEDIATE` 开始（一开始就拿写锁，等锁只发生在开头，不会在中途
 /// 遇到等待也解决不了的快照冲突），把 `work` 执行恰好一次，成功则提交。
 /// 失败时只在事务仍然活动的情况下回滚；回滚本身失败只记日志，返回的始终是原始错误。
-fn write_transaction<T>(
+pub(super) fn write_transaction<T>(
     conn: &Connection,
     work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<T> {
@@ -1476,6 +1474,14 @@ pub fn release_idle_connection() {
     release_idle_connection_in(&INDEX_LIFETIME, &INDEX, &RUNNING);
 }
 
+/// 以 GUI 的写入权打开一次索引（必要时持租约建库、迁移、修复），再关掉空闲的常驻连接。
+/// 库文件或 `index_state` 还不存在、GUI 的心跳没处可写时调用。
+pub(super) fn prepare_index() -> Result<(), IndexError> {
+    with_open_index(&INDEX, &index_path(), APP_ACCESS, || Ok(()), |_| Ok(()))?;
+    release_idle_connection();
+    Ok(())
+}
+
 fn release_idle_connection_in(
     lifetime: &RwLock<()>,
     slot: &Mutex<Option<SessionIndex>>,
@@ -1569,8 +1575,6 @@ fn clear_content(conn: &Connection) -> rusqlite::Result<()> {
 
 /// GUI 启动时的自愈（spec「清空与损坏处理」）：开关关闭而库里还有正文，就库内清空一次。
 /// 覆盖「别的进程在开关关闭后仍写入了正文」的残余情况。返回是否清空了。
-// GUI 的启动流程（T06）接入前没有调用方；测试走 clear_leftover_content_in
-#[allow(dead_code)]
 pub fn clear_leftover_content() -> Result<bool, IndexError> {
     clear_leftover_content_in(
         &INDEX,
@@ -1585,7 +1589,6 @@ pub fn clear_leftover_content() -> Result<bool, IndexError> {
 
 /// [`clear_leftover_content`] 的实现，索引槽、路径、开关、写入权可替换（测试用）。
 /// 先用只读连接看有没有正文，有才取租约清空，没有就不碰写连接。
-#[cfg_attr(not(test), allow(dead_code))]
 fn clear_leftover_content_in(
     slot: &Mutex<Option<SessionIndex>>,
     status: &Mutex<IndexStatus>,
@@ -1602,7 +1605,6 @@ fn clear_leftover_content_in(
 
 /// 只读地看库里有没有正文。各个格式版本的正文来源与正文都在这两张普通表里；
 /// 格式版本更高时不读，报 [`IndexError::Newer`]。
-#[cfg_attr(not(test), allow(dead_code))]
 fn has_content(path: &Path) -> Result<bool, IndexError> {
     let conn = SessionIndex::open_reader(path)?.conn;
     refuse_newer(format_version(&conn)?)?;
@@ -1796,11 +1798,50 @@ where
         RERUN.store(true, Ordering::SeqCst);
         return status();
     }
+    spawn_sync(on_status);
+    status()
+}
+
+/// GUI 的后台定时同步（spec「设计 4」，D27）：开关开启、本进程没有同步在跑时才启动一轮，
+/// 已有同步在跑就跳过，不排重跑。`due` 表示 10 分钟的定时到了；没到时只在上一轮因取不到
+/// 写入租约而推迟（留下了「还需要同步」的标记）时启动，用来尽快重试。返回是否启动了。
+pub fn start_background_sync<F>(due: bool, on_status: F) -> bool
+where
+    F: Fn(IndexStatus) + Send + 'static,
+{
+    background_sync_in(&RUNNING, &RERUN, enabled, due, || spawn_sync(on_status))
+}
+
+/// [`start_background_sync`] 的判定，标志、开关、启动动作可替换（测试用）
+fn background_sync_in(
+    running: &AtomicBool,
+    rerun: &AtomicBool,
+    is_enabled: impl Fn() -> bool,
+    due: bool,
+    spawn: impl FnOnce(),
+) -> bool {
+    if !(due || rerun.load(Ordering::SeqCst)) || !is_enabled() {
+        return false;
+    }
+    if running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return false;
+    }
+    spawn();
+    true
+}
+
+/// 起后台线程跑 [`sync_loop`]；调用前 `RUNNING` 必须已被调用方置为 true
+fn spawn_sync<F>(on_status: F)
+where
+    F: Fn(IndexStatus) + Send + 'static,
+{
     std::thread::spawn(move || {
         sync_loop(&RUNNING, &RERUN, || run_sync(&on_status));
         release_idle_connection();
     });
-    status()
 }
 
 /// 一轮同步的结果
@@ -1842,11 +1883,13 @@ fn set_status(status: IndexStatus, on_status: &dyn Fn(IndexStatus)) {
 }
 
 fn run_sync(on_status: &dyn Fn(IndexStatus)) -> SyncOutcome {
-    run_leased(
-        &index_lock::lock_path(&index_path()),
-        SYNC_LEASE_WAIT,
-        || sync_round(on_status),
-    )
+    let path = index_path();
+    // GUI 独占写入，不让出；非 GUI 进程在来源之间看到新鲜的心跳就让出
+    let interrupts = Interrupts::new(&path, !super::ownership::is_app(), None);
+    run_leased(&index_lock::lock_path(&path), SYNC_LEASE_WAIT, || {
+        // 格式版本更高时 sync_round 已记日志；GUI 这边没有别的可做
+        let _ = sync_round(on_status, &interrupts);
+    })
 }
 
 /// 持有写入租约执行 `round`（整轮，含整理与检查点），结束后释放。租约是进程内共享的
@@ -1869,10 +1912,138 @@ fn run_leased(lock: &Path, wait: Duration, round: impl FnOnce()) -> SyncOutcome 
     SyncOutcome::Completed
 }
 
-/// 一轮完整的正文同步；调用方必须持有写入租约
-fn sync_round(on_status: &dyn Fn(IndexStatus)) {
-    let mut seen = HashSet::new();
+/// 一轮同步怎么结束的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncEnd {
+    /// 所有来源都处理过了（单个来源失败只跳过），并记下了 `content_synced_at`
+    Completed,
+    /// 非 GUI 进程在来源之间看到了 GUI 的新鲜心跳，停下把写入交还 GUI
+    Yielded,
+    /// 到了调用方给的截止时间，在来源之间停下
+    TimedOut,
+    /// 「搜索消息正文」开关在同步途中被关掉了
+    Disabled,
+}
+
+/// 一轮同步的结果。中途停下（让出、超时、开关关闭）时已写入的来源保留，
+/// `content_synced_at` 不更新，下一轮按指纹接着做
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncReport {
+    pub end: SyncEnd,
+    /// 本轮重建过正文的来源数
+    pub changed: usize,
+    /// 已处理（含未变化而跳过）的来源数
+    pub processed: usize,
+    /// 本轮扫描到的来源总数
+    pub total: usize,
+}
+
+/// 来源之间的停止原因
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Interrupt {
+    Yield,
+    Deadline,
+}
+
+/// 一轮同步在来源之间做的检查：先看要不要把写入让给 GUI，再看截止时间。
+/// 正在处理的那个来源不会被打断。
+struct Interrupts {
+    path: PathBuf,
+    /// 本进程不是 GUI：GUI 的心跳新鲜时让出
+    yield_to_app: bool,
+    deadline: Option<Instant>,
+}
+
+impl Interrupts {
+    fn new(path: &Path, yield_to_app: bool, deadline: Option<Instant>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            yield_to_app,
+            deadline,
+        }
+    }
+
+    fn check(&self) -> Option<Interrupt> {
+        if self.yield_to_app && super::ownership::app_heartbeat_is_fresh(&self.path) {
+            return Some(Interrupt::Yield);
+        }
+        if self
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return Some(Interrupt::Deadline);
+        }
+        None
+    }
+}
+
+/// 给非 GUI 调用方（CLI）的同步入口：在当前线程里同步执行一轮正文同步，含扫描与元数据快照
+/// （走 `scan_for_index`），跑完才返回。调用方先经
+/// [`decide_write`](super::ownership::decide_write) 取得写入权，并在调用期间一直持有 `grant`，
+/// 这一轮直接共用它的租约。
+///
+/// 每处理完一个来源检查一次：GUI 的心跳新鲜就让出（[`SyncEnd::Yielded`]），过了 `deadline`
+/// 就停下（[`SyncEnd::TimedOut`]）；正在处理的来源不会被打断。中途停下时已写入的来源保留，
+/// `content_synced_at` 不更新。开关关闭时报 [`IndexError::Disabled`]，格式版本更高时报
+/// [`IndexError::Newer`]，本进程已有一轮同步在跑时报 [`IndexError::Busy`]。
+// CLI（T09）接入前没有调用方；测试经 sync_round_in 覆盖它的各个部分
+#[allow(dead_code)]
+pub fn sync_blocking(
+    _grant: &super::ownership::WriteGrant,
+    deadline: Option<Instant>,
+) -> Result<SyncReport, IndexError> {
+    if !enabled() {
+        return Err(IndexError::Disabled);
+    }
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err(IndexError::Busy);
+    }
+    let path = index_path();
+    let interrupts = Interrupts::new(&path, !super::ownership::is_app(), deadline);
+    let mut report = None;
+    // 租约已由 grant 持有，这里只是共用，不等待
+    let outcome = run_leased(&index_lock::lock_path(&path), Duration::ZERO, || {
+        report = Some(sync_round(&|_| {}, &interrupts));
+    });
+    RUNNING.store(false, Ordering::SeqCst);
+    release_idle_connection();
+    match (outcome, report) {
+        (SyncOutcome::Completed, Some(report)) => report,
+        _ => Err(IndexError::Busy),
+    }
+}
+
+/// 一轮完整的正文同步；调用方必须持有写入租约。格式版本更高时什么也不做，报
+/// [`IndexError::Newer`]。
+fn sync_round(
+    on_status: &dyn Fn(IndexStatus),
+    interrupts: &Interrupts,
+) -> Result<SyncReport, IndexError> {
     let scan = super::scan_for_index();
+    let mut revisions = super::search_revision::SqliteRevisions::default();
+    sync_round_in(
+        &INDEX,
+        &index_path(),
+        &enabled,
+        scan,
+        &mut |provider_id, source_path| index_source(provider_id, source_path, &mut revisions),
+        &mut || interrupts.check(),
+        &|status| set_status(status, on_status),
+    )
+}
+
+/// [`sync_round`] 的实现，索引槽、路径、开关、扫描结果、单个来源的处理、来源之间的检查都可
+/// 替换（测试用）。`report` 收到进度。
+fn sync_round_in(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    is_enabled: &dyn Fn() -> bool,
+    scan: super::SessionScan,
+    index_one: &mut dyn FnMut(&str, &str) -> bool,
+    interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    report: &dyn Fn(IndexStatus),
+) -> Result<SyncReport, IndexError> {
+    let mut seen = HashSet::new();
     let sources: Vec<(String, String)> = scan
         .sessions
         .into_iter()
@@ -1885,56 +2056,91 @@ fn sync_round(on_status: &dyn Fn(IndexStatus)) {
         processed: 0,
         total,
     };
-    set_status(status, on_status);
+    report(status);
 
-    let initially_empty =
-        match with_index_access(&INDEX, &index_path(), enabled, APP_ACCESS, |index| {
-            index.conn.query_row(
-                "SELECT NOT EXISTS(SELECT 1 FROM indexed_sources)",
-                [],
-                |row| row.get(0),
-            )
-        }) {
-            Ok(empty) => empty,
-            // 格式版本更高的库不读不写：这一轮什么也做不了，别再逐个解析会话
-            Err(error @ IndexError::Newer { .. }) => {
-                log::warn!("会话正文索引不可用，本轮不同步: {error}");
-                status.running = false;
-                set_status(status, on_status);
-                return;
-            }
-            Err(_) => false,
-        };
-    if let Err(e) = with_index(|index| index.retain_sources(&seen, &scan.complete_providers)) {
+    let initially_empty = match with_index_access(slot, path, is_enabled, APP_ACCESS, |index| {
+        index.conn.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM indexed_sources)",
+            [],
+            |row| row.get(0),
+        )
+    }) {
+        Ok(empty) => empty,
+        // 格式版本更高的库不读不写：这一轮什么也做不了，别再逐个解析会话
+        Err(error @ IndexError::Newer { .. }) => {
+            log::warn!("会话正文索引不可用，本轮不同步: {error}");
+            status.running = false;
+            report(status);
+            return Err(error);
+        }
+        Err(_) => false,
+    };
+    if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
+        index.retain_sources(&seen, &scan.complete_providers)
+    }) {
         log::warn!("清理会话正文索引失败: {e}");
     }
 
     let mut changed = 0;
-    let mut revisions = super::search_revision::SqliteRevisions::default();
+    let mut end = SyncEnd::Completed;
     for (provider_id, source_path) in &sources {
-        if !enabled() {
+        if !is_enabled() {
+            end = SyncEnd::Disabled;
             break;
         }
-        if index_source(provider_id, source_path, &mut revisions) {
+        match interrupt() {
+            Some(Interrupt::Yield) => {
+                log::info!("CC Switch 正在运行，会话正文同步让出写入");
+                end = SyncEnd::Yielded;
+                break;
+            }
+            Some(Interrupt::Deadline) => {
+                end = SyncEnd::TimedOut;
+                break;
+            }
+            None => {}
+        }
+        if index_one(provider_id, source_path) {
             changed += 1;
         }
         status.processed += 1;
         if status.processed % PROGRESS_EVERY == 0 {
-            set_status(status, on_status);
+            report(status);
         }
     }
 
-    let tidy = if should_compact(initially_empty, changed) {
-        with_index(|index| index.compact())
-    } else {
-        with_index(|index| index.checkpoint())
-    };
-    if let Err(e) = tidy {
-        log::warn!("整理会话正文索引失败: {e}");
+    // 中途停下时尽快结束并释放租约：不整理，也不记同步完成时间
+    if end == SyncEnd::Completed {
+        if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
+            index.idempotent_write(|conn| {
+                conn.execute(
+                    "INSERT INTO index_state (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![schema::CONTENT_SYNCED_AT, super::ownership::now_ms()],
+                )
+                .map(|_| ())
+            })
+        }) {
+            log::warn!("记录会话正文同步完成时间失败: {e}");
+        }
+        let tidy = if should_compact(initially_empty, changed) {
+            with_index_in(slot, path, is_enabled, |index| index.compact())
+        } else {
+            with_index_in(slot, path, is_enabled, |index| index.checkpoint())
+        };
+        if let Err(e) = tidy {
+            log::warn!("整理会话正文索引失败: {e}");
+        }
     }
 
     status.running = false;
-    set_status(status, on_status);
+    report(status);
+    Ok(SyncReport {
+        end,
+        changed,
+        processed: status.processed,
+        total,
+    })
 }
 
 /// 仅首次批量建库后压缩，常规增量同步不触发全库 VACUUM。
@@ -4704,6 +4910,234 @@ mod tests {
         assert!(WriterLease::acquire(&lock, Duration::ZERO)
             .unwrap()
             .is_some());
+    }
+
+    // ── 写入归属下的同步：让出、截止时间、后台定时触发（spec「设计 4」）────────
+
+    /// 一次扫描：codex 下的若干会话，每个会话一个来源 `/<id>.jsonl`；不算完整扫描，
+    /// 所以不会删除别的来源
+    fn scan_of(ids: &[&str]) -> crate::session_manager::SessionScan {
+        crate::session_manager::SessionScan {
+            sessions: ids
+                .iter()
+                .map(|id| crate::session_manager::SessionMeta {
+                    provider_id: "codex".into(),
+                    session_id: (*id).into(),
+                    title: None,
+                    summary: None,
+                    project_dir: None,
+                    created_at: None,
+                    last_active_at: None,
+                    source_path: Some(format!("/{id}.jsonl")),
+                    resume_command: None,
+                })
+                .collect(),
+            complete_providers: HashSet::new(),
+        }
+    }
+
+    /// 持有写入租约跑一轮 [`sync_round_in`]。`index_one` 收录还没收录过的来源（正文含来源路径），
+    /// 收录后调用 `after(第几个来源, 索引)`。返回本轮结果与真正收录过的来源。
+    fn leased_round(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        ids: &[&str],
+        interrupts: &Interrupts,
+        mut after: impl FnMut(usize, &SessionIndex),
+    ) -> (SyncReport, Vec<String>) {
+        let mut indexed = Vec::new();
+        let mut count = 0;
+        let mut index_one = |provider_id: &str, source_path: &str| -> bool {
+            count += 1;
+            with_open_index(
+                slot,
+                path,
+                APP_ACCESS,
+                || Ok(()),
+                |index| {
+                    let fresh = index
+                        .stored_fingerprint(provider_id, source_path)?
+                        .is_none();
+                    if fresh {
+                        index.replace_source(
+                            provider_id,
+                            source_path,
+                            fp(1),
+                            &rows(&[format!("needle in {source_path}").as_str()]),
+                        )?;
+                        indexed.push(source_path.to_string());
+                    }
+                    after(count, index);
+                    Ok(fresh)
+                },
+            )
+            .unwrap()
+        };
+        let mut report = None;
+        let lock = index_lock::lock_path(path);
+        let outcome = run_leased(&lock, Duration::ZERO, || {
+            report = Some(sync_round_in(
+                slot,
+                path,
+                &|| true,
+                scan_of(ids),
+                &mut index_one,
+                &mut || interrupts.check(),
+                &|_| {},
+            ));
+        });
+        assert_eq!(outcome, SyncOutcome::Completed);
+        // 无论怎么结束，这一轮之后租约都已释放
+        assert!(
+            WriterLease::acquire(&lock, Duration::ZERO)
+                .unwrap()
+                .is_some(),
+            "the lease is released after the round"
+        );
+        (report.unwrap().unwrap(), indexed)
+    }
+
+    fn synced_at(path: &Path) -> Option<i64> {
+        state(
+            &SessionIndex::open_reader(path).unwrap().conn,
+            schema::CONTENT_SYNCED_AT,
+        )
+    }
+
+    fn indexed_sources_of(path: &Path) -> Vec<String> {
+        let conn = SessionIndex::open_reader(path).unwrap().conn;
+        let mut stmt = conn
+            .prepare("SELECT source_path FROM indexed_sources ORDER BY source_path")
+            .unwrap();
+        let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn sync_yields_between_sources_when_a_heartbeat_appears() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let ids = ["s1", "s2", "s3", "s4"];
+        let heartbeat = || super::super::ownership::now_ms();
+
+        // 非 GUI 的同步：处理第 2 个来源时 GUI 启动并写了心跳，处理完它就停下
+        let interrupts = Interrupts::new(&path, true, None);
+        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |n, index| {
+            if n == 2 {
+                set_state(&index.conn, "app_heartbeat_at", heartbeat());
+            }
+        });
+        assert_eq!(report.end, SyncEnd::Yielded);
+        assert_eq!((report.processed, report.changed, report.total), (2, 2, 4));
+        assert_eq!(indexed, ["/s1.jsonl", "/s2.jsonl"]);
+        // 已写入的来源保留，同步完成时间不更新
+        assert_eq!(indexed_sources_of(&path), ["/s1.jsonl", "/s2.jsonl"]);
+        assert_eq!(synced_at(&path), None);
+
+        // 心跳一直新鲜：非 GUI 的同步一个来源也不处理
+        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |_, _| {});
+        assert_eq!(report.end, SyncEnd::Yielded);
+        assert_eq!(report.processed, 0);
+        assert!(indexed.is_empty());
+
+        // GUI 自己的同步不看心跳：接着把剩下的做完，并记下完成时间
+        let before = heartbeat();
+        let gui = Interrupts::new(&path, false, None);
+        let (report, indexed) = leased_round(&slot, &path, &ids, &gui, |_, _| {});
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!((report.processed, report.changed), (4, 2));
+        assert_eq!(indexed, ["/s3.jsonl", "/s4.jsonl"]);
+        assert!(synced_at(&path).is_some_and(|at| at >= before));
+    }
+
+    #[test]
+    fn sync_with_deadline_stops_between_sources_and_keeps_progress() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let ids = ["s1", "s2", "s3", "s4"];
+
+        // 第一个来源处理得比截止时间还久：它本身不被打断，处理完就停下
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let interrupts = Interrupts::new(&path, true, Some(deadline));
+        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |n, _| {
+            if n == 1 {
+                std::thread::sleep(Duration::from_millis(700));
+            }
+        });
+        assert!(Instant::now() >= deadline);
+        assert_eq!(report.end, SyncEnd::TimedOut);
+        assert_eq!((report.processed, report.changed, report.total), (1, 1, 4));
+        assert_eq!(indexed, ["/s1.jsonl"]);
+        assert_eq!(indexed_sources_of(&path), ["/s1.jsonl"]);
+        assert_eq!(synced_at(&path), None, "an unfinished round is not a sync");
+        assert_eq!(
+            search_in(&slot, &path, || true, "needle", None, 10)
+                .unwrap()
+                .hits
+                .len(),
+            1,
+            "what was written before the deadline is searchable"
+        );
+
+        // 下一轮接着做：已收录的来源按指纹跳过，只收录剩下的，完成后记下完成时间
+        let interrupts = Interrupts::new(&path, true, None);
+        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |_, _| {});
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!((report.processed, report.changed), (4, 3));
+        assert_eq!(indexed, ["/s2.jsonl", "/s3.jsonl", "/s4.jsonl"]);
+        assert!(synced_at(&path).is_some());
+    }
+
+    #[test]
+    fn background_sync_runs_only_when_enabled_and_idle() {
+        let running = AtomicBool::new(false);
+        let rerun = AtomicBool::new(false);
+        let mut started = 0;
+        let mut tick = |enabled: bool, due: bool| {
+            background_sync_in(&running, &rerun, || enabled, due, || started += 1)
+        };
+
+        // 开关关闭：定时到了也不启动
+        assert!(!tick(false, true));
+        assert!(!running.load(Ordering::SeqCst));
+        // 没到时间、也没有被推迟的同步：不启动
+        assert!(!tick(true, false));
+        // 开关开启、到时间、没有同步在跑：启动一轮
+        assert!(tick(true, true));
+        assert!(running.load(Ordering::SeqCst));
+        // 已有同步在跑：跳过，不排重跑
+        assert!(!tick(true, true));
+        assert!(!rerun.load(Ordering::SeqCst));
+        assert_eq!(started, 1);
+
+        // 上一轮因取不到租约被推迟（留下了标记）：没到 10 分钟也在下一次心跳时重试
+        running.store(false, Ordering::SeqCst);
+        rerun.store(true, Ordering::SeqCst);
+        let mut started = 0;
+        assert!(!background_sync_in(
+            &running,
+            &rerun,
+            || false,
+            false,
+            || started += 1
+        ));
+        assert!(background_sync_in(
+            &running,
+            &rerun,
+            || true,
+            false,
+            || started += 1
+        ));
+        assert_eq!(started, 1);
+        assert!(running.load(Ordering::SeqCst));
     }
 
     #[test]

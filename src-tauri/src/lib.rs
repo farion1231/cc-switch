@@ -819,6 +819,15 @@ pub fn run() {
 
             let app_state = AppState::new(db);
 
+            // 会话索引的写入归属：本进程是 GUI，由后端线程写心跳、做启动自愈与后台同步，
+            // 不依赖前端窗口（轻量模式下照常运行）
+            {
+                let handle = app.handle().clone();
+                crate::session_manager::ownership::start_app_owner(move |status| {
+                    let _ = handle.emit("session-index-status", status);
+                });
+            }
+
             // 设置 AppHandle 用于代理故障转移时的 UI 更新
             app_state.proxy_service.set_app_handle(app.handle().clone());
 
@@ -2183,6 +2192,9 @@ pub fn run() {
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
 /// 客户端不能一直指着代理：开机自启默认关闭，CC Switch 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    // 删掉会话索引里的 CC Switch 心跳，命令行不必等它过期就能接手写入
+    let _ =
+        tokio::task::spawn_blocking(crate::session_manager::ownership::stop_app_heartbeat).await;
     // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录
     if let Some(agy) = app_handle.try_state::<commands::AgyAccountState>() {
         agy.0.abandon_pending_logins().await;
