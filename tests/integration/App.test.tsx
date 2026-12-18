@@ -98,15 +98,17 @@ vi.mock("@/components/providers/AddProviderDialog", () => ({
   AddProviderDialog: ({ open, onOpenChange, onSubmit, appId }: any) =>
     open ? (
       <div data-testid="add-provider-dialog">
+        <input aria-label="add-field" />
         <button
-          onClick={() =>
-            onSubmit({
+          onClick={async () => {
+            await onSubmit({
               name: `New ${appId} Provider`,
               settingsConfig: {},
               category: "custom",
               sortIndex: 99,
-            })
-          }
+            });
+            onOpenChange(false);
+          }}
         >
           confirm-add
         </button>
@@ -116,28 +118,33 @@ vi.mock("@/components/providers/AddProviderDialog", () => ({
 }));
 
 vi.mock("@/components/providers/EditProviderDialog", async () => {
-  const { useUnsavedChangesTracker } = await vi.importActual<
-    typeof import("@/lib/unsavedChanges")
-  >("@/lib/unsavedChanges");
-  // 和真的编辑页一样登记改动（真的由 FullScreenPanel 的 trackUnsavedChanges 负责）
+  const { FullScreenPanel } =
+    await import("@/components/common/FullScreenPanel");
   const Body = ({ provider, onSubmit, onOpenChange }: any) => (
-    <div data-testid="edit-provider-dialog" {...useUnsavedChangesTracker()}>
-      <input aria-label="edit-field" />
-      <button
-        onClick={() =>
-          onSubmit({
-            provider: {
-              ...provider,
-              name: `${provider.name}-edited`,
-            },
-            originalId: provider.id,
-          })
-        }
-      >
-        confirm-edit
-      </button>
-      <button onClick={() => onOpenChange(false)}>close-edit</button>
-    </div>
+    <FullScreenPanel
+      isOpen
+      title="Edit"
+      trackUnsavedChanges
+      onClose={() => onOpenChange(false)}
+    >
+      <div data-testid="edit-provider-dialog">
+        <input aria-label="edit-field" />
+        <button
+          onClick={() =>
+            onSubmit({
+              provider: {
+                ...provider,
+                name: `${provider.name}-edited`,
+              },
+              originalId: provider.id,
+            })
+          }
+        >
+          confirm-edit
+        </button>
+        <button onClick={() => onOpenChange(false)}>close-edit</button>
+      </div>
+    </FullScreenPanel>
   );
   return {
     EditProviderDialog: (props: any) =>
@@ -556,8 +563,7 @@ describe("App integration with MSW", () => {
       ),
     );
 
-    // 面板只盖住内容区，侧栏还能点：切应用时编辑面板必须关掉，否则 Claude 的
-    // 供应商会以 appId=codex 保存进 Codex
+    // 切应用后只显示目标应用的面板
     fireEvent.click(screen.getByText("edit"));
     expect(
       await screen.findByTestId("edit-provider-dialog"),
@@ -589,10 +595,66 @@ describe("App integration with MSW", () => {
     expect(
       await screen.findByTestId("add-provider-dialog"),
     ).toBeInTheDocument();
+    fireEvent.input(screen.getByLabelText("add-field"), {
+      target: { value: "new codex" },
+    });
+    fireEvent.click(sidebarApp("Claude Code"));
+    expect(screen.queryByLabelText("add-field")).toBeNull();
+    fireEvent.click(sidebarApp("Codex"));
+    expect(screen.getByLabelText("add-field")).toHaveValue("new codex");
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
     expect(screen.queryByTestId("add-provider-dialog")).not.toBeInTheDocument();
   }, 10_000);
+
+  it("keeps Codex and DeepSeek Harness editor drafts independent", async () => {
+    const { default: App } = await import("@/App");
+    localStorage.setItem("cc-switch-last-app", "codex");
+    setCurrentProviderId("dsh", "dsh-1");
+    setProviders("dsh", {
+      "dsh-1": {
+        id: "dsh-1",
+        name: "DeepSeek",
+        settingsConfig: {},
+        category: "custom",
+      },
+    });
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list")).toHaveTextContent("codex-1"),
+    );
+    fireEvent.click(screen.getByText("edit"));
+    fireEvent.input(await screen.findByLabelText("edit-field"), {
+      target: { value: "codex draft" },
+    });
+    fireEvent.click(sidebarApp("DeepSeek Harness"));
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list")).toHaveTextContent("dsh-1"),
+    );
+    expect(screen.queryByLabelText("edit-field")).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByText("edit"));
+    fireEvent.input(await screen.findByLabelText("edit-field"), {
+      target: { value: "dsh draft" },
+    });
+    fireEvent.click(sidebarApp("Codex"));
+    expect(await screen.findByLabelText("edit-field")).toHaveValue(
+      "codex draft",
+    );
+    fireEvent.click(sidebarApp("nav.usage"));
+    fireEvent.click(await screen.findByText("confirm-delete"));
+    fireEvent.click(sidebarApp("DeepSeek Harness"));
+    expect(await screen.findByLabelText("edit-field")).toHaveValue("dsh draft");
+    fireEvent.click(sidebarApp("nav.usage"));
+    expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
+      "common.unsavedLeaveMessage",
+    );
+    fireEvent.click(screen.getByText("cancel-delete"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByLabelText("edit-field")).toBeNull();
+    fireEvent.click(sidebarApp("Codex"));
+    expect(screen.queryByLabelText("edit-field")).toBeNull();
+  }, 10000);
 
   it("asks before leaving an editor page with unsaved changes", async () => {
     const { default: App } = await import("@/App");
@@ -613,13 +675,13 @@ describe("App integration with MSW", () => {
     );
     expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
 
-    // 改过：先问；继续编辑就留在原页
+    // 切应用保留草稿，离开供应商页仍需确认
     // （ConfirmDialog 在这个文件里是 mock：只渲染消息和 confirm-delete / cancel-delete）
     fireEvent.click(screen.getByText("edit"));
     fireEvent.input(screen.getByLabelText("edit-field"), {
       target: { value: "draft" },
     });
-    fireEvent.click(sidebarApp("Claude Code"));
+    fireEvent.click(sidebarApp("nav.usage"));
     expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
       "common.unsavedLeaveMessage",
     );
