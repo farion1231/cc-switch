@@ -13,6 +13,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
   mocks,
+  mockInventoryFrom,
   mockToolInstallations,
   deferred,
   report,
@@ -20,6 +21,7 @@ import {
   candidate,
   upgraded,
   outdated,
+  missing,
   card,
   toggleManagement,
   updateButton,
@@ -31,6 +33,511 @@ import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
 
 describe("AppsPage installation channels", () => {
+  it("rechecks a retargeted launcher whose path did not change", async () => {
+    const old = candidate(null, {
+      path: "/bin/kimi",
+      real_path: "/v1/kimi",
+      source: "npm",
+    });
+    const current = { ...old, real_path: "/v2/kimi", version: "2.0.0" };
+    mockToolInstallations("kimi", [old]);
+    mocks.getToolInstallationUpdates.mockResolvedValue([
+      { installation: current, real_path: current.real_path },
+    ]);
+    mocks.listToolInstallations.mockImplementation(async (names) =>
+      names.length === 1 ? [{ tool: "kimi", installs: [current] }] : [],
+    );
+    await renderApps();
+    await toggleManagement("Kimi Code");
+    await waitFor(() =>
+      expect(mocks.listToolInstallations).toHaveBeenCalledWith(["kimi"]),
+    );
+    expect(card("Kimi Code").queryByText("1.0.0")).toBeNull();
+  });
+
+  it("does not duplicate a pending bulk probe for one collapsed CLI", async () => {
+    const primary = candidate(null, { path: "/bin/kimi", source: "npm" });
+    const pending = deferred<ReturnType<typeof report>[]>();
+    mocks.listToolInstallations.mockResolvedValue([
+      { tool: "kimi", installs: [primary] },
+    ]);
+    mocks.getToolInstallationReports.mockReturnValue(pending.promise);
+    await renderApps();
+    await waitFor(() =>
+      expect(card("Kimi Code").getByText(primary.path)).toBeVisible(),
+    );
+    expect(mocks.getToolInstallationUpdates).not.toHaveBeenCalledWith(
+      "kimi",
+      undefined,
+      false,
+    );
+    await act(async () =>
+      pending.resolve([report("kimi", { installs: [primary] })]),
+    );
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])(
+    "keeps PATH lookup failures separate from removals (overview rejected: %s, details rejected: %s)",
+    async (overviewRejected, detailsRejected) => {
+      outdated.clear();
+      outdated.add("kimi");
+      const primary = candidate(null, { path: "/custom/kimi", source: "curl" });
+      mockToolInstallations("kimi", [primary]);
+      await renderApps();
+      mocks.getToolVersions.mockClear();
+      mocks.getToolInstallationUpdates.mockResolvedValue(null);
+      if (detailsRejected) {
+        mocks.getToolInstallationUpdates.mockRejectedValue(
+          new Error("IPC failed"),
+        );
+      }
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: [], path_lookup_failed: true },
+      ]);
+      if (overviewRejected) {
+        mocks.listToolInstallations.mockRejectedValueOnce(
+          new Error("IPC failed"),
+        );
+      }
+      await toggleManagement("Kimi Code");
+      const row = card("Kimi Code");
+      expect(await row.findByText("appsPage.componentUnknown")).toBeVisible();
+      expect(row.queryByText(primary.path)).toBeNull();
+      expect(
+        row.queryByRole("button", { name: "settings.toolInstall" }),
+      ).toBeNull();
+      expect(mocks.getToolVersions).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+      ).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "appsPage.moreActions" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", {
+          name: "appsPage.manualCommands",
+        }),
+      );
+      const dialog = within(await screen.findByRole("dialog"));
+      await userEvent.click(dialog.getByRole("button", { name: "Kimi Code" }));
+      expect(dialog.getByText("appsPage.componentUnknown")).toBeVisible();
+      expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
+      expect(
+        dialog.queryByRole("button", { name: /^settings\.toolInstall / }),
+      ).toBeNull();
+      expect(
+        dialog.getAllByRole("button", { name: /^common\.copy / }).length,
+      ).toBeGreaterThan(0);
+      await userEvent.click(
+        dialog.getByRole("button", { name: "common.close" }),
+      );
+      await waitForOverlayTransition();
+
+      missing.add("kimi");
+      mockToolInstallations("kimi", []);
+      const refresh = async () => {
+        await userEvent.click(
+          screen.getByRole("button", { name: "appsPage.checkUpdates" }),
+        );
+        await waitFor(() =>
+          expect(screen.getByText("appsPage.checkUpdates")).toHaveAttribute(
+            "aria-hidden",
+            "false",
+          ),
+        );
+      };
+      await refresh();
+      expect(
+        card("Kimi Code").queryByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeNull();
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: [], path_lookup_failed: false },
+      ]);
+      await refresh();
+      expect(
+        await card("Kimi Code").findByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeVisible();
+    },
+  );
+
+  it.each([false, true])(
+    "clears the previous version after confirmed removal (version refresh rejected: %s)",
+    async (versionRejected) => {
+      const primary = candidate(null, { path: "/custom/kimi", source: "curl" });
+      mockToolInstallations("kimi", [primary]);
+      await renderApps();
+      mocks.getToolVersions.mockClear();
+      if (versionRejected) {
+        mocks.getToolVersions.mockRejectedValueOnce(
+          new Error("Version IPC failed"),
+        );
+      }
+      missing.add("kimi");
+      mockToolInstallations("kimi", []);
+      mocks.getToolInstallationUpdates.mockResolvedValue(null);
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: [], path_lookup_failed: false },
+      ]);
+      await toggleManagement("Kimi Code");
+      expect(
+        await card("Kimi Code").findByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeVisible();
+      expect(
+        mocks.getToolVersions.mock.calls.some(([tools]) =>
+          tools.includes("kimi"),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("keeps the upgrade plan when an unmarked scan is confirmed by the overview", async () => {
+    outdated.clear();
+    const primary = candidate(null, {
+      path: "/npm/kimi",
+      real_path: "/v1/kimi",
+      source: "npm",
+    });
+    mockToolInstallations("kimi", [primary]);
+    mocks.listToolInstallations.mockResolvedValue([
+      { tool: "kimi", installs: [primary] },
+    ]);
+    mocks.getToolInstallationUpdates.mockResolvedValue([
+      {
+        installation: { ...primary, version: "1.5.0", is_path_default: false },
+        real_path: primary.real_path,
+        latest_version: "2.0.0",
+        plan: {
+          tool: "kimi",
+          path: primary.path,
+          source: "npm",
+          command: "upgrade kimi",
+        },
+      },
+    ]);
+    await renderApps();
+    await toggleManagement("Kimi Code");
+    expect(
+      await card("Kimi Code").findByRole("button", {
+        name: "settings.toolUpdate",
+      }),
+    ).toBeEnabled();
+    expect(card("Kimi Code").queryByText("1.0.0")).toBeNull();
+    expect(card("Kimi Code").getAllByText("1.5.0").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [true, false],
+    [false, false],
+    [true, true],
+  ])(
+    "offers manual updates for an overview-only PATH default (secondary: %s, broken: %s)",
+    async (mixed, broken) => {
+      if (broken) {
+        const versions = mocks.getToolVersions.getMockImplementation()!;
+        mocks.getToolVersions.mockImplementation(async (names) =>
+          ((await versions(names)) as ToolVersions).map((info) =>
+            info.name === "kimi"
+              ? { ...info, installed_but_broken: true, version: null }
+              : info,
+          ),
+        );
+      }
+      outdated.clear();
+      outdated.add("kimi");
+      const primary = candidate(null, { path: "/custom/kimi", source: "curl" });
+      const secondary = candidate(null, {
+        path: "/second/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      const installs = mixed ? [primary, secondary] : [primary];
+      mocks.getToolInstallationReports.mockResolvedValue([
+        report("kimi", {
+          installs: mixed
+            ? [{ ...secondary, runnable: false, version: null }]
+            : [],
+          package_version: mixed ? "9.9.9" : undefined,
+        }),
+      ]);
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs },
+      ]);
+      mocks.getToolInstallationUpdates.mockResolvedValue(
+        mixed ? [{ installation: secondary }] : [],
+      );
+      await renderApps();
+      if (broken) {
+        await waitFor(() =>
+          expect(card("Kimi Code").getByText(primary.path)).toBeVisible(),
+        );
+        await waitFor(() =>
+          expect(
+            card("Kimi Code").getByText("appsPage.notRunnable"),
+          ).toBeVisible(),
+        );
+        expect(card("Kimi Code").queryByText("9.9.9")).toBeNull();
+        return;
+      }
+      await waitFor(() =>
+        expect(card("Kimi Code").getByText("1.0.0")).toBeVisible(),
+      );
+      await toggleManagement("Kimi Code");
+      await waitFor(() =>
+        expect(mocks.listToolInstallations).toHaveBeenCalledWith(["kimi"]),
+      );
+      await waitFor(() =>
+        expect(
+          card("Kimi Code").getByRole("button", { name: "Kimi Code" }),
+        ).toHaveAttribute("aria-expanded", "true"),
+      );
+      expect(
+        card("Kimi Code").getAllByText(primary.path).length,
+      ).toBeGreaterThan(0);
+      const guide = await card("Kimi Code").findByRole("button", {
+        name: "appsPage.manualUpdateGuide",
+      });
+      expect(
+        screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+      ).toBeNull();
+      await userEvent.click(guide);
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Kimi Code");
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])(
+    "switches the primary when PATH changes (new launcher scanned: %s)",
+    async (scanned) => {
+      outdated.clear();
+      const first = candidate(null, { path: "/first/kimi", source: "curl" });
+      const second = candidate(null, {
+        path: "/second/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      mockToolInstallations("kimi", [first, second]);
+      const installs = [
+        { ...first, is_path_default: false },
+        { ...second, is_path_default: true },
+      ];
+      mocks.listToolInstallations.mockImplementation(async (names) =>
+        names.length === 1 ? [{ tool: "kimi", installs }] : [],
+      );
+      mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+        tool === "kimi"
+          ? installs
+              .slice(0, scanned ? 2 : 1)
+              .map((installation) => ({ installation }))
+          : [],
+      );
+      await renderApps();
+      await waitFor(() =>
+        expect(card("Kimi Code").getByText(second.path)).toBeVisible(),
+      );
+      expect(card("Kimi Code").queryByText(first.path)).toBeNull();
+    },
+  );
+
+  it("keeps a collapsed overview-only launcher manual after a single-tool refresh", async () => {
+    outdated.clear();
+    outdated.add("kimi");
+    const custom = candidate(null, { path: "/custom/kimi", source: "curl" });
+    mockToolInstallations("kimi", [
+      candidate(null, { path: "/old/kimi" }),
+      candidate(null, { path: "/other/kimi", is_path_default: false }),
+    ]);
+    mocks.getToolInstallationUpdates.mockResolvedValue([]);
+    mocks.listToolInstallations.mockImplementation(async (names) =>
+      names.length === 1 ? [{ tool: "kimi", installs: [custom] }] : [],
+    );
+    await renderApps();
+    await waitFor(() =>
+      expect(card("Kimi Code").getByText(custom.path)).toBeVisible(),
+    );
+    expect(
+      await card("Kimi Code").findByRole("button", {
+        name: "appsPage.manualUpdateGuide",
+      }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+    ).toBeNull();
+  });
+
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+  ])(
+    "drops a removed primary after refresh (secondary remains: %s, marked default: %s)",
+    async (keepSecondary, marked) => {
+      outdated.clear();
+      outdated.add("kimi");
+      const primary = candidate(null, {
+        path: "/old/kimi",
+        source: "curl",
+        is_path_default: marked,
+      });
+      const npm = candidate(null, {
+        path: "/npm/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      mockToolInstallations("kimi", [primary, npm]);
+      const refresh = deferred<{ installation: typeof npm }[]>();
+      mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+        tool === "kimi" ? refresh.promise : [],
+      );
+      await renderApps();
+      await waitFor(() =>
+        expect(mocks.getToolInstallationUpdates).toHaveBeenCalledWith(
+          "kimi",
+          undefined,
+          true,
+        ),
+      );
+      outdated.clear();
+      mocks.getToolVersions.mockClear();
+      if (!keepSecondary) missing.add("kimi");
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "kimi", installs: keepSecondary ? [npm] : [] },
+      ]);
+      refresh.resolve(keepSecondary ? [{ installation: npm }] : []);
+      await waitFor(() => {
+        expect(
+          mocks.getToolVersions.mock.calls.some(
+            ([names]) => names.length === 1 && names[0] === "kimi",
+          ),
+        ).toBe(true);
+        const row = card("Kimi Code");
+        if (!keepSecondary)
+          expect(
+            row.getByRole("button", { name: "settings.toolInstall" }),
+          ).toBeVisible();
+        expect(row.queryAllByText(primary.path)).toHaveLength(0);
+        expect(row.queryAllByText(npm.path)).toHaveLength(
+          keepSecondary ? 1 : 0,
+        );
+        expect(
+          row.queryByRole("button", { name: "settings.toolUpdate" }),
+        ).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+        ).toBeNull();
+      });
+    },
+  );
+
+  it.each([true, false])(
+    "rechecks the default before update (changed: %s)",
+    async (changed) => {
+      outdated.clear();
+      outdated.add("kimi");
+      const native = candidate(null, { path: "/native/kimi", source: "curl" });
+      const npm = candidate(null, {
+        path: "/npm/kimi",
+        source: "npm",
+        is_path_default: false,
+      });
+      mockToolInstallations("kimi", [native, npm]);
+
+      mocks.probeToolInstallations.mockResolvedValue([
+        report("kimi", {
+          installs: changed
+            ? [{ ...npm, is_path_default: true }]
+            : [native, npm],
+          confirmation_token: "checked-snapshot",
+        }),
+      ]);
+      await renderApps();
+      await userEvent.click(updateButton("Kimi Code"));
+      await waitFor(() =>
+        expect(mocks.probeToolInstallations).toHaveBeenCalled(),
+      );
+      if (!changed) {
+        await waitFor(() =>
+          expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+            ["kimi"],
+            "update",
+            {},
+            undefined,
+            "checked-snapshot",
+          ),
+        );
+        return;
+      }
+      await waitFor(() => expect(mocks.warning).toHaveBeenCalled());
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks the other Qoder edition on expansion without adding it to batch updates", async () => {
+    outdated.clear();
+    const cn = candidate(null, { path: "/cn/qoder", source: "npm" });
+    const globalCopy = candidate(null, {
+      path: "/global/qoder",
+      source: "npm",
+    });
+    mocks.getToolInstallationReports.mockImplementation(
+      async (names: string[]) =>
+        names.map((name) =>
+          report(name, {
+            installs:
+              name === "qoder" ? [globalCopy] : name === "qodercn" ? [cn] : [],
+          }),
+        ),
+    );
+    const plan = {
+      tool: "qoder",
+      path: globalCopy.path,
+      real_path: globalCopy.path,
+      source: "npm",
+      command: "update global",
+    };
+    mocks.getToolInstallationUpdates.mockImplementation(
+      async (name: string, _path: unknown, includeLatest: boolean) => {
+        if (name === "qodercn") return [{ installation: cn }];
+        if (name !== "qoder") return [];
+        return [
+          {
+            installation: globalCopy,
+            latest_version: includeLatest ? "2.0.0" : null,
+            plan,
+          },
+        ];
+      },
+    );
+    await renderApps();
+    expect(mocks.getToolInstallationUpdates).not.toHaveBeenCalledWith(
+      "qoder",
+      undefined,
+      true,
+    );
+    await toggleManagement("Qoder CN");
+    const drawer = within(card("Qoder CN").getByRole("region"));
+    const other = within(drawer.getByText(globalCopy.path).closest("li")!);
+    const update = await other.findByRole("button", {
+      name: "settings.toolUpdate",
+    });
+    expect(
+      screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+    ).toBeNull();
+    await userEvent.click(update);
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "update global",
+    );
+  });
+
   it("keeps post-update installation details when the initial bulk probe resolves late", async () => {
     const stale =
       deferred<
@@ -645,6 +1152,7 @@ describe("AppsPage installation channels", () => {
       ),
     );
 
+    mockInventoryFrom(mocks.probeToolInstallations.getMockImplementation()!);
     await renderApps();
     expect(card("Codex").getAllByText("Desktop").length).toBeGreaterThan(0);
     expect(card("Codex").getByText(desktop.version)).toBeInTheDocument();
@@ -1309,7 +1817,21 @@ describe("AppsPage installation channels", () => {
       "true",
     );
     expect(details.queryByText("common.loading")).toBeNull();
-    await act(async () => metadata.resolve([]));
+    await act(async () =>
+      metadata.resolve(
+        installs.map((installation) => ({
+          installation,
+          package_version: null,
+          latest_version: null,
+          plan: null,
+        })),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        opencode.getByRole("button", { name: "OpenCode" }),
+      ).not.toHaveAttribute("aria-busy", "true"),
+    );
     expect(
       within(details.getByText(installs[0].path).closest("li")!).getByText(
         "mise",

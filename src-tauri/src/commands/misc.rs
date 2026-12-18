@@ -605,17 +605,20 @@ pub async fn get_tool_installation_updates(
     tool: String,
     path: Option<PathBuf>,
     include_latest: Option<bool>,
-) -> Result<Vec<ToolInstallationUpdate>, String> {
+) -> Result<Option<Vec<ToolInstallationUpdate>>, String> {
     if known_tool(&tool).is_none() {
         return Err("Unsupported tool".into());
     }
     #[cfg(target_os = "windows")]
     if wsl_distro_for_tool(&tool).is_some() {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
     let selected = tool.clone();
-    let installs = tokio::task::spawn_blocking(move || {
-        enumerate_tool_installations_at(&selected, path.as_deref())
+    let (installs, inconclusive) = tokio::task::spawn_blocking(move || {
+        let (installs, lookup_failed) =
+            enumerate_tool_installations_with_status(&selected, path.as_deref());
+        let inconclusive = lookup_failed && installs.is_empty();
+        let installs = installs
             .into_iter()
             .map(|install| {
                 let launcher = Path::new(&install.path);
@@ -633,12 +636,16 @@ pub async fn get_tool_installation_updates(
                         ));
                 (install, package_version, plan, can_check_latest)
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (installs, inconclusive)
     })
     .await
     .map_err(|error| error.to_string())?;
+    if inconclusive {
+        return Ok(None);
+    }
     let client = crate::proxy::http_client::get();
-    Ok(futures::future::join_all(installs.into_iter().map(
+    let updates = futures::future::join_all(installs.into_iter().map(
         |(install, package_version, plan, can_check_latest)| {
             let client = &client;
             let tool = &tool;
@@ -708,7 +715,8 @@ pub async fn get_tool_installation_updates(
             }
         },
     ))
-    .await)
+    .await;
+    Ok(Some(updates))
 }
 
 /// Rebuild a confirmed plan under the lifecycle lock. Never execute preview text
@@ -2710,6 +2718,7 @@ async fn tool_installation_reports(
 pub struct ToolInstallationOverview {
     tool: &'static str,
     installs: Vec<ToolInstallLocation>,
+    path_lookup_failed: bool,
     #[cfg(target_os = "macos")]
     desktop_installed: bool,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
@@ -2725,13 +2734,18 @@ pub async fn list_tool_installations(
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool,
-            installs: list_tool_install_locations(tool),
-            #[cfg(target_os = "macos")]
-            desktop_installed: tool == "codex"
-                && crate::codex_config::codex_macos_official_installation().is_some(),
-            is_wsl: tool_runs_in_wsl(tool),
+        tokio::task::spawn_blocking(move || {
+            let (installs, lookup_failed) = list_tool_install_locations(tool);
+            let is_wsl = tool_runs_in_wsl(tool);
+            ToolInstallationOverview {
+                tool,
+                path_lookup_failed: !is_wsl && lookup_failed && installs.is_empty(),
+                installs,
+                #[cfg(target_os = "macos")]
+                desktop_installed: tool == "codex"
+                    && crate::codex_config::codex_macos_official_installation().is_some(),
+                is_wsl,
+            }
         })
     });
     futures::future::join_all(tasks)

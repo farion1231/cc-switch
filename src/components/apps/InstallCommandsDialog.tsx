@@ -82,6 +82,7 @@ export function InstallCommandsDialog({
   installationReports,
   lastCheckedAt = null,
   desktopStatuses,
+  isDetectionUnknown,
   isAppInstalled,
   onInstall,
   isInstallBusy,
@@ -102,6 +103,7 @@ export function InstallCommandsDialog({
   desktopStatuses?: Partial<
     Record<"agy" | "dsh", DesktopAppStatus | undefined>
   >;
+  isDetectionUnknown?: (tool: ToolName) => boolean;
   isAppInstalled?: (app: Exclude<InstallApp, "workbuddy">) => boolean;
   onInstall: (app: InstallApp, method: InstallMethod) => Promise<void>;
   isInstallBusy: (app: InstallApp) => boolean;
@@ -210,6 +212,8 @@ export function InstallCommandsDialog({
   const dialogReport = isDesktopInstallApp(tool)
     ? undefined
     : installationReports?.[tool];
+  const detectionUnknown =
+    !isWsl && !isDesktopInstallApp(tool) && Boolean(isDetectionUnknown?.(tool));
   const requiresManualUpdate = Boolean(
     manualUpdate ||
       (matchesDetectedEnvironment &&
@@ -545,6 +549,11 @@ export function InstallCommandsDialog({
                 )}
               </p>
             )}
+            {detectionUnknown && (
+              <p role="status" className="mb-3 text-caption text-fg-2">
+                {t("appsPage.componentUnknown")}
+              </p>
+            )}
             {installed && !waitingForEnvironment && (
               <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 text-caption text-fg-2">
                 <span>{t("appsPage.installAlreadyInstalled")}</span>
@@ -683,6 +692,7 @@ export function InstallCommandsDialog({
                               </span>
                             )}
                             {executableMethod &&
+                              !detectionUnknown &&
                               !requiresManualUpdate &&
                               !isWsl && (
                                 <Button

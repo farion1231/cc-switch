@@ -10,6 +10,7 @@ import type { DragEndEvent } from "@dnd-kit/core";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   mocks,
+  mockInventoryFrom,
   deferred,
   report,
   candidate,
@@ -696,6 +697,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
           : report(tool),
       ),
     );
+    mockInventoryFrom(mocks.probeToolInstallations.getMockImplementation()!);
     await renderApps();
     expect(screen.queryByText("/opt/homebrew/bin/claude")).toBeNull();
 
@@ -1683,6 +1685,18 @@ describe("AppsPage visibility column", () => {
       await row.findByRole("button", { name: "settings.toolInstall" }),
     ).toBeVisible();
     expect(mocks.listToolInstallations).not.toHaveBeenCalledWith(["codex"]);
+    mocks.getToolInstallationUpdates.mockImplementation(async (tool: string) =>
+      tool === "codex"
+        ? [
+            {
+              installation: candidate(null, {
+                path: "/tmp/npm/bin/codex",
+                source: "npm",
+              }),
+            },
+          ]
+        : [],
+    );
     await userEvent.click(
       screen.getByRole("button", { name: "appsPage.checkUpdates" }),
     );
@@ -1846,6 +1860,48 @@ it("uses product names in the Apps list while keeping the Qoder edition", async 
 });
 
 describe("AppsPage Qoder edition", () => {
+  it.each([
+    ["global", "Qoder", "qoder", "qodercn"],
+    ["cn", "Qoder CN", "qodercn", "qoder"],
+  ])(
+    "preserves Qoder grouping when %s lookup fails",
+    async (edition, name, selected, other) => {
+      mocks.settings = { qoderEdition: edition } as typeof mocks.settings;
+      await renderApps();
+      const installed = () => rowApps("appsPage.sectionInstalled");
+      const before = installed();
+      expect(before).toContain("qoder");
+      const refresh = async (otherFailed: boolean) => {
+        mocks.listToolInstallations.mockResolvedValue([
+          { tool: selected, installs: [], path_lookup_failed: true },
+          {
+            tool: other,
+            installs: otherFailed ? [] : [candidate(null)],
+            path_lookup_failed: otherFailed,
+          },
+        ]);
+        await userEvent.click(
+          screen.getByRole("button", { name: "appsPage.checkUpdates" }),
+        );
+        await waitFor(() =>
+          expect(screen.getByText("appsPage.checkUpdates")).toHaveAttribute(
+            "aria-hidden",
+            "false",
+          ),
+        );
+      };
+      await refresh(false);
+      expect(installed()).toEqual(before);
+      expect(
+        card(name).getByRole("button", { name: "appsPage.dragHandle" }),
+      ).toBeInTheDocument();
+      expect(card(name).getByText("appsPage.componentUnknown")).toBeVisible();
+      await refresh(true);
+      expect(rowApps("appsPage.componentUnknown")).toContain("qoder");
+      expect(installed()).not.toContain("qoder");
+    },
+  );
+
   it("shows the CLI of the edition chosen in settings and saves a switch", async () => {
     mocks.settings = { qoderEdition: "global" } as typeof mocks.settings;
     try {

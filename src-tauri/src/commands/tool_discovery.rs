@@ -2515,6 +2515,15 @@ pub(super) fn resolve_path_default_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
+    resolve_shell_path_default(tool, deadline, false)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn resolve_shell_path_default(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+    report_incomplete: bool,
+) -> Result<Option<ResolvedPathDefault>, String> {
     let tool = super::tool_executable(tool);
     use std::process::{Command, Stdio};
 
@@ -2523,9 +2532,18 @@ pub(super) fn resolve_path_default_entry(
         .filter(|s| is_valid_shell(s))
         .unwrap_or_else(|| "sh".to_string());
     let flag = default_flag_for_shell(&shell);
+    let marker = if report_incomplete {
+        let builtin = match shell.rsplit('/').next() {
+            Some("bash" | "zsh" | "fish") => "builtin",
+            _ => "command",
+        };
+        format!("{builtin} printf '\\n%s\\n' {COMMAND_V_MARKER}")
+    } else {
+        format!("echo {COMMAND_V_MARKER}")
+    };
     let mut cmd = Command::new(shell);
     cmd.arg(flag)
-        .arg(format!("echo {COMMAND_V_MARKER}; command -v {tool}"))
+        .arg(format!("{marker}; command -v {tool}"))
         // 改 spawn 后 stdin 不再像 output() 那样默认置 null，须显式关闭：
         // 继承来的 stdin 可能是终端/管道，交互式 rc 里的读操作会永久阻塞。
         .stdin(Stdio::null())
@@ -2536,10 +2554,13 @@ pub(super) fn resolve_path_default_entry(
         .spawn()
         .map_err(|e| format!("Failed to locate {tool}: {e}"))?;
     let out = wait_child_output(child, deadline)?;
+    let raw = decode_command_output(&out.stdout);
+    if report_incomplete && !raw.lines().any(|line| line.trim() == COMMAND_V_MARKER) {
+        return Err(format!("Login shell exited before locating {tool}"));
+    }
     if !out.status.success() {
         return Ok(None);
     }
-    let raw = decode_command_output(&out.stdout);
     let Some(first) = command_v_abs_path_line(&raw) else {
         return Ok(None);
     };
@@ -2731,28 +2752,28 @@ pub(super) struct LocatedInstall {
 fn locate_tool_installations(
     tool: &str,
     only_path: Option<&Path>,
-) -> (Vec<LocatedInstall>, Option<std::path::PathBuf>) {
+) -> (Vec<LocatedInstall>, Option<PathBuf>, bool) {
     let mut search_paths = build_tool_search_paths(tool);
     // 必须带超时：deadline 传 None 时 wait_child_output 无限等，登录 shell 一挂
     // 整个预检就永久卡死（且前端此阶段无任何反馈）。定位失败仅丢失 is_path_default
     // 标记，非致命。
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
     #[cfg(target_os = "windows")]
-    let mut path_default = resolve_path_default(tool, deadline).ok().flatten();
+    let lookup = resolve_path_default_entry(tool, deadline);
     #[cfg(not(target_os = "windows"))]
-    let mut path_default = resolve_path_default_entry(tool, deadline)
-        .ok()
-        .flatten()
-        .map(|entry| {
-            if let Some(dir) = entry
-                .launcher
-                .parent()
-                .filter(|dir| !search_paths.iter().any(|path| path == *dir))
-            {
-                search_paths.push(dir.to_path_buf());
-            }
-            entry.real
-        });
+    let lookup = resolve_shell_path_default(tool, deadline, true);
+    let lookup_failed = lookup.is_err();
+    let mut path_default = lookup.ok().flatten().map(|entry| {
+        #[cfg(not(target_os = "windows"))]
+        if let Some(dir) = entry
+            .launcher
+            .parent()
+            .filter(|dir| !search_paths.iter().any(|path| path == *dir))
+        {
+            search_paths.push(dir.to_path_buf());
+        }
+        entry.real
+    });
 
     // The GUI PATH can omit the desktop CLI selected by a login shell.
     if let Some(dir) = path_default
@@ -2812,7 +2833,7 @@ fn locate_tool_installations(
     }
     // PATH 默认那处排最前，UI 一眼看到"命令行默认用的是哪处"。
     installs.sort_by_key(|i| std::cmp::Reverse(i.is_path_default));
-    (installs, path_default)
+    (installs, path_default, lookup_failed)
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次
@@ -2826,9 +2847,16 @@ pub(super) fn enumerate_tool_installations_at(
     tool: &str,
     only_path: Option<&Path>,
 ) -> Vec<ToolInstallation> {
-    let (located, _) = locate_tool_installations(tool, only_path);
+    enumerate_tool_installations_with_status(tool, only_path).0
+}
+
+pub(super) fn enumerate_tool_installations_with_status(
+    tool: &str,
+    only_path: Option<&Path>,
+) -> (Vec<ToolInstallation>, bool) {
+    let (located, _, lookup_failed) = locate_tool_installations(tool, only_path);
     if located.is_empty() {
-        return Vec::new();
+        return (Vec::new(), lookup_failed);
     }
     #[cfg(target_os = "windows")]
     let current_path = effective_path_string();
@@ -2838,7 +2866,7 @@ pub(super) fn enumerate_tool_installations_at(
         &effective_path_os().unwrap_or_default(),
     );
 
-    located
+    let installs = located
         .into_iter()
         .map(|install| {
             // 探测时把入口所在目录前置到 PATH（mise shim 换成真身后就是真身的 bin 目录：
@@ -2898,7 +2926,8 @@ pub(super) fn enumerate_tool_installations_at(
                 real: install.real,
             }
         })
-        .collect()
+        .collect();
+    (installs, lookup_failed)
 }
 
 /// 「应用」页安装概览里的一处安装：只有路径和来源，不跑命令。
@@ -2914,8 +2943,8 @@ pub(super) struct ToolInstallLocation {
 /// 「应用」页打开时的安装概览：和诊断 / 升级预检同一份定位（同样的去重与默认判定），
 /// 但不对每处安装跑 `--version`。命令行默认入口不在搜索目录里时（只在登录 shell PATH
 /// 里的 asdf、pnpm 全局、自定义 npm prefix 等）也列出来，免得装了的工具先被归进「未安装」。
-pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation> {
-    let (located, path_default) = locate_tool_installations(tool, None);
+pub(super) fn list_tool_install_locations(tool: &str) -> (Vec<ToolInstallLocation>, bool) {
+    let (located, path_default, lookup_failed) = locate_tool_installations(tool, None);
     let mut locations: Vec<ToolInstallLocation> = Vec::with_capacity(located.len() + 1);
     if let Some(default) = path_default
         .filter(|path| path.is_file() && !located.iter().any(|install| &install.real == path))
@@ -2938,7 +2967,7 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
         source: install.source,
         is_path_default: install.is_path_default,
     }));
-    locations
+    (locations, lookup_failed)
 }
 
 /// mise 的 shim 是指向 mise 本体的软链，canonicalize 只能解析到 mise（Homebrew 装的 mise

@@ -12,6 +12,7 @@ import type { ToolInstallationReport } from "@/lib/api/settings";
 import { emitTauriEvent } from "../msw/tauriMocks";
 import {
   mocks,
+  mockInventoryFrom,
   openInstallCommands,
   deferred,
   report,
@@ -96,7 +97,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
                           : undefined,
                       },
                     ]
-                  : []),
+                  : [{ installation: primary }]),
               ]
             : [],
       );
@@ -1046,6 +1047,9 @@ describe("AppsPage concurrent CLI upgrades", () => {
             is_conflict: true,
           }),
         ]);
+        mockInventoryFrom(
+          mocks.probeToolInstallations.getMockImplementation()!,
+        );
         await renderApps();
         if (withDesktop) {
           const user = userEvent.setup();
@@ -1475,7 +1479,7 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
 
   /** 安装概览：OpenCode 命令行默认用的是 Desktop 自带的那份，可选再带一份独立安装。 */
   function listWithDesktopOpenCode(standaloneIsDefault = false, isWsl = false) {
-    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+    const list = (tools: string[]) =>
       tools.map((tool) => ({
         tool,
         installs:
@@ -1504,7 +1508,20 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
                 },
               ],
         is_wsl: isWsl && tool === "opencode",
-      })),
+      }));
+    mocks.listToolInstallations.mockImplementation(async (names: string[]) =>
+      list(names),
+    );
+    // These launchers are discoverable by both the overview and the detailed scan.
+    mocks.getToolInstallationReports.mockImplementation(
+      async (names: string[]) =>
+        list(names).map(({ tool, installs }) =>
+          report(tool, {
+            installs: installs.map((copy) =>
+              candidate(null, { ...copy, version: "1.0.0" }),
+            ),
+          }),
+        ),
     );
   }
 

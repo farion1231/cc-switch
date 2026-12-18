@@ -172,6 +172,11 @@ export function resolveCliInstalledStatus(
   const report = ctx.installReports?.[tool];
   const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
   if (overview && !overview.is_wsl) {
+    if (overview.path_lookup_failed) {
+      return overview.desktop_installed || info?.desktop_installation
+        ? true
+        : null;
+    }
     return (
       Boolean(overview.desktop_installed) ||
       overview.installs.length > 0 ||

@@ -188,6 +188,40 @@ export const ENV_BADGE_CONFIG: Record<
 /** 国际版 qoder、国内版 qodercn */
 export type QoderTool = "qoder" | "qodercn";
 
+type InstallationReport = ToolInstallationReport & { fromOverview?: boolean };
+type InstallationDetail = ToolInstallationUpdate & { overviewOnly?: boolean };
+
+function stalePrimary(
+  previous: ToolInstallation[],
+  updates: ToolInstallationUpdate[],
+) {
+  const primary = defaultInstallation(previous) ?? previous[0];
+  if (!primary || primary.source === "desktop" || primary.source === "official")
+    return;
+  const current =
+    updates.find(({ installation }) => installation.is_path_default) ??
+    (!primary.is_path_default
+      ? updates.find(({ installation }) => installation.path === primary.path)
+      : undefined);
+  if (
+    !current ||
+    current.installation.path !== primary.path ||
+    current.installation.source !== primary.source ||
+    (primary.real_path &&
+      (current.real_path ?? current.installation.real_path) &&
+      primary.real_path !==
+        (current.real_path ?? current.installation.real_path))
+  )
+    return primary;
+}
+
+function defaultInstallation(copies: ToolInstallation[]) {
+  return (
+    copies.find((copy) => copy.is_path_default) ??
+    (copies.length === 1 ? copies[0] : undefined)
+  );
+}
+
 /** 没选中的那个 Qoder 版本 */
 const isOtherQoderEdition = (tool: ToolName, qoderTool: QoderTool) =>
   (tool === "qoder" || tool === "qodercn") && tool !== qoderTool;
@@ -281,7 +315,7 @@ interface ToolManagementState {
   pendingUpgrades: readonly PendingUpgrade[];
   batchAction: ToolLifecycleAction | null;
   /** 每个工具的安装分布（路径、来源、多处安装），页面打开时探测一次 */
-  installReports: Partial<Record<ToolName, ToolInstallationReport>> | null;
+  installReports: Partial<Record<ToolName, InstallationReport>> | null;
   installationReportsPending: boolean;
   overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
 }
@@ -413,11 +447,12 @@ function staleToolNames(force = false): ToolName[] {
 
 function normalizeOverviewReport(
   overview: ToolInstallationOverview | ToolInstallationReport,
-): ToolInstallationReport {
+): InstallationReport {
   if ("is_conflict" in overview) {
     return overview;
   }
   return {
+    fromOverview: true,
     tool: overview.tool,
     installs: overview.installs.map((install) => ({
       ...install,
@@ -440,9 +475,16 @@ function commitToolOverviews(
   const nextOverviews = { ...toolManagementState.overviews };
   let overviewChanged = false;
   for (const report of reports) {
+    const tool = report.tool as ToolName;
+    if (
+      report.path_lookup_failed &&
+      (appliedToolInstallationRequests.get(tool) ?? 0) > requestId &&
+      toolManagementState.installReports?.[tool]?.installs.length
+    )
+      continue;
     if (requestId > (appliedToolOverviewRequests.get(report.tool) ?? 0)) {
       appliedToolOverviewRequests.set(report.tool, requestId);
-      nextOverviews[report.tool as ToolName] = report;
+      nextOverviews[tool] = report;
       overviewChanged = true;
     }
   }
@@ -456,16 +498,31 @@ function commitInstallReports(
   requestId: number,
 ) {
   const next = { ...toolManagementState.installReports };
+  const recovered: ToolInstallationOverview[] = [];
   let changed = false;
   for (const report of reports) {
     // 独立排序且仅在提交时登记，避免迟到扫描覆盖新报告或失败请求阻断有效旧报告。
     if (requestId > (appliedToolInstallationRequests.get(report.tool) ?? 0)) {
       appliedToolInstallationRequests.set(report.tool, requestId);
-      next[report.tool as ToolName] = normalizeOverviewReport(report);
+      const tool = report.tool as ToolName;
+      next[tool] = normalizeOverviewReport(report);
+      const overview = toolManagementState.overviews?.[tool];
+      if (
+        overview?.path_lookup_failed &&
+        "is_conflict" in report &&
+        report.installs.length
+      ) {
+        recovered.push({
+          ...overview,
+          installs: report.installs,
+          path_lookup_failed: false,
+        });
+      }
       changed = true;
     }
   }
   if (changed) updateToolManagementState({ installReports: next });
+  if (recovered.length) commitToolOverviews(recovered, requestId);
 }
 
 async function refreshToolInstallations(names: string[]) {
@@ -506,6 +563,7 @@ function commitToolVersionResults(
   const installationsToRefresh: string[] = [];
   for (const tool of current) {
     const previous = failures.get(tool.name);
+    const overview = overviews?.[tool.name as ToolName];
     if (tool.version || tool.desktop_installation) {
       // 上一轮失败过、这次恢复了：安装信息可能也变了，顺手重扫。
       if (previous) installationsToRefresh.push(tool.name);
@@ -514,7 +572,8 @@ function commitToolVersionResults(
       // 版本消失时重验缓存路径，外部卸载后不能一直用旧路径挡住安装入口。
       if (
         installReports?.[tool.name as ToolName]?.installs.length ||
-        overviews?.[tool.name as ToolName]?.installs.length
+        overview?.installs.length ||
+        overview?.path_lookup_failed
       ) {
         installationsToRefresh.push(tool.name);
       }
@@ -678,6 +737,7 @@ export function useToolUpdatesAvailable(
     toolVersionsCache?.data.some(
       (tool) =>
         !isOtherQoderEdition(tool.name as ToolName, qoderTool) &&
+        !overviews?.[tool.name as ToolName]?.path_lookup_failed &&
         !isDesktopManagedTool(tool.name, overviews) &&
         !tool.desktop_managed &&
         !installReports?.[tool.name as ToolName]?.unmanaged &&
@@ -754,70 +814,266 @@ export function useToolManagement(
     const info = toolVersionByName.get(tool);
     const report = installReports?.[tool];
     const usesWsl = info?.env_type === "wsl";
-    const detectedInstalls = usesWsl
-      ? []
-      : (report?.installs ??
-        toolDiagnostics[tool] ??
-        (tool === "codex" && desktopCodex
-          ? desktopCliReport.data?.installs
-          : undefined));
+    const detailed =
+      usesWsl || overviews?.[tool]?.path_lookup_failed
+        ? []
+        : (report?.installs ??
+          toolDiagnostics[tool] ??
+          (tool === "codex" && desktopCodex
+            ? desktopCliReport.data?.installs
+            : undefined));
+    // A later detailed report may omit a PATH-only launcher found by the overview.
+    const fallback =
+      !usesWsl && !overviews?.[tool]?.is_wsl
+        ? overviews?.[tool]?.installs.find(
+            (copy) =>
+              copy.is_path_default &&
+              copy.source !== "desktop" &&
+              copy.source !== "official",
+          )
+        : undefined;
+    const overviewOnly = Boolean(
+      fallback &&
+        !detailed?.some(
+          (copy) => copy.is_path_default || copy.path === fallback.path,
+        ),
+    );
+    const detectedInstalls =
+      fallback && overviewOnly
+        ? [
+            { ...fallback, version: null, error: null, runnable: true },
+            ...(detailed ?? []),
+          ]
+        : detailed;
     const checkIndependentUpdates =
       !usesWsl &&
-      (detectedInstalls?.filter(({ source }) => source !== "desktop").length ??
-        0) >
-        (info?.desktop_installation ||
-        info?.desktop_managed ||
-        detectedInstalls?.some(({ source }) => source === "desktop")
-          ? 0
-          : 1);
-    return { tool, report, usesWsl, detectedInstalls, checkIndependentUpdates };
+      (isOtherQoderEdition(tool, qoderTool) ||
+        (detectedInstalls?.filter(({ source }) => source !== "desktop")
+          .length ?? 0) >
+          (info?.desktop_installation ||
+          info?.desktop_managed ||
+          detectedInstalls?.some(({ source }) => source === "desktop")
+            ? 0
+            : 1));
+    return {
+      tool,
+      report,
+      usesWsl,
+      detectedInstalls,
+      checkIndependentUpdates,
+      overviewOnly: overviewOnly || Boolean(report?.fromOverview && fallback),
+    };
   });
   const installationUpdates = useQueries({
     queries: installationInputs.map(
-      ({ tool, detectedInstalls, usesWsl, checkIndependentUpdates }) => ({
+      ({
+        tool,
+        report,
+        overviewOnly,
+        detectedInstalls,
+        usesWsl,
+        checkIndependentUpdates,
+      }) => ({
         queryKey: [
           "tool-installation-updates",
           tool,
           lastCheckedAt,
           checkIndependentUpdates,
-          detectedInstalls?.map(({ path, version, runnable }) => [
-            path,
-            version,
-            runnable,
-          ]),
-        ],
-        queryFn: () =>
-          settingsApi.getToolInstallationUpdates(
-            tool,
-            undefined,
-            checkIndependentUpdates,
+          detectedInstalls?.map(
+            ({
+              path,
+              real_path,
+              source,
+              version,
+              runnable,
+              is_path_default,
+            }) => [real_path, source, is_path_default, path, version, runnable],
           ),
+        ],
+        queryFn: async (): Promise<InstallationDetail[] | null> => {
+          const requestId = ++toolInstallationRequestSequence;
+          const updates = await settingsApi
+            .getToolInstallationUpdates(
+              tool,
+              undefined,
+              checkIndependentUpdates,
+            )
+            .catch(() => null);
+          const previousOverview = toolManagementState.overviews?.[tool];
+          const reconcileOverview = (overview: ToolInstallationOverview) => {
+            if (
+              requestId <= (appliedToolOverviewRequests.get(tool) ?? 0) ||
+              requestId <= (appliedToolInstallationRequests.get(tool) ?? 0)
+            )
+              return;
+            const cache = toolManagementState.toolVersionsCache;
+            const version = cache?.data.find((entry) => entry.name === tool);
+            if (
+              !overview.is_wsl &&
+              version?.env_type !== "wsl" &&
+              !overview.desktop_installed &&
+              !version?.desktop_installation &&
+              !overview.path_lookup_failed &&
+              !overview.installs.length &&
+              (report?.installs.length ||
+                version?.version ||
+                version?.installed_but_broken) &&
+              !toolManagementState.busyTools.has(tool)
+            ) {
+              if (cache && version) {
+                updateToolManagementState({
+                  toolVersionsCache: {
+                    ...cache,
+                    data: mergeToolVersions(cache.data, [
+                      {
+                        ...version,
+                        version: null,
+                        latest_version: null,
+                        installed_but_broken: false,
+                      },
+                    ]),
+                  },
+                });
+              }
+              // The new request supersedes an in-flight probe of the old path.
+              void refreshToolVersions([tool], wslShellByTool);
+            }
+            commitToolOverviews([overview], requestId);
+            commitInstallReports([overview], requestId);
+          };
+          if (updates === null) {
+            const reports = await settingsApi
+              .listToolInstallations([tool])
+              .catch(() => []);
+            const overview = reports.find((entry) => entry.tool === tool) ?? {
+              ...previousOverview,
+              tool,
+              installs: [],
+              path_lookup_failed: true,
+            };
+            reconcileOverview(overview);
+            return null;
+          }
+          if (previousOverview?.path_lookup_failed) {
+            const overview = {
+              ...previousOverview,
+              path_lookup_failed: false,
+              installs: updates.map(({ installation }) => installation),
+            };
+            reconcileOverview(overview);
+          }
+          // Only the overview includes PATH defaults outside the scanned directories.
+          const primary = stalePrimary(detectedInstalls ?? [], updates);
+          if (
+            primary?.is_path_default &&
+            !updates.some(({ installation }) => installation.is_path_default)
+          ) {
+            const [overview] = await settingsApi.listToolInstallations([tool]);
+            const confirmed = overview?.installs.find(
+              (copy) => copy.is_path_default,
+            );
+            if (
+              overview?.tool === tool &&
+              !overview.is_wsl &&
+              confirmed?.path === primary.path &&
+              confirmed.source === primary.source &&
+              (!primary.real_path || primary.real_path === confirmed.real_path)
+            ) {
+              const scanned = updates.find(
+                ({ installation }) => installation.path === primary.path,
+              );
+              if (!scanned) {
+                return [
+                  {
+                    installation: primary,
+                    overviewOnly: true,
+                    package_version: null,
+                    latest_version: null,
+                    plan: null,
+                  },
+                  ...updates,
+                ];
+              }
+              if (
+                scanned.installation.source === confirmed.source &&
+                (scanned.real_path ?? scanned.installation.real_path) ===
+                  confirmed.real_path
+              ) {
+                return updates.map((entry) =>
+                  entry === scanned
+                    ? {
+                        ...entry,
+                        installation: {
+                          ...entry.installation,
+                          is_path_default: true,
+                        },
+                      }
+                    : entry,
+                );
+              }
+            }
+          }
+          // Version and failure state belong to the old primary, even if other copies remain.
+          if (
+            primary &&
+            report &&
+            toolManagementState.installReports?.[tool] === report &&
+            !toolManagementState.busyTools.has(tool) &&
+            !toolManagementState.pendingToolVersionRequests.has(tool)
+          ) {
+            void refreshToolVersions([tool], wslShellByTool, {
+              refreshInstallations: true,
+            });
+          }
+          return updates;
+        },
         enabled:
           !usesWsl &&
           (Boolean(expanded[tool]) ||
-            (!isOtherQoderEdition(tool, qoderTool) && checkIndependentUpdates)),
+            (!isOtherQoderEdition(tool, qoderTool) &&
+              (checkIndependentUpdates ||
+                (overviewOnly && !installationReportsPending)))),
         staleTime: 30_000,
         retry: false,
       }),
     ),
   });
+  const inventories = installationInputs.map((input, index) => {
+    const updates = installationUpdates[index];
+    const previous = input.detectedInstalls ?? [];
+    // A successful empty inventory means the last CLI was removed.
+    const detectionUnknown = Boolean(
+      !input.usesWsl && overviews?.[input.tool]?.path_lookup_failed,
+    );
+    const copies =
+      input.usesWsl || detectionUnknown
+        ? []
+        : (updates.data?.map(({ installation }) => installation) ?? previous);
+    const primaryChanged = Boolean(
+      updates.data && stalePrimary(previous, updates.data),
+    );
+    const overviewOnly = updates.data
+      ? updates.data.some((entry) => entry.overviewOnly)
+      : input.overviewOnly;
+    return {
+      ...input,
+      updates,
+      copies,
+      primaryChanged,
+      overviewOnly,
+      detectionUnknown,
+    };
+  });
   const installationsByTool = Object.fromEntries(
-    installationInputs.map((input, index) => [
-      input.tool,
-      { ...input, updates: installationUpdates[index] },
-    ]),
-  ) as Record<
-    ToolName,
-    (typeof installationInputs)[number] & {
-      updates: (typeof installationUpdates)[number];
-    }
-  >;
+    inventories.map((entry) => [entry.tool, entry]),
+  ) as Record<ToolName, (typeof inventories)[number]>;
   const batchEntries = TOOL_NAMES.flatMap((tool) => {
     const info = toolVersionByName.get(tool);
     if (
       isOtherQoderEdition(tool, qoderTool) ||
       busyTools.has(tool) ||
-      loadingTools[tool]
+      loadingTools[tool] ||
+      installationsByTool[tool].detectionUnknown
     ) {
       return [];
     }
@@ -841,10 +1097,8 @@ export function useToolManagement(
       ({ installation, update_blocked_by_node }) =>
         installation.is_path_default && update_blocked_by_node,
     );
-    const { report, detectedInstalls } = installationsByTool[tool];
-    const primary =
-      detectedInstalls?.find((copy) => copy.is_path_default) ??
-      (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
+    const { report, copies, primaryChanged } = installationsByTool[tool];
+    const primary = defaultInstallation(copies);
     const npmDefault =
       isNodePackageManagerSource(report?.update_plan?.source) ||
       isNodePackageManagerSource(primary?.source) ||
@@ -862,6 +1116,8 @@ export function useToolManagement(
           isPrereleaseVersion(latest_version),
       );
     const canUpdatePrimary =
+      !primaryChanged &&
+      !installationsByTool[tool].overviewOnly &&
       !prereleaseBlockedPrimary &&
       !isDesktopManagedTool(tool, overviews) &&
       !nodeBlockedPrimary &&
@@ -1918,6 +2174,7 @@ export function useToolManagement(
         installMethod?: InstallMethod;
         selectedPreviews?: ToolUpgradePreview[];
         defaultTools?: ToolName[];
+        expectedDefault?: ToolInstallation;
       },
     ) => {
       const toolNames = requestedTools.filter(
@@ -2007,7 +2264,7 @@ export function useToolManagement(
                 (toolManagementState.installReports?.[tool]?.installs.length ??
                   0) > 1,
             );
-            if (hasMultipleCopies) {
+            if (options?.expectedDefault || hasMultipleCopies) {
               toast.warning(t("settings.toolDiagnoseFailed"), {
                 description: extractErrorMessage(error) || undefined,
                 closeButton: true,
@@ -2016,6 +2273,25 @@ export function useToolManagement(
               toolsToRelease = [];
               await executeRun(toolNames, action, wslOverrides);
             }
+            return;
+          }
+        }
+        const expected = options?.expectedDefault;
+        if (expected) {
+          const report = reports.find(({ tool }) => tool === toolNames[0]);
+          const current = report && defaultInstallation(report.installs);
+          if (
+            (!report?.update_plan && !report?.confirmation_token) ||
+            !current?.runnable ||
+            current.path !== expected.path ||
+            current.source !== expected.source ||
+            (expected.real_path && current.real_path !== expected.real_path) ||
+            (report?.update_plan && report.update_plan.path !== expected.path)
+          ) {
+            toast.warning(t("settings.toolDiagnoseFailed"), {
+              description: expected.path,
+              closeButton: true,
+            });
             return;
           }
         }
@@ -2118,7 +2394,7 @@ export function useToolManagement(
             action,
             wslOverrides,
             undefined,
-            [],
+            options?.expectedDefault ? eligibleReports : [],
             undefined,
             updatePlans,
           );

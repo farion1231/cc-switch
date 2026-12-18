@@ -397,6 +397,19 @@ export function AppsPage() {
     app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app];
   // 冷启动时沿用缓存顺序，只有探测结束后才能把失败与未安装分开。
   const uncertain = appOrder.filter((app) => {
+    const row = toRow(app);
+    if (
+      row.kind === "tool" &&
+      tools.installationsByTool[row.tool].detectionUnknown &&
+      resolveCliInstalledStatus(row.tool, tools) !== true &&
+      !(
+        app === "qoder" &&
+        resolveCliInstalledStatus(otherQoderTool, tools) === true
+      ) &&
+      !(row.tool === "dsh" && dshDesktopStatus?.installed) &&
+      !(row.tool === "agy" && agyDesktopStatus?.installed)
+    )
+      return true;
     if (app !== "agy" && app !== "dsh") return false;
     if (installedApps.includes(app)) {
       const failed = app === "agy" ? agyDesktopFailed : dshDesktopFailed;
@@ -703,8 +716,8 @@ export function AppsPage() {
         key={rowKey(row)}
         tool={row.tool}
         tools={tools}
-        onInstall={(manualUpdate, trigger) =>
-          setInstallCommandsFor({ tool: row.tool, manualUpdate, trigger })
+        onInstall={(manualUpdate, trigger, tool = row.tool) =>
+          setInstallCommandsFor({ tool, manualUpdate, trigger })
         }
         onUninstall={(tool, path) => setPendingUninstall({ tool, path })}
         expanded={expanded[row.tool] ?? false}
@@ -959,13 +972,24 @@ export function AppsPage() {
           }
           onClose={() => setInstallCommandsFor(null)}
           toolVersionByName={tools.toolVersionByName}
-          installationReports={tools.installReports}
+          installationReports={Object.fromEntries(
+            Object.entries(tools.installReports ?? {}).filter(
+              ([tool]) =>
+                !tools.installationsByTool[tool as ToolName].detectionUnknown,
+            ),
+          )}
           lastCheckedAt={tools.lastCheckedAt}
           desktopStatuses={{ dsh: dshDesktopStatus, agy: agyDesktopStatus }}
+          isDetectionUnknown={(tool) =>
+            tools.installationsByTool[tool].detectionUnknown
+          }
           isAppInstalled={(app) => {
             if (app === "zcode") return false;
             if (app === "claude-desktop") {
               return Boolean(officialClaude || desktopStatus?.installed);
+            }
+            if (tools.installationsByTool[app].detectionUnknown) {
+              return resolveCliInstalledStatus(app, tools) === true;
             }
             const cliInstalled = resolveCliInstalledStatus(app, {
               toolVersionByName: tools.toolVersionByName,
@@ -1160,7 +1184,11 @@ function ToolRow({
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
-  onInstall: (manualUpdate: boolean, trigger: HTMLButtonElement) => void;
+  onInstall: (
+    manualUpdate: boolean,
+    trigger: HTMLButtonElement,
+    owner?: ToolName,
+  ) => void;
   onUninstall: (tool: ToolName, path?: string) => void;
   expanded: boolean;
   onToggleExpanded: () => void;
@@ -1214,19 +1242,27 @@ function ToolRow({
   const nativeReport = usesWsl ? undefined : report;
   const desktop = info?.desktop_installation;
   const {
+    copies: inspected,
+    overviewOnly,
     detectedInstalls,
+    primaryChanged,
+    detectionUnknown,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
-  const reportedInstalls = usesWsl
-    ? undefined
-    : (nativeReport?.installs ?? detectedInstalls);
+  const reportedInstalls =
+    usesWsl || detectionUnknown
+      ? undefined
+      : primaryChanged
+        ? inspected
+        : (detectedInstalls ?? inspected);
   // 更新结果可能只含独立 CLI，不能据此覆盖正常的桌面版默认项。
   const refreshedDsh =
     tool === "dsh" &&
     info?.desktop_managed &&
     info.installed_but_broken &&
     !usesWsl &&
+    !detectionUnknown &&
     !installationUpdates.isError
       ? installationUpdates.data
       : undefined;
@@ -1239,21 +1275,13 @@ function ToolRow({
     refreshedDshDefault ??
     reportedInstalls?.find((install) => install.is_path_default) ??
     reportedInstalls?.[0];
-  const inspected =
-    !usesWsl && installationUpdates.data?.length
-      ? installationUpdates.data.map((row) => row.installation)
-      : (detectedInstalls ?? []);
   const installs = desktop
     ? inspected.filter((install) => install.source !== "desktop")
     : inspected;
   const otherEdition =
     tool === "qoder" ? "qodercn" : tool === "qodercn" ? "qoder" : undefined;
   const otherGroup = otherEdition && tools.installationsByTool[otherEdition];
-  const otherCopies = otherGroup?.usesWsl
-    ? []
-    : otherGroup?.updates.data?.length
-      ? otherGroup.updates.data.map(({ installation }) => installation)
-      : (otherGroup?.detectedInstalls ?? []);
+  const otherCopies = otherGroup?.copies ?? [];
   const detailsByPath = new Map(
     installationUpdates.data?.map((entry) => [entry.installation.path, entry]),
   );
@@ -1322,7 +1350,8 @@ function ToolRow({
       (isDesktopManagedTool(tool, tools.overviews) ||
         Boolean(info?.desktop_managed))) ||
     defaultInstall?.source === "desktop";
-  const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
+  const hasNewVersion =
+    !primaryChanged && isUpdateAvailable(info?.version, info?.latest_version);
   const isOutdated =
     !desktopManaged && !nativeReport?.unmanaged && hasNewVersion;
   const copyNodeGap = installationUpdates.data?.find(
@@ -1338,7 +1367,7 @@ function ToolRow({
       (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
+  const installed = !detectionUnknown && isToolPresent(info, report);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1350,9 +1379,13 @@ function ToolRow({
     ? detailsByPath.get(primaryInstall.path)
     : undefined;
   const primaryCopyVersion =
+    primaryDetail?.installation.version ??
     primaryInstall?.version ??
     primaryDetail?.package_version ??
-    (primaryInstall && (primaryInstall.is_path_default || rows.length === 1)
+    (primaryInstall &&
+    !overviewOnly &&
+    !primaryChanged &&
+    (primaryInstall.is_path_default || rows.length === 1)
       ? report?.package_version
       : undefined);
   const displayVersion = usesWsl
@@ -1367,7 +1400,11 @@ function ToolRow({
       rows.length > 1,
   );
   const manualUpdate =
-    !selectedIsNonDefault && Boolean(info?.manual_update_only);
+    !selectedIsNonDefault &&
+    Boolean(
+      info?.manual_update_only ||
+        (overviewOnly && primaryInstall?.is_path_default),
+    );
   const primaryUpdatePlan =
     !usesWsl && !usingBundled && primaryDetail
       ? availableInstallationUpdate(primaryDetail)
@@ -1415,6 +1452,7 @@ function ToolRow({
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading ||
     primaryBroken ||
+    detectionUnknown ||
     desktopManaged ||
     (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
       ? null
@@ -1457,7 +1495,14 @@ function ToolRow({
           : action === "update" && primaryUpdatePlan
             ? () =>
                 tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
-            : () => void tools.handleRunToolAction([tool], action)
+            : () =>
+                void tools.handleRunToolAction(
+                  [tool],
+                  action,
+                  action === "update" && rows.length > 1
+                    ? { expectedDefault: primaryInstall }
+                    : undefined,
+                )
       }
       disabled={isVersionLoading || isBusy}
       aria-busy={isBusy}
@@ -1629,11 +1674,15 @@ function ToolRow({
     <div className="font-mono text-body font-medium tabular-nums text-fg-1">
       {desktop?.version ?? info?.version ?? t("appsPage.detectedInstalled")}
     </div>
+  ) : detectionUnknown ? (
+    <span className="text-caption text-fg-2">
+      {t("appsPage.componentUnknown")}
+    </span>
   ) : primaryBroken ? (
     <div>
-      {(primaryCopyVersion ?? report?.package_version) && (
+      {primaryCopyVersion && (
         <div className="font-mono text-body font-medium tabular-nums text-fg-1">
-          {primaryCopyVersion ?? report?.package_version}
+          {primaryCopyVersion}
         </div>
       )}
       <span className="inline-flex items-center gap-1 text-caption font-medium text-warning-text">
@@ -1762,8 +1811,10 @@ function ToolRow({
   const status = companion?.status;
   const desktopInstalled = status?.installed;
   const standalone =
-    cliCopies.length > 0 ||
-    (!desktopManaged && Boolean(info?.version || info?.installed_but_broken));
+    !detectionUnknown &&
+    (cliCopies.length > 0 ||
+      (!desktopManaged &&
+        Boolean(info?.version || info?.installed_but_broken)));
   const matchesBundle = (copy: ToolInstallation) =>
     copy.source === "desktop" &&
     (tool !== "dsh" ||
@@ -1793,7 +1844,8 @@ function ToolRow({
     !companion &&
     !cliCopies.length &&
     (needsCliRow || missingCodexDesktop || (desktop && !usesWsl));
-  const expandable = showComponents || canInspect || showCliRow;
+  const expandable =
+    showComponents || canInspect || showCliRow || detectionUnknown;
   const installCount =
     visibleCopies.length +
     otherCopies.length +
@@ -1875,9 +1927,11 @@ function ToolRow({
       (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
   );
   const checkingCli = Boolean(desktop && (isVersionLoading || loadingDetails));
-  const cliFailed = desktop
-    ? installationUpdates.isError
-    : !installed && !isVersionLoading && (!info || Boolean(info.error));
+  const cliFailed =
+    detectionUnknown ||
+    (desktop
+      ? installationUpdates.isError
+      : !installed && !isVersionLoading && (!info || Boolean(info.error)));
   const updateCount = companion ? tools.updateCountFor(tool) : 0;
   const desktopVersion =
     desktopInstalled && (status.version || t("appsPage.versionUnknown"));
@@ -1993,7 +2047,8 @@ function ToolRow({
             selectionMessage ||
             versionSelector ||
             showCliTerminalNote ||
-            installationUpdates.isError) && (
+            installationUpdates.isError ||
+            detectionUnknown) && (
             <div
               className={cn(
                 "flex flex-wrap items-center justify-between gap-2 border-border bg-subtle px-3 py-2",
@@ -2001,11 +2056,13 @@ function ToolRow({
               )}
             >
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-                <span className="font-medium text-fg-1">
-                  {t("appsPage.installsFound", {
-                    count: installCount,
-                  })}
-                </span>
+                {!detectionUnknown && (
+                  <span className="font-medium text-fg-1">
+                    {t("appsPage.installsFound", {
+                      count: installCount,
+                    })}
+                  </span>
+                )}
                 {selectionMessage && (
                   <span role="status" className="text-fg-2">
                     {selectionMessage}
@@ -2014,7 +2071,7 @@ function ToolRow({
               </div>
               <div className="ms-auto flex items-center gap-2">
                 {versionSelector}
-                {installationUpdates.isError && (
+                {(installationUpdates.isError || detectionUnknown) && (
                   <Button
                     variant="quiet"
                     size="compact"
@@ -2181,7 +2238,7 @@ function ToolRow({
                                 variant="quiet"
                                 disabled={tools.busyTools.has(owner)}
                                 onClick={(event) =>
-                                  onInstall(true, event.currentTarget)
+                                  onInstall(true, event.currentTarget, owner)
                                 }
                               >
                                 {t("appsPage.manualUpdateGuide")}

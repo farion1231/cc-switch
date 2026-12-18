@@ -117,6 +117,18 @@ export function report(
   };
 }
 
+// A successful unfiltered query includes copies without an upgrade plan.
+export function mockInventoryFrom(
+  reports: (tools: string[]) => Promise<ToolInstallationReport[]>,
+) {
+  mocks.getToolInstallationUpdates.mockImplementation(async (tool: string) => {
+    const inventory = (await reports([tool])).find(
+      (entry) => entry.tool === tool,
+    );
+    return inventory?.installs.map((installation) => ({ installation })) ?? [];
+  });
+}
+
 export function mockToolInstallations(
   tool: string,
   installs: ToolInstallationReport["installs"],
@@ -320,7 +332,10 @@ beforeEach(() => {
   mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
   mocks.copyText.mockReset().mockResolvedValue(undefined);
   outdated.add("claude").add("codex").add("gemini");
-  mocks.getToolInstallationUpdates.mockReset().mockResolvedValue([]);
+  mocks.getToolInstallationUpdates.mockReset();
+  mockInventoryFrom((names) =>
+    mocks.getToolInstallationReports.getMockImplementation()!(names),
+  );
   mocks.getPreferredToolInstallation.mockReset().mockResolvedValue({
     supported: true,
     path: null,

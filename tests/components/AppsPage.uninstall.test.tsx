@@ -656,20 +656,18 @@ describe("AppsPage uninstall flows", () => {
 
   it("refreshes the remaining installation after uninstall instead of reporting a broken install", async () => {
     await renderApps();
+    const remaining = candidate(null, {
+      path: "C:/remaining/claude.exe",
+      version: "2.0.0",
+    });
     mocks.probeToolInstallations.mockResolvedValueOnce([
-      report("claude", {
-        installs: [
-          {
-            path: "C:/remaining/claude.exe",
-            version: "2.0.0",
-            runnable: true,
-            error: null,
-            source: "system",
-            is_path_default: true,
-          },
-        ],
-      }),
+      report("claude", { installs: [remaining] }),
     ]);
+    mocks.getToolInstallationUpdates.mockImplementation(async (tool) =>
+      tool === "claude" && mocks.runToolLifecycleAction.mock.calls.length
+        ? [{ installation: remaining }]
+        : [],
+    );
     await openUninstall("Claude Code");
     fireEvent.click(
       await within(screen.getByRole("dialog")).findByRole("button", {
