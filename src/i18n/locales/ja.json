@@ -4638,7 +4638,7 @@
     "installDownloadGlobal": "国際サイト",
     "installWslDetectionHint": "WSL を選ぶと Linux のコマンドが表示されます。WSL で検出するには、設定でこのツールの WSL 設定ディレクトリを指定してください。",
     "installEnvironmentPending": "環境の検出前でも、Windows または WSL を選んでインストールコマンドを確認できます。",
-    "manualUpdateGuide": "更新ガイド",
+    "manualUpdateGuide": "手動で更新",
     "installManualUpdate": "このアプリを更新するには、元のインストーラーまたはパッケージマネージャーを使用してください。",
     "installPrereleaseUpdate": "元のプレリリースチャンネルから更新してください。チャンネルの切り替えを防ぐため、安定版のインストールコマンドは表示しません。",
     "installDownloadRequired": "このプラットフォーム向けのダウンロード方法は、公式ページで確認してください。",

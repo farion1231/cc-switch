@@ -1410,6 +1410,11 @@ function ToolRow({
       (Boolean(displayLatestVersion) ||
         (tool === "opencode" && !info?.latest_version))) ||
       (primaryUnmanaged && Boolean(displayLatestVersion)));
+  // 离线报告不会钉版本，npm 预发布副本在那里一律算 unmanaged；查到钉死版本的计划就照常升级
+  const reportUnmanaged =
+    !selectedIsNonDefault &&
+    Boolean(nativeReport?.unmanaged) &&
+    !primaryUpdatePlan;
   const action:
     | Exclude<ToolLifecycleAction, "uninstall">
     | "manual-update"
@@ -1422,7 +1427,7 @@ function ToolRow({
       ? null
       : showManualUpdate
         ? "manual-update"
-        : (selectedIsNonDefault ? false : Boolean(nativeReport?.unmanaged))
+        : reportUnmanaged
           ? null
           : !installed
             ? "install"

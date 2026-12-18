@@ -250,12 +250,15 @@ pub(super) async fn get_single_tool_version_impl(
         }
     }
     let local = local_version.as_deref();
-    let (manual_update_only, update_check_supported) = if wsl_distro.is_some() {
+    // `npm_prerelease_manual` is held apart: a newer prerelease found below can lift it.
+    let (manual_update_only, npm_prerelease_manual, update_check_supported) = if wsl_distro
+        .is_some()
+    {
         let manual = tool == "opencode"
             && opencode_manual_update_for_version(&env_type, local, || {
                 opencode_install_path(&env_type, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag)
             });
-        (manual, true)
+        (manual, false, true)
     } else if let Some((launcher, real)) = location.clone() {
         let tool_owned = tool.to_owned();
         let env_owned = env_type.clone();
@@ -270,25 +273,22 @@ pub(super) async fn get_single_tool_version_impl(
                 && tool_documents_install_channel(&tool_owned, source, &env_owned);
             let manual = documented_unmanaged
                 || (!unmanaged_external
-                    && (npm_prerelease_requires_manual_update(
-                        &tool_owned,
-                        &launcher,
-                        &real,
-                        local_ref,
-                    ) || (tool_owned == "opencode"
-                        && opencode_manual_update_for_version(&env_owned, local_ref, || {
-                            Some((launcher.clone(), real.clone()))
-                        })
-                        && (tool_documents_install_channel("opencode", source, &env_owned)
-                            || (env_owned == "linux" && source == "system")))));
+                    && tool_owned == "opencode"
+                    && opencode_manual_update_for_version(&env_owned, local_ref, || {
+                        Some((launcher.clone(), real.clone()))
+                    })
+                    && (tool_documents_install_channel("opencode", source, &env_owned)
+                        || (env_owned == "linux" && source == "system")));
+            let npm_prerelease_manual = !unmanaged_external
+                && npm_prerelease_requires_manual_update(&tool_owned, &launcher, &real, local_ref);
             let supported =
                 installation_supports_update_check(&tool_owned, &launcher, &real, local_ref);
-            (manual, supported)
+            (manual, npm_prerelease_manual, supported)
         })
         .await
-        .unwrap_or((false, false))
+        .unwrap_or((false, false, false))
     } else {
-        (false, false)
+        (false, false, false)
     };
     let latest_version = if desktop_managed || local.is_none() || !update_check_supported {
         None
@@ -299,6 +299,10 @@ pub(super) async fn get_single_tool_version_impl(
     } else {
         None
     };
+
+    // The update plan pins a newer prerelease exactly, so it stays on the channel.
+    let manual_update_only = manual_update_only
+        || (npm_prerelease_manual && !pinned_prerelease_update(local, latest_version.as_deref()));
 
     let npm_package = location
         .as_ref()

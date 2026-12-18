@@ -657,25 +657,37 @@ pub async fn get_tool_installation_updates(
                 };
                 // The npm-family plan installs @latest. A newer prerelease shown by
                 // discovery does not authorize that plan to install stable.
-                let plan = plan
-                    .and_then(|plan| {
-                        if is_node_package_manager_source(&plan.source) && latest_version.is_some()
-                        {
-                            plan_selected_tool_update_for_version(
-                                tool,
-                                &install,
-                                latest_version.as_deref(),
-                            )
-                        } else {
-                            Some(plan)
-                        }
-                    })
-                    .filter(|plan| {
-                        !is_node_package_manager_source(&plan.source)
-                            || !latest_version
-                                .as_deref()
-                                .is_some_and(tool_version::version_is_prerelease)
-                    });
+                // A copy already on a prerelease may move to the exact newer
+                // prerelease: the unpinned plan was refused, so pin it here.
+                let pinned_prerelease =
+                    pinned_prerelease_update(install.version.as_deref(), latest_version.as_deref());
+                let plan = match plan {
+                    Some(plan)
+                        if !is_node_package_manager_source(&plan.source)
+                            || latest_version.is_none() =>
+                    {
+                        Some(plan)
+                    }
+                    Some(_) => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    ),
+                    None if pinned_prerelease => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    )
+                    .filter(|plan| is_node_package_manager_source(&plan.source)),
+                    None => None,
+                }
+                .filter(|plan| {
+                    !is_node_package_manager_source(&plan.source)
+                        || pinned_prerelease
+                        || !latest_version
+                            .as_deref()
+                            .is_some_and(tool_version::version_is_prerelease)
+                });
                 let update_blocked_by_node = match (
                     plan.as_ref(),
                     install.version.as_deref(),

@@ -4551,7 +4551,7 @@
     "installDownloadGlobal": "Uluslararası site",
     "installWslDetectionHint": "WSL seçildiğinde Linux komutları gösterilir. CC Switch’in aracı WSL’de bulması için ayarlarda aracın WSL yapılandırma dizinini belirtin.",
     "installEnvironmentPending": "Algılama tamamlanmadan kurulum komutlarını görmek için Windows veya WSL seçin.",
-    "manualUpdateGuide": "Güncelleme kılavuzu",
+    "manualUpdateGuide": "Elle güncelle",
     "installManualUpdate": "Bu kurulumu güncellemek için ilk kullandığınız yükleyiciyi veya paket yöneticisini kullanın.",
     "installPrereleaseUpdate": "Özgün ön sürüm kanalından güncelleyin. Kanalın değişmesini önlemek için kararlı sürüm kurulum komutları burada gizlenir.",
     "installDownloadRequired": "Bu platformun indirme seçenekleri için resmî sayfayı açın.",

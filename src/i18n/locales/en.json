@@ -4638,7 +4638,7 @@
     "installDownloadGlobal": "International site",
     "installWslDetectionHint": "Selecting WSL shows Linux commands. Set this tool’s WSL configuration directory in Settings so CC Switch detects it there.",
     "installEnvironmentPending": "Choose Windows or WSL to see installation commands before detection completes.",
-    "manualUpdateGuide": "Update guide",
+    "manualUpdateGuide": "Update manually",
     "installManualUpdate": "To update this installation, use its original installer or package manager.",
     "installPrereleaseUpdate": "Update through the original prerelease channel. Stable installation commands are hidden here to avoid switching channels.",
     "installDownloadRequired": "Visit the official page for download options for this platform.",

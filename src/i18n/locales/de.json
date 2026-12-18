@@ -4638,7 +4638,7 @@
     "installDownloadGlobal": "Internationale Website",
     "installWslDetectionHint": "WSL zeigt Linux-Befehle an. Lege in den Einstellungen das WSL-Konfigurationsverzeichnis des Tools fest, damit CC Switch es dort erkennt.",
     "installEnvironmentPending": "Wähle Windows oder WSL, um die Installationsbefehle vor Abschluss der Erkennung zu sehen.",
-    "manualUpdateGuide": "Update-Anleitung",
+    "manualUpdateGuide": "Manuell aktualisieren",
     "installManualUpdate": "Verwende zur Aktualisierung dieser Installation das ursprüngliche Installationsprogramm oder die ursprüngliche Paketverwaltung.",
     "installPrereleaseUpdate": "Aktualisiere über den ursprünglichen Vorabversionskanal. Installationsbefehle für stabile Versionen werden hier ausgeblendet, damit der Kanal unverändert bleibt.",
     "installDownloadRequired": "Auf der offiziellen Seite findest du die Download-Optionen für diese Plattform.",

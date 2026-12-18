@@ -4638,7 +4638,7 @@
     "installDownloadGlobal": "国际站",
     "installWslDetectionHint": "选择 WSL 会显示 Linux 安装命令。要让 CC Switch 在 WSL 中检测此工具，请在设置中选择对应的 WSL 配置目录。",
     "installEnvironmentPending": "环境尚未识别，你可以选择 Windows 或 WSL 查看安装命令。",
-    "manualUpdateGuide": "更新说明",
+    "manualUpdateGuide": "手动更新",
     "installManualUpdate": "请使用原来的安装器或包管理器更新此应用。",
     "installPrereleaseUpdate": "请通过原来的预发布渠道更新。此处不展示稳定版安装命令，以免切换发布渠道。",
     "installDownloadRequired": "请前往官方页面查看适用于当前平台的下载方式。",

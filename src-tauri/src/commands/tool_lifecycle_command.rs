@@ -2244,17 +2244,30 @@ pub(super) fn npm_prerelease_requires_manual_update(
     })
 }
 
+/// A prerelease copy updated to an exact prerelease version stays on a
+/// prerelease channel. Packages such as DeepSeek Harness publish only release
+/// candidates, so `latest` itself is a prerelease and refusing every update
+/// would leave them without one.
+pub(super) fn pinned_prerelease_update(local: Option<&str>, target: Option<&str>) -> bool {
+    local.is_some_and(tool_version::version_is_prerelease)
+        && target.is_some_and(tool_version::version_is_prerelease)
+}
+
 /// Shared eligibility for default and explicitly selected installation updates.
-fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool {
+fn installation_update_is_manual(
+    tool: &str,
+    install: &ToolInstallation,
+    target_version: Option<&str>,
+) -> bool {
     (tool == "opencode" && install.source == "desktop")
         || desktop_managed_codex_cli(tool, &install.real)
         || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
-        || npm_prerelease_requires_manual_update(
+        || (npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),
             &install.real,
             install.version.as_deref(),
-        )
+        ) && !pinned_prerelease_update(install.version.as_deref(), target_version))
         || (tool == "opencode"
             && tool_version::npm_package_for_version(tool, install.version.as_deref())
                 == Some(OPENCODE_V2_NPM_PACKAGE)
@@ -2291,13 +2304,18 @@ pub(super) fn plan_selected_tool_update_for_version(
     if wsl_distro_for_tool(tool).is_some() {
         return None;
     }
-    if installation_update_is_manual(tool, install) || is_unmanaged_external_source(&install.source)
+    if installation_update_is_manual(tool, install, target_version)
+        || is_unmanaged_external_source(&install.source)
     {
         return None;
     }
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
     let (source, command) = if let Some(manager) = verified_volta_manager(launcher) {
+        // Volta always installs @latest and cannot honor a pinned prerelease.
+        if pinned_prerelease_update(install.version.as_deref(), target_version) {
+            return None;
+        }
         (
             "volta",
             volta_owned_update_command(tool, &manager, install.version.as_deref())?,
@@ -3109,7 +3127,7 @@ pub(super) fn is_standalone_mise_install(
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
     let default = default_install(installs);
-    if default.is_some_and(|install| installation_update_is_manual(tool, install)) {
+    if default.is_some_and(|install| installation_update_is_manual(tool, install, None)) {
         return UpdateCommand::Unmanaged;
     }
     #[cfg(target_os = "macos")]
@@ -5585,6 +5603,89 @@ mod tests {
                 || cmd.contains(&format!("--prefix \"{}\"", prefix.display())),
             "{cmd}"
         );
+    }
+
+    #[test]
+    fn npm_prerelease_copy_updates_only_to_a_pinned_prerelease() {
+        assert!(pinned_prerelease_update(
+            Some("0.2.1-rc.5"),
+            Some("0.3.0-rc.4")
+        ));
+        assert!(!pinned_prerelease_update(Some("0.2.1-rc.5"), Some("0.3.0")));
+        assert!(!pinned_prerelease_update(Some("0.2.1"), Some("0.3.0-rc.4")));
+        assert!(!pinned_prerelease_update(Some("0.2.1-rc.5"), None));
+
+        let temp = tempfile::tempdir().unwrap();
+        let package = "@deepseek-ai/dsh";
+        let prefix = temp.path().join("prefix");
+        let bin = if cfg!(windows) {
+            prefix.clone()
+        } else {
+            prefix.join("bin")
+        };
+        let pkg_dir = if cfg!(windows) {
+            prefix.join("node_modules").join(package)
+        } else {
+            prefix.join("lib/node_modules").join(package)
+        };
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(
+            pkg_dir.join("package.json"),
+            serde_json::json!({"name": package, "version": "0.2.1-rc.5"}).to_string(),
+        )
+        .unwrap();
+        let entry_js = pkg_dir.join("cli.js");
+        std::fs::write(&entry_js, "console.log('ok')").unwrap();
+        let launcher = bin.join(if cfg!(windows) {
+            format!("{}.cmd", super::super::tool_executable("dsh"))
+        } else {
+            super::super::tool_executable("dsh").to_string()
+        });
+        std::fs::write(
+            &launcher,
+            format!("@\"%~dp0\\node_modules\\{package}\\cli.js\" %*\r\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let real = if cfg!(windows) {
+            launcher.canonicalize().unwrap()
+        } else {
+            entry_js.canonicalize().unwrap()
+        };
+        let inst = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            real,
+            version: Some("0.2.1-rc.5".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "npm".into(),
+            is_path_default: true,
+        };
+
+        // Unpinned @latest and a stable target could leave the prerelease channel.
+        assert!(plan_selected_tool_update("dsh", &inst).is_none());
+        assert!(plan_selected_tool_update_for_version("dsh", &inst, Some("0.3.0")).is_none());
+        assert_eq!(
+            resolve_update_command("dsh", std::slice::from_ref(&inst)),
+            UpdateCommand::Unmanaged
+        );
+
+        let plan = plan_selected_tool_update_for_version("dsh", &inst, Some("0.3.0-rc.4"))
+            .expect("a pinned prerelease target is plannable");
+        assert_eq!(plan.source, "npm");
+        assert_eq!(plan.target_version.as_deref(), Some("0.3.0-rc.4"));
+        assert!(
+            plan.command.contains("@deepseek-ai/dsh@0.3.0-rc.4"),
+            "{}",
+            plan.command
+        );
+        assert!(!plan.command.contains("@latest"), "{}", plan.command);
     }
 
     #[test]
