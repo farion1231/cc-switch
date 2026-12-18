@@ -6,12 +6,14 @@ import {
   useState,
   type CSSProperties,
   type ReactElement,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useRequestLogs } from "@/lib/query/usage";
 import { TablePagination } from "./TablePagination";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { MetricHelpBody } from "./MetricHelpBody";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import {
@@ -343,16 +345,35 @@ export function RequestLogTable({
 
   // 带说明的列在表头挂「?」，其余只写列名
   const headerHelp: Partial<
-    Record<RequestLogColumnId, { title: string; body: string }>
+    Record<RequestLogColumnId, { title: string; body: ReactNode }>
   > = {
     hitRate: {
       title: t("usage.metrics.hitRateHelpTitle"),
       body: t("usage.metrics.hitRateHelp"),
     },
-    speed: { title: t("usage.speedHelpTitle"), body: t("usage.speedHelp") },
+    speed: {
+      title: t("usage.speedHelpTitle"),
+      body: (
+        <MetricHelpBody
+          summary={t("usage.speedHelp")}
+          routedLabel={t("usage.metricHelpRoutedLabel")}
+          routed={t("usage.speedHelpRouted")}
+          estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+          estimated={t("usage.speedHelpEstimated")}
+        />
+      ),
+    },
     firstToken: {
       title: t("usage.firstTokenHelpTitle"),
-      body: t("usage.firstTokenHelp"),
+      body: (
+        <MetricHelpBody
+          summary={t("usage.firstTokenHelp")}
+          routedLabel={t("usage.metricHelpRoutedLabel")}
+          routed={t("usage.firstTokenHelpRouted")}
+          estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+          estimated={t("usage.firstTokenHelpEstimated")}
+        />
+      ),
     },
   };
   const renderHeader = (id: RequestLogColumnId) => {
