@@ -21,13 +21,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 
 use super::cache::{self, Fingerprint};
 use super::content;
+use super::index_lock::{self, WriterLease};
 use super::model::{SessionBlock, SessionMessage};
 
 const INDEX_FILE: &str = "session-index.db";
@@ -52,6 +53,21 @@ const PROGRESS_EVERY: usize = 25;
 /// 首次建库收录了这么多会话后整理索引（合并 FTS 段、VACUUM）；
 /// 实测 1600 多个会话首次建库后，整理能把文件从约 170MB 缩到约 100MB
 const COMPACT_AFTER_CHANGES: usize = 50;
+
+/// 写连接的等待时间。等待只用来减少无谓的失败，正确性靠 `BEGIN IMMEDIATE` 与写入租约
+const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(1);
+/// 只读连接的等待时间
+const READ_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
+/// 幂等整事务遇到 BUSY 时整体重来前的等待；条数即最多重试次数
+const BUSY_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+];
+/// 一个幂等整事务连同重试的总时长上限
+const BUSY_RETRY_BUDGET: Duration = Duration::from_secs(5);
+/// 一轮正文同步取写入租约的等待上限；取不到就推迟
+const SYNC_LEASE_WAIT: Duration = Duration::from_secs(5);
 
 /// 一条命中消息的摘录
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -325,6 +341,7 @@ pub struct SessionIndex {
 impl SessionIndex {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(WRITE_BUSY_TIMEOUT)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn)
@@ -335,7 +352,7 @@ impl SessionIndex {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        conn.busy_timeout(std::time::Duration::from_millis(100))?;
+        conn.busy_timeout(READ_BUSY_TIMEOUT)?;
         Ok(Self {
             conn,
             generation: Arc::new(()),
@@ -437,7 +454,7 @@ impl SessionIndex {
             .optional()
     }
 
-    /// 用新解析的正文替换一个会话的全部索引行
+    /// 用新解析的正文替换一个会话的全部索引行（幂等整事务，BUSY 时整体重试）
     pub fn replace_source(
         &mut self,
         provider_id: &str,
@@ -445,53 +462,18 @@ impl SessionIndex {
         fingerprint: StoredFingerprint,
         rows: &[MessageRow],
     ) -> rusqlite::Result<()> {
-        let tx = self.conn.transaction()?;
-        let existing: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM indexed_sources WHERE provider_id = ?1 AND source_path = ?2",
-                params![provider_id, source_path],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let id = match existing {
-            Some(id) => {
-                delete_rows(&tx, id)?;
-                tx.execute(
-                    "UPDATE indexed_sources SET modified_ns = ?1, len = ?2 WHERE id = ?3",
-                    params![fingerprint.modified_ns, fingerprint.len, id],
-                )?;
-                id
-            }
-            None => {
-                tx.execute(
-                    "INSERT INTO indexed_sources (provider_id, source_path, modified_ns, len)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        provider_id,
-                        source_path,
-                        fingerprint.modified_ns,
-                        fingerprint.len
-                    ],
-                )?;
-                tx.last_insert_rowid()
-            }
-        };
-        {
-            let mut body_insert =
-                tx.prepare("INSERT INTO message_body (id, role, text) VALUES (?1, ?2, ?3)")?;
-            let mut text_insert =
-                tx.prepare("INSERT INTO message_text (rowid, normalized) VALUES (?1, ?2)")?;
-            let mut short_insert =
-                tx.prepare("INSERT INTO message_short (rowid, grams) VALUES (?1, ?2)")?;
-            for row in rows {
-                let rowid = (id << ROW_SHIFT) + row.index as i64;
-                let normalized = row.text.to_lowercase();
-                body_insert.execute(params![rowid, row.role, row.text])?;
-                text_insert.execute(params![rowid, normalized])?;
-                short_insert.execute(params![rowid, short_grams(&normalized)])?;
-            }
-        }
-        tx.commit()
+        self.idempotent_write(|conn| {
+            replace_source_rows(conn, provider_id, source_path, fingerprint, rows)
+        })
+    }
+
+    /// 幂等的整个写事务：每次尝试都是一个完整的 [`write_transaction`]，遇到 BUSY 时
+    /// 按 [`retry_busy`] 整体重来。只能用于整体重放结果不变的事务。
+    fn idempotent_write<T>(
+        &self,
+        mut work: impl FnMut(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        retry_busy(|| write_transaction(&self.conn, &mut work))
     }
 
     /// 合并两张 FTS 表的段并 VACUUM（`message_body` 是普通表，由 VACUUM 整理；
@@ -515,20 +497,9 @@ impl SessionIndex {
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
     }
 
+    /// 删除一个会话的全部索引行（幂等整事务，BUSY 时整体重试）
     pub fn remove_source(&mut self, provider_id: &str, source_path: &str) -> rusqlite::Result<()> {
-        let tx = self.conn.transaction()?;
-        let existing: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM indexed_sources WHERE provider_id = ?1 AND source_path = ?2",
-                params![provider_id, source_path],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(id) = existing {
-            delete_rows(&tx, id)?;
-            tx.execute("DELETE FROM indexed_sources WHERE id = ?1", params![id])?;
-        }
-        tx.commit()
+        self.idempotent_write(|conn| remove_source_rows(conn, provider_id, source_path))
     }
 
     /// 删掉已经不在会话列表里的源（会话在外部被删、移走）；扫描不完整的提供商保留旧正文和指纹。
@@ -767,6 +738,152 @@ impl SessionIndex {
 }
 
 /// 删除一个来源在三张正文表里的全部行（同一个 rowid 区间）
+/// [`SessionIndex::replace_source`] 的事务体；由调用方开事务
+fn replace_source_rows(
+    conn: &Connection,
+    provider_id: &str,
+    source_path: &str,
+    fingerprint: StoredFingerprint,
+    rows: &[MessageRow],
+) -> rusqlite::Result<()> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM indexed_sources WHERE provider_id = ?1 AND source_path = ?2",
+            params![provider_id, source_path],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let id = match existing {
+        Some(id) => {
+            delete_rows(conn, id)?;
+            conn.execute(
+                "UPDATE indexed_sources SET modified_ns = ?1, len = ?2 WHERE id = ?3",
+                params![fingerprint.modified_ns, fingerprint.len, id],
+            )?;
+            id
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO indexed_sources (provider_id, source_path, modified_ns, len)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    provider_id,
+                    source_path,
+                    fingerprint.modified_ns,
+                    fingerprint.len
+                ],
+            )?;
+            conn.last_insert_rowid()
+        }
+    };
+    let mut body_insert =
+        conn.prepare("INSERT INTO message_body (id, role, text) VALUES (?1, ?2, ?3)")?;
+    let mut text_insert =
+        conn.prepare("INSERT INTO message_text (rowid, normalized) VALUES (?1, ?2)")?;
+    let mut short_insert =
+        conn.prepare("INSERT INTO message_short (rowid, grams) VALUES (?1, ?2)")?;
+    for row in rows {
+        let rowid = (id << ROW_SHIFT) + row.index as i64;
+        let normalized = row.text.to_lowercase();
+        body_insert.execute(params![rowid, row.role, row.text])?;
+        text_insert.execute(params![rowid, normalized])?;
+        short_insert.execute(params![rowid, short_grams(&normalized)])?;
+    }
+    Ok(())
+}
+
+/// [`SessionIndex::remove_source`] 的事务体；由调用方开事务
+fn remove_source_rows(
+    conn: &Connection,
+    provider_id: &str,
+    source_path: &str,
+) -> rusqlite::Result<()> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM indexed_sources WHERE provider_id = ?1 AND source_path = ?2",
+            params![provider_id, source_path],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        delete_rows(conn, id)?;
+        conn.execute("DELETE FROM indexed_sources WHERE id = ?1", params![id])?;
+    }
+    Ok(())
+}
+
+// ── 写事务规则（spec「设计 4」）────────────────────────────────────────
+//
+// 事务原语与重试策略分开：原语只负责「BEGIN IMMEDIATE → 执行一次 → 提交」，
+// 重试只在原语之上、只对幂等的整个事务做，从不重放事务里的单条语句。
+// 多事务的操作序列（一轮同步、整理）不自动重试。
+
+/// 写事务原语：以 `BEGIN IMMEDIATE` 开始（一开始就拿写锁，等锁只发生在开头，不会在中途
+/// 遇到等待也解决不了的快照冲突），把 `work` 执行恰好一次，成功则提交。
+/// 失败时只在事务仍然活动的情况下回滚；回滚本身失败只记日志，返回的始终是原始错误。
+fn write_transaction<T>(
+    conn: &Connection,
+    work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    write_transaction_with(conn, work, |conn| conn.execute_batch("ROLLBACK"))
+}
+
+/// [`write_transaction`] 的实现，回滚可替换（测试用）。
+fn write_transaction_with<T>(
+    conn: &Connection,
+    work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    rollback: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+) -> rusqlite::Result<T> {
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let unwind = RollbackOnUnwind(conn);
+    let result = work(conn).and_then(|value| conn.execute_batch("COMMIT").map(|()| value));
+    drop(unwind);
+    if let Err(error) = &result {
+        // 有些错误（磁盘满、IO 错误等）会让 SQLite 自己结束事务，这时不再回滚
+        if !conn.is_autocommit() {
+            if let Err(rollback_error) = rollback(conn) {
+                log::warn!("回滚会话正文索引写事务失败（原始错误: {error}）: {rollback_error}");
+            }
+        }
+    }
+    result
+}
+
+/// `work` panic 时把事务回滚掉，别让常驻连接停在一个打开的写事务里。
+struct RollbackOnUnwind<'a>(&'a Connection);
+
+impl Drop for RollbackOnUnwind<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() && !self.0.is_autocommit() {
+            let _ = self.0.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+/// 幂等整事务的 BUSY 重试策略：`attempt` 每次都必须是一个完整的事务。
+/// 最多重试 [`BUSY_RETRY_DELAYS`] 条数那么多次；下一次尝试连同它在开头最多等锁的
+/// [`WRITE_BUSY_TIMEOUT`] 会超出 [`BUSY_RETRY_BUDGET`] 时不再重试。放弃时返回最后一次的
+/// BUSY 错误本身，不包装。非 BUSY 的错误立即返回。
+fn retry_busy<T>(mut attempt: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let started = Instant::now();
+    let mut delays = BUSY_RETRY_DELAYS.iter();
+    loop {
+        match attempt() {
+            Err(error) if index_lock::is_busy(&error) => {
+                let Some(&delay) = delays.next() else {
+                    return Err(error);
+                };
+                if started.elapsed() + delay + WRITE_BUSY_TIMEOUT > BUSY_RETRY_BUDGET {
+                    return Err(error);
+                }
+                log::debug!("会话正文索引写事务遇到 BUSY，{delay:?} 后整体重试");
+                std::thread::sleep(delay);
+            }
+            other => return other,
+        }
+    }
+}
+
 fn delete_rows(conn: &Connection, source_id: i64) -> rusqlite::Result<()> {
     let (start, end) = (source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT);
     for sql in [
@@ -988,6 +1105,13 @@ fn with_index_in<T>(
     let index = guard.as_mut().expect("index opened above");
     let generation = Arc::clone(&index.generation);
     let result = f(index);
+    // 写事务失败且回滚也失败时，连接会停在未结束的事务里，之后在它上面开的事务都会失败。
+    // 丢掉这条常驻连接（关闭时 SQLite 会撤销未提交的改动），下次使用时重新打开；
+    // 原始错误照常返回。
+    if !index.conn.is_autocommit() {
+        log::warn!("会话正文索引写连接停在未结束的事务里，已丢弃，下次使用时重新打开");
+        *guard = None;
+    }
     drop(guard);
     drop(shared);
     drop(exclusive);
@@ -1247,21 +1371,44 @@ where
         RERUN.store(true, Ordering::SeqCst);
         return status();
     }
-    std::thread::spawn(move || loop {
-        RERUN.store(false, Ordering::SeqCst);
-        run_sync(&on_status);
-        if RERUN.load(Ordering::SeqCst) {
-            continue;
-        }
-        RUNNING.store(false, Ordering::SeqCst);
-        // 收尾的这一刻又有人请求同步：自己接着跑，别把请求丢掉
-        if RERUN.load(Ordering::SeqCst) && !RUNNING.swap(true, Ordering::SeqCst) {
-            continue;
-        }
+    std::thread::spawn(move || {
+        sync_loop(&RUNNING, &RERUN, || run_sync(&on_status));
         release_idle_connection();
-        break;
     });
     status()
+}
+
+/// 一轮同步的结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncOutcome {
+    /// 持有写入租约跑完了一轮（单个来源失败只跳过，不影响这里）
+    Completed,
+    /// 另一个进程持有写入租约，本轮没有开始
+    Deferred,
+}
+
+/// [`start_sync`] 后台线程的主循环；调用前 `running` 必须已被本线程置为 true。
+///
+/// 跑完一轮时如果期间又有人请求（`rerun`），接着再跑；取不到写入租约时不报成功，
+/// 把 `rerun` 留成 true 作为「还需要同步」的标记，结束本线程，等下一次触发再同步。
+fn sync_loop(running: &AtomicBool, rerun: &AtomicBool, mut run: impl FnMut() -> SyncOutcome) {
+    loop {
+        rerun.store(false, Ordering::SeqCst);
+        if run() == SyncOutcome::Deferred {
+            rerun.store(true, Ordering::SeqCst);
+            running.store(false, Ordering::SeqCst);
+            return;
+        }
+        if rerun.load(Ordering::SeqCst) {
+            continue;
+        }
+        running.store(false, Ordering::SeqCst);
+        // 收尾的这一刻又有人请求同步：自己接着跑，别把请求丢掉
+        if rerun.load(Ordering::SeqCst) && !running.swap(true, Ordering::SeqCst) {
+            continue;
+        }
+        return;
+    }
 }
 
 fn set_status(status: IndexStatus, on_status: &dyn Fn(IndexStatus)) {
@@ -1269,7 +1416,35 @@ fn set_status(status: IndexStatus, on_status: &dyn Fn(IndexStatus)) {
     on_status(status);
 }
 
-fn run_sync(on_status: &dyn Fn(IndexStatus)) {
+fn run_sync(on_status: &dyn Fn(IndexStatus)) -> SyncOutcome {
+    run_leased(
+        &index_lock::lock_path(&index_path()),
+        SYNC_LEASE_WAIT,
+        || sync_round(on_status),
+    )
+}
+
+/// 持有写入租约执行 `round`（整轮，含整理与检查点），结束后释放。
+/// 等待上限内取不到租约（或锁库打不开）时不执行，返回 [`SyncOutcome::Deferred`]。
+fn run_leased(lock: &Path, wait: Duration, round: impl FnOnce()) -> SyncOutcome {
+    let lease = match WriterLease::acquire(lock, wait) {
+        Ok(Some(lease)) => lease,
+        Ok(None) => {
+            log::info!("另一个进程正在写会话正文索引，本轮同步推迟");
+            return SyncOutcome::Deferred;
+        }
+        Err(e) => {
+            log::warn!("获取会话正文索引写入租约失败，本轮同步推迟: {e}");
+            return SyncOutcome::Deferred;
+        }
+    };
+    round();
+    drop(lease);
+    SyncOutcome::Completed
+}
+
+/// 一轮完整的正文同步；调用方必须持有写入租约
+fn sync_round(on_status: &dyn Fn(IndexStatus)) {
     let mut seen = HashSet::new();
     let scan = super::scan_for_index();
     let sources: Vec<(String, String)> = scan
@@ -2957,6 +3132,384 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].source_path, "/idle-test");
         assert!(slot.lock_recover().is_some());
+    }
+
+    fn busy_error() -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None)
+    }
+
+    #[test]
+    fn write_transactions_begin_immediate() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let mut index = SessionIndex::open(&path).unwrap();
+        index
+            .replace_source("codex", "/a", fp(1), &rows(&["alpha"]))
+            .unwrap();
+        let other = SessionIndex::open(&path).unwrap();
+        other.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        replace_source_rows(&other.conn, "codex", "/b", fp(1), &rows(&["beta"])).unwrap();
+
+        // 不等锁时：在开始处失败，事务体一条语句都没执行，连接也没有停在事务里
+        index.conn.busy_timeout(Duration::ZERO).unwrap();
+        let mut ran = 0;
+        let error = write_transaction(&index.conn, |_| {
+            ran += 1;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(index_lock::is_busy(&error), "unexpected error: {error}");
+        assert_eq!(ran, 0);
+        assert!(index.conn.is_autocommit());
+        // 替换、删除一个来源走同一个原语：同样拿不到写锁、什么也没改
+        let error = index
+            .replace_source("codex", "/a", fp(2), &rows(&["changed"]))
+            .unwrap_err();
+        assert!(index_lock::is_busy(&error), "unexpected error: {error}");
+        let error = index.remove_source("codex", "/a").unwrap_err();
+        assert!(index_lock::is_busy(&error), "unexpected error: {error}");
+        assert!(index.conn.is_autocommit());
+        assert_eq!(
+            index.stored_fingerprint("codex", "/a").unwrap(),
+            Some(fp(1))
+        );
+
+        // 正常等锁时：等对方提交后才开始，事务体执行一次，且看得到对方刚提交的数据
+        index.conn.busy_timeout(WRITE_BUSY_TIMEOUT).unwrap();
+        let committer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            other.conn.execute_batch("COMMIT").unwrap();
+        });
+        let mut ran = 0;
+        let seen = write_transaction(&index.conn, |conn| {
+            ran += 1;
+            let seen: i64 =
+                conn.query_row("SELECT count(*) FROM indexed_sources", [], |row| row.get(0))?;
+            replace_source_rows(conn, "codex", "/a", fp(2), &rows(&["changed"]))?;
+            Ok(seen)
+        })
+        .unwrap();
+        committer.join().unwrap();
+        assert_eq!(ran, 1);
+        assert_eq!(
+            seen, 2,
+            "the transaction starts after the other writer commits"
+        );
+        assert_eq!(
+            index.stored_fingerprint("codex", "/a").unwrap(),
+            Some(fp(2))
+        );
+        assert_eq!(index.search("beta", None, 10).unwrap().len(), 1);
+        assert_eq!(index.search("changed", None, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn busy_retry_replays_the_whole_transaction_only() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let mut index = SessionIndex::open(&path).unwrap();
+        index
+            .replace_source("codex", "/a", fp(1), &rows(&["old text"]))
+            .unwrap();
+        index
+            .replace_source("codex", "/other", fp(1), &rows(&["other text"]))
+            .unwrap();
+
+        // 第一次尝试把整个事务体做完才遇到 BUSY：回滚后整体重来，结果与只做一次相同
+        let mut attempts = 0;
+        index
+            .idempotent_write(|conn| {
+                attempts += 1;
+                replace_source_rows(conn, "codex", "/a", fp(2), &rows(&["new one", "new two"]))?;
+                if attempts == 1 {
+                    Err(busy_error())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(content_rows(&index, source_id(&index, "/a")), [2, 2, 2]);
+        assert!(index.search("old", None, 10).unwrap().is_empty());
+        assert_eq!(index.search("new", None, 10).unwrap().len(), 1);
+        assert_eq!(
+            index.stored_fingerprint("codex", "/a").unwrap(),
+            Some(fp(2))
+        );
+        assert_eq!(content_rows(&index, source_id(&index, "/other")), [1, 1, 1]);
+
+        // 非 BUSY 错误不重试
+        let mut attempts = 0;
+        let error = index
+            .idempotent_write(|_| {
+                attempts += 1;
+                Err::<(), _>(rusqlite::Error::QueryReturnedNoRows)
+            })
+            .unwrap_err();
+        assert_eq!(attempts, 1);
+        assert!(matches!(error, rusqlite::Error::QueryReturnedNoRows));
+
+        // 一直 BUSY：最多重试 3 次，之后返回 BUSY 原样
+        let mut attempts = 0;
+        let error = index
+            .idempotent_write(|_| {
+                attempts += 1;
+                Err::<(), _>(busy_error())
+            })
+            .unwrap_err();
+        assert_eq!(attempts, 1 + BUSY_RETRY_DELAYS.len());
+        assert!(index_lock::is_busy(&error));
+
+        // 另一个连接一直持有写锁：每次尝试都在开头等满 1 秒，在总预算内放弃，数据不变
+        let blocker = Connection::open(&path).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let started = Instant::now();
+        let error = index
+            .replace_source("codex", "/a", fp(3), &rows(&["blocked"]))
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        blocker.execute_batch("ROLLBACK").unwrap();
+        assert!(index_lock::is_busy(&error), "unexpected error: {error}");
+        assert!(
+            elapsed >= Duration::from_secs(3),
+            "gave up after {elapsed:?}"
+        );
+        assert!(
+            elapsed <= BUSY_RETRY_BUDGET + Duration::from_millis(500),
+            "gave up after {elapsed:?}"
+        );
+        assert!(index.conn.is_autocommit());
+        assert_eq!(
+            index.stored_fingerprint("codex", "/a").unwrap(),
+            Some(fp(2))
+        );
+        assert!(index.search("blocked", None, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rollback_failure_does_not_mask_the_primary_error() {
+        let index = SessionIndex::open_in_memory().unwrap();
+        let conn = &index.conn;
+        let probe = "INSERT INTO index_state (key, value) VALUES ('probe', 1)";
+        let failing_work = |conn: &Connection| -> rusqlite::Result<()> {
+            conn.execute(probe, [])?;
+            conn.execute("INSERT INTO no_such_table (x) VALUES (1)", [])?;
+            Ok(())
+        };
+
+        // 回滚本身失败：返回的仍是事务体的错误，回滚错误只进日志
+        let mut ran = 0;
+        let error = write_transaction_with(
+            conn,
+            |conn| {
+                ran += 1;
+                failing_work(conn)
+            },
+            |_| {
+                Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                    Some("injected rollback failure".into()),
+                ))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(ran, 1);
+        assert!(error.to_string().contains("no_such_table"), "{error}");
+        assert!(!error.to_string().contains("injected"), "{error}");
+        // 注入的回滚没有真正执行，事务还开着，由测试收尾
+        assert!(!conn.is_autocommit());
+        conn.execute_batch("ROLLBACK").unwrap();
+
+        // 真实回滚：原始错误照样返回，事务里已执行的写入全部撤销
+        let error = write_transaction(conn, failing_work).unwrap_err();
+        assert!(error.to_string().contains("no_such_table"), "{error}");
+        assert!(conn.is_autocommit());
+        let probes: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM index_state WHERE key = 'probe'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(probes, 0);
+
+        // 事务已经不在了就不再回滚
+        let error = write_transaction_with(
+            conn,
+            |conn| {
+                conn.execute_batch("ROLLBACK")?;
+                Err::<(), _>(rusqlite::Error::QueryReturnedNoRows)
+            },
+            |_| panic!("an inactive transaction must not be rolled back"),
+        )
+        .unwrap_err();
+        assert!(matches!(error, rusqlite::Error::QueryReturnedNoRows));
+        assert!(conn.is_autocommit());
+    }
+
+    #[test]
+    fn stuck_write_transaction_discards_the_cached_connection() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let generation = || {
+            slot.lock_recover()
+                .as_ref()
+                .map(|index: &SessionIndex| Arc::clone(&index.generation))
+        };
+
+        // 写事务失败，回滚也失败：原始错误照常返回，常驻连接被丢弃
+        with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| index.replace_source("codex", "/kept", fp(1), &rows(&["kept text"])),
+        )
+        .unwrap();
+        let first = generation().expect("the writer connection is cached");
+        let error = with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| {
+                write_transaction_with(
+                    &index.conn,
+                    |conn| {
+                        replace_source_rows(conn, "codex", "/lost", fp(1), &rows(&["lost text"]))?;
+                        conn.execute("INSERT INTO no_such_table (x) VALUES (1)", [])?;
+                        Ok(())
+                    },
+                    |_| {
+                        Err(rusqlite::Error::SqliteFailure(
+                            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                            Some("injected rollback failure".into()),
+                        ))
+                    },
+                )
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("no_such_table"), "{error}");
+        assert!(!error.contains("injected"), "{error}");
+        assert!(
+            slot.lock_recover().is_none(),
+            "the stuck connection is dropped"
+        );
+
+        // 下一次写入透明地换上新连接并成功；未提交的改动随旧连接关闭而撤销
+        with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| index.replace_source("codex", "/next", fp(1), &rows(&["next text"])),
+        )
+        .unwrap();
+        let second = generation().expect("a fresh connection is cached");
+        assert!(!Arc::ptr_eq(&first, &second));
+        let found = |query: &str| {
+            with_index_in(
+                &slot,
+                &path,
+                || true,
+                |index| Ok(index.search(query, None, 10)?.len()),
+            )
+            .unwrap()
+        };
+        assert_eq!(found("next"), 1);
+        assert_eq!(found("kept"), 1);
+        assert_eq!(found("lost"), 0);
+
+        // 连接直接停在事务里（不经过事务原语）同样被丢弃
+        let error = with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| {
+                index.conn.execute_batch("BEGIN IMMEDIATE")?;
+                Err::<(), _>(rusqlite::Error::QueryReturnedNoRows)
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("Query returned no rows"), "{error}");
+        assert!(slot.lock_recover().is_none());
+        with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| index.remove_source("codex", "/next"),
+        )
+        .unwrap();
+        assert!(!Arc::ptr_eq(&second, &generation().unwrap()));
+        assert_eq!(found("next"), 0);
+
+        // 正常结束的写入不会丢弃连接
+        let third = generation().unwrap();
+        with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| index.remove_source("codex", "/kept"),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&third, &generation().unwrap()));
+    }
+
+    #[test]
+    fn second_sync_is_deferred_while_the_lease_is_held() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock = index_lock::lock_path(&dir.path().join(INDEX_FILE));
+        let wait = Duration::from_millis(200);
+        // start_sync 在起线程前已把 running 置为 true
+        let running = AtomicBool::new(true);
+        let rerun = AtomicBool::new(false);
+        let mut rounds = 0;
+
+        // 另一个进程持有租约：等满上限后不跑这一轮、不报成功，留下「还需要同步」的标记
+        let held = WriterLease::acquire(&lock, Duration::ZERO)
+            .unwrap()
+            .unwrap();
+        let started = Instant::now();
+        sync_loop(&running, &rerun, || run_leased(&lock, wait, || rounds += 1));
+        assert!(started.elapsed() >= wait);
+        assert_eq!(rounds, 0, "no round may run without the lease");
+        assert!(
+            rerun.load(Ordering::SeqCst),
+            "the pending sync is remembered"
+        );
+        assert!(!running.load(Ordering::SeqCst));
+
+        // 租约释放后，下一次触发跑完一轮（整轮都持有租约）并清掉标记
+        drop(held);
+        running.store(true, Ordering::SeqCst);
+        sync_loop(&running, &rerun, || {
+            run_leased(&lock, wait, || {
+                rounds += 1;
+                assert!(
+                    WriterLease::acquire(&lock, Duration::ZERO)
+                        .unwrap()
+                        .is_none(),
+                    "the lease is held for the whole round"
+                );
+            })
+        });
+        assert_eq!(rounds, 1);
+        assert!(!rerun.load(Ordering::SeqCst));
+        assert!(!running.load(Ordering::SeqCst));
+        assert!(WriterLease::acquire(&lock, Duration::ZERO)
+            .unwrap()
+            .is_some());
     }
 
     #[test]

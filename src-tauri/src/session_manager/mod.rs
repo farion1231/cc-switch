@@ -2,6 +2,7 @@ pub mod cache;
 pub mod content;
 #[cfg(windows)]
 pub(crate) mod hermes_wsl;
+pub(crate) mod index_lock;
 pub mod model;
 pub mod providers;
 pub mod search;
