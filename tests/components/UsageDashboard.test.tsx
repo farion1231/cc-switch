@@ -27,6 +27,8 @@ const usageApiMock = vi.hoisted(() => ({
   syncSessionUsage: vi.fn(),
   getSessionUsageLastSync: vi.fn(),
   rebuildCodexUsage: vi.fn(),
+  getCodexLongContextPricing: vi.fn(),
+  setCodexLongContextPricing: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -215,6 +217,10 @@ describe("UsageDashboard", () => {
     useSummaryByAppMock.mockReturnValue({ data: [] });
     usageApiMock.getUsageSummary.mockResolvedValue({ totalRequests: 5 });
     usageApiMock.getSessionUsageLastSync.mockReset().mockResolvedValue(null);
+    usageApiMock.getCodexLongContextPricing.mockReset().mockResolvedValue(true);
+    usageApiMock.setCodexLongContextPricing
+      .mockReset()
+      .mockResolvedValue(undefined);
     usageApiMock.syncSessionUsage.mockResolvedValue({
       imported: 2,
       skipped: 0,

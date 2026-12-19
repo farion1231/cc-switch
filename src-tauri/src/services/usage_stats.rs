@@ -469,6 +469,28 @@ fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
     detail
 }
 
+/// 关闭「Codex 长上下文计价」时，把读出的单条日志分项成本和总价还原为标准价并隐藏
+/// `long_context` 档位标签（`fast` 与供应商倍率原样保留）。只在查询返回前调用，
+/// 不影响落库和缺价回填。
+fn apply_long_context_display(detail: &mut RequestLogDetail, include_long_context: bool) {
+    if include_long_context {
+        return;
+    }
+    if crate::proxy::usage::codex_pricing::has_long_context_tier(detail.pricing_tier.as_deref()) {
+        crate::proxy::usage::codex_pricing::strip_long_context_costs(
+            &mut detail.input_cost_usd,
+            &mut detail.output_cost_usd,
+            &mut detail.cache_read_cost_usd,
+            &mut detail.cache_creation_cost_usd,
+            &mut detail.total_cost_usd,
+            &detail.cost_multiplier,
+        );
+        detail.pricing_tier = crate::proxy::usage::codex_pricing::strip_long_context_tier(
+            detail.pricing_tier.as_deref(),
+        );
+    }
+}
+
 /// SQL fragment: resolve provider_name with fallback for session-based entries.
 /// Session logs use placeholder provider_ids (e.g., `_session`, `_<app>_session`)
 /// that don't exist in the providers table — the CASE expression below is the
@@ -1297,6 +1319,7 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<UsageSummary, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1318,6 +1341,12 @@ impl Database {
 
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
+        let detail_cost =
+            crate::proxy::usage::codex_pricing::effective_log_cost_sql("l", include_long_context);
+        let rollup_cost = crate::proxy::usage::codex_pricing::effective_rollup_cost_sql(
+            "r",
+            include_long_context,
+        );
         let sql = format!(
             "SELECT
                 COALESCE(d.total_requests, 0) + COALESCE(r.total_requests, 0),
@@ -1330,7 +1359,7 @@ impl Database {
             FROM
                 (SELECT
                     COUNT(*) as total_requests,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM({fresh_input_detail}), 0) as total_input_tokens,
                     COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
                     COALESCE(SUM(l.cache_creation_tokens), 0) as total_cache_creation_tokens,
@@ -1339,7 +1368,7 @@ impl Database {
                  FROM proxy_request_logs l {detail_join} {where_clause}) d,
                 (SELECT
                     COALESCE(SUM(r.request_count), 0) as total_requests,
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({rollup_cost}), 0) as total_cost,
                     COALESCE(SUM({fresh_input_rollup}), 0) as total_input_tokens,
                     COALESCE(SUM(r.output_tokens), 0) as total_output_tokens,
                     COALESCE(SUM(r.cache_creation_tokens), 0) as total_cache_creation_tokens,
@@ -1368,14 +1397,17 @@ impl Database {
         app_type: &str,
         session_id: &str,
     ) -> Result<UsageSummary, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
         let conn = lock_conn!(self.conn);
         let fresh_input = fresh_input_sql("l");
         let app_type_expr = folded_app_type_sql("l.app_type");
         let data_source = data_source_expr("l");
+        let detail_cost =
+            crate::proxy::usage::codex_pricing::effective_log_cost_sql("l", include_long_context);
         let sql = format!(
             "SELECT
                 COUNT(*),
-                COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0),
+                COALESCE(SUM({detail_cost}), 0),
                 COALESCE(SUM({fresh_input}), 0),
                 COALESCE(SUM(l.output_tokens), 0),
                 COALESCE(SUM(l.cache_creation_tokens), 0),
@@ -1406,6 +1438,7 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<UsageSummaryByApp>, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1426,6 +1459,12 @@ impl Database {
 
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
+        let detail_cost =
+            crate::proxy::usage::codex_pricing::effective_log_cost_sql("l", include_long_context);
+        let rollup_cost = crate::proxy::usage::codex_pricing::effective_rollup_cost_sql(
+            "r",
+            include_long_context,
+        );
         // 折叠 claude-desktop → claude：内层投影成同一桶名，外层 GROUP BY 自然合并。
         let detail_app_type = folded_app_type_sql("l.app_type");
         let rollup_app_type = folded_app_type_sql("r.app_type");
@@ -1442,7 +1481,7 @@ impl Database {
             FROM (
                 SELECT {detail_app_type} as app_type,
                     COUNT(*) as req_count,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as cost,
+                    COALESCE(SUM({detail_cost}), 0) as cost,
                     COALESCE(SUM({fresh_input_detail}), 0) as input_t,
                     COALESCE(SUM(l.output_tokens), 0) as output_t,
                     COALESCE(SUM(l.cache_creation_tokens), 0) as cache_create_t,
@@ -1453,7 +1492,7 @@ impl Database {
                 UNION ALL
                 SELECT {rollup_app_type} as app_type,
                     COALESCE(SUM(r.request_count), 0),
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                    COALESCE(SUM({rollup_cost}), 0),
                     COALESCE(SUM({fresh_input_rollup}), 0),
                     COALESCE(SUM(r.output_tokens), 0),
                     COALESCE(SUM(r.cache_creation_tokens), 0),
@@ -1533,6 +1572,13 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<DailyStats>, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
+        let detail_cost =
+            crate::proxy::usage::codex_pricing::effective_log_cost_sql("l", include_long_context);
+        let rollup_cost = crate::proxy::usage::codex_pricing::effective_rollup_cost_sql(
+            "r",
+            include_long_context,
+        );
         let conn = lock_conn!(self.conn);
         let filter = UsageFilter {
             app_type,
@@ -1574,7 +1620,7 @@ impl Database {
                 "SELECT
                     MIN(CAST((l.created_at - ?1) / ?3 AS INTEGER), ?4) as bucket_idx,
                     COUNT(*) as request_count,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
                     COALESCE(SUM({fresh_input}), 0) as total_input_tokens,
                     COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
@@ -1663,7 +1709,7 @@ impl Database {
             "SELECT
                 date(l.created_at, 'unixepoch', 'localtime') as bucket_date,
                 COUNT(*) as request_count,
-                COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                COALESCE(SUM({detail_cost}), 0) as total_cost,
                 COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
                 COALESCE(SUM({fresh_input}), 0) as total_input_tokens,
                 COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
@@ -1718,7 +1764,7 @@ impl Database {
             "SELECT
                 r.date,
                 COALESCE(SUM(r.request_count), 0),
-                COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                COALESCE(SUM({rollup_cost}), 0),
                 COALESCE(SUM({fresh_input_rollup} + r.output_tokens), 0),
                 COALESCE(SUM({fresh_input_rollup}), 0),
                 COALESCE(SUM(r.output_tokens), 0),
@@ -1869,6 +1915,13 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ProviderStats>, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
+        let detail_cost =
+            crate::proxy::usage::codex_pricing::effective_log_cost_sql("l", include_long_context);
+        let rollup_cost = crate::proxy::usage::codex_pricing::effective_rollup_cost_sql(
+            "r",
+            include_long_context,
+        );
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1915,7 +1968,7 @@ impl Database {
                     {detail_pname} as provider_name,
                     COUNT(*) as request_count,
                     COALESCE(SUM({real_total_detail}), 0) as total_tokens,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) as success_count,
                     COALESCE(SUM(l.latency_ms), 0) as latency_sum,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
@@ -1933,7 +1986,7 @@ impl Database {
                     {rollup_pname} as provider_name,
                     COALESCE(SUM(r.request_count), 0),
                     COALESCE(SUM({real_total_rollup}), 0),
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                    COALESCE(SUM({rollup_cost}), 0),
                     COALESCE(SUM(r.success_count), 0),
                     COALESCE(SUM(r.avg_latency_ms * r.request_count), 0),
                     0,
@@ -2024,6 +2077,13 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ModelStats>, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
+        let detail_cost =
+            crate::proxy::usage::codex_pricing::effective_log_cost_sql("l", include_long_context);
+        let rollup_cost = crate::proxy::usage::codex_pricing::effective_rollup_cost_sql(
+            "r",
+            include_long_context,
+        );
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -2073,7 +2133,7 @@ impl Database {
                 SELECT {detail_model} as model,
                     COUNT(*) as request_count,
                     COALESCE(SUM({real_total_detail}), 0) as total_tokens,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) as success_count,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
@@ -2089,7 +2149,7 @@ impl Database {
                 SELECT {rollup_model},
                     COALESCE(SUM(r.request_count), 0),
                     COALESCE(SUM({real_total_rollup}), 0),
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                    COALESCE(SUM({rollup_cost}), 0),
                     COALESCE(SUM(r.success_count), 0),
                     0,
                     0,
@@ -2232,6 +2292,7 @@ impl Database {
         page: u32,
         page_size: u32,
     ) -> Result<PaginatedLogs, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -2322,6 +2383,7 @@ impl Database {
         for row in rows {
             let mut log = row?;
             Self::maybe_backfill_log_costs(&conn, &mut log, &mut pricing_cache)?;
+            apply_long_context_display(&mut log, include_long_context);
             logs.push(log);
         }
 
@@ -2338,6 +2400,7 @@ impl Database {
         &self,
         request_id: &str,
     ) -> Result<Option<RequestLogDetail>, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
         let conn = lock_conn!(self.conn);
 
         let detail_pname = provider_name_coalesce("l", "p");
@@ -2361,6 +2424,7 @@ impl Database {
             Ok(mut detail) => {
                 let mut pricing_cache = HashMap::new();
                 Self::maybe_backfill_log_costs(&conn, &mut detail, &mut pricing_cache)?;
+                apply_long_context_display(&mut detail, include_long_context);
                 Ok(Some(detail))
             }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),

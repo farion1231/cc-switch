@@ -2890,6 +2890,8 @@
     "metrics": {
       "label": "指標",
       "more": "その他の指標",
+      "totalCostHelpTitle": "合計コストの算出方法",
+      "totalCostHelp": "モデルの API 単価をもとに API 換算の参考額を見積もっています。サブスクリプションの実際の課金額や利用枠の消費とは異なります。",
       "realTotalHelpTitle": "実消費 Tokens の計算方法",
       "realTotalHelp": "新規入力 + 出力 + キャッシュ書き込み + キャッシュヒット。新規入力にキャッシュは含みません。一部のプロトコル（Gemini など）はキャッシュ書き込みを報告しないため、その分が少なく出ることがあります。",
       "hitRateHelpTitle": "キャッシュヒット率の計算方法",
@@ -3039,7 +3041,12 @@
     "settings": {
       "title": "使用量の設定",
       "pricingSummary": "モデルごとに 100 万トークンあたりの料金を設定します。models.dev / modelinfo.dev から同期することもできます",
-      "managePricing": "料金を管理…"
+      "managePricing": "料金を管理…",
+      "codexLongContextTitle": "Codex ロングコンテキスト課金",
+      "codexLongContextHelpTitle": "Codex ロングコンテキスト課金（>272K）",
+      "codexLongContextHelp": "Codex の GPT-6 モデルで 1 回の入力（キャッシュ含む）が 272K トークンを超えた場合、OpenAI API のロングコンテキスト料金（入力・キャッシュ ×2、出力 ×1.5）で見積もります。ChatGPT サブスクリプションの利用目安を見る場合はオフにできます。切り替えは即座に反映され、保存済みログは書き換えません（以前集計済みの過去データと v4.0.58 以前のルート記録を除く）。",
+      "codexLongContextSummary": "GPT-6 の 272K 超入力に API 割増を適用（サブスクリプション時はオフ推奨）",
+      "codexLongContextSaveFailed": "ロングコンテキスト課金設定の保存に失敗しました"
     }
   },
   "usageScript": {

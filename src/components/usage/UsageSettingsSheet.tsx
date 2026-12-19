@@ -21,12 +21,16 @@ import {
 } from "@/components/ui/select";
 import type { UsageDisplaySettings } from "@/types";
 import { useGlobalProxyConfig } from "@/lib/query/proxy";
+import {
+  useCodexLongContextPricing,
+  useSetCodexLongContextPricing,
+} from "@/lib/query/usage";
+import { toast } from "@/lib/toast";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { KNOWN_APP_TYPES } from "@/types/usage";
-import { cn } from "@/lib/utils";
 import { getResolvedLang, joinNames } from "./format";
 import { UsageDisplaySection } from "./UsageDisplaySection";
-import { settingsCardClass, settingsGroupTitleClass } from "./settingsStyles";
+import { settingsGroupTitleClass } from "./settingsStyles";
 
 interface UsageSettingsSheetProps {
   open: boolean;
@@ -131,6 +135,27 @@ function LoggingStatus() {
     <span className="text-body text-fg-2">
       {config.enableLogging ? t("usage.sources.on") : t("usage.sources.off")}
     </span>
+  );
+}
+
+function CodexLongContextSwitch() {
+  const { t } = useTranslation();
+  const { data: enabled, isLoading } = useCodexLongContextPricing();
+  const mutation = useSetCodexLongContextPricing();
+
+  return (
+    <Switch
+      checked={enabled ?? true}
+      disabled={isLoading || mutation.isPending}
+      onCheckedChange={(next) => {
+        mutation.mutate(next, {
+          onError: () => {
+            toast.error(t("usage.settings.codexLongContextSaveFailed"));
+          },
+        });
+      }}
+      aria-label={t("usage.settings.codexLongContextTitle")}
+    />
   );
 }
 
@@ -333,21 +358,35 @@ export function UsageSettingsSheet({
           )}
 
           <SettingsGroup title={t("usage.tabs.pricing")}>
-            <div className={cn(settingsCardClass, "flex-row items-center")}>
-              <p className="m-0 min-w-0 flex-1 text-caption text-fg-2">
-                {t("usage.settings.pricingSummary")}
-              </p>
-              <Button
-                type="button"
-                variant="neutral"
-                size="compact"
-                onClick={() => {
-                  onOpenChange(false);
-                  onOpenPricing();
+            <div className="divide-y divide-border overflow-hidden rounded-panel border border-border">
+              <div className="flex items-center gap-3 px-4 py-3.5">
+                <p className="m-0 min-w-0 flex-1 text-caption text-fg-2">
+                  {t("usage.settings.pricingSummary")}
+                </p>
+                <Button
+                  type="button"
+                  variant="neutral"
+                  size="compact"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onOpenPricing();
+                  }}
+                >
+                  {t("usage.settings.managePricing")}
+                </Button>
+              </div>
+              <SettingsRow
+                title={t("usage.settings.codexLongContextTitle")}
+                help={{
+                  title: t("usage.settings.codexLongContextHelpTitle"),
+                  body: t("usage.settings.codexLongContextHelp"),
                 }}
+                trailing={open ? <CodexLongContextSwitch /> : null}
               >
-                {t("usage.settings.managePricing")}
-              </Button>
+                <p className="m-0 text-caption text-fg-2">
+                  {t("usage.settings.codexLongContextSummary")}
+                </p>
+              </SettingsRow>
             </div>
           </SettingsGroup>
         </SheetBody>

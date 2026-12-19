@@ -2890,6 +2890,8 @@
     "metrics": {
       "label": "指標",
       "more": "更多指標",
+      "totalCostHelpTitle": "總成本怎麼算",
+      "totalCostHelp": "按模型 API 單價估算，用來參考這些用量走 API 大約值多少錢，不是訂閱帳號的實際扣費或額度消耗。",
       "realTotalHelpTitle": "真實消耗 Tokens 怎麼算",
       "realTotalHelp": "新增輸入 + 輸出 + 快取寫入 + 快取命中。新增輸入不含快取；部分協定（如 Gemini）不上報快取寫入，這一項可能偏低。",
       "hitRateHelpTitle": "快取命中率怎麼算",
@@ -3039,7 +3041,12 @@
     "settings": {
       "title": "用量設定",
       "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev / modelinfo.dev 同步",
-      "managePricing": "管理定價…"
+      "managePricing": "管理定價…",
+      "codexLongContextTitle": "Codex 長上下文計價",
+      "codexLongContextHelpTitle": "Codex 長上下文計價（>272K）",
+      "codexLongContextHelp": "Codex 中 GPT-6 系列模型單次輸入（含快取）超過 272K token 時，按 OpenAI API 長上下文價計算（輸入與快取 ×2、輸出 ×1.5）。用 ChatGPT 訂閱估算用量時可關閉；開關即時生效且可隨時切回，不影響更早歸檔的舊彙總或 v4.0.58 之前的舊路由紀錄。",
+      "codexLongContextSummary": "GPT-6 單次輸入超過 272K 時按長上下文價估算；訂閱用量可關閉",
+      "codexLongContextSaveFailed": "儲存長上下文計價設定失敗"
     }
   },
   "usageScript": {

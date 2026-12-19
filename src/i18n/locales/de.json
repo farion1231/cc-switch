@@ -2890,6 +2890,8 @@
     "metrics": {
       "label": "Kennzahlen",
       "more": "Weitere Kennzahlen",
+      "totalCostHelpTitle": "Wie die Gesamtkosten geschätzt werden",
+      "totalCostHelp": "Geschätzt anhand der API-Modellpreise als Referenzwert für den API-Gegenwert – nicht die tatsächliche Abo-Abrechnung oder Kontingentnutzung.",
       "realTotalHelpTitle": "Wie die Token-Gesamtzahl berechnet wird",
       "realTotalHelp": "Neue Eingabe + Ausgabe + Cache-Schreibvorgänge + Cache-Treffer. Die neue Eingabe schließt den Cache aus; einige Protokolle (etwa Gemini) melden keine Cache-Schreibvorgänge, daher kann dieser Anteil zu niedrig ausfallen.",
       "hitRateHelpTitle": "Wie die Cache-Trefferquote berechnet wird",
@@ -3039,7 +3041,12 @@
     "settings": {
       "title": "Nutzungseinstellungen",
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
-      "managePricing": "Preise verwalten …"
+      "managePricing": "Preise verwalten …",
+      "codexLongContextTitle": "Codex-Langkontextpreise",
+      "codexLongContextHelpTitle": "Codex-Langkontextpreise (>272K)",
+      "codexLongContextHelp": "Überschreitet eine Codex-GPT-6-Anfrage 272K Eingabe-Tokens (inkl. Cache), wird sie mit den OpenAI-API-Langkontextpreisen geschätzt (2× Eingabe & Cache, 1,5× Ausgabe). Für ChatGPT-Abos deaktivierbar; wirkt sofort ohne gespeicherte Protokolle zu ändern, ausgenommen bereits archivierte Tageswerte und Routing-Einträge vor v4.0.58.",
+      "codexLongContextSummary": "API-Aufschlag >272K auf Codex-GPT-6 anwenden; für Abos deaktivierbar",
+      "codexLongContextSaveFailed": "Langkontextpreis-Einstellung konnte nicht gespeichert werden"
     }
   },
   "usageScript": {

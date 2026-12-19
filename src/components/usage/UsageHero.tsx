@@ -272,6 +272,10 @@ export function UsageHero({
       <div className={cn("grid", columns)}>
         <MetricCell
           label={t("usage.totalCost")}
+          help={{
+            title: t("usage.metrics.totalCostHelpTitle"),
+            body: t("usage.metrics.totalCostHelp"),
+          }}
           value={placeholder ?? (totalCost == null ? "—" : money(totalCost, 2))}
           title={
             totalCost == null ? undefined : exact(moneyTitle(totalCost, 6))

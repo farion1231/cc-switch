@@ -9,6 +9,7 @@ use rusqlite::params;
 
 impl Database {
     const LEGACY_COMMON_CONFIG_MIGRATED_KEY: &'static str = "common_config_legacy_migrated_v1";
+    const CODEX_LONG_CONTEXT_PRICING_KEY: &'static str = "codex_long_context_pricing";
 
     fn config_snippet_cleared_key(app_type: &AppType) -> String {
         format!("common_config_{app_type}_cleared")
@@ -22,6 +23,7 @@ impl Database {
                 | "optimizer_config"
                 | "copilot_optimizer_config"
                 | "privacy_filter_config"
+                | Self::CODEX_LONG_CONTEXT_PRICING_KEY
         ) {
             return self
                 .read_cache
@@ -71,6 +73,23 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
+    }
+
+    /// 用量统计是否计入 Codex 长上下文加价（>272K：输入与缓存 ×2、输出 ×1.5）。
+    /// 缺省为开启，与官方 API 价格一致；关闭后仅在统计与展示时还原为标准价，不改写原始日志。
+    pub fn get_codex_long_context_pricing(&self) -> Result<bool, AppError> {
+        Ok(self
+            .get_setting(Self::CODEX_LONG_CONTEXT_PRICING_KEY)?
+            .as_deref()
+            != Some("false"))
+    }
+
+    /// 设置用量统计是否计入 Codex 长上下文加价。
+    pub fn set_codex_long_context_pricing(&self, enabled: bool) -> Result<(), AppError> {
+        self.set_setting(
+            Self::CODEX_LONG_CONTEXT_PRICING_KEY,
+            if enabled { "true" } else { "false" },
+        )
     }
 
     // --- 通用配置片段 (Common Config Snippet) ---

@@ -353,6 +353,7 @@ impl Database {
                 cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
                 input_token_semantics INTEGER NOT NULL DEFAULT 0,
                 total_cost_usd TEXT NOT NULL DEFAULT '0',
+                long_context_surcharge_usd TEXT NOT NULL DEFAULT '0',
                 avg_latency_ms INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (date, app_type, provider_id, model, request_model, pricing_model)
             )",
@@ -390,6 +391,13 @@ impl Database {
         Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
         // Codex 的 Fast / 长上下文加价标签，同样只补可空列
         Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
+        // 归档按天汇总时保留长上下文溢价，方便关闭长上下文计价时也能无损扣减
+        Self::add_column_if_missing(
+            conn,
+            "usage_daily_rollups",
+            "long_context_surcharge_usd",
+            "TEXT NOT NULL DEFAULT '0'",
+        )?;
         Self::add_column_if_missing(
             conn,
             "session_log_sync",

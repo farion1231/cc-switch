@@ -5546,3 +5546,262 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
     );
     Ok(())
 }
+
+#[test]
+fn codex_long_context_toggle_adjusts_all_usage_queries_reversibly() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    assert!(db.get_codex_long_context_pricing()?);
+
+    let now = chrono::Utc::now().timestamp();
+    {
+        let conn = crate::database::lock_conn!(db.conn);
+        // 1. Proxy row with Fast (x2) + long_context: stored base = 10 + 15 + 2 = 27, total = 54.
+        //    Standard (without long_context): base = 5 + 10 + 1 = 16, total = 32.
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                latency_ms, status_code, created_at, data_source, cost_multiplier,
+                input_token_semantics, pricing_tier
+            ) VALUES (
+                'proxy-fast-lc', 'p-codex', 'codex', 'gpt-6.3-astra', 'gpt-6.3-astra',
+                300000, 1000, 100000, 0,
+                '10.000000', '15.000000', '2.000000', '0.000000', '54.000000',
+                100, 200, ?1, 'proxy', '2', 1, 'fast,long_context'
+            )",
+            [now - 60],
+        )?;
+
+        // 2. Pre-v4.0.58 codex_session row (pricing_tier IS NULL): stored = 4 + 3 + 2 = 9.
+        //    Standard (without long_context): 2 + 2 + 1 = 5.
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                latency_ms, status_code, created_at, data_source, session_id, cost_multiplier,
+                input_token_semantics, pricing_tier
+            ) VALUES (
+                'legacy-session-lc', '_codex_session', 'codex', 'gpt-6.3-astra', 'gpt-6.3-astra',
+                320000, 2000, 120000, 0,
+                '4.000000', '3.000000', '2.000000', '0.000000', '9.000000',
+                100, 200, ?1, 'codex_session', 'sess-lc', '1', 1, NULL
+            )",
+            [now - 600],
+        )?;
+
+        // 3. Pre-v4.0.58 proxy row (pricing_tier IS NULL): cannot infer, stays 7.
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                latency_ms, status_code, created_at, data_source, cost_multiplier,
+                input_token_semantics, pricing_tier
+            ) VALUES (
+                'legacy-proxy-null', 'p-codex', 'codex', 'gpt-6.3-astra', 'gpt-6.3-astra',
+                300000, 1000, 0, 0,
+                '4.000000', '3.000000', '0.000000', '0.000000', '7.000000',
+                100, 200, ?1, 'proxy', '1', 1, NULL
+            )",
+            [now - 180],
+        )?;
+
+        // 4. Non-codex row: unaffected (10).
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                latency_ms, status_code, created_at, data_source, cost_multiplier,
+                input_token_semantics, pricing_tier
+            ) VALUES (
+                'claude-normal', 'p-claude', 'claude', 'claude-sonnet-4-5', 'claude-sonnet-4-5',
+                1000, 500, 0, 0,
+                '6.000000', '4.000000', '0.000000', '0.000000', '10.000000',
+                100, 200, ?1, 'proxy', '1', 0, NULL
+            )",
+            [now - 240],
+        )?;
+    }
+
+    let parse_f64 = |s: &str| s.parse::<f64>().unwrap();
+    let assert_close = |actual: f64, expected: f64, label: &str| {
+        assert!(
+            (actual - expected).abs() < 1e-5,
+            "{label}: expected {expected}, got {actual}"
+        );
+    };
+
+    // Enabled (default): 54 + 9 + 7 + 10 = 80
+    assert_close(
+        parse_f64(
+            &db.get_usage_summary(None, None, None, None, None)?
+                .total_cost,
+        ),
+        80.0,
+        "summary ON",
+    );
+    assert_close(
+        parse_f64(&db.get_session_usage_summary("codex", "sess-lc")?.total_cost),
+        9.0,
+        "session ON",
+    );
+
+    // Turn OFF: 32 + 5 + 7 + 10 = 54
+    db.set_codex_long_context_pricing(false)?;
+    assert!(!db.get_codex_long_context_pricing()?);
+
+    assert_close(
+        parse_f64(
+            &db.get_usage_summary(None, None, None, None, None)?
+                .total_cost,
+        ),
+        54.0,
+        "summary OFF",
+    );
+    assert_close(
+        parse_f64(&db.get_session_usage_summary("codex", "sess-lc")?.total_cost),
+        5.0,
+        "session OFF",
+    );
+
+    let by_app = db.get_usage_summary_by_app(None, None, None, None)?;
+    let codex_app = by_app.iter().find(|a| a.app_type == "codex").unwrap();
+    let claude_app = by_app.iter().find(|a| a.app_type == "claude").unwrap();
+    assert_close(
+        parse_f64(&codex_app.summary.total_cost),
+        44.0,
+        "by_app codex OFF",
+    );
+    assert_close(
+        parse_f64(&claude_app.summary.total_cost),
+        10.0,
+        "by_app claude OFF",
+    );
+
+    // Hourly trends (<= 24h) and daily trends (> 24h)
+    let hourly = db.get_daily_trends(Some(now - 3600), Some(now), None, None, None)?;
+    let hourly_sum: f64 = hourly.iter().map(|d| parse_f64(&d.total_cost)).sum();
+    assert_close(hourly_sum, 54.0, "hourly trends OFF");
+
+    let daily = db.get_daily_trends(Some(now - 3 * 86400), Some(now), None, None, None)?;
+    let daily_sum: f64 = daily.iter().map(|d| parse_f64(&d.total_cost)).sum();
+    assert_close(daily_sum, 54.0, "daily trends OFF");
+
+    // Provider & model stats
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let p_codex = providers
+        .iter()
+        .find(|p| p.provider_id == "p-codex")
+        .unwrap();
+    let p_sess = providers
+        .iter()
+        .find(|p| p.provider_id == "_codex_session")
+        .unwrap();
+    assert_close(
+        parse_f64(&p_codex.total_cost),
+        39.0,
+        "provider p-codex OFF (32+7)",
+    );
+    assert_close(parse_f64(&p_sess.total_cost), 5.0, "provider session OFF");
+
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    let m_gpt = models.iter().find(|m| m.model == "gpt-6.3-astra").unwrap();
+    assert_close(
+        parse_f64(&m_gpt.total_cost),
+        44.0,
+        "model gpt-6.3-astra OFF",
+    );
+
+    // Request detail & logs: long_context stripped, fast preserved
+    let detail_fast = db.get_request_detail("proxy-fast-lc")?.unwrap();
+    assert_eq!(detail_fast.pricing_tier.as_deref(), Some("fast"));
+    assert_eq!(detail_fast.input_cost_usd, "5.000000");
+    assert_eq!(detail_fast.output_cost_usd, "10.000000");
+    assert_eq!(detail_fast.cache_read_cost_usd, "1.000000");
+    assert_eq!(detail_fast.total_cost_usd, "32.000000");
+
+    let detail_sess = db.get_request_detail("legacy-session-lc")?.unwrap();
+    assert_eq!(detail_sess.pricing_tier, None);
+    assert_eq!(detail_sess.total_cost_usd, "5.000000");
+
+    let detail_legacy_proxy = db.get_request_detail("legacy-proxy-null")?.unwrap();
+    assert_eq!(detail_legacy_proxy.pricing_tier, None);
+    assert_eq!(detail_legacy_proxy.total_cost_usd, "7.000000");
+
+    let page = db.get_request_logs(&LogFilters::default(), 0, 20)?;
+    let fast_row = page
+        .data
+        .iter()
+        .find(|r| r.request_id == "proxy-fast-lc")
+        .unwrap();
+    assert_eq!(fast_row.pricing_tier.as_deref(), Some("fast"));
+    assert_eq!(fast_row.total_cost_usd, "32.000000");
+
+    // Turn back ON: fully reversible without touching stored logs
+    db.set_codex_long_context_pricing(true)?;
+    assert_close(
+        parse_f64(
+            &db.get_usage_summary(None, None, None, None, None)?
+                .total_cost,
+        ),
+        80.0,
+        "summary back ON",
+    );
+    let detail_restored = db.get_request_detail("proxy-fast-lc")?.unwrap();
+    assert_eq!(
+        detail_restored.pricing_tier.as_deref(),
+        Some("fast,long_context")
+    );
+    assert_eq!(detail_restored.total_cost_usd, "54.000000");
+    Ok(())
+}
+
+#[test]
+fn backfill_stores_full_api_cost_even_when_long_context_display_is_off() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    db.set_codex_long_context_pricing(false)?;
+
+    let now = chrono::Utc::now().timestamp();
+    {
+        let conn = crate::database::lock_conn!(db.conn);
+        conn.execute(
+            "INSERT OR REPLACE INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+            ) VALUES ('gpt-6.3-astra', 'GPT-6.3 Astra', '10', '30', '1', '0')",
+            [],
+        )?;
+        // 300k total input (200k cached + 100k fresh), 100k output, standard cost = 1 + 0.2 + 3 = 4.2
+        // Long-context API cost = 2 + 0.4 + 4.5 = 6.9
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                latency_ms, status_code, created_at, data_source, cost_multiplier,
+                input_token_semantics, pricing_tier
+            ) VALUES (
+                'backfill-lc', 'p-codex', 'codex', 'gpt-6.3-astra', 'gpt-6.3-astra',
+                300000, 100000, 200000, 0,
+                '0', '0', '0', '0', '0',
+                100, 200, ?1, 'proxy', '1', 1, 'long_context'
+            )",
+            [now],
+        )?;
+    }
+
+    // With toggle OFF, read triggers backfill of full API cost in DB, but returns standard cost.
+    let detail_off = db.get_request_detail("backfill-lc")?.unwrap();
+    assert_eq!(detail_off.pricing_tier, None);
+    assert_eq!(detail_off.total_cost_usd, "4.200000");
+
+    // Turning toggle ON immediately reflects the stored full API long-context cost.
+    db.set_codex_long_context_pricing(true)?;
+    let detail_on = db.get_request_detail("backfill-lc")?.unwrap();
+    assert_eq!(detail_on.pricing_tier.as_deref(), Some("long_context"));
+    assert_eq!(detail_on.total_cost_usd, "6.900000");
+    Ok(())
+}

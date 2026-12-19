@@ -2890,6 +2890,8 @@
     "metrics": {
       "label": "Metrics",
       "more": "More metrics",
+      "totalCostHelpTitle": "How total cost is estimated",
+      "totalCostHelp": "Estimated from per-model API rates as a reference for API-equivalent value, not actual subscription billing or quota consumption.",
       "realTotalHelpTitle": "How total tokens are counted",
       "realTotalHelp": "Fresh input + output + cache writes + cache hits. Fresh input excludes cache; some protocols (such as Gemini) don't report cache writes, so that part may be low.",
       "hitRateHelpTitle": "How the cache hit rate is calculated",
@@ -3039,7 +3041,12 @@
     "settings": {
       "title": "Usage settings",
       "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
-      "managePricing": "Manage pricing…"
+      "managePricing": "Manage pricing…",
+      "codexLongContextTitle": "Codex long-context pricing",
+      "codexLongContextHelpTitle": "Codex long-context pricing (>272K)",
+      "codexLongContextHelp": "When a Codex GPT-6 request exceeds 272K input tokens (including cache), estimate it at OpenAI API long-context rates (2× input & cache, 1.5× output). Turn this off when estimating ChatGPT subscription usage; toggling updates stats immediately without altering stored logs, except previously rolled-up history and pre-v4.0.58 routed rows.",
+      "codexLongContextSummary": "Apply >272K API surcharge to Codex GPT-6 estimates; turn off for subscriptions",
+      "codexLongContextSaveFailed": "Failed to save long-context pricing setting"
     }
   },
   "usageScript": {

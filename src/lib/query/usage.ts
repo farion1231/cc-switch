@@ -158,6 +158,8 @@ export const usageKeys = {
   detail: (requestId: string) =>
     [...usageKeys.all, "detail", requestId] as const,
   pricing: () => [...usageKeys.all, "pricing"] as const,
+  codexLongContextPricing: () =>
+    [...usageKeys.all, "codex-long-context-pricing"] as const,
   session: (appType: string, sessionId: string) =>
     [...usageKeys.all, "session", appType, sessionId] as const,
   limits: (providerId: string, appType: string) =>
@@ -455,6 +457,44 @@ export function useDeleteModelPricing() {
     mutationFn: (modelId: string) => usageApi.deleteModelPricing(modelId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: usageKeys.all });
+    },
+  });
+}
+
+export function useCodexLongContextPricing(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: usageKeys.codexLongContextPricing(),
+    queryFn: () => usageApi.getCodexLongContextPricing(),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useSetCodexLongContextPricing() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      usageApi.setCodexLongContextPricing(enabled),
+    onMutate: async (enabled) => {
+      await queryClient.cancelQueries({
+        queryKey: usageKeys.codexLongContextPricing(),
+      });
+      const previous = queryClient.getQueryData<boolean>(
+        usageKeys.codexLongContextPricing(),
+      );
+      queryClient.setQueryData(usageKeys.codexLongContextPricing(), enabled);
+      return { previous };
+    },
+    onError: (_error, _enabled, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(
+          usageKeys.codexLongContextPricing(),
+          context.previous,
+        );
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
   });
 }

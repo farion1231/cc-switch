@@ -2803,6 +2803,8 @@
     "metrics": {
       "label": "Metrikler",
       "more": "Daha fazla metrik",
+      "totalCostHelpTitle": "Toplam maliyet nasıl tahmin edilir",
+      "totalCostHelp": "Model başına API fiyatlarıyla API karşılığı referans değer olarak tahmin edilir; abonelik faturasını veya kota tüketimini göstermez.",
       "realTotalHelpTitle": "Toplam tokenlar nasıl sayılır?",
       "realTotalHelp": "Yeni giriş + çıkış + önbellek yazma + önbellek isabetleri. Yeni giriş önbelleği hariç tutar; bazı protokoller (Gemini gibi) önbellek yazma işlemlerini raporlamaz, dolayısıyla bu kısım düşük olabilir.",
       "hitRateHelpTitle": "Önbellek isabet oranı nasıl hesaplanır?",
@@ -2952,7 +2954,12 @@
     "settings": {
       "title": "Kullanım ayarları",
       "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev / modelinfo.dev üzerinden eşitleyin.",
-      "managePricing": "Fiyatlandırmayı yönet…"
+      "managePricing": "Fiyatlandırmayı yönet…",
+      "codexLongContextTitle": "Codex uzun bağlam fiyatlandırması",
+      "codexLongContextHelpTitle": "Codex uzun bağlam fiyatlandırması (>272K)",
+      "codexLongContextHelp": "Codex GPT-6 isteği 272K giriş tokenini (önbellek dahil) aştığında OpenAI API uzun bağlam oranlarıyla tahmin edilir (giriş ve önbellek ×2, çıkış ×1,5). ChatGPT abonelik kullanımını tahmin ederken kapatabilirsiniz; geçiş istatistikleri anında günceller ve kayıtlı günlükleri değiştirmez (önceden özetlenen geçmiş ve v4.0.58 öncesi yönlendirilen kayıtlar hariç).",
+      "codexLongContextSummary": "Codex GPT-6 >272K isteklerine API ek ücreti uygula; abonelik için kapatılabilir",
+      "codexLongContextSaveFailed": "Uzun bağlam fiyatlandırma ayarı kaydedilemedi"
     }
   },
   "usageScript": {

@@ -118,6 +118,8 @@ impl Database {
         let effective_filter = effective_usage_log_filter("l");
         let fresh_detail_input = fresh_input_sql("l");
         let fresh_old_input = fresh_input_sql("old");
+        let long_context_surcharge =
+            crate::proxy::usage::codex_pricing::long_context_surcharge_sql("l");
         // request_model 维度保留路由接管的「客户端别名 → 真实模型」映射，
         // pricing_model 维度保留写入时的计价基准（request 计价模式下与 model 分叉）；
         // 明细行的这两列可能为 NULL（历史/手工数据），归一为 ''。
@@ -127,7 +129,7 @@ impl Database {
                  request_count, success_count,
                  input_tokens, output_tokens,
                  cache_read_tokens, cache_creation_tokens,
-                 input_token_semantics, total_cost_usd, avg_latency_ms)
+                 input_token_semantics, total_cost_usd, long_context_surcharge_usd, avg_latency_ms)
             SELECT
                 d, a, p, m, rm, pm,
                 COALESCE(old.request_count, 0) + new_req,
@@ -138,6 +140,7 @@ impl Database {
                 COALESCE(old.cache_creation_tokens, 0) + new_cc,
                 {INPUT_TOKEN_SEMANTICS_FRESH},
                 CAST(COALESCE(CAST(old.total_cost_usd AS REAL), 0) + new_cost AS TEXT),
+                CAST(COALESCE(CAST(old.long_context_surcharge_usd AS REAL), 0) + new_lc_surcharge AS TEXT),
                 CASE WHEN COALESCE(old.request_count, 0) + new_req > 0
                     THEN (COALESCE(old.avg_latency_ms, 0) * COALESCE(old.request_count, 0)
                           + new_lat * new_req)
@@ -156,6 +159,7 @@ impl Database {
                     COALESCE(SUM(l.cache_read_tokens), 0) as new_cr,
                     COALESCE(SUM(l.cache_creation_tokens), 0) as new_cc,
                     COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as new_cost,
+                    COALESCE(SUM({long_context_surcharge}), 0) as new_lc_surcharge,
                     COALESCE(AVG(l.latency_ms), 0) as new_lat
                 FROM proxy_request_logs l
                 WHERE l.created_at < ?1 AND {effective_filter}
@@ -579,6 +583,82 @@ mod tests {
         )?;
         assert_eq!(count, 13, "10 existing + 3 new");
         assert_eq!(input, 1300, "1000 existing + 300 new");
+        Ok(())
+    }
+
+    #[test]
+    fn rollup_preserves_long_context_surcharge_for_reversible_toggle() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let old_ts = Local::now().timestamp() - 40 * 86400;
+
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            // Fast (x2) + long_context: stored base = 10 + 15 + 2 = 27, total = 54.
+            // Standard (without long_context): base = 5 + 10 + 1 = 16, total = 32 (surcharge = 22).
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                    latency_ms, status_code, created_at, data_source, cost_multiplier,
+                    input_token_semantics, pricing_tier
+                ) VALUES (
+                    'old-fast-lc', 'p-codex', 'codex', 'gpt-6.3-astra', 'gpt-6.3-astra',
+                    300000, 1000, 100000, 0,
+                    '10.000000', '15.000000', '2.000000', '0.000000', '54.000000',
+                    100, 200, ?1, 'proxy', '2', 1, 'fast,long_context'
+                )",
+                [old_ts],
+            )?;
+        }
+
+        let deleted = db.rollup_and_prune(30)?;
+        assert_eq!(deleted, 1);
+
+        let parse = |s: &str| s.parse::<f64>().unwrap();
+        let start = old_ts - 86400;
+        let end = old_ts + 86400;
+
+        // Enabled: 54
+        assert!(
+            (parse(
+                &db.get_usage_summary(Some(start), Some(end), None, None, None)?
+                    .total_cost
+            ) - 54.0)
+                .abs()
+                < 1e-5
+        );
+
+        // Disabled: 32 across summary, by_app, trends, provider_stats, model_stats
+        db.set_codex_long_context_pricing(false)?;
+        assert!(
+            (parse(
+                &db.get_usage_summary(Some(start), Some(end), None, None, None)?
+                    .total_cost
+            ) - 32.0)
+                .abs()
+                < 1e-5
+        );
+        let by_app = db.get_usage_summary_by_app(Some(start), Some(end), None, None)?;
+        assert!((parse(&by_app[0].summary.total_cost) - 32.0).abs() < 1e-5);
+        let trends = db.get_daily_trends(Some(start), Some(end), None, None, None)?;
+        let trend_sum: f64 = trends.iter().map(|t| parse(&t.total_cost)).sum();
+        assert!((trend_sum - 32.0).abs() < 1e-5);
+        let providers = db.get_provider_stats(Some(start), Some(end), None, None, None)?;
+        assert!((parse(&providers[0].total_cost) - 32.0).abs() < 1e-5);
+        let models = db.get_model_stats(Some(start), Some(end), None, None, None)?;
+        assert!((parse(&models[0].total_cost) - 32.0).abs() < 1e-5);
+
+        // Re-enabled: back to 54
+        db.set_codex_long_context_pricing(true)?;
+        assert!(
+            (parse(
+                &db.get_usage_summary(Some(start), Some(end), None, None, None)?
+                    .total_cost
+            ) - 54.0)
+                .abs()
+                < 1e-5
+        );
         Ok(())
     }
 }
