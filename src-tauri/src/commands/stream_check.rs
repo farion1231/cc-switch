@@ -10,6 +10,30 @@ use crate::services::stream_check::{StreamCheckConfig, StreamCheckResult, Stream
 use crate::store::AppState;
 use tauri::State;
 
+#[tauri::command]
+pub(crate) async fn get_joycode_native_models(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::joycode_config::NativeModel>, String> {
+    super::run_db_task(&state, |state| {
+        let ids = state.db.get_provider_ids(&AppType::JoyCode)?;
+        crate::joycode_config::native_models(&ids)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn check_joycode_native_model(
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<StreamCheckResult, String> {
+    let models = get_joycode_native_models(state).await?;
+    let url = crate::joycode_config::NativeModel::probe_url(models, &model_id)
+        .map_err(|e| e.to_string())?;
+    StreamCheckService::check_url(url.as_str(), &StreamCheckConfig::default(), None)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// 连通性检查（单个供应商）
 #[tauri::command]
 pub async fn stream_check_provider(
@@ -79,6 +103,92 @@ mod tests {
     use crate::provider::Provider;
     use crate::proxy::providers::copilot_auth::CopilotAuthManager;
     use crate::store::AppState;
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn joycode_checks_saved_and_native_endpoints_without_credentials() {
+        use crate::test_support::{EnvVars, TestHome};
+        use tauri::Manager;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let home = TestHome::new();
+        let _env = EnvVars::new().set("JOYCODE_HOME", home.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for path in ["/explicit/messages", "/gateway/v1/chat/completions"] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut data = vec![0; 8192];
+                let n = socket.read(&mut data).await.unwrap();
+                let headers = String::from_utf8_lossy(&data[..n]).to_lowercase();
+                assert!(headers.starts_with(&format!("get {path} http/1.1\r\n")));
+                assert!(!headers.contains("authorization:") && !headers.contains("test-secret"));
+                socket.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            }
+        });
+        let db = Arc::new(Database::memory().unwrap());
+        db.save_provider(
+            &AppType::JoyCode,
+            &Provider::with_id(
+                "card".into(),
+                "Ds".into(),
+                json!({"requestUrl":format!("{base}/explicit/messages"), "apiKey":"test-secret",
+                   "protocol":"anthropic","models":["deepseek"]}),
+                None,
+            ),
+        )
+        .unwrap();
+        let registry = json!({
+            "version":1, "providers":{"native":{"name":"Ds", "base_url":format!("{base}/gateway/v1"),
+                "api_key":"test-secret","http_headers":{"x-test-header":"test-secret"}}},
+            "models":[{"id":"custom/ds","model":"deepseek","label":"DeepSeek","provider":"native",
+                "protocol":"openai_chat","endpoint":"chat/completions","capabilities":{"input_modalities":["text"]}}]
+        });
+        let path = crate::joycode_config::registry_path();
+        std::fs::write(&path, registry.to_string()).unwrap();
+        let app = tauri::test::mock_builder()
+            .manage(AppState::new(db.clone()))
+            .manage(CopilotAuthState(Arc::new(tokio::sync::RwLock::new(
+                CopilotAuthManager::new(home.path().into()),
+            ))))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let models =
+            serde_json::to_value(super::get_joycode_native_models(app.state()).await.unwrap())
+                .unwrap();
+        assert_eq!(
+            models,
+            json!([{"id":"custom/ds","label":"DeepSeek","model":"deepseek","protocol":"openai_chat","providerName":"Ds","enabled":true}])
+        );
+        let saved =
+            super::stream_check_provider(app.state(), app.state(), "joycode".into(), "card".into())
+                .await
+                .unwrap();
+        let native = super::check_joycode_native_model(app.state(), "custom/ds".into())
+            .await
+            .unwrap();
+        assert!(saved.success && native.success);
+        assert_eq!(
+            (saved.http_status, native.http_status),
+            (Some(401), Some(401))
+        );
+        server.await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            registry.to_string()
+        );
+        assert_eq!(db.get_provider_ids(&AppType::JoyCode).unwrap().len(), 1);
+        std::fs::remove_file(path).unwrap();
+        assert!(super::get_joycode_native_models(app.state())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(
+            super::check_joycode_native_model(app.state(), "custom/ds".into())
+                .await
+                .is_err()
+        );
+    }
 
     /// The frontend reaches this command over IPC with `appType`, so it must
     /// accept the same app ids (aliases, any case) as the other commands.

@@ -448,6 +448,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     ],
     defaultColor: "#000000",
   },
+  joycode: {
+    name: "joycode",
+    displayName: "JoyCode",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["joycode", "jd", "京东", "coding"],
+    defaultColor: "#18181B",
+  },
   zcode: {
     name: "zcode",
     displayName: "ZCode",

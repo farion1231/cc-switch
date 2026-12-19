@@ -31,6 +31,7 @@ mod grok_config;
 pub mod hermes_config;
 mod host_open;
 mod init_status;
+mod joycode_config;
 mod jsonc_document;
 mod kimi_config;
 mod kimi_session;
@@ -1923,6 +1924,8 @@ pub fn run() {
             commands::fetch_exchange_rates,
             // Stream health check
             commands::stream_check_provider,
+            commands::get_joycode_native_models,
+            commands::check_joycode_native_model,
             // Session manager
             commands::list_sessions,
             commands::sync_session_index,

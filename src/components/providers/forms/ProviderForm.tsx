@@ -152,6 +152,7 @@ import {
 import { GeminiFormFields } from "./GeminiFormFields";
 import { KimiProviderForm } from "./KimiProviderForm";
 import { QoderProviderForm } from "./QoderProviderForm";
+import { JoyCodeProviderForm } from "./JoyCodeProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
 import {
   AgyGatewayFields,
@@ -440,6 +441,7 @@ function CodexConfigEditorWithName({
 }
 
 export function ProviderForm(props: ProviderFormProps) {
+  if (props.appId === "joycode") return <JoyCodeProviderForm {...props} />;
   if (props.appId === "kimi") return <KimiProviderForm {...props} />;
   if (props.appId === "qoder") return <QoderProviderForm {...props} />;
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;

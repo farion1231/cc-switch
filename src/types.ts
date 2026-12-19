@@ -582,6 +582,8 @@ export interface Settings {
   codebuddyConfigDir?: string;
   // 覆盖 ZCode 配置目录（可选）
   zcodeConfigDir?: string;
+  // 覆盖 JoyCode 配置目录（可选）
+  joycodeConfigDir?: string;
   // 覆盖 Qoder CLI（国际版）配置目录（可选）
   qoderConfigDir?: string;
   // 覆盖 Qoder CLI（国内版）配置目录（可选）

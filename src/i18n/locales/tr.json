@@ -1139,6 +1139,7 @@
     "browsePlaceholderWorkbuddy": "örn. /home/<kullanıcı-adınız>/.workbuddy",
     "browsePlaceholderCodebuddy": "örn. /home/<kullanıcı-adınız>/.codebuddy",
     "browsePlaceholderZcode": "örn. /home/<kullanıcı-adınız>/.zcode",
+    "browsePlaceholderJoycode": "örn. /home/<kullanıcı-adınız>/.joycode",
     "browsePlaceholderQoder": "örn. /home/<kullanıcı-adınız>/.qoder",
     "browseDirectory": "Dizine Göz Atın",
     "resetDefault": "Varsayılan dizine sıfırla (kaydettikten sonra etkili olur)",
@@ -1354,6 +1355,7 @@
     }
   },
   "apps": {
+    "joycode": "JoyCode",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -4612,6 +4614,7 @@
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "dshDesktopHelp": "DeepSeek Harness Desktop, birlikte gelen dsh CLI ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.dsh altındaki yapılandırma, MCP, Skills ve istem ayarlarını DeepSeek Harness CLI ile ve kenar çubuğundaki aynı DeepSeek Harness girişini paylaşır; bu girişi yukarıdaki DeepSeek Harness satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
+    "joycodeHelp": "JoyCode sağlayıcıları ve modelleri bu dosyadan yükler · ~/.joycode/model-providers.json",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "installsFound": "{{count}} kurulum bulundu"
   },
@@ -5885,6 +5888,15 @@
     "hint": "CC Switch'in daha yeni bir sürümüyle kaydedilmiş olabilir. Veriler olduğu gibi korunur, düzenlenemez veya etkinleştirilemez; güncelleme verileri geri getirir ya da kaydı silebilirsiniz.",
     "confirmTitle": "Okunamayan kaydı sil",
     "confirmMessage": "“{{name}}” silinsin mi? Yalnızca bu CC Switch kaydı silinir; uygulamaların kendi yapılandırma dosyaları değişmez."
+  },
+  "joycode": {
+    "nativeModels": "JoyCode modelleri · {{count}}",
+    "enabled": "Etkin",
+    "disabled": "Devre dışı",
+    "protocol": "Protokol",
+    "requestUrl": "Tam istek URL’si",
+    "models": "Model kimlikleri (her satıra bir tane)",
+    "invalidConfig": "Kaydedilen JoyCode yapılandırması okunamadı."
   },
   "zcode": {
     "addModel": "Model ekle",

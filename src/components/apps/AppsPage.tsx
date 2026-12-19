@@ -129,14 +129,18 @@ type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
   | { kind: "workbuddy" }
-  | { kind: "zcode" };
+  | { kind: "zcode" }
+  | { kind: "joycode" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
+  ["joycode", { kind: "joycode" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
+
+const JOYCODE_DOWNLOAD_URL = "https://joycode.jd.com/download/";
 
 const alphabeticalAppOrder = (Object.keys(ROW_BY_APP) as AppId[]).sort(
   (left, right) =>
@@ -152,11 +156,9 @@ type RowSection = {
 const rowKey = (row: Row): AppId =>
   row.kind === "desktop"
     ? "claude-desktop"
-    : row.kind === "workbuddy"
-      ? "workbuddy"
-      : row.kind === "zcode"
-        ? "zcode"
-        : TOOL_APP_IDS[row.tool];
+    : row.kind === "tool"
+      ? TOOL_APP_IDS[row.tool]
+      : row.kind;
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -357,6 +359,13 @@ export function AppsPage() {
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
     staleTime: 30_000,
+  });
+  const { data: joycodeStatus, refetch: refetchJoycodeStatus } = useQuery({
+    queryKey: ["config-status", "joycode"],
+    queryFn: () => getDesktopAppStatus("joycode"),
+    staleTime: 30_000,
+    // 用户从官网下载安装后切回窗口时立即重查，而不是等 30 秒缓存过期。
+    refetchOnWindowFocus: "always",
   });
   const {
     data: agyDesktopStatus,
@@ -662,6 +671,39 @@ export function AppsPage() {
           desktopInstallButton("zcode")
         }
       />
+    ) : row.kind === "joycode" ? (
+      <AppRow
+        key="joycode"
+        app="joycode"
+        name={<span className="truncate">{APP_DISPLAY_NAME.joycode}</span>}
+        version={
+          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+            {section !== "notInstalled" && joycodeStatus?.connected
+              ? t("appsPage.desktopConnected")
+              : notConnectedLabel(section)}
+            <HelpTip title={APP_DISPLAY_NAME.joycode} align="end">
+              {t("appsPage.joycodeHelp")}
+            </HelpTip>
+          </span>
+        }
+        action={
+          joycodeStatus &&
+          !joycodeStatus.installed &&
+          joycodeStatus.appDetectionSupported ? (
+            <Button
+              variant="neutral"
+              size="compact"
+              onClick={() =>
+                void settingsApi.openExternal(JOYCODE_DOWNLOAD_URL)
+              }
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t("appsPage.installDownloadPage")}
+            </Button>
+          ) : undefined
+        }
+        visibility={visibilitySwitch("joycode")}
+      />
     ) : row.kind === "workbuddy" ? (
       <AppRow
         key="workbuddy"
@@ -820,6 +862,7 @@ export function AppsPage() {
                   refreshClaudeDesktop(),
                   refreshOfficialClaude(),
                   refreshWorkBuddy(),
+                  refetchJoycodeStatus(),
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
                 ])

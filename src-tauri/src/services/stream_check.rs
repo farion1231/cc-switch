@@ -100,12 +100,31 @@ impl StreamCheckService {
         config: &StreamCheckConfig,
         base_url_override: Option<String>,
     ) -> Result<StreamCheckResult, AppError> {
+        let url = match base_url_override {
+            Some(url) => url,
+            None => Self::resolve_base_url(app_type, provider)?,
+        };
+        Self::check_url(&url, config, Self::custom_user_agent(provider)).await
+    }
+
+    pub(crate) async fn check_url(
+        url: &str,
+        config: &StreamCheckConfig,
+        user_agent: Option<HeaderValue>,
+    ) -> Result<StreamCheckResult, AppError> {
+        // A redirect already proves reachability. Following it can loop between /v1 and /v1/.
+        let client =
+            crate::proxy::http_client::no_redirect_for_url(url).map_err(AppError::Message)?;
+        let timeout = std::time::Duration::from_secs(config.timeout_secs);
         let mut last_result: Option<StreamCheckResult> = None;
         for attempt in 0..=config.max_retries {
             let start = Instant::now();
-            let result =
-                Self::check_once(app_type, provider, config, base_url_override.clone(), start)
-                    .await?;
+            let probe = Self::probe_reachability(&client, url, timeout, user_agent.clone()).await;
+            let result = Self::build_result(
+                probe,
+                start.elapsed().as_millis() as u64,
+                config.degraded_threshold_ms,
+            );
 
             if result.success {
                 return Ok(StreamCheckResult {
@@ -137,35 +156,6 @@ impl StreamCheckService {
         }))
     }
 
-    /// 单次连通性探测。
-    async fn check_once(
-        app_type: &AppType,
-        provider: &Provider,
-        config: &StreamCheckConfig,
-        base_url_override: Option<String>,
-        start: Instant,
-    ) -> Result<StreamCheckResult, AppError> {
-        let base_url = match base_url_override {
-            Some(b) => b,
-            None => Self::resolve_base_url(app_type, provider)?,
-        };
-
-        // 探测不跟随重定向：3xx 本身就是 HTTP 响应，已证明可达。跟随反而会被
-        // `/v1` ↔ `/v1/` 互跳之类的服务端配置拖进重定向循环，误判为不可达（#5747）。
-        let client =
-            crate::proxy::http_client::no_redirect_for_url(&base_url).map_err(AppError::Message)?;
-        let timeout = std::time::Duration::from_secs(config.timeout_secs);
-        let ua = Self::custom_user_agent(provider);
-
-        let result = Self::probe_reachability(&client, &base_url, timeout, ua).await;
-        let response_time = start.elapsed().as_millis() as u64;
-        Ok(Self::build_result(
-            result,
-            response_time,
-            config.degraded_threshold_ms,
-        ))
-    }
-
     /// 解析供应商 `base_url`。
     ///
     /// 连通性探测只需打到 base（origin 或用户配置的 base 路径）即可——任何 HTTP
@@ -190,6 +180,10 @@ impl StreamCheckService {
             AppType::Hermes => Self::extract_hermes_base_url(provider),
             AppType::Pi => crate::pi_config::provider_base_url(&provider.settings_config),
             AppType::Omp => crate::omp_config::provider_base_url(&provider.settings_config),
+            AppType::JoyCode => provider.settings_config["requestUrl"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| AppError::Config("JoyCode provider is missing requestUrl".into())),
             AppType::ZCode => provider
                 .settings_config
                 .get("options")

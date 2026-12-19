@@ -41,6 +41,8 @@ import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
 import { useStreamCheck } from "@/hooks/useStreamCheck";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
+import { JoyCodeNativeModels } from "./JoyCodeNativeModels";
+import { getJoyCodeNativeModels } from "@/lib/api/joycode";
 import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import {
   useCurrentOmoProviderId,
@@ -225,6 +227,7 @@ export function ProviderList({
       switch (appId) {
         case "kimi":
         case "qoder":
+        case "joycode":
         case "dsh":
         case "mcode":
         case "codebuddy":
@@ -379,6 +382,20 @@ export function ProviderList({
   );
 
   const searchKeyword = isSearchOpen ? searchTerm.trim().toLowerCase() : "";
+  const native = useQuery({
+    queryKey: ["providers", "joycode", "native-models"],
+    queryFn: getJoyCodeNativeModels,
+    enabled: appId === "joycode",
+    refetchInterval: appId === "joycode" ? 5000 : false,
+  });
+  const nativeModels = appId === "joycode" ? (native.data ?? []) : [];
+  const nativeMatches = searchKeyword
+    ? nativeModels.filter((m) =>
+        [m.label, m.model, m.id, m.providerName].some((s) =>
+          s.toLowerCase().includes(searchKeyword),
+        ),
+      )
+    : nativeModels;
 
   // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（不是供应商行，见 DshAccountCard）
   const { data: dshAccount } = useDshAccountStatus(appId === "dsh");
@@ -578,7 +595,9 @@ export function ProviderList({
           ? hermesLiveIdsError
           : appId === "zcode"
             ? zcodeLiveIdsError
-            : null;
+            : appId === "joycode"
+              ? native.error
+              : null;
   const liveIdsErrorMessage = liveIdsError
     ? extractErrorMessage(liveIdsError)
     : "";
@@ -607,7 +626,11 @@ export function ProviderList({
     />
   );
 
-  if (isLoading || (isLiveMembershipPending && sortedProviders.length > 0)) {
+  if (
+    isLoading ||
+    (isLiveMembershipPending && sortedProviders.length > 0) ||
+    (appId === "joycode" && native.isPending && !sortedProviders.length)
+  ) {
     return (
       <div className="space-y-2">
         {[0, 1, 2].map((index) => (
@@ -620,7 +643,7 @@ export function ProviderList({
     );
   }
 
-  if (sortedProviders.length === 0 && !dshAccountCard) {
+  if (sortedProviders.length === 0 && !dshAccountCard && !nativeModels.length) {
     return (
       <div className="space-y-4">
         {piStateErrorNotice}
@@ -634,6 +657,7 @@ export function ProviderList({
             appId === "mcode" ||
             appId === "kimi" ||
             appId === "qoder" ||
+            appId === "joycode" ||
             appId === "dsh" ||
             appId === "workbuddy" ||
             appId === "codebuddy"
@@ -759,8 +783,7 @@ export function ProviderList({
     !hostedSearch &&
     Boolean(leadSection?.title) &&
     (filteredProviders.length > 0 || showDshAccountCard);
-  const showListHeader =
-    !hostedSearch && (Boolean(leadSection?.title) || isSearchOpen);
+  const showListHeader = !hostedSearch && (liftLeadTitle || isSearchOpen);
 
   // 卡片列表铺满主区域，和页头同宽
   return (
@@ -784,11 +807,13 @@ export function ProviderList({
       )}
 
       {filteredProviders.length === 0 && !showDshAccountCard ? (
-        <div className="rounded-panel border border-dashed border-border px-6 py-8 text-center text-body text-fg-2">
-          {t("provider.noSearchResults", {
-            defaultValue: "No providers match your search.",
-          })}
-        </div>
+        !nativeMatches.length && (
+          <div className="rounded-panel border border-dashed border-border px-6 py-8 text-center text-body text-fg-2">
+            {t("provider.noSearchResults", {
+              defaultValue: "No providers match your search.",
+            })}
+          </div>
+        )
       ) : (
         <DndContext
           sensors={sensors}
@@ -825,6 +850,9 @@ export function ProviderList({
             </section>
           ))}
         </DndContext>
+      )}
+      {nativeMatches.length > 0 && (
+        <JoyCodeNativeModels models={nativeMatches} />
       )}
     </div>
   );
