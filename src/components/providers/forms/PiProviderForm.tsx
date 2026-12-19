@@ -1,10 +1,45 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  ChevronDown,
+  ChevronRight,
+  GripVertical,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DraggableAttributes,
+  type DraggableSyntheticListeners,
+  type Modifier,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
   Form,
@@ -84,6 +119,11 @@ import {
   type OmpProviderPreset,
 } from "@/config/ompProviderPresets";
 import {
+  buildPiProviderMeta,
+  reorderPiModels,
+  syncPiNativeDefaultAfterSave,
+} from "./helpers/piModels";
+import {
   piProviderPresets,
   type PiApiFormat,
   type PiProviderPreset,
@@ -111,7 +151,7 @@ import {
   piSendsReasoningEffort,
   piThinkingLevelMapFromEfforts,
 } from "./modelMetadataFill";
-import { usePiCurrentState } from "@/lib/query/pi";
+import { piKeys, usePiCurrentState } from "@/lib/query/pi";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
 import { translatePiProviderMutationError } from "@/utils/errorUtils";
@@ -500,11 +540,17 @@ export function PiProviderForm({
     return value;
   };
   const isDarkMode = useDarkMode();
+  // Opt-in on purpose: it rewrites Pi's own settings.json, so it only turns on
+  // when the saved provider already carries an explicit `true` (and never for omp).
+  const [piDefaultModelSync, setPiDefaultModelSync] = useState(
+    () => !isOmp && initialData?.meta?.piDefaultModelSync === true,
+  );
   const initialConfig = useMemo(
     () => asObject(initialData?.settingsConfig),
     [initialData?.settingsConfig],
   );
   const isEdit = Boolean(initialData);
+  const queryClient = useQueryClient();
   const { data: piCurrentState, isLoading: isPiCurrentStateLoading } =
     usePiCurrentState(isEdit, isOmp ? "omp" : "pi");
   const isProviderKeyLockStateLoading = isEdit && isPiCurrentStateLoading;
@@ -937,6 +983,9 @@ export function PiProviderForm({
 
   const selectPreset = (id: string) => {
     setFormError(null);
+    // The switch belongs to the provider being configured, not to the dialog
+    // session: a new preset must not inherit the previous selection.
+    setPiDefaultModelSync(false);
     setSelectedPresetId(id);
     invalidateFetchedModels();
     if (id === "custom") {
@@ -1181,6 +1230,35 @@ export function PiProviderForm({
       return next;
     });
   };
+
+  // Drag-and-drop is limited to the grip handle (attributes + listeners live
+  // only there), so the inline inputs, switches and detail toggles keep their
+  // native behaviour. Activation matches useDragSort: 8px of pointer travel.
+  // omp shares this form but is not part of the drag-reorder design: it gets
+  // neither handles nor the default-model switch (which writes Pi's own
+  // settings.json), so its model section renders exactly as it did before.
+  const sortableModels = !isOmp;
+  const canDragModels = sortableModels && models.length > 1;
+  const modelKeys = useMemo(() => models.map((model) => model.key), [models]);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+  const handleModelDragEnd = useCallback(
+    ({ active, over }: DragEndEvent) => {
+      if (!over) return;
+      const nextModels = reorderPiModels(
+        modelsRef.current,
+        String(active.id),
+        String(over.id),
+      );
+      if (nextModels === modelsRef.current) return;
+      commitModels(nextModels);
+    },
+    [commitModels],
+  );
 
   const handleFetchModels = useCallback(() => {
     const endpoint = baseUrl.trim();
@@ -1515,9 +1593,23 @@ export function PiProviderForm({
         providerKey: providerKey.trim(),
         presetId: selectedPresetId ?? undefined,
         presetCategory: category,
-        meta: initialData?.meta,
+        meta: isOmp
+          ? initialData?.meta
+          : buildPiProviderMeta(initialData?.meta, piDefaultModelSync),
       };
       await onSubmit(values);
+      // The save never writes Pi's settings.json: this one follow-up request is
+      // the only step of a save that does, and a failed write only becomes a
+      // warning toast (the save is kept and nothing retries), so the save is not
+      // reported as failed.
+      if (!isOmp && piDefaultModelSync && values.providerKey) {
+        await syncPiNativeDefaultAfterSave(values.providerKey, t);
+        // The provider mutations refreshed the caches before the request above
+        // ran, so the cached default provider still describes the old file.
+        // Refresh it whether the sync succeeded or Pi reported a conflict: the
+        // file changed either way, and the provider list is already fresh.
+        await queryClient.invalidateQueries({ queryKey: piKeys.currentState });
+      }
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error);
       setFormError(
@@ -1673,506 +1765,652 @@ export function PiProviderForm({
               />
             </div>
 
-            <div className="space-y-3 border-l border-border pl-3">
-              <div className="flex items-center justify-between gap-3">
-                <FormLabel
-                  className={canSkipModels ? undefined : REQUIRED_LABEL}
-                >
-                  {t("opencode.models", { defaultValue: "模型配置" })}
-                </FormLabel>
-                <div className="flex gap-1">
-                  <FetchedModelPicker
-                    models={fetchedModels}
-                    configuredModelIds={models.map((model) => model.id)}
-                    onApply={handleApplyFetchedModels}
-                    onFetch={handleFetchModels}
-                    isFetching={isFetchingModels}
-                    metadataSource={{ baseUrl, presets: piPresetModelSources }}
-                  />
-                  <Button
-                    id="pi-add-model"
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={addModel}
-                    className="h-7 gap-1"
+            {/* Only the model list is a drag surface; the rest of the form stays outside DndContext.
+                omp shares this form but is not part of the drag-reorder design: its rows carry no
+                handle and nothing is draggable, so its layout matches a form without it. */}
+            <DndContext
+              sensors={sensors}
+              modifiers={verticalOnly}
+              collisionDetection={closestCenter}
+              onDragEnd={handleModelDragEnd}
+            >
+              <div
+                id="pi-models-section"
+                className="space-y-3 border-l border-border pl-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <FormLabel
+                    className={canSkipModels ? undefined : REQUIRED_LABEL}
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    {t("pi.form.addModel")}
-                  </Button>
-                </div>
-              </div>
-
-              {models.length === 0 ? (
-                <NoModels
-                  addButton="pi-add-model"
-                  error={errorFor("pi-add-model")}
-                />
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 px-1 text-xs text-fg-2">
-                    <span className="w-9" />
-                    <span className={cn("flex-1", REQUIRED_LABEL)}>
-                      {t("pi.form.modelId")}
-                    </span>
-                    <span
-                      className={cn(
-                        "flex-1",
-                        (!isEdit || models.some((model) => model.hasName)) &&
-                          REQUIRED_LABEL,
-                      )}
+                    {t("opencode.models", { defaultValue: "模型配置" })}
+                  </FormLabel>
+                  <div className="flex gap-1">
+                    <FetchedModelPicker
+                      models={fetchedModels}
+                      configuredModelIds={models.map((model) => model.id)}
+                      onApply={handleApplyFetchedModels}
+                      onFetch={handleFetchModels}
+                      isFetching={isFetchingModels}
+                      metadataSource={{
+                        baseUrl,
+                        presets: piPresetModelSources,
+                      }}
+                    />
+                    <Button
+                      id="pi-add-model"
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={addModel}
+                      className="h-7 gap-1"
                     >
-                      {t("pi.form.modelName")}
-                    </span>
-                    <span className="w-9" />
+                      <Plus className="h-3.5 w-3.5" />
+                      {t("pi.form.addModel")}
+                    </Button>
                   </div>
-                  {models.map((model) => {
-                    const isExpanded = expandedModelKeys.has(model.key);
-                    const validThinkingLevelMap = isPiThinkingLevelMap(
-                      model.thinkingLevelMap,
-                    )
-                      ? model.thinkingLevelMap
-                      : undefined;
-                    const editableThinkingLevelMap =
-                      validThinkingLevelMap ??
-                      (!model.hasThinkingLevelMap ? {} : undefined);
-                    const thinkingMapIsExpanded = expandedThinkingMapKeys.has(
-                      model.key,
-                    );
-                    const idField = `pi-model-id-${model.key}`;
-                    const nameField = `pi-model-name-${model.key}`;
-                    const contextField = `pi-model-context-window-${model.key}`;
-                    const outputField = `pi-model-max-tokens-${model.key}`;
-                    const thinkingField = `pi-model-thinking-levels-${model.key}`;
-                    return (
-                      <div key={model.key} className="space-y-2">
-                        <div className="flex items-start gap-2">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => toggleModelDetails(model.key)}
-                            aria-label={t("pi.form.toggleModelDetails", {
-                              defaultValue: "展开或收起模型详情",
-                            })}
-                            className="h-9 w-9 shrink-0"
+                </div>
+                {sortableModels && (
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-0.5">
+                      <Label
+                        htmlFor="pi-default-model-sync"
+                        className="cursor-pointer text-sm font-normal text-fg-1"
+                      >
+                        {t("pi.form.defaultModelSync")}
+                      </Label>
+                      <HelpTip title={t("pi.form.defaultModelSync")}>
+                        {t("pi.form.defaultModelSyncHint")}
+                      </HelpTip>
+                    </div>
+                    <Switch
+                      id="pi-default-model-sync"
+                      checked={piDefaultModelSync}
+                      onCheckedChange={setPiDefaultModelSync}
+                    />
+                  </div>
+                )}
+                {models.length === 0 ? (
+                  <NoModels
+                    addButton="pi-add-model"
+                    error={errorFor("pi-add-model")}
+                  />
+                ) : (
+                  <SortableContext
+                    items={modelKeys}
+                    strategy={verticalListSortingStrategy}
+                    disabled={!canDragModels}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 px-1 text-xs text-fg-2">
+                        <span
+                          className={
+                            sortableModels ? "w-12 shrink-0" : "w-9 shrink-0"
+                          }
+                        />
+                        <span className={cn("flex-1", REQUIRED_LABEL)}>
+                          {t("pi.form.modelId")}
+                        </span>
+                        <span
+                          className={cn(
+                            "flex-1",
+                            (!isEdit ||
+                              models.some((model) => model.hasName)) &&
+                              REQUIRED_LABEL,
+                          )}
+                        >
+                          {t("pi.form.modelName")}
+                        </span>
+                        <span className="w-9" />
+                      </div>
+                      {models.map((model) => {
+                        const isExpanded = expandedModelKeys.has(model.key);
+                        const validThinkingLevelMap = isPiThinkingLevelMap(
+                          model.thinkingLevelMap,
+                        )
+                          ? model.thinkingLevelMap
+                          : undefined;
+                        const editableThinkingLevelMap =
+                          validThinkingLevelMap ??
+                          (!model.hasThinkingLevelMap ? {} : undefined);
+                        const thinkingMapIsExpanded =
+                          expandedThinkingMapKeys.has(model.key);
+                        const idField = `pi-model-id-${model.key}`;
+                        const nameField = `pi-model-name-${model.key}`;
+                        const contextField = `pi-model-context-window-${model.key}`;
+                        const outputField = `pi-model-max-tokens-${model.key}`;
+                        const thinkingField = `pi-model-thinking-levels-${model.key}`;
+                        return (
+                          <SortablePiModelRow
+                            key={model.key}
+                            id={model.key}
+                            canDrag={canDragModels}
+                            className="space-y-2"
                           >
-                            <ChevronRight
-                              className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
-                                isExpanded ? "rotate-90" : ""
-                              }`}
-                            />
-                          </Button>
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex gap-1">
-                              <ImeSafeInput
-                                id={idField}
-                                value={model.id}
-                                onValueChange={(next) =>
-                                  changeModelId(model.key, next)
-                                }
-                                placeholder="model-id"
-                                aria-label={t("pi.form.modelId")}
-                                required
-                                className="min-w-0 flex-1"
-                                {...fieldErrorProps(idField, errorFor(idField))}
-                              />
-                              {fetchedModels.length > 0 && (
-                                <ModelDropdown
-                                  models={fetchedModels}
-                                  onSelect={(id) =>
-                                    selectFetchedModelId(model.key, id)
-                                  }
-                                />
-                              )}
-                            </div>
-                            <FieldError
-                              field={idField}
-                              message={errorFor(idField)}
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <ImeSafeInput
-                              id={nameField}
-                              value={model.name}
-                              onValueChange={(next) =>
-                                updateModelOverride(model.key, {
-                                  name: next,
-                                  hasName: true,
-                                })
-                              }
-                              placeholder={t("pi.form.modelNamePlaceholder")}
-                              aria-label={t("pi.form.modelName")}
-                              required={!isEdit || model.hasName}
-                              {...fieldErrorProps(
-                                nameField,
-                                errorFor(nameField),
-                              )}
-                            />
-                            <FieldError
-                              field={nameField}
-                              message={errorFor(nameField)}
-                            />
-                          </div>
-                          <HoverTip content={t("pi.form.removeModel")}>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => removeModel(model.key)}
-                              aria-label={t("pi.form.removeModel")}
-                              className="h-9 w-9 shrink-0 text-fg-2 hover:text-destructive"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </HoverTip>
-                        </div>
-
-                        {isExpanded && (
-                          <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2">
-                            <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
-                              <div className="flex items-center gap-2.5">
-                                <Label
-                                  htmlFor={`pi-model-reasoning-${model.key}`}
-                                  className="cursor-pointer"
-                                >
-                                  {t("pi.form.reasoning")}
-                                </Label>
-                                <Switch
-                                  id={`pi-model-reasoning-${model.key}`}
-                                  checked={model.reasoning === true}
-                                  onCheckedChange={(checked) =>
-                                    updateModelOverride(model.key, {
-                                      reasoning: checked,
-                                      hasReasoning: true,
-                                    })
-                                  }
-                                />
-                              </div>
-                              <div className="flex items-center gap-2.5">
-                                <Label
-                                  htmlFor={`pi-model-image-input-${model.key}`}
-                                  className="cursor-pointer"
-                                >
-                                  {t("pi.form.imageInput")}
-                                </Label>
-                                <Switch
-                                  id={`pi-model-image-input-${model.key}`}
-                                  checked={supportsImageInput(model.input)}
-                                  onCheckedChange={(checked) =>
-                                    updateModelOverride(model.key, {
-                                      input: withImageInput(
-                                        model.input,
-                                        checked,
-                                      ),
-                                      hasInput: true,
-                                    })
-                                  }
-                                />
-                              </div>
-                            </div>
-                            <Field
-                              label={t(
-                                "providerForm.tokenLimits.contextWindow",
-                              )}
-                              required={!isEdit || model.hasContextWindow}
-                              htmlFor={contextField}
-                            >
-                              <TokenLimitInput
-                                kind="context"
-                                id={contextField}
-                                required={!isEdit || model.hasContextWindow}
-                                error={errorFor(contextField)}
-                                value={model.contextWindow}
-                                onChange={(contextWindow) =>
-                                  updateModelOverride(model.key, {
-                                    contextWindow,
-                                    hasContextWindow: true,
-                                  })
-                                }
-                              />
-                              <GptContextWindowHint
-                                modelId={model.id}
-                                contextWindow={model.contextWindow}
-                              />
-                            </Field>
-                            <Field
-                              label={t(
-                                "providerForm.tokenLimits.maxOutputTokens",
-                              )}
-                              required={!isEdit || model.hasMaxTokens}
-                              htmlFor={outputField}
-                            >
-                              <TokenLimitInput
-                                kind="output"
-                                id={outputField}
-                                required={!isEdit || model.hasMaxTokens}
-                                error={errorFor(outputField)}
-                                value={model.maxTokens}
-                                onChange={(maxTokens) =>
-                                  updateModelOverride(model.key, {
-                                    maxTokens,
-                                    hasMaxTokens: true,
-                                  })
-                                }
-                              />
-                            </Field>
-                            {!isOmp && model.reasoning === true && (
-                              <div
-                                id={thinkingField}
-                                className="w-full space-y-2 sm:col-span-2"
-                              >
-                                <div className="flex min-h-9 items-center">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() =>
-                                      setExpandedThinkingMapKeys((current) => {
-                                        const next = new Set(current);
-                                        if (next.has(model.key)) {
-                                          next.delete(model.key);
-                                          setEditingThinkingLevel((editing) =>
-                                            editing?.modelKey === model.key
-                                              ? null
-                                              : editing,
-                                          );
-                                        } else {
-                                          next.add(model.key);
+                            {({
+                              setActivatorNodeRef,
+                              attributes,
+                              listeners,
+                              isDragging,
+                            }) => (
+                              <>
+                                <div className="flex items-start gap-2">
+                                  {sortableModels ? (
+                                    <div className="flex shrink-0 items-center">
+                                      <button
+                                        ref={setActivatorNodeRef}
+                                        type="button"
+                                        disabled={!canDragModels}
+                                        className={cn(
+                                          "flex h-9 w-5 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-3 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing disabled:invisible",
+                                          isDragging &&
+                                            "cursor-grabbing text-primary",
+                                        )}
+                                        aria-label={t("provider.dragHandle")}
+                                        {...attributes}
+                                        {...listeners}
+                                      >
+                                        <GripVertical className="h-4 w-4" />
+                                      </button>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        onClick={() =>
+                                          toggleModelDetails(model.key)
                                         }
-                                        return next;
-                                      })
-                                    }
-                                    aria-label={
-                                      thinkingMapIsExpanded
-                                        ? t("common.collapse")
-                                        : t("pi.form.customizeThinkingLevels")
-                                    }
-                                    aria-expanded={thinkingMapIsExpanded}
-                                    className="-ml-2 h-8 gap-1.5 px-2 text-fg-1"
-                                  >
-                                    <span>
-                                      {t("pi.form.thinkingLevelsLabel")}
-                                    </span>
-                                    <ChevronDown
-                                      className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
-                                        thinkingMapIsExpanded
-                                          ? "rotate-180"
-                                          : ""
-                                      }`}
+                                        aria-label={t(
+                                          "pi.form.toggleModelDetails",
+                                          {
+                                            defaultValue: "展开或收起模型详情",
+                                          },
+                                        )}
+                                        className="h-9 w-7 shrink-0"
+                                      >
+                                        <ChevronRight
+                                          className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                                            isExpanded ? "rotate-90" : ""
+                                          }`}
+                                        />
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() =>
+                                        toggleModelDetails(model.key)
+                                      }
+                                      aria-label={t(
+                                        "pi.form.toggleModelDetails",
+                                        {
+                                          defaultValue: "展开或收起模型详情",
+                                        },
+                                      )}
+                                      className="h-9 w-9 shrink-0"
+                                    >
+                                      <ChevronRight
+                                        className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                                          isExpanded ? "rotate-90" : ""
+                                        }`}
+                                      />
+                                    </Button>
+                                  )}
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex gap-1">
+                                      <ImeSafeInput
+                                        id={idField}
+                                        value={model.id}
+                                        onValueChange={(next) =>
+                                          changeModelId(model.key, next)
+                                        }
+                                        placeholder="model-id"
+                                        aria-label={t("pi.form.modelId")}
+                                        required
+                                        className="min-w-0 flex-1"
+                                        {...fieldErrorProps(
+                                          idField,
+                                          errorFor(idField),
+                                        )}
+                                      />
+                                      {fetchedModels.length > 0 && (
+                                        <ModelDropdown
+                                          models={fetchedModels}
+                                          onSelect={(id) =>
+                                            selectFetchedModelId(model.key, id)
+                                          }
+                                        />
+                                      )}
+                                    </div>
+                                    <FieldError
+                                      field={idField}
+                                      message={errorFor(idField)}
                                     />
-                                  </Button>
+                                  </div>
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <ImeSafeInput
+                                      id={nameField}
+                                      value={model.name}
+                                      onValueChange={(next) =>
+                                        updateModelOverride(model.key, {
+                                          name: next,
+                                          hasName: true,
+                                        })
+                                      }
+                                      placeholder={t(
+                                        "pi.form.modelNamePlaceholder",
+                                      )}
+                                      aria-label={t("pi.form.modelName")}
+                                      required={!isEdit || model.hasName}
+                                      {...fieldErrorProps(
+                                        nameField,
+                                        errorFor(nameField),
+                                      )}
+                                    />
+                                    <FieldError
+                                      field={nameField}
+                                      message={errorFor(nameField)}
+                                    />
+                                  </div>
+                                  <HoverTip content={t("pi.form.removeModel")}>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() => removeModel(model.key)}
+                                      aria-label={t("pi.form.removeModel")}
+                                      className="h-9 w-9 shrink-0 text-fg-2 hover:text-destructive"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                  </HoverTip>
                                 </div>
-                                <FieldError
-                                  field={thinkingField}
-                                  message={errorFor(thinkingField)}
-                                />
-
-                                {thinkingMapIsExpanded &&
-                                  editableThinkingLevelMap && (
-                                    <div className="overflow-hidden rounded-lg border border-border/70 bg-surface">
-                                      {PI_THINKING_LEVELS.map((level) => {
-                                        const mode = thinkingLevelMode(
-                                          editableThinkingLevelMap,
-                                          level,
-                                        );
-                                        const mappedValue =
-                                          editableThinkingLevelMap[level];
-                                        const popoverOpen =
-                                          editingThinkingLevel?.modelKey ===
-                                            model.key &&
-                                          editingThinkingLevel.level === level;
-                                        return (
-                                          <Popover
-                                            key={level}
-                                            open={popoverOpen}
-                                            onOpenChange={(open) =>
-                                              setEditingThinkingLevel(
-                                                open
-                                                  ? {
-                                                      modelKey: model.key,
-                                                      level,
-                                                    }
-                                                  : null,
+                                {isExpanded && (
+                                  <div
+                                    className={cn(
+                                      "grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2",
+                                      sortableModels ? "ml-12" : "ml-9",
+                                    )}
+                                  >
+                                    <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
+                                      <div className="flex items-center gap-2.5">
+                                        <Label
+                                          htmlFor={`pi-model-reasoning-${model.key}`}
+                                          className="cursor-pointer"
+                                        >
+                                          {t("pi.form.reasoning")}
+                                        </Label>
+                                        <Switch
+                                          id={`pi-model-reasoning-${model.key}`}
+                                          checked={model.reasoning === true}
+                                          onCheckedChange={(checked) =>
+                                            updateModelOverride(model.key, {
+                                              reasoning: checked,
+                                              hasReasoning: true,
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                      <div className="flex items-center gap-2.5">
+                                        <Label
+                                          htmlFor={`pi-model-image-input-${model.key}`}
+                                          className="cursor-pointer"
+                                        >
+                                          {t("pi.form.imageInput")}
+                                        </Label>
+                                        <Switch
+                                          id={`pi-model-image-input-${model.key}`}
+                                          checked={supportsImageInput(
+                                            model.input,
+                                          )}
+                                          onCheckedChange={(checked) =>
+                                            updateModelOverride(model.key, {
+                                              input: withImageInput(
+                                                model.input,
+                                                checked,
+                                              ),
+                                              hasInput: true,
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                    </div>
+                                    <Field
+                                      label={t(
+                                        "providerForm.tokenLimits.contextWindow",
+                                      )}
+                                      required={
+                                        !isEdit || model.hasContextWindow
+                                      }
+                                      htmlFor={contextField}
+                                    >
+                                      <TokenLimitInput
+                                        kind="context"
+                                        id={contextField}
+                                        required={
+                                          !isEdit || model.hasContextWindow
+                                        }
+                                        error={errorFor(contextField)}
+                                        value={model.contextWindow}
+                                        onChange={(contextWindow) =>
+                                          updateModelOverride(model.key, {
+                                            contextWindow,
+                                            hasContextWindow: true,
+                                          })
+                                        }
+                                      />
+                                      <GptContextWindowHint
+                                        modelId={model.id}
+                                        contextWindow={model.contextWindow}
+                                      />
+                                    </Field>
+                                    <Field
+                                      label={t(
+                                        "providerForm.tokenLimits.maxOutputTokens",
+                                      )}
+                                      required={!isEdit || model.hasMaxTokens}
+                                      htmlFor={outputField}
+                                    >
+                                      <TokenLimitInput
+                                        kind="output"
+                                        id={outputField}
+                                        required={!isEdit || model.hasMaxTokens}
+                                        error={errorFor(outputField)}
+                                        value={model.maxTokens}
+                                        onChange={(maxTokens) =>
+                                          updateModelOverride(model.key, {
+                                            maxTokens,
+                                            hasMaxTokens: true,
+                                          })
+                                        }
+                                      />
+                                    </Field>
+                                    {!isOmp && model.reasoning === true && (
+                                      <div
+                                        id={thinkingField}
+                                        className="w-full space-y-2 sm:col-span-2"
+                                      >
+                                        <div className="flex min-h-9 items-center">
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() =>
+                                              setExpandedThinkingMapKeys(
+                                                (current) => {
+                                                  const next = new Set(current);
+                                                  if (next.has(model.key)) {
+                                                    next.delete(model.key);
+                                                    setEditingThinkingLevel(
+                                                      (editing) =>
+                                                        editing?.modelKey ===
+                                                        model.key
+                                                          ? null
+                                                          : editing,
+                                                    );
+                                                  } else {
+                                                    next.add(model.key);
+                                                  }
+                                                  return next;
+                                                },
                                               )
                                             }
+                                            aria-label={
+                                              thinkingMapIsExpanded
+                                                ? t("common.collapse")
+                                                : t(
+                                                    "pi.form.customizeThinkingLevels",
+                                                  )
+                                            }
+                                            aria-expanded={
+                                              thinkingMapIsExpanded
+                                            }
+                                            className="-ml-2 h-8 gap-1.5 px-2 text-fg-1"
                                           >
-                                            <PopoverTrigger asChild>
-                                              <button
-                                                type="button"
-                                                aria-label={t(
-                                                  "pi.form.editThinkingLevel",
-                                                  {
-                                                    level: t(
-                                                      `pi.form.thinkingLevels.${level}`,
-                                                    ),
-                                                  },
-                                                )}
-                                                className="group flex h-[42px] w-full items-center gap-3 border-b border-border/40 px-4 text-left text-sm transition-colors last:border-b-0 hover:bg-subtle"
-                                              >
-                                                <span className="flex-1">
-                                                  {t(
-                                                    `pi.form.thinkingLevels.${level}`,
-                                                  )}
-                                                </span>
-                                                <span
-                                                  className={
-                                                    mode === "value"
-                                                      ? "max-w-[18rem] truncate text-right font-mono text-xs text-fg-1"
-                                                      : "text-xs text-fg-2"
-                                                  }
-                                                >
-                                                  {mode === "default"
-                                                    ? t(
-                                                        "pi.form.thinkingLevelDefault",
-                                                      )
-                                                    : mode === "unsupported"
-                                                      ? t(
-                                                          "pi.form.thinkingLevelUnsupported",
+                                            <span>
+                                              {t("pi.form.thinkingLevelsLabel")}
+                                            </span>
+                                            <ChevronDown
+                                              className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                                                thinkingMapIsExpanded
+                                                  ? "rotate-180"
+                                                  : ""
+                                              }`}
+                                            />
+                                          </Button>
+                                        </div>
+                                        <FieldError
+                                          field={thinkingField}
+                                          message={errorFor(thinkingField)}
+                                        />
+
+                                        {thinkingMapIsExpanded &&
+                                          editableThinkingLevelMap && (
+                                            <div className="overflow-hidden rounded-lg border border-border/70 bg-surface">
+                                              {PI_THINKING_LEVELS.map(
+                                                (level) => {
+                                                  const mode =
+                                                    thinkingLevelMode(
+                                                      editableThinkingLevelMap,
+                                                      level,
+                                                    );
+                                                  const mappedValue =
+                                                    editableThinkingLevelMap[
+                                                      level
+                                                    ];
+                                                  const popoverOpen =
+                                                    editingThinkingLevel?.modelKey ===
+                                                      model.key &&
+                                                    editingThinkingLevel.level ===
+                                                      level;
+                                                  return (
+                                                    <Popover
+                                                      key={level}
+                                                      open={popoverOpen}
+                                                      onOpenChange={(open) =>
+                                                        setEditingThinkingLevel(
+                                                          open
+                                                            ? {
+                                                                modelKey:
+                                                                  model.key,
+                                                                level,
+                                                              }
+                                                            : null,
                                                         )
-                                                      : mappedValue}
-                                                </span>
-                                                <PopoverAnchor asChild>
-                                                  <span
-                                                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-[color,background-color,transform] duration-200 ${
-                                                      popoverOpen
-                                                        ? "translate-x-0.5 bg-primary/10 text-primary"
-                                                        : "text-fg-3 group-hover:translate-x-0.5 group-hover:text-fg-2"
-                                                    }`}
-                                                  >
-                                                    <ChevronRight className="h-3.5 w-3.5" />
-                                                  </span>
-                                                </PopoverAnchor>
-                                              </button>
-                                            </PopoverTrigger>
-                                            <PopoverContent
-                                              side="left"
-                                              align="center"
-                                              sideOffset={10}
-                                              collisionPadding={24}
-                                              sticky="always"
-                                              className="pi-thinking-popover z-[1000] w-72 space-y-3 p-4 shadow-xl"
-                                            >
-                                              <p className="text-sm font-medium">
-                                                {t(
-                                                  `pi.form.thinkingLevels.${level}`,
-                                                )}
-                                              </p>
-                                              <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                                                <input
-                                                  type="radio"
-                                                  name={`pi-thinking-level-mode-${model.key}-${level}`}
-                                                  checked={mode === "default"}
-                                                  onChange={() =>
-                                                    updateThinkingLevelMode(
-                                                      model.key,
-                                                      level,
-                                                      "default",
-                                                    )
-                                                  }
-                                                  className="ui-radio"
-                                                />
-                                                {t(
-                                                  "pi.form.thinkingLevelFollowDefault",
-                                                )}
-                                              </label>
-                                              <div className="flex items-center gap-2.5 text-sm">
-                                                <input
-                                                  id={`pi-thinking-level-value-${model.key}-${level}`}
-                                                  type="radio"
-                                                  name={`pi-thinking-level-mode-${model.key}-${level}`}
-                                                  checked={mode === "value"}
-                                                  aria-label={t(
-                                                    "pi.form.thinkingLevelMapTo",
-                                                  )}
-                                                  onChange={() =>
-                                                    updateThinkingLevelMode(
-                                                      model.key,
-                                                      level,
-                                                      "value",
-                                                    )
-                                                  }
-                                                  className="ui-radio"
-                                                />
-                                                <label
-                                                  htmlFor={`pi-thinking-level-value-${model.key}-${level}`}
-                                                  className="shrink-0 cursor-pointer"
-                                                >
-                                                  {t(
-                                                    "pi.form.thinkingLevelMapTo",
-                                                  )}
-                                                </label>
-                                                <ImeSafeInput
-                                                  value={
-                                                    typeof mappedValue ===
-                                                    "string"
-                                                      ? mappedValue
-                                                      : level
-                                                  }
-                                                  onValueChange={(next) =>
-                                                    updateThinkingLevelMap(
-                                                      model.key,
-                                                      (map) => ({
-                                                        ...map,
-                                                        [level]: next,
-                                                      }),
-                                                    )
-                                                  }
-                                                  onFocus={() =>
-                                                    mode !== "value" &&
-                                                    updateThinkingLevelMode(
-                                                      model.key,
-                                                      level,
-                                                      "value",
-                                                    )
-                                                  }
-                                                  aria-label={t(
-                                                    "pi.form.thinkingLevelValue",
-                                                    {
-                                                      level: t(
-                                                        `pi.form.thinkingLevels.${level}`,
-                                                      ),
-                                                    },
-                                                  )}
-                                                  className="h-8 min-w-0 flex-1 font-mono text-xs"
-                                                />
-                                              </div>
-                                              <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                                                <input
-                                                  type="radio"
-                                                  name={`pi-thinking-level-mode-${model.key}-${level}`}
-                                                  checked={
-                                                    mode === "unsupported"
-                                                  }
-                                                  onChange={() =>
-                                                    updateThinkingLevelMode(
-                                                      model.key,
-                                                      level,
-                                                      "unsupported",
-                                                    )
-                                                  }
-                                                  className="ui-radio"
-                                                />
-                                                {t(
-                                                  "pi.form.thinkingLevelMarkUnavailable",
-                                                )}
-                                              </label>
-                                            </PopoverContent>
-                                          </Popover>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                              </div>
+                                                      }
+                                                    >
+                                                      <PopoverTrigger asChild>
+                                                        <button
+                                                          type="button"
+                                                          aria-label={t(
+                                                            "pi.form.editThinkingLevel",
+                                                            {
+                                                              level: t(
+                                                                `pi.form.thinkingLevels.${level}`,
+                                                              ),
+                                                            },
+                                                          )}
+                                                          className="group flex h-[42px] w-full items-center gap-3 border-b border-border/40 px-4 text-left text-sm transition-colors last:border-b-0 hover:bg-subtle"
+                                                        >
+                                                          <span className="flex-1">
+                                                            {t(
+                                                              `pi.form.thinkingLevels.${level}`,
+                                                            )}
+                                                          </span>
+                                                          <span
+                                                            className={
+                                                              mode === "value"
+                                                                ? "max-w-[18rem] truncate text-right font-mono text-xs text-fg-1"
+                                                                : "text-xs text-fg-2"
+                                                            }
+                                                          >
+                                                            {mode === "default"
+                                                              ? t(
+                                                                  "pi.form.thinkingLevelDefault",
+                                                                )
+                                                              : mode ===
+                                                                  "unsupported"
+                                                                ? t(
+                                                                    "pi.form.thinkingLevelUnsupported",
+                                                                  )
+                                                                : mappedValue}
+                                                          </span>
+                                                          <PopoverAnchor
+                                                            asChild
+                                                          >
+                                                            <span
+                                                              className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-[color,background-color,transform] duration-200 ${
+                                                                popoverOpen
+                                                                  ? "translate-x-0.5 bg-primary/10 text-primary"
+                                                                  : "text-fg-3 group-hover:translate-x-0.5 group-hover:text-fg-2"
+                                                              }`}
+                                                            >
+                                                              <ChevronRight className="h-3.5 w-3.5" />
+                                                            </span>
+                                                          </PopoverAnchor>
+                                                        </button>
+                                                      </PopoverTrigger>
+                                                      <PopoverContent
+                                                        side="left"
+                                                        align="center"
+                                                        sideOffset={10}
+                                                        collisionPadding={24}
+                                                        sticky="always"
+                                                        className="pi-thinking-popover z-[1000] w-72 space-y-3 p-4 shadow-xl"
+                                                      >
+                                                        <p className="text-sm font-medium">
+                                                          {t(
+                                                            `pi.form.thinkingLevels.${level}`,
+                                                          )}
+                                                        </p>
+                                                        <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                                                          <input
+                                                            type="radio"
+                                                            name={`pi-thinking-level-mode-${model.key}-${level}`}
+                                                            checked={
+                                                              mode === "default"
+                                                            }
+                                                            onChange={() =>
+                                                              updateThinkingLevelMode(
+                                                                model.key,
+                                                                level,
+                                                                "default",
+                                                              )
+                                                            }
+                                                            className="ui-radio"
+                                                          />
+                                                          {t(
+                                                            "pi.form.thinkingLevelFollowDefault",
+                                                          )}
+                                                        </label>
+                                                        <div className="flex items-center gap-2.5 text-sm">
+                                                          <input
+                                                            id={`pi-thinking-level-value-${model.key}-${level}`}
+                                                            type="radio"
+                                                            name={`pi-thinking-level-mode-${model.key}-${level}`}
+                                                            checked={
+                                                              mode === "value"
+                                                            }
+                                                            aria-label={t(
+                                                              "pi.form.thinkingLevelMapTo",
+                                                            )}
+                                                            onChange={() =>
+                                                              updateThinkingLevelMode(
+                                                                model.key,
+                                                                level,
+                                                                "value",
+                                                              )
+                                                            }
+                                                            className="ui-radio"
+                                                          />
+                                                          <label
+                                                            htmlFor={`pi-thinking-level-value-${model.key}-${level}`}
+                                                            className="shrink-0 cursor-pointer"
+                                                          >
+                                                            {t(
+                                                              "pi.form.thinkingLevelMapTo",
+                                                            )}
+                                                          </label>
+                                                          <ImeSafeInput
+                                                            value={
+                                                              typeof mappedValue ===
+                                                              "string"
+                                                                ? mappedValue
+                                                                : level
+                                                            }
+                                                            onValueChange={(
+                                                              next,
+                                                            ) =>
+                                                              updateThinkingLevelMap(
+                                                                model.key,
+                                                                (map) => ({
+                                                                  ...map,
+                                                                  [level]: next,
+                                                                }),
+                                                              )
+                                                            }
+                                                            onFocus={() =>
+                                                              mode !==
+                                                                "value" &&
+                                                              updateThinkingLevelMode(
+                                                                model.key,
+                                                                level,
+                                                                "value",
+                                                              )
+                                                            }
+                                                            aria-label={t(
+                                                              "pi.form.thinkingLevelValue",
+                                                              {
+                                                                level: t(
+                                                                  `pi.form.thinkingLevels.${level}`,
+                                                                ),
+                                                              },
+                                                            )}
+                                                            className="h-8 min-w-0 flex-1 font-mono text-xs"
+                                                          />
+                                                        </div>
+                                                        <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                                                          <input
+                                                            type="radio"
+                                                            name={`pi-thinking-level-mode-${model.key}-${level}`}
+                                                            checked={
+                                                              mode ===
+                                                              "unsupported"
+                                                            }
+                                                            onChange={() =>
+                                                              updateThinkingLevelMode(
+                                                                model.key,
+                                                                level,
+                                                                "unsupported",
+                                                              )
+                                                            }
+                                                            className="ui-radio"
+                                                          />
+                                                          {t(
+                                                            "pi.form.thinkingLevelMarkUnavailable",
+                                                          )}
+                                                        </label>
+                                                      </PopoverContent>
+                                                    </Popover>
+                                                  );
+                                                },
+                                              )}
+                                            </div>
+                                          )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </>
                             )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                          </SortablePiModelRow>
+                        );
+                      })}
+                    </div>
+                  </SortableContext>
+                )}
+              </div>
+            </DndContext>
 
             <Collapsible
               open={advancedExpanded}
@@ -2305,6 +2543,59 @@ export function PiProviderForm({
         )}
       </form>
     </Form>
+  );
+}
+
+const verticalOnly: Modifier[] = [({ transform }) => ({ ...transform, x: 0 })];
+
+interface PiModelDragHandle {
+  setActivatorNodeRef: (element: HTMLElement | null) => void;
+  attributes: DraggableAttributes;
+  listeners: DraggableSyntheticListeners;
+  isDragging: boolean;
+}
+
+/**
+ * One sortable model row. The row itself only carries the sortable ref/transform;
+ * `attributes` and `listeners` are handed to the caller so they end up on the
+ * grip handle alone instead of the inputs and switches inside the row.
+ */
+function SortablePiModelRow({
+  id,
+  canDrag,
+  className,
+  children,
+}: {
+  id: string;
+  canDrag: boolean;
+  className?: string;
+  children: (handle: PiModelDragHandle) => ReactNode;
+}) {
+  const {
+    setNodeRef,
+    setActivatorNodeRef,
+    attributes,
+    listeners,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id, disabled: !canDrag });
+  const style: CSSProperties = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        className,
+        isDragging && "relative z-10 rounded-control bg-surface shadow-v7-md",
+      )}
+    >
+      {children({ setActivatorNodeRef, attributes, listeners, isDragging })}
+    </div>
   );
 }
 

@@ -7514,6 +7514,14 @@ impl ProviderService {
         pi::update_usage_script(state, app_type, id, script)
     }
 
+    /// Sync Pi's `settings.json` default for one saved provider on request from the
+    /// form, which sends it once after a successful save. A write failure is
+    /// returned (the form turns it into a warning toast) but never undoes the save
+    /// that preceded it.
+    pub(crate) fn sync_pi_native_default(state: &AppState, id: &str) -> Result<(), AppError> {
+        pi::sync_native_default(state, id)
+    }
+
     /// Delete a provider
     ///
     /// 直连指针或代理路由指着的供应商不能删（见 `mode::current::is_referenced`）。

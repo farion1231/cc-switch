@@ -344,34 +344,59 @@ fn remaining_database_commands_yield_during_session_sync_contention() {
 }
 
 /// Pi and Oh My Pi read their state behind the app's switch lock, which a
-/// provider switch holds while it waits for the database.
+/// provider switch holds while it waits for the database. The form's post-save
+/// default-model sync takes the same lock and the database, so it must yield too
+/// instead of freezing the window and tray.
+///
+/// A holder thread owns the lock and releases it on the test's signal or on its
+/// own after five seconds, so a command whose first poll blocks on the lock
+/// fails the assertion below instead of hanging the test process.
 #[test]
 #[serial_test::serial]
 fn pi_state_commands_yield_while_a_provider_switch_holds_the_lock() {
     let _home = TestHome::new();
+    let _pi_agent = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp_agent = crate::omp_config::test_support::TestAgentDir::new();
     let db = Arc::new(Database::memory().unwrap());
     let app = tauri::test::mock_builder()
         .manage(AppState::new(db))
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
 
+    // Same watchdog shape as `while_connection_locked`: the holder thread, not
+    // the test thread, owns the lock, so a blocking first poll cannot strand it.
     fn while_switch_locked<F: Future>(
         state: &AppState,
-        app_type: &str,
+        app_type: &'static str,
         name: &str,
         command: F,
     ) -> F::Output {
-        let guard =
-            tauri::async_runtime::block_on(state.proxy_service.lock_switch_for_app(app_type));
+        let (locked_tx, locked_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let proxy_service = state.proxy_service.clone();
+        let holder = std::thread::spawn(move || {
+            let _guard =
+                tauri::async_runtime::block_on(proxy_service.lock_switch_for_app(app_type));
+            locked_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).is_ok()
+        });
+        locked_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
         let mut command = std::pin::pin!(command);
         let first_poll = command
             .as_mut()
             .poll(&mut Context::from_waker(futures::task::noop_waker_ref()));
-        drop(guard);
+        let _ = release_tx.send(());
+        let released_by_caller = holder.join().unwrap();
+        assert!(
+            released_by_caller,
+            "{name} blocked its polling thread on the switch lock"
+        );
         assert!(
             first_poll.is_pending(),
             "{name} must wait asynchronously for the switch lock"
         );
+
         tauri::async_runtime::block_on(async {
             tokio::time::timeout(Duration::from_secs(5), command)
                 .await
@@ -398,6 +423,17 @@ fn pi_state_commands_yield_while_a_provider_switch_holds_the_lock() {
     )
     .unwrap();
     assert!(omp.enabled_provider_ids.is_empty());
+
+    // No provider was saved, so the sync reports that once it gets the lock;
+    // a synchronous command would have blocked the polling thread instead.
+    let sync_error = while_switch_locked(
+        &state,
+        "pi",
+        "sync_pi_native_default",
+        super::sync_pi_native_default(app.state(), "unsaved-provider".into()),
+    )
+    .unwrap_err();
+    assert!(sync_error.contains("not found"), "{sync_error}");
 }
 
 /// Profile and universal-provider mutations are read-modify-write and used to
