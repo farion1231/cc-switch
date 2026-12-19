@@ -2430,6 +2430,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     // vercel-ai-gateway 是 Pi 内置供应商 ID，同名节点会遮蔽内置定义，故加前缀
     providerKey: "cc-switch-vercel-ai-gateway",
     websiteUrl: "https://vercel.com/ai-gateway",
@@ -2470,6 +2472,51 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
           id: "google/gemini-3.8-flash",
           contextWindow: 1_000_000,
           maxTokens: 65_535,
+        }),
+      ],
+    },
+    category: "aggregator",
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    providerKey: "cc-switch-vercel-token-pass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    settingsConfig: {
+      name: "Vercel Token Pass",
+      // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额。
+      // 窗口和档位取 GET https://ai-gateway.vercel.sh/v1/models：GLM、Kimi 只收
+      // low / high / max；reasoning_effort 见 openai-chat-completions/reasoning。
+      // 未经 Key 实测（2026-12-19）
+      baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        piModel("zai/glm-5.3", {
+          id: "zai/glm-5.3",
+          contextWindow: 1_000_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("zai/glm-5.3-flash", {
+          id: "zai/glm-5.3-flash",
+          contextWindow: 1_000_000,
+          maxTokens: 131_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("moonshotai/kimi-k3.1-pro", {
+          id: "moonshotai/kimi-k3.1-pro",
+          contextWindow: 1_000_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("deepseek/deepseek-flash", {
+          id: "deepseek/deepseek-v4.1-flash",
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          thinkingProfile: "deepseekV4",
         }),
       ],
     },

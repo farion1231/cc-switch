@@ -2528,6 +2528,8 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -2548,6 +2550,34 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "anthropic/claude-haiku-5.5",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "anthropic/claude-sonnet-5.5",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "anthropic/claude-opus-5.5",
+      },
+    },
+    category: "aggregator",
+    endpointCandidates: ["https://ai-gateway.vercel.sh/claude-code"],
+    modelsUrl: "https://ai-gateway.vercel.sh/coding-agent/v1/models",
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    // 月订阅，地址和 Key 与按量付费的 AI Gateway 相同，只按型号区分扣哪边：只包精选开源
+    // 型号，其余型号（含默认的 Claude 槽位）会扣充值余额，限定 Token Pass 的 Key 则报 403。
+    // 故五个模型变量按官方文档（token-pass/coding-agents）全部指到 GLM-5.3（窗口 1M）。
+    // /models 列的是整个网关的型号，大多不在套餐内。未经 Key 实测（2026-12-19）
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://ai-gateway.vercel.sh/claude-code",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_MODEL: "zai/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "zai/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "zai/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "zai/glm-5.3[1m]",
+        CLAUDE_CODE_SUBAGENT_MODEL: "zai/glm-5.3[1m]",
       },
     },
     category: "aggregator",

@@ -2254,6 +2254,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -2269,6 +2271,28 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "anthropic/claude-sonnet-5.5",
       "anthropic/claude-opus-5.5",
       "anthropic/claude-haiku-5.5",
+      true,
+    ),
+    endpointCandidates: ["https://ai-gateway.vercel.sh/claude-code"],
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    category: "aggregator",
+    // 同 Claude Code 预设：套餐不含 Claude，三档都映射到 GLM-5.3（窗口 1M），
+    // 否则会扣充值余额；未经 Key 实测（2026-12-19）
+    baseUrl: "https://ai-gateway.vercel.sh/claude-code",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "zai/glm-5.3",
+      "zai/glm-5.3",
+      "zai/glm-5.3",
       true,
     ),
     endpointCandidates: ["https://ai-gateway.vercel.sh/claude-code"],

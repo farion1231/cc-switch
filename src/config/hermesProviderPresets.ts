@@ -2972,6 +2972,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -3039,6 +3041,45 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
         default: "anthropic/claude-sonnet-5.5",
         provider: "vercel-ai-gateway",
       },
+    },
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    settingsConfig: {
+      // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额；
+      // 窗口取 GET https://ai-gateway.vercel.sh/v1/models。未经 Key 实测（2026-12-19）
+      name: "vercel-token-pass",
+      base_url: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        { id: "zai/glm-5.3", name: "GLM-5.3", context_length: 1000000 },
+        {
+          id: "zai/glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          context_length: 1000000,
+        },
+        {
+          id: "moonshotai/kimi-k3.1-pro",
+          name: "Kimi K3.1 Pro",
+          context_length: 1000000,
+        },
+        {
+          id: "deepseek/deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1048576,
+        },
+      ],
+    },
+    category: "aggregator",
+    icon: "vercel",
+    suggestedDefaults: {
+      model: { default: "zai/glm-5.3", provider: "vercel-token-pass" },
     },
   },
   {

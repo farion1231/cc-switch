@@ -362,6 +362,23 @@ describe("Codex preset pre-filled reasoning levels", () => {
       "anthropic/claude-opus-5.5",
       ["low", "medium", "high", "xhigh"],
     ],
+    // Vercel Token Pass：同一接口（2026-12-19）
+    ["Vercel Token Pass", "zai/glm-5.3", ["low", "medium", "high", "xhigh"]],
+    [
+      "Vercel Token Pass",
+      "zai/glm-5.3-flash",
+      ["low", "medium", "high", "xhigh"],
+    ],
+    [
+      "Vercel Token Pass",
+      "moonshotai/kimi-k3.1-pro",
+      ["low", "medium", "high", "xhigh"],
+    ],
+    [
+      "Vercel Token Pass",
+      "deepseek/deepseek-v4.1-flash",
+      ["low", "medium", "high", "xhigh"],
+    ],
     // Nebius Token Factory（原生 Responses 直连）：平台不按模型声明档位，
     // Responses 的 reasoning.effort 枚举无 max（api.tokenfactory.nebius.com/
     // openapi.json，2026-10-14），实测前只钉单档 high

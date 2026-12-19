@@ -5527,6 +5527,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -5636,6 +5638,85 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       modelCatalog: {
         "vercel-ai-gateway/anthropic/claude-opus-5.5": { alias: "Opus" },
         "vercel-ai-gateway/anthropic/claude-sonnet-5.5": { alias: "Sonnet" },
+      },
+    },
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额；
+    // 窗口和价格取 GET https://ai-gateway.vercel.sh/v1/models，GLM-5.3 与 Kimi 的最大
+    // 输出按厂商的 131072（该接口给的是窗口大小或更高值）。未经 Key 实测（2026-12-19）
+    settingsConfig: {
+      baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "zai/glm-5.3",
+          name: "GLM-5.3",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 1.4, output: 4.4, cacheRead: 0.14 },
+        },
+        {
+          id: "zai/glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131000,
+          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+        },
+        {
+          id: "moonshotai/kimi-k3.1-pro",
+          name: "Kimi K3.1 Pro",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 2, output: 10, cacheRead: 0.2 },
+        },
+        {
+          id: "deepseek/deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1048576,
+          maxTokens: 32768,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.007 },
+        },
+      ],
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "vercel-token-pass/zai/glm-5.3",
+        fallbacks: ["vercel-token-pass/zai/glm-5.3-flash"],
+      },
+      modelCatalog: {
+        "vercel-token-pass/zai/glm-5.3": { alias: "GLM-5.3" },
+        "vercel-token-pass/zai/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+        "vercel-token-pass/moonshotai/kimi-k3.1-pro": {
+          alias: "Kimi K3.1 Pro",
+        },
+        "vercel-token-pass/deepseek/deepseek-v4.1-flash": {
+          alias: "DeepSeek V4.1 Flash",
+        },
       },
     },
     icon: "vercel",

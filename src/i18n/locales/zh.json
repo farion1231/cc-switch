@@ -2590,6 +2590,7 @@
       "codingPlan": "Coding Plan",
       "agentPlan": "Agent Plan",
       "tokenPlan": "Token Plan",
+      "tokenPass": "Token Pass",
       "enterpriseLite": "企业 Lite",
       "enterprisePro": "企业 Pro",
       "stepPlan": "Step Plan",
