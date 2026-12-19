@@ -177,6 +177,13 @@ mod tests {
             if ALLOWED.contains(&relative.as_str()) {
                 continue;
             }
+            // 单独测试模块文件只在 `cfg(test)` 编译；它们不是生产路径。
+            if relative
+                .split('/')
+                .any(|part| part == "tests" || part == "tests.rs" || part.ends_with("_tests.rs"))
+            {
+                continue;
+            }
             let text = fs::read_to_string(&path).unwrap();
             // 测试模块里造数据可以直接读写，只查生产代码：跳过顶层的
             // `#[cfg(test)] mod xxx { … }`（到下一个顶格的 `}` 为止）。
