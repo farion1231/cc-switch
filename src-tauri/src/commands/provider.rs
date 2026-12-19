@@ -1159,6 +1159,17 @@ pub fn set_opencode_default_model(model: String) -> Result<(), AppError> {
     crate::opencode_config::set_default_model(&model)
 }
 
+/// Get a single OpenCode provider fragment from live config.
+/// 契约与 `get_openclaw_live_provider`（commands/openclaw.rs）相同：节点缺失返回 Ok(None)。
+/// 返回 `{ settings, format }`：format 是节点所在的声明段（v1 `provider` /
+/// v2 `providers`），前端据此决定表单形态与保存写回位置。
+#[tauri::command]
+pub fn get_opencode_live_provider(
+    #[allow(non_snake_case)] providerId: String,
+) -> Result<Option<crate::opencode_config::OpenCodeLiveProvider>, AppError> {
+    crate::opencode_config::get_provider(&providerId)
+}
+
 // ============================================================================
 // OpenClaw 专属命令 → 已迁移至 commands/openclaw.rs
 // ============================================================================
