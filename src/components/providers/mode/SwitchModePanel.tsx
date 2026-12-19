@@ -56,6 +56,7 @@ import {
 } from "./StackSubagentFields";
 import { RouteSettingsSheet } from "./RouteSettingsSheet";
 import { StackSettingsSheet } from "./StackSettingsSheet";
+import { CodexIdentity } from "./CodexIdentity";
 import { useCodexPauseOfficialLogin } from "./CodexPauseOfficialLogin";
 import { useDesktopConfigMessages } from "./useDesktopConfigMessages";
 import { type AppIdWith, appHas } from "@/config/appSpecs";
@@ -642,6 +643,17 @@ export function SwitchModePanel({
                 onChange: handleFailoverChange,
               }
             : undefined
+        }
+        directSettings={
+          app === "codex" &&
+          view === "direct" &&
+          active === "direct" && (
+            <CodexIdentity
+              key={directId}
+              current={directId}
+              providers={providerList}
+            />
+          )
         }
         onOpenRouteSettings={
           hasFailover && view === "route" && active === "route"

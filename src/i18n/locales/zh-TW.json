@@ -1,4 +1,16 @@
 {
+  "codexIdentity": {
+    "title": "遠端控制與模型來源",
+    "account": "遠端控制帳號",
+    "off": "不使用遠端控制",
+    "model": "模型供應商",
+    "follow": "使用所選帳號",
+    "choose": "選擇獨立供應商",
+    "apply": "套用",
+    "applied": "已套用。請重新啟動 Codex 背景服務和桌面版。",
+    "missing": "帳號無法使用，請重新選擇",
+    "help": "選取官方卡片，或停用遠端控制以暫存本機登入。獨立供應商須有專屬 API 金鑰並支援 Responses 直連。切換前請先結束 Codex。"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI 全方位輔助工具"
