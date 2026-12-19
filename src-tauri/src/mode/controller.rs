@@ -1363,6 +1363,7 @@ pub(crate) async fn replace_removed_account_route_locked(
 
 /// 代理模式下不能切到不支持代理的官方供应商（Codex 官方账号走客户端自己的登录，除外）。
 pub fn reject_unsupported_official(app: &AppType, provider: &Provider) -> Result<(), String> {
+    provider.validate_app_restriction(app).map_err(err)?;
     let official = match app {
         AppType::Agy => agy_direct::is_official(provider),
         _ => provider.has_official_category(),
@@ -1401,6 +1402,7 @@ impl StackWriteError {
 /// 但它靠客户端自己的登录做账号校验，不能当 Stack 目标。Codex 的行还要能解析：它的模型要
 /// 写进目录。
 fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> {
+    provider.validate_app_restriction(app).map_err(err)?;
     let official = match app {
         AppType::Codex => codex_direct::is_official(provider),
         AppType::Agy => agy_direct::is_official(provider),
