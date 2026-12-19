@@ -3,6 +3,7 @@
  * `src-tauri/src/services/balance.rs::detect_provider` 保持一致（按 host 标签边界匹配）。
  * 两边对同一组地址的识别结果由 tests/config/backendConstants.test.ts 校验。
  */
+import { sub2ApiUsageCode } from "./sub2ApiUsage";
 import { createUsageScript } from "@/types";
 import { TEMPLATE_TYPES } from "@/config/constants";
 import { extractBaseUrlForUsageDetection } from "@/config/codingPlanProviders";
@@ -69,6 +70,39 @@ export function detectBalanceProvider(
 ): BalanceProviderEntry | undefined {
   if (!baseUrl) return undefined;
   return BALANCE_PROVIDERS.find((bp) => bp.pattern.test(baseUrl));
+}
+
+// This gateway supports the existing Sub2API template. Only its root and
+// versioned API base are eligible. Resolve credentials from the provider at
+// query time, so a rotated key is never shadowed by an old copy.
+export function injectLinkEasyUsageScript<
+  T extends {
+    settingsConfig?: Record<string, any>;
+    meta?: Record<string, any>;
+  },
+>(appId: string, provider: T, queryFailedMessage: string): T {
+  if (provider.meta?.usage_script != null) return provider;
+  const baseUrl = extractBaseUrlForUsageDetection(
+    appId,
+    provider.settingsConfig,
+  );
+  if (
+    !baseUrl ||
+    !/^https:\/\/ai\.lyai-tech\.com(?::443)?(?:\/v1)?\/?$/.test(baseUrl)
+  ) {
+    return provider;
+  }
+  return {
+    ...provider,
+    meta: {
+      ...provider.meta,
+      usage_script: createUsageScript({
+        enabled: true,
+        templateType: TEMPLATE_TYPES.SUB2API,
+        code: sub2ApiUsageCode(queryFailedMessage),
+      }),
+    },
+  };
 }
 
 /**

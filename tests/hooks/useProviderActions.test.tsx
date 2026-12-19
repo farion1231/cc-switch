@@ -140,6 +140,42 @@ beforeEach(() => {
 });
 
 describe("useProviderActions", () => {
+  it("sets up Sub2API usage for new and re-saved LinkEasy providers", async () => {
+    addProviderMutateAsync.mockResolvedValueOnce(undefined);
+    updateProviderMutateAsync.mockResolvedValueOnce(undefined);
+    providersApiUpdateTrayMenuMock.mockResolvedValueOnce(true);
+    const { wrapper } = createWrapper();
+    const provider = createProvider({
+      category: "custom",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://ai.lyai-tech.com",
+          ANTHROPIC_AUTH_TOKEN: "fixture-only",
+        },
+      },
+    });
+    const { result } = renderHook(() => useProviderActions("claude"), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.addProvider(provider);
+      await result.current.updateProvider(provider);
+    });
+    const expected = expect.objectContaining({
+      meta: expect.objectContaining({
+        usage_script: expect.objectContaining({
+          enabled: true,
+          templateType: "sub2api",
+          code: expect.stringContaining("{{apiKey}}"),
+        }),
+      }),
+    });
+    expect(addProviderMutateAsync).toHaveBeenCalledWith(expected);
+    expect(updateProviderMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: expected }),
+    );
+  });
+
   it("enables the balance query when an 88API provider is added", async () => {
     addProviderMutateAsync.mockResolvedValueOnce(undefined);
     const { wrapper } = createWrapper();
