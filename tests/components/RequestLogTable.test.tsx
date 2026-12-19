@@ -530,7 +530,7 @@ describe("RequestLogTable optional columns", () => {
     expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
   });
 
-  it("labels Codex surcharges and keeps only the provider's share as the multiplier", () => {
+  it("labels Codex surcharges and keeps only the provider's share as the multiplier", async () => {
     useRequestLogsMock.mockReturnValue({
       data: {
         data: [
@@ -562,7 +562,7 @@ describe("RequestLogTable optional columns", () => {
       screen.getByText(id).setAttribute("data-request", id);
     }
 
-    // Fast 是模型名前的闪电，长上下文是费用旁的标签
+    // Fast 是模型名后的闪电，长上下文是费用后的叠层图标
     expect(
       within(cellsOf("both")("usage.model")).getByRole("img", {
         name: "usage.fastMode",
@@ -573,18 +573,16 @@ describe("RequestLogTable optional columns", () => {
     ).toBeNull();
 
     const both = cellsOf("both")("usage.cost");
-    expect(both).toHaveTextContent("usage.longContext");
-    expect(both.getAttribute("title")).toContain("usage.fastMode ×2");
-    expect(both.getAttribute("title")).toContain(
-      "usage.longContext: usage.longContextRate",
-    );
-    expect(both.getAttribute("title")).toContain("usage.costMultiplier ×1.50");
+    const layers = within(both).getByRole("img", { name: "usage.longContext" });
+    expect(
+      within(cellsOf("plain")("usage.cost")).queryByRole("img"),
+    ).toBeNull();
 
-    const plain = cellsOf("plain")("usage.cost");
-    expect(plain).not.toHaveTextContent("usage.longContext");
-    expect(plain.getAttribute("title") ?? "").not.toContain(
-      "usage.costMultiplier",
-    );
+    await userEvent.setup().hover(layers);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("usage.fastMode ×2");
+    expect(tip).toHaveTextContent("usage.longContext: usage.longContextRate");
+    expect(tip).toHaveTextContent("usage.costMultiplier ×1.50");
   });
 
   it("renders cache write, hit rate, total time and status code", () => {
