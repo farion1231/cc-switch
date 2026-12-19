@@ -14,7 +14,7 @@ import {
   type WorkBuddyModel,
 } from "@/config/workbuddyProviderPresets";
 import type { CodebuddyModelConfig } from "@/config/codebuddyProviderPresets";
-import type { KimiProviderConfig } from "@/config/kimiProviderPresets";
+import type { KimiModel } from "@/config/kimiProviderPresets";
 import type { QoderModel } from "@/lib/api/qoder";
 import {
   PI_THINKING_LEVELS,
@@ -209,8 +209,6 @@ export function fillZCodeModel(
   return next;
 }
 
-type KimiModel = KimiProviderConfig["models"][string];
-
 /**
  * Kimi 的 `max_context_size` 是必填项，新加的行先带一个占位值；`replaceContext`
  * 为真表示这一行的窗口还是占位值、可以换成查到的值。能力只往「支持」方向补，
@@ -231,6 +229,34 @@ export function fillKimiModel(
   if (metadata.reasoning === true) capabilities.add("thinking");
   if (capabilities.size > (model.capabilities?.length ?? 0)) {
     next.capabilities = [...capabilities];
+  }
+  // Kimi 的档位和默认值是一组。保留已填的配置，包括原生 overrides。
+  const levels = metadata.reasoningEfforts;
+  if (
+    capabilities.has("thinking") &&
+    levels?.length &&
+    !model.support_efforts &&
+    !model.default_effort &&
+    !model.overrides?.support_efforts &&
+    !model.overrides?.default_effort
+  ) {
+    // models.dev 用 none 表示关闭思考，Kimi 把它单独存在 off_effort。
+    const efforts = levels.filter((level) => level !== "none");
+    if (efforts.length) {
+      next.support_efforts = efforts;
+      // 和 Kimi 内置预设一致，保留原始大小写（例如 Gemini 的 HIGH）。
+      next.default_effort =
+        efforts.find((level) => level.toLowerCase() === "medium") ??
+        efforts.find((level) => level.toLowerCase() === "high") ??
+        efforts[0];
+    }
+    if (
+      levels.includes("none") &&
+      !model.off_effort &&
+      !model.overrides?.off_effort
+    ) {
+      next.off_effort = "none";
+    }
   }
   return next;
 }

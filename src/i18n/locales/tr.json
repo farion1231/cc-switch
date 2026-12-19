@@ -5605,6 +5605,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "Düşünme yoğunluğu",
+    "thinkingEffortsHint": "Modelin desteklediği düzeyleri seçin. İsterseniz birini varsayılan olarak belirleyin. Kimi Code bu düzeyleri model menüsünde gösterir.",
     "oauth": {
       "title": "Kimi Code resmî oturumu",
       "description": "Her Kimi kodlama planı hesabı için ayrı kimlik bilgileri ve sağlayıcılar ekleyin. Oturum açma işlemlerini buradan yönetin; resmî modelleri kullanmak için bir hesap seçin.",

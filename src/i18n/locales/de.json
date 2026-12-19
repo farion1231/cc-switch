@@ -5692,6 +5692,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "Denkaufwand",
+    "thinkingEffortsHint": "Wähle die vom Modell unterstützten Stufen und bei Bedarf eine Standardstufe aus. Kimi Code zeigt diese Stufen im Modellmenü an.",
     "oauth": {
       "title": "Offizielle Kimi-Code-Anmeldung",
       "description": "Fügen Sie Kimi-Coding-Plan-Konten mit separaten Zugangsdaten und Anbietern hinzu. Verwalten Sie die Anmeldung hier und wählen Sie dann ein Konto aus, um dessen offizielle Modelle zu nutzen.",

@@ -18,6 +18,7 @@ Kimi Code 是独立应用，应用 ID 为 `kimi`。接入面向当前的 [Moonsh
 | 官方 OAuth | 授权中心支持多个账号，设备码授权；每个账号独立保存凭据和供应商，按账号显示昵称和额度 |
 | 协议 | `kimi`、`openai`、`openai_responses`、`anthropic`、`google-genai`、`vertexai` |
 | 模型能力 | 提供图片输入、思考、始终思考、工具调用、按需加载工具的配置；音视频等其他能力由 Kimi 原生管理，已有字段原样保留 |
+| 思考强度 | 展开自定义模型，打开「思考」，在「思考强度」中勾选支持的档位（`support_efforts`），按需选择默认档位（`default_effort`）。从列表添加模型时会按同地址预设和 models.dev 补全已知档位。使用中转站时请核对实际支持的档位。此设置不改变全局 `[thinking].effort`。 |
 | 供应商目录 | 复用已维护的 Pi 供应商信息并转换为 Kimi 原生协议和模型字段；AWS Bedrock 的专有签名协议不兼容，不提供该预设 |
 | MCP | `~/.kimi-code/mcp.json`，支持 stdio、HTTP、SSE；SSE 使用原生的 `transport = "sse"` 字段 |
 | Skills | `~/.kimi-code/skills/`，通过统一 Skills 页面管理 |
