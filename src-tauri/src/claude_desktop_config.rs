@@ -1180,6 +1180,7 @@ fn direct_profile(provider: &Provider) -> Result<Value, AppError> {
         &credentials.base_url,
         &credentials.api_key,
         (!model_specs.is_empty()).then_some(model_specs.as_slice()),
+        provider_auto_mode_server_override(provider),
     ))
 }
 
@@ -1240,6 +1241,7 @@ pub fn route_profile(
         &gateway_base_url(proxy_url),
         &get_or_create_gateway_token(db)?,
         Some(model_specs.as_slice()),
+        provider_auto_mode_server_override(route),
     );
     profile["modelDiscoveryEnabled"] = json!(true);
     Ok(profile)
@@ -1474,6 +1476,7 @@ fn build_gateway_profile(
     base_url: &str,
     api_key: &str,
     model_specs: Option<&[InferenceModelSpec]>,
+    disable_auto_mode_server_checks: Option<bool>,
 ) -> Value {
     let mut profile = json!({
         "coworkEgressAllowedHosts": ["*"],
@@ -1484,12 +1487,23 @@ fn build_gateway_profile(
         "inferenceProvider": "gateway"
     });
 
+    if let Some(disable) = disable_auto_mode_server_checks {
+        profile["inferenceGatewayAutoModeServerChecks"] = json!(!disable);
+    }
+
     if let Some(model_specs) = model_specs {
         profile["inferenceModels"] =
             Value::Array(model_specs.iter().map(inference_model_json).collect());
     }
 
     profile
+}
+
+fn provider_auto_mode_server_override(provider: &Provider) -> Option<bool> {
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.claude_desktop_disable_auto_mode_server)
 }
 
 fn read_json_or_empty(path: &Path) -> Result<Value, AppError> {
@@ -3293,6 +3307,79 @@ mod tests {
         assert!(
             profile.get("inferenceModels").is_none(),
             "the previous provider's models must not linger"
+        );
+    }
+
+    #[test]
+    fn claude_desktop_auto_mode_server_checks_honor_explicit_provider_meta() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let db = test_db();
+        let mut provider = direct_provider("direct");
+
+        apply_provider_to_paths(&db, &provider, &paths).expect("apply default");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read default profile");
+        assert!(
+            profile
+                .get("inferenceGatewayAutoModeServerChecks")
+                .is_none(),
+            "default providers must leave the Desktop setting unmanaged"
+        );
+
+        let mut profile = profile;
+        profile["inferenceGatewayAutoModeServerChecks"] = json!(false);
+        profile["userAutoMode"] = json!(true);
+        fs::write(
+            &paths.profile_path,
+            serde_json::to_string_pretty(&profile).unwrap(),
+        )
+        .unwrap();
+        apply_provider_to_paths(&db, &provider, &paths).expect("reapply unmanaged provider");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read unmanaged profile");
+        assert_eq!(
+            profile["inferenceGatewayAutoModeServerChecks"],
+            json!(false),
+            "providers without the option must preserve the Desktop setting"
+        );
+
+        provider
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_disable_auto_mode_server = Some(true);
+        apply_provider_to_paths(&db, &provider, &paths).expect("apply disabled checks");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read disabled profile");
+        assert_eq!(
+            profile["inferenceGatewayAutoModeServerChecks"],
+            json!(false)
+        );
+        assert_eq!(profile["userAutoMode"], json!(true));
+
+        provider
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_disable_auto_mode_server = Some(false);
+        apply_provider_to_paths(&db, &provider, &paths).expect("apply enabled checks");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read enabled profile");
+        assert_eq!(
+            profile["inferenceGatewayAutoModeServerChecks"],
+            json!(true),
+            "turning the option off must re-enable the Desktop check"
+        );
+        assert_eq!(profile["userAutoMode"], json!(true));
+
+        let mut proxy = proxy_provider("proxy");
+        proxy
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_disable_auto_mode_server = Some(true);
+        let route_profile =
+            route_profile(&db, &proxy, "http://127.0.0.1:15721", &[]).expect("route profile");
+        assert_eq!(
+            route_profile["inferenceGatewayAutoModeServerChecks"],
+            json!(false)
         );
     }
 

@@ -400,6 +400,77 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(screen.queryByText("模型角色")).not.toBeInTheDocument();
   });
 
+  it("可以关闭 Claude Desktop 的 Auto Mode 服务端检查", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Direct Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "direct",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "claude-sonnet-5" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Disable Auto Mode Server Checks",
+    });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(
+      onSubmit.mock.calls[0][0].meta.claudeDesktopDisableAutoModeServer,
+    ).toBe(true);
+  });
+
+  it("取消勾选后保存显式的重新启用标记", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Direct Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "direct",
+          claudeDesktopDisableAutoModeServer: true,
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "claude-sonnet-5" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Disable Auto Mode Server Checks",
+    });
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(
+      onSubmit.mock.calls[0][0].meta.claudeDesktopDisableAutoModeServer,
+    ).toBe(false);
+  });
+
   it("直连预设保留预设模型列表", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
@@ -1422,17 +1493,24 @@ describe("ClaudeDesktopProviderForm", () => {
       type(userAgent(), "agent/1.0");
       type(headers(), '{"X-Test":"1"}');
       type(body(), '{"temperature":1}');
+      const autoModeServerChecks = screen.getByRole("checkbox", {
+        name: "Disable Auto Mode Server Checks",
+      });
+      fireEvent.click(autoModeServerChecks);
+      expect(autoModeServerChecks).toBeChecked();
       await user.click(screen.getByRole("button", { name: /PackyCode/ }));
 
       for (const field of [userAgent(), headers(), body()]) {
         expect(field).toHaveValue("");
       }
+      expect(autoModeServerChecks).not.toBeChecked();
       await user.type(screen.getByLabelText("API Key"), "sk-test");
       save();
       await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
       const { meta } = onSubmit.mock.calls[0][0];
       expect(meta.customUserAgent).toBeUndefined();
       expect(meta.localProxyRequestOverrides).toBeUndefined();
+      expect(meta.claudeDesktopDisableAutoModeServer).toBeUndefined();
     });
   });
 });
