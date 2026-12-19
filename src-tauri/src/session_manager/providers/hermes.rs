@@ -1152,7 +1152,7 @@ mod tests {
     // Diagnostic reference only: requires a real Windows host and WSL2 distro.
     #[cfg(windows)]
     #[test]
-    #[ignore]
+    #[ignore = "requires a real Windows host with CC_SWITCH_WSL_DISTRO WSL2 distro; run with --ignored"]
     fn wsl2_live_wal_readonly_reference() {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};

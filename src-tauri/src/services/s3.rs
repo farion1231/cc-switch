@@ -960,7 +960,7 @@ mod integration_tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "requires live S3 credentials and network access; run with --ignored"]
     async fn live_s3_connection() {
         crate::proxy::http_client::init(None).ok();
         let creds = test_creds();
@@ -970,7 +970,7 @@ mod integration_tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "requires live S3 credentials and network access; run with --ignored"]
     async fn live_s3_put_get_head_roundtrip() {
         crate::proxy::http_client::init(None).ok();
         let creds = test_creds();

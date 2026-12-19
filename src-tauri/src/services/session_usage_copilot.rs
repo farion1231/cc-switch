@@ -386,7 +386,7 @@ mod tests {
     /// 用真实 Copilot CLI 跑出的数据目录核对会话和用量解析：
     /// `CCS_COPILOT_SMOKE_HOME=<COPILOT_HOME> cargo test --lib real_copilot_home -- --ignored`
     #[test]
-    #[ignore]
+    #[ignore = "requires CCS_COPILOT_SMOKE_HOME with real Copilot CLI data; run with --ignored"]
     fn real_copilot_home_sessions_and_usage_parse() {
         let home = std::path::PathBuf::from(
             std::env::var_os("CCS_COPILOT_SMOKE_HOME").expect("CCS_COPILOT_SMOKE_HOME"),

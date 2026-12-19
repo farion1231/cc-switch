@@ -5129,7 +5129,7 @@ fn cached_tokens_never_exceed_the_input_they_belong_to() -> Result<(), AppError>
 ///   cargo test --release replay_real_codex_corpus -- --ignored --nocapture
 /// ```
 #[test]
-#[ignore]
+#[ignore = "replays local ~/.codex or CODEX_REPLAY_ROOT corpus; run with --ignored"]
 fn replay_real_codex_corpus() -> Result<(), AppError> {
     let Some(real_home) = dirs::home_dir() else {
         eprintln!("[REPLAY] no home dir, skipping");
